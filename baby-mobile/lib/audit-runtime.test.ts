@@ -9,7 +9,11 @@ vi.mock("node:fs", async (original) => {
 });
 vi.mock("node:child_process", () => ({ spawnSync: () => ({ status: 1, stdout: JSON.stringify({
   metadata: { vulnerabilities: { total: fixture.sources.length, critical: 0 } },
-  vulnerabilities: Object.fromEntries(fixture.sources.map((source, i) => [fixture.packageNames[i], { via: [{ source, severity: "moderate", title: "fixture" }] }])),
+  vulnerabilities: fixture.sources.reduce<Record<string, { via: { source: number; severity: string; title: string }[] }>>((acc, source, i) => {
+    const name = fixture.packageNames[i];
+    (acc[name] ??= { via: [] }).via.push({ source, severity: "moderate", title: "fixture" });
+    return acc;
+  }, {}),
 }) }) }));
 const lock = readFileSync(new URL("../package-lock.json", import.meta.url));
 async function audit() {
@@ -19,7 +23,7 @@ async function audit() {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); fixture.lock = null; fixture.sources = [1244623, 1251034, 1251030]; fixture.packageNames = ["minimatch", "minimatch", "ws"]; });
 describe("exact-lock dependency review", () => {
   function clock(date = "2026-10-31T00:00:00Z") { vi.useFakeTimers(); vi.setSystemTime(new Date(date)); vi.spyOn(console, "log").mockImplementation(() => {}); }
-  it.each(["2026-10-31T00:00:00Z", "2027-01-14T23:59:59Z"])("accepts the build-only advisories in the exact reviewed tree: %s", async (date) => { clock(date); await expect(audit()).resolves.toBeUndefined(); });
+  it.each(["2026-10-31T00:00:00Z", "2027-01-14T23:59:59Z"])("accepts the reviewed advisories in the exact reviewed tree: %s", async (date) => { clock(date); await expect(audit()).resolves.toBeUndefined(); });
   it.each(["2026-10-23T23:59:59Z", "2027-01-15T00:00:00Z"])("rejects outside the review window: %s", async (date) => { clock(date); await expect(audit()).rejects.toThrow("review changed or expired"); });
   it.each(["version", "integrity", "parent", "duplicate"])("rejects changed %s provenance", async (field) => {
     clock(); const changed = JSON.parse(lock.toString());

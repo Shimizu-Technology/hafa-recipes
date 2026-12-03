@@ -324,7 +324,7 @@ accepted. Native bundle checks are recorded in the alignment PR.
 ### Expo SDK 57 patch alignment (2026-12-04)
 
 Aligned the 10 SDK 57 patch mismatches reported by `expo-doctor` (`expo` ~57.0.34,
-`expo-build-properties` ~57.0.24, `expo-calendar` ~57.0.7, `expo-constants` 57.0.25,
+`expo-build-properties` ~57.0.24, `expo-calendar` ~57.0.7, `expo-constants` ~57.0.25,
 `expo-dev-client` ~57.0.22, `expo-image-picker` ~57.0.22, `expo-notifications` ~57.0.26,
 `expo-router` ~57.0.32, `expo-sharing` ~57.0.27, `expo-splash-screen` ~57.0.12),
 keeping `expo-share-intent` at `8.0.1`. Applied targeted lockfile updates for
@@ -337,7 +337,7 @@ Renewed exceptions (same **2027-01-15T00:00:00Z** expiry):
 - `decode-uri-component:1147955` and `1243857`: unchanged; Router 57.0.32 still
   declares `query-string` 7.1.3.
 - `minimatch:1244623` and `1251034` ([GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)):
-  `@expo/fingerprint` 0.20.17 still requires `minimatch ^10.2.2` (10.2.6);
+  `@expo/fingerprint` 0.20.17 still requires `minimatch ^10.2.6` (10.2.6);
   build-only and absent from native bundles.
 - `ws:1251030` ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)):
   only `viem` 2.57.7 (via `@clerk/clerk-js` → `@base-org/account` / `@coinbase/wallet-sdk`)
@@ -345,5 +345,5 @@ Renewed exceptions (same **2027-01-15T00:00:00Z** expiry):
   Unused wallet SDK path, absent from native bundles (`check-native-bundles.mjs`
   now also rejects `ws`).
 
-Reviewed baby-mobile lock SHA-256: `5b85e69c96ee9a6de0ce59ba47f9820aad74c65a12194d341174fe7ec9796f2f`.
+Reviewed baby-mobile lock SHA-256: `756e6b7679d21f674ee4d057b0f6bef9a85053e09672a027a3530093427fde08`.
 Fresh audit: 13 inherited findings, 5 reviewed advisories, 0 critical, 0 unexpected.

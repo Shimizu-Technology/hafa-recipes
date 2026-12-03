@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 
 // Exact reviewed dependency tree: any lock change requires renewed reachability
 // assessment. These are temporary documented exceptions, not security fixes.
-const reviewedLock = "5b85e69c96ee9a6de0ce59ba47f9820aad74c65a12194d341174fe7ec9796f2f";
+const reviewedLock = "756e6b7679d21f674ee4d057b0f6bef9a85053e09672a027a3530093427fde08";
 // Expo CLI/config/fingerprint, Metro file matching, and unused Clerk wallet SDK (viem -> ws); absent from native bundles.
 const reviewed = new Set(["decode-uri-component:1147955", "decode-uri-component:1243857", "minimatch:1244623", "minimatch:1251034", "ws:1251030"]);
 const lock = readFileSync(new URL("../package-lock.json", import.meta.url));
