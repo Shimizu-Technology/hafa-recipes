@@ -10,7 +10,11 @@ import { ReviewChecklist } from "@/components/review-checklist";
 import { WorkoutInstructions } from "@/components/workout-instructions";
 import { WorkoutEditor } from "@/components/workout-editor";
 import { QueryState } from "@/components/query-state";
-import { useTraining } from "@/lib/context";
+import { importAcceptanceBody } from "@/lib/api";
+import { retireClassSave, saveClass } from "@/lib/class-save";
+import { waitForWatchSave, type WatchSaveStatus } from "@/lib/watch-publisher";
+import { beginClassSaveBackground } from "@/lib/class-save-background";
+import { useOfflineTraining, useTraining } from "@/lib/context";
 import { canSaveAutomatically, importIsTerminal, updateImportReferences, loadCapturedImport, retireCapturedImport, type CaptureDraft, type ImportReference } from "@/lib/capture";
 import { inferRotation, problemSummary, retryHelp, reviewNotices, reviewProblems, setPartRotation, setPartRounds, withReviewDefaults, type ReviewProblem } from "@/lib/import-review";
 import { cleanupCaptureFiles, sourceFor } from "@/lib/capture-io";
@@ -26,7 +30,11 @@ import { ImportProgress } from "@/components/import-progress";
 export default function ImportReview() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { localDrafts, api, owner, enrollment, storage, isCurrentAccount } = useTraining();
+  const { watchSync } = useOfflineTraining();
   const generation = enrollment?.generation;
+  const saveAccount = useMemo(() => ({}), [owner, generation, storage]);
+  const activeSaveAccount = useRef(saveAccount);
+  useLayoutEffect(() => { activeSaveAccount.current = saveAccount; }, [saveAccount]);
   const epoch = useMemo(() => ({}), [owner, id, generation, storage]);
   const live = useRef(epoch);
   useLayoutEffect(() => { live.current = epoch; }, [epoch]);
@@ -226,7 +234,20 @@ export default function ImportReview() {
       await visibilityWrites.current;
       current();
       const importGeneration = q.data.generation;
-      let accepted = sharing
+      const journaled = isClass && !q.data.replace_target;
+      let watchSave: WatchSaveStatus | undefined;
+      const saveScope = {
+        owner, generation: importGeneration, drafts: localDrafts, storage,
+        current: () => activeSaveAccount.current === saveAccount && storage.isCurrent() && isCurrentAccount() && generation === importGeneration,
+        foreground: () => AppState.currentState === "active", accept: api.acceptImportBody,
+      };
+      let accepted = journaled
+        ? await saveClass(saveScope, id, importAcceptanceBody(content, false, !automatic), beginClassSaveBackground,
+            async (entry, signal) => {
+              if (watchSync) watchSave = await waitForWatchSave(watchSync.publishSaved(entry.accepted!, signal,
+                () => retireClassSave(saveScope, entry)));
+            })
+        : sharing
         ? await disclosure.run(() => {
             // The retry runs after the disclosure sheet; never send it for a changed import or account.
             current();
@@ -248,7 +269,9 @@ export default function ImportReview() {
         void cache.invalidateQueries({ queryKey: [owner, "workout-versions", saved.id] });
         void cache.invalidateQueries({ queryKey: [owner, "discover"] });
       }
-      await cache.invalidateQueries({ queryKey: [owner, "library"] });
+      const invalidation = cache.invalidateQueries({ queryKey: [owner, "library"],
+        ...(journaled && AppState.currentState !== "active" ? { refetchType: "none" } : {}) });
+      if (!journaled) await invalidation;
       current();
       cache.removeQueries({ queryKey: [owner, "import-source", id] });
       await localDrafts.remove(owner, `import-edit:${generation}:${id}`);
@@ -256,7 +279,7 @@ export default function ImportReview() {
       await updateImportReferences(localDrafts, owner, importGeneration, current, (items) => items.filter((item) => item.id !== id));
       await retireOriginalSource();
       current();
-      router.replace({ pathname: "/workout/[id]", params: { id: saved.id } });
+      router.replace({ pathname: "/workout/[id]", params: { id: saved.id, ...(watchSave ? { watchSave } : {}) } });
     } catch (e) {
       if (isCurrent()) {
         const conflict = updateExisting && (e as { status?: number }).status === 409 &&

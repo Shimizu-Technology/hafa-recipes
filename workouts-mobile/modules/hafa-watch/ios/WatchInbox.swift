@@ -69,8 +69,7 @@ struct WatchInbox {
   }
 }
 
-/// The absence of a retry file means an explicit, account-free empty context.
-/// Queue confinement belongs to PhoneWatchLink, including observer callbacks.
+/// Atomic phone storage for the latest committed watch context and its fence.
 struct WatchPlanCache {
   let url: URL
   static let empty = "{\"v\":1,\"plans\":[]}"
@@ -86,11 +85,6 @@ struct WatchPlanCache {
     #endif
     try Data(json.utf8).write(to: url, options: options)
   }
-  func clear(push: () throws -> Void = {}) throws {
-    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-    // The deleted retry file is durable. A watch that is absent/offline must not block cleanup.
-    try? push()
-  }
 }
 
 /// Expo can start/stop observing on a different queue from WCSession delivery.
@@ -101,4 +95,69 @@ final class WatchChanges: @unchecked Sendable {
   func observe(_ callback: (() -> Void)?) { queue.sync { changed = callback } }
   func notify() { queue.async { self.changed?() } }
   func flush() { queue.sync {} }
+}
+
+/// Confined to the phone link's serial queue. A lease captures the account and
+/// epoch before JS reads inputs. Committing advances the durable high-water mark
+/// and changes the context together. Clearing invalidates every outstanding lease.
+struct WatchPublicationFence {
+  struct Lease: Codable, Equatable {
+    let owner: String
+    let generation: Int
+    let epoch: Int
+    let sequence: Int
+  }
+  private struct Record: Codable {
+    let lease: Lease
+    let json: String
+  }
+  let cache: WatchPlanCache
+  private var record: Record
+  private var issued: Int
+
+  init(cache: WatchPlanCache) {
+    self.cache = cache
+    let saved = try? JSONDecoder().decode(Record.self, from: Data(cache.read().utf8))
+    record = saved ?? Record(lease: Lease(owner: "", generation: 0, epoch: 0, sequence: 0), json: WatchPlanCache.empty)
+    issued = record.lease.sequence
+  }
+
+  var context: String { record.json }
+
+  mutating func reserve(owner: String, generation: Int) throws -> Lease {
+    if record.lease.owner != owner || record.lease.generation != generation {
+      try reset(owner: owner, generation: generation)
+    }
+    issued += 1
+    return Lease(owner: owner, generation: generation, epoch: record.lease.epoch, sequence: issued)
+  }
+
+  mutating func commit(_ lease: Lease, json: String) throws -> Bool {
+    let active = record.lease
+    guard lease.owner == active.owner, lease.generation == active.generation, lease.epoch == active.epoch,
+      lease.sequence > active.sequence, lease.sequence <= issued else { return false }
+    guard json.utf8.count < 16 * 1024,
+      let payload = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+      payload["v"] as? Int == 1, payload["account_key"] as? String == "\(lease.owner):\(lease.generation)"
+    else { throw CocoaError(.fileWriteInvalidFileName) }
+    let next = Record(lease: lease, json: json)
+    try persist(next)
+    record = next
+    return true
+  }
+
+  mutating func reset(owner: String = "", generation: Int = 0) throws {
+    record = Record(lease: Lease(owner: owner, generation: generation, epoch: record.lease.epoch + 1, sequence: issued),
+                    json: WatchPlanCache.empty)
+    do { try persist(record) }
+    catch {
+      // A disk-full reset can still unlink the previous account's context.
+      try? FileManager.default.removeItem(at: cache.url)
+      throw error
+    }
+  }
+
+  private func persist(_ value: Record) throws {
+    try cache.save(String(decoding: JSONEncoder().encode(value), as: UTF8.self))
+  }
 }

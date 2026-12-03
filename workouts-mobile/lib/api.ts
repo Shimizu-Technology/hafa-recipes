@@ -118,6 +118,8 @@ interface RequestOptions {
   creationKey?: string;
   timeout_ms?: number;
   signal?: AbortSignal;
+  serializedBody?: boolean;
+  foreground?(): boolean;
 }
 function workoutRecord(row: RecordEnvelope<Workout>): Workout {
   return {
@@ -128,6 +130,11 @@ function workoutRecord(row: RecordEnvelope<Workout>): Workout {
     ...(row.organization ? { organization: row.organization } : {}),
     ...(row.publication !== undefined ? { publication: row.publication } : {}),
   };
+}
+export function importAcceptanceBody(workout: AuthoredWorkout, isPublic = false, acknowledgeWarnings = true, updateExisting = false) {
+  // Omit the optional flags unless set, preserving the server defaults.
+  return JSON.stringify({ workout: authoredWorkout(workout), acknowledge_warnings: acknowledgeWarnings,
+    ...(isPublic ? { is_public: true } : {}), ...(updateExisting ? { update_existing: true } : {}) });
 }
 export function authoredWorkout(workout: AuthoredWorkout | Workout): AuthoredWorkout {
   const {
@@ -224,7 +231,11 @@ export function createWorkoutsApi(
       Promise.resolve().then(work).then(resolve, reject).finally(() => controller.signal.removeEventListener("abort", abort));
     });
     try {
-      const token = await bounded(getToken);
+      const token = await bounded(() => {
+        if (options.foreground && !options.foreground())
+          throw new ApiError("Open Håfa Workouts to continue saving your class.", 0);
+        return getToken();
+      });
       guardAccount();
       if (!token) throw new ApiError("Sign in again to access your training.", 401);
       const multipart = body instanceof FormData;
@@ -239,7 +250,7 @@ export function createWorkoutsApi(
         {
           method,
           headers,
-          ...(body !== undefined ? { body: multipart ? body as FormData : JSON.stringify(body) } : {}),
+          ...(body !== undefined ? { body: multipart ? body as FormData : options.serializedBody ? body as string : JSON.stringify(body) } : {}),
           signal: controller.signal,
         }
       ));
@@ -291,6 +302,12 @@ export function createWorkoutsApi(
     }
     throw new ApiError("This library is too large to load at once. Contact support.", 0);
   }
+  async function acceptImportBody(id: string, body: string, generation: number, signal?: AbortSignal, foreground?: () => boolean) {
+    return workoutRecord((await request<RecordEnvelope<Workout>>(
+      `/imports/${encodeURIComponent(id)}/accept`, "POST", body, { generation, signal, foreground, serializedBody: true },
+    )).data);
+  }
+
   return {
     async onboard(installationId: string) {
       return (await request<{ status: "created" | "existing"; app_user_id: string }>(
@@ -853,18 +870,9 @@ export function createWorkoutsApi(
     async importJobs() {
       return (await request<ImportJob[]>("/imports?limit=30")).data;
     },
-    async acceptImport(id: string, workout: AuthoredWorkout, generation: number, isPublic = false, acknowledgeWarnings = true, updateExisting = false) {
-      return workoutRecord(
-        (
-          await request<RecordEnvelope<Workout>>(
-            `/imports/${encodeURIComponent(id)}/accept`,
-            "POST",
-            // is_public is only sent when sharing, so the server's private default stays authoritative.
-            { workout: authoredWorkout(workout), acknowledge_warnings: acknowledgeWarnings, ...(isPublic ? { is_public: true } : {}), ...(updateExisting ? { update_existing: true } : {}) },
-            { generation }
-          )
-        ).data
-      );
+    acceptImportBody,
+    acceptImport(id: string, workout: AuthoredWorkout, generation: number, isPublic = false, acknowledgeWarnings = true, updateExisting = false) {
+      return acceptImportBody(id, importAcceptanceBody(workout, isPublic, acknowledgeWarnings, updateExisting), generation);
     },
     async cancelImport(id: string, generation: number) {
       return (await request<void>(`/imports/${encodeURIComponent(id)}`, "DELETE", undefined, { generation })).data;

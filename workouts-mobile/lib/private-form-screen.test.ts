@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialProfile, type AuthoredWorkout, type Workout } from "./models";
-import { ApiError } from "./api";
+import { ApiError, authoredWorkout } from "./api";
 import { draftKey } from "./drafts";
 import { createPrivateForm } from "./private-form";
 import { workoutErrors } from "./library";
@@ -28,6 +28,7 @@ const fixture = vi.hoisted(() => ({
   importJob: vi.fn(),
   cancelImport: vi.fn(),
   acceptImport: vi.fn(),
+  publishSaved: vi.fn(),
   importSource: vi.fn(),
   saveProfile: vi.fn(),
   updateWorkout: vi.fn(),
@@ -112,6 +113,10 @@ vi.mock("@/lib/context", () => {
     importJob: fixture.importJob,
     cancelImport: fixture.cancelImport,
     acceptImport: fixture.acceptImport,
+    acceptImportBody: (id: string, raw: string, generation: number) => {
+      const body = JSON.parse(raw);
+      return fixture.acceptImport(id, body.workout, generation, !!body.is_public, body.acknowledge_warnings);
+    },
     importSource: fixture.importSource,
     saveProfile: fixture.saveProfile,
     saveProfileSnapshot: async (...args: unknown[]) => {
@@ -129,6 +134,7 @@ vi.mock("@/lib/context", () => {
     profileRevision: () => fixture.revision
   };
   return {
+    useOfflineTraining: () => ({ watchSync: { publishSaved: fixture.publishSaved } }),
     useTraining: () => ({
       owner: fixture.owner,
       enrollment: { enrolled: true, generation: fixture.generation },
@@ -339,6 +345,7 @@ beforeEach(() => {
   fixture.os = "android"; fixture.nativeSharing = false;
   fixture.intent = { webUrl: "", text: "", files: [] };
   for (const value of Object.values(fixture)) if (vi.isMockFunction(value)) value.mockReset();
+  fixture.publishSaved.mockResolvedValue(undefined);
   fixture.aiConsent.mockResolvedValue({ accepted: true, disclosure_version: 1 });
   fixture.capabilities.mockResolvedValue({ imports: true, limits: { successful_or_pending_imports_per_rolling_day: 3 } });
   fixture.publishingRequired = false; fixture.publishingAgreed = true;
@@ -3340,12 +3347,26 @@ it("a class review never offers Discover or saves automatically and preserves al
     status: "ready", workout: nov17Class, source: { platform: "text", channels: [], coverage_notes: [] }, warnings: [], evidence: [] } });
   fixture.importSource.mockResolvedValue({ kind: "text", class_parts: true, text: "class" });
   fixture.acceptImport.mockResolvedValue({ ...nov17Class, id: "saved-class" });
+  const key = draftKey(fixture.owner, "class-save:1:class-job");
+  const invalidate = vi.spyOn(cache, "invalidateQueries");
+  fixture.publishSaved.mockImplementationOnce(async (saved, _signal, finish: () => Promise<void>) => {
+    expect(JSON.parse(fixture.map.get(key)!)).toMatchObject({
+      accepted: { id: "saved-class", revision: 1 }, body: expect.any(String),
+    });
+    expect(fixture.replace).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(saved.id).toBe("saved-class");
+    await finish();
+    return "queued";
+  });
   await mount(ImportReview);
   expect(fixture.acceptImport).not.toHaveBeenCalled();
   expect(nodes("Choice").some(n => n.props.label === "Share to Discover")).toBe(false);
   await click("Save workout");
-  expect(fixture.acceptImport).toHaveBeenCalledWith("class-job", nov17Class, 1, false, true);
-  expect(fixture.replace).toHaveBeenCalledWith({ pathname: "/workout/[id]", params: { id: "saved-class" } });
+  expect(fixture.acceptImport).toHaveBeenCalledWith("class-job", authoredWorkout(nov17Class), 1, false, true);
+  expect(fixture.publishSaved).toHaveBeenCalledOnce();
+  expect(fixture.map.has(key)).toBe(false);
+  expect(fixture.replace).toHaveBeenCalledWith({ pathname: "/workout/[id]", params: { id: "saved-class", watchSave: "queued" } });
 });
 
 it("Safari WodUp visible text becomes a private class draft rather than a URL import", async () => {

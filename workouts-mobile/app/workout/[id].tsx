@@ -31,7 +31,7 @@ import { AskCoachPill } from "@/components/ask-coach-pill";
 import { reportAskScroll, resetAskScroll } from "@/lib/ask-pill";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 export default function WorkoutDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, watchSave } = useLocalSearchParams<{ id: string; watchSave?: string }>();
   const { api, owner, enrollment, isCurrentAccount, units } = useTraining();
   const mounted = useRef(true);
   const action = useRef<"start" | "delete" | null>(null);
@@ -65,6 +65,17 @@ export default function WorkoutDetail() {
   const [diagnosticScope, setDiagnosticScope] = useState<string | null>(null);
   const cache = useQueryClient();
   const toast = useToast();
+  useEffect(() => {
+    const message = watchSave === "queued"
+      ? "Phone watch cache saved. Transfer queued. Check your watch to confirm it appears."
+      : watchSave === "cached" ? "Phone watch cache saved. Transfer pending. Watch visibility is unconfirmed."
+      : watchSave === "pending" ? "Class saved. Phone watch cache and transfer are pending. Watch visibility is unconfirmed."
+      : "";
+    if (message) {
+      router.setParams({ watchSave: undefined });
+      toast(message);
+    }
+  }, [watchSave, toast]);
   const disclosure = usePublishingDisclosure();
   const capabilities = useQuery({
     queryKey: [owner, "capabilities", enrollment?.generation],
