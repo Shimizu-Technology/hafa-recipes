@@ -38,8 +38,11 @@ vi.mock("react-native", () => ({
   },
 }));
 vi.mock("@clerk/expo", () => ({
-  useAuth: () => ({ userId: mock.user, getToken: async () => "token" }),
-  useClerk: () => ({ signOut: mock.signOut }),
+  useAuth: () => ({ userId: mock.user, sessionId: `session-${mock.user}`, getToken: async () => "token" }),
+  useClerk: () => ({
+    signOut: mock.signOut,
+    get session() { return { id: `session-${mock.user}`, user: { id: mock.user } }; },
+  }),
 }));
 vi.mock("expo-secure-store", () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: "when-unlocked-this-device-only",

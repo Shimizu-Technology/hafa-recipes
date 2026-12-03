@@ -1,5 +1,6 @@
 import { Alert } from "react-native";
 import { useState } from "react";
+import { signInAgainNotice } from "../lib/auth-recovery";
 import { revokeShareSession } from "@/lib/share-session-state";
 import { useBaby } from "@/lib/context";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
@@ -11,20 +12,31 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   const b = useBaby(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  async function deleteAccount() {
+  async function run(action: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
-      await revokeShareSession();
-      await b.api.deleteAccount();
-      await b.signOut();
+      await action();
     } catch (e) {
       setError(messageFor(e));
     } finally {
       setBusy(false);
     }
   }
+  async function deleteAccount() {
+    await revokeShareSession();
+    await b.api.deleteAccount();
+    await b.signOut();
+  }
+  if (b.needsSignIn && (!b.ready || !b.state.bootstrap || b.state.bootstrap.active === false))
+    return (
+      <Screen title="Your sign-in needs attention">
+        <Notice>{signInAgainNotice}</Notice>
+        {!!error && <Notice error>{error}</Notice>}
+        <Button title="Sign in again" busy={busy} onPress={() => void run(b.signInAgain)} />
+      </Screen>
+    );
   if (!b.ready || !b.state.bootstrap)
     return (
       <Screen title="A little room to remember">
@@ -57,7 +69,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
           title="Delete my entire Håfa account"
           variant="ghost"
           busy={busy}
-          onPress={() => void waitingShareCount().then((waiting) => confirmAccountDeletion(() => void deleteAccount(), waiting ? removedWarning(waiting) : undefined))}
+          onPress={() => void waitingShareCount().then((waiting) => confirmAccountDeletion(() => void run(deleteAccount), waiting ? removedWarning(waiting) : undefined))}
         />
       </Screen>
     );

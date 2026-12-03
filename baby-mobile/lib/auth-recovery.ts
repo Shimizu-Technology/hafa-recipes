@@ -1,5 +1,6 @@
 export type Verification = "signup" | "email_code" | "totp" | "reset";
 export const SEND_COOLDOWN_MS = 30000;
+export const signInAgainNotice = "Your entries and drafts stay on this phone. Use the same account to sync your saved changes.";
 export function validVerificationCode(value: string) {
   return /^\d{6}$/.test(value.trim());
 }

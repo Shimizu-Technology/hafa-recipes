@@ -86,7 +86,7 @@ export default function Settings() {
           }
         />
         {/* Waiting changes shouldn't need finding. Otherwise this lives on Privacy & data. */}
-        {(deviceWorkCount(b.state) > 0 || waiting > 0) && <Row
+        {(b.needsSignIn || deviceWorkCount(b.state) > 0 || waiting > 0) && <Row
           title="Saved changes & recovery"
           numericDetail
           detail={`${recoverySummary(b.state)}${waiting ? ` · ${waiting} ${waiting === 1 ? "share" : "shares"} waiting` : ""} · ${b.online ? "Online" : "Offline"}`}
@@ -96,6 +96,7 @@ export default function Settings() {
         <Row title="About the health information" detail="Private family use · Sources & limits" icon="information-circle-outline" onPress={() => router.push("/health-information")} />
         <Row title="Privacy & data" detail={`AI is ${profile.ai_consent ? "on" : "off"} · Export · Recovery · Delete`} icon="shield-checkmark-outline" onPress={() => router.push("/privacy-data")} />
       </Grouped>
+      <Button secondary title="Sign in again" busy={busy} onPress={() => void run(b.signInAgain)} />
       <Button
         secondary
         title="Sign out"

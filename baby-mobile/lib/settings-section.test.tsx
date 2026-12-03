@@ -69,7 +69,7 @@ it("keeps everything that used to be here within reach", async () => {
   f.reminders = { push: true };
   await open();
   expect(titles()).toEqual(expect.arrayContaining(["Reminders", "Notifications", "Privacy & data", "Add a baby profile"]));
-  expect(buttons()).toEqual(["Sign out"]);
+  expect(buttons()).toEqual(["Sign in again", "Sign out"]);
   await open(<PrivacyData />);
   expect(titles()).toEqual(["Saved changes & recovery"]);
   expect(buttons()).toEqual(expect.arrayContaining(["Read privacy details", "Export my Baby data", "Delete my Baby data", "Delete my entire Håfa account"]));

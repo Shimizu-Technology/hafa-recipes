@@ -25,8 +25,8 @@ export function SignupGate({ children }: PropsWithChildren) {
     let active = true, working = false;
     const current = () => active && !!sessionId && !!userId &&
       clerk.session?.id === sessionId && clerk.session.user.id === userId;
-    const api = createBabyApi(configuration.apiBase, async () => {
-      const token = await getToken();
+    const api = createBabyApi(configuration.apiBase, async (options) => {
+      const token = await getToken(options);
       if (!token) throw new ApiError("Your sign-in is still opening.", 0);
       return token;
     }, current);
