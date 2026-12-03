@@ -29,33 +29,18 @@ from app.services.video import video_service
 from tests.test_workout_extraction import TEXT, FakeAcquirer, complete_workout, evidence
 from tests.test_workouts_ai_budget import LUNA, budget_api, policy  # noqa: F401
 from tests.test_workouts_data_integration import DATABASE_URL, data_api, settings  # noqa: F401
-from tests.workouts_provider_fakes import FakeBudget
+from tests.workouts_provider_fakes import FakeBudget, FakeInvocationTracker
 
 
-class Tracker:
-    async def mark_dispatched(self, request, **kwargs):
-        pass
-
+class Tracker(FakeInvocationTracker):
     selected_model = None
     attempts = []
 
     def __init__(self, **values):
-        self.model = self.selected_model or values["primary_model"]
-        self.status = None
+        super().__init__(**values)
+        self.model = self.selected_model or self.model
         self.values = values
         self.attempts.append(self)
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        return False
-
-    def succeed(self, response=None):
-        self.status = "success"
-
-    def fail(self, code, response=None):
-        self.status = code
 
 
 @pytest.fixture

@@ -38,7 +38,7 @@ from app.domains.workouts.extraction import (
     ground_workout,
 )
 from app.domains.workouts.schemas import ExercisePrescription, WorkoutBlock
-from tests.workouts_provider_fakes import FakeBudget
+from tests.workouts_provider_fakes import FakeBudget, FakeInvocationTracker
 
 # What the copy call returns, icons included; transcript_text removes them.
 LINES = [
@@ -334,24 +334,10 @@ async def test_the_copy_is_one_primary_model_call_with_its_own_budget_reservatio
         workout_extraction_fallback_model="fallback-test", openai_reasoning_effort="none")
     monkeypatch.setattr(app.config, "get_settings", lambda: settings)
 
-    class Tracker:
-        async def mark_dispatched(self, request, **kwargs):
-            pass
-
+    class Tracker(FakeInvocationTracker):
         def __init__(self, **values):
-            self.model, self.prompt = values["primary_model"], values["prompt_version"]
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        def fail(self, *args, **kwargs):
-            pass
-
-        def succeed(self, *args, **kwargs):
-            pass
+            super().__init__(**values)
+            self.prompt = values["prompt_version"]
 
     monkeypatch.setattr(app.ai_governance, "AIInvocationTracker", Tracker)
     payloads, replies, body = [], [], list(LINES)

@@ -31,6 +31,7 @@ from app.domains.workouts.extraction import (
     workout_response_format,
 )
 from app.domains.workouts.schemas import WorkoutContent
+from tests.workouts_provider_fakes import FakeInvocationTracker
 
 
 class FakeProvider:
@@ -770,27 +771,11 @@ async def test_production_fallback_tracks_workout_schema_no_actual_provider(monk
     monkeypatch.setattr(app.config, "get_settings", lambda: settings)
     attempts, payloads = [], []
 
-    class Tracker:
-        async def mark_dispatched(self, request, **kwargs):
-            pass
-
+    class Tracker(FakeInvocationTracker):
         def __init__(self, **values):
+            super().__init__(**values)
             self.values = values
-            self.model = values["primary_model"]
-            self.status = None
             attempts.append(self)
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        def fail(self, code, response=None):
-            self.status = code
-
-        def succeed(self, response=None):
-            self.status = "success"
 
     monkeypatch.setattr(app.ai_governance, "AIInvocationTracker", Tracker)
 
