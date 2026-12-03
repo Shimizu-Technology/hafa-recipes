@@ -34,7 +34,7 @@ for port in "$API_PORT" "$METRO_PORT"; do
     exit 1
   fi
 done
-if [[ -e api/.env || -e baby-mobile/.env.local ]]; then
+if [[ -e api/.env || -e baby-mobile/.env.local || -e baby-mobile/.env.development.local || -e baby-mobile/.env.production.local ]]; then
   echo "Start from a worktree without existing API or Baby env files." >&2
   exit 1
 fi
@@ -278,8 +278,11 @@ this run.
 dev-lifecycle cleanup --session "$QA_SESSION" --owner "$QA_OWNER" --execute
 dev-lifecycle status --session "$QA_SESSION" --owner "$QA_OWNER"
 # Confirm both claimed processes exited and their listeners are gone.
+# No match is success; lsof exits nonzero then, so keep it out of `set -e`.
 for port in "$API_PORT" "$METRO_PORT"; do
-  lsof -nP -iTCP:"$port" -sTCP:LISTEN
+  if lsof -nP -iTCP:"$port" -sTCP:LISTEN; then
+    echo "A listener survives on $port; see below before dropping the database." >&2
+  fi
 done
 ```
 

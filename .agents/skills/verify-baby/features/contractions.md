@@ -24,10 +24,11 @@ includes the target contraction UX.
   tile, start from the large timer control, then return to Today. Open
   **Contraction timing now** using the current snapshot and confirm the same
   timer is still running. Stop it and time two more contractions with
-  distinguishable gaps.
+  distinguishable gaps. While the third is running, open its active detail,
+  confirm the stop control is there, and stop it from that detail.
 - **Review.** From **Contractions** open a saved row using its current ref
   and compare the start time, end time, duration, and gap with the actions.
-  Check the active detail's stop control on the final timer. Open **Care
+  Open **Care
   history**, select **Contractions**, and confirm the three entries are saved
   on the right child.
 

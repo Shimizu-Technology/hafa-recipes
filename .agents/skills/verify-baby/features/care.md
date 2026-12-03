@@ -25,12 +25,17 @@ joined the same family.
 - **Online diaper smoke.** From Today, run
   `"$DEVICE" press 'label="Diaper"'`, then `"$DEVICE" press 'label="Pee"'`.
   The type tap saves. Open **Care history** and the new **Pee** entry. Confirm
-  its time and the child, and verify exactly one active wet diaper after sync.
+  its time and the child, and verify exactly one active wet diaper for that
+  child after sync. Set `CHILD_ID` from the profile you created and `SINCE` to
+  the minute before the tap (UTC).
 
   ```bash
-  psql -Xw -v ON_ERROR_STOP=1 -c \
-    "SELECT kind, occurred_at, data->>'type' AS type, (child_id IS NOT NULL) AS has_child
-     FROM baby_records WHERE kind = 'diaper' AND deleted_at IS NULL ORDER BY occurred_at;"
+  # Variables are interpolated only in SQL read from stdin, not in -c.
+  psql -Xw -v ON_ERROR_STOP=1 -v child="$CHILD_ID" -v since="$SINCE" <<'SQL'
+  SELECT count(*) AS wet_diapers, min(occurred_at), max(occurred_at)
+  FROM baby_records WHERE kind = 'diaper' AND deleted_at IS NULL
+    AND data->>'type' = 'wet' AND child_id = :'child' AND occurred_at >= :'since';
+  SQL
   ```
 
 - **Sessions.** Tap **Breastfeed**, use **1 hour ago**, select a side, and leave

@@ -69,7 +69,9 @@ accounts and passwords intact.
   here?**. Save **Day**, optional time, and the intended synthetic recipient.
   Confirm Today switches to newborn logs. Check the second parent's Today and
   the local family-news result, and open the unrelated account to confirm it
-  receives no news. Record whether in-app news was visible and whether local
+  receives no news. When a third fixture can join the family, join it before
+  the birth, leave it unselected as a recipient, and confirm it gets no news
+  either, so the check covers selection within the family. Record whether in-app news was visible and whether local
   delivery was queued.
 
 ## Gotchas
