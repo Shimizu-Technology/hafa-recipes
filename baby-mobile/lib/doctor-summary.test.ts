@@ -49,12 +49,12 @@ describe("the page", () => {
     expect(html).toContain("Clinician instruction, labelled by the parent");
     expect(html).toContain("colour: black");
   });
-  it("includes textures without a general log note, with the Other words escaped and intact", () => {
+  it("lists an Other texture note without a general log note, escaped and intact, but not a bare texture", () => {
     const diaper = row("d", "diaper", "2026-11-03T01:00:00Z", "", { data: { type: "dirty", texture: "other", texture_note: "<b>bits</b> & 'specks'" } });
     const sticky = row("s", "diaper", "2026-11-03T02:00:00Z", "", { data: { type: "both", texture: "sticky" } });
     const entries = localEntries({ ...emptyState(), records: [diaper, sticky] }, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam");
-    expect(entries.logNotes).toEqual([sticky, diaper]);
-    const html = summaryHtml(page({ notes: entries.logNotes }), lastSummaryLevel);
+    expect(entries.logNotes).toEqual([diaper]);
+    const html = summaryHtml(page({ notes: [sticky, diaper] }), lastSummaryLevel);
     expect(html).toContain("Diaper · Sticky");
     expect(html).toContain("Diaper · Other: &lt;b&gt;bits&lt;/b&gt; &amp; &#39;specks&#39;");
     expect(html).not.toContain("<b>bits</b>");
