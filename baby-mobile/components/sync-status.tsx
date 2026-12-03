@@ -4,6 +4,9 @@ import { noticeTitle, waitingToSend, recoverySummary, heldUpgradeNotice } from "
 import { Copy, Icon, PressTarget, Row, useColors } from "./ui";
 export function SyncStatus() {
   const b = useBaby(), c = useColors();
+  if (b.needsSignIn)
+    return <Row title="Sign-in needed to sync" detail="Your entries and drafts are saved on this phone."
+      icon="cloud-upload-outline" onPress={() => router.push("/sync")} />;
   const drafts = b.state.heldDrafts?.length ?? 0, notice = b.state.feedNotices?.find((one) => !drafts || one !== heldUpgradeNotice);
   if (notice) return <><Row title={noticeTitle(notice)} detail={notice} icon="information-circle-outline" hint="Dismisses this" trailing={<Icon name="close" size={17} color={c.muted} />}
     onPress={() => void b.commit((state) => ({ ...state, feedNotices: state.feedNotices?.filter((one) => one !== notice) }))} />

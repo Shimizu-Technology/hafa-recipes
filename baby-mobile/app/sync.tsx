@@ -68,18 +68,20 @@ export default function Sync() {
     >
       <WaitingShares />
       {!!error && <Notice error>{error}</Notice>}
-      {!!b.error && b.error !== error && <Notice error>{b.error}</Notice>}
+      {!b.needsSignIn && !!b.error && b.error !== error && <Notice error>{b.error}</Notice>}
       <Notice>
-        {b.online
+        {b.needsSignIn
+          ? "Your entries and drafts stay on this phone. Use the same account to sync your saved changes."
+          : b.online
           ? "Changes sync independently. Failed changes wait for your review; later changes to the same entry wait too."
           : "You’re offline. Your entries and drafts are kept privately on this device."}
       </Notice>
-      <Button
+      {b.needsSignIn ? <Button title="Sign in again" busy={busy} onPress={() => void run(b.signInAgain)} /> : <Button
         title={b.syncing ? "Syncing…" : "Sync now"}
         icon="sync-outline"
         busy={b.syncing || busy}
         onPress={() => void run(b.sync)}
-      />
+      />}
       {!!b.state.heldDrafts?.length && <Section title="Unfinished drafts · not sent">
         {b.state.heldDrafts.map((held) => { const latest = latestHeldSave(held); return <Card key={held.id}>
           <Copy kind="heading">{held.draft.title || "Untitled draft"}</Copy>

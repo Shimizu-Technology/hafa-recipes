@@ -7,7 +7,7 @@ import {
 } from "./routine-sync";
 import { importFinished } from "./import-status";
 import { openingAccount } from "./startup";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
 import { AppState, Platform } from "react-native";
 import { useAuth, useClerk } from "@clerk/expo";
 import * as SecureStore from "expo-secure-store";
@@ -116,6 +116,7 @@ interface BabyContext {
   records: BabyRecord[];
   ready: boolean;
   error: string;
+  needsSignIn: boolean;
   syncing: boolean;
   online: boolean;
   /** The last sync or refresh couldn't reach Håfa. Nothing has gone wrong with her work, which waits on this phone. */
@@ -132,6 +133,7 @@ interface BabyContext {
   saveDraft: (key: string, draft: EditorDraft | null, valid?: () => boolean) => Promise<void>;
   getToken: () => Promise<string | null>;
   current: () => boolean;
+  signInAgain: () => Promise<void>;
   signOut: () => Promise<void>;
   erase: () => Promise<void>;
   enroll: () => Promise<void>;
@@ -150,22 +152,38 @@ export function useBabyIfSignedIn() {
   return useContext(Context);
 }
 export function BabyProvider({ children }: PropsWithChildren) {
-  const { getToken, userId } = useAuth(),
+  const { getToken, userId, sessionId } = useAuth(),
     clerk = useClerk(),
     token = useRef(getToken);
   token.current = getToken;
+  // Keep the existing Baby storage namespace (hb.* in this app's sandbox)
+  // so updates reopen the same vault for this Clerk instance and user.
   const binding = `${configuration.clerkEnvironment}:${configuration.clerkKey}:${userId}`,
     alive = useRef(true),
-    liveBinding = useRef(binding);
+    liveBinding = useRef(binding),
+    reauthenticating = useRef(false),
+    authRequired = useRef(false);
   liveBinding.current = binding;
-  const current = () => alive.current && liveBinding.current === binding;
-  const api = useMemo(() => createBabyApi(configuration.apiBase, () => token.current(), current, fetch, () => ref.current.bootstrap), [binding]);
+  // Clerk can switch the session before React unmounts the previous account.
+  const current = () => alive.current && liveBinding.current === binding && !!sessionId &&
+    clerk.session?.id === sessionId && clerk.session.user.id === userId;
+  const api = useMemo(() => createBabyApi(
+    configuration.apiBase,
+    // Options bypass Expo's instance-wide fallback JWT cache. Clerk still
+    // uses the active session's own token cache.
+    () => token.current({}),
+    () => current() && !reauthenticating.current,
+    fetch,
+    () => ref.current.bootstrap,
+    () => { authRequired.current = true; setNeedsSignIn(true); }
+  ), [binding, sessionId]);
   const identityVault = useMemo(() => createVault(secret, "identity:" + binding, Crypto.randomUUID), [binding]);
   const pushDevice = useMemo(() => nativePushDevice(api, secret, binding, () => onlineRef.current, Crypto.randomUUID), [binding]);
   const [owner, setOwner] = useState(""),
     [state, setState] = useState<DeviceState>(emptyState),
     [ready, setReady] = useState(false),
     [error, setError] = useState(""),
+    [needsSignIn, setNeedsSignIn] = useState(false),
     [syncing, setSyncing] = useState(false),
     [online, setOnline] = useState(true),
     [unreachable, setUnreachable] = useState(false),
@@ -283,12 +301,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
     return true;
   }
   function noteFailure(e: unknown) {
+    if (!current() || reauthenticating.current) return;
     setUnreachable(e instanceof ApiError && e.status === 0);
     setError(messageFor(e));
   }
   async function refresh(opening = false) {
     try {
-      if (deleting.current) return;
+      if (deleting.current || reauthenticating.current) return;
       if (closing.current) {
         if (vault.current) await signOut();
         else await initializer.current();
@@ -394,8 +413,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
     if (
       deleting.current ||
       closing.current ||
+      reauthenticating.current ||
+      authRequired.current ||
       busy.current ||
-      !alive.current ||
+      !current() ||
       !onlineRef.current ||
       AppState.currentState === "background" ||
       !ref.current.bootstrap ||
@@ -423,7 +444,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
       for (const pending of [...ref.current.outbox]) {
         const next = ref.current.outbox.find((m) => m.id === pending.id);
         if (!next) continue;
-        if (!alive.current || !onlineRef.current) break;
+        if (!current() || reauthenticating.current || authRequired.current) return;
+        if (!onlineRef.current) break;
         if (next.generation !== generationOf(latest, next.space_id) || next.conflict || next.error || next.localOnly) continue;
         if (next.type === "import" && next.automatic &&
           (!(latest.profile.ai_consent && latest.profile.auto_process_shares) ||
@@ -645,7 +667,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           // Uploaded originals stay in this private device container until explicit device cleanup.
           // A reopened offline draft may still reference them while its ancestor is syncing.
         } catch (e) {
-          if (!alive.current) break;
+          if (!current() || reauthenticating.current) return;
           if (e instanceof ApiError && e.local) break;
           if (e instanceof MovedError) {
             // The same change, to where its row lives now. It goes again straight after this pass.
@@ -665,6 +687,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           }
           if (status === 0 || status === 401) {
             noteFailure(e);
+            if (status === 401) return;
             break;
           }
           // The flag went off just now. The API refused it, so it can still take later changes and go when the flag's back.
@@ -741,7 +764,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       if (current()) noteFailure(e);
     } finally {
       // A failed upload/release must not leave reminders stale on every subsequent sync.
-      if (restoreAfterSync) {
+      if (restoreAfterSync && !reauthenticating.current && !authRequired.current) {
         try {
           await restoreRoutines();
         } catch (e) {
@@ -763,8 +786,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
   }
   const funcs = useRef({ refresh, sync });
   funcs.current = { refresh, sync };
-  useEffect(() => {
+  useLayoutEffect(() => {
     alive.current = true;
+    return () => { alive.current = false; };
+  }, [binding]);
+  useEffect(() => {
     let cancelled = false;
     const initialize = async () => {
       try {
@@ -831,7 +857,6 @@ export function BabyProvider({ children }: PropsWithChildren) {
     }, 15000);
     return () => {
       cancelled = true;
-      alive.current = false;
       vault.current?.retire();
       identityVault.retire();
       app.remove();
@@ -900,6 +925,18 @@ export function BabyProvider({ children }: PropsWithChildren) {
       throw e;
     }
   }
+  async function signInAgain() {
+    if (!current() || closing.current || deleting.current || reauthenticating.current) return;
+    reauthenticating.current = true;
+    try {
+      // Let a local save already in progress finish before Clerk unmounts this account.
+      await serialized.current.catch(() => undefined);
+      if (current()) await clerk.signOut();
+    } catch {
+      reauthenticating.current = false;
+      throw Error("Couldn’t open sign-in. Check your connection and try again. Your saved changes are still on this phone.");
+    }
+  }
   return (
     <Context.Provider
       value={{
@@ -909,6 +946,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         records: pendingRecords(state),
         ready,
         error,
+        needsSignIn,
         syncing,
         online,
         unreachable: unreachable && !!error,
@@ -917,7 +955,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
         sync,
         commit,
         current,
-        getToken: () => token.current(),
+        getToken: async () => {
+          if (!current() || reauthenticating.current) return null;
+          const result = await token.current({});
+          return current() && !reauthenticating.current ? result : null;
+        },
         discardQueued: async (id, server, child) => {
           await commit((s) => {
             if (busy.current) throw Error("Wait for the current sync to finish before discarding a queued change.");
@@ -961,6 +1003,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           });
           if (!draft) void funcs.current.sync();
         },
+        signInAgain,
         signOut,
         erase: async () => {
           const g = ref.current.bootstrap?.generation;

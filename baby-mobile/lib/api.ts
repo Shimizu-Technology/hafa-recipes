@@ -121,7 +121,8 @@ export function createBabyApi(
   current: () => boolean,
   transport: (input: string, init?: RequestInit) => Promise<Response> = fetch,
   /** The bootstrap this phone holds, saved or fresh, which sets the client level. */
-  known: () => Pick<Bootstrap, "spaces" | "personal_space_id" | "visit_import_available"> | undefined = () => undefined
+  known: () => Pick<Bootstrap, "spaces" | "personal_space_id" | "visit_import_available"> | undefined = () => undefined,
+  onUnauthorized: () => void = () => {}
 ) {
   let epoch = 0,
     knownGeneration: number | undefined;
@@ -154,14 +155,20 @@ export function createBabyApi(
     let token: string | null;
     try {
       token = await getToken();
-    } catch {
+    } catch (failure) {
       check();
       assertLease(captured);
+      if (failure instanceof Error && "code" in failure && failure.code === "clerk_offline")
+        throw new ApiError("Could not connect. Your work is saved on this phone.", 0);
+      onUnauthorized();
       throw new ApiError("Couldn’t check your sign-in. Reconnect and try again, or sign in again.", 401);
     }
     check();
     assertLease(captured);
-    if (!token) throw new ApiError("Sign in again to continue.", 401);
+    if (!token) {
+      onUnauthorized();
+      throw new ApiError("Sign in again to continue.", 401);
+    }
     const abort = new AbortController(),
       timer = setTimeout(() => abort.abort(), body instanceof FormData ? 90000 : 45000);
     try {
@@ -185,6 +192,7 @@ export function createBabyApi(
       check();
       assertLease(captured);
       if (!response.ok) {
+        if (response.status === 401) onUnauthorized();
         // Only this exact server-owned code selects a fixed local message.
         // Never reflect arbitrary backend/provider detail into private screens.
         let dailyLimit = false, relatedSpace = false,
