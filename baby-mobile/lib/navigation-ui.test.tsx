@@ -920,24 +920,65 @@ it("shows contraction start, end and duration on detail, and lets an open contra
   expect(staleTexts).toContain("No end time was recorded for this contraction.");
 });
 
+it("switches contraction detail to No end time when the 30-minute limit expires and ignores a stale stop", async () => {
+  vi.useFakeTimers();
+  try {
+    const startedAt = new Date("2026-11-05T02:00:00.000Z");
+    vi.setSystemTime(new Date(startedAt.getTime() + 29 * 60_000));
+    const open = optimisticRecord({ id: "c-expiring", kind: "contraction", title: "Contraction", body: "", child_id: null, occurred_at: startedAt.toISOString(), data: {} });
+    const queued: any[] = [];
+    mock.baby.queue = vi.fn(async (m: any) => { queued.push(m); });
+    mock.baby.records = [open]; mock.baby.state = { ...mock.baby.state, records: [open] }; mock.params = { id: open.id };
+    await mount(<RecordDetail />);
+    const stopButton = renderer!.root.findAll((n) => n.props?.accessibilityLabel === "Stop this contraction now")[0];
+    expect(stopButton).toBeDefined();
+    const stalePress = stopButton.props.onPress as () => Promise<void>;
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    const texts = renderer!.root.findAllByType("Text" as React.ElementType).map((n) => [n.props.children].flat().join(""));
+    expect(texts).toContain("No end time");
+    expect(texts).toContain("No end time was recorded for this contraction.");
+    expect(renderer!.root.findAll((n) => n.props?.accessibilityLabel === "Stop this contraction now")).toHaveLength(0);
+    await act(async () => { await stalePress(); });
+    expect(queued).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("filters Care history by Feeds, Diapers, Sleep and Contractions", async () => {
   const diaper = optimisticRecord({ id: "d1", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-10-30T01:00:00Z", data: { type: "wet" } });
   const sleep = optimisticRecord({ id: "s1", kind: "sleep", title: "Sleep", body: "", child_id: null, occurred_at: "2026-10-30T02:00:00Z", data: { end_at: "2026-10-30T03:00:00Z" } });
-  const records = [sleep, diaper, row("Bottle observation", "feeding")];
+  const contraction = optimisticRecord({ id: "c1", kind: "contraction", title: "Contraction", body: "", child_id: null, occurred_at: "2026-10-30T04:00:00Z", data: { end_at: "2026-10-30T04:00:50Z" } });
+  const records = [contraction, sleep, diaper, row("Bottle observation", "feeding")];
   mock.baby.records = records;
   mock.baby.state = { ...mock.baby.state, records };
   mock.baby.api.records = async ({ kinds }: any) => ({ items: records.filter((r) => kinds.includes(r.kind)), total: records.length, has_more: false });
   await mount(<JournalContent careHistory />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-  expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.kind)).toEqual(["sleep", "diaper", "feeding"]);
+  expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.kind)).toEqual(["contraction", "sleep", "diaper", "feeding"]);
   await press("Diapers");
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.kind)).toEqual(["diaper"]);
+  await press("Contractions");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.kind)).toEqual(["contraction"]);
+  await press("All");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(4);
+  await act(async () => renderer!.unmount());
+
+  // Empty state and reset when no contractions are logged
+  const noContractions = [sleep, diaper];
+  mock.baby.records = noContractions;
+  mock.baby.state = { ...mock.baby.state, records: noContractions };
+  mock.baby.api.records = async ({ kinds }: any) => ({ items: noContractions.filter((r) => kinds.includes(r.kind)), total: noContractions.length, has_more: false });
+  await mount(<JournalContent careHistory />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   await press("Contractions");
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(0);
   expect(renderer!.root.findAllByType("Text" as React.ElementType).map((n) => [n.props.children].flat().join(""))).toContain("No contractions logged yet");
   await press("Show all care");
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-  expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(3);
+  expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(2);
 });

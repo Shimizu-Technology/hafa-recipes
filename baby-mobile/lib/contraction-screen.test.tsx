@@ -360,4 +360,6 @@ it("shows live time since last start and last duration on Start, and gap from pr
   expect(target("Start")!.props.accessibilityLabel).toBe("Start. 4 min 10 sec since last start · last 50 sec");
   await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
   expect(words()).toContain("4 min 10 sec from last start");
+  expect(target("Stop")!.props.accessibilityLabel).toContain("4 min 10 sec from last start");
+  expect(target("Stop")!.props.accessibilityLabel).toMatch(/^Stop\. Timing, started .+\. 4 min 10 sec from last start$/);
 });

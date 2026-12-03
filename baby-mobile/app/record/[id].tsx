@@ -40,9 +40,20 @@ export default function RecordDetail() {
     openJournal = useOpenJournal(),
     [error, setError] = useState(""),
     [missing, setMissing] = useState(false),
+    [, setContractionTick] = useState(0),
     stopping = useRef(false),
     record = b.records.find((r) => r.id === id),
     pending = b.state.outbox.some((m) => mutationRecordId(m) === id && m.type !== "import");
+  const contractionStartMs = record?.kind === "contraction" && !record.data.end_at
+    ? new Date(record.occurred_at).getTime()
+    : null;
+  useEffect(() => {
+    if (contractionStartMs === null || !Number.isFinite(contractionStartMs)) return;
+    const remaining = contractionStartMs + contractionLimit - Date.now();
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => setContractionTick((n) => n + 1), remaining);
+    return () => clearTimeout(timer);
+  }, [contractionStartMs]);
   /** Reads it from the service, and says plainly when it's gone: deleted, or the other parent made it private. */
   function load(active = () => true) {
     return b.api.record(id)
@@ -83,6 +94,10 @@ export default function RecordDetail() {
   }
   async function stopContraction() {
     if (!record || stopping.current) return;
+    if (record.kind !== "contraction" || record.data.end_at || Date.now() - new Date(record.occurred_at).getTime() >= contractionLimit) {
+      setContractionTick((n) => n + 1);
+      return;
+    }
     stopping.current = true;
     setError("");
     try {
@@ -194,11 +209,12 @@ export default function RecordDetail() {
         </Card>
       )}
       {record.kind === "contraction" && (() => {
-        const seconds = lasted(record),
-          timing = !data.end_at && Date.now() - new Date(record.occurred_at).getTime() < contractionLimit;
+        const now = new Date(),
+          seconds = lasted(record),
+          timing = !data.end_at && now.getTime() - new Date(record.occurred_at).getTime() < contractionLimit;
         return (
           <Card tone="hero">
-            <Copy kind="heading">{data.end_at ? "Contraction" : contractionDetail(record)}</Copy>
+            <Copy kind="heading">{data.end_at ? "Contraction" : contractionDetail(record, now)}</Copy>
             <Copy numeric>Started {friendlyTime(record.occurred_at, undefined, clock)}</Copy>
             {data.end_at ? (
               <>
