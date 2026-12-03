@@ -176,16 +176,21 @@ for the active device. Use it for every action. If it is missing, call
   "$RUN_DIR/ios-build/Build/Products/Debug-iphonesimulator/HfaBaby.app"
 ```
 
-Open this run's Metro explicitly:
+Start the native app before handing it the Metro URL. Allow up to three
+minutes for the first app launch and XCTest runner startup:
 
 ```bash
+"$DEVICE" open com.shimizutechnology.hafababy --relaunch --timeout 180000
 "$DEVICE" open com.shimizutechnology.hafababy \
-  "hafababy://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A$METRO_PORT"
+  --launch-url "hafababy://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A$METRO_PORT" \
+  --timeout 180000
 ```
 
-Accept the first-open prompt in the simulator if shown. If the dev launcher
-appears, enter `http://127.0.0.1:$METRO_PORT` there using the driver. After a
-driver error, follow its diagnostic hint once and record any remaining blocker.
+Wait for Metro to finish bundling before driving Baby. Accept a first-open
+confirmation if shown. The driver caps the simulator's URL handoff at 20 seconds.
+If the dev launcher is visible, enter `http://127.0.0.1:$METRO_PORT` there
+using the driver. After a driver error, follow its diagnostic hint once and
+record any remaining blocker.
 If an owned simulator opens with a prior synthetic session, use a clean reserved
 simulator or have the fixture owner confirm it can be signed out. During
 session-recovery QA preserve the app and its local data.
