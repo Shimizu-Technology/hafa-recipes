@@ -21,8 +21,9 @@ tell selected members of a shared family when the baby arrives.
 ## Driving it with agent-device
 
 Preconditions: Doctor passed. The development Clerk instance is at its 100-user
-cap. Reuse the four existing `+clerk_test` accounts with aliases `qab-kami`,
-`qac-kami`, `qac-leon`, and `qar-leon`. Their email code is `424242`.
+cap. Reuse the four existing `+clerk_test` fixture accounts. Their addresses
+are in the operator's private QA notes, not in this repo. Clerk's test email
+code for `+clerk_test` addresses is `424242`.
 A fresh QA database gives each an empty Baby space. Use different fixtures for
 each parent and an uninvited fixture for the news isolation check. Leave Clerk
 accounts and passwords intact.
