@@ -99,6 +99,37 @@ function hasReviewedStreamJsonPath(lockfile, now) {
 const BUILD_TOOL_REVIEW_STARTED = Date.parse('2026-10-24T00:00:00Z');
 export const buildToolReviewExpiresAt = '2027-01-15T00:00:00Z';
 const BUILD_TOOL_REVIEW_EXPIRES = Date.parse(buildToolReviewExpiresAt);
+const reviewedMinimatchTree = {
+  "packages": {
+    "node_modules/@expo/fingerprint": {
+      "version": "0.20.17",
+      "integrity": "sha512-5U+UoFrrKe9CgTjWwPJpamprATtadYtMks35GeYrmYuiMGMd12M+pSmpD6BRdnuQmdNvETGnjz5nuVOFatZFKQ=="
+    },
+    "node_modules/glob": {
+      "version": "14.0.7",
+      "integrity": "sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw=="
+    },
+    "node_modules/glob/node_modules/minimatch": {
+      "version": "11.0.8",
+      "integrity": "sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig=="
+    },
+    "node_modules/minimatch": {
+      "version": "10.2.6",
+      "integrity": "sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A=="
+    }
+  },
+  "declarations": {
+    "minimatch": {
+      "node_modules/@expo/fingerprint": {
+        "dependencies": "^10.2.6"
+      },
+      "node_modules/glob": {
+        "dependencies": "^11.0.5"
+      }
+    }
+  }
+};
+
 const reviewedBuildToolAdvisories = {
   "decode-uri-component:1243857": {
     "packages": {
@@ -128,121 +159,119 @@ const reviewedBuildToolAdvisories = {
       }
     }
   },
-  "minimatch:1244623": {
+  "minimatch:1244623": reviewedMinimatchTree,
+  // @expo/fingerprint 0.20.17 still requires minimatch ^10.2.6 (GHSA-c859-jr93-m5j4); build-only.
+  "minimatch:1251034": reviewedMinimatchTree,
+  // Only viem 2.55.19 (unused Clerk wallet SDK path) still pins ws 8.21.0 (GHSA-37g9-w4hg-h9qr);
+  // all other ws copies are patched (7.5.14 / 8.23.1).
+  "ws:1251030": {
     "packages": {
-      "node_modules/@expo/fingerprint": {
-        "version": "0.20.16",
-        "integrity": "sha512-tkucXfg9UoYu6D9evLR3QkC1GYtDqWF5HPudwST6Yz4m/Br7LomCG6MRNpzGJJn8RtDXdkPsk9dXyVIJR8PlWA=="
+      "node_modules/@react-native/dev-middleware": {
+        "version": "0.86.3",
+        "integrity": "sha512-LiEPTqTg/63bYUnrPyHLfjTDCNhA/+CUqI1+DsA9tYyewtSbULd5awsva6SgE10I+2iMhgKXS3ymkhU/kSCrGA=="
       },
-      "node_modules/glob": {
-        "version": "14.0.6",
-        "integrity": "sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw=="
+      "node_modules/@solana/rpc-subscriptions-channel-websocket": {
+        "version": "7.1.1",
+        "integrity": "sha512-DRakQwjJsvbLDMDafMC9hM82YotUwSnrzqUDsrm6+e4YpKvzjXCyWlQ9kDJtrYeAA15sNVRpfs4L9Y7SoiWgrw=="
       },
-      "node_modules/glob/node_modules/minimatch": {
-        "version": "11.0.8",
-        "integrity": "sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig=="
+      "node_modules/@solana/rpc-subscriptions-channel-websocket/node_modules/ws": {
+        "version": "8.23.1",
+        "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="
       },
-      "node_modules/minimatch": {
-        "version": "10.2.6",
-        "integrity": "sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A=="
+      "node_modules/expo/node_modules/@expo/cli": {
+        "version": "57.0.35",
+        "integrity": "sha512-Vn2HjwHPMq0JSqaRm/67GbPpYzecfTZ/dz/O3ghpmPodpgqmCed7ubq8LWmtKEzVObKqeqOm5e+RbVpBste36w=="
+      },
+      "node_modules/expo/node_modules/@expo/ws-tunnel": {
+        "version": "2.1.1",
+        "integrity": "sha512-Nh9AS0LvKNoO7eXbXL5SSASvDHwztosEdEwCAg40fUYBn7vD/jO1v5BCNcTCIzuvj08lMvm+VBLcvYPjmv2Z9w=="
+      },
+      "node_modules/expo/node_modules/ws": {
+        "version": "8.23.1",
+        "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="
+      },
+      "node_modules/isomorphic-ws": {
+        "version": "4.0.1",
+        "integrity": "sha512-BhBvN2MBpWTaSHdWRb/bwdZJ1WaehQ2L1KngkCkfLUGF0mAWAT1sQUQacEmQ0jXkFw/czDXPNQSL5u2/Krsz1w=="
+      },
+      "node_modules/isows": {
+        "version": "1.0.7",
+        "integrity": "sha512-I1fSfDCZL5P0v33sVqeTDSpcstAg/N+wF5HS033mogOVIp4B+oHC7oOCsA3axAbBSGTJ8QubbNmnIRN/h8U7hg=="
+      },
+      "node_modules/jayson": {
+        "version": "4.3.0",
+        "integrity": "sha512-AauzHcUcqs8OBnCHOkJY280VaTiCm57AbuO7lqzcw7JapGj50BisE3xhksye4zlTSR1+1tAz67wLTl8tEH1obQ=="
+      },
+      "node_modules/metro": {
+        "version": "0.84.5",
+        "integrity": "sha512-r1liLkyFZMVSEMNjU1CJU5pRzs3NdkxHqXS60O25c0rCIqAR+cGk7rPydw/g0WAIKVXojIBIF45yYBPagJGcgw=="
+      },
+      "node_modules/react-devtools-core": {
+        "version": "6.1.5",
+        "integrity": "sha512-ePrwPfxAnB+7hgnEr8vpKxL9cmnp7F322t8oqcPshbIQQhDKgFDW4tjhF2wjVbdXF9O/nyuy3sQWd9JGpiLPvA=="
+      },
+      "node_modules/react-native": {
+        "version": "0.86.3",
+        "integrity": "sha512-JR5s3bM9ezud+Mw24GlNXNfthqPIKwrQgPPJcam+L97t2sKjjEavhCzBn+fyqZZRcM5+XlhYxpTxVkK7e1n38Q=="
+      },
+      "node_modules/rpc-websockets": {
+        "version": "9.3.9",
+        "integrity": "sha512-2iQDaTB4g5fDB2ihrTFSJSibCEuxaRi1q7qTW7ZO9/M5/TC+ToHA4D9/ffNLEbAoHNNrcdeP05oATNk44SKZXA=="
+      },
+      "node_modules/rpc-websockets/node_modules/ws": {
+        "version": "8.23.1",
+        "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="
+      },
+      "node_modules/viem": {
+        "version": "2.55.19",
+        "integrity": "sha512-4QPIX0eYPLsOBk53NKswVMkQoxuP7GlOBnB4wM6dkDokREO4QENNc3bmyPKK1PBTViXh0TPJCHLjIuU20Qi3fg=="
+      },
+      "node_modules/viem/node_modules/ws": {
+        "version": "8.21.0",
+        "integrity": "sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g=="
+      },
+      "node_modules/ws": {
+        "version": "7.5.14",
+        "integrity": "sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug=="
       }
     },
     "declarations": {
-      "minimatch": {
-        "node_modules/@expo/fingerprint": {
-          "dependencies": "^10.2.6"
+      "ws": {
+        "node_modules/@react-native/dev-middleware": {
+          "dependencies": "^7.5.10"
         },
-        "node_modules/glob": {
-          "dependencies": "^11.0.5"
-        }
-      }
-    }
-  },
-  // Metro/Expo CLI and Vite file matching (GHSA-fc5q-39xc-vjpf); no patched release exists.
-  "picomatch:1247710": {
-    "packages": {
-      "node_modules/@expo/cli": {
-        "version": "57.0.34",
-        "integrity": "sha512-bVicshFxfoAupsxrFnR9MB8nU1w6Pv6kBiPro6PiFj6930WYe+ZFlTZsHDrKrdyZWWv75Tq8GWsYN+SDw+XTiA=="
-      },
-      "node_modules/@expo/cli/node_modules/picomatch": {
-        "version": "4.0.7",
-        "integrity": "sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA=="
-      },
-      "node_modules/@expo/metro-config": {
-        "version": "57.0.14",
-        "integrity": "sha512-kKC1A1W0Xwmdp7VwWxTvKchyPQM5+IZoYjy9iFa0ftq920MYSsPnCONGolOlrIKImfgJH2UIMXvAFmC6HnT+aw=="
-      },
-      "node_modules/@expo/metro-config/node_modules/picomatch": {
-        "version": "4.0.7",
-        "integrity": "sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA=="
-      },
-      "node_modules/jest-util": {
-        "version": "29.7.0",
-        "integrity": "sha512-z6EbKajIpqGKU56y5KBUgy1dt1ihhQJgWzUlZHArA/+X2ad7Cb5iF+AK1EWVL/Bo7Rz9uurpqw6SiBCefUbCGA=="
-      },
-      "node_modules/micromatch": {
-        "version": "4.0.8",
-        "integrity": "sha512-PXwfBhYu0hBCPw8Dn0E+WDYb7af3dSLVWKi3HGv84IdF4TyFoC0ysxFd0Goxw7nSv4T/PzEJQxsYsEiFCKo2BA=="
-      },
-      "node_modules/picomatch": {
-        "version": "2.3.2",
-        "integrity": "sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA=="
-      },
-      "node_modules/tinyglobby": {
-        "version": "0.2.17",
-        "integrity": "sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g=="
-      },
-      "node_modules/tinyglobby/node_modules/fdir": {
-        "version": "6.5.0",
-        "integrity": "sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg=="
-      },
-      "node_modules/tinyglobby/node_modules/picomatch": {
-        "version": "4.0.4",
-        "integrity": "sha512-QP88BAKvMam/3NxH6vj2o21R6MjxZUAd6nlwAS/pnGvN9IVLocLHxGYIzFhg6fUQ+5th6P4dv4eW9jX3DSIj7A=="
-      },
-      "node_modules/vite": {
-        "version": "8.2.1",
-        "integrity": "sha512-EU/eS7BH3XROHh2YnBefjM6DBKA6ZeMZEYQbj7NLWg5wHYlhB8B/Mayd5XsgWq+NFYccDOTemRpdETWR6Ka/lw=="
-      },
-      "node_modules/vite/node_modules/picomatch": {
-        "version": "4.0.5",
-        "integrity": "sha512-RvwwcruNjI1ncT5xRakeyS9Lf8lcItv34KD+aif+VH9kduAyfYBipGh12274xtenIPZ119/R9BdTBa8gAwSh0A=="
-      },
-      "node_modules/vitest": {
-        "version": "4.1.10",
-        "integrity": "sha512-R9jUTe5S4Qb0HCd4TNqpC7oGcrMssMRGXLW80ubjWsW9VH5GF8y1Y0SFLY9AbqSk6nt0PnOx4H4WNJYZ13GUPw=="
-      },
-      "node_modules/vitest/node_modules/picomatch": {
-        "version": "4.0.5",
-        "integrity": "sha512-RvwwcruNjI1ncT5xRakeyS9Lf8lcItv34KD+aif+VH9kduAyfYBipGh12274xtenIPZ119/R9BdTBa8gAwSh0A=="
-      }
-    },
-    "declarations": {
-      "picomatch": {
-        "node_modules/@expo/cli": {
-          "dependencies": "^4.0.4"
+        "node_modules/@solana/rpc-subscriptions-channel-websocket": {
+          "dependencies": "^8.21.0"
         },
-        "node_modules/@expo/metro-config": {
-          "dependencies": "^4.0.4"
+        "node_modules/expo/node_modules/@expo/cli": {
+          "dependencies": "^8.12.1"
         },
-        "node_modules/jest-util": {
-          "dependencies": "^2.2.3"
+        "node_modules/expo/node_modules/@expo/ws-tunnel": {
+          "peerDependencies": "^8.0.0"
         },
-        "node_modules/micromatch": {
-          "dependencies": "^2.3.1"
+        "node_modules/isomorphic-ws": {
+          "peerDependencies": "*"
         },
-        "node_modules/tinyglobby": {
-          "dependencies": "^4.0.4"
+        "node_modules/isows": {
+          "peerDependencies": "*"
         },
-        "node_modules/tinyglobby/node_modules/fdir": {
-          "peerDependencies": "^3 || ^4"
+        "node_modules/jayson": {
+          "dependencies": "^7.5.10"
         },
-        "node_modules/vite": {
-          "dependencies": "^4.0.5"
+        "node_modules/metro": {
+          "dependencies": "^7.5.10"
         },
-        "node_modules/vitest": {
-          "dependencies": "^4.0.3"
+        "node_modules/react-devtools-core": {
+          "dependencies": "^7"
+        },
+        "node_modules/react-native": {
+          "dependencies": "^7.5.10"
+        },
+        "node_modules/rpc-websockets": {
+          "dependencies": "^8.5.0"
+        },
+        "node_modules/viem": {
+          "dependencies": "8.21.0"
         }
       }
     }
