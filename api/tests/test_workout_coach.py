@@ -55,7 +55,7 @@ def streamed_provider(monkeypatch):
         def __init__(self, **kwargs):
             assert kwargs["timeout"] == 45
             assert isinstance(kwargs["transport"], httpx.AsyncHTTPTransport)
-            super().__init__(timeout=45, transport=httpx.MockTransport(handle))
+            super().__init__(**(kwargs | {"transport": httpx.MockTransport(handle)}))
 
         async def __aexit__(self, *args):
             try:
@@ -64,6 +64,9 @@ def streamed_provider(monkeypatch):
                 state.clients_closed += 1
 
     class Tracker:
+        async def mark_dispatched(self, request, **kwargs):
+            pass
+
         def __init__(self, **kwargs):
             self.model = kwargs["primary_model"]
             self.record = {"configuration": kwargs, "terminal": [], "exits": 0}
@@ -380,6 +383,9 @@ async def test_real_adapter_response_contract_and_safe_accounting(monkeypatch):
     captured, tracked = [], []
 
     class Tracker:
+        async def mark_dispatched(self, request, **kwargs):
+            pass
+
         def __init__(self, **kwargs):
             tracked.append(kwargs)
             self.model = kwargs["primary_model"]
@@ -452,6 +458,9 @@ async def test_provider_error_never_exposes_response_details(monkeypatch):
     monkeypatch.setattr(coach, "get_settings", lambda: configured)
 
     class Tracker:
+        async def mark_dispatched(self, request, **kwargs):
+            pass
+
         def __init__(self, **kwargs):
             self.model = "synthetic"
 

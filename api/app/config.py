@@ -85,6 +85,7 @@ class Settings(BaseSettings):
     ai_canary_percentages: dict[str, int] = Field(default_factory=dict)
     ai_model_pricing: dict[str, dict[str, float]] = Field(
         default_factory=lambda: {
+            "whisper-1": {"audio_per_minute": 0.006},
             "gpt-5.6-luna": {
                 "input_per_million": 0.20,
                 "cached_input_per_million": 0.02,
@@ -387,7 +388,7 @@ class Settings(BaseSettings):
             if not model_id.strip():
                 raise ValueError("AI pricing model IDs cannot be empty")
             required_prices = {"input_per_million", "output_per_million"}
-            if not required_prices.issubset(prices):
+            if prices.keys() != {"audio_per_minute"} and not required_prices.issubset(prices):
                 raise ValueError(f"AI pricing for {model_id} is missing required token rates")
             if any(price < 0 for price in prices.values()):
                 raise ValueError(f"AI pricing for {model_id} cannot contain negative rates")

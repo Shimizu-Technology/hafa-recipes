@@ -526,6 +526,17 @@ def _validate_provider_workout(raw: dict) -> list[str]:
     raise ExtractionFailure("provider_invalid_response")
 
 
+def _extraction_response(response, invocation):
+    try:
+        invocation.response = response.json()
+    except ValueError:
+        if response.status_code == 200:
+            raise
+    if response.status_code != 200:
+        raise ExtractionFailure("provider_http_error")
+    return invocation.response
+
+
 class ProductionExtractionProvider:
     """Shares configured model routing/accounting, not Recipes prompts or schemas."""
 
@@ -586,6 +597,7 @@ class ProductionExtractionProvider:
                 allow_canary=index == 0,
                 rollout_variant="fallback" if index else None,
                 fallback_reason=last_error if index else None,
+                require_dispatch=True,
             ) as invocation:
                 try:
                     async with self._guard(settings).attempt(
@@ -601,7 +613,8 @@ class ProductionExtractionProvider:
                     ) as paid:
                         async with httpx.AsyncClient(
                             timeout=CLASS_READ_TIMEOUT_SECONDS if source.class_parts else READ_TIMEOUT_SECONDS,
-                            transport=httpx.AsyncHTTPTransport(retries=0)
+                            transport=httpx.AsyncHTTPTransport(retries=0),
+                            event_hooks={"request": [invocation.mark_dispatched]},
                         ) as client:
                             response = await client.post(
                                 "https://api.openai.com/v1/chat/completions",
@@ -616,9 +629,7 @@ class ProductionExtractionProvider:
                                     "reasoning_effort": settings.openai_reasoning_effort,
                                 },
                             )
-                        if response.status_code != 200:
-                            raise ExtractionFailure("provider_http_error")
-                        data = response.json()
+                            data = _extraction_response(response, invocation)
                         choice = data["choices"][0]
                         if choice.get("finish_reason") != "stop" or choice["message"].get(
                             "refusal"
@@ -704,6 +715,7 @@ class ProductionExtractionProvider:
             capability="workout_extraction",
             primary_model=settings.workout_extraction_model,
             prompt_version=TRANSCRIPT_PROMPT_VERSION,
+            require_dispatch=True,
         ) as invocation:
             try:
                 async with self._guard(settings).attempt(
@@ -718,7 +730,9 @@ class ProductionExtractionProvider:
                     ),
                 ) as paid:
                     async with httpx.AsyncClient(
-                        timeout=READ_TIMEOUT_SECONDS, transport=httpx.AsyncHTTPTransport(retries=0)
+                        timeout=READ_TIMEOUT_SECONDS,
+                        transport=httpx.AsyncHTTPTransport(retries=0),
+                        event_hooks={"request": [invocation.mark_dispatched]},
                     ) as client:
                         response = await client.post(
                             "https://api.openai.com/v1/chat/completions",
@@ -733,9 +747,7 @@ class ProductionExtractionProvider:
                                 "reasoning_effort": settings.openai_reasoning_effort,
                             },
                         )
-                    if response.status_code != 200:
-                        raise ExtractionFailure("provider_http_error")
-                    data = response.json()
+                        data = _extraction_response(response, invocation)
                     choice = data["choices"][0]
                     if choice.get("finish_reason") != "stop" or choice["message"].get("refusal"):
                         raise ExtractionFailure("provider_incomplete_response")
@@ -762,6 +774,7 @@ class ProductionExtractionProvider:
     async def transcribe(self, path: str) -> str:
         if not self.enabled:
             raise ExtractionFailure("paid_provider_disabled")
+        from functools import partial
         from pathlib import Path
 
         from openai import AsyncOpenAI
@@ -800,6 +813,7 @@ class ProductionExtractionProvider:
             capability="workout_transcription",
             primary_model=settings.transcription_model,
             prompt_version="workout-audio-transcription-v1",
+            require_dispatch=True,
         ) as invocation:
             try:
                 async with self._guard(settings).attempt(
@@ -807,12 +821,19 @@ class ProductionExtractionProvider:
                     model=invocation.model,
                     envelope=envelope,
                 ) as paid:
-                    async with AsyncOpenAI(
-                        api_key=self._key(settings),
-                        base_url="https://api.openai.com/v1",
-                        max_retries=0,
-                        timeout=60,
-                    ) as client:
+                    mark_dispatched = partial(
+                        invocation.mark_dispatched, audio_duration_seconds=duration
+                    )
+                    async with (
+                        httpx.AsyncClient(event_hooks={"request": [mark_dispatched]}) as http_client,
+                        AsyncOpenAI(
+                            api_key=self._key(settings),
+                            base_url="https://api.openai.com/v1",
+                            max_retries=0,
+                            timeout=60,
+                            http_client=http_client,
+                        ) as client,
+                    ):
                         with Path(path).open("rb") as audio:
                             value = await client.audio.transcriptions.create(
                                 file=audio,

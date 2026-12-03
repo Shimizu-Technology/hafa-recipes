@@ -335,6 +335,9 @@ async def test_the_copy_is_one_primary_model_call_with_its_own_budget_reservatio
     monkeypatch.setattr(app.config, "get_settings", lambda: settings)
 
     class Tracker:
+        async def mark_dispatched(self, request, **kwargs):
+            pass
+
         def __init__(self, **values):
             self.model, self.prompt = values["primary_model"], values["prompt_version"]
 

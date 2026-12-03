@@ -771,6 +771,9 @@ async def test_production_fallback_tracks_workout_schema_no_actual_provider(monk
     attempts, payloads = [], []
 
     class Tracker:
+        async def mark_dispatched(self, request, **kwargs):
+            pass
+
         def __init__(self, **values):
             self.values = values
             self.model = values["primary_model"]

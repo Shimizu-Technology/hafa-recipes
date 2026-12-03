@@ -75,7 +75,7 @@ async def _events(response):
         raise CoachStreamFailure("stream_unterminated_event")
 
 
-async def completed_response(response, on_text_delta):
+async def completed_response(response, on_text_delta, *, capture_usage):
     """Return the authoritative completed response, forwarding only text deltas.
 
     Await the callback for backpressure. Consumers must discard provisional text
@@ -99,8 +99,12 @@ async def completed_response(response, on_text_delta):
                     raise CoachStreamFailure("stream_text_limit")
                 if delta:
                     await on_text_delta(delta)
-            elif kind == "response.completed":
+            elif kind in {"error", "response.completed", "response.failed", "response.incomplete"}:
                 result = event.get("response")
+                if isinstance(result, dict):
+                    capture_usage(result)
+                if kind != "response.completed":
+                    raise CoachStreamFailure("stream_incomplete")
                 if not isinstance(result, dict) or result.get("status") != "completed":
                     raise CoachStreamFailure("stream_incomplete")
                 usage = result.get("usage")
@@ -112,8 +116,6 @@ async def completed_response(response, on_text_delta):
                 if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_RESPONSE_BYTES:
                     raise CoachStreamFailure("stream_response_limit")
                 return result
-            elif kind in {"error", "response.failed", "response.incomplete"}:
-                raise CoachStreamFailure("stream_incomplete")
             # Reasoning, function arguments, output_text.done and other events
             # never become visible text. Normal response_parts validates final.
     raise CoachStreamFailure("stream_missing_completion")

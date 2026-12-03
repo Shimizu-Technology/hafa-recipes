@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import Any, Iterator
 from uuid import UUID, uuid4
 
@@ -153,7 +155,12 @@ def estimate_cost_microusd(
 
     settings = get_settings()
     prices = settings.ai_model_pricing.get(model)
-    if not prices or input_tokens is None or output_tokens is None:
+    if (
+        not prices
+        or not {"input_per_million", "output_per_million"} <= prices.keys()
+        or input_tokens is None
+        or output_tokens is None
+    ):
         return None
     cached = min(cached_input_tokens or 0, input_tokens)
     uncached = input_tokens - cached
@@ -175,6 +182,13 @@ def _safe_job_id(value: str | None) -> UUID | None:
         return None
 
 
+def _workouts_audio_cost(model: str, duration_seconds: float) -> int | None:
+    rate = get_settings().ai_model_pricing.get(model, {}).get("audio_per_minute")
+    if rate is None or not math.isfinite(rate) or rate <= 0:
+        return None
+    return round(Decimal(str(duration_seconds)) * Decimal(str(rate)) * 1_000_000 / 60)
+
+
 async def record_ai_invocation(
     *,
     capability: str,
@@ -188,6 +202,8 @@ async def record_ai_invocation(
     latency_ms: int,
     response: Any = None,
     extra_cost_microusd: int = 0,
+    workouts_usage: bool = False,
+    audio_duration_seconds: float | None = None,
 ) -> None:
     """Persist and log only allowlisted operational metadata."""
 
@@ -196,14 +212,28 @@ async def record_ai_invocation(
 
     context = current_ai_context()
     usage = extract_token_usage(response)
-    cost = estimate_cost_microusd(
-        model,
-        **{
-            "input_tokens": usage["input_tokens"],
-            "cached_input_tokens": usage["cached_input_tokens"],
-            "output_tokens": usage["output_tokens"],
-        },
-    )
+    priced_model = model
+    if workouts_usage and audio_duration_seconds is None:
+        reported_model = _value(response, "model")
+        priced_model = (
+            reported_model if isinstance(reported_model, str) and 0 < len(reported_model) <= 96
+            else None
+        )
+        model = priced_model or model
+        usage = {
+            key: value if type(value) is int and 0 <= value <= 2_147_483_647 else None
+            for key, value in usage.items()
+        }
+    cost = None
+    if audio_duration_seconds is not None:
+        cost = _workouts_audio_cost(model, audio_duration_seconds)
+    elif priced_model:
+        cost = estimate_cost_microusd(
+            priced_model,
+            input_tokens=usage["input_tokens"],
+            cached_input_tokens=usage["cached_input_tokens"],
+            output_tokens=usage["output_tokens"],
+        )
     if cost is not None:
         cost += extra_cost_microusd  # Priced per call rather than per token, such as a web search.
     provider_request_id = _value(response, "id")
@@ -244,6 +274,8 @@ async def record_ai_invocation(
         **usage,
         "estimated_cost_microusd": cost,
     }
+    if audio_duration_seconds is not None:
+        safe_log["audio_duration_seconds"] = audio_duration_seconds
     logger.info(json.dumps(safe_log, separators=(",", ":"), sort_keys=True))
     try:
         async with AsyncSessionLocal() as db:
@@ -276,6 +308,7 @@ class AIInvocationTracker:
         fallback_reason: str | None = None,
         allow_canary: bool = True,
         rollout_variant: str | None = None,
+        require_dispatch: bool = False,
     ):
         """Select the model and initialize a failure-safe attempt outcome."""
 
@@ -294,6 +327,9 @@ class AIInvocationTracker:
         self.error_code: str | None = "unclassified_provider_error"
         self.response: Any = None
         self.extra_cost_microusd = 0
+        self.require_dispatch = require_dispatch
+        self._dispatched = False
+        self._audio_duration_seconds: float | None = None
         self._started = 0.0
 
     async def __aenter__(self) -> "AIInvocationTracker":
@@ -301,6 +337,11 @@ class AIInvocationTracker:
 
         self._started = time.perf_counter()
         return self
+
+    async def mark_dispatched(self, _request, *, audio_duration_seconds: float | None = None) -> None:
+        """HTTPX request hook, called after request preparation and before transport."""
+        self._dispatched = True
+        self._audio_duration_seconds = audio_duration_seconds
 
     def succeed(self, response: Any = None) -> None:
         """Mark the validated provider attempt successful."""
@@ -312,7 +353,9 @@ class AIInvocationTracker:
     def fail(self, error_code: str, response: Any = None) -> None:
         """Mark the provider attempt as a bounded known failure."""
 
-        self.response = response
+        # A Workouts response may already have supplied usage before validation failed.
+        if response is not None or not self.require_dispatch:
+            self.response = response
         self.status = "failed"
         self.error_code = error_code[:64]
 
@@ -326,10 +369,18 @@ class AIInvocationTracker:
     async def __aexit__(self, exc_type, exc, traceback) -> bool:
         """Persist privacy-safe provenance and never suppress caller errors."""
 
+        if self.require_dispatch and not self._dispatched:
+            return False
         if exc is not None and self.error_code == "unclassified_provider_error":
             self.status = "provider_error"
             self.error_code = type(exc).__name__[:64]
         latency_ms = round((time.perf_counter() - self._started) * 1000)
+        accounting = {}
+        if self.require_dispatch:
+            accounting = {
+                "workouts_usage": True,
+                "audio_duration_seconds": self._audio_duration_seconds,
+            }
         await record_ai_invocation(
             capability=self.capability,
             model=self.model,
@@ -342,6 +393,7 @@ class AIInvocationTracker:
             latency_ms=latency_ms,
             response=self.response,
             extra_cost_microusd=self.extra_cost_microusd,
+            **accounting,
         )
         return False
 
