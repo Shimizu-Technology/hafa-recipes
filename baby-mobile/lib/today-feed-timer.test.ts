@@ -346,6 +346,15 @@ describe("Baby's here?", () => {
     (liveRow.props.onPress as () => void)();
     expect(scope.push).toHaveBeenCalledWith("/contractions");
   });
+  it("drops the Today contraction row at the exact 30-minute expiry without waiting for the 30-second clock", async () => {
+    const account = due();
+    const startedAt = new Date(start.getTime() - (29 * 60 + 50) * 1000);
+    account.records = [optimisticRecord({ id: "c-expiring", kind: "contraction", child_id: "baby", title: "Contraction", body: "", occurred_at: startedAt.toISOString(), data: {} })];
+    await render();
+    expect(find("Row", (p) => p.title === "Contraction timing now")).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    expect(find("Row", (p) => p.title === "Contraction timing now")).toHaveLength(0);
+  });
 });
 
 it("keeps child B's routine out of child A's Today summary when Everything is selected", async () => {

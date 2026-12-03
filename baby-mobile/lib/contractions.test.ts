@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contractionDetail, contractionLimit, doctorNote, hourLine, lastHour, ownContractions, recentGapLimit, runningContractions, runningGap, secondsWords, sinceLastContraction, withGaps } from "./contractions";
+import { contractionDetail, contractionLimit, doctorNote, hourLine, isContractionTiming, lastHour, ownContractions, recentGapLimit, runningContractions, runningGap, secondsWords, sinceLastContraction, withGaps } from "./contractions";
 import { contractionGuidance } from "./medical-wording";
 import { optimisticRecord, type BabyRecord } from "./models";
 
@@ -9,6 +9,10 @@ const row = (id: string, start: string, end?: string, child: string | null = "ba
 
 describe("timing", () => {
   it("is running only while the newest has no end, and not forever", () => {
+    expect(isContractionTiming(row("a", at(0)), new Date(at(1)))).toBe(true);
+    expect(isContractionTiming(row("a", at(0), at(1)), new Date(at(2)))).toBe(false);
+    expect(isContractionTiming(row("a", at(0)), new Date(new Date(at(0)).getTime() + contractionLimit))).toBe(false);
+    expect(isContractionTiming(optimisticRecord({ id: "s", kind: "sleep", title: "Sleep", body: "", child_id: "baby", occurred_at: at(0), data: {} }), new Date(at(1)))).toBe(false);
     expect(runningContractions([row("a", at(0))], "baby", new Date(at(1))).map((r) => r.id)).toEqual(["a"]);
     expect(runningContractions([row("a", at(0), at(1))], "baby", new Date(at(2)))).toEqual([]);
     expect(runningContractions([row("a", at(0))], "baby", new Date(new Date(at(0)).getTime() + contractionLimit))).toEqual([]);

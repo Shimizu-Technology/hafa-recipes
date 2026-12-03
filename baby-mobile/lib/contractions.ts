@@ -11,9 +11,15 @@ const time = (iso: string) => new Date(iso).getTime();
 export function ownContractions(rows: readonly BabyRecord[], childId: string | null) {
   return rows.filter((row) => row.kind === "contraction" && row.child_id === childId).sort(newestFirst);
 }
+/** Whether this contraction is still within the live timing window (unended and under 30 minutes old). */
+export function isContractionTiming(row: BabyRecord, now = new Date()) {
+  if (row.kind !== "contraction" || row.data.end_at) return false;
+  const elapsed = now.getTime() - time(row.occurred_at);
+  return Number.isFinite(elapsed) && elapsed < contractionLimit;
+}
 /** Every contraction still being timed, newest first. Two phones can each start one, and none is hidden. */
 export function runningContractions(rows: readonly BabyRecord[], childId: string | null, now = new Date()) {
-  return ownContractions(rows, childId).filter((row) => !row.data.end_at && now.getTime() - time(row.occurred_at) < contractionLimit);
+  return ownContractions(rows, childId).filter((row) => isContractionTiming(row, now));
 }
 /** How long one lasted, in seconds. Nothing without an end. */
 export function lasted(row: BabyRecord) {
@@ -68,7 +74,7 @@ export function hourLine({ count, averageSeconds, averageApart }: ReturnType<typ
 export function contractionDetail(row: BabyRecord, now = new Date()) {
   const seconds = lasted(row);
   if (seconds !== undefined) return secondsWords(seconds);
-  return now.getTime() - time(row.occurred_at) < contractionLimit ? "Timing now" : "No end time";
+  return isContractionTiming(row, now) ? "Timing now" : "No end time";
 }
 
 export const doctorNoteTitle = "What my doctor told me";

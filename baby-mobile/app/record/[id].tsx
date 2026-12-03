@@ -8,7 +8,7 @@ import { Redirect, router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { careSummary, duration, friendlyTime, isCare, summaryHoldsTitle } from "@/lib/care-format";
-import { contractionDetail, contractionLimit, lasted, secondsWords } from "../../lib/contractions";
+import { contractionDetail, contractionLimit, isContractionTiming, lasted, secondsWords } from "../../lib/contractions";
 import { queueSessionAction } from "../../lib/quick-care";
 import { feedOverdue, feedProgress } from "@/lib/feed-reducer";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
@@ -94,14 +94,15 @@ export default function RecordDetail() {
   }
   async function stopContraction() {
     if (!record || stopping.current) return;
-    if (record.kind !== "contraction" || record.data.end_at || Date.now() - new Date(record.occurred_at).getTime() >= contractionLimit) {
+    const finishedAt = new Date();
+    if (!isContractionTiming(record, finishedAt)) {
       setContractionTick((n) => n + 1);
       return;
     }
     stopping.current = true;
     setError("");
     try {
-      const actionId = await queueSessionAction(b, record.id, { action: "finish", at: new Date().toISOString() });
+      const actionId = await queueSessionAction(b, record.id, { action: "finish", at: finishedAt.toISOString() });
       toast("Stopped", {
         label: "Undo",
         onPress: async () => {
@@ -211,7 +212,7 @@ export default function RecordDetail() {
       {record.kind === "contraction" && (() => {
         const now = new Date(),
           seconds = lasted(record),
-          timing = !data.end_at && now.getTime() - new Date(record.occurred_at).getTime() < contractionLimit;
+          timing = isContractionTiming(record, now);
         return (
           <Card tone="hero">
             <Copy kind="heading">{data.end_at ? "Contraction" : contractionDetail(record, now)}</Copy>

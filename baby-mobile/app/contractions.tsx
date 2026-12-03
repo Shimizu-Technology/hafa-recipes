@@ -1,9 +1,9 @@
 import { HealthNote } from "../components/health-note";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contractionDetail, hourLine, lastHour, ownContractions, runningContractions, runningGap, secondsWords, sinceLastContraction, withGaps } from "@/lib/contractions";
+import { contractionDetail, hourLine, isContractionTiming, lastHour, ownContractions, runningContractions, runningGap, secondsWords, sinceLastContraction, withGaps } from "@/lib/contractions";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { cdcWarningSignsLine, cdcWarningSignsSource, cdcWarningSignsUrl, contractionGuidance, contractionSourceUrl, pretermSourceUrl, medlinePretermSourceUrl } from "@/lib/medical-wording";
 import { careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
@@ -22,6 +22,7 @@ import { SyncStatus } from "@/components/sync-status";
 /** One big target, half asleep and mid-contraction: the first tap starts the clock, the next stops it. Each one saves. */
 export default function Contractions() {
   const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), minute = useMinuteClock(),
+    [, setExpiryTick] = useState(0),
     timeZone = b.state.bootstrap!.profile.timezone,
     today = profileToday(minute, timeZone),
     child = timingChild(b.state, today),
@@ -29,7 +30,8 @@ export default function Contractions() {
     care = useTodayCare({ kinds: ["contraction"], limit: 100, child: childId }),
     rows = ownContractions(care.all, childId),
     // Always ticking: the last hour keeps moving after a stop, as older ones drop out of it.
-    now = useSecondClock(true),
+    tickNow = useSecondClock(true),
+    now = new Date(Math.max(tickNow.getTime(), Date.now())),
     [running, ...others] = runningContractions(rows, childId, now),
     writing = useRef(false),
     week = child?.due_date ? pregnancyProgress(child.due_date, today)?.week : undefined,
@@ -48,10 +50,17 @@ export default function Contractions() {
     finally { writing.current = false; }
   }
   /** Its own durable change, so two phones stopping the same one never conflict. Undo takes back this stop. */
-  const stop = (row: BabyRecord) => save(async () => {
-    const id = await queueSessionAction(b, row.id, { action: "finish", at: new Date().toISOString() });
-    return () => queueSessionAction(b, row.id, { action: "undo", target: id, at: new Date().toISOString() });
-  }, "Stopped");
+  const stop = (row: BabyRecord) => {
+    const finishedAt = new Date();
+    if (!isContractionTiming(row, finishedAt)) {
+      setExpiryTick((n) => n + 1);
+      return Promise.resolve();
+    }
+    return save(async () => {
+      const id = await queueSessionAction(b, row.id, { action: "finish", at: finishedAt.toISOString() });
+      return () => queueSessionAction(b, row.id, { action: "undo", target: id, at: new Date().toISOString() });
+    }, "Stopped");
+  };
   const toggle = () => running ? stop(running) : save(() => logCare(b, careWrite("contraction", childId, {}, new Date())), "Started");
   const elapsed = running ? secondsWords((now.getTime() - new Date(running.occurred_at).getTime()) / 1000) : "";
   const apartNow = running ? runningGap(rows, running) : undefined;
@@ -62,7 +71,7 @@ export default function Contractions() {
       ? [`${secondsWords(recent.sinceStart)} since last start`, recent.lastDuration !== undefined ? `last ${secondsWords(recent.lastDuration)}` : ""].filter(Boolean).join(" · ")
       : "";
   return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back>
-    <PressTarget accessibilityRole="button" accessibilityLabel={running ? [`Stop. Timing, started ${friendlyTime(running.occurred_at, minute, timeZone)}`, subline].filter(Boolean).join(". ") : subline ? `Start. ${subline}` : "Start"} accessibilityHint="Saves straight away" onPress={() => void toggle()}
+    <PressTarget accessibilityRole="button" accessibilityLabel={running ? [`Stop. Timing, ${elapsed}, started ${friendlyTime(running.occurred_at, minute, timeZone)}`, subline].filter(Boolean).join(". ") : subline ? `Start. ${subline}` : "Start"} accessibilityHint="Saves straight away" onPress={() => void toggle()}
       style={{ minHeight: 172, borderRadius: radii.card, alignItems: "center", justifyContent: "center", gap: 4, padding: 16, backgroundColor: c.addFill }}>
       <Text key={fontScale} maxFontSizeMultiplier={1.5} style={{ fontFamily: fonts.display, fontSize: 48, lineHeight: 56, color: c.onAdd }}>{running ? "Stop" : "Start"}</Text>
       {!!running && <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 22, lineHeight: 28, color: c.onAdd, fontVariant: ["tabular-nums"] }}>{elapsed}</Text>}
