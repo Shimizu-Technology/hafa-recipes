@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PostHogOptions } from 'posthog-react-native';
 
 const mocks = vi.hoisted(() => ({
+  load: vi.fn<() => Promise<void>>(),
   init: vi.fn<(key: string, options: PostHogOptions) => void>(),
   capture: vi.fn(),
   identify: vi.fn(),
@@ -17,29 +18,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('react-native', () => ({ Platform: mocks.platform }));
 vi.mock('@react-native-async-storage/async-storage', () => ({ default: mocks.storage }));
-vi.mock('posthog-react-native', () => ({
-  PostHogPersistedProperty: { Queue: 'queue' },
-  default: class {
-    optedOut = true;
-    capture = mocks.capture;
-    identify = mocks.identify;
-    optIn = mocks.optIn;
-    optOut = mocks.optOut;
-    ready = mocks.ready;
-    setPersistedProperty = mocks.setPersistedProperty;
-    fetch(...args: unknown[]) {
-      return mocks.fetch(...args);
-    }
-
-    constructor(key: string, options: PostHogOptions) {
-      mocks.init(key, options);
-      mocks.client = this as unknown as typeof mocks.client;
-    }
-  },
-}));
 
 async function flushCapture() {
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await vi.dynamicImportSettled();
 }
 
 beforeEach(() => {
@@ -48,6 +29,31 @@ beforeEach(() => {
   mocks.platform.OS = 'ios';
   mocks.client = undefined;
   mocks.ready.mockResolvedValue(undefined);
+  mocks.load.mockResolvedValue(undefined);
+  vi.doMock('posthog-react-native', async () => {
+    await mocks.load();
+    return {
+      PostHogPersistedProperty: { Queue: 'queue' },
+      default: class {
+        optedOut = true;
+        capture = mocks.capture;
+        identify = mocks.identify;
+        optIn = mocks.optIn;
+        optOut = mocks.optOut;
+        ready = mocks.ready;
+        setPersistedProperty = mocks.setPersistedProperty;
+        fetch(...args: unknown[]) {
+          return mocks.fetch(...args);
+        }
+
+        constructor(key: string, options: PostHogOptions) {
+          mocks.init(key, options);
+          mocks.client = this as unknown as typeof mocks.client;
+        }
+      },
+    };
+  });
+
   mocks.storage.getItem.mockResolvedValue(null);
   mocks.storage.setItem.mockResolvedValue(undefined);
   vi.stubGlobal('__DEV__', false);
@@ -56,6 +62,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.doUnmock('posthog-react-native');
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -73,6 +80,7 @@ describe('Recipes usage analytics', () => {
     const analytics = await import('./usageAnalytics');
     analytics.captureUsageScreen('recipe/[id]');
     await flushCapture();
+    expect(mocks.load).not.toHaveBeenCalled();
     expect(mocks.init).not.toHaveBeenCalled();
     expect(mocks.storage.getItem).not.toHaveBeenCalled();
   });
@@ -82,6 +90,7 @@ describe('Recipes usage analytics', () => {
     const analytics = await import('./usageAnalytics');
     analytics.captureUsageAction('cook_mode_started');
     await flushCapture();
+    expect(mocks.load).not.toHaveBeenCalled();
     expect(mocks.init).not.toHaveBeenCalled();
     expect(mocks.capture).not.toHaveBeenCalled();
   });
@@ -91,9 +100,26 @@ describe('Recipes usage analytics', () => {
     mocks.storage.getItem.mockReturnValue(new Promise(resolve => { resolvePreference = resolve; }));
     const analytics = await import('./usageAnalytics');
     analytics.captureUsageScreen('recipe/[id]');
+    expect(mocks.load).not.toHaveBeenCalled();
     expect(mocks.init).not.toHaveBeenCalled();
     resolvePreference('false');
     await flushCapture();
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(mocks.init).not.toHaveBeenCalled();
+    expect(mocks.capture).not.toHaveBeenCalled();
+  });
+
+  it('rechecks consent when an opt-out happens during SDK loading', async () => {
+    let finishLoad!: () => void;
+    mocks.load.mockReturnValue(new Promise(resolve => { finishLoad = resolve; }));
+    const analytics = await import('./usageAnalytics');
+    analytics.captureUsageScreen('recipe/[id]');
+    await vi.waitFor(() => expect(mocks.load).toHaveBeenCalledOnce());
+
+    await analytics.setUsageAnalyticsPreference(false);
+    finishLoad();
+    await flushCapture();
+
     expect(mocks.init).not.toHaveBeenCalled();
     expect(mocks.capture).not.toHaveBeenCalled();
   });

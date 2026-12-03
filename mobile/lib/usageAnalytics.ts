@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
-import PostHog, { PostHogPersistedProperty, type PostHogOptions } from 'posthog-react-native';
+import type { PostHog, PostHogOptions } from 'posthog-react-native';
 
 const HOST = 'https://us.i.posthog.com';
 const CAPTURE_URL = `${HOST}/i/v1/analytics/events`;
@@ -50,7 +50,8 @@ const DEVICE_PROPERTIES = [
 let enabled = false;
 let preference: Promise<boolean> | undefined;
 let consentRevision = 0;
-let client: PostHog | undefined;
+let sdkModule: Promise<typeof import('posthog-react-native')> | undefined;
+let client: ReturnType<typeof createClient> | undefined;
 let clientReady: Promise<void> | undefined;
 
 export function loadUsageAnalyticsPreference() {
@@ -86,10 +87,10 @@ async function savePreference(next: boolean) {
   }
 }
 
-async function optOut(instance: PostHog) {
+async function optOut(instance: NonNullable<typeof client>) {
   await instance.ready();
   // The SDK opt-out stops capture but can retain events already in its queue.
-  instance.setPersistedProperty(PostHogPersistedProperty.Queue, null);
+  instance.discardQueue();
   await instance.optOut();
 }
 
@@ -122,57 +123,73 @@ const beforeSend: NonNullable<PostHogOptions['before_send']> = (event) => {
   };
 };
 
-class RecipesPostHog extends PostHog {
-  override async reloadRemoteConfigAsync() {
-    // React Native's SDK always loads remote config at startup.
-    return undefined;
+function createClient(key: string, sdk: typeof import('posthog-react-native')) {
+  const { default: PostHogClient, PostHogPersistedProperty } = sdk;
+  class RecipesPostHog extends PostHogClient {
+    discardQueue() {
+      this.setPersistedProperty(PostHogPersistedProperty.Queue, null);
+    }
+
+    override async reloadRemoteConfigAsync() {
+      // React Native's SDK always loads remote config at startup.
+      return undefined;
+    }
+
+    override async fetch(...args: Parameters<PostHog['fetch']>) {
+      // Check again at the network boundary, including delayed sends and retries.
+      if (!enabled || args[0] !== CAPTURE_URL || args[1].method !== 'POST') {
+        return new Response(null, { status: 204 });
+      }
+      return super.fetch(...args);
+    }
   }
 
-  override async fetch(...args: Parameters<PostHog['fetch']>) {
-    // Check again at the network boundary, including delayed sends and retries.
-    if (!enabled || args[0] !== CAPTURE_URL || args[1].method !== 'POST') {
-      return new Response(null, { status: 204 });
-    }
-    return super.fetch(...args);
-  }
+  return new RecipesPostHog(key, {
+    host: HOST,
+    persistence: 'file',
+    customStorage: AsyncStorage,
+    defaultOptIn: false,
+    personProfiles: 'never',
+    disableGeoip: true,
+    captureAppLifecycleEvents: false,
+    enableSessionReplay: false,
+    disableRemoteFeatureFlags: true,
+    preloadFeatureFlags: false,
+    disableSurveys: true,
+    setDefaultPersonProperties: false,
+    capturePushNotificationSubscriptions: false,
+    capturePushNotificationOpened: false,
+    rageClickConfig: { enabled: false },
+    errorTracking: { autocapture: false },
+    // In this SDK version the Expo device peer populates $device_name
+    // from modelName. Send it only as the device model.
+    customAppProperties: ({ $device_name: model, ...properties }) =>
+      deviceProperties({ ...properties, $device_model: model }),
+    before_send: beforeSend,
+  });
 }
 
 function capture(event: '$screen' | Action, screen?: string) {
   const key = process.env.EXPO_PUBLIC_POSTHOG_KEY?.trim();
-  if (__DEV__ || process.env.EXPO_PUBLIC_APP_ENV !== 'production' ||
+  if (process.env.EXPO_PUBLIC_APP_ENV !== 'production' || __DEV__ ||
       (Platform.OS !== 'ios' && Platform.OS !== 'android') || !key?.startsWith('phc_')) return;
 
   const revision = consentRevision;
   void (async () => {
     if (!(await loadUsageAnalyticsPreference()) || !enabled || revision !== consentRevision) return;
     if (!client) {
-      client = new RecipesPostHog(key, {
-        host: HOST,
-        persistence: 'file',
-        customStorage: AsyncStorage,
-        defaultOptIn: false,
-        personProfiles: 'never',
-        disableGeoip: true,
-        captureAppLifecycleEvents: false,
-        enableSessionReplay: false,
-        disableRemoteFeatureFlags: true,
-        preloadFeatureFlags: false,
-        disableSurveys: true,
-        setDefaultPersonProperties: false,
-        capturePushNotificationSubscriptions: false,
-        capturePushNotificationOpened: false,
-        rageClickConfig: { enabled: false },
-        errorTracking: { autocapture: false },
-        // In this SDK version the Expo device peer populates $device_name
-        // from modelName. Send it only as the device model.
-        customAppProperties: ({ $device_name: model, ...properties }) =>
-          deviceProperties({ ...properties, $device_model: model }),
-        before_send: beforeSend,
-      });
-      const instance = client;
-      clientReady = instance.ready().then(async () => {
-        if (enabled && instance.optedOut) await instance.optIn();
-      });
+      sdkModule ??= import('posthog-react-native');
+      const sdk = await sdkModule;
+      if (!enabled || revision !== consentRevision) return;
+
+      // Other captures may have initialized the client while this import was pending.
+      if (!client) {
+        const instance = createClient(key, sdk);
+        client = instance;
+        clientReady = instance.ready().then(async () => {
+          if (enabled && instance.optedOut) await instance.optIn();
+        });
+      }
     }
     await clientReady;
     if (enabled && revision === consentRevision) {
