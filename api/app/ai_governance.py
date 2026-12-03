@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -189,6 +190,20 @@ def _workouts_audio_cost(model: str, duration_seconds: float) -> int | None:
     return round(Decimal(str(duration_seconds)) * Decimal(str(rate)) * 1_000_000 / 60)
 
 
+def _workouts_models(selected_model: str, response: Any) -> tuple[str, str | None]:
+    reported = _value(response, "model")
+    reported = reported.strip() if isinstance(reported, str) else ""
+    if not reported:
+        return selected_model, selected_model
+    if len(reported) > 96:
+        return selected_model, None
+    if reported.startswith(selected_model):
+        suffix = reported[len(selected_model):]
+        if not suffix or re.fullmatch(r"-[0-9]{4}-[0-9]{2}-[0-9]{2}", suffix):
+            return reported, selected_model
+    return reported, reported
+
+
 async def record_ai_invocation(
     *,
     capability: str,
@@ -214,12 +229,7 @@ async def record_ai_invocation(
     usage = extract_token_usage(response)
     priced_model = model
     if workouts_usage and audio_duration_seconds is None:
-        reported_model = _value(response, "model")
-        priced_model = (
-            reported_model if isinstance(reported_model, str) and 0 < len(reported_model) <= 96
-            else None
-        )
-        model = priced_model or model
+        model, priced_model = _workouts_models(model, response)
         usage = {
             key: value if type(value) is int and 0 <= value <= 2_147_483_647 else None
             for key, value in usage.items()
@@ -309,6 +319,7 @@ class AIInvocationTracker:
         allow_canary: bool = True,
         rollout_variant: str | None = None,
         require_dispatch: bool = False,
+        workouts_usage: bool = False,
     ):
         """Select the model and initialize a failure-safe attempt outcome."""
 
@@ -326,8 +337,11 @@ class AIInvocationTracker:
         self.status = "provider_error"
         self.error_code: str | None = "unclassified_provider_error"
         self.response: Any = None
+        # Provider metadata observed before outcome validation can survive a failure.
+        self.observed_response: Any = None
         self.extra_cost_microusd = 0
         self.require_dispatch = require_dispatch
+        self.workouts_usage = workouts_usage
         self._dispatched = False
         self._audio_duration_seconds: float | None = None
         self._started = 0.0
@@ -353,9 +367,7 @@ class AIInvocationTracker:
     def fail(self, error_code: str, response: Any = None) -> None:
         """Mark the provider attempt as a bounded known failure."""
 
-        # A Workouts response may already have supplied usage before validation failed.
-        if response is not None or not self.require_dispatch:
-            self.response = response
+        self.response = response
         self.status = "failed"
         self.error_code = error_code[:64]
 
@@ -376,7 +388,7 @@ class AIInvocationTracker:
             self.error_code = type(exc).__name__[:64]
         latency_ms = round((time.perf_counter() - self._started) * 1000)
         accounting = {}
-        if self.require_dispatch:
+        if self.workouts_usage:
             accounting = {
                 "workouts_usage": True,
                 "audio_duration_seconds": self._audio_duration_seconds,
@@ -391,7 +403,7 @@ class AIInvocationTracker:
             status=self.status,
             error_code=self.error_code,
             latency_ms=latency_ms,
-            response=self.response,
+            response=self.response if self.response is not None else self.observed_response,
             extra_cost_microusd=self.extra_cost_microusd,
             **accounting,
         )

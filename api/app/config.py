@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from functools import lru_cache
+from math import isfinite
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -390,6 +391,8 @@ class Settings(BaseSettings):
             required_prices = {"input_per_million", "output_per_million"}
             if prices.keys() != {"audio_per_minute"} and not required_prices.issubset(prices):
                 raise ValueError(f"AI pricing for {model_id} is missing required token rates")
+            if any(not isfinite(price) for price in prices.values()):
+                raise ValueError(f"AI pricing for {model_id} must be finite")
             if any(price < 0 for price in prices.values()):
                 raise ValueError(f"AI pricing for {model_id} cannot contain negative rates")
         if self.job_worker_poll_seconds <= 0:

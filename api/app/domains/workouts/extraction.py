@@ -528,13 +528,13 @@ def _validate_provider_workout(raw: dict) -> list[str]:
 
 def _extraction_response(response, invocation):
     try:
-        invocation.response = response.json()
+        invocation.observed_response = response.json()
     except ValueError:
         if response.status_code == 200:
             raise
     if response.status_code != 200:
         raise ExtractionFailure("provider_http_error")
-    return invocation.response
+    return invocation.observed_response
 
 
 class ProductionExtractionProvider:
@@ -598,6 +598,7 @@ class ProductionExtractionProvider:
                 rollout_variant="fallback" if index else None,
                 fallback_reason=last_error if index else None,
                 require_dispatch=True,
+                workouts_usage=True,
             ) as invocation:
                 try:
                     async with self._guard(settings).attempt(
@@ -716,6 +717,7 @@ class ProductionExtractionProvider:
             primary_model=settings.workout_extraction_model,
             prompt_version=TRANSCRIPT_PROMPT_VERSION,
             require_dispatch=True,
+            workouts_usage=True,
         ) as invocation:
             try:
                 async with self._guard(settings).attempt(
@@ -814,6 +816,7 @@ class ProductionExtractionProvider:
             primary_model=settings.transcription_model,
             prompt_version="workout-audio-transcription-v1",
             require_dispatch=True,
+            workouts_usage=True,
         ) as invocation:
             try:
                 async with self._guard(settings).attempt(
@@ -825,7 +828,10 @@ class ProductionExtractionProvider:
                         invocation.mark_dispatched, audio_duration_seconds=duration
                     )
                     async with (
-                        httpx.AsyncClient(event_hooks={"request": [mark_dispatched]}) as http_client,
+                        httpx.AsyncClient(
+                            transport=httpx.AsyncHTTPTransport(retries=0),
+                            event_hooks={"request": [mark_dispatched]},
+                        ) as http_client,
                         AsyncOpenAI(
                             api_key=self._key(settings),
                             base_url="https://api.openai.com/v1",

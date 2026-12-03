@@ -216,9 +216,10 @@ class ProductionCoachProvider:
             prompt_version=PROMPT_VERSION,
             schema_version="coach-tools-2",
             require_dispatch=True,
+            workouts_usage=True,
         ) as invocation:
             def capture_usage(data):
-                invocation.response = normalize_usage(data)
+                invocation.observed_response = normalize_usage(data)
 
             try:
                 guard = self._budget_guard or provider_budget(settings)
@@ -275,7 +276,7 @@ class ProductionCoachProvider:
                         raise CoachFailure("provider_incomplete")
                     response_parts(data, allow_tools=bool(tools))
                     paid.complete(outcome="success")
-                    invocation.succeed(invocation.response)
+                    invocation.succeed(invocation.observed_response)
                     return data
             except BudgetError as exc:
                 invocation.fail(exc.code)

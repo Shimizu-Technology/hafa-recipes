@@ -133,6 +133,16 @@ def test_config_rejects_invalid_canary_and_pricing():
         )
 
 
+@pytest.mark.parametrize("rate", [float("nan"), float("inf"), -float("inf")])
+def test_config_rejects_nonfinite_pricing(rate):
+    with pytest.raises(ValueError, match="must be finite"):
+        Settings(
+            database_url="postgresql://user:pass@example.com/db",
+            openai_api_key="test",
+            ai_model_pricing={"whisper-1": {"audio_per_minute": rate}},
+        )
+
+
 @pytest.mark.asyncio
 async def test_tracker_records_safe_context_and_validated_outcome(monkeypatch):
     recorded = AsyncMock()

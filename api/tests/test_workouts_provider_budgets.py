@@ -748,6 +748,21 @@ async def test_rejected_output_keeps_usage_for_each_model(usage_accounting, monk
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+async def test_rejected_class_transcript_keeps_usage(usage_accounting, monkeypatch):
+    reply = completion() | {"model": "gpt-5.6-luna"}
+    reply["choices"][0]["finish_reason"] = "length"
+    mock_http_transport(monkeypatch, lambda _: httpx.Response(200, json=reply))
+    provider = ProductionExtractionProvider(development_api_key="fake", budget_guard=FakeBudget())
+    with pytest.raises(ExtractionFailure, match="provider_incomplete_response"):
+        await provider.transcribe_class(source())
+
+    async with usage_accounting() as session:
+        row = (await session.scalars(select(AIInvocation))).one()
+    assert (row.status, row.error_code, row.input_tokens, row.output_tokens,
+            row.estimated_cost_microusd) == ("failed", "provider_incomplete_response", 1, 1, 1)
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
 @pytest.mark.parametrize("status", ["failed", "incomplete"])
 async def test_failed_coach_stream_keeps_usage(usage_accounting, monkeypatch, status):
     frame = {
@@ -773,37 +788,82 @@ async def test_failed_coach_stream_keeps_usage(usage_accounting, monkeypatch, st
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
-async def test_incomplete_accounting_counts_as_unpriced(usage_accounting, monkeypatch):
+async def test_workouts_model_price_and_missing_usage(usage_accounting, monkeypatch):
     priced = coach_response() | {"model": "gpt-5.6-luna"}
     replies = iter([
         priced | {"usage": None},
         priced | {"usage": {"input_tokens": 2}},
-        priced | {"model": None},
+        coach_response(),
+        priced | {"model": "  gpt-5.6-luna-2026-08-07  "},
+        priced | {"model": "gpt-5.6-terra"},
         priced | {"model": "unregistered-model"},
+        priced | {"model": "-2026-08-07"},
+        priced | {"model": "x" * 97},
         priced | {"usage": {"input_tokens": 0, "output_tokens": 0}},
     ])
     mock_http_transport(monkeypatch, lambda _: httpx.Response(200, json=next(replies)))
     provider = ProductionCoachProvider(development_api_key="fake", budget_guard=FakeBudget())
-    for _ in range(5):
+    for _ in range(9):
         await provider.respond([], tools=[])
     async with usage_accounting() as session:
         metrics = await ai_usage_metrics(session)
         rows = (await session.scalars(select(AIInvocation).order_by(AIInvocation.created_at))).all()
-    assert metrics["attempts"] == 5 and metrics["unknown_costs"] == 4
-    assert [(row.input_tokens, row.output_tokens, row.estimated_cost_microusd) for row in rows] == [
-        (None, None, None), (2, None, None), (2, 1, None), (2, 1, None), (0, 0, 0),
+    assert metrics["attempts"] == 9 and metrics["unknown_costs"] == 5
+    assert [
+        (row.model, row.input_tokens, row.output_tokens, row.estimated_cost_microusd)
+        for row in rows
+    ] == [
+        ("gpt-5.6-luna", None, None, None),
+        ("gpt-5.6-luna", 2, None, None),
+        ("gpt-5.6-luna", 2, 1, 2),
+        ("gpt-5.6-luna-2026-08-07", 2, 1, 2),
+        ("gpt-5.6-terra", 2, 1, 16),
+        ("unregistered-model", 2, 1, None),
+        ("-2026-08-07", 2, 1, None),
+        ("gpt-5.6-luna", 2, 1, None),
+        ("gpt-5.6-luna", 0, 0, 0),
     ]
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_coach_rejection_or_cancellation_preserves_known_usage(
+    usage_accounting, monkeypatch, cancelled
+):
+    reply = coach_response() | {
+        "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "Synthetic"}]}],
+    }
+    if cancelled:
+        def cancel_after_response(*args, **kwargs):
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(coach, "response_parts", cancel_after_response)
+
+    mock_http_transport(monkeypatch, lambda _: httpx.Response(200, json=reply))
+    provider = ProductionCoachProvider(development_api_key="fake", budget_guard=FakeBudget())
+    with pytest.raises(asyncio.CancelledError if cancelled else CoachFailure):
+        await provider.respond([], tools=[])
+
+    async with usage_accounting() as session:
+        row = (await session.scalars(select(AIInvocation))).one()
+    assert row.status == "failed"
+    assert row.error_code == ("cancelled" if cancelled else "provider_unavailable")
+    assert (row.input_tokens, row.output_tokens, row.estimated_cost_microusd) == (2, 1, 2)
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize(("rate", "expected_cost"), [(0.012, 12_250), (None, None)])
 async def test_audio_accounts_for_exact_probed_duration_at_dispatch(
-    usage_accounting, provider_environment, monkeypatch, tmp_path, caplog
+    usage_accounting, provider_environment, monkeypatch, tmp_path, caplog, rate, expected_cost
 ):
     async def probe(_):
         return 61.25
 
-    # Use a different rate to prove that pricing comes from the registry.
-    provider_environment.ai_model_pricing["whisper-1"] = {"audio_per_minute": 0.012}
+    if rate is None:
+        del provider_environment.ai_model_pricing["whisper-1"]
+    else:
+        # A different rate proves that pricing comes from the registry.
+        provider_environment.ai_model_pricing["whisper-1"] = {"audio_per_minute": rate}
     monkeypatch.setattr(video_service, "_get_media_duration", probe)
     path = tmp_path / "synthetic.mp3"
     path.write_bytes(b"synthetic audio")
@@ -829,7 +889,9 @@ async def test_audio_accounts_for_exact_probed_duration_at_dispatch(
     assert sent == ["/v1/audio/transcriptions"]
     async with usage_accounting() as session:
         row = (await session.scalars(select(AIInvocation))).one()
-    assert row.estimated_cost_microusd == 12_250 and row.input_tokens is None
+        metrics = await ai_usage_metrics(session)
+    assert row.estimated_cost_microusd == expected_cost and row.input_tokens is None
+    assert metrics["unknown_costs"] == int(rate is None)
     [record] = [json.loads(record.message) for record in caplog.records if record.name == "hafa.ai"]
     assert record["audio_duration_seconds"] == 61.25
     assert "Synthetic transcript" not in caplog.text
