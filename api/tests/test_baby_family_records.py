@@ -42,6 +42,22 @@ async def test_shared_records_search_history_summary_and_legacy_isolation(baby_a
     assert (await c.get(f"/api/v1/baby/records/{request['id']}", headers=headers(family, "other"))).status_code == 403
 
 
+async def test_prior_family_payload_preserves_the_other_parents_diaper_details(baby_api, family):
+    c = baby_api.client
+    data = {"type": "dirty", "color": "yellow", "texture": "other", "texture_note": "mucusy"}
+    body = shared.payload("diaper", data=data)
+    saved = await c.post("/api/v1/baby/records", headers=headers(family), json=body)
+    assert saved.status_code == 200, saved.text
+    path = f"/api/v1/baby/records/{body['id']}"
+    edit = await c.patch(path, headers=headers(family, "other"),
+                         json={"revision": 1, "data": {"type": "both"}})
+    assert edit.status_code == 200, edit.text
+    assert edit.json()["revision"] == 2
+    expected = {**data, "type": "both"}
+    assert edit.json()["data"] == expected
+    assert (await c.get(path, headers=headers(family))).json()["data"] == expected
+
+
 # This fixture is extended by each F4 module; scenarios execute routes, never source searches.
 @pytest.fixture
 def mutation_paths():

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   setThemePreference: vi.fn(),
   setTextSize: vi.fn(),
   refetchCount: vi.fn(),
+  saveAnalyticsPreference: vi.fn().mockResolvedValue(undefined),
   countError: false,
   showDeveloperTools: true,
 }));
@@ -34,6 +35,7 @@ vi.mock('react-native', async () => {
     Platform: { OS: 'ios' },
     ScrollView: host('ScrollView'),
     Share: { share: vi.fn() },
+    Switch: host('Switch'),
     StyleSheet: { create: <T,>(styles: T) => styles },
     TextInput: host('TextInput'),
     TouchableOpacity: host('TouchableOpacity'),
@@ -126,6 +128,10 @@ vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, sectio
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
   radius: { sm: 4, md: 14, lg: 20, xl: 28, full: 9999 },
   spacing: { xs: 4, sm: 8, md: 16, lg: 24, xl: 32, xxl: 48 },
+}));
+vi.mock('@/lib/usageAnalytics', () => ({
+  loadUsageAnalyticsPreference: async () => true,
+  setUsageAnalyticsPreference: mocks.saveAnalyticsPreference,
 }));
 vi.mock('@/lib/appVersion', () => ({ resolveAppVersion: (version?: string) => version ?? '0.0.0' }));
 vi.mock('@/lib/settingsProfile', () => ({ resolveSettingsProfileName: () => 'Leon S' }));
@@ -274,6 +280,16 @@ describe('SettingsScreen accessibility', () => {
       .toHaveLength(1);
     expect(all.filter((node) => node.type === ('SectionHeader' as unknown) && textOf(node) === 'Statistics'))
       .toHaveLength(0);
+  });
+
+  it('shows and updates the usage analytics switch', async () => {
+    const renderer = await renderSettings();
+    const toggle = () => renderer.root.findAll(node => node.type === ('Switch' as unknown))
+      .find(node => node.props.accessibilityLabel === 'Share usage analytics')!;
+    expect(toggle().props.value).toBe(true);
+    await act(async () => toggle().props.onValueChange(false));
+    expect(mocks.saveAnalyticsPreference).toHaveBeenCalledExactlyOnceWith(false);
+    expect(toggle().props.value).toBe(false);
   });
 
   it('labels the profile save action', async () => {

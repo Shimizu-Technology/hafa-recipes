@@ -357,6 +357,7 @@ class Settings(BaseSettings):
                 raise ValueError("Baby Ask reasoning effort must be none, low, medium, high, xhigh, or max")
         supported_canary_capabilities = {
             "recipe_extraction",
+            "recipe_cost_estimate",
             "ocr",
             "cover_selection",
             "recipe_chat",

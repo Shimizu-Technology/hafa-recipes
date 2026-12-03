@@ -336,6 +336,25 @@ describe("Baby's here?", () => {
       expect(scope.push).toHaveBeenCalledWith(route);
     }
   });
+  it("shows an active contraction row on Today and opens the timer in one tap", async () => {
+    const account = due();
+    account.records = [optimisticRecord({ id: "c-live", kind: "contraction", child_id: "baby", title: "Contraction", body: "", occurred_at: start.toISOString(), data: {} })];
+    await render();
+    const liveRow = find("Row", (p) => p.title === "Contraction timing now")[0];
+    expect(liveRow).toBeDefined();
+    expect(liveRow.props.detail).toContain("Tap to open timer");
+    (liveRow.props.onPress as () => void)();
+    expect(scope.push).toHaveBeenCalledWith("/contractions");
+  });
+  it("drops the Today contraction row at the exact 30-minute expiry without waiting for the 30-second clock", async () => {
+    const account = due();
+    const startedAt = new Date(start.getTime() - (29 * 60 + 50) * 1000);
+    account.records = [optimisticRecord({ id: "c-expiring", kind: "contraction", child_id: "baby", title: "Contraction", body: "", occurred_at: startedAt.toISOString(), data: {} })];
+    await render();
+    expect(find("Row", (p) => p.title === "Contraction timing now")).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    expect(find("Row", (p) => p.title === "Contraction timing now")).toHaveLength(0);
+  });
 });
 
 it("keeps child B's routine out of child A's Today summary when Everything is selected", async () => {

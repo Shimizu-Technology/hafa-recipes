@@ -95,6 +95,31 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it.each([-60_000, 0, 60_000])('receives a pending cost with a device clock offset of %s ms', async clockOffset => {
+  const estimated = { ...base, extracted: { totalEstimatedCost: 5 } };
+  mocks.getRecipe.mockResolvedValueOnce({
+    ...base, cost_estimate_pending_until: new Date(Date.now() + 20_000 - clockOffset).toISOString(),
+  }).mockResolvedValue(estimated);
+  await mount();
+  expect(result.data?.extracted?.totalEstimatedCost).toBeUndefined();
+  await flush(1_510);
+  expect(result.data?.extracted?.totalEstimatedCost).toBe(5);
+  await flush(20_000);
+  expect(mocks.getRecipe).toHaveBeenCalledTimes(2);
+});
+
+it('bounds cost polling even if a pending marker persists', async () => {
+  mocks.getRecipe.mockResolvedValue({
+    ...base, cost_estimate_pending_until: new Date(Date.now() + 60_000).toISOString(),
+  });
+  await mount();
+  await flush(20_010);
+  const calls = mocks.getRecipe.mock.calls.length;
+  expect(calls).toBeGreaterThan(1);
+  await flush(10_000);
+  expect(mocks.getRecipe).toHaveBeenCalledTimes(calls);
+});
+
 describe('recipe cover refresh', () => {
   it('polls pending photos, updates the mounted detail, and invalidates card feeds once', async () => {
     const feeds = [recipeKeys.infinite(), recipeKeys.recent(), recipeKeys.savedInfinite(), recipeKeys.discoverFeed(), recipeKeys.infiniteSearch({ query: 'chicken' })];

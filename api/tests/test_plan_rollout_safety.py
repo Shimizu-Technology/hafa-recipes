@@ -2,7 +2,9 @@
 
 import asyncio
 import os
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from importlib import import_module
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -12,13 +14,15 @@ from fastapi import FastAPI, HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app import grocery_measure
 from app.auth import ClerkUser, get_current_user
 from app.db import get_db
 from app.db.database import Base
-from app.models.grocery import GroceryItem, GroceryList, GroceryListMember
+from app.models.grocery import GroceryCheckoff, GroceryItem, GroceryList, GroceryListMember
 from app.models.identity import AppUser
 from app.models.meal_plan import MealPlanEntry
 from app.models.recipe import Recipe
+from app.routers import admin, grocery
 from app.routers import meal_plans as plans
 from tests.database_safety import require_disposable_test_database
 
@@ -197,6 +201,152 @@ async def add_entry(db, recipe, actor="cook"):
         db,
         user(actor),
     )
+
+
+async def test_grocery_measure_rollout_keeps_legacy_paths_and_counts_chst_weeks(
+    isolated_plan_db, monkeypatch, capsys
+):
+    engine, sessions = isolated_plan_db
+    recipe, list_id, other_list = await seed(sessions)
+    boundary = datetime(2026, 10, 25, 14, tzinfo=timezone.utc)  # Monday midnight ChST.
+    moment = boundary - timedelta(seconds=1)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return moment.astimezone(tz)
+
+    monkeypatch.setattr(grocery_measure, "datetime", Clock)
+    async with engine.begin() as db:
+        await db.execute(text("DROP TABLE grocery_checkoffs"))
+        await db.execute(text("ALTER TABLE grocery_items DROP COLUMN added_from_plan"))
+        await db.execute(text("CREATE TABLE schema_migrations (version integer PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"))
+        for sql in ("UPDATE grocery_lists SET created_at = :start",
+                    "UPDATE grocery_list_members SET joined_at = :start"):
+            await db.execute(text(sql), {"start": boundary - timedelta(days=7)})
+    async with sessions() as db:
+        await add_entry(db, recipe, "housemate")
+        await add_entry(db, recipe)
+
+    migration = import_module("migrations.064_add_grocery_measure")
+    production = SimpleNamespace(environment="production")
+    monkeypatch.delenv(migration.RESTORE_POINT_ENV, raising=False)
+    with pytest.raises(RuntimeError, match=migration.RESTORE_POINT_ENV):
+        await migration.run_migration(migration_engine=engine, configured=production)
+    await migration.run_migration(migration_engine=engine, configured=production, dry_run=True)
+    assert "grocery_items.added_from_plan missing; grocery_checkoffs missing; migration 064 unrecorded" in capsys.readouterr().out
+
+    app = FastAPI()
+    for router in (grocery.router, plans.router, admin.router):
+        app.include_router(router)
+
+    async def database():
+        async with sessions() as db:
+            yield db
+
+    actor = user()
+    app.dependency_overrides.update({get_db: database, get_current_user: lambda: actor})
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+    ) as client:
+        report = f"/api/admin/grocery-measure/{list_id}"
+        assert (await client.get(report)).status_code == 403
+        actor.role = "admin"
+        assert (await client.get(report)).json() == {"available": False, "weeks": []}
+        plan = {"start_date": str(DAY), "end_date": str(DAY)}
+        added = await client.post("/api/meal-plans/to-grocery", json=plan)
+        assert added.status_code == 200 and added.json()["items_added"] == 1
+        rows = await client.get("/api/grocery/")
+        assert rows.status_code == 200
+        manual = await client.post("/api/grocery/", json={"name": "Manual"})
+        assert manual.status_code == 200 and manual.json()["checked"] is False
+        manual_id = manual.json()["id"]
+        assert (await client.put(f"/api/grocery/{manual_id}", json={"checked": True})).json()["checked"]
+        assert not (await client.put(f"/api/grocery/{manual_id}/toggle")).json()["checked"]
+
+        async def sync(operation, item_id, **payload):
+            response = await client.post("/api/grocery/sync", json={
+                "mutation_id": str(uuid4()), "operation": operation, "list_id": str(list_id),
+                "item_id": item_id, **payload,
+            })
+            assert response.status_code == 200, response.text
+            return response.json()["snapshot"]
+
+        sync_id = str(uuid4())
+        snapshot = await sync("add", sync_id, item={"name": "Added offline"})
+        assert any(item["id"] == sync_id and not item["checked"] for item in snapshot["items"])
+        snapshot = await sync("set_checked", sync_id, checked=True)
+        assert any(item["id"] == sync_id and item["checked"] for item in snapshot["items"])
+        assert (await client.delete("/api/grocery/clear/checked")).json()["count"] == 1
+
+        monkeypatch.setenv(migration.RESTORE_POINT_ENV, "test-restore-point")
+        await migration.run_migration(migration_engine=engine, configured=production)
+        monkeypatch.delenv(migration.RESTORE_POINT_ENV)
+        async with engine.begin() as db:
+            await db.execute(text("UPDATE schema_migrations SET applied_at = :start"),
+                             {"start": boundary - timedelta(days=7)})
+        await migration.run_migration(migration_engine=engine, configured=production)
+        await migration.run_migration(migration_engine=engine, configured=production, dry_run=True)
+        assert "grocery_items.added_from_plan present; grocery_checkoffs present; migration 064 recorded" in capsys.readouterr().out
+
+        assert (await client.post("/api/meal-plans/to-grocery", json=plan)).json()["items_added"] == 1
+        async with sessions() as db:
+            rows = (await db.execute(select(GroceryItem.id, GroceryItem.added_from_plan))).all()
+            assert sorted(origin for _, origin in rows) == [False, False, True]
+            planned_id = str(next(item_id for item_id, origin in rows if origin))
+        assert (await client.put(f"/api/grocery/{planned_id}/toggle")).json()["checked"]
+        moment = boundary
+        assert (await client.put(f"/api/grocery/{planned_id}", json={"checked": True})).json()["checked"]
+        assert (await client.put(f"/api/grocery/{manual_id}", json={"checked": True})).json()["checked"]
+        async with sessions() as db:
+            rows = (await db.scalars(select(GroceryCheckoff).order_by(GroceryCheckoff.week_start))).all()
+            assert [(row.list_id, str(row.item_id), row.added_from_plan) for row in rows] == [
+                (list_id, planned_id, True), (list_id, manual_id, False),
+            ]
+
+        def weekly(day, planned, checked, from_plan):
+            return {"week_start": str(day), "planned": planned, "shopped": bool(checked),
+                    "checked_items": checked, "plan_origin_checked_items": from_plan}
+
+        previous = weekly(DAY - timedelta(weeks=1), False, 1, 1)
+        assert (await client.get(report)).json() == {
+            "available": True, "weeks": [weekly(DAY, True, 1, 0), previous],
+        }
+        other = (await client.get(f"/api/admin/grocery-measure/{other_list}")).json()
+        assert other["weeks"][0] == weekly(DAY, False, 0, 0)
+
+        assert (await sync("set_checked", manual_id, checked=False))["checked"] == 1
+        assert (await client.delete("/api/grocery/clear/checked")).json()["count"] == 1
+        assert (await client.get(report)).json()["weeks"] == [weekly(DAY, True, 0, 0), previous]
+        async with sessions() as db:
+            assert await db.get(GroceryItem, UUID(planned_id)) is None
+            assert await db.get(GroceryCheckoff, (list_id, UUID(manual_id))) is None
+
+
+@pytest.mark.parametrize(("ddl", "recorded"), [
+    ("ALTER TABLE grocery_items ALTER COLUMN added_from_plan DROP NOT NULL", False),
+    ("ALTER TABLE grocery_checkoffs ADD COLUMN item_text text", False),
+    ("ALTER TABLE grocery_checkoffs DROP CONSTRAINT grocery_checkoffs_pkey", True),
+    ("ALTER TABLE grocery_checkoffs DROP CONSTRAINT grocery_checkoffs_list_id_fkey", True),
+    ("DROP INDEX ix_grocery_checkoffs_list_week", False),
+    ("DROP TABLE grocery_checkoffs", True),
+])
+async def test_grocery_measure_migration_refuses_drift(isolated_plan_db, ddl, recorded):
+    engine, _ = isolated_plan_db
+    migration = import_module("migrations.064_add_grocery_measure")
+    with pytest.raises(RuntimeError, match="Apply the active migration chain"):
+        await migration.run_migration(migration_engine=engine, dry_run=True)
+    async with engine.begin() as db:
+        await db.execute(text("CREATE TABLE schema_migrations (version integer PRIMARY KEY, name text)"))
+        if recorded:
+            await db.execute(text("INSERT INTO schema_migrations VALUES (:version, :name)"),
+                             {"version": migration.VERSION, "name": grocery_measure.MIGRATION_NAME})
+        await db.execute(text(ddl))
+
+    with pytest.raises(RuntimeError, match="Migration064 schema drift"):
+        await migration.run_migration(migration_engine=engine)
+    async with engine.begin() as db:
+        assert await db.scalar(text("SELECT count(*) FROM schema_migrations")) == int(recorded)
 
 
 @pytest.mark.asyncio

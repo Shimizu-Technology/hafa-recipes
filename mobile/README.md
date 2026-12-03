@@ -41,9 +41,15 @@ EXPO_PUBLIC_SOURCE_PLAYBACK_MODE=embedded
 
 # Sentry Error Monitoring (optional but recommended for production)
 EXPO_PUBLIC_SENTRY_DSN=https://xxx@xxx.ingest.sentry.io/xxx
+
+# Anonymous Recipes usage analytics (optional, production only)
+EXPO_PUBLIC_POSTHOG_KEY=
 ```
 
 For production builds, set these in **Expo Dashboard → Environment variables**.
+Set `EXPO_PUBLIC_POSTHOG_KEY` in the production EAS environment to enable usage
+analytics. A missing token disables analytics. The app uses the US PostHog
+endpoint, and users can turn collection off from **Settings → Privacy**.
 
 `EXPO_PUBLIC_CLERK_ENVIRONMENT` is a release safety check. Production builds
 must use `production` with a matching `pk_live_` publishable key. The historical

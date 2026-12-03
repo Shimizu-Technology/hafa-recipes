@@ -191,7 +191,7 @@ export function RecipeOrganizer({
                 contentContainerStyle={[styles.sheetContent, { paddingBottom: insets.bottom + spacing.xl }]}
                 keyboardShouldPersistTaps="handled"
               >
-                {recipeNotes && <RNView style={{ gap: 8, marginBottom: 24 }}><Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '600' }}>Recipe notes</Text><Text style={{ color: colors.textSecondary, fontSize: 17, lineHeight: 24 }}>{recipeNotes}</Text></RNView>}
+                {recipeNotes && <RNView style={{ gap: 8, marginBottom: 24 }}><Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '600' }}>Recipe notes</Text><Text selectable style={{ color: colors.textSecondary, fontSize: 17, lineHeight: 24 }}>{recipeNotes}</Text></RNView>}
                 <RNView style={[styles.noteCard, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
                   <RNView style={styles.noteHeader}>
                     <RNView style={styles.noteTitleRow}>
@@ -286,7 +286,7 @@ export function RecipeOrganizer({
                       </RNView>
                     </>
                   ) : (
-                    <Text style={[styles.noteText, { color: savedNote ? colors.textSecondary : colors.textMuted }]}>
+                    <Text selectable={Boolean(savedNote)} style={[styles.noteText, { color: savedNote ? colors.textSecondary : colors.textMuted }]}>
                       {savedNote || 'Add a private reminder, substitution, or idea for next time.'}
                     </Text>
                   )}
