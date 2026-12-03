@@ -839,7 +839,9 @@ function RecipeDetailScreenContent() {
 
                 </RNView>}
 
-              {costSummary && <RecipeDetailRow icon="pricetag-outline" title="Cost"
+              {costSummary && <RecipeDetailRow icon="pricetag-outline" title="Estimated cost"
+                value={`$${costSummary.total.toFixed(2)}`}
+                accessibilityValue={{ text: `$${costSummary.total.toFixed(2)}` }}
                 accessibilityState={{ expanded: activeTab === 'cost' }}
                 onPress={() => selectTab(activeTab === 'cost' ? 'ingredients' : 'cost')}
                 accessory={<Ionicons name={activeTab === 'cost' ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />} />}

@@ -95,6 +95,19 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it('refreshes the detail while a cost estimate is pending and stops when it arrives', async () => {
+  const estimated = { ...base, extracted: { totalEstimatedCost: 5 } };
+  mocks.getRecipe.mockResolvedValueOnce({
+    ...base, cost_estimate_pending_until: new Date(Date.now() + 20_000).toISOString(),
+  }).mockResolvedValue(estimated);
+  await mount();
+  expect(result.data?.extracted?.totalEstimatedCost).toBeUndefined();
+  await flush(1_510);
+  expect(result.data?.extracted?.totalEstimatedCost).toBe(5);
+  await flush(20_000);
+  expect(mocks.getRecipe).toHaveBeenCalledTimes(2);
+});
+
 describe('recipe cover refresh', () => {
   it('polls pending photos, updates the mounted detail, and invalidates card feeds once', async () => {
     const feeds = [recipeKeys.infinite(), recipeKeys.recent(), recipeKeys.savedInfinite(), recipeKeys.discoverFeed(), recipeKeys.infiniteSearch({ query: 'chicken' })];

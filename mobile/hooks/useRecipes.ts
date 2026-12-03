@@ -227,9 +227,10 @@ export function useRecentRecipes(limit = 10) {
 }
 
 const COVER_POLL_INTERVAL_MS = 3_000;
+const COST_POLL_INTERVAL_MS = 1_500;
 const MAX_COVER_WAIT_MS = 5 * 60_000;
 
-/** Poll only while a bounded cover job is pending and this account is visible online. */
+/** Poll for pending recipe updates while this account is visible online. */
 export function useRecipe(id: string, enabled = true) {
   const authority = recipeScope();
   const queryClient = useQueryClient();
@@ -320,7 +321,13 @@ export function useRecipe(id: string, enabled = true) {
       && requestScope.current.foreground && requestScope.current.connected !== false && failureCount < 1,
     refetchInterval: (currentQuery) => {
       if (!foreground || connected !== true || currentQuery.state.status === 'error') return false;
-      const remaining = pendingDeadline(currentQuery.state.data) - Date.now();
+      const recipe = currentQuery.state.data;
+      const now = Date.now();
+      if (recipe?.cost_estimate_pending_until
+          && Date.parse(recipe.cost_estimate_pending_until) - now > COST_POLL_INTERVAL_MS) {
+        return COST_POLL_INTERVAL_MS;
+      }
+      const remaining = pendingDeadline(recipe) - now;
       return remaining > COVER_POLL_INTERVAL_MS ? COVER_POLL_INTERVAL_MS : false;
     },
     refetchIntervalInBackground: false,
