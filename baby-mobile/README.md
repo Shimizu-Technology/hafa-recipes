@@ -320,3 +320,30 @@ review deadline of 2027-01-15. Router 57.0.31 still declares query-string 7.1.3;
 the existing decoder reachability and acceptance deadline remain unchanged.
 The exact audit snapshot was refreshed for these changes; no new advisory is
 accepted. Native bundle checks are recorded in the alignment PR.
+
+### Expo SDK 57 patch alignment (2026-12-04)
+
+Aligned the 10 SDK 57 patch mismatches reported by `expo-doctor` (`expo` ~57.0.34,
+`expo-build-properties` ~57.0.24, `expo-calendar` ~57.0.7, `expo-constants` 57.0.25,
+`expo-dev-client` ~57.0.22, `expo-image-picker` ~57.0.22, `expo-notifications` ~57.0.26,
+`expo-router` ~57.0.32, `expo-sharing` ~57.0.27, `expo-splash-screen` ~57.0.12),
+keeping `expo-share-intent` at `8.0.1`. Applied targeted lockfile updates for
+`cross-spawn`, `glob` (14.0.7), `terser`, and `ws` (7.5.14 / 8.23.1), fixing
+`cross-spawn:1250823` (critical), `glob:1250818`, `terser:1251040`, `ws:1251031`,
+and the resolved `glob:1244013` and `picomatch:1247710` exceptions.
+
+Renewed exceptions (same **2027-01-15T00:00:00Z** expiry):
+
+- `decode-uri-component:1147955` and `1243857`: unchanged; Router 57.0.32 still
+  declares `query-string` 7.1.3.
+- `minimatch:1244623` and `1251034` ([GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)):
+  `@expo/fingerprint` 0.20.17 still requires `minimatch ^10.2.2` (10.2.6);
+  build-only and absent from native bundles.
+- `ws:1251030` ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)):
+  only `viem` 2.57.7 (via `@clerk/clerk-js` → `@base-org/account` / `@coinbase/wallet-sdk`)
+  still pins `ws` 8.21.0; all other `ws` copies are patched (7.5.14 / 8.23.1).
+  Unused wallet SDK path, absent from native bundles (`check-native-bundles.mjs`
+  now also rejects `ws`).
+
+Reviewed baby-mobile lock SHA-256: `5b85e69c96ee9a6de0ce59ba47f9820aad74c65a12194d341174fe7ec9796f2f`.
+Fresh audit: 13 inherited findings, 5 reviewed advisories, 0 critical, 0 unexpected.
