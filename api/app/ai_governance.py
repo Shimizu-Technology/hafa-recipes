@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Iterator
 from uuid import UUID, uuid4
 
-from sqlalchemy import text
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -188,6 +188,7 @@ async def record_ai_invocation(
     latency_ms: int,
     response: Any = None,
     extra_cost_microusd: int = 0,
+    invocation_id: UUID | None = None,
 ) -> None:
     """Persist and log only allowlisted operational metadata."""
 
@@ -207,7 +208,7 @@ async def record_ai_invocation(
     if cost is not None:
         cost += extra_cost_microusd  # Priced per call rather than per token, such as a web search.
     provider_request_id = _value(response, "id")
-    record = AIInvocation(
+    values = dict(
         request_id=context.request_id,
         user_id=context.user_id,
         job_id=_safe_job_id(context.job_id),
@@ -247,7 +248,13 @@ async def record_ai_invocation(
     logger.info(json.dumps(safe_log, separators=(",", ":"), sort_keys=True))
     try:
         async with AsyncSessionLocal() as db:
-            db.add(record)
+            if invocation_id is None:
+                db.add(AIInvocation(**values))
+            else:
+                await db.execute(update(AIInvocation).where(
+                    AIInvocation.id == invocation_id, AIInvocation.user_id == context.user_id,
+                    AIInvocation.capability == capability, AIInvocation.status == "started",
+                ).values(**values))
             await db.commit()
     except Exception as exc:
         logger.warning(
@@ -276,6 +283,7 @@ class AIInvocationTracker:
         fallback_reason: str | None = None,
         allow_canary: bool = True,
         rollout_variant: str | None = None,
+        invocation_id: UUID | None = None,
     ):
         """Select the model and initialize a failure-safe attempt outcome."""
 
@@ -290,6 +298,7 @@ class AIInvocationTracker:
         self.prompt_version = prompt_version
         self.schema_version = schema_version
         self.fallback_reason = fallback_reason
+        self.invocation_id = invocation_id
         self.status = "provider_error"
         self.error_code: str | None = "unclassified_provider_error"
         self.response: Any = None
@@ -342,6 +351,7 @@ class AIInvocationTracker:
             latency_ms=latency_ms,
             response=self.response,
             extra_cost_microusd=self.extra_cost_microusd,
+            invocation_id=self.invocation_id,
         )
         return False
 
