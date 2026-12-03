@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app import db as app_db
 from app.auth import ClerkUser, get_current_user, get_optional_user
+from app.config import Settings, get_settings
 from app.db.database import Base
 from app.models.ai import AIInvocation
 from app.models.identity import AppUser
@@ -33,8 +34,9 @@ def payload(*ingredients, title="Rice"):
     return {"title": title, "ingredients": ingredients, "steps": ["Cook"]}
 
 
-async def create(client, *ingredients):
-    response = await client.post("/api/recipes/manual", data={"recipe_data": json.dumps(payload(*ingredients))})
+async def create(client, *ingredients, source_type="manual"):
+    data = {**payload(*ingredients), "source_type": source_type}
+    response = await client.post("/api/recipes/manual", data={"recipe_data": json.dumps(data)})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -76,7 +78,8 @@ async def costs_api(monkeypatch):
     sdk = AsyncMock()
     sdk.__aenter__.return_value = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=paid)))
     monkeypatch.setattr(recipe_costs, "AsyncOpenAI", lambda **_: sdk)
-    monkeypatch.setattr(recipe_costs, "_enabled", lambda: True)
+    settings = get_settings().model_copy(update={"allow_paid_ai_in_development": True, "ai_disabled_capabilities": ""})
+    monkeypatch.setattr(recipe_costs, "get_settings", lambda: settings)
     monkeypatch.setattr(recipe_costs, "AsyncSessionLocal", sessions)
     monkeypatch.setattr(app_db, "AsyncSessionLocal", sessions)
     app = FastAPI()
@@ -98,7 +101,8 @@ async def costs_api(monkeypatch):
         await engine.dispose()
 
 
-async def test_manual_create_sends_response_before_estimating_and_persists_costs(costs_api):
+@pytest.mark.parametrize("source_type", ["manual", "photo", "text"])
+async def test_manual_create_sends_response_before_estimating_and_persists_costs(costs_api, source_type):
     client, paid, body_sent, sessions = costs_api
     entered, finish = asyncio.Event(), asyncio.Event()
 
@@ -108,7 +112,8 @@ async def test_manual_create_sends_response_before_estimating_and_persists_costs
         return completion([125, 300, 20, 5, 50])
 
     paid.side_effect = provider
-    task = asyncio.create_task(create(client, *[{"name": name} for name in ("rice", "beans", "oil", "salt", "onion")]))
+    ingredients = [{"name": name} for name in ("rice", "beans", "oil", "salt", "onion")]
+    task = asyncio.create_task(create(client, *ingredients, source_type=source_type))
     try:
         await asyncio.wait_for(entered.wait(), timeout=5)
         assert body_sent.is_set()
@@ -116,6 +121,7 @@ async def test_manual_create_sends_response_before_estimating_and_persists_costs
         finish.set()
         saved = await task
 
+    assert saved["source_type"] == source_type
     assert saved["cost_estimate_pending_until"] and saved["extracted"]["totalEstimatedCost"] is None
     reloaded = await detail(client, saved["id"])
     assert reloaded["cost_estimate_pending_until"] is None
@@ -127,6 +133,40 @@ async def test_manual_create_sends_response_before_estimating_and_persists_costs
     async with sessions() as db:
         attempt, = (await db.scalars(select(AIInvocation))).all()
         assert (attempt.capability, attempt.user_id, attempt.status) == (recipe_costs.CAPABILITY, OWNER.id, "success")
+
+
+@pytest.mark.parametrize("disabled", ["recipe_cost_estimate", "enrichment"])
+async def test_disabled_capability_saves_without_estimating(costs_api, monkeypatch, disabled):
+    client, paid, _, _ = costs_api
+    monkeypatch.setenv("AI_DISABLED_CAPABILITIES", disabled)
+    settings = Settings(environment="test", allow_paid_ai_in_development=True)
+    monkeypatch.setattr(recipe_costs, "get_settings", lambda: settings)
+    saved = await create(client, {"name": "rice"})
+    assert saved["cost_estimate_pending_until"] is None and saved["extracted"]["totalEstimatedCost"] is None
+    paid.assert_not_awaited()
+
+
+@pytest.mark.parametrize("incomplete", [
+    {"sourceIncomplete": True}, {"notes": "The source does not include cooking instructions"},
+])
+async def test_adding_steps_to_complete_a_recipe_estimates_unchanged_ingredients(costs_api, incomplete):
+    client, paid, _, sessions = costs_api
+    ingredient = {"name": "rice", "quantity": "2"}
+    async with sessions.begin() as db:
+        recipe = Recipe(
+            user_id=OWNER.id, source_url="https://example.test/rice", source_type="video",
+            extraction_method="whisper", review_state="source_incomplete",
+            extracted={"title": "Rice", "sourceUrl": "https://example.test/rice", "components": [
+                {"name": "Main", "ingredients": [ingredient], "steps": []},
+            ], **incomplete},
+        )
+        db.add(recipe)
+    response = await client.patch(f"/api/recipes/{recipe.id}", json=payload(ingredient))
+    assert response.status_code == 200 and response.json()["cost_estimate_pending_until"]
+    reloaded = await detail(client, recipe.id)
+    assert reloaded["extracted"]["sourceIncomplete"] is False
+    assert reloaded["extracted"]["totalEstimatedCost"] == 2
+    paid.assert_awaited_once()
 
 
 @pytest.mark.parametrize("multipart", [False, True])

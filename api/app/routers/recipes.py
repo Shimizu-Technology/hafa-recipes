@@ -673,7 +673,7 @@ def _build_edited_extracted(
         nutrition_recalculated=edit.nutrition_recalculated,
         nutrition_model=edit.nutrition_model,
     )
-    return prepare_recipe_cost(new_extracted, old_extracted)
+    return prepare_recipe_cost(new_extracted, old_extracted, extraction_method=extraction_method)
 
 
 def recipe_card_columns():
@@ -996,8 +996,7 @@ async def create_manual_recipe(
         total_minutes=compute_total_minutes(extracted),  # Compute for SQL filtering
     )
     apply_recipe_review(new_recipe, extracted, user_reviewed=True)
-    if source_type == "manual":
-        new_recipe.extracted = prepare_recipe_cost(new_recipe.extracted, {})
+    new_recipe.extracted = prepare_recipe_cost(new_recipe.extracted, {}, extraction_method=extraction_method)
     if new_recipe.is_public:
         require_recipe_publishable(new_recipe)
         await require_current_publishing_disclosure(db, user.id)

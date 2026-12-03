@@ -32,8 +32,10 @@ logger = logging.getLogger(__name__)
 
 def _enabled() -> bool:
     settings = get_settings()
-    return settings.is_ai_capability_enabled("enrichment") and (
-        settings.environment == "production" or settings.allow_paid_ai_in_development
+    return (
+        settings.is_ai_capability_enabled("enrichment")
+        and settings.is_ai_capability_enabled(CAPABILITY)
+        and (settings.environment == "production" or settings.allow_paid_ai_in_development)
     )
 
 
@@ -88,13 +90,15 @@ def _apply_prices(extracted: dict, inputs: list[tuple[dict, str, dict]], prices:
     return extracted
 
 
-def prepare_recipe_cost(extracted: dict, previous: dict) -> dict:
+def prepare_recipe_cost(extracted: dict, previous: dict, *, extraction_method: str | None = None) -> dict:
     """Invalidate changed costs and reuse prices for the same ingredient inputs."""
     old_inputs, new_inputs = _cost_inputs(previous), _cost_inputs(extracted)
     _apply_prices(extracted, new_inputs, _known_prices(old_inputs))
     fingerprint = _fingerprint(new_inputs)
     extracted[FINGERPRINT_FIELD] = fingerprint
-    if fingerprint == (previous.get(FINGERPRINT_FIELD) or _fingerprint(old_inputs)):
+    incomplete = source_is_incomplete(extracted, extraction_method=extraction_method)
+    completed = not incomplete and source_is_incomplete(previous, extraction_method=extraction_method)
+    if not completed and fingerprint == (previous.get(FINGERPRINT_FIELD) or _fingerprint(old_inputs)):
         # Keep legacy totals and metadata when the edit did not change ingredients.
         extracted["totalEstimatedCost"] = previous.get("totalEstimatedCost")
         extracted["derivedData"]["cost"] = ensure_derived_metadata(previous)["derivedData"]["cost"]
@@ -104,7 +108,7 @@ def prepare_recipe_cost(extracted: dict, previous: dict) -> dict:
     extracted.pop(PENDING_FIELD, None)
     extracted["costLocation"] = _location(extracted)
     if (0 < len(new_inputs) <= 100 and extracted["totalEstimatedCost"] is None
-            and not source_is_incomplete(extracted) and _enabled()):
+            and not incomplete and _enabled()):
         extracted[PENDING_FIELD] = (datetime.now(timezone.utc) + PENDING_WINDOW).isoformat()
     return mark_fresh(extracted, "cost", source="ai_estimate")
 
@@ -135,7 +139,7 @@ async def _provider_prices(user_id: str, location: str, inputs: list[dict]) -> l
                              {"capability": CAPABILITY, "user_id": user_id})
             attempts = await db.scalar(select(func.count()).select_from(AIInvocation).where(
                 AIInvocation.user_id == user_id, AIInvocation.capability == CAPABILITY,
-                AIInvocation.created_at >= datetime.now(timezone.utc) - timedelta(days=1),
+                AIInvocation.created_at >= func.now() - text("INTERVAL '24 hours'"),
             ))
             if attempts >= DAILY_LIMIT:
                 return None

@@ -228,6 +228,7 @@ export function useRecentRecipes(limit = 10) {
 
 const COVER_POLL_INTERVAL_MS = 3_000;
 const COST_POLL_INTERVAL_MS = 1_500;
+const MAX_COST_WAIT_MS = 20_000;
 const MAX_COVER_WAIT_MS = 5 * 60_000;
 
 /** Poll for pending recipe updates while this account is visible online. */
@@ -243,6 +244,7 @@ export function useRecipe(id: string, enabled = true) {
   const requestScope = useRef({ userId, foreground, connected });
   requestScope.current = { userId, foreground, connected };
   const coverWindow = useRef<{ key: string; deadline: number } | null>(null);
+  const costWindow = useRef<{ key: string; deadline: number } | null>(null);
   const previousPhoto = useRef<{ id: string; userId: typeof userId; url: string | null } | null>(null);
 
   useEffect(() => {
@@ -322,12 +324,17 @@ export function useRecipe(id: string, enabled = true) {
     refetchInterval: (currentQuery) => {
       if (!foreground || connected !== true || currentQuery.state.status === 'error') return false;
       const recipe = currentQuery.state.data;
-      const now = Date.now();
-      if (recipe?.cost_estimate_pending_until
-          && Date.parse(recipe.cost_estimate_pending_until) - now > COST_POLL_INTERVAL_MS) {
-        return COST_POLL_INTERVAL_MS;
+      const pendingCost = recipe?.cost_estimate_pending_until;
+      if (pendingCost && Number.isFinite(Date.parse(pendingCost))) {
+        // The API sends this marker only while the estimate is pending on its clock.
+        const key = JSON.stringify([id, userId, pendingCost]);
+        const now = performance.now();
+        if (costWindow.current?.key !== key) {
+          costWindow.current = { key, deadline: now + MAX_COST_WAIT_MS };
+        }
+        if (costWindow.current.deadline - now > COST_POLL_INTERVAL_MS) return COST_POLL_INTERVAL_MS;
       }
-      const remaining = pendingDeadline(recipe) - now;
+      const remaining = pendingDeadline(recipe) - Date.now();
       return remaining > COVER_POLL_INTERVAL_MS ? COVER_POLL_INTERVAL_MS : false;
     },
     refetchIntervalInBackground: false,
