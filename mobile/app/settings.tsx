@@ -2,8 +2,8 @@ import { TextInput } from '@/components/Themed';
 import { fontFamily } from '@/constants/Colors';
 import { recipeScope, assertRecipeScope } from '@/lib/recipeQueryScope';
 import { privateRecipeDrafts } from '@/lib/privateRecipeDrafts';
-import React, { useState } from 'react';
-import { StyleSheet, Pressable, TouchableOpacity, Linking, Alert, View as RNView, ScrollView, Share, ActivityIndicator, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, Pressable, TouchableOpacity, Linking, Alert, View as RNView, ScrollView, Share, Switch, ActivityIndicator, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUser, useClerk, useAuth } from '@clerk/expo';
@@ -31,6 +31,7 @@ import { layout, spacing, fontSize, fontWeight, radius } from '@/constants/Color
 import { resolveAppVersion } from '@/lib/appVersion';
 import { resolveSettingsProfileName } from '@/lib/settingsProfile';
 import { formatSavedRecipeCount } from '@/lib/recipeCount';
+import { loadUsageAnalyticsPreference, setUsageAnalyticsPreference } from '@/lib/usageAnalytics';
 
 const APP_STORE_URL = 'https://apps.apple.com/us/app/recipe-extractor-gu/id6755892896';
 const WEBSITE_URL = 'https://hafa-recipes.com';
@@ -102,6 +103,24 @@ export default function SettingsScreen() {
   const { soundPreference, setTimerSound } = useTimerSoundPreference();
   const { voice: ttsVoice, setVoice: setTTSVoice } = useTTSVoice();
   const { textSize, setTextSize, scale } = useTextSize();
+  const [shareAnalytics, setShareAnalytics] = useState<boolean | null>(null);
+  const [savingAnalytics, setSavingAnalytics] = useState(false);
+  useEffect(() => {
+    void loadUsageAnalyticsPreference().then(setShareAnalytics);
+  }, []);
+
+  const toggleUsageAnalytics = async (next: boolean) => {
+    setSavingAnalytics(true);
+    try {
+      await setUsageAnalyticsPreference(next);
+      setShareAnalytics(next);
+    } catch {
+      setShareAnalytics(false);
+      Alert.alert('Could Not Save Analytics Setting', 'Please try again.');
+    } finally {
+      setSavingAnalytics(false);
+    }
+  };
 
   // UI state for compact pickers
   const [showTimerSoundPicker, setShowTimerSoundPicker] = useState(false);
@@ -731,6 +750,29 @@ export default function SettingsScreen() {
               </Text>
             </RNView>
           </Card>
+        </RNView>
+
+        <RNView style={styles.section}>
+          <SectionHeader title="Privacy" />
+          <RNView style={[styles.menuGroup, groupSheet]}>
+            <RNView style={styles.menuItem}>
+              <Text style={[styles.menuLabel, { color: colors.text, marginRight: spacing.md }]}>
+                Share usage analytics
+              </Text>
+              <Switch
+                accessibilityLabel="Share usage analytics"
+                value={shareAnalytics ?? true}
+                disabled={shareAnalytics === null || savingAnalytics}
+                onValueChange={toggleUsageAnalytics}
+              />
+            </RNView>
+          </RNView>
+          <Text style={[styles.sectionFooter, { color: colors.textSecondary }]}>
+            In production, PostHog counts screen visits and actions such as starting Cook Mode.
+            Events include a random app installation ID, device model and type, operating system,
+            app version, and locale. Analytics never includes recipe content, search text, or
+            your account information.
+          </Text>
         </RNView>
 
         {/* Legal Section */}
