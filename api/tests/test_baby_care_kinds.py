@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, text
 
 from app.domains.baby.lifecycle import digest
-from app.domains.baby.models import BabyRecord
+from app.domains.baby.models import BabyMembership, BabyRecord
 from app.domains.baby.schemas import NEW_KINDS, V1_KINDS, RecordCreate
 from tests import test_baby_integration as shared
 
@@ -238,6 +238,95 @@ async def test_build_32_flow_is_unchanged(baby_api):
     assert listed["total"] == len(BUILD_32)
     for row in listed["items"]:
         assert not {"state", "actions", "end_at", "contents", "color"} & set(row["data"]) or row["kind"] == "sleep"
+        assert {"texture", "texture_note"}.isdisjoint(row["data"])
+
+
+@needs_database
+async def test_only_current_clients_see_stored_diaper_texture(baby_api):
+    c = baby_api.client
+    async with baby_api.sessions() as db:
+        member = await db.get(BabyMembership, "owner")
+        space = str(member.personal_space_id)
+    current = {**GEN, "X-Baby-Client": "3", "X-Baby-Space": space}
+    data = {"type": "dirty", "color": "yellow", "texture": "other", "texture_note": "mucusy"}
+    body = shared.payload("diaper", data={**data, "texture_note": "  mucusy  "})
+    saved = await c.post(f"{API}/records", headers=current, json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"] == data
+
+    path = f"{API}/records/{body['id']}"
+    listed = await c.get(f"{API}/records")
+    detail = await c.get(path)
+    assert listed.status_code == detail.status_code == 200
+    [item] = listed.json()["items"]
+    assert item["id"] == detail.json()["id"] == body["id"]
+    assert item["data"] == detail.json()["data"] == {"type": "dirty", "color": "yellow"}
+    assert (await c.get(path, headers=current)).json()["data"] == data
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyRecord, body["id"])).data == data
+
+
+@pytest.mark.parametrize("texture", ["runny", "seedy", "soft", "formed", "hard", "sticky", "other"])
+def test_diapers_accept_the_supported_textures_without_a_note(texture):
+    data = {"type": "both", "texture": texture}
+    assert validated("diaper", data).data == data
+
+
+def test_diapers_only_keep_texture_for_poo_and_notes_for_other():
+    assert validated("diaper", {"type": "wet", "texture": "other", "texture_note": "mucusy"}).data == {"type": "wet"}
+    assert validated("diaper", {"type": "dirty", "texture": "sticky", "texture_note": "mucusy"}).data == {
+        "type": "dirty", "texture": "sticky",
+    }
+
+
+@pytest.mark.parametrize("data", [
+    {"texture": "unknown"},
+    {"texture": "other", "texture_note": "   "},
+    {"texture": "other", "texture_note": "x" * 41},
+])
+@needs_database
+async def test_invalid_diaper_texture_is_not_saved(baby_api, data):
+    body = shared.payload("diaper", data={"type": "dirty", **data})
+    response = await baby_api.client.post(f"{API}/records", headers=V2, json=body)
+    assert response.status_code == 422
+    async with baby_api.sessions() as db:
+        assert await db.get(BabyRecord, body["id"]) is None
+
+
+@needs_database
+async def test_diaper_creation_replay_treats_null_texture_fields_as_omitted(baby_api):
+    c = baby_api.client
+    body = shared.payload("diaper", data={"type": "dirty", "texture": None, "texture_note": None})
+    saved = await c.post(f"{API}/records", headers=V2, json=body)
+    assert saved.status_code == 200, saved.text
+    replay_data = {"type": "dirty"}
+    replay = await c.post(f"{API}/records", headers=GEN, json={**body, "data": replay_data})
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == saved.json()["id"] == body["id"]
+    assert replay.json()["revision"] == saved.json()["revision"] == 1
+    assert replay.json()["data"] == saved.json()["data"] == replay_data
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyRecord, body["id"])).data == replay_data
+
+
+@pytest.mark.parametrize(("edit", "expected"), [
+    ({"type": "wet"}, {"type": "wet"}),
+    ({"type": "dry"}, {"type": "dry"}),
+    ({"type": "dirty", "texture": "sticky"}, {"type": "dirty", "texture": "sticky"}),
+    ({"type": "dirty", "texture_note": None}, {"type": "dirty", "texture": "other"}),
+    ({"type": "dirty", "texture": None}, {"type": "dirty"}),
+])
+@needs_database
+async def test_diaper_texture_is_cleared_when_it_no_longer_applies(baby_api, edit, expected):
+    c = baby_api.client
+    body = shared.payload("diaper", data={"type": "both", "texture": "other", "texture_note": "x" * 40})
+    saved = await c.post(f"{API}/records", headers=V2, json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"] == body["data"]
+    response = await c.patch(f"{API}/records/{body['id']}", headers=V2, json={"revision": 1, "data": edit})
+    assert response.status_code == 200, response.text
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyRecord, body["id"])).data == response.json()["data"] == expected
 
 
 @needs_database

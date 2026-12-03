@@ -15,6 +15,7 @@ from pydantic import (
     Field,
     SerializerFunctionWrapHandler,
     StrictBool,
+    StringConstraints,
     field_validator,
     model_serializer,
     model_validator,
@@ -428,12 +429,21 @@ class DiaperData(DomainModel):
     color: Literal["black", "green", "yellow", "brown", "red", "white"] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    texture: Literal["runny", "seedy", "soft", "formed", "hard", "sticky", "other"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    texture_note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
-    def color_needs_poo(self):
-        # An older client can change the type while it keeps the color it never saw.
+    def details_need_poo(self):
+        # An edit can change the type or texture while carrying forward omitted fields.
         if self.type not in {"dirty", "both"}:
             self.color = None
+            self.texture = None
+        if self.texture != "other":
+            self.texture_note = None
         return self
 
 
