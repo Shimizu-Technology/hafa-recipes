@@ -1,6 +1,8 @@
 import { PublishingConfirmationProvider } from '@/contexts/PublishingConfirmation';
 import { RecipeIngredientGroup } from '@/components/RecipeIngredientGroup';
+import { RecipeCopyAction } from '@/components/RecipeCopyAction';
 import { RecipeDetailAction, RecipeDetailRow } from '@/components/RecipeDetailRow';
+import { formatIngredientsCopyText, formatStepsCopyText } from '@/lib/recipeCopy';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { OfflineRecipeControl } from '@/components/OfflineRecipeControl';
 import { guestRecipeIntent, type GuestRecipeAction } from '@/lib/guestRecipeIntent';
@@ -573,6 +575,8 @@ function RecipeDetailScreenContent() {
 
   const { extracted } = recipe;
   const cookingNotes = getCookingNotes(extracted.notes);
+  const ingredientsCopyText = formatIngredientsCopyText(extracted.components, scaleFactor);
+  const stepsCopyText = formatStepsCopyText(extracted.components);
   const estimateCount = extracted.components.flatMap(component => component.ingredients).filter(ing => getIngredientAmount(ing).isEstimate).length;
   const instructionCount = countUsableInstructions(extracted.components);
   const reviewLabel = getRecipeReviewLabel(recipe.review_state);
@@ -666,7 +670,7 @@ function RecipeDetailScreenContent() {
               </TouchableOpacity>
             </RNView>}
             {/* Title */}
-            <Text accessibilityRole="header" style={[styles.title, { color: colors.text, fontSize: scaleFontSize(28), lineHeight: scaleFontSize(34) }]}>
+            <Text selectable accessibilityRole="header" style={[styles.title, { color: colors.text, fontSize: scaleFontSize(28), lineHeight: scaleFontSize(34) }]}>
               {extracted.title}
             </Text>
 
@@ -739,10 +743,17 @@ function RecipeDetailScreenContent() {
               {(
 
                 <>
-                  <Text accessibilityRole="header" style={styles.sectionTitle}>Ingredients</Text>
+                  <RNView style={styles.sectionHeaderRow}>
+                    <Text accessibilityRole="header" style={[styles.sectionTitle, styles.sectionHeaderTitle]}>Ingredients</Text>
+                    <RecipeCopyAction
+                      label="Copy ingredients"
+                      text={ingredientsCopyText}
+                      copiedMessage="Ingredients copied"
+                    />
+                  </RNView>
                   {extracted.equipment && extracted.equipment.length > 0 && <RNView style={[styles.preparation, { borderColor: colors.hairline }]}>
                     <Text accessibilityRole="header" style={[styles.notesTitle, { color: colors.text }]}>Equipment</Text>
-                    <Text style={[styles.notesText, { color: colors.textSecondary, fontSize: scaleFontSize(fontSize.md), lineHeight: scaleFontSize(23) }]}>
+                    <Text selectable style={[styles.notesText, { color: colors.textSecondary, fontSize: scaleFontSize(fontSize.md), lineHeight: scaleFontSize(23) }]}>
                       {extracted.equipment.join(' · ')}
                     </Text>
                   </RNView>}
@@ -750,7 +761,7 @@ function RecipeDetailScreenContent() {
                     <RecipeIngredientGroup key={compIndex}
                       title={extracted.components.length > 1 ? component.name : undefined}
                       ingredients={component.ingredients} scaleFactor={scaleFactor} isScaled={isScaled}
-                      scaleFontSize={scaleFontSize} showCosts
+                      scaleFontSize={scaleFontSize} showCosts selectable
                       checked={index => checkedIngredients.has(`${compIndex}:${index}`)}
                       onToggle={index => {
                         setCheckedIngredients(previous => {
@@ -768,12 +779,19 @@ function RecipeDetailScreenContent() {
               {(
 
                 <>
-                  <Text accessibilityRole="header" style={styles.sectionTitle}>Steps</Text>
+                  <RNView style={styles.sectionHeaderRow}>
+                    <Text accessibilityRole="header" style={[styles.sectionTitle, styles.sectionHeaderTitle]}>Steps</Text>
+                    <RecipeCopyAction
+                      label="Copy steps"
+                      text={stepsCopyText}
+                      copiedMessage="Steps copied"
+                    />
+                  </RNView>
                   {/* Steps */}
                   {extracted.components.map((component, compIndex) => component.steps.length > 0 && (
                     <RNView key={compIndex} style={styles.componentSection}>
                       {extracted.components.length > 1 && component.name && (
-                        <Text accessibilityRole="header" style={[styles.componentTitle, { color: colors.textSecondary }]}>
+                        <Text selectable accessibilityRole="header" style={[styles.componentTitle, { color: colors.textSecondary }]}>
                           {component.name}
                         </Text>
                       )}
@@ -783,14 +801,14 @@ function RecipeDetailScreenContent() {
                           <RNView style={styles.stepNumber}>
                             <Text style={[styles.stepNumberText, { color: colors.textSecondary }]}>{extracted.components.slice(0, compIndex).reduce((sum, part) => sum + part.steps.length, 0) + stepIndex + 1}</Text>
                           </RNView>
-                          <Text style={[styles.stepText, { color: colors.text, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>
+                          <Text selectable style={[styles.stepText, { color: colors.text, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>
                             {step}
                           </Text>
                           {stepIndex < component.steps.length - 1 && <RNView style={[styles.stepSeparator, { backgroundColor: colors.hairline }]} />}
                         </RNView>
                       ))}
                       </Card>
-                      {getCookingNotes(component.notes) && <Text style={[styles.notesText, { color: colors.textSecondary, paddingHorizontal: 16, paddingTop: 8 }]}>{getCookingNotes(component.notes)}</Text>}
+                      {getCookingNotes(component.notes) && <Text selectable style={[styles.notesText, { color: colors.textSecondary, paddingHorizontal: 16, paddingTop: 8 }]}>{getCookingNotes(component.notes)}</Text>}
                     </RNView>
                   ))}
                 </>
@@ -801,7 +819,7 @@ function RecipeDetailScreenContent() {
               {cookingNotes && !userId && <>
                 <RecipeDetailRow icon="document-text-outline" title="Recipe notes" onPress={() => setShowRecipeNotes(!showRecipeNotes)} accessibilityState={{ expanded: showRecipeNotes }}
                   accessory={<Ionicons name={showRecipeNotes ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />} />
-                {showRecipeNotes && <Text style={{ padding: 16, color: colors.textSecondary, fontSize: 17, lineHeight: 24 }}>{cookingNotes}</Text>}
+                {showRecipeNotes && <Text selectable style={{ padding: 16, color: colors.textSecondary, fontSize: 17, lineHeight: 24 }}>{cookingNotes}</Text>}
               </>}
             {userId && (
               <RecipeOrganizer
@@ -1220,6 +1238,8 @@ function RecipeDetailScreenContent() {
 
 const styles = StyleSheet.create({
   sectionTitle: { fontFamily: fontFamily.display, fontSize: 22, lineHeight: 28, marginBottom: 12, marginTop: 24 },
+  sectionHeaderRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4, marginTop: 24, marginBottom: 12 },
+  sectionHeaderTitle: { marginTop: 0, marginBottom: 0, flexShrink: 1 },
   source: { fontSize: 15, lineHeight: 20, marginBottom: 16 },
   facts: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 20, rowGap: 8, marginBottom: 20 },
   fact: { flexDirection: 'row', alignItems: 'center', gap: 6 },
