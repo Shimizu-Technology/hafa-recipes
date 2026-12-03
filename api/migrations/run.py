@@ -29,9 +29,8 @@ ACTIVE_MIGRATIONS = (
     "migrations.053_add_planned_servings",
     "migrations.054_add_recipe_source_pages",
     "migrations.062_add_recipe_share_links",
-    "migrations.064_add_recipe_ingredient_costs",
 )
-LATEST_MIGRATION = 64
+LATEST_MIGRATION = 62
 OPTIONAL_MIGRATIONS = (
     "migrations.034_add_workouts_domain",
     "migrations.035_add_workouts_automation",

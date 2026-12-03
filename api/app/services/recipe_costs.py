@@ -4,20 +4,18 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from openai import AsyncOpenAI
-from sqlalchemy import bindparam, func, select, text, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import func, select, text
 
 from app.ai_governance import AIInvocationTracker, ai_request_context
 from app.config import get_settings
 from app.db import AsyncSessionLocal
+from app.models.ai import AIInvocation
 from app.models.recipe import Recipe
-from app.models.recipe_cost import RecipeIngredientCost
 from app.recipe_derived_data import ensure_derived_metadata, mark_fresh
 from app.recipe_estimates import source_is_incomplete, valid_quantity_estimate
 
@@ -25,8 +23,10 @@ DAILY_LIMIT = 10
 PROVIDER_TIMEOUT = 8
 PENDING_WINDOW = timedelta(seconds=20)
 MAX_PRICE_CENTS = 1_000_000
+CAPABILITY = "recipe_cost_estimate"
 ESTIMATE_VERSION = "recipe-ingredient-cost-v1"
 PENDING_FIELD = "costEstimatePendingUntil"
+FINGERPRINT_FIELD = "costEstimateFingerprint"
 logger = logging.getLogger(__name__)
 
 
@@ -59,11 +59,18 @@ def _cost_inputs(extracted: dict) -> list[tuple[dict, str, dict]]:
     return inputs
 
 
-def _existing_cents(ingredient: dict) -> int | None:
-    value = ingredient.get("estimatedCost")
-    if type(value) in (int, float) and 0 <= value <= MAX_PRICE_CENTS / 100:
-        return round(value * 100)
-    return None
+def _known_prices(inputs: list[tuple[dict, str, dict]]) -> dict[str, int]:
+    prices = {}
+    for ingredient, key, _ in inputs:
+        value = ingredient.get("estimatedCost")
+        if type(value) in (int, float) and 0 <= value <= MAX_PRICE_CENTS / 100:
+            prices[key] = round(value * 100)
+    return prices
+
+
+def _fingerprint(inputs: list[tuple[dict, str, dict]]) -> str:
+    keys = "".join(sorted(key for _, key, _ in inputs))
+    return hashlib.sha256(keys.encode()).hexdigest()[:24]
 
 
 def _apply_prices(extracted: dict, inputs: list[tuple[dict, str, dict]], prices: dict[str, int | None]) -> dict:
@@ -84,15 +91,10 @@ def _apply_prices(extracted: dict, inputs: list[tuple[dict, str, dict]], prices:
 def prepare_recipe_cost(extracted: dict, previous: dict) -> dict:
     """Invalidate changed costs and reuse prices for the same ingredient inputs."""
     old_inputs, new_inputs = _cost_inputs(previous), _cost_inputs(extracted)
-    previous_prices = {
-        key: cents for ingredient, key, _ in old_inputs
-        if (cents := _existing_cents(ingredient)) is not None
-    }
-    # Client edits can echo the old price even when they have changed the amount.
-    for ingredient in extracted.get("ingredients") or []:
-        ingredient.pop("estimatedCost", None)
-    _apply_prices(extracted, new_inputs, previous_prices)
-    if Counter(key for _, key, _ in old_inputs) == Counter(key for _, key, _ in new_inputs):
+    _apply_prices(extracted, new_inputs, _known_prices(old_inputs))
+    fingerprint = _fingerprint(new_inputs)
+    extracted[FINGERPRINT_FIELD] = fingerprint
+    if fingerprint == (previous.get(FINGERPRINT_FIELD) or _fingerprint(old_inputs)):
         # Keep legacy totals and metadata when the edit did not change ingredients.
         extracted["totalEstimatedCost"] = previous.get("totalEstimatedCost")
         extracted["derivedData"]["cost"] = ensure_derived_metadata(previous)["derivedData"]["cost"]
@@ -118,13 +120,32 @@ def cost_estimate_pending_until(extracted: dict) -> datetime | None:
     return None
 
 
-async def _provider_prices(user_id: str, location: str, inputs: list[dict]) -> list[int | None]:
+async def _provider_prices(user_id: str, location: str, inputs: list[dict]) -> list[int | None] | None:
     settings = get_settings()
-    with ai_request_context(user_id=user_id, route="recipe_cost_estimate"):
-        async with AIInvocationTracker(
-            capability="enrichment", primary_model=settings.enrichment_model,
+    invocation_id = uuid4()
+    with ai_request_context(user_id=user_id, route=CAPABILITY) as context:
+        invocation = AIInvocationTracker(
+            capability=CAPABILITY, primary_model=settings.enrichment_model,
             prompt_version=ESTIMATE_VERSION, schema_version=ESTIMATE_VERSION,
-        ) as invocation:
+            invocation_id=invocation_id,
+        )
+        async with AsyncSessionLocal.begin() as db:
+            # Serialize the count and reservation across API processes, then release before provider I/O.
+            await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:capability), hashtext(:user_id))"),
+                             {"capability": CAPABILITY, "user_id": user_id})
+            attempts = await db.scalar(select(func.count()).select_from(AIInvocation).where(
+                AIInvocation.user_id == user_id, AIInvocation.capability == CAPABILITY,
+                AIInvocation.created_at >= datetime.now(timezone.utc) - timedelta(days=1),
+            ))
+            if attempts >= DAILY_LIMIT:
+                return None
+            db.add(AIInvocation(
+                id=invocation_id, request_id=context.request_id, user_id=user_id,
+                capability=CAPABILITY, model=invocation.model, prompt_version=ESTIMATE_VERSION,
+                schema_version=ESTIMATE_VERSION, rollout_variant=invocation.rollout_variant,
+                status="started", latency_ms=0,
+            ))
+        async with invocation:
             async with asyncio.timeout(PROVIDER_TIMEOUT), AsyncOpenAI(
                 api_key=settings.openai_api_key, timeout=PROVIDER_TIMEOUT, max_retries=0,
             ) as client:
@@ -163,75 +184,25 @@ async def _provider_prices(user_id: str, location: str, inputs: list[dict]) -> l
             return prices
 
 
-async def _estimate_prices(
-    user_id: str, location: str, inputs: dict[str, dict], deadline: datetime,
-) -> dict[str, int | None]:
-    cost = RecipeIngredientCost
-    while datetime.now(timezone.utc) < deadline:
-        now = datetime.now(timezone.utc)
-        day_start = now - timedelta(days=1)
-        async with AsyncSessionLocal.begin() as db:
-            # An API deploy can precede this additive migration.
-            if not await db.scalar(text("SELECT to_regclass('recipe_ingredient_costs') IS NOT NULL")):
-                return {}
-            # Serialize admission per user across API processes. Release before provider I/O.
-            await db.execute(text("SELECT pg_advisory_xact_lock(7340064, hashtext(:user_id))"), {"user_id": user_id})
-            rows = (await db.scalars(select(cost).where(cost.user_id == user_id, cost.input_hash.in_(inputs)))).all()
-            # A failed or interrupted attempt can be retried after the cap window.
-            cached = {row.input_hash: row.cents for row in rows if row.cents is not None or row.started_at >= day_start}
-            waiting = any(not row.finished and row.started_at + PENDING_WINDOW > now for row in rows)
-            if not waiting:
-                missing = {key: data for key, data in inputs.items() if key not in cached}
-                if not missing:
-                    return cached
-                attempts = await db.scalar(select(func.count(func.distinct(cost.attempt_id))).where(
-                    cost.user_id == user_id, cost.started_at >= day_start,
-                ))
-                if attempts >= DAILY_LIMIT:
-                    return cached
-                attempt_id = uuid4()
-                reservation = insert(cost).values([
-                    {"user_id": user_id, "input_hash": key, "attempt_id": attempt_id} for key in missing
-                ])
-                await db.execute(reservation.on_conflict_do_update(
-                    index_elements=[cost.user_id, cost.input_hash],
-                    set_={"attempt_id": attempt_id, "started_at": func.now(), "finished": False},
-                ))
-        if not waiting:
-            break
-        await asyncio.sleep(0.5)
-    else:
-        return {}
-
-    try:
-        prices = await _provider_prices(user_id, location, list(missing.values()))
-    except Exception:
-        prices = [None] * len(missing)  # The invocation tracker records provider failures.
-    estimated = dict(zip(missing, prices, strict=True))
-    async with AsyncSessionLocal.begin() as db:
-        await db.execute(
-            update(cost.__table__).where(cost.user_id == user_id, cost.input_hash == bindparam("key"), cost.attempt_id == attempt_id)
-            .values(cents=bindparam("price"), finished=True),
-            [{"key": key, "price": cents} for key, cents in estimated.items()],
-        )
-    return cached | estimated
-
-
 async def finish_recipe_cost(recipe_id: UUID, user_id: str, marker: str) -> None:
     """Fill prices on the newest recipe with the matching pending ingredient set."""
     query = select(Recipe).where(Recipe.id == recipe_id, Recipe.user_id == user_id)
     try:
         async with AsyncSessionLocal() as db:
-            snapshot = await db.scalar(select(Recipe.extracted).where(
-                Recipe.id == recipe_id, Recipe.user_id == user_id,
-            ))
+            snapshot = await db.scalar(query.with_only_columns(Recipe.extracted))
         if not snapshot or snapshot.get(PENDING_FIELD) != marker:
             return
+        inputs = _cost_inputs(snapshot)
+        known = _known_prices(inputs)
+        missing = {key: data for _, key, data in inputs if key not in known}
         prices = {}
-        if (deadline := cost_estimate_pending_until(snapshot)) and _enabled():
-            inputs = {key: data for item, key, data in _cost_inputs(snapshot) if _existing_cents(item) is None}
-            if inputs:
-                prices = await _estimate_prices(user_id, _location(snapshot), inputs, deadline)
+        if missing and cost_estimate_pending_until(snapshot) and _enabled():
+            try:
+                estimates = await _provider_prices(user_id, _location(snapshot), list(missing.values()))
+                if estimates is not None:
+                    prices = dict(zip(missing, estimates, strict=True))
+            except Exception as exc:
+                logger.warning("Ingredient pricing failed (%s)", type(exc).__name__)
         async with AsyncSessionLocal.begin() as db:
             recipe = await db.scalar(query.with_for_update())
             if recipe is None or recipe.extracted.get(PENDING_FIELD) != marker:
@@ -239,9 +210,9 @@ async def finish_recipe_cost(recipe_id: UUID, user_id: str, marker: str) -> None
             extracted = deepcopy(recipe.extracted)
             extracted.pop(PENDING_FIELD)
             current_inputs = _cost_inputs(extracted)
-            for item, key, _ in current_inputs:
-                if (cents := _existing_cents(item)) is not None:
-                    prices[key] = cents
-            recipe.extracted = mark_fresh(_apply_prices(extracted, current_inputs, prices), "cost", source="ai_estimate")
+            recipe.extracted = mark_fresh(
+                _apply_prices(extracted, current_inputs, prices | _known_prices(current_inputs)),
+                "cost", source="ai_estimate",
+            )
     except Exception as exc:
         logger.warning("Recipe cost estimate could not be saved (%s)", type(exc).__name__)

@@ -18,7 +18,6 @@ from app.db.database import Base
 from app.models.ai import AIInvocation
 from app.models.identity import AppUser
 from app.models.recipe import ExtractionJob, Recipe, RecipeCorrectionEvent, RecipeVersion
-from app.models.recipe_cost import RecipeIngredientCost
 from app.routers.recipes import router
 from app.services import recipe_costs
 
@@ -58,7 +57,7 @@ async def costs_api(monkeypatch):
         await connection.execute(text("CREATE SCHEMA public"))
         await connection.run_sync(Base.metadata.create_all, tables=[
             row.__table__ for row in (
-                AppUser, Recipe, RecipeVersion, RecipeCorrectionEvent, ExtractionJob, AIInvocation, RecipeIngredientCost,
+                AppUser, Recipe, RecipeVersion, RecipeCorrectionEvent, ExtractionJob, AIInvocation,
             )
         ])
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -126,7 +125,8 @@ async def test_manual_create_sends_response_before_estimating_and_persists_costs
     assert [item["estimatedCost"] for item in reloaded["extracted"]["ingredients"]] == [1.25, 3, .2, .05, .5]
     assert saved["content_revision"] == reloaded["content_revision"]
     async with sessions() as db:
-        assert (await db.scalar(select(AIInvocation))).status == "success"
+        attempt, = (await db.scalars(select(AIInvocation))).all()
+        assert (attempt.capability, attempt.user_id, attempt.status) == (recipe_costs.CAPABILITY, OWNER.id, "success")
 
 
 @pytest.mark.parametrize("multipart", [False, True])
@@ -156,16 +156,7 @@ async def test_edit_reuses_unchanged_ingredients_and_recomputes_cost(costs_api, 
     assert paid.await_count == 2
 
 
-async def test_concurrent_retried_create_pays_once(costs_api):
-    client, paid, _, _ = costs_api
-    ingredient = {"name": "rice", "quantity": "3"}
-    first, second = await asyncio.gather(create(client, ingredient), create(client, ingredient))
-    assert paid.await_count == 1
-    for saved in (first, second):
-        assert (await detail(client, saved["id"]))["extracted"]["totalEstimatedCost"] == 3
-
-
-async def test_late_estimate_cannot_overwrite_a_newer_edit(costs_api):
+async def test_retry_does_not_pay_twice_and_late_estimate_cannot_overwrite_a_newer_edit(costs_api):
     client, paid, _, sessions = costs_api
     entered, finish = asyncio.Event(), asyncio.Event()
     price = paid.side_effect
@@ -181,8 +172,12 @@ async def test_late_estimate_cannot_overwrite_a_newer_edit(costs_api):
         await asyncio.wait_for(entered.wait(), timeout=5)
         async with sessions() as db:
             recipe_id = await db.scalar(select(Recipe.id))
+        path = f"/api/recipes/{recipe_id}"
+        retry = await client.patch(path, json=payload({"name": "rice"}))
+        assert retry.status_code == 200 and retry.json()["cost_estimate_pending_until"]
+        assert paid.await_count == 1
         paid.side_effect = price
-        edit = await client.patch(f"/api/recipes/{recipe_id}", json=payload({"name": "beans", "quantity": "3"}))
+        edit = await client.patch(path, json=payload({"name": "beans", "quantity": "3"}))
         assert edit.status_code == 200
     finally:
         finish.set()
@@ -190,18 +185,20 @@ async def test_late_estimate_cannot_overwrite_a_newer_edit(costs_api):
     assert (await detail(client, recipe_id))["extracted"]["totalEstimatedCost"] == 3
 
 
-async def test_daily_cap_keeps_saves_and_cached_prices_available(costs_api, monkeypatch):
-    client, paid, _, _ = costs_api
+async def test_daily_cap_counts_invocations_and_keeps_saves_available(costs_api, monkeypatch):
+    client, paid, _, sessions = costs_api
     monkeypatch.setattr(recipe_costs, "DAILY_LIMIT", 1)
-    first, second = await asyncio.gather(create(client, {"name": "rice"}), create(client, {"name": "beans"}))
+    first, second = await asyncio.gather(create(client, {"name": "rice"}), create(client, {"name": "rice"}))
+    assert first["id"] != second["id"]
     assert paid.await_count == 1
     results = [await detail(client, saved["id"]) for saved in (first, second)]
     assert all(saved["cost_estimate_pending_until"] is None for saved in results)
     assert {saved["extracted"]["totalEstimatedCost"] for saved in results} == {None, 1}
-    ingredient = next(saved["extracted"]["ingredients"][0] for saved in results if saved["extracted"]["totalEstimatedCost"])
-    repeat = await create(client, ingredient)
-    assert (await detail(client, repeat["id"]))["extracted"]["totalEstimatedCost"] == 1
-    assert paid.await_count == 1
+    async with sessions.begin() as db:
+        await db.execute(text("UPDATE ai_invocations SET created_at = now() - interval '25 hours'"))
+    saved = await create(client, {"name": "rice"})
+    assert (await detail(client, saved["id"]))["extracted"]["totalEstimatedCost"] == 1
+    assert paid.await_count == 2
 
 
 async def test_provider_failure_leaves_cost_empty_and_records_attempt(costs_api):
@@ -214,14 +211,3 @@ async def test_provider_failure_leaves_cost_empty_and_records_attempt(costs_api)
     assert reloaded["extracted"]["ingredients"][0]["estimatedCost"] is None
     async with sessions() as db:
         assert (await db.scalar(select(AIInvocation))).status == "provider_error"
-
-
-async def test_save_works_before_cost_cache_migration(costs_api):
-    client, paid, _, sessions = costs_api
-    async with sessions.begin() as db:
-        await db.execute(text("DROP TABLE recipe_ingredient_costs"))
-    saved = await create(client, {"name": "rice"})
-    reloaded = await detail(client, saved["id"])
-    assert reloaded["cost_estimate_pending_until"] is None
-    assert reloaded["extracted"]["totalEstimatedCost"] is None
-    paid.assert_not_awaited()

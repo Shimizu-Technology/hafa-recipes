@@ -569,8 +569,7 @@ def _serialize_edit_components(edit: RecipeEdit) -> list[dict]:
         value = ingredient.model_dump()
         if "quantityEstimate" not in ingredient.model_fields_set:
             value.pop("quantityEstimate", None)
-        if value.get("estimatedCost") is None:
-            value.pop("estimatedCost", None)
+        value.pop("estimatedCost", None)  # Older clients can echo prices for an edited amount.
         return value
 
     if edit.components is not None:
