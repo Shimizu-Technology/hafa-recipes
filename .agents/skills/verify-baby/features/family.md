@@ -5,14 +5,14 @@ tell selected members of a shared family when the baby arrives.
 
 ## Sub-features
 
-- `account` creates a synthetic dev Clerk account and opens Today.
+- `account` reuses a synthetic dev Clerk login and opens a fresh local Baby space.
 - `expecting` sets a future due date on a synthetic child.
 - `birth` records the arrival and shows the newborn quick log.
 - `family` links a second parent and scopes family news to selected members.
 
 ## How to get to it (user POV)
 
-- From the signed-out screen choose **Create a new account** or **Sign in**.
+- From the signed-out screen choose **Sign in**.
 - From Today choose **I’m expecting** or **Baby’s here**. **Settings → Add a
   baby profile** also opens setup.
 - From an expecting Today choose **Baby’s here?** to enter the birth details.
@@ -20,20 +20,36 @@ tell selected members of a shared family when the baby arrives.
 
 ## Driving it with agent-device
 
-Preconditions: Doctor passed. Use separate synthetic dev Clerk accounts for
-each parent and an uninvited synthetic account for the news isolation check.
+Preconditions: Doctor passed. The development Clerk instance is at its 100-user
+cap. Reuse the four existing `+clerk_test` accounts with aliases `qab-kami`,
+`qac-kami`, `qac-leon`, and `qar-leon`. Their email code is `424242`.
+A fresh QA database gives each an empty Baby space. Use different fixtures for
+each parent and an uninvited fixture for the news isolation check. Leave Clerk
+accounts and passwords intact.
 
-- **Authenticate.** For signup run
-  `"$DEVICE" press 'label="Create a new account"'`, agree to **I am 18 or
-  older**, and fill **Email** with a unique address such as
-  `baby-<run-id>-parent-a+clerk_test@example.com`. Use a fresh synthetic
-  password via secure paste, never argv. Run
-  `"$DEVICE" press 'label="Create my Håfa account"'` and use Clerk's dev test
-  code `424242` on **Verification code**, then **Verify and continue**. Confirm
-  Today loads and a new active membership exists in the run database. To use
-  a pre-provisioned synthetic account, choose **Sign in** and complete any
-  dev email-code challenge. Its first login against this run's blank database
-  opens a fresh Baby space.
+- **Authenticate.** Baby's ordinary sign-in form expects a password. In the
+  QA worktree, temporarily add an email-code branch to
+  `baby-mobile/app/sign-in.tsx` for sign-in with the four fixture addresses
+  only. Require a loopback API, `configuration.clerkEnvironment === "development"`,
+  and a `pk_test_` key. For that branch, allow an empty password, and when
+  pressing **Sign in**, start the challenge through the existing Clerk hook:
+
+  ```ts
+  const attempt = await signIn.create({ identifier: email.trim() });
+  const factor = attempt.supportedFirstFactors?.find((item) => item.strategy === "email_code");
+  if (factor?.strategy !== "email_code") throw Error("QA fixture needs an email-code factor.");
+  await attempt.prepareFirstFactor({ strategy: "email_code", emailAddressId: factor.emailAddressId });
+  setVerification("email_code");
+  ```
+
+  In that fixture branch, handle **Verify and continue** before the normal
+  second-factor handler. Call `signIn.attemptFirstFactor({ strategy:
+  "email_code", code: code.trim() })` and activate its session with
+  `setActive({ session: result.createdSessionId })` only when it returns
+  `complete` and a session ID. Fill the fixture email in the app and use the
+  test email code. Confirm Today and a new active local membership. Restore
+  the sign-in file once the fixtures authenticate. Commit only the
+  verification skill.
 - **Set the stage.** On Today run `"$DEVICE" press 'label="I’m expecting"'`,
   fill **Name or nickname**, set **Due date** to a future day, leave birth
   blank, and tap **Save profile**. Reopen the profile and verify the date and the
@@ -57,17 +73,11 @@ each parent and an uninvited synthetic account for the news isolation check.
 
 ## Gotchas
 
-- On iOS 18.5, fill **Email** by its current ref and tap the keyboard's
-  **next** key to focus **New password**. Put one `clipboard` step with
-  `action: "write"` and the password as `text` in a mode-600 JSON batch file.
-  Set `PASSWORD_STEPS` to its path and run
-  `"$DEVICE" batch --steps-file "$PASSWORD_STEPS" --on-error stop >/dev/null 2>&1`.
-  Long-press the focused secure field, choose the **Paste** cell, then run
-  `"$DEVICE" clipboard write ' '`. Decline **Save Password?** and delete the
-  scratch file during cleanup.
-- If the Strong Password overlay blocks paste or Clerk returns
-  `user_quota_exceeded`, use an approved pre-provisioned synthetic dev Clerk
-  fixture and record that the run covers sign-in. Keep password and
-  verification screens and invite codes out of evidence.
+- If a reserved simulator opens into an old synthetic session, use **Settings
+  → Sign out** on that simulator before signing in with the run's fixture.
+  If sign-out fails, reset the Keychain only on a reserved synthetic-data
+  simulator this run booted, using `xcrun simctl keychain "$UDID" reset`.
+  Confirm the signed-out screen and an empty local Baby space before starting
+  the proof. Keep verification screens and invite codes out of evidence.
 - Push delivery is outside the local fixture. Check in-app news and the local
   queue without representing that as device push delivery.

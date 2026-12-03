@@ -18,6 +18,8 @@ the hook's session ID or `dev-lifecycle begin --project "$PWD"`. Set `QA_SESSION
 `QA_OWNER` to your lifecycle owner. Run `dev-lifecycle audit` and T3 `device_list`
 before starting anything. Choose idle simulators reserved for this run. Keep the
 baseline and each device's host ID, device ID, runtime and initial boot state.
+Check `uptime` before starting each simulator. If the one-minute load is over
+15, wait and check again before launching Baby.
 
 From the repository root, in one Bash session:
 
