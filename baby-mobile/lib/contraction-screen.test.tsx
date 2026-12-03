@@ -348,3 +348,42 @@ it("on her partner's phone, the note, the early-labor notice and the care-team l
   expect(words()).toContain("What my doctor told me");
   expect(words()).toContain("Your care team tells you when to call or go in.");
 });
+
+it("shows live time since last start and last duration on Start, and duration plus gap on Stop", async () => {
+  setup();
+  await mount();
+  await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
+  await act(async () => { vi.advanceTimersByTime(50_000); }); await refresh();
+  const firstStop = target("Stop")!;
+  expect(firstStop.props.accessibilityLiveRegion).toBeUndefined();
+  expect(firstStop.props.accessibilityLabel).toMatch(/^Stop\. Timing, 50 sec, started .+$/);
+  expect(firstStop.props.accessibilityLabel).not.toContain("from last start");
+  await act(async () => { await firstStop.props.onPress(); }); await refresh();
+  await act(async () => { vi.advanceTimersByTime(200_000); }); await refresh();
+  expect(words()).toContain("4 min 10 sec since last start · last 50 sec");
+  expect(target("Start")!.props.accessibilityLabel).toBe("Start. 4 min 10 sec since last start · last 50 sec");
+  await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
+  await act(async () => { vi.advanceTimersByTime(15_000); }); await refresh();
+  expect(words()).toContain("4 min 10 sec from last start");
+  const secondStop = target("Stop")!;
+  expect(secondStop.props.accessibilityLiveRegion).toBeUndefined();
+  expect(secondStop.props.accessibilityLabel).toMatch(/^Stop\. Timing, 15 sec, started .+\. 4 min 10 sec from last start$/);
+});
+
+it("ignores a stale primary or extra Stop press once the 30-minute cutoff has passed", async () => {
+  const b = setup();
+  b.state = { ...b.state, records: [running("mine", 29), running("theirs", 29)] };
+  await mount();
+  const stalePrimaryStop = target("Stop")!.props.onPress as () => Promise<void>;
+  const staleExtraStop = button("Stop this one")[0].props.onPress as () => Promise<void>;
+  // Advance past 30 minutes without re-rendering first, simulating a press between ticks.
+  vi.setSystemTime(new Date(start.getTime() + 60_000));
+  await act(async () => { await staleExtraStop(); });
+  expect(stops()).toEqual([]);
+  expect(scope.toast).not.toHaveBeenCalled();
+  await act(async () => { await stalePrimaryStop(); });
+  expect(stops()).toEqual([]);
+  expect(scope.toast).not.toHaveBeenCalled();
+  expect(target("Start")).toBeDefined();
+  expect(button("Stop this one")).toEqual([]);
+});

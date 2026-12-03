@@ -362,3 +362,17 @@ accepted. Native bundle checks are recorded in the alignment PR.
 [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf), high: ReDoS through single-branch repeated extglobs. It affects every published version up to 4.0.7, and no patched release exists, so no override can fix it. Installed consumers are Expo CLI, `@expo/metro-config`, Metro's `micromatch`/`jest-util` file map, `tinyglobby`/`fdir` (React Native CLI), and test-only Vite/Vitest. They match developer-controlled repository paths during builds and tests. Recipe, workout and Baby content never supplies their patterns, and application source does not import picomatch.
 
 All three apps accept the advisory temporarily until the existing 2027-01-15 deadline, with no lock change. Workouts and Baby keep their whole-lock SHA-256 pins, and their native bundle checks now reject `picomatch`. Recipes pins each installed picomatch copy, its declaring parents and their ranges in `mobile/scripts/audit-policy.mjs`, with the same expiry and drift tests as `minimatch:1244623`. Remove the exception when a patched picomatch can be installed.
+
+### Expo SDK 57 patch alignment (`expo` ~57.0.34)
+
+Aligned `expo` from `~57.0.33` to `~57.0.34` as reported by `expo-doctor`, keeping `expo-share-intent` at `^8.0.1` (`8.0.1`). Applied targeted lockfile updates for `cross-spawn`, `glob` (`14.0.7`), `node-forge`, `terser`, and `ws` (`7.5.14` / `8.23.1`), fixing `cross-spawn:1250823` (critical), `node-forge:1251036`, `terser:1251040`, `ws:1251031`, and the resolved `picomatch:1247710` exception.
+
+Renewed exceptions in `mobile/scripts/audit-policy.mjs` (same **2027-01-15T00:00:00Z** expiry):
+
+- `decode-uri-component:1243857`: unchanged; `expo-router` `57.0.32` still declares `query-string` `^7.1.3` (`7.1.3`).
+- `minimatch:1244623` and `1251034` ([GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)): `@expo/fingerprint` `0.20.17` still requires `minimatch ^10.2.6` (`10.2.6`); build-only and absent from native bundles.
+- `ws:1251030` ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)): only `viem` `2.55.19` (via `@clerk/clerk-js` → `@base-org/account` / `@coinbase/wallet-sdk`) still pins `ws` `8.21.0`; all other `ws` copies are patched (`7.5.14` / `8.23.1`). Unused wallet SDK path, absent from native bundles.
+
+Reviewed mobile lock SHA-256: `0ecb2fc72e88786219224ee5ab11e26993a760d0b43e36c700f15b604c4ed5d2`.
+Fresh audit: 25 inherited findings, 14 reviewed upstream advisories, 0 critical, 0 unexpected.
+Because `mobile/` uses the `fingerprint` runtime version policy, this ships with the next Recipes native binary.

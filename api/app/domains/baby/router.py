@@ -172,6 +172,9 @@ async def check_expecting(db, sent, space_id, user_id, personal_space_id):
         raise HTTPException(422, CHILD_DETAIL_ERRORS["expecting_member"])
 
 
+DIAPER_TEXTURE_FIELDS = ("texture", "texture_note")
+
+
 def record_response(row, access=None, child_ids=None):
     result = {
         key: getattr(row, key)
@@ -191,6 +194,9 @@ def record_response(row, access=None, child_ids=None):
     if getattr(access, "enabled", False) and access.client == "3":
         # "Logged by". None once that account is gone: a former member.
         result.update(space_id=str(row.space_id), generation=row.generation, created_by=row.app_user_id)
+    # Both current client levels can read these fields even with family spaces disabled.
+    if row.kind == "diaper" and getattr(access, "client", None) not in {"2", "3"} and isinstance(row.data, dict):
+        result["data"] = {key: value for key, value in row.data.items() if key not in DIAPER_TEXTURE_FIELDS}
     if child_ids is not None and row.kind == "journal" and row.child_id not in child_ids:
         result["child_id"] = None
     from app.domains.baby.access import visit_response
@@ -205,7 +211,13 @@ async def record_reply(db, row, access):
 
 # Clients that predate these fields omit them; only an explicit null clears one.
 SOURCE_ADDITIONS = ("relevance", "suggested_category", "just_me", "user_text", "legacy_saved_text")
-PATCH_ADDITIONS = {"event": ("medical_visit", "just_me", "provider_default_at", "provider_default", "paste_origin", "clinician_age", "doctor", "due_date_snapshot", "results", "result_status", "follow_up"), "diaper": ("color",), "journal": ("event_id", "just_me", "paste_origin"), "collection": ("just_me",), "question": ("event_id",)}
+PATCH_ADDITIONS = {
+    "event": ("medical_visit", "just_me", "provider_default_at", "provider_default", "paste_origin", "clinician_age", "doctor", "due_date_snapshot", "results", "result_status", "follow_up"),
+    "diaper": ("color", *DIAPER_TEXTURE_FIELDS),
+    "journal": ("event_id", "just_me", "paste_origin"),
+    "collection": ("just_me",),
+    "question": ("event_id",),
+}
 
 
 def reconciled_event(data, start):
