@@ -3,11 +3,11 @@ export default function Privacy() {
     <div className="page">
       <div className="container">
         <h1>Privacy Policy</h1>
-        <p><em>Last updated: November 29, 2026</em></p>
+        <p><em>Last updated: December 4, 2026</em></p>
 
         <h2>Overview</h2>
         <p>
-          Håfa Recipes is committed to protecting your privacy. This Privacy Policy explains how we collect, use, and safeguard your information when you use our mobile application.
+          Håfa Recipes is committed to protecting your privacy. This Privacy Policy explains how we collect, use, and safeguard your information when you use our mobile application and website.
         </p>
 
         <h2>Information We Collect</h2>
@@ -18,6 +18,7 @@ export default function Privacy() {
           <li><strong>Account Information:</strong> Email address and authentication data (managed securely by Clerk)</li>
           <li><strong>Recipe Data:</strong> Recipes you extract, create, or save, including ingredients, steps, and images</li>
           <li><strong>Grocery Lists and Meal Plans:</strong> Items you add to grocery lists and meal plans you create</li>
+          <li><strong>Website Analytics (hafa-recipes.com):</strong> Page views, page leaves, autocaptured page interactions, and privacy-masked session replays. All form inputs are masked in session replays, and sensitive query parameters (<code>token</code>, <code>code</code>, <code>state</code>, <code>auth</code>, and <code>email</code>) are redacted from captured URLs and referrers before sending</li>
           <li><strong>Support and Diagnostics:</strong> Basic device, usage, and error information used to keep the app reliable</li>
         </ul>
 
@@ -36,12 +37,18 @@ export default function Privacy() {
         <ul>
           <li><strong>Clerk:</strong> For secure authentication (email, Google, Apple sign-in)</li>
           <li><strong>OpenAI:</strong> For AI-powered recipe extraction, nutrition estimates, text-to-speech, and chat features</li>
+          <li><strong>PostHog:</strong> For website analytics on hafa-recipes.com (page views, page leaves, autocaptured interactions, and session replays with all form inputs masked and sensitive URL query parameters redacted)</li>
           <li><strong>Amazon S3:</strong> For secure storage of recipe and chat images</li>
           <li><strong>Render and Neon:</strong> For hosting our backend API and database</li>
           <li><strong>Sentry:</strong> For crash reporting and diagnostics</li>
         </ul>
         <p>
           These services have their own privacy policies. We recommend reviewing them for more information.
+        </p>
+
+        <h2>Website Analytics</h2>
+        <p>
+          On our website (hafa-recipes.com), we use PostHog to collect page views, page leaves, autocaptured page interactions, and session replays so we can understand how visitors use the site and fix usability issues. All form inputs are masked in session replays, and sensitive query parameters (<code>token</code>, <code>code</code>, <code>state</code>, <code>auth</code>, and <code>email</code>) are redacted from captured page and referrer URLs before events are sent.
         </p>
 
         <h2>Data Storage & Security</h2>
