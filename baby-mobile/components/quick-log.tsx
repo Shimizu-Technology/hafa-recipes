@@ -8,11 +8,11 @@ import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
 import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, stepAmount, updateCare, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
-import { careSummary, contentWords, duration, friendlyTime } from "@/lib/care-format";
+import { careSummary, contentWords, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, finishFeed, startFeed, switchFeed, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
-import { Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, useColors, useToast, type IconName } from "./ui";
+import { Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, useColors, useToast, type IconName } from "./ui";
 import { useReducedMotion } from "./motion";
 import { useSecondClock } from "./feed-timer";
 import { TimeChip, TimeChoices, type PastDay } from "./quick-time";
@@ -38,6 +38,13 @@ export function usePlaceBackOnLeaving(setSaved: (change: typeof placeBack) => vo
   useFocusEffect(useCallback(() => () => setSaved(placeBack), []));
 }
 type PoopColor = NonNullable<BabyRecord["data"]["color"]>;
+type Texture = NonNullable<BabyRecord["data"]["texture"]>;
+type TextureFollow = {
+  texture?: Texture | null;
+  textureNote?: string | null;
+  onTexture?: (value: Texture | null) => void;
+  onTextureNote?: (note: string) => void;
+};
 const swatches: { label: string; value?: PoopColor; fill?: string }[] = [
   { label: "Black", value: "black", fill: "#1A1512" }, { label: "Green", value: "green", fill: "#5E6B38" }, { label: "Yellow", value: "yellow", fill: "#D8AE3F" },
   { label: "Brown", value: "brown", fill: "#7A5230" }, { label: "Red", value: "red", fill: "#B3392F" }, { label: "White", value: "white", fill: "#F7F3EA" }, { label: "Other" },
@@ -123,18 +130,27 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
 }
 
 /** The optional row after a diaper: colour for a poo, and a note. Skipping it costs nothing. */
-function Follow({ colors, color, undone, onColor, onNote, onFocusChange }: { colors: boolean; color?: PoopColor; undone: { current: boolean }; onColor: (value?: PoopColor) => void; onNote: (note: string) => void; onFocusChange: (holding: boolean) => void }) {
+function Follow({ colors, color, texture, textureNote, undone, onColor, onTexture, onTextureNote, onNote, onFocusChange }: TextureFollow & { colors: boolean; color?: PoopColor; undone: { current: boolean }; onColor: (value?: PoopColor) => void; onNote: (note: string) => void; onFocusChange: (holding: boolean) => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [note, setNote] = useState(""), [other, setOther] = useState(false),
-    latest = useRef({ note: "", sent: "", onNote });
+    [typedTexture, setTypedTexture] = useState(textureNote ?? ""),
+    latest = useRef({ note: "", sent: "", onNote, textureNote: textureNote ?? "", sentTexture: textureNote ?? "", onTextureNote });
   latest.current.note = note;
   latest.current.onNote = onNote;
+  latest.current.onTextureNote = onTextureNote;
   const send = () => {
     const text = latest.current.note.trim();
     if (text !== latest.current.sent) { latest.current.sent = text; latest.current.onNote(text); }
   };
-  // The row can leave while she's mid-note (the next log, or a tab with the keyboard still up). What she wrote stays,
-  // unless she undid the entry.
-  useEffect(() => () => { if (!undone.current) send(); }, []);
+  const sendTexture = () => {
+    const text = latest.current.textureNote.trim();
+    if (text !== latest.current.sentTexture) {
+      latest.current.sentTexture = text;
+      latest.current.onTextureNote?.(text);
+    }
+  };
+  // The row can leave while she's mid-note. What she wrote stays unless she undid the entry.
+  useEffect(() => () => { if (!undone.current) { send(); sendTexture(); } }, []);
+  const noteStyle = { minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 };
   return <View style={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
     {colors && <View accessibilityRole="radiogroup" accessibilityLabel="Colour" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       {swatches.map((swatch) => {
@@ -153,15 +169,30 @@ function Follow({ colors, color, undone, onColor, onNote, onFocusChange }: { col
         </PressTarget>;
       })}
     </View>}
+    {colors && <>
+      <Copy kind="small">Texture</Copy>
+      <Chips label="Texture" options={textureOptions} value={texture ?? ""} onChange={(value) => {
+        if (texture === "other") {
+          latest.current.textureNote = latest.current.sentTexture = "";
+          setTypedTexture("");
+          onFocusChange(false);
+        }
+        onTexture?.(value === texture ? null : value as Texture);
+      }} />
+      {texture === "other" && <TextInput accessibilityLabel="Texture note" value={typedTexture} placeholder="Texture note (optional)"
+        placeholderTextColor={c.muted} selectionColor={c.accentText} returnKeyType="done" maxLength={textureNoteLimit} maxFontSizeMultiplier={0}
+        onChangeText={(text) => { latest.current.textureNote = text; setTypedTexture(text); }} onFocus={() => onFocusChange(true)}
+        onBlur={() => { sendTexture(); onFocusChange(false); }} style={noteStyle} />}
+    </>}
     <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={setNote} placeholder={other ? "What colour? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
       returnKeyType="done" maxLength={1000} maxFontSizeMultiplier={0} onFocus={() => onFocusChange(true)}
       onBlur={() => { send(); onFocusChange(false); }}
-      style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 }} />
+      style={noteStyle} />
   </View>;
 }
 
 /** What just saved, with Undo. It fades on its own; nothing here needs an answer. */
-export function SavedRow({ saved, compact, color, now, day, timeZone, onUndo, onGone, onMove, onColor, onNote }: { saved: Saved;
+export function SavedRow({ saved, compact, color, texture, textureNote, now, day, timeZone, onUndo, onGone, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
   /** Another log is open: one line with Undo, so the dock never buries the page. */
   compact?: boolean;
   color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
@@ -205,7 +236,8 @@ export function SavedRow({ saved, compact, color, now, day, timeZone, onUndo, on
     {choosing && !compact && !!saved.at && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />
     </View>}
-    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} undone={undone} onFocusChange={setHolding}
+    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} textureNote={textureNote} undone={undone} onFocusChange={setHolding}
+      onTexture={(value) => { onTexture?.(value); touch(); }} onTextureNote={(note) => { onTextureNote?.(note); touch(); }}
       onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { onNote(note); touch(); }} />}
   </Animated.View>;
 }
@@ -409,7 +441,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     const time = when();
     if (!time) return;
     const record = careWrite("diaper", child.id, { type }, time);
-    return save(label, () => logCare(b, record), { recordId: record.id, at: record.occurred_at, follow: type === "dirty" || type === "both" ? "color" : "note" });
+    return save(label, () => logCare(b, record), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
   }
   /** On another day a sleep is logged whole: when it started, and how long. */
   function sleepFor(minutes: number) {
@@ -456,7 +488,8 @@ export function QuickPanels({ quick, keepsPlace }: { quick: Quick;
   const b = useBaby(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, side, bottle, diaper, sleepFor, sleep, heldTap } = quick,
     { panel, at, saved, setSaved, needTime, change, amend, undo } = flow, whose = who ? `For ${who}` : undefined;
   return <>
-    {!!saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color as PoopColor | undefined} onUndo={() => void undo()}
+    {!!saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined}
+      texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {
         const moved = iso ?? new Date().toISOString();
@@ -466,6 +499,8 @@ export function QuickPanels({ quick, keepsPlace }: { quick: Quick;
       }}
       // An explicit null clears it: the API keeps a field a PATCH leaves out.
       onColor={(color) => amend((row) => ({ data: { ...row.data, color: color ?? null } }))}
+      onTexture={(texture) => amend((row) => ({ data: withDiaperTexture(row.data, texture) }))}
+      onTextureNote={(note) => amend((row) => row.data.texture === "other" ? { data: withDiaperTexture(row.data, "other", note) } : {})}
       onNote={(note) => amend((row) => (row.body === note ? {} : { body: note }))} />}
     {running && <RunningCard feed={running} timeZone={timeZone}
       onSwitch={() => {

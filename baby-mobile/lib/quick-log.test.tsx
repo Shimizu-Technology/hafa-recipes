@@ -27,6 +27,9 @@ vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/api", () => ({ get sendsCareDetails() { return scope.details; } }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("../components/ui", () => ({ PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", easeOut: () => 0,
+  Chips: ({ label, options, value, onChange }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void }) =>
+    React.createElement("View", { accessibilityLabel: label }, options.map((option) =>
+      React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
   fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 import { QuickLog, quickTarget } from "../components/quick-log";
@@ -491,6 +494,7 @@ it("saves a diaper on one choice in stored words, with no sheet and no Save", as
   await press("Pee");
   expect(lastSave()).toMatchObject({ kind: "diaper", data: { type: "wet" } });
   expect(target("Black")).toBeUndefined();
+  expect(target("Runny")).toBeUndefined();
   expect(renderer!.root.findAll((n) => String(n.type) === "TextInput")).toHaveLength(1);
 });
 
@@ -508,6 +512,43 @@ it.each([["Poo", "dirty"], ["Both", "both"]])("offers colour after %s, one tap p
   await press("Green");
   expect(pendingRecords(b.state)[0].data).toEqual({ type, color: null });
   await press(`Undo ${label}`);
+  expect(pendingRecords(b.state)).toEqual([]);
+});
+
+it("keeps the follow-up open while saving texture and a separate Other note", async () => {
+  const b = setup();
+  await mount();
+  await press("Diaper");
+  await press("Both");
+  const groups = () => renderer!.root.findAll((n) => String(n.type) === "View" && ["Colour", "Texture"].includes(n.props.accessibilityLabel));
+  expect(groups().map((n) => n.props.accessibilityLabel)).toEqual(["Colour", "Texture"]);
+  const texture = () => groups()[1];
+  expect(texture().findAll((n) => String(n.type) === "Pressable").map((n) => n.props.accessibilityLabel))
+    .toEqual(["Runny", "Seedy", "Soft", "Formed", "Hard", "Sticky", "Other"]);
+
+  await press("Yellow");
+  await press("Seedy");
+  expect(lastSave().data).toEqual({ type: "both", color: "yellow", texture: "seedy" });
+
+  const other = texture().findAll((n) => String(n.type) === "Pressable").find((n) => n.props.accessibilityLabel === "Other");
+  await act(async () => other!.props.onPress());
+  await refresh();
+  const note = () => renderer!.root.findAll((n) => String(n.type) === "TextInput" && n.props.accessibilityLabel === "Texture note")[0];
+  expect(note().props.maxLength).toBe(40);
+  await act(async () => { note().props.onFocus(); note().props.onChangeText("  stringy  "); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(note().props.value).toBe("  stringy  ");
+  await act(async () => note().props.onBlur());
+  await refresh();
+  expect(lastSave().body).toBe("");
+  expect(lastSave().data).toEqual({ type: "both", color: "yellow", texture: "other", texture_note: "stringy" });
+
+  await press("Sticky");
+  expect(note()).toBeUndefined();
+  expect(lastSave().data).toEqual({ type: "both", color: "yellow", texture: "sticky" });
+  await press("Sticky");
+  expect(lastSave().data).toEqual({ type: "both", color: "yellow", texture: null });
+  await press("Undo Both");
   expect(pendingRecords(b.state)).toEqual([]);
 });
 
