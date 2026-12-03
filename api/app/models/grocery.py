@@ -7,14 +7,17 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Date,
     DateTime,
     ForeignKey,
+    Index,
     PrimaryKeyConstraint,
     String,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import deferred, relationship
 from sqlalchemy.sql import func
 
 from app.db.database import Base
@@ -99,6 +102,7 @@ class GroceryItem(Base):
     """Grocery list item model."""
     
     __tablename__ = "grocery_items"
+    __mapper_args__ = {"eager_defaults": False}
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(
@@ -113,6 +117,7 @@ class GroceryItem(Base):
     unit = Column(String(50), nullable=True)
     notes = Column(String(255), nullable=True)
     checked = Column(Boolean, nullable=False, default=False)
+    added_from_plan = deferred(Column(Boolean, nullable=False, server_default=false()), raiseload=True)
     recipe_id = Column(UUID(as_uuid=True), ForeignKey("recipes.id", ondelete="SET NULL"), nullable=True)
     recipe_title = Column(String(255), nullable=True)
     added_by_name = Column(String(255), nullable=True)  # Who added this item
@@ -122,6 +127,19 @@ class GroceryItem(Base):
     
     # Relationships
     grocery_list = relationship("GroceryList", back_populates="items")
+
+
+class GroceryCheckoff(Base):
+    """Shopping evidence retained when a checked item is cleared."""
+
+    __tablename__ = "grocery_checkoffs"
+    __table_args__ = (Index("ix_grocery_checkoffs_list_week", "list_id", "week_start"),)
+
+    list_id = Column(UUID(as_uuid=True), ForeignKey("grocery_lists.id", ondelete="CASCADE"), primary_key=True)
+    # The item reference deliberately has no foreign key to grocery_items.
+    item_id = Column(UUID(as_uuid=True), primary_key=True)
+    week_start = Column(Date, nullable=False)
+    added_from_plan = Column(Boolean, nullable=False)
 
 
 class GroceryMutationReceipt(Base):
