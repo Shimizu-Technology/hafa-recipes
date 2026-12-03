@@ -1327,21 +1327,42 @@ async def get_public_recipe_count(
 async def get_random_recipe(
     meal_type: Optional[str] = Query(default=None, description="Filter by meal type: breakfast, lunch, dinner, snack, dessert"),
     source_type: Optional[str] = Query(default=None, description="Filter by source: tiktok, youtube, instagram, manual"),
+    scope: Literal["public", "library"] = Query(
+        default="public",
+        description="Recipe pool: public (default) or library (caller's own and saved recipes)",
+    ),
     db: AsyncSession = Depends(get_db),
     user: Optional[ClerkUser] = Depends(get_optional_user),
 ):
     """
-    Get a single random public recipe.
+    Get a single random recipe from Discover (default) or the caller's library.
 
     Optional filters:
+    - scope: public (default) or library (caller's own and saved recipes; requires sign-in)
     - meal_type: breakfast, lunch, dinner, snack, dessert
     - source_type: tiktok, youtube, instagram, manual, website
 
+    Returns 401 if scope=library is requested without authentication.
     Returns 404 if no matching recipes found.
     """
-    base_query = select(Recipe).where(
-        *public_recipe_conditions(user.id if user else None)
-    )
+    if scope == "library":
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Sign in to pick a random recipe from your library.",
+            )
+        saved = select(SavedRecipe.id).where(
+            SavedRecipe.recipe_id == Recipe.id,
+            SavedRecipe.user_id == user.id,
+        ).exists()
+        visible_saved = and_(saved, *public_recipe_conditions(user.id))
+        base_query = select(Recipe).where(
+            or_(Recipe.user_id == user.id, visible_saved)
+        )
+    else:
+        base_query = select(Recipe).where(
+            *public_recipe_conditions(user.id if user else None)
+        )
 
     # Apply meal_type filter if provided
     if meal_type and meal_type != 'all':
@@ -1363,6 +1384,10 @@ async def get_random_recipe(
             status_code=404,
             detail="No recipes found matching your filters. Try removing some filters."
         )
+
+    if scope == "library":
+        saved_ids = await saved_recipe_ids_for_viewer(db, user.id, [recipe])
+        return recipe_to_list_item(recipe, user.id, is_saved=recipe.id in saved_ids)
 
     return recipe_to_list_item(recipe, user.id if user else None)
 
