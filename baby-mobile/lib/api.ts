@@ -117,12 +117,12 @@ export class PhonesNotReady extends ApiError {
 }
 export function createBabyApi(
   base: string,
-  getToken: () => Promise<string | null>,
+  getToken: (options?: { skipCache: boolean }) => Promise<string | null>,
   current: () => boolean,
   transport: (input: string, init?: RequestInit) => Promise<Response> = fetch,
   /** The bootstrap this phone holds, saved or fresh, which sets the client level. */
   known: () => Pick<Bootstrap, "spaces" | "personal_space_id" | "visit_import_available"> | undefined = () => undefined,
-  onUnauthorized: () => void = () => {}
+  onSignInRequired: (required: boolean) => void = () => {}
 ) {
   let epoch = 0,
     knownGeneration: number | undefined;
@@ -152,26 +152,30 @@ export function createBabyApi(
       space = live && method !== "GET" && path !== "/bootstrap" && !path.startsWith("/api/")
         ? (typeof fence === "object" && fence.space_id) || held?.personal_space_id : undefined;
     if (!base) throw new ApiError("This build needs its Håfa service configuration.", 0);
-    let token: string | null;
-    try {
-      token = await getToken();
-    } catch (failure) {
+    const offline = () => new ApiError(
+      "Could not connect. You’re offline. Your work is saved on this phone and can retry when you reconnect.",
+      0
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function send(options?: { skipCache: boolean }) {
       check();
       assertLease(captured);
-      if (failure instanceof Error && "code" in failure && failure.code === "clerk_offline")
-        throw new ApiError("Could not connect. Your work is saved on this phone.", 0);
-      onUnauthorized();
-      throw new ApiError("Couldn’t check your sign-in. Reconnect and try again, or sign in again.", 401);
-    }
-    check();
-    assertLease(captured);
-    if (!token) {
-      onUnauthorized();
-      throw new ApiError("Sign in again to continue.", 401);
-    }
-    const abort = new AbortController(),
+      let token: string | null;
+      try {
+        token = await getToken(options);
+      } catch {
+        check();
+        assertLease(captured);
+        throw offline();
+      }
+      check();
+      assertLease(captured);
+      if (token === null) {
+        onSignInRequired(true);
+        throw new ApiError("Sign in again to continue.", 401);
+      }
+      const abort = new AbortController();
       timer = setTimeout(() => abort.abort(), body instanceof FormData ? 90000 : 45000);
-    try {
       const response = await transport(
         `${base.replace(/\/$/, "")}${path.startsWith("/api/") ? path : "/api/v1/baby" + path}`,
         {
@@ -191,8 +195,17 @@ export function createBabyApi(
       );
       check();
       assertLease(captured);
+      return response;
+    }
+    try {
+      let response = await send();
+      // A stale token or a temporary signing-key outage can both return 401.
+      if (response.status === 401) {
+        clearTimeout(timer);
+        response = await send({ skipCache: true });
+      }
       if (!response.ok) {
-        if (response.status === 401) onUnauthorized();
+        if (response.status === 401) onSignInRequired(true);
         // Only this exact server-owned code selects a fixed local message.
         // Never reflect arbitrary backend/provider detail into private screens.
         let dailyLimit = false, relatedSpace = false,
@@ -244,7 +257,7 @@ export function createBabyApi(
             : response.status === 410
               ? "Your Baby data was cleared. Older device drafts will not be uploaded."
               : response.status === 401
-                ? "Your session expired. Sign in again."
+                ? "Couldn’t verify your sign-in. Sign in again or wait for sync to retry."
                 : response.status === 403
                   ? "This action is unavailable. Check your account and AI permission."
                   : response.status === 413
@@ -264,10 +277,14 @@ export function createBabyApi(
                             : "Håfa Baby could not accept this change. Review its details before retrying.");
         throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : undefined);
       }
-      if (response.status === 204) return undefined as T;
+      if (response.status === 204) {
+        onSignInRequired(false);
+        return undefined as T;
+      }
       const value = (await response.json()) as T;
       check();
       assertLease(captured);
+      onSignInRequired(false);
       if (path === "/bootstrap" || path === "/enroll") {
         const answer = value as Bootstrap, generation = answer.generation, stale = new ApiError("An older account response was stopped.", 410, true);
         if (knownGeneration !== undefined && generation < knownGeneration) throw stale;
@@ -289,10 +306,7 @@ export function createBabyApi(
     } catch (e) {
       check();
       if (e instanceof ApiError) throw e;
-      throw new ApiError(
-        "Could not connect. You’re offline. Your work is saved on this phone and can retry when you reconnect.",
-        0
-      );
+      throw offline();
     } finally {
       clearTimeout(timer);
     }

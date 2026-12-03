@@ -1,5 +1,6 @@
 import { Alert } from "react-native";
 import { useState } from "react";
+import { signInAgainNotice } from "../lib/auth-recovery";
 import { revokeShareSession } from "@/lib/share-session-state";
 import { useBaby } from "@/lib/context";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
@@ -31,7 +32,7 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
   if (b.needsSignIn && (!b.ready || !b.state.bootstrap || b.state.bootstrap.active === false))
     return (
       <Screen title="Your sign-in needs attention">
-        <Notice>Your entries and drafts stay on this phone. Use the same account to sync your saved changes.</Notice>
+        <Notice>{signInAgainNotice}</Notice>
         {!!error && <Notice error>{error}</Notice>}
         <Button title="Sign in again" busy={busy} onPress={() => void run(b.signInAgain)} />
       </Screen>

@@ -95,7 +95,7 @@ import { createVault } from "./vault";
 let view: ReactTestRenderer | undefined;
 let account: ReturnType<typeof useBaby>;
 let screen: "today" | "sync" | "settings";
-let refused: { path: string; method: string } | undefined;
+let refused: { path: string; method: string; remaining?: number } | undefined;
 let afterLeavingFamily: boolean;
 const writes = vi.fn();
 const identityPath = "/api/users/me/identity";
@@ -193,8 +193,10 @@ beforeEach(() => {
   afterLeavingFamily = false;
   vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
     const path = new URL(url).pathname, user = new Headers(request.headers).get("Authorization")!.slice("Bearer ".length);
-    if (user === "first" && refused?.path === path && refused.method === request.method)
+    if (user === "first" && refused?.path === path && refused.method === request.method && refused.remaining !== 0) {
+      if (refused.remaining !== undefined) refused.remaining--;
       return new Response(null, { status: 401 });
+    }
     if (path === identityPath) return Response.json({ id: `app-${user}` });
     if (path.endsWith("/bootstrap")) return Response.json(bootstrap(user));
     if (path.endsWith("/changes")) return Response.json({ cursor: {}, spaces: [], removed_space_ids: [], has_more: false });
@@ -219,6 +221,7 @@ it("recovers an in-session 401 from Sync status and sends the queued log once", 
   refused = { path: recordsPath, method: "POST" };
   await setNetwork(true);
   expect(mobile.user).toBe("first");
+  expect(mobile.getToken).toHaveBeenCalledWith({ skipCache: true });
   expect(account.state.outbox).toMatchObject([{ id: "in-session-log" }]);
   expect(account.state.outbox[0].error).toBeUndefined();
   await act(async () => control("Row", "Sign-in needed to sync").props.onPress());
@@ -312,20 +315,100 @@ it("stops an old provider's request if Clerk switches accounts during token look
   expect(writes).not.toHaveBeenCalled();
 });
 
-it("reopens the vault offline when Clerk cannot fetch a session token", async () => {
+const tokenFailures = [
+  new Error("Network error"),
+  new TypeError("Network request failed"),
+  Object.assign(new Error("Clerk offline"), { code: "clerk_offline" }),
+];
+
+it.each(tokenFailures)("reopens the cold vault after a token fetch fails with %s", async (failure) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await render();
     await queue("offline-log");
     await act(async () => view!.unmount());
     view = undefined;
-    mobile.getToken.mockRejectedValue(Object.assign(new Error("Clerk offline"), { code: "clerk_offline" }));
+    mobile.getToken.mockRejectedValue(failure);
     await render();
     await act(async () => { await vi.advanceTimersByTimeAsync(2400); });
     expect(account.needsSignIn).toBe(false);
+    expect(account.ready).toBe(true);
     expect(account.state.outbox).toMatchObject([{ id: "offline-log" }]);
-    expect(mobile.getToken).toHaveBeenLastCalledWith({});
+    expect(control("Row", "Sign-in needed to sync")).toBeUndefined();
+    mobile.getToken.mockImplementation(async () => mobile.user);
+    await setNetwork(true);
+    expect(account.state.outbox).toEqual([]);
+    expect(writes.mock.calls).toEqual([["first", "offline-log"]]);
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each(tokenFailures)("retries in-session sync after a token fetch fails with %s", async (failure) => {
+  await render();
+  await queue("interrupted-log");
+  mobile.getToken.mockRejectedValueOnce(failure);
+  await setNetwork(true);
+  expect(account.needsSignIn).toBe(false);
+  expect(account.unreachable).toBe(true);
+  expect(account.state.outbox).toMatchObject([{ id: "interrupted-log" }]);
+  expect(writes).not.toHaveBeenCalled();
+  await setNetwork(true);
+  expect(account.state.outbox).toEqual([]);
+  expect(writes.mock.calls).toEqual([["first", "interrupted-log"]]);
+});
+
+it("offers sign-in and keeps the log if Clerk is signed in but has no token", async () => {
+  await render();
+  await queue("missing-token-log");
+  mobile.getToken.mockResolvedValueOnce(null);
+  await setNetwork(true);
+  expect(mobile.user).toBe("first");
+  expect(control("Row", "Sign-in needed to sync")).toBeDefined();
+  expect(account.state.outbox).toMatchObject([{ id: "missing-token-log" }]);
+  expect(writes).not.toHaveBeenCalled();
+});
+
+it("retries a single API 401 with a fresh token before offering sign-in", async () => {
+  await render();
+  await queue("single-401-log");
+  refused = { path: recordsPath, method: "POST", remaining: 1 };
+  await setNetwork(true);
+  expect(mobile.getToken.mock.calls.filter(([options]) => options && "skipCache" in options)).toEqual([[{ skipCache: true }]]);
+  expect(account.needsSignIn).toBe(false);
+  expect(account.state.outbox).toEqual([]);
+  expect(writes.mock.calls).toEqual([["first", "single-401-log"]]);
+});
+
+it("clears the sign-in prompt and sends the queued log on a later sync trigger", async () => {
+  await render();
+  await queue("later-sync-log");
+  refused = { path: recordsPath, method: "POST" };
+  await setNetwork(true);
+  expect(control("Row", "Sign-in needed to sync")).toBeDefined();
+  expect(account.state.outbox).toMatchObject([{ id: "later-sync-log" }]);
+  expect(writes).not.toHaveBeenCalled();
+  refused = undefined;
+  await setNetwork(true);
+  expect(control("Row", "Sign-in needed to sync")).toBeUndefined();
+  expect(account.state.outbox).toEqual([]);
+  expect(writes.mock.calls).toEqual([["first", "later-sync-log"]]);
+  expect(mobile.clerkSignOut).not.toHaveBeenCalled();
+});
+
+it("retries opening the vault on reconnect after identity continued returning 401", async () => {
+  await render();
+  await queue("cold-retry-log");
+  await act(async () => view!.unmount());
+  view = undefined;
+  refused = { path: identityPath, method: "GET" };
+  await render();
+  expect(control("Button", "Sign in again")).toBeDefined();
+  expect(writes).not.toHaveBeenCalled();
+  refused = undefined;
+  await setNetwork(true);
+  expect(control("Button", "Sign in again")).toBeUndefined();
+  expect(account.state.outbox).toEqual([]);
+  expect(writes.mock.calls).toEqual([["first", "cold-retry-log"]]);
+  expect(mobile.clerkSignOut).not.toHaveBeenCalled();
 });

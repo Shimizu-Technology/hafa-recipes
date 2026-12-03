@@ -10,6 +10,7 @@ import { canSendHeldToFamily, keepInPersonal, keepVisitInPersonal, keepHeldDraft
 import { exportFile } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { savedDetails } from "../lib/saved-details";
+import { signInAgainNotice } from "../lib/auth-recovery";
 import { recordDay } from "@/lib/tracker";
 import { trackerForKey } from "../lib/trackers";
 import { Button, Card, Copy, Empty, Notice, Screen, Section, useToast } from "@/components/ui";
@@ -71,8 +72,8 @@ export default function Sync() {
       {!b.needsSignIn && !!b.error && b.error !== error && <Notice error>{b.error}</Notice>}
       <Notice>
         {b.needsSignIn
-          ? "Your entries and drafts stay on this phone. Use the same account to sync your saved changes."
-          : b.online
+          ? signInAgainNotice
+          : b.online && !b.unreachable
           ? "Changes sync independently. Failed changes wait for your review; later changes to the same entry wait too."
           : "You’re offline. Your entries and drafts are kept privately on this device."}
       </Notice>
