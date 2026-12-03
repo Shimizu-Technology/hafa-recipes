@@ -139,6 +139,7 @@ import DiscoverRoute, { SaveButton } from '../app/(tabs)/discover';
 import { DiscoverScreen } from '../app/(tabs)/discover';
 import FilterBottomSheet from '../components/FilterBottomSheet';
 import { api } from '@/lib/api';
+import { Alert } from 'react-native';
 
 function textOf(node: ReactTestInstance | string | number): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -163,6 +164,9 @@ describe('Discover accessibility', () => {
   beforeEach(() => {
     mocks.searchArgs = [];
     mocks.loading = true;
+    mocks.push.mockClear();
+    vi.mocked(Alert.alert).mockClear();
+    vi.mocked(api.getRandomRecipe).mockReset();
   });
 
   it('keeps a single Surprise request in flight and shows progress until navigation', async () => {
@@ -173,13 +177,53 @@ describe('Discover accessibility', () => {
     await act(async () => { renderer = create(<DiscoverScreen />); });
     try {
       await act(async () => renderer.root.findAllByType('button' as any).find(n => n.props.accessibilityLabel === 'Surprise me')!.props.onPress());
+      const library = renderer.root.findByProps({ accessibilityLabel: 'From my recipes' });
+      expect(library.props.accessibilityState).toEqual({ selected: true });
       const option = byText(renderer, 'Random Dinner');
       await act(async () => { void option.props.onPress(); void option.props.onPress(); });
-      expect(api.getRandomRecipe).toHaveBeenCalledOnce();
+      expect(api.getRandomRecipe).toHaveBeenCalledExactlyOnceWith('dinner', undefined, 'library');
       expect(renderer.root.findAllByType('ActivityIndicator' as any).some(n => n.props.accessibilityLabel === 'Finding a recipe')).toBe(true);
       await act(async () => { finish({ id: 'random-one' }); });
       expect(mocks.push.mock.calls).toEqual([['/recipe/random-one']]);
       expect(renderer.root.findAllByType('ActivityIndicator' as any).some(n => n.props.accessibilityLabel === 'Finding a recipe')).toBe(false);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it.each([true, false])('uses the default public request when browsing Discover (signed in: %s)', async (signedIn) => {
+    mocks.signedIn = signedIn;
+    vi.mocked(api.getRandomRecipe).mockRejectedValueOnce({ response: { status: 404 } });
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<DiscoverScreen />); });
+    try {
+      await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Surprise me' }).props.onPress());
+      if (signedIn) {
+        await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Discover' }).props.onPress());
+      } else {
+        expect(renderer.root.findAllByProps({ accessibilityLabel: 'From my recipes' })).toHaveLength(0);
+      }
+      await act(async () => byText(renderer, 'Anything! (Fully Random)').props.onPress());
+      expect(api.getRandomRecipe).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
+      expect(Alert.alert).toHaveBeenCalledWith('No Recipes Found', expect.any(String));
+    } finally {
+      mocks.signedIn = true;
+      await act(async () => renderer.unmount());
+    }
+  });
+
+  it.each([
+    ['Anything! (Fully Random)', 'Your library is empty'],
+    ['Random Dinner', 'No matching recipes'],
+  ])('offers a path to add a recipe on a library 404 for %s', async (option, title) => {
+    vi.mocked(api.getRandomRecipe).mockRejectedValueOnce({ response: { status: 404 } });
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<DiscoverScreen />); });
+    try {
+      await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Surprise me' }).props.onPress());
+      await act(async () => byText(renderer, option).props.onPress());
+      expect(Alert.alert).toHaveBeenCalledWith(title, expect.any(String), expect.any(Array));
+      expect(mocks.push).not.toHaveBeenCalled();
+      vi.mocked(Alert.alert).mock.lastCall?.[2]?.find(button => button.text === 'Add a recipe')?.onPress?.();
+      expect(mocks.push).toHaveBeenCalledWith({ pathname: '/add-recipe', params: { isPublic: 'false' } });
     } finally { await act(async () => renderer.unmount()); }
   });
 
