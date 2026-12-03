@@ -66,3 +66,14 @@ it('shows mixed fractions in detail and Cook, keeps metric decimals, and speaks 
     expect(ingredients[0].quantity).toBe('0.75');
   } finally { await act(async () => root.unmount()); }
 });
+
+it('passes selectable to group title, ingredient text, and notes when enabled', async () => {
+  const root = createRoot();
+  try {
+    await act(async () => root.render(
+      <RecipeIngredientGroup title="Filling" ingredients={ingredients} scaleFactor={1} isScaled={false} scaleFontSize={n => n} selectable />,
+    ));
+    const selectableTexts = root.container.queryAll(n => n.type === 'Text' && n.props.selectable === true);
+    expect(selectableTexts.length).toBeGreaterThanOrEqual(4);
+  } finally { await act(async () => root.unmount()); }
+});

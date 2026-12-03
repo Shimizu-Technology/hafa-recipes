@@ -1,3 +1,4 @@
+import { captureUsageAction } from '@/lib/usageAnalytics';
 import { RecipeBrowseHeader } from '@/components/RecipeBrowseHeader';
 import { FilterButton, SearchLauncher, SearchRow } from '@/components/chrome/SearchField';
 import { Chip, ChipRow } from '@/components/chrome/Chips';
@@ -361,6 +362,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
       const randomRecipe = fromLibrary
         ? await api.getRandomRecipe(mealType, sourceTypeParam, 'library')
         : await api.getRandomRecipe(mealType, sourceTypeParam);
+      captureUsageAction('surprise_recipe_opened');
       router.push(`/recipe/${randomRecipe.id}`);
     } catch (error: any) {
       if (fromLibrary && error?.response?.status === 404) {
