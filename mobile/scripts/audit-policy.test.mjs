@@ -99,6 +99,20 @@ describe.each(buildToolAdvisories)('$packageName temporary dependency review', (
     }
   });
 
+  it('rejects drift in the reviewed upstream path of the ws exception', () => {
+    if (advisory.packageName !== 'ws') return;
+    for (const parent of ['', 'node_modules/new-runtime-library']) {
+      const changed = structuredClone(lockfile);
+      changed.packages[parent] ??= { version: '1.0.0', integrity: 'sha512-new' };
+      changed.packages[parent].dependencies ??= {};
+      changed.packages[parent].dependencies.viem = '2.55.19';
+      expect(accepted(changed)).toBe(false);
+    }
+    const walletChanged = structuredClone(lockfile);
+    walletChanged.packages['node_modules/@coinbase/wallet-sdk'].version += '-changed';
+    expect(accepted(walletChanged)).toBe(false);
+  });
+
   it('rejects changed dependency ranges and dependency kinds', () => {
     const rangeChanged = structuredClone(lockfile);
     rangeChanged.packages[advisory.parent].dependencies[advisory.packageName] = '*';

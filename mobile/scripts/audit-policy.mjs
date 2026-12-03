@@ -222,6 +222,14 @@ const reviewedBuildToolAdvisories = {
         "version": "8.23.1",
         "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="
       },
+      "node_modules/@base-org/account": {
+        "version": "2.0.1",
+        "integrity": "sha512-tySVNx+vd6XEynZL0uvB10uKiwnAfThr8AbKTwILVG86mPbLAhEOInQIk+uDnvpTvfdUhC1Bi5T/46JvFoLZQQ=="
+      },
+      "node_modules/@coinbase/wallet-sdk": {
+        "version": "4.3.7",
+        "integrity": "sha512-z6e5XDw6EF06RqkeyEa+qD0dZ2ZbLci99vx3zwDY//XO8X7166tqKJrR2XlQnzVmtcUuJtCd5fCvr9Cu6zzX7w=="
+      },
       "node_modules/viem": {
         "version": "2.55.19",
         "integrity": "sha512-4QPIX0eYPLsOBk53NKswVMkQoxuP7GlOBnB4wM6dkDokREO4QENNc3bmyPKK1PBTViXh0TPJCHLjIuU20Qi3fg=="
@@ -272,6 +280,14 @@ const reviewedBuildToolAdvisories = {
         },
         "node_modules/viem": {
           "dependencies": "8.21.0"
+        }
+      },
+      "viem": {
+        "node_modules/@base-org/account": {
+          "dependencies": "^2.31.7"
+        },
+        "node_modules/@coinbase/wallet-sdk": {
+          "dependencies": "^2.27.2"
         }
       }
     }
