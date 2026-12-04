@@ -68,7 +68,7 @@ Sharing `https://www.wodup.com/` (redirected to `https://about.wodup.com/`) from
 3. **`components/share-capture.tsx`:** If a native WodUp share arrives with only a `wodup.com` URL and no text, `isClassPage(sourceURL)` routes it as `kind: "text"` with `text: ""` (empty draft, because WodUp pages are authenticated and never fetched server-side).
 
 ### 3.3 Exact instructions for Leon's real WodUp share (Session 1, Step 4)
-- **What to share:** From the native **WodUp** iOS app on Leon's iPhone, open today's Unified class (or the Nov 17 class) and tap **Share** once into the current Håfa Workouts TestFlight build (`1.1.0 (50)`).
+- **What to share:** From the native **WodUp** iOS app on Leon's iPhone, open today's Unified class (or the Nov 17 class) and tap **Share** once into the current Håfa Workouts TestFlight build (`1.1.0 (51)`).
 - **What to observe:**
   1. Does **Håfa Workouts** appear in WodUp's iOS Share Sheet?
   2. If yes, after tapping `Keep class source` → `Done` and opening Håfa Workouts, does the class review draft contain the **workout instructions** (parts/movements) or **only a WodUp link / empty text**?
@@ -83,7 +83,7 @@ Sharing `https://www.wodup.com/` (redirected to `https://about.wodup.com/`) from
 
 ## 4. Baseline Defects Found (One Line Each)
 
-1. **Morning reminder fails on installed native iOS builds (`nativeNotifications()` returns `unavailable`):** In `Settings → Reminders and rest alerts`, enabling `Morning reminder` and tapping `Save morning reminder` immediately unchecks the toggle and shows `"The morning reminder needs the installed Håfa Workouts app."` without prompting for iOS notification permission, blocking morning nudge scheduling and warm/cold tap tests (reproduced on iOS 18.5 & iOS 26.5; `workouts-mobile/lib/notifications-adapter.ts`, `evidence/ios-18.5/08-morning-reminder.png`, `evidence/ios-26.5/07-morning-reminder.png`).
+1. **Morning reminder unavailable on the tested simulator builds:** In `Settings → Reminders and rest alerts`, enabling `Morning reminder` and tapping `Save morning reminder` immediately unchecks the toggle and shows `"The morning reminder needs the installed Håfa Workouts app."` without prompting for iOS notification permission, blocking morning nudge scheduling and warm/cold tap tests on the iOS 18.5 and iOS 26.5 simulators. That message appears only when `nativeNotifications()` (`workouts-mobile/lib/notifications-adapter.ts`) falls back to `unavailable`, which on iOS happens only when loading `expo-notifications` throws. Why it throws on these simulators, and whether installed device builds are affected, is not yet established; #840 diagnoses it (`evidence/ios-18.5/08-morning-reminder.png`, `evidence/ios-26.5/07-morning-reminder.png`).
 2. **Missing `"Your clock kept running"` sheet on relaunch after termination during rest:** Force-terminating and relaunching Håfa Workouts during the 3:00 rest between Part A and Part B preserves the wall-clock countdown (`2:50→2:15` on iOS 18.5; `2:59→2:02` on iOS 26.5) but resumes directly to the Rest screen without showing the confirmation sheet expected by `workouts-watch-design.md` §8 (reproduced on iOS 18.5 & iOS 26.5; `evidence/ios-18.5/03-rest-kept-running.png`, `evidence/ios-26.5/03-rest-kept-running.png`).
 3. **Share Extension requires two taps to complete a class share:** Tapping `Keep class source` on a shared `wodup.com` page transitions to a second `"Class ready to review"` screen with a `Done` button instead of dismissing on the first tap (reproduced on iOS 18.5 & iOS 26.5; `CaptureConfirmation.swift`, aligns with planned `2a.02` one-tap completion).
 4. **Share recovery misreports signed-in user as signed out:** Reopening Håfa Workouts after sharing `wodup.com` from Safari while already signed in prompts `"Import your saved source? This source was shared while no Workouts account was available."` instead of binding to the active account (reproduced on iOS 18.5 & iOS 26.5).
@@ -93,13 +93,13 @@ Sharing `https://www.wodup.com/` (redirected to `https://about.wodup.com/`) from
 
 ## 5. Leon's Session 1 Checklist (Current Build — iPhone + Apple Watch Ultra 1)
 
-- **Target build:** Håfa Workouts TestFlight **`1.1.0 (50)`** (confirm exact build number in TestFlight; EAS remote `buildNumber` is `51`, X1 watch gate passed on `1.1.0 (47)`). Record iPhone iOS version and Apple Watch Ultra 1 watchOS version before starting.
+- **Target build:** Håfa Workouts TestFlight **`1.1.0 (51)`** (the current TestFlight build per the lead; X1 watch gate passed on `1.1.0 (47)`). Record iPhone iOS version and Apple Watch Ultra 1 watchOS version before starting.
 - **Fixture class:** **`BUILD | BRIK · Tue Nov 17`** (dated to today as a disposable class: Part A AMRAP 15 with 1000 m Run buy-in + 3:00 rest, Part B AMRAP 15 with 1000 m Run buy-in, Part C Cool-down, Part D Accessory) — or today's real Unified class.
 - **Estimated time:** **15–20 minutes total** (steps 1–3 take ~10–13 min; step 4 takes ~5–7 min including next-class screen photos).
-- **Watch design cases covered:** `workouts-watch-design.md` §8 cases **7** (offline watch finish + cold/locked phone delivery), **8** (Action Button round counting + single Cross Training Health workout), and **10** (deleting the watch Health sample removes observation without re-exporting or losing the Håfa score).
+- **Watch design cases covered:** `workouts-watch-design.md` §8 cases **7** (offline watch finish + delivery after reconnect; locked-period delivery is unverified unless the watch shows it, see Step 2), **8** (Action Button round counting + single Cross Training Health workout), and **10** (deleting the watch Health sample removes observation without re-exporting or losing the Håfa score).
 
 ### Step 1 — Match phone & watch, Action Button, Health access (~2 min)
-- [ ] Open signed-in **Håfa Workouts `1.1.0 (50)`** on iPhone and verify `BUILD | BRIK · Tue Nov 17` (or today's disposable class) is visible.
+- [ ] Open signed-in **Håfa Workouts `1.1.0 (51)`** on iPhone and verify `BUILD | BRIK · Tue Nov 17` (or today's disposable class) is visible.
 - [ ] Open **Håfa Workouts** on Apple Watch Ultra 1 and verify the dated class title and parts (`A`, `B`, `C`, `D`) match the phone.
 - [ ] On Ultra 1: confirm **Action Button → Workout → Håfa Workouts → Today's class**, and accept **Allow Health** if prompted.
 - **Expected:** Watch shows `"Health is set up"` and lists the same dated class as the phone.
@@ -108,8 +108,9 @@ Sharing `https://www.wodup.com/` (redirected to `https://about.wodup.com/`) from
 - [ ] Put Watch Ultra 1 in **Airplane Mode** (or move iPhone out of range).
 - [ ] Start the class via the **Action Button**, tap Action to clear buy-in and count at least **2 rounds** on Part A (e.g., `2 + 0`), then swipe to Controls → **End class → Save offline**.
 - [ ] While Watch is still disconnected: reboot the iPhone (if testing cold process), **unlock once without opening Håfa Workouts**, then **relock with passcode**. *(If you swipe force-quit Workouts instead of rebooting, note that separately since force-quit can suppress background WatchConnectivity delivery.)*
-- [ ] Turn off Watch Airplane Mode / return to range. Wait ~30 seconds, unlock iPhone, open Håfa Workouts, and relaunch once.
+- [ ] Turn off Watch Airplane Mode / return to range with the iPhone still locked. Wait ~30 seconds and note any sync or outbox state the watch shows before touching the phone. Then unlock the iPhone, open Håfa Workouts, and relaunch once.
 - **Expected:** Sign-in survives; the watch session appears **exactly once** in Håfa Workouts History with the recorded Part A score (`2 + 0`), no duplicate session, and watch outbox clears.
+- **Limit:** this baseline confirms delivery only after unlock. Unless the watch shows its outbox cleared while the phone is still locked, record delivery during the locked period as **unverified**; the candidate run (J2a.1) checks it directly.
 
 ### Step 3 — Fitness & Health sample verification + single-sample deletion (~3–4 min)
 - [ ] Open Apple **Fitness** on iPhone → verify **exactly one** **Cross Training** workout for this class with heart rate and active calories, and note whether part events are visible.
@@ -119,7 +120,7 @@ Sharing `https://www.wodup.com/` (redirected to `https://about.wodup.com/`) from
 - **Expected:** The Health observation is removed from the session, the Håfa score (`2 + 0`) and all unrelated Health samples remain intact, and Håfa Workouts never re-exports the deleted workout.
 
 ### Step 4 — One real WodUp share + next-class screen photos (~5–7 min)
-- [ ] Open the native **WodUp** app on iPhone, open today's class, and tap **Share** once into Håfa Workouts `1.1.0 (50)`.
+- [ ] Open the native **WodUp** app on iPhone, open today's class, and tap **Share** once into Håfa Workouts `1.1.0 (51)`.
 - [ ] Record: (a) whether Håfa Workouts appears in WodUp's Share Sheet, and (b) whether the recovered draft in Håfa Workouts contains the workout instructions or only a URL/blank draft.
 - [ ] At your next real Unified class, take **3–5 photos of the gym screen** in one batch and save them for QA to transcribe and score with the local screenshot eval.
 
