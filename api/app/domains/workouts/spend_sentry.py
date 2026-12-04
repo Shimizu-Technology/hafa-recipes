@@ -8,7 +8,6 @@ import httpx
 from sqlalchemy.dialects.postgresql import insert
 
 from app.domains.workouts import spend
-from app.domains.workouts.spend_check import SpendCheckState, record_checkpoint
 
 CHECKPOINT = "sentry_events"
 OVERLAP = timedelta(hours=48)
@@ -39,9 +38,9 @@ async def pages(client, resource, params, *, field=None):
         params = params | {"cursor": cursor}
 
 
-async def reconcile(client, sessions, coverage, current):
+async def reconcile(client, sessions, coverage, current, *, environment="production"):
     async with sessions() as db:
-        checkpoint = await db.get(SpendCheckState, CHECKPOINT)
+        checkpoint = await db.get(spend.SpendCheckState, CHECKPOINT)
     previous = checkpoint.recorded_at if checkpoint else coverage
     start, end = max(coverage, previous - OVERLAP), min(current, previous + WINDOW)
     days = set()
@@ -49,7 +48,7 @@ async def reconcile(client, sessions, coverage, current):
         if start < end:
             async with asyncio.timeout(20):
                 async for rows in pages(client, "events/", {
-                    "dataset": "errors", "environment": "production",
+                    "dataset": "errors", "environment": environment,
                     "field": [DAY_FIELD, "count()"], "query": f"monitor:{spend.MARKER_MONITOR}",
                     "start": start.isoformat(), "end": end.isoformat(), "per_page": 100,
                 }, field="data"):
@@ -68,7 +67,7 @@ async def reconcile(client, sessions, coverage, current):
                 chst_day=day, marker_gap=True,
                 partial_coverage=day == local_start.date() and local_start.time() != time.min,
             ).on_conflict_do_update(index_elements=[spend.SpendDay.chst_day], set_={"marker_gap": True}))
-        await record_checkpoint(db, CHECKPOINT, end)
+        await spend.record_checkpoint(db, CHECKPOINT, end)
     return {"status": "CATCH_UP" if end < current else "ok", "through": end.isoformat()}
 
 
@@ -88,16 +87,47 @@ def has_exclusion(group):
     )
 
 
+def query_excludes_marker(query):
+    if query == EXCLUSION:
+        return True
+    group, separator, tail = query.rpartition(" AND ")
+    if not separator or tail != EXCLUSION or not group.startswith("(") or not group[1:-1].strip():
+        return False
+
+    # The parenthesized operand must span the entire left-hand side. Skip quoted
+    # terms so literal parentheses inside a search value cannot affect grouping.
+    depth = 0
+    for token in re.finditer(r'"(?:[^"\\]|\\.)*"|[()"\\\']', group):
+        value = token.group()
+        if value == "(":
+            depth += 1
+        elif value == ")":
+            depth -= 1
+            if depth == 0:
+                return token.end() == len(group)
+        elif len(value) == 1:
+            return False
+    return False
+
+
 def metric_excluded(monitor):
-    for source in monitor["dataSources"]:
+    sources = monitor.get("dataSources")
+    if not isinstance(sources, list) or not sources:
+        return False
+    for source in sources:
         query = source["queryObj"]["snubaQuery"]
-        if {"default", "error"}.intersection(query["eventTypes"]):
-            # Require a single top-level conjunction as specified in the runbook.
-            if query["query"] != EXCLUSION and not re.fullmatch(
-                rf"\(.+\) AND {re.escape(EXCLUSION)}", query["query"],
-            ):
-                return False
+        event_types = query["eventTypes"]
+        if not isinstance(event_types, list) or not event_types:
+            return False
+        if event_types != ["transaction"] and not query_excludes_marker(query["query"]):
+            return False
     return True
+
+
+def linked_ids(values):
+    if not isinstance(values, list) or any(type(value) not in (str, int) for value in values):
+        raise ValueError("Invalid Sentry relationship IDs")
+    return {str(value) for value in values}
 
 
 async def audit_alerts(client):
@@ -110,9 +140,19 @@ async def audit_alerts(client):
                 return "ok"
             async for rows in pages(client, "detectors/", {"per_page": 100}):
                 monitors.extend(rows)
+            issue_types = {"error", "issue_stream"}
+            known_types = issue_types | {"metric_issue", "cron", "uptime", "uptime_domain_failure"}
             for rule in rules:
-                sources = [item for item in monitors if rule["id"] in item["workflowIds"]]
-                if (not sources or any(item["type"] in {"error", "issue_stream"} for item in sources)) and not all(
+                detector_ids = linked_ids(rule.get("detectorIds", []))
+                rule_id = str(rule["id"])
+                sources = [
+                    item for item in monitors
+                    if str(item.get("id")) in detector_ids or rule_id in linked_ids(item.get("workflowIds", []))
+                ]
+                source_types = {item["type"] for item in sources}
+                if source_types - known_types or detector_ids - {str(item.get("id")) for item in sources}:
+                    return "SENTRY_ALERT_AUDIT_FAILED"
+                if (not sources or source_types & issue_types) and not all(
                     has_exclusion(group) for group in email_groups(rule)
                 ):
                     return "SENTRY_ALERT_FILTER_MISSING"
@@ -137,5 +177,7 @@ async def check(sessions, settings, current):
         timeout=8,
         follow_redirects=False,
     ) as client:
-        result = await reconcile(client, sessions, settings.workouts_spend_coverage_start, current)
+        result = await reconcile(
+            client, sessions, settings.workouts_spend_coverage_start, current, environment=settings.environment,
+        )
         return result | {"alert_filter": await audit_alerts(client)}

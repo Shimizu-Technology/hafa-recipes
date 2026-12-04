@@ -71,6 +71,21 @@ class SpendAttempt(SpendBase):
     __table_args__ = (Index("ix_workouts_ai_spend_attempts_day_lease", "chst_day", "lease_until"),)
 
 
+class SpendCheckState(SpendBase):
+    __tablename__ = "workouts_ai_spend_check_state"
+
+    name = Column(String, primary_key=True)
+    recorded_at = Column(DateTime(timezone=True), nullable=False)
+
+
+async def record_checkpoint(db, name, when):
+    entry = insert(SpendCheckState).values(name=name, recorded_at=when)
+    await db.execute(entry.on_conflict_do_update(
+        index_elements=[SpendCheckState.name],
+        set_={"recorded_at": func.greatest(SpendCheckState.recorded_at, entry.excluded.recorded_at)},
+    ))
+
+
 def parse_chst_day(value):
     if not isinstance(value, str) or len(value) != 10:
         return None

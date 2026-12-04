@@ -38,7 +38,6 @@ START = DISPATCH - timedelta(hours=1)
 @pytest.fixture
 def coverage(usage_accounting, provider_environment, monkeypatch):
     provider_environment.workouts_spend_coverage_start = START
-    provider_environment.workouts_spend_marker_enabled = True
     monkeypatch.setattr(spend, "now", lambda: DISPATCH)
     return usage_accounting
 
@@ -102,9 +101,26 @@ async def test_migration_detects_drift_and_requires_restore_point(coverage, data
         await migration.run_migration(dry_run=True, migration_engine=data_api.engine)
 
 
+async def test_dispatch_failure_does_not_emit_sentry_marker_by_default(ledger, provider_environment, monkeypatch, caplog):
+    assert provider_environment.workouts_spend_marker_enabled is False
+    fail_transaction(monkeypatch, ledger, 1, RuntimeError("synthetic failure"))
+    events = []
+    monkeypatch.setattr(spend.sentry_sdk, "capture_event", events.append)
+
+    await call_coach(monkeypatch)
+
+    assert spend.MARKER_WARNING in caplog.text
+    assert events == []
+    async with ledger() as db:
+        assert (await db.scalars(select(SpendDay))).one().marker_gap is True
+
+
 @pytest.mark.parametrize("committed", [False, True])
 @pytest.mark.parametrize("sdk_drops", [False, True])
-async def test_dispatch_marker_failure_is_redacted_and_repairs_once(ledger, monkeypatch, caplog, committed, sdk_drops):
+async def test_dispatch_marker_failure_is_redacted_and_repairs_once(
+    ledger, provider_environment, monkeypatch, caplog, committed, sdk_drops,
+):
+    provider_environment.workouts_spend_marker_enabled = True
     events, calls = [], []
     fail_transaction(monkeypatch, ledger, 1, RuntimeError("private SQL and parameters"), committed=committed)
 

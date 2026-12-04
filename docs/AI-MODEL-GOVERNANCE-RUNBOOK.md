@@ -228,7 +228,7 @@ routed inbox when investigating ambiguous delivery.
 
 1. Keep the GitHub repository variable `WORKOUTS_SPEND_CHECK_ENABLED` unset
    until the owner approves activation. Back up the production database,
-   verify the restore point, set `MIGRATION_066_RESTORE_POINT` to its reference
+   verify the restore point, set `MIGRATION_067_RESTORE_POINT` to its reference
    in the migration environment, and apply the active migration chain. If migration 065 is still pending,
    also supply `MIGRATION_065_RESTORE_POINT`. Finish deploying the delivery and reconciliation changes before enabling the job.
 2. Set the same dedicated `WORKOUTS_SPEND_CHECK_TOKEN` in Render and in GitHub
@@ -262,7 +262,13 @@ tracing off. [Sentry alert inventory](https://docs.sentry.io/api/monitors/fetch-
 
 ```bash
 sentry_request() {
-  printf 'header = "Authorization: Bearer %s"\n' "$SENTRY_OPERATOR_TOKEN" |
+  local token="${SENTRY_OPERATOR_TOKEN:?Set SENTRY_OPERATOR_TOKEN}"
+  case "$token" in
+    *$'\r'*|*$'\n'*) return 2 ;;
+  esac
+  token="${token//\\/\\\\}"
+  token="${token//\"/\\\"}"
+  printf 'header = "Authorization: Bearer %s"\n' "$token" |
     curl --config - --fail-with-body --silent --show-error "$@"
 }
 sentry_api="https://sentry.io/api/0/organizations/$SENTRY_ORG"
@@ -320,7 +326,7 @@ sentry_request --request PUT --header 'Content-Type: application/json' \
    is available during verification.
 3. Pick a day with confirmed delivery and set `SPEND_VERIFY_DAY` to that day in
    ISO format in the approved API environment. Emit the synthetic tagged
-   event below. In Sentry search production for
+   event below. In Sentry search the API's configured environment for
    `monitor:workouts-spend-marker chst_day:<day>` and confirm it has no request,
    user, provider, or breadcrumb details.
 4. Once the marker is searchable, run the check and dispatch the Actions job
