@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import { useTraining } from "@/lib/context";
 import { useEffect, useState } from "react";
 import { Button, Card, Choice, Copy, Field, Notice, Screen, Segmented } from "@/components/ui";
+import { MorningReminder } from "@/components/morning-reminder";
 import { useReminders } from "@/components/reminders-provider";
 import { leadInChoices, leadInSeconds, reminderErrors, type ReminderSettings } from "@/lib/reminders";
 const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -49,6 +50,7 @@ export default function Reminders() {
     <Screen back title="Reminders" subtitle="Optional alerts on this device.">
       {draft ? (
         <>
+          {controller && <MorningReminder controller={controller} />}
           <Card>
             <Choice
               label="Rest timer alerts"

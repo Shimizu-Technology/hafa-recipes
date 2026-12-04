@@ -1,5 +1,18 @@
 import type { Storage } from "./drafts";
+export interface ReminderTime {
+  hour: number;
+  minute: number;
+}
+export const defaultMorningTime: ReminderTime = { hour: 7, minute: 0 };
+
+/** A recurring time shown on a fixed day with no daylight-saving change, so a picker never shifts it. */
+export function reminderTimeDate({ hour, minute }: ReminderTime) {
+  return new Date(2001, 0, 1, hour, minute, 0, 0);
+}
+export const morningPermissionDenied = "The morning reminder is off. Allow notifications for Håfa Workouts in Settings, then turn the reminder on again.";
+
 export interface ReminderSettings {
+  morning?: ReminderTime | null;
   rest_enabled: boolean;
   weekly_enabled: boolean;
   days: number[];
@@ -17,7 +30,7 @@ export interface TimerCheckpoint {
 export interface NotificationIntent {
   id: string;
   owner_scope: string;
-  kind: "rest" | "routine";
+  kind: "rest" | "routine" | "morning";
   fingerprint: string;
   until?: number;
   session_id?: string;
@@ -46,16 +59,13 @@ export const defaultReminderSettings = (): ReminderSettings => ({
   hour: 18,
   minute: 0,
 });
+function validTime({ hour, minute }: ReminderTime) {
+  return Number.isInteger(hour) && hour >= 0 && hour <= 23 &&
+    Number.isInteger(minute) && minute >= 0 && minute <= 59;
+}
 export function reminderErrors(settings: ReminderSettings) {
   const errors: string[] = [];
-  if (
-    !Number.isInteger(settings.hour) ||
-    settings.hour < 0 ||
-    settings.hour > 23 ||
-    !Number.isInteger(settings.minute) ||
-    settings.minute < 0 ||
-    settings.minute > 59
-  )
+  if (!validTime(settings) || (settings.morning && !validTime(settings.morning)))
     errors.push("Choose a time from 00:00 to 23:59.");
   if (
     new Set(settings.days).size !== settings.days.length ||
@@ -98,6 +108,17 @@ export function notificationIntents(
         fingerprint: `routine:${weekday}:${settings.hour}:${settings.minute}:device-local:${timezone}`,
       });
     }
+  if (settings.morning) {
+    const { hour, minute } = settings.morning;
+    intents.push({
+      id: `${prefix}morning`,
+      owner_scope: scope,
+      kind: "morning",
+      hour,
+      minute,
+      fingerprint: `morning:${hour}:${minute}:device-local:${timezone}`,
+    });
+  }
   return intents;
 }
 export function createReminders(deps: {
@@ -140,9 +161,9 @@ export function createReminders(deps: {
     guard();
     publish({ settings: clone(settings), timer: clone(timer) });
   }
-  async function reconcile(request = false) {
+  async function reconcile(request = false, checkedPermission?: ReminderState["permission"]) {
     guard();
-    const permission = await adapter.permission(request);
+    const permission = checkedPermission ?? await adapter.permission(request);
     guard();
     publish({ permission });
     const existing = await adapter.list();
@@ -200,8 +221,27 @@ export function createReminders(deps: {
       return ordered(async () => {
         const errors = reminderErrors(settings);
         if (errors.length) throw Error(errors.join(" "));
-        await persist(settings);
+        await persist({ ...settings, morning: state.settings.morning });
         await reconcile(settings.rest_enabled || settings.weekly_enabled);
+      });
+    },
+    saveMorning(time: ReminderTime | null) {
+      return ordered(async () => {
+        guard();
+        if (!state.ready) throw Error("Wait for saved reminder choices to load before changing them.");
+        if (time && !validTime(time)) throw Error("Choose a time from 00:00 to 23:59.");
+        let permission = await adapter.permission(false);
+        if (time && !state.settings.morning && permission !== "granted" && permission !== "unavailable") {
+          guard();
+          permission = await adapter.permission(true);
+        }
+        await persist({ ...state.settings, morning: permission === "granted" ? time : null });
+        await reconcile(false, permission);
+        if (time && permission !== "granted") {
+          throw Error(permission === "unavailable"
+            ? "The morning reminder needs the installed Håfa Workouts app."
+            : morningPermissionDenied);
+        }
       });
     },
     /** The countdown saves as soon as it's picked. It schedules nothing, so alerts aren't touched. */

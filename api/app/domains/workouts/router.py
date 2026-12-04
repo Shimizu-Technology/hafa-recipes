@@ -1679,31 +1679,35 @@ async def build_export_page(
                 )
             )
         )
-    if await table_exists("workouts_import_usage"):
-        from app.domains.workouts.import_usage_models import WorkoutImportUsage
+    from app.domains.workouts.attempt_receipts import RETENTION, WorkoutAttemptReceipt
+    from app.domains.workouts.import_usage_models import WorkoutImportUsage
 
-        query = select(WorkoutImportUsage).where(WorkoutImportUsage.app_user_id == user.id)
-        totals["import_allowance_receipts"] = (
-            source_context.totals["import_allowance_receipts"]
+    for name, model, stamp, fields in (
+        ("import_allowance_receipts", WorkoutImportUsage, WorkoutImportUsage.charged_at,
+         (WorkoutImportUsage.request_id, WorkoutImportUsage.charged_at)),
+        ("ai_attempt_receipts", WorkoutAttemptReceipt, WorkoutAttemptReceipt.admitted_at,
+         (WorkoutAttemptReceipt.kind, WorkoutAttemptReceipt.request_id, WorkoutAttemptReceipt.admitted_at)),
+    ):
+        if not await table_exists(model.__tablename__):
+            continue
+        query = select(*fields).where(model.app_user_id == user.id)
+        if model is WorkoutAttemptReceipt:
+            query = query.where(stamp > func.now() - RETENTION)
+        totals[name] = (
+            source_context.totals[name]
             if source_context is not None
             else await db.scalar(select(func.count()).select_from(query.subquery()))
         )
-        receipts = (
+        datasets[name] = (
             []
-            if source_context is not None
-            and not source_context.should_fetch("import_allowance_receipts", offset)
-            else (
-                await db.scalars(
-                    query.order_by(WorkoutImportUsage.charged_at, WorkoutImportUsage.request_id)
-                    .limit(limit)
-                    .offset(offset)
-                )
-            ).all()
+            if source_context is not None and not source_context.should_fetch(name, offset)
+            else [
+                dict(row) | {"request_id": str(row["request_id"]), stamp.key: row[stamp.key].isoformat()}
+                for row in (await db.execute(
+                    query.order_by(stamp, *fields[:-1]).limit(limit).offset(offset)
+                )).mappings()
+            ]
         )
-        datasets["import_allowance_receipts"] = [
-            {"request_id": str(row.request_id), "charged_at": row.charged_at.isoformat()}
-            for row in receipts
-        ]
     if source_context is None:
         metadata = {
             "enrollment": enrollment_response(membership),
