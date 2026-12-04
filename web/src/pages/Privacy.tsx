@@ -18,7 +18,7 @@ export default function Privacy() {
           <li><strong>Account Information:</strong> Email address and authentication data (managed securely by Clerk)</li>
           <li><strong>Recipe Data:</strong> Recipes you extract, create, or save, including ingredients, steps, and images</li>
           <li><strong>Grocery Lists and Meal Plans:</strong> Items you add to grocery lists and meal plans you create</li>
-          <li><strong>Mobile App Usage Analytics (Optional, When Enabled):</strong> When enabled, anonymous product-interaction counts (such as screens viewed and features used) and an anonymous device ID, not linked to your account. Mobile app analytics never include recipe content, location data, or session replays, and you can opt out in the app's Settings</li>
+          <li><strong>Mobile App Usage Analytics (On by Default):</strong> In app versions that include usage analytics, it is on by default and collects anonymous product-interaction counts (such as screens viewed and features used) and an anonymous device ID, not linked to your account. Mobile app analytics never include recipe content, location data, or session replays, and you can turn it off at any time in the app's Settings</li>
           <li><strong>Website Analytics (hafa-recipes.com):</strong> Page views, page leaves, autocaptured page interactions, and privacy-masked session replays. All form inputs are masked in session replays, and sensitive query parameters (<code>token</code>, <code>code</code>, <code>state</code>, <code>auth</code>, and <code>email</code>) are redacted from captured URLs and referrers before sending</li>
           <li><strong>Support and Diagnostics:</strong> Basic device and error information used to keep the app reliable</li>
         </ul>
@@ -38,7 +38,7 @@ export default function Privacy() {
         <ul>
           <li><strong>Clerk:</strong> For secure authentication (email, Google, Apple sign-in)</li>
           <li><strong>OpenAI:</strong> For AI-powered recipe extraction, nutrition estimates, recipe cost estimates (ingredient text is sent to OpenAI to estimate costs), text-to-speech, and chat features</li>
-          <li><strong>PostHog:</strong> For usage analytics (US host) — optional, anonymous product-interaction counts and an anonymous device ID in the mobile app when enabled (no recipe content, no location, no session replay), and page views, page leaves, autocaptured interactions, and session replays with all form inputs masked and sensitive URL query parameters redacted on hafa-recipes.com</li>
+          <li><strong>PostHog:</strong> For usage analytics (US host) — anonymous product-interaction counts and an anonymous device ID in the mobile app, on by default with an opt-out in Settings (no recipe content, no location, no session replay), and page views, page leaves, autocaptured interactions, and session replays with all form inputs masked and sensitive URL query parameters redacted on hafa-recipes.com</li>
           <li><strong>Amazon S3:</strong> For secure storage of recipe and chat images</li>
           <li><strong>Render and Neon:</strong> For hosting our backend API and database</li>
           <li><strong>Sentry:</strong> For crash reporting and diagnostics</li>
@@ -53,7 +53,7 @@ export default function Privacy() {
         </p>
         <ul>
           <li>
-            <strong>Mobile app:</strong> Optional mobile app usage analytics is built in and may be enabled to collect anonymous product-interaction counts and an anonymous device ID so we can see which features are helpful. When enabled, this data is not linked to your account and never includes recipe content, location data, or session replays, and you can opt out at any time in the app's Settings ("Share usage analytics").
+            <strong>Mobile app:</strong> In app versions that include usage analytics, it is on by default and collects anonymous product-interaction counts and an anonymous device ID so we can see which features are helpful. This data is not linked to your account and never includes recipe content, location data, or session replays, and you can opt out at any time in the app's Settings ("Share usage analytics").
           </li>
           <li>
             <strong>Website (hafa-recipes.com):</strong> Collects page views, page leaves, autocaptured page interactions, and session replays so we can understand how visitors use the site and fix usability issues. All form inputs are masked in session replays, and sensitive query parameters (<code>token</code>, <code>code</code>, <code>state</code>, <code>auth</code>, and <code>email</code>) are redacted from captured page and referrer URLs before events are sent.
