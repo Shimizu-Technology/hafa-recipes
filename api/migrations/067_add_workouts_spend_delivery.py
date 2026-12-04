@@ -9,8 +9,8 @@ from sqlalchemy import inspect, text
 
 from app.config import get_settings
 from app.db.database import engine
-from app.domains.workouts.spend import SpendDay
-from app.domains.workouts.spend_check import SpendCheckState, SpendDelivery
+from app.domains.workouts.spend import SpendCheckState, SpendDay
+from app.domains.workouts.spend_check import SpendDelivery
 
 VERSION = 67
 NAME = "Workouts spend threshold delivery"

@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -37,6 +37,7 @@ LEASE = timedelta(seconds=160)
 RETENTION = timedelta(days=2)
 WRITE_TIMEOUT = 3
 MARKER_WARNING = "Workouts spend dispatch marker unavailable"
+MARKER_MONITOR = "workouts-spend-marker"
 logger = logging.getLogger("hafa.ai")
 
 
@@ -70,6 +71,31 @@ class SpendAttempt(SpendBase):
     __table_args__ = (Index("ix_workouts_ai_spend_attempts_day_lease", "chst_day", "lease_until"),)
 
 
+class SpendCheckState(SpendBase):
+    __tablename__ = "workouts_ai_spend_check_state"
+
+    name = Column(String, primary_key=True)
+    recorded_at = Column(DateTime(timezone=True), nullable=False)
+
+
+async def record_checkpoint(db, name, when):
+    entry = insert(SpendCheckState).values(name=name, recorded_at=when)
+    await db.execute(entry.on_conflict_do_update(
+        index_elements=[SpendCheckState.name],
+        set_={"recorded_at": func.greatest(SpendCheckState.recorded_at, entry.excluded.recorded_at)},
+    ))
+
+
+def parse_chst_day(value):
+    if not isinstance(value, str) or len(value) != 10:
+        return None
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        return None
+    return day if day.isoformat() == value else None
+
+
 def now():
     return datetime.now(timezone.utc)
 
@@ -93,7 +119,8 @@ async def lock_day(db, day, coverage_start):
 
 
 class Dispatch:
-    def __init__(self, capability, model, audio_seconds, dispatched_at, coverage_start):
+    def __init__(self, capability, model, audio_seconds, dispatched_at, coverage_start, *, emit_marker=False):
+        self.emit_marker = emit_marker
         self.coverage_start = coverage_start
         self.marker = dict(
             attempt_id=uuid4(), chst_day=dispatched_at.astimezone(CHST).date(),
@@ -111,10 +138,14 @@ class Dispatch:
                     await db.execute(insert(SpendAttempt).values(**self.marker).on_conflict_do_nothing())
         except Exception:
             logger.warning(MARKER_WARNING)
-            try:
-                sentry_sdk.capture_message(MARKER_WARNING, level="warning")
-            except Exception:
-                pass  # SDK failure or a dropped event cannot affect dispatch.
+            if self.emit_marker:
+                try:
+                    sentry_sdk.capture_event({
+                        "message": MARKER_WARNING, "level": "error",
+                        "tags": {"monitor": MARKER_MONITOR, "chst_day": self.marker["chst_day"].isoformat()},
+                    })
+                except Exception:
+                    pass  # SDK failure or a dropped event cannot affect dispatch.
 
     async def retire(self):
         """Discard evidence when cancellation prevented returning from the request hook."""

@@ -390,11 +390,13 @@ class AIInvocationTracker:
         if self.workouts_usage and not self._dispatched:
             from app.domains.workouts import spend
 
-            coverage_start = get_settings().workouts_spend_coverage_start
+            settings = get_settings()
+            coverage_start = settings.workouts_spend_coverage_start
             dispatched_at = spend.now()
             if coverage_start is not None and dispatched_at >= coverage_start:
                 self._spend_dispatch = spend.Dispatch(
                     self.capability, self.model, audio_duration_seconds, dispatched_at, coverage_start,
+                    emit_marker=settings.workouts_spend_marker_enabled,
                 )
                 await self._spend_dispatch.mark()
         self._dispatched = True

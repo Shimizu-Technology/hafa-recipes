@@ -242,6 +242,10 @@ class Settings(BaseSettings):
     workouts_spend_coverage_start: AwareDatetime | None = None
     workouts_spend_check_token: SecretStr | None = None
     workouts_spend_resend_key: SecretStr | None = None
+    workouts_spend_marker_enabled: bool = False
+    workouts_spend_sentry_token: SecretStr | None = None
+    workouts_spend_sentry_org: str = ""
+    workouts_spend_sentry_project: str = ""
     workouts_spend_email_from: str = ""
     workouts_spend_email_to: str = ""
     workouts_ai_budget_database_url: SecretStr | None = None

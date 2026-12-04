@@ -101,23 +101,45 @@ async def test_migration_detects_drift_and_requires_restore_point(coverage, data
         await migration.run_migration(dry_run=True, migration_engine=data_api.engine)
 
 
+async def test_dispatch_failure_does_not_emit_sentry_marker_by_default(ledger, provider_environment, monkeypatch, caplog):
+    assert provider_environment.workouts_spend_marker_enabled is False
+    fail_transaction(monkeypatch, ledger, 1, RuntimeError("synthetic failure"))
+    events = []
+    monkeypatch.setattr(spend.sentry_sdk, "capture_event", events.append)
+
+    await call_coach(monkeypatch)
+
+    assert spend.MARKER_WARNING in caplog.text
+    assert events == []
+    async with ledger() as db:
+        assert (await db.scalars(select(SpendDay))).one().marker_gap is True
+
+
 @pytest.mark.parametrize("committed", [False, True])
 @pytest.mark.parametrize("sdk_drops", [False, True])
-async def test_dispatch_marker_failure_is_redacted_and_repairs_once(ledger, monkeypatch, caplog, committed, sdk_drops):
+async def test_dispatch_marker_failure_is_redacted_and_repairs_once(
+    ledger, provider_environment, monkeypatch, caplog, committed, sdk_drops,
+):
+    provider_environment.workouts_spend_marker_enabled = True
     events, calls = [], []
     fail_transaction(monkeypatch, ledger, 1, RuntimeError("private SQL and parameters"), committed=committed)
 
-    def capture(message, *, level):
-        events.append((message, level))
+    def capture(event):
+        events.append(event)
         return None if sdk_drops else "synthetic-event-id"
 
-    monkeypatch.setattr(spend.sentry_sdk, "capture_message", capture)
+    monkeypatch.setattr(spend.sentry_sdk, "capture_event", capture)
     await call_coach(monkeypatch, lambda: calls.append(True))
-    assert calls == [True] and events == [(spend.MARKER_WARNING, "warning")]
+    assert calls == [True] and events == [{
+        "message": spend.MARKER_WARNING, "level": "error",
+        "tags": {"monitor": spend.MARKER_MONITOR, "chst_day": DISPATCH.date().isoformat()},
+    }]
     assert spend.MARKER_WARNING in caplog.text and "private SQL" not in caplog.text
-    assert redact_workouts_event({"message": events[0][0], "request": {"data": "private"}}) == {
-        "message": spend.MARKER_WARNING, "level": "warning", "tags": {"product": "workouts", "spend_marker": "dispatch_write_failed"},
-    }
+    event = events[0] | {"request": {"data": "private"}, "user": {"id": "private"},
+                        "contexts": {"provider": "private"}, "breadcrumbs": ["private"]}
+    assert redact_workouts_event(event) == events[0] | {"fingerprint": [spend.MARKER_MONITOR]}
+    invalid = event | {"tags": {"monitor": spend.MARKER_MONITOR, "chst_day": "2030-02-31"}}
+    assert redact_workouts_event(invalid) is None
     async with ledger() as db:
         day = (await db.scalars(select(SpendDay))).one()
         attempt = (await db.scalars(select(SpendAttempt))).one()

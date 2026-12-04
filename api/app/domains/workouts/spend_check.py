@@ -19,10 +19,9 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 
-from app.domains.workouts import spend
+from app.domains.workouts import spend, spend_sentry
 
 THRESHOLD = 5_000_000
 BATCH_SIZE = 8
@@ -39,21 +38,6 @@ class SpendDelivery(spend.SpendBase):
     available_at = Column(DateTime(timezone=True), nullable=False)
     payload = Column(Text, nullable=False)
     provider_id = Column(String)
-
-
-class SpendCheckState(spend.SpendBase):
-    __tablename__ = "workouts_ai_spend_check_state"
-
-    name = Column(String, primary_key=True)
-    recorded_at = Column(DateTime(timezone=True), nullable=False)
-
-
-async def record_checkpoint(db, name, when):
-    entry = insert(SpendCheckState).values(name=name, recorded_at=when)
-    await db.execute(entry.on_conflict_do_update(
-        index_elements=[SpendCheckState.name],
-        set_={"recorded_at": func.greatest(SpendCheckState.recorded_at, entry.excluded.recorded_at)},
-    ))
 
 
 def crossed():
@@ -183,12 +167,13 @@ async def check(sessions, settings):
     current = spend.now()
     coverage = settings.workouts_spend_coverage_start
     async with sessions.begin() as db:
-        previous = await db.get(SpendCheckState, LAST_SUCCESS)
+        previous = await db.get(spend.SpendCheckState, LAST_SUCCESS)
         await spend.lock_day(db, current.astimezone(spend.CHST).date(), coverage)
         attempt = spend.SpendAttempt
         stale = (await db.scalars(select(attempt.chst_day).where(
             spend.requires_maintenance(current),
         ).distinct().order_by(attempt.chst_day))).all()
+    reconciliation = await spend_sentry.check(sessions, settings, current)
     for day in stale:
         async with sessions.begin() as db:
             await spend.check_day(db, day, coverage, current)
@@ -209,10 +194,12 @@ async def check(sessions, settings):
         reports = await day_reports(db, finished)
         backlog = {status: sum(day["delivery"] == status for day in reports)
                    for status in ("due", "retry_wait", "sending")}
-        if not failures:
-            await record_checkpoint(db, LAST_SUCCESS, finished)
+        successful = not failures and reconciliation["status"] == reconciliation["alert_filter"] == "ok"
+        if successful:
+            await spend.record_checkpoint(db, LAST_SUCCESS, finished)
     return {
-        "status": "failed" if failures else "ok",
+        "status": "ok" if successful else "failed",
+        "sentry": reconciliation,
         "previous_successful_check": previous.recorded_at.isoformat() if previous else None,
         "days": reports,
         "backlog": backlog,
