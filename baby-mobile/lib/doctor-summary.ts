@@ -3,7 +3,7 @@ import { contactWords } from "./contacts";
 import type { CareContact } from "./models";
 import type { BabyApi } from "./api";
 import { basedOn, type CareStats, type StatsDay } from "./care-stats";
-import { diaperTexture, duration, weightText } from "./care-format";
+import { colorWords, diaperTexture, duration, textureOptions, weightText } from "./care-format";
 import { secondsWords } from "./contractions";
 import { kindWord, type BabyRecord, type Child, type DeviceState, type Kind } from "./models";
 import { mutationRecordId, pendingRecords } from "./outbox";
@@ -116,6 +116,26 @@ function dayTable(days: StatsDay[]) {
     rows.length < days.length ? `<p class="small">Days with nothing logged are left out: ${plural(days.length - rows.length, "day")} of ${days.length}.</p>` : ""}`;
 }
 
+const colorOptions = Object.entries(colorWords).map(([value, label]) => ({ value, label }));
+
+/** Only the API's fixed buckets are counted. The words a parent typed for Other stay in notes. */
+export function checkupTotals(stats: CareStats) {
+  const buckets = (field: "color_counts" | "texture_counts", options: readonly { value: string; label: string }[]) =>
+    options.flatMap(({ value, label }) => {
+      const count = stats.days.reduce((sum, day) => {
+        const counts: Partial<Record<string, number>> | undefined = day.diapers[field];
+        return sum + (counts?.[value] ?? 0);
+      }, 0);
+      return count > 0 ? [`${label} ${count}`] : [];
+    }).join(", ");
+  const gap = stats.feeding.longest_gap_minutes;
+  return [
+    { label: "Longest gap between feeds", value: gap == null ? "" : duration(gap) },
+    { label: "Poo colors", value: buckets("color_counts", colorOptions) },
+    { label: "Poo textures", value: buckets("texture_counts", textureOptions) },
+  ].filter(({ value }) => value);
+}
+
 function totals(stats: CareStats) {
   const { feeding, diapers, sleep, contractions, kicks } = stats, lines: string[] = [];
   if (feeding.count) lines.push([`<b>Feeding:</b> ${plural(feeding.count, "feed")}`,
@@ -131,6 +151,7 @@ function totals(stats: CareStats) {
     `longest stretch ${duration(sleep.longest_minutes)}`].filter(Boolean).join("; "));
   if (contractions.count) lines.push(`<b>Contractions:</b> ${contractions.count}${contractions.average_seconds === null ? "" : `; about ${secondsWords(contractions.average_seconds)} long on average`}`);
   if (kicks.sessions) lines.push(`<b>Kick counts:</b> ${plural(kicks.sessions, "session")}, ${plural(kicks.movements, "movement")}`);
+  for (const { label, value } of checkupTotals(stats)) lines.push(`<b>${label}:</b> ${escape(value)}`);
   return lines.map((line) => `<p>${line}</p>`).join("");
 }
 
@@ -177,7 +198,7 @@ function noteLine(row: BabyRecord, timezone: string, letters: number, prepared: 
   const body = clipped(row.body, letters),
     title = row.kind === "journal" || row.kind === "question" ? (repeatsTitle(row) ? "" : row.title.trim()) : row.data.label ?? kindWord(row.kind),
     when = time(row.occurred_at) > prepared.getTime() ? `For ${shortDay(recordDay(row.occurred_at, timezone))}` : `${shortDay(recordDay(row.occurred_at, timezone))}, ${clockIn(new Date(row.occurred_at), timezone)}`,
-    colour = row.kind === "diaper" && row.data.color ? ` (colour: ${row.data.color})` : "",
+    colour = row.kind === "diaper" && row.data.color ? ` (colour: ${escape(row.data.color)})` : "",
     texture = row.kind === "diaper" ? diaperTexture(row.data) : "",
     from = row.data.provenance === "clinician_instruction" ? " <i>Clinician instruction, labelled by the parent.</i>" : "";
   return `<li><b>${escape(when)}${title ? `, ${escape(title)}` : ""}${colour}${texture ? ` · ${escape(texture)}` : ""}.</b>${body ? ` ${escape(body)}` : ""}${from}</li>`;

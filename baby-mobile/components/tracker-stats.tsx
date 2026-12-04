@@ -62,6 +62,8 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
     averages = !rolling && days.some((day) => !day.partial),
     bothDiapers = days.some((day) => day.diapers.pee + day.diapers.poo + day.diapers.dry > day.diapers.count);
   return <View style={{ gap: 16 }}>
+    <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: childId ?? undefined,
+      ...(days.length && days.length <= summaryMaxDays ? { from: days[0].date, to: days[days.length - 1].date } : {}) } })} />
     <FilterChips label="Stats range" value={choice.range} onChange={pick} options={statsRanges} />
     {choice.range === "custom" && <View style={{ gap: 8 }}>
       <DateField dateOnly label="From" value={draft.from} onChange={(from) => edit({ ...draft, from })} />
@@ -154,11 +156,6 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
       </Section>}
       {!!quiet && <Copy numeric kind="small" tone="muted">{quiet}</Copy>}
     </>}
-    {/* It lives here because it's these numbers on paper: it opens on the same days, when they fit on a page. */}
-    <View>
-      <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: childId ?? undefined,
-        ...(days.length && days.length <= summaryMaxDays ? { from: days[0].date, to: days[days.length - 1].date } : {}) } })} />
-      {!!growth && <QuietRow title="Growth" detail="Your measurements on CDC’s WHO charts" onPress={() => router.push("/growth")} />}
-    </View>
+    {!!growth && <QuietRow title="Growth" detail="Your measurements on CDC’s WHO charts" onPress={() => router.push("/growth")} />}
   </View>;
 }

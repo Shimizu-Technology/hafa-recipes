@@ -68,9 +68,18 @@ describe("the page", () => {
     expect(last).not.toContain("x".repeat(51));
     expect(last).toContain("x".repeat(50) + "…");
   });
-  it("tightens a month's table, and leaves a short one easy to read", () => {
-    const month = answer(Array.from({ length: 31 }, (_, n) => day(`2026-10-${String(n + 1).padStart(2, "0")}`, false, { feeding: { ...day("x").feeding, count: 8 } })));
-    expect(summaryHtml(page({ stats: month }))).toContain("font-size:7.5pt");
+  it("keeps all 31 daily rows and checkup totals at the tightest fit level", () => {
+    const month = answer(Array.from({ length: 31 }, (_, n) => day(`2026-10-${String(n + 1).padStart(2, "0")}`, false, {
+      feeding: { ...day("x").feeding, count: 8 },
+      diapers: { count: 4, pee: 1, poo: 2, dry: 1, color_counts: { yellow: 2 }, texture_counts: { other: 2 } },
+    })));
+    month.feeding.longest_gap_minutes = 120;
+    const html = summaryHtml(page({ stats: month }), lastSummaryLevel);
+    expect(html).toContain("font-size:7.5pt");
+    expect(html.match(/<td class="day">/g)).toHaveLength(31);
+    expect(html).toContain("<b>Longest gap between feeds:</b> 2 h");
+    expect(html).toContain("<b>Poo colors:</b> Yellow 62");
+    expect(html).toContain("<b>Poo textures:</b> Other 62");
     expect(summaryHtml(page())).toContain("font-size:8.5pt");
   });
   it("says a question or note typed straight on a visit once, whatever its length", () => {
