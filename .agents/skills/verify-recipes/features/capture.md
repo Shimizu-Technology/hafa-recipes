@@ -37,12 +37,17 @@ the current label or ref, then `"$DEVICE" press <ref-or-label>`.
   text field. Clear the text and pasteboard after checking it.
   Query the saved effect in the same PostgreSQL environment as Doctor.
 
+  Set `TITLE` to the exact title you entered. Set `FIXTURE_APP_USER_ID` privately
+  to the signed-in fixture's application user ID: look it up in the run database
+  from that fixture's development Clerk identity, using the operator's private QA
+  notes. Never print it or put it in evidence.
+
   ```bash
-  psql -Xw -v ON_ERROR_STOP=1 -v title="$TITLE" <<'SQL'
+  TITLE="QA Lime Rice 18.5"  # the exact title entered, including any retry suffix
+  : "${FIXTURE_APP_USER_ID:?set privately for the signed-in fixture}"
+  psql -Xw -v ON_ERROR_STOP=1 -v title="$TITLE" -v owner="$FIXTURE_APP_USER_ID" <<'SQL'
   SELECT r.id, r.source_type, r.review_state, r.is_public,
-         EXISTS (SELECT 1 FROM clerk_identities AS c
-                 WHERE c.app_user_id = r.user_id
-                   AND c.issuer LIKE 'https://%.clerk.accounts.dev') AS owned_by_dev_fixture,
+         (r.user_id::text = :'owner') AS owned_by_signed_in_fixture,
          r.extracted->>'title' AS title,
          r.extracted #> '{components,0,ingredients}' AS ingredients,
          r.extracted #> '{components,0,steps}' AS steps

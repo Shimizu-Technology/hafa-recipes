@@ -218,7 +218,8 @@ runtime, starting fixture, expected and observed result, and unrun coverage in
 `$RUN_DIR/result.md`. Report the run ID and outcomes in the PR.
 
 ```bash
-mkdir -p "$EVIDENCE" # E.g. "$RUN_DIR/ios-18.5"
+EVIDENCE="$RUN_DIR/ios-18.5"  # use ios-26.5 for that runtime
+mkdir -p "$EVIDENCE"
 "$DEVICE" screenshot "$EVIDENCE/manual-form.png"
 "$DEVICE" record start --scope device "$EVIDENCE/copy-ingredients.mp4"
 # Copy and verify the clipboard text locally, then stop.
