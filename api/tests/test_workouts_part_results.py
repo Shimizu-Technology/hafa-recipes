@@ -75,7 +75,8 @@ async def test_optional_rollout_rebuild_results_and_erasure(data_api, monkeypatc
         db.add(original)
     fallback = (await api.client.get("/api/v1/workouts/results")).json()
     assert len(fallback["items"]) == 1 and fallback["history_limited"]
-    for name in importlib.import_module("migrations.run").OPTIONAL_MIGRATIONS[1:-1]:
+    optional = importlib.import_module("migrations.run").OPTIONAL_MIGRATIONS
+    for name in optional[1:optional.index(migration.__name__)]:
         await importlib.import_module(name).run_migration(configured=settings(), migration_engine=api.engine)
     monkeypatch.delenv("MIGRATION_063_RESTORE_POINT", raising=False)
     with pytest.raises(RuntimeError, match="RESTORE_POINT"):

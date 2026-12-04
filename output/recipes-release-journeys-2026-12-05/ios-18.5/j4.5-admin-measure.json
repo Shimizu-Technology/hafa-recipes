@@ -1,0 +1,15 @@
+{
+  "list_id": "4843fe0e-a813-410e-b6ad-79e603421b0c",
+  "response": {
+    "available": true,
+    "weeks": [
+      {
+        "week_start": "2026-11-30",
+        "planned": true,
+        "shopped": true,
+        "checked_items": 1,
+        "plan_origin_checked_items": 1
+      }
+    ]
+  }
+}

@@ -11,7 +11,7 @@ import { createRoot } from 'test-renderer';
 import { expect, it, vi } from 'vitest';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-const m = vi.hoisted(() => ({ userId: 'owner' as string | null, tags: [] as string[], times: {} as Record<string, string>, isPublic: false, moderationStatus: null as string | null, unavailable: false, revision: 1, servings: null as number | null, scaled: 1, theme: 'dark' as 'light' | 'dark', activeTab: 'ingredients', totalEstimatedCost: 12, push: vi.fn(), sharedCopy: null as null | { sharedBy: string | null } }));
+const m = vi.hoisted(() => ({ userId: 'owner' as string | null, tags: [] as string[], times: {} as Record<string, string>, isPublic: false, moderationStatus: null as string | null, unavailable: false, revision: 1, servings: null as number | null, scaled: 1, theme: 'dark' as 'light' | 'dark', activeTab: 'ingredients', totalEstimatedCost: 12, push: vi.fn(), sharedCopy: null as null | { sharedBy: string | null }, setStringAsync: vi.fn().mockResolvedValue(true) }));
 function host(name: string) { return (props: any) => React.createElement(name, props, props.children); }
 vi.mock('react-native', () => ({
   useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
@@ -58,9 +58,10 @@ vi.mock('@/hooks/useMealPlan', () => ({ useRecipeMealPlanEntries: () => ({ data:
 vi.mock('@/hooks/usePublishingDisclosure', () => ({ usePublishingDisclosure: () => ({}) }));
 vi.mock('@/hooks/useCommunitySafety', () => ({ useBlockContributor: () => ({}), useCreateSafetyAppeal: () => ({}), useCreateSafetyReport: () => ({}) }));
 vi.mock('@/contexts/ExtractionContext', () => ({ useAsyncExtraction: () => ({}) }));
+vi.mock('expo-clipboard', () => ({ setStringAsync: m.setStringAsync }));
 vi.mock('@/lib/toast', () => ({ showToast: vi.fn() }));
 vi.mock('@/lib/openRecipeSource', () => ({ openRecipeSource: vi.fn() }));
-vi.mock('@/utils/haptics', () => ({ haptics: { selection: vi.fn() } }));
+vi.mock('@/utils/haptics', () => ({ haptics: { selection: vi.fn(), success: vi.fn() } }));
 vi.mock('@/hooks/useRecipes', () => ({
   useRecipe: () => ({ data: m.unavailable ? undefined : { id: 'recipe-id', source_type: 'manual', source_url: 'manual:recipe',
     is_owner: true, is_public: m.isPublic, moderation_status: m.moderationStatus, review_state: 'ready', content_revision: m.revision,
@@ -135,8 +136,8 @@ it('unmounts collapsed nutrition while retaining the chosen basis across reopeni
     await act(async () => toggle().props.onPress());
     expect(panels()).toHaveLength(1);
     const order = root.container.queryAll(node => node.type === 'NutritionPanel' ||
-      node.type === 'TouchableOpacity' && ['Nutrition', 'Cost'].includes(node.props.accessibilityLabel));
-    expect(order.map(node => node.type === 'NutritionPanel' ? 'panel' : node.props.accessibilityLabel)).toEqual(['Nutrition', 'panel', 'Cost']);
+      node.type === 'TouchableOpacity' && ['Nutrition', 'Estimated cost'].includes(node.props.accessibilityLabel));
+    expect(order.map(node => node.type === 'NutritionPanel' ? 'panel' : node.props.accessibilityLabel)).toEqual(['Nutrition', 'panel', 'Estimated cost']);
     await act(async () => panels()[0].props.onBasisChange('whole-recipe'));
     await act(async () => toggle().props.onPress());
     expect(panels()).toHaveLength(0);
@@ -177,7 +178,10 @@ it.each(['light', 'dark'] as const)('keeps neutral steps and readable cost foreg
     expect(effectiveStyle(stepNumber[0].props.style).color).toBe(Colors[theme].textSecondary);
     // Start cooking is the one full-width primary action; there is no floating dock.
     expect(root.container.queryAll(node => node.type === 'Button' && node.props.title === 'Start cooking')).toHaveLength(1);
-    const cost = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel === 'Cost')[0];
+    const cost = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel === 'Estimated cost')[0];
+    const amount = `$${(m.totalEstimatedCost! * 2).toFixed(2)}`;
+    expect(cost.props.accessibilityValue).toEqual({ text: amount });
+    expect(root.container.queryAll(node => node.type === 'Text' && node.props.children === amount)).toHaveLength(1);
     await act(async () => cost.props.onPress());
     const totalBox = root.container.queryAll(node => node.type === 'View' &&
       Array.isArray(node.props.children) && node.props.children.some((child: any) => child?.props?.children === 'Estimated Total Cost'));
@@ -255,4 +259,27 @@ it('keeps a copy saved from someone’s link private, with the reason instead of
     expect(row).toHaveLength(1);
     expect(row[0].props.onPress).toBeUndefined();
   } finally { await act(async () => root.unmount()); m.sharedCopy = null; }
+});
+
+it('copies ingredients and steps from recipe detail and keeps detail text selectable', async () => {
+  m.servings = null; m.scaled = 1; m.setStringAsync.mockClear();
+  const root = createRoot();
+  try {
+    await act(async () => root.render(<RecipeDetailScreen />));
+    const copyIngredients = root.container.queryAll(node => node.props.accessibilityLabel === 'Copy ingredients');
+    const copySteps = root.container.queryAll(node => node.props.accessibilityLabel === 'Copy steps');
+    expect(copyIngredients).toHaveLength(1);
+    expect(copySteps).toHaveLength(1);
+
+    await act(async () => { copyIngredients[0].props.onPress(); await Promise.resolve(); });
+    expect(m.setStringAsync).toHaveBeenCalledWith('1 cup rice');
+
+    await act(async () => { copySteps[0].props.onPress(); await Promise.resolve(); });
+    expect(m.setStringAsync).toHaveBeenCalledWith('1. Cook');
+
+    const selectableTexts = root.container.queryAll(node => node.type === 'Text' && node.props.selectable === true)
+      .map(node => [node.props.children].flat().join(''));
+    expect(selectableTexts).toContain('Rice');
+    expect(selectableTexts).toContain('Cook');
+  } finally { await act(async () => root.unmount()); }
 });

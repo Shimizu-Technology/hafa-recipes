@@ -3,11 +3,12 @@
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import cast, delete, func, select, text, union
+from sqlalchemy import String, cast, delete, func, select, text, union
 from sqlalchemy.dialects.postgresql import JSONPATH, insert
 
 from app.config import get_settings
 from app.db.database import AsyncSessionLocal
+from app.domains.workouts.attempt_receipts import count_attempts
 from app.domains.workouts.automation_models import WorkoutImport
 from app.domains.workouts.import_usage_models import WorkoutImportUsage
 from app.domains.workouts.lifecycle import membership_for, now
@@ -80,25 +81,16 @@ async def enforce_import_allowance(db, owner, generation, request_id, *, limit=1
         )
 
 
-async def enforce_attempt_allowance(db, owner, *, limit=100):
-    """Shared rolling attempts, including retained failed/cancelled jobs.
-
-    Caller holds the owner lock through insertion/commit. Success receipts also
-    count after a completed job is retired; no source content is added to them.
-    """
-    cutoff = now() - ALLOWANCE_WINDOW
-    attempted = select(WorkoutImport.request_id).where(
-        WorkoutImport.app_user_id == owner, WorkoutImport.created_at > cutoff
-    )
-    queries = [attempted]
+async def enforce_attempt_allowance(db, owner, *, limit=100, window=ALLOWANCE_WINDOW):
+    """Count distinct attempts across generations while holding the owner lock."""
+    charges = None
     if await usage_schema_present(db):
-        queries.append(select(WorkoutImportUsage.request_id).where(
-            WorkoutImportUsage.app_user_id == owner, WorkoutImportUsage.charged_at > cutoff
-        ))
-    count = await db.scalar(select(func.count()).select_from(union(*queries).subquery()))
-    if count >= limit:
-        raise HTTPException(429, "You have imported many workouts today; try again later",
-                            headers={"Retry-After": "86400"})
+        charges = select(WorkoutImportUsage.request_id.cast(String), WorkoutImportUsage.charged_at).where(
+            WorkoutImportUsage.app_user_id == owner
+        )
+    if await count_attempts(db, owner, "import", now() - window, charges) >= limit:
+        raise HTTPException(429, "Import limit reached; try again later",
+                            headers={"Retry-After": str(int(window.total_seconds()))})
 
 
 async def charge_usable_import(db, job, result):

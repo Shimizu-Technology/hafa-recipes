@@ -96,8 +96,20 @@ export interface RecipeModerationPayload {
   reason: string
 }
 
+export interface GroceryMeasure {
+  available: boolean
+  weeks: {
+    week_start: string
+    planned: boolean
+    shopped: boolean
+    checked_items: number
+    plan_origin_checked_items: number
+  }[]
+}
+
 export interface AdminApi {
   dashboard(signal?: AbortSignal): Promise<Dashboard>
+  groceryMeasure(listId: string, signal?: AbortSignal): Promise<GroceryMeasure>
   reports(status: ReportFilter, signal?: AbortSignal): Promise<ReportPreview[]>
   updateReport(id: string, status: Exclude<ReportStatus, 'open'>, reason: string): Promise<ReportPreview>
   recipes(query: string, status: 'all' | ModerationStatus, signal?: AbortSignal): Promise<RecipePreview[]>

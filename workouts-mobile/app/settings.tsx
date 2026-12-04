@@ -73,7 +73,7 @@ export default function Settings() {
     signingOut.current = true;
     setBusy(true);
     setError("");
-    const sharing = suspendNativeSharing();
+    const sharing = suspendNativeSharing({ unbind: true });
     try {
       await sharing.clear;
       try { await clearWatchPlans(); } catch { /* Watch connectivity must not block sign-out. */ }

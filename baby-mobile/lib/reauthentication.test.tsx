@@ -1,0 +1,414 @@
+import React from "react";
+import { randomUUID } from "node:crypto";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { BabySpace, Bootstrap, Mutation } from "./models";
+import type { SecretStorage } from "./vault";
+
+const mobile = vi.hoisted(() => ({
+  user: "first" as string | null,
+  online: true,
+  networkChanged: (_network: { isConnected: boolean }) => {},
+  secrets: new Map<string, string>(),
+  stored: vi.fn(async (key: string, value: string) => { mobile.secrets.set(key, value); }),
+  removed: vi.fn(async (key: string) => { mobile.secrets.delete(key); }),
+  getToken: vi.fn<(_options?: object) => Promise<string | null>>(),
+  clerkSignOut: vi.fn(),
+  clearFiles: vi.fn(),
+  clearReminders: vi.fn(),
+  clearPendingShares: vi.fn(),
+  revokeShareSession: vi.fn(),
+  push: vi.fn(),
+}));
+vi.mock("@clerk/expo", () => ({
+  useAuth: () => ({ userId: mobile.user, sessionId: `session-${mobile.user}`, getToken: mobile.getToken }),
+  useClerk: () => ({
+    signOut: mobile.clerkSignOut,
+    get session() { return mobile.user ? { id: `session-${mobile.user}`, user: { id: mobile.user } } : null; },
+  }),
+}));
+vi.mock("./config", () => ({
+  configuration: { apiBase: "https://baby.test", clerkEnvironment: "development", clerkKey: "pk_test_instance" },
+}));
+vi.mock("react-native", () => ({
+  Platform: { OS: "ios" }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+  Alert: {}, ScrollView: "ScrollView", View: "View",
+}));
+vi.mock("@react-native-community/netinfo", () => ({
+  default: { addEventListener: (changed: typeof mobile.networkChanged) => {
+    mobile.networkChanged = changed;
+    changed({ isConnected: mobile.online });
+    return () => {};
+  } },
+}));
+vi.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
+  getItemAsync: async (key: string) => mobile.secrets.get(key) ?? null,
+  setItemAsync: mobile.stored,
+  deleteItemAsync: mobile.removed,
+}));
+vi.mock("expo-crypto", async () => ({ randomUUID: (await import("node:crypto")).randomUUID }));
+// Keep durable, namespace-checked reads and writes while substituting the native
+// partition backend. The encrypted native round trip is covered in device-vault-roundtrip.
+vi.mock("./device-vault", async () => ({ createDeviceVault: (await import("./vault")).createVault }));
+vi.mock("./files", () => ({ clearFiles: mobile.clearFiles }));
+vi.mock("./reminders", () => ({
+  clearReminders: mobile.clearReminders, reconcileReminders: async () => {}, reconcileCopies: async () => {},
+}));
+vi.mock("./family", () => ({ forgetInvite: vi.fn() }));
+vi.mock("./push-native", () => ({ nativePushDevice: () => ({ end: vi.fn() }) }));
+vi.mock("./share-session-state", () => ({ revokeShareSession: mobile.revokeShareSession }));
+vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: mobile.clearPendingShares }));
+vi.mock("@/lib/api", () => import("./api"));
+vi.mock("@/lib/context", () => import("./context"));
+vi.mock("@/lib/models", () => import("./models"));
+vi.mock("@/lib/outbox", () => import("./outbox"));
+vi.mock("@/lib/care-format", () => import("./care-format"));
+vi.mock("@/lib/tracker", () => import("./tracker"));
+vi.mock("@/lib/child-setup", () => import("./child-setup"));
+vi.mock("@/lib/account-deletion", () => import("./account-deletion"));
+vi.mock("@/lib/share-session-state", () => import("./share-session-state"));
+vi.mock("@/lib/files", () => ({ exportFile: vi.fn() }));
+vi.mock("@/lib/waiting-shares", () => ({
+  useWaitingShareCount: () => 0, waitingShareCount: async () => 0, removedWarning: vi.fn(), confirmSignOut: vi.fn(),
+}));
+vi.mock("@/components/waiting-shares", () => ({ WaitingShares: "WaitingShares" }));
+vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
+vi.mock("@/components/settings-group", () => ({ SettingsGroup: "SettingsGroup" }));
+vi.mock("@/components/tab-stack", () => ({ initials: () => "" }));
+vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
+vi.mock("expo-router", () => ({ router: { push: mobile.push }, useLocalSearchParams: () => ({}) }));
+vi.mock("@/components/ui", () => import("../components/ui"));
+vi.mock("../components/ui", () => ({
+  Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Loading: "Loading",
+  Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section",
+  useColors: () => ({}), useToast: () => vi.fn(),
+}));
+
+import Settings from "../app/settings";
+import Sync from "../app/sync";
+import { AccountGate } from "../components/account-gate";
+import { SyncStatus } from "../components/sync-status";
+import { BabyProvider, useBaby } from "./context";
+import { createVault } from "./vault";
+
+let view: ReactTestRenderer | undefined;
+let account: ReturnType<typeof useBaby>;
+let screen: "today" | "sync" | "settings";
+let refused: { path: string; method: string; remaining?: number } | undefined;
+let afterLeavingFamily: boolean;
+const writes = vi.fn();
+const identityPath = "/api/users/me/identity";
+const recordsPath = "/api/v1/baby/records";
+const family: BabySpace = { id: "family", kind: "family", role: "parent", generation: 1, access_version: 1 };
+const secrets: SecretStorage = {
+  getItemAsync: async (key) => mobile.secrets.get(key) ?? null,
+  setItemAsync: mobile.stored,
+  deleteItemAsync: mobile.removed,
+};
+
+function bootstrap(user: string): Bootstrap {
+  const personal = `personal-${user}`;
+  return {
+    generation: 1, ai_available: false, children: [], personal_space_id: personal,
+    profile: { display_name: "", timezone: "UTC", ai_consent: false },
+    spaces: [
+      { id: personal, kind: "personal", role: "parent", generation: 1, access_version: 1 },
+      ...(user === "first" && !afterLeavingFamily ? [family] : []),
+    ],
+  };
+}
+function AccountProbe() {
+  account = useBaby();
+  return null;
+}
+function VisibleAccount() {
+  if (screen === "settings") return <Settings />;
+  if (screen === "sync") return <Sync />;
+  return <SyncStatus />;
+}
+function routes() {
+  return mobile.user
+    ? <BabyProvider key={mobile.user}><AccountProbe /><AccountGate><VisibleAccount /></AccountGate></BabyProvider>
+    : <>Sign in</>;
+}
+async function render() {
+  await act(async () => {
+    if (view) view.update(routes());
+    else view = create(routes());
+  });
+}
+const control = (kind: string, title: string) =>
+  view!.root.findAll((node) => String(node.type) === kind && node.props.title === title)[0];
+async function pressSignInAgain() {
+  const button = control("Button", "Sign in again");
+  expect(button).toBeDefined();
+  await act(async () => button.props.onPress());
+}
+async function setNetwork(online: boolean) {
+  await act(async () => {
+    mobile.online = online;
+    mobile.networkChanged({ isConnected: online });
+  });
+}
+async function queue(id: string, space = "personal-first") {
+  expect(account.error).toBe("");
+  expect(account.ready).toBe(true);
+  const change: Mutation = {
+    type: "save", id, space_id: space, generation: 1, files: [],
+    record: { id, kind: "diaper", title: id, body: "", child_id: null, occurred_at: new Date(0).toISOString(), data: { type: "wet" } },
+  };
+  await act(async () => account.queue(change));
+  expect(account.state.outbox.map((item) => item.id)).toContain(id);
+}
+function expectVaultKept() {
+  expect(mobile.stored.mock.calls.some(([key]) => key.endsWith(".cleanup"))).toBe(false);
+  expect(mobile.removed.mock.calls.some(([key]) => key.endsWith(".cleanup"))).toBe(false);
+  expect(mobile.clearFiles).not.toHaveBeenCalled();
+  expect(mobile.clearReminders).not.toHaveBeenCalled();
+  expect(mobile.clearPendingShares).not.toHaveBeenCalled();
+  expect(mobile.revokeShareSession).not.toHaveBeenCalled();
+}
+async function returnAndSyncOnce(id: string) {
+  mobile.user = "first";
+  mobile.online = true;
+  refused = undefined;
+  await render();
+  expect(account.state.outbox.map((item) => item.id)).not.toContain(id);
+  await act(async () => account.sync());
+  expect(writes.mock.calls).toEqual([["first", id]]);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("React", React);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  mobile.user = "first";
+  mobile.online = false;
+  mobile.secrets.clear();
+  mobile.getToken.mockImplementation(async () => mobile.user);
+  mobile.clerkSignOut.mockImplementation(async () => { mobile.user = null; view!.update(routes()); });
+  screen = "today";
+  refused = undefined;
+  afterLeavingFamily = false;
+  vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
+    const path = new URL(url).pathname, user = new Headers(request.headers).get("Authorization")!.slice("Bearer ".length);
+    if (user === "first" && refused?.path === path && refused.method === request.method && refused.remaining !== 0) {
+      if (refused.remaining !== undefined) refused.remaining--;
+      return new Response(null, { status: 401 });
+    }
+    if (path === identityPath) return Response.json({ id: `app-${user}` });
+    if (path.endsWith("/bootstrap")) return Response.json(bootstrap(user));
+    if (path.endsWith("/changes")) return Response.json({ cursor: {}, spaces: [], removed_space_ids: [], has_more: false });
+    if (path === recordsPath && request.method === "GET") return Response.json({ items: [], total: 0, has_more: false });
+    if (path === recordsPath && request.method === "POST") {
+      const record = JSON.parse(String(request.body));
+      writes(user, record.id);
+      return Response.json({ ...record, revision: 1 });
+    }
+    throw Error(`Unexpected request: ${request.method} ${path}`);
+  });
+});
+afterEach(async () => {
+  await act(async () => view?.unmount());
+  view = undefined;
+  vi.unstubAllGlobals();
+});
+
+it("recovers an in-session 401 from Sync status and sends the queued log once", async () => {
+  await render();
+  await queue("in-session-log");
+  refused = { path: recordsPath, method: "POST" };
+  await setNetwork(true);
+  expect(mobile.user).toBe("first");
+  expect(mobile.getToken).toHaveBeenCalledWith({ skipCache: true });
+  expect(account.state.outbox).toMatchObject([{ id: "in-session-log" }]);
+  expect(account.state.outbox[0].error).toBeUndefined();
+  await act(async () => control("Row", "Sign-in needed to sync").props.onPress());
+  expect(mobile.push).toHaveBeenCalledWith("/sync");
+  screen = "sync";
+  await render();
+  await pressSignInAgain();
+  expect(mobile.clerkSignOut).toHaveBeenCalledOnce();
+  expectVaultKept();
+  await returnAndSyncOnce("in-session-log");
+});
+
+it("offers safe recovery at the account gate when cold-start identity returns 401", async () => {
+  await render();
+  await queue("cold-start-log");
+  await act(async () => view!.unmount());
+  view = undefined;
+  mobile.online = true;
+  refused = { path: identityPath, method: "GET" };
+  await render();
+  expect(mobile.user).toBe("first");
+  expect(control("Button", "Sign out")).toBeUndefined();
+  expect(writes).not.toHaveBeenCalled();
+  await pressSignInAgain();
+  expect(mobile.clerkSignOut).toHaveBeenCalledOnce();
+  expectVaultKept();
+  await returnAndSyncOnce("cold-start-log");
+});
+
+it("keeps a separate queued log through passive expiry", async () => {
+  await render();
+  await queue("passive-expiry-log");
+  mobile.user = null;
+  await render();
+  expect(view!.toJSON()).toBe("Sign in");
+  expect(mobile.clerkSignOut).not.toHaveBeenCalled();
+  expectVaultKept();
+  await returnAndSyncOnce("passive-expiry-log");
+});
+
+it("keeps a queued log and unfinished draft through planned sign-in from Settings", async () => {
+  screen = "settings";
+  await render();
+  await queue("planned-sign-in-log");
+  const draft = { id: "draft", kind: "journal" as const, title: "", body: "Unfinished note", child_id: null,
+    occurred_at: new Date(0).toISOString(), data: {}, files: [] };
+  await act(async () => account.saveDraft("journal", draft));
+  await pressSignInAgain();
+  expect(mobile.clerkSignOut).toHaveBeenCalledOnce();
+  expectVaultKept();
+  await returnAndSyncOnce("planned-sign-in-log");
+  expect(account.state.drafts.journal).toMatchObject(draft);
+});
+
+it("keeps the first user's queue private and holds work for the family they left", async () => {
+  screen = "settings";
+  await render();
+  await queue("private-log");
+  await queue("former-family-log", family.id);
+  // Check that recovery reuses the existing on-device namespace, including the
+  // issuer and Clerk user, with the stable application ID on the data vault.
+  const vault = createVault(secrets, "data:app-first:development:pk_test_instance:first", randomUUID);
+  expect(await vault.read()).toMatchObject({ outbox: [{ id: "private-log" }, { id: "former-family-log" }] });
+  await pressSignInAgain();
+  expectVaultKept();
+
+  mobile.user = "second";
+  mobile.online = true;
+  await render();
+  await act(async () => account.sync());
+  expect(account.owner).toBe("app-second");
+  expect(account.state.outbox).toEqual([]);
+  expect(account.records).toEqual([]);
+  expect(writes).not.toHaveBeenCalled();
+
+  afterLeavingFamily = true;
+  await returnAndSyncOnce("private-log");
+  expect(account.state.outbox).toMatchObject([{ id: "former-family-log", left_space: family.id }]);
+});
+
+it("stops an old provider's request if Clerk switches accounts during token lookup", async () => {
+  await render();
+  await queue("account-switch-log");
+  const token = Promise.withResolvers<string | null>();
+  mobile.getToken.mockReturnValueOnce(token.promise);
+  const request = account.api.identity();
+  mobile.user = "second";
+  token.resolve(mobile.user);
+  await expect(request).rejects.toThrow("Your account changed.");
+  expect(account.state.outbox).toMatchObject([{ id: "account-switch-log" }]);
+  expect(writes).not.toHaveBeenCalled();
+});
+
+const tokenFailures = [
+  new Error("Network error"),
+  new TypeError("Network request failed"),
+  Object.assign(new Error("Clerk offline"), { code: "clerk_offline" }),
+];
+
+it.each(tokenFailures)("reopens the cold vault after a token fetch fails with %s", async (failure) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await render();
+    await queue("offline-log");
+    await act(async () => view!.unmount());
+    view = undefined;
+    mobile.getToken.mockRejectedValue(failure);
+    await render();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2400); });
+    expect(account.needsSignIn).toBe(false);
+    expect(account.ready).toBe(true);
+    expect(account.state.outbox).toMatchObject([{ id: "offline-log" }]);
+    expect(control("Row", "Sign-in needed to sync")).toBeUndefined();
+    mobile.getToken.mockImplementation(async () => mobile.user);
+    await setNetwork(true);
+    expect(account.state.outbox).toEqual([]);
+    expect(writes.mock.calls).toEqual([["first", "offline-log"]]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(tokenFailures)("retries in-session sync after a token fetch fails with %s", async (failure) => {
+  await render();
+  await queue("interrupted-log");
+  mobile.getToken.mockRejectedValueOnce(failure);
+  await setNetwork(true);
+  expect(account.needsSignIn).toBe(false);
+  expect(account.unreachable).toBe(true);
+  expect(account.state.outbox).toMatchObject([{ id: "interrupted-log" }]);
+  expect(writes).not.toHaveBeenCalled();
+  await setNetwork(true);
+  expect(account.state.outbox).toEqual([]);
+  expect(writes.mock.calls).toEqual([["first", "interrupted-log"]]);
+});
+
+it("offers sign-in and keeps the log if Clerk is signed in but has no token", async () => {
+  await render();
+  await queue("missing-token-log");
+  mobile.getToken.mockResolvedValueOnce(null);
+  await setNetwork(true);
+  expect(mobile.user).toBe("first");
+  expect(control("Row", "Sign-in needed to sync")).toBeDefined();
+  expect(account.state.outbox).toMatchObject([{ id: "missing-token-log" }]);
+  expect(writes).not.toHaveBeenCalled();
+});
+
+it("retries a single API 401 with a fresh token before offering sign-in", async () => {
+  await render();
+  await queue("single-401-log");
+  refused = { path: recordsPath, method: "POST", remaining: 1 };
+  await setNetwork(true);
+  expect(mobile.getToken.mock.calls.filter(([options]) => options && "skipCache" in options)).toEqual([[{ skipCache: true }]]);
+  expect(account.needsSignIn).toBe(false);
+  expect(account.state.outbox).toEqual([]);
+  expect(writes.mock.calls).toEqual([["first", "single-401-log"]]);
+});
+
+it("clears the sign-in prompt and sends the queued log on a later sync trigger", async () => {
+  await render();
+  await queue("later-sync-log");
+  refused = { path: recordsPath, method: "POST" };
+  await setNetwork(true);
+  expect(control("Row", "Sign-in needed to sync")).toBeDefined();
+  expect(account.state.outbox).toMatchObject([{ id: "later-sync-log" }]);
+  expect(writes).not.toHaveBeenCalled();
+  refused = undefined;
+  await setNetwork(true);
+  expect(control("Row", "Sign-in needed to sync")).toBeUndefined();
+  expect(account.state.outbox).toEqual([]);
+  expect(writes.mock.calls).toEqual([["first", "later-sync-log"]]);
+  expect(mobile.clerkSignOut).not.toHaveBeenCalled();
+});
+
+it("retries opening the vault on reconnect after identity continued returning 401", async () => {
+  await render();
+  await queue("cold-retry-log");
+  await act(async () => view!.unmount());
+  view = undefined;
+  refused = { path: identityPath, method: "GET" };
+  await render();
+  expect(control("Button", "Sign in again")).toBeDefined();
+  expect(writes).not.toHaveBeenCalled();
+  refused = undefined;
+  await setNetwork(true);
+  expect(control("Button", "Sign in again")).toBeUndefined();
+  expect(account.state.outbox).toEqual([]);
+  expect(writes.mock.calls).toEqual([["first", "cold-retry-log"]]);
+  expect(mobile.clerkSignOut).not.toHaveBeenCalled();
+});

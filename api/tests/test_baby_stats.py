@@ -11,6 +11,9 @@ from app.domains.baby import stats
 from app.domains.baby.models import BabyChild, BabyMembership, BabyRecord
 from app.domains.baby.stats import care_stats, custom_days, last_days, rolling_24h, summarize
 from tests import test_baby_integration as shared
+from tests.test_baby_care_summary import by_date, log
+from tests.test_baby_care_summary import frozen as frozen
+from tests.test_baby_care_summary import stats as range_stats
 
 baby_api = shared.baby_api
 GUAM = ZoneInfo("Pacific/Guam")
@@ -266,6 +269,59 @@ def stored(child, kind, at, data, *, owner="owner", generation=1, deleted=None):
         child_id=child, occurred_at=at, data=data, revision=1, creation_hash="x",
         created_at=at, updated_at=at, deleted_at=deleted,
     )
+
+
+@needs_database
+async def test_stats_count_only_poo_details_by_local_day(baby_api, frozen):
+    for at, data in (
+        ("2026-11-01T13:59:00+00:00", {"type": "dirty", "color": "yellow", "texture": "other", "texture_note": "sample note"}),
+        ("2026-11-01T13:00:00+00:00", {"type": "both", "color": "yellow", "texture": "seedy"}),
+        ("2026-11-01T14:00:00+00:00", {"type": "both", "color": "green", "texture": "other"}),
+        ("2026-11-01T15:00:00+00:00", {"type": "dirty"}),
+    ):
+        await log(baby_api, "diaper", at, **data)
+    # Older stored data can have details on non-poo diapers or unsupported values.
+    async with baby_api.sessions() as db:
+        member = await db.get(BabyMembership, "owner")
+        for data in (
+            {"type": "wet", "color": "red", "texture": "runny"},
+            {"type": "dry", "color": "black", "texture": "hard"},
+            {"type": "dirty", "color": [], "texture": "unknown"},
+        ):
+            diaper_row = stored(None, "diaper", guam(11, 2, 7), data)
+            diaper_row.space_id = member.personal_space_id
+            db.add(diaper_row)
+        await db.commit()
+
+    days = by_date(await range_stats(baby_api))
+    assert days["2026-11-01"]["diapers"] == {
+        "count": 2, "pee": 1, "poo": 2, "dry": 0,
+        "color_counts": {"yellow": 2}, "texture_counts": {"other": 1, "seedy": 1},
+    }
+    assert days["2026-11-02"]["diapers"] == {
+        "count": 5, "pee": 2, "poo": 3, "dry": 1,
+        "color_counts": {"green": 1}, "texture_counts": {"other": 1},
+    }
+    assert days["2026-11-03"]["diapers"] == {
+        "count": 0, "pee": 0, "poo": 0, "dry": 0, "color_counts": {}, "texture_counts": {},
+    }
+
+
+@needs_database
+async def test_stats_longest_feed_gap_uses_starts_and_skips_unlogged_days(baby_api, frozen):
+    await log(baby_api, "feeding", "2026-11-01T12:00:00+10:00", method="bottle")
+    await log(baby_api, "feeding", "2026-11-04T12:00:00+10:00", method="bottle")
+    assert (await range_stats(baby_api))["feeding"]["longest_gap_minutes"] is None
+
+    await log(baby_api, "feeding", "2026-11-01T22:00:00+10:00", method="breast", duration_minutes=20)
+    await log(baby_api, "feeding", "2026-11-02T09:00:00+10:00", method="bottle")
+    feeding = (await range_stats(baby_api))["feeding"]
+    assert feeding["longest_gap_minutes"] == 660
+    assert feeding["average_gap_minutes"] == 630
+
+    only_november_2 = {"from": "2026-11-02", "to": "2026-11-02"}
+    feeding = (await range_stats(baby_api, "custom", **only_november_2))["feeding"]
+    assert feeding["longest_gap_minutes"] is None
 
 
 @needs_database

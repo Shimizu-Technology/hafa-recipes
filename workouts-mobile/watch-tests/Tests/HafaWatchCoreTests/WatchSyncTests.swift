@@ -16,23 +16,48 @@ final class WatchSyncTests: XCTestCase {
     XCTAssertEqual(plan.parts[0].moves.first?.segment, "buy_in")
     XCTAssertEqual(plan.parts.last?.actuals?.count, 6)
   }
-  func testClearPlansDeletesRetryFileAndClearsWatchAccountOnRestart() throws {
+  func testPublicationFenceKeepsNewestContextAcrossRelaunchAndClear() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }
     let cache = WatchPlanCache(url: dir.appendingPathComponent("outgoing-plans.json"))
-    let valid = "{\"v\":1,\"plans\":[],\"account_key\":\"synthetic:1\"}"
-    try cache.save(valid)
-    XCTAssertEqual(try cache.read(), valid)
-    try cache.clear()
-    XCTAssertFalse(FileManager.default.fileExists(atPath: cache.url.path))
-    let empty = try WatchPlanCache(url: cache.url).read()
-    XCTAssertEqual(empty, "{\"v\":1,\"plans\":[]}")
+    let valid = #"{"v":1,"plans":[],"account_key":"synthetic:1"}"#
+    var fence = WatchPublicationFence(cache: cache)
+    let early = try fence.reserve(owner: "synthetic", generation: 1)
+    let saved = try fence.reserve(owner: "synthetic", generation: 1)
+    XCTAssertTrue(try fence.commit(saved, json: valid))
+    XCTAssertFalse(try fence.commit(early, json: valid))
+    fence = WatchPublicationFence(cache: cache)
+    XCTAssertEqual(fence.context, valid)
+    let delayed = try fence.reserve(owner: "synthetic", generation: 1)
+    XCTAssertGreaterThan(delayed.sequence, saved.sequence)
+    try fence.reset()
+    let rebound = try fence.reserve(owner: "synthetic", generation: 1)
+    XCTAssertFalse(try fence.commit(delayed, json: valid))
+    XCTAssertThrowsError(try fence.commit(rebound, json: String(repeating: "x", count: 16 * 1024)))
+    let empty = WatchPublicationFence(cache: cache).context
+    XCTAssertEqual(empty, WatchPlanCache.empty)
     let url = dir.appendingPathComponent("watch-context.json")
     try PlanLibrary.receive(Data(valid.utf8), at: url)
     try PlanLibrary.receive(Data(empty.utf8), at: url)
     let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
     let context = try decoder.decode(PlanLibrary.Context.self, from: Data(contentsOf: url))
     XCTAssertNil(context.accountKey); XCTAssertTrue(context.plans.isEmpty)
+  }
+  func testClearPlansSucceedsWhenWatchPushThrows() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cache = WatchPlanCache(url: dir.appendingPathComponent("outgoing-plans.json"))
+    var fence = WatchPublicationFence(cache: cache)
+    let old = try fence.reserve(owner: "synthetic", generation: 1)
+    let valid = #"{"v":1,"plans":[],"account_key":"synthetic:1"}"#
+    XCTAssertTrue(try fence.commit(old, json: valid))
+    var attempted: String?
+    XCTAssertNoThrow(try fence.clear { context in
+      attempted = context
+      throw CocoaError(.fileWriteUnknown)
+    })
+    XCTAssertEqual(attempted, WatchPlanCache.empty)
+    XCTAssertEqual(WatchPublicationFence(cache: cache).context, WatchPlanCache.empty)
   }
   func testDeletingAnAccountPurgesOnlyItsInboxAndKeepsReplayReceipts() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -48,17 +73,6 @@ final class WatchSyncTests: XCTestCase {
     XCTAssertEqual(try inbox.pending(), [other])
     _ = try inbox.receive(own)
     XCTAssertEqual(try inbox.pending(), [other])
-  }
-  func testClearPlansSucceedsWhenWatchPushThrows() throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let cache = WatchPlanCache(url: dir.appendingPathComponent("outgoing-plans.json"))
-    try cache.save("private plans")
-    var attempted = false
-    try cache.clear { attempted = true; throw CocoaError(.fileWriteUnknown) }
-    XCTAssertTrue(attempted)
-    XCTAssertEqual(try cache.read(), WatchPlanCache.empty)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: cache.url.path))
   }
   func testWorkoutsDeletionPurgesOnlyExactOwnerAndGeneration() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -14,6 +14,8 @@ const native = vi.hoisted(() => ({
   recordRemove: vi.fn(),
   next: 0,
   picker: vi.fn(),
+  camera: vi.fn(),
+  cameraPermission: vi.fn(),
   document: vi.fn(),
   manipulate: vi.fn(),
   copy: vi.fn(),
@@ -38,8 +40,8 @@ vi.mock("expo-modules-core", () => ({
 vi.mock("react-native", () => ({ Platform: { get OS() { return native.platform; } } }));
 vi.mock("expo-image-picker", () => ({
   launchImageLibraryAsync: native.picker,
-  launchCameraAsync: native.picker,
-  requestCameraPermissionsAsync: async () => ({ granted: true })
+  launchCameraAsync: native.camera,
+  requestCameraPermissionsAsync: native.cameraPermission
 }));
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: native.document }));
 vi.mock("expo-image-manipulator", () => ({ manipulateAsync: native.manipulate, SaveFormat: { JPEG: "jpeg" } }));
@@ -56,7 +58,7 @@ vi.mock("expo-file-system/legacy", () => ({
 }));
 vi.mock("expo-file-system", () => ({ File: class { constructor(readonly uri: string) {}
   async bytes() { return Uint8Array.from(atob(native.files.get(this.uri)!), char => char.charCodeAt(0)); } } }));
-import { normalizeImages, normalizeDocument, pickImages, pickDocument, sourceFor, recoverCaptureCleanup, cleanupCaptureFiles, coverImageForm } from "./capture-io";
+import { CameraPermissionError, isCameraPermissionError, normalizeImages, normalizeDocument, pickImages, pickDocument, sourceFor, recoverCaptureCleanup, cleanupCaptureFiles, coverImageForm } from "./capture-io";
 import { createPrivateStorageRegistry } from "./private-storage";
 import { createCaptureCleanupJournal } from "./capture-cleanup";
 import { draftKey } from "./drafts";
@@ -88,6 +90,7 @@ beforeEach(() => {
   native.next = 0;
   native.size = 100;
   vi.clearAllMocks();
+  native.cameraPermission.mockResolvedValue({ granted: true });
   native.normalizeCaptureImage.mockImplementation(async (_source, destination) => { native.files.set(destination, "normalized"); });
   native.recordSet.mockImplementation(async (key: string, value: string) => {
     native.records.set(key, value);
@@ -1064,4 +1067,27 @@ it("class dates require an ISO calendar date rather than a locale shorthand", ()
     expect(captureErrors({ ...source, programming: { source_kind: "gym", date } })).toContain("Use a class date like 2026-11-17.");
   for (const date of ["2026-11-17", "", null])
     expect(captureErrors({ ...source, programming: { source_kind: "gym", date } })).toEqual([]);
+});
+it("one-shot camera capture launches the camera once, returns empty on cancel, and flags permission denial", async () => {
+  const sdk = "file:///cache/ImagePicker/gym-screen.jpg";
+  native.files.set(sdk, "GYM SCREEN");
+  native.camera.mockResolvedValueOnce({ canceled: false, assets: [{ uri: sdk, width: 1200, height: 900, fileName: "screen.jpg" }] });
+  const files = await pickImages(true, () => {}, "class-owner", 1);
+  expect(native.cameraPermission).toHaveBeenCalledTimes(1);
+  expect(native.camera).toHaveBeenCalledTimes(1);
+  expect(native.camera).toHaveBeenCalledWith({ mediaTypes: ["images"], quality: 1 });
+  expect(native.picker).not.toHaveBeenCalled();
+  expect(files).toHaveLength(1);
+  expect(files[0]).toMatchObject({ mime_type: "image/jpeg", name: "screen.jpg", owned: true });
+
+  native.camera.mockResolvedValueOnce({ canceled: true, assets: null });
+  expect(await pickImages(true, () => {}, "class-owner", 1)).toEqual([]);
+  expect(native.camera).toHaveBeenCalledTimes(2);
+
+  native.cameraPermission.mockResolvedValueOnce({ granted: false });
+  const denial = await pickImages(true, () => {}, "class-owner", 1).catch(e => e);
+  expect(denial).toBeInstanceOf(CameraPermissionError);
+  expect(isCameraPermissionError(denial)).toBe(true);
+  expect((denial as Error).message).toContain("Settings");
+  expect(native.camera).toHaveBeenCalledTimes(2);
 });

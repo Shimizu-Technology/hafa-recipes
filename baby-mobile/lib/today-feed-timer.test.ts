@@ -17,7 +17,7 @@ const scope = vi.hoisted(() => ({
   haptic: vi.fn(async () => undefined),
 }));
 vi.mock("react-native", () => ({
-  useWindowDimensions: () => ({ fontScale: scope.fontScale }), Platform: { OS: "ios" }, View: "View", Pressable: "Pressable", Text: "Text",
+  useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667 }), Platform: { OS: "ios" }, View: "View", Pressable: "Pressable", Text: "Text",
   AccessibilityInfo: { isScreenReaderEnabled: async () => false, announceForAccessibility() {} },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start() {} }) },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
@@ -216,17 +216,16 @@ it("renders the initial empty care state without raw text in the screen layout",
   expect(children.filter(child => typeof child === "string")).toEqual([]);
 });
 
-it("uses the child name in the header, replaces the hero with a timer, and stacks quick logs at large text", async () => {
+it("uses the child name in the header, replaces the hero with a timer, and docks quick logs at large text", async () => {
   const account = setup();
   account.state.bootstrap!.children[0].birth_date = "2026-08-20";
   await render();
   expect(find("StackScreen", () => true)[0].props.options.title).toBe("Mia");
   expect(find("Screen", () => true)[0].props.subtitle).toBe("2 months old");
   expect(find("CareGlance", () => true)).toHaveLength(1);
-  // Docked in the thumb's reach, until the largest text sizes where it scrolls with the page instead.
   expect(find("Screen", () => true)[0].props.docked).toBe(true);
   scope.fontScale = 3.1; await render();
-  expect(find("Screen", () => true)[0].props.docked).toBe(false);
+  expect(find("Screen", () => true)[0].props.docked).toBe(true);
   expect(find("Pressable", p => p.accessibilityLabel === "Breastfeed")).toHaveLength(1);
   scope.fontScale = 1;
   legacyTimer(account); await render();
@@ -335,6 +334,25 @@ describe("Baby's here?", () => {
       (find("Pressable", (p) => p.accessibilityLabel === title)[0].props.onPress as () => void)();
       expect(scope.push).toHaveBeenCalledWith(route);
     }
+  });
+  it("shows an active contraction row on Today and opens the timer in one tap", async () => {
+    const account = due();
+    account.records = [optimisticRecord({ id: "c-live", kind: "contraction", child_id: "baby", title: "Contraction", body: "", occurred_at: start.toISOString(), data: {} })];
+    await render();
+    const liveRow = find("Row", (p) => p.title === "Contraction timing now")[0];
+    expect(liveRow).toBeDefined();
+    expect(liveRow.props.detail).toContain("Tap to open timer");
+    (liveRow.props.onPress as () => void)();
+    expect(scope.push).toHaveBeenCalledWith("/contractions");
+  });
+  it("drops the Today contraction row at the exact 30-minute expiry without waiting for the 30-second clock", async () => {
+    const account = due();
+    const startedAt = new Date(start.getTime() - (29 * 60 + 50) * 1000);
+    account.records = [optimisticRecord({ id: "c-expiring", kind: "contraction", child_id: "baby", title: "Contraction", body: "", occurred_at: startedAt.toISOString(), data: {} })];
+    await render();
+    expect(find("Row", (p) => p.title === "Contraction timing now")).toHaveLength(1);
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    expect(find("Row", (p) => p.title === "Contraction timing now")).toHaveLength(0);
   });
 });
 

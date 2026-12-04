@@ -1,18 +1,18 @@
 import { FeedEnded } from "./feed-ended";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFocusEffect } from "expo-router";
-import { AccessibilityInfo, Animated, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { AccessibilityInfo, Animated, ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { pendingRecords } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
 import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, stepAmount, updateCare, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
-import { careSummary, contentWords, duration, friendlyTime } from "@/lib/care-format";
+import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, finishFeed, startFeed, switchFeed, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
-import { Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, useColors, useToast, type IconName } from "./ui";
+import { Button, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, useColors, useToast, type IconName } from "./ui";
 import { useReducedMotion } from "./motion";
 import { useSecondClock } from "./feed-timer";
 import { TimeChip, TimeChoices, type PastDay } from "./quick-time";
@@ -37,23 +37,26 @@ const placeBack = (current: Saved | null) => (current?.faded ? null : current);
 export function usePlaceBackOnLeaving(setSaved: (change: typeof placeBack) => void) {
   useFocusEffect(useCallback(() => () => setSaved(placeBack), []));
 }
-type PoopColor = NonNullable<BabyRecord["data"]["color"]>;
-const swatches: { label: string; value?: PoopColor; fill?: string }[] = [
-  { label: "Black", value: "black", fill: "#1A1512" }, { label: "Green", value: "green", fill: "#5E6B38" }, { label: "Yellow", value: "yellow", fill: "#D8AE3F" },
-  { label: "Brown", value: "brown", fill: "#7A5230" }, { label: "Red", value: "red", fill: "#B3392F" }, { label: "White", value: "white", fill: "#F7F3EA" }, { label: "Other" },
-];
+type Texture = NonNullable<BabyRecord["data"]["texture"]>;
+type TextureFollow = {
+  texture?: Texture | null;
+  textureNote?: string | null;
+  onTexture?: (value: Texture | null) => void;
+  onTextureNote?: (note: string) => void;
+};
+const swatches: { label: string; value?: PoopColor; fill?: string }[] = [...diaperColorSwatches, { label: "Other" }];
 const diaperChoices = [{ label: "Pee", type: "wet" }, { label: "Poo", type: "dirty" }, { label: "Both", type: "both" }, { label: "Dry", type: "dry" }] as const;
 type DiaperType = (typeof diaperChoices)[number]["type"];
 
 /** One big choice inside a panel or running card. `strong` marks the suggested one. */
-export function Option({ label, detail, spoken, hint, strong, height = 76, wraps, onPress }: { label: string; detail?: string;
+export function Option({ label, detail, spoken, hint, strong, height = 76, wraps, twoColumns, onPress }: { label: string; detail?: string;
   /** What VoiceOver reads, when label and detail together don't read as one phrase. */
   spoken?: string; hint?: string; strong?: boolean; height?: number;
   /** One of too many for a row, so it wraps rather than splitting a word. */
-  wraps?: boolean; onPress: () => void }) {
+  wraps?: boolean; twoColumns?: boolean; onPress: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   return <PressTarget accessibilityRole="button" accessibilityLabel={spoken ?? (detail ? `${label}, ${detail}` : label)} accessibilityHint={hint} onPress={onPress}
-    style={{ flexGrow: 1, flexBasis: fontScale >= 1.5 ? "100%" : wraps ? "30%" : 0, minWidth: 0, minHeight: Math.max(quickTarget, height), borderRadius: 20, paddingVertical: 8, paddingHorizontal: 6,
+    style={{ flexGrow: 1, flexBasis: twoColumns ? "45%" : fontScale >= 1.5 ? "100%" : wraps ? "30%" : 0, minWidth: 0, minHeight: Math.max(quickTarget, height), borderRadius: 20, paddingVertical: 8, paddingHorizontal: 6,
       alignItems: "center", justifyContent: "center", backgroundColor: strong ? c.action : c.tile }}>
     <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 18, lineHeight: 23, textAlign: "center", color: strong ? c.onAction : c.text }}>{label}</Text>
     {!!detail && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, textAlign: "center", color: strong ? c.onAction : c.muted }}>{detail}</Text>}
@@ -61,12 +64,12 @@ export function Option({ label, detail, spoken, hint, strong, height = 76, wraps
 }
 
 /** The dock's four tiles, in the thumb's reach just above the tab bar. */
-function Tile({ icon, label, hint, primary, open, many, onPress }: { icon: IconName; label: string; hint?: string; primary?: boolean; open?: boolean;
+function Tile({ icon, label, hint, primary, open, many, twoColumns, onPress }: { icon: IconName; label: string; hint?: string; primary?: boolean; open?: boolean;
   /** More than a row's worth, so they wrap rather than squeeze. */
-  many?: boolean; onPress: () => void }) {
+  many?: boolean; twoColumns?: boolean; onPress: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ expanded: !!open }} onPress={onPress}
-    style={{ flexGrow: 1, flexBasis: fontScale >= 2 ? "100%" : fontScale >= 1.3 ? "45%" : many ? "22%" : 0, minWidth: 0, minHeight: 76, paddingVertical: 10, paddingHorizontal: 4, borderRadius: radii.tile,
+    style={{ flexGrow: 1, flexBasis: twoColumns || (fontScale >= 1.3 && fontScale < 2) ? "45%" : fontScale >= 2 ? "100%" : many ? "22%" : 0, minWidth: 0, minHeight: 76, paddingVertical: 10, paddingHorizontal: 4, borderRadius: radii.tile,
       alignItems: "center", justifyContent: "center", gap: 5, backgroundColor: primary ? c.action : c.surface,
       borderWidth: 2, borderColor: open ? c.accent : "transparent" }}>
     <Icon name={icon} size={24} color={primary ? c.onAction : c.accentText} />
@@ -123,18 +126,27 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
 }
 
 /** The optional row after a diaper: colour for a poo, and a note. Skipping it costs nothing. */
-function Follow({ colors, color, undone, onColor, onNote, onFocusChange }: { colors: boolean; color?: PoopColor; undone: { current: boolean }; onColor: (value?: PoopColor) => void; onNote: (note: string) => void; onFocusChange: (holding: boolean) => void }) {
+function Follow({ colors, color, texture, textureNote, undone, onColor, onTexture, onTextureNote, onNote, onFocusChange }: TextureFollow & { colors: boolean; color?: PoopColor; undone: { current: boolean }; onColor: (value?: PoopColor) => void; onNote: (note: string) => void; onFocusChange: (holding: boolean) => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [note, setNote] = useState(""), [other, setOther] = useState(false),
-    latest = useRef({ note: "", sent: "", onNote });
+    [typedTexture, setTypedTexture] = useState(textureNote ?? ""),
+    latest = useRef({ note: "", sent: "", onNote, textureNote: textureNote ?? "", sentTexture: textureNote ?? "", onTextureNote });
   latest.current.note = note;
   latest.current.onNote = onNote;
+  latest.current.onTextureNote = onTextureNote;
   const send = () => {
     const text = latest.current.note.trim();
     if (text !== latest.current.sent) { latest.current.sent = text; latest.current.onNote(text); }
   };
-  // The row can leave while she's mid-note (the next log, or a tab with the keyboard still up). What she wrote stays,
-  // unless she undid the entry.
-  useEffect(() => () => { if (!undone.current) send(); }, []);
+  const sendTexture = () => {
+    const text = latest.current.textureNote.trim();
+    if (text !== latest.current.sentTexture) {
+      latest.current.sentTexture = text;
+      latest.current.onTextureNote?.(text);
+    }
+  };
+  // The row can leave while she's mid-note. What she wrote stays unless she undid the entry.
+  useEffect(() => () => { if (!undone.current) { send(); sendTexture(); } }, []);
+  const noteStyle = { minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 };
   return <View style={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
     {colors && <View accessibilityRole="radiogroup" accessibilityLabel="Colour" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       {swatches.map((swatch) => {
@@ -153,15 +165,30 @@ function Follow({ colors, color, undone, onColor, onNote, onFocusChange }: { col
         </PressTarget>;
       })}
     </View>}
+    {colors && <>
+      <Copy kind="small">Texture</Copy>
+      <Chips label="Texture" options={textureOptions} value={texture ?? ""} onChange={(value) => {
+        if (texture === "other") {
+          latest.current.textureNote = latest.current.sentTexture = "";
+          setTypedTexture("");
+          onFocusChange(false);
+        }
+        onTexture?.(value === texture ? null : value as Texture);
+      }} />
+      {texture === "other" && <TextInput accessibilityLabel="Texture note" value={typedTexture} placeholder="Texture note (optional)"
+        placeholderTextColor={c.muted} selectionColor={c.accentText} returnKeyType="done" maxLength={textureNoteLimit} maxFontSizeMultiplier={0}
+        onChangeText={(text) => { latest.current.textureNote = text; setTypedTexture(text); }} onFocus={() => onFocusChange(true)}
+        onBlur={() => { sendTexture(); onFocusChange(false); }} style={noteStyle} />}
+    </>}
     <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={setNote} placeholder={other ? "What colour? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
       returnKeyType="done" maxLength={1000} maxFontSizeMultiplier={0} onFocus={() => onFocusChange(true)}
       onBlur={() => { send(); onFocusChange(false); }}
-      style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 }} />
+      style={noteStyle} />
   </View>;
 }
 
 /** What just saved, with Undo. It fades on its own; nothing here needs an answer. */
-export function SavedRow({ saved, compact, color, now, day, timeZone, onUndo, onGone, onMove, onColor, onNote }: { saved: Saved;
+export function SavedRow({ saved, compact, color, texture, textureNote, now, day, timeZone, onUndo, onGone, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
   /** Another log is open: one line with Undo, so the dock never buries the page. */
   compact?: boolean;
   color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
@@ -205,7 +232,8 @@ export function SavedRow({ saved, compact, color, now, day, timeZone, onUndo, on
     {choosing && !compact && !!saved.at && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />
     </View>}
-    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} undone={undone} onFocusChange={setHolding}
+    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} textureNote={textureNote} undone={undone} onFocusChange={setHolding}
+      onTexture={(value) => { onTexture?.(value); touch(); }} onTextureNote={(note) => { onTextureNote?.(note); touch(); }}
       onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { onNote(note); touch(); }} />}
   </Animated.View>;
 }
@@ -270,13 +298,13 @@ export function AmountStepper({ amount, onChange, note, steps, typing }: { amoun
 }
 
 /** The amount, the unit, and the two milks. Choosing a milk saves it. */
-function BottlePanel({ start, detail, at, now, day, timeZone, needTime, onTime, onSave }: { start: BottleChoice; detail?: string; at: string | null; now: Date; day?: PastDay; timeZone?: string | null; needTime?: boolean; onTime: (iso: string | null) => void; onSave: (bottle: Pick<BottleChoice, "amount" | "unit" | "contents">) => void }) {
+function BottlePanel({ start, detail, at, now, day, timeZone, needTime, onTime, onSave, twoColumns }: { start: BottleChoice; detail?: string; at: string | null; now: Date; day?: PastDay; timeZone?: string | null; needTime?: boolean; onTime: (iso: string | null) => void; onSave: (bottle: Pick<BottleChoice, "amount" | "unit" | "contents">) => void; twoColumns?: boolean }) {
   const [bottle, setBottle] = useState<AmountChoice>({ amount: start.amount, unit: start.unit }),
     same = start.fromLast && bottle.amount === start.amount && bottle.unit === start.unit;
   return <Panel title="Bottle" detail={detail} at={at} now={now} day={day} timeZone={timeZone} needTime={needTime} onTime={onTime}>
     <AmountStepper amount={bottle} onChange={setBottle} note={same ? "Same as last time" : undefined} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={contentWords[contents]} strong={start.contents === contents} height={64}
+      {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={contentWords[contents]} strong={start.contents === contents} height={64} twoColumns={twoColumns}
         onPress={() => onSave({ ...bottle, contents })} />)}
     </View>
   </Panel>;
@@ -409,7 +437,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     const time = when();
     if (!time) return;
     const record = careWrite("diaper", child.id, { type }, time);
-    return save(label, () => logCare(b, record), { recordId: record.id, at: record.occurred_at, follow: type === "dirty" || type === "both" ? "color" : "note" });
+    return save(label, () => logCare(b, record), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
   }
   /** On another day a sleep is logged whole: when it started, and how long. */
   function sleepFor(minutes: number) {
@@ -450,13 +478,19 @@ export function quickFace({ running, legacyTimer, openSleep, openSleeps, pastDay
 }
 
 /** What just saved, a running feed, and whichever quick panel is open. Its tiles can be anywhere. */
-export function QuickPanels({ quick, keepsPlace }: { quick: Quick;
+export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: { quick: Quick;
   /** The tiles are right under this, rather than docked at the bottom where it can't move them. */
-  keepsPlace?: boolean }) {
+  keepsPlace?: boolean;
+  section?: "all" | "status" | "panel";
+  twoColumns?: boolean;
+}) {
   const b = useBaby(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, side, bottle, diaper, sleepFor, sleep, heldTap } = quick,
-    { panel, at, saved, setSaved, needTime, change, amend, undo } = flow, whose = who ? `For ${who}` : undefined;
+    { at, saved, setSaved, needTime, change, amend, undo } = flow, whose = who ? `For ${who}` : undefined,
+    panel = section === "status" ? null : flow.panel,
+    showStatus = section !== "panel";
   return <>
-    {!!saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color as PoopColor | undefined} onUndo={() => void undo()}
+    {showStatus && !!saved && <SavedRow key={saved.key} saved={saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined}
+      texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {
         const moved = iso ?? new Date().toISOString();
@@ -466,8 +500,10 @@ export function QuickPanels({ quick, keepsPlace }: { quick: Quick;
       }}
       // An explicit null clears it: the API keeps a field a PATCH leaves out.
       onColor={(color) => amend((row) => ({ data: { ...row.data, color: color ?? null } }))}
+      onTexture={(texture) => amend((row) => ({ data: withDiaperTexture(row.data, texture) }))}
+      onTextureNote={(note) => amend((row) => row.data.texture === "other" ? { data: withDiaperTexture(row.data, "other", note) } : {})}
       onNote={(note) => amend((row) => (row.body === note ? {} : { body: note }))} />}
-    {running && <RunningCard feed={running} timeZone={timeZone}
+    {showStatus && running && <RunningCard feed={running} timeZone={timeZone}
       onSwitch={() => {
         const at = new Date();
         void heldTap(`Switched to ${word[other(running.segments[running.segments.length - 1].side)]}`, (hold) => switchFeed(b, running, at, hold));
@@ -479,14 +515,14 @@ export function QuickPanels({ quick, keepsPlace }: { quick: Quick;
       }} />}
     {panel === "breast" && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {(["left", "right", "both"] as const).map((choice) => <Option key={choice} label={word[choice]} strong={choice === next} detail={choice === next ? "Next" : undefined}
+        {(["left", "right", "both"] as const).map((choice) => <Option key={choice} label={word[choice]} strong={choice === next} detail={choice === next ? "Next" : undefined} twoColumns={twoColumns}
           onPress={() => void side(choice)} />)}
       </View>
     </Panel>}
-    {panel === "bottle" && <BottlePanel start={bottleStart(rows, child.id, lastAmountUnit(pendingRecords(b.state)))} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} />}
+    {panel === "bottle" && <BottlePanel start={bottleStart(rows, child.id, lastAmountUnit(pendingRecords(b.state)))} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} twoColumns={twoColumns} />}
     {panel === "diaper" && <Panel title="Diaper" detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {diaperChoices.map((choice) => <Option key={choice.type} label={choice.label} onPress={() => void diaper(choice.label, choice.type)} />)}
+        {diaperChoices.map((choice) => <Option key={choice.type} label={choice.label} twoColumns={twoColumns} onPress={() => void diaper(choice.label, choice.type)} />)}
       </View>
     </Panel>}
     {panel === "sleep" && <Panel title={openSleeps.length > 1 ? `${openSleeps.length} sleeps running` : openSleep ? `Sleeping since ${friendlyTime(openSleep.occurred_at, now, timeZone)}` : pastDay ? "Sleep, how long?" : "Sleep"} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
@@ -498,22 +534,44 @@ export function QuickPanels({ quick, keepsPlace }: { quick: Quick;
   </>;
 }
 
-/** From this size the pages show the tiles in the page rather than docked. */
+/** Large layouts give the status and optional trackers room inside the page. */
 const tilesInline = 1.5;
-export function QuickLog({ tilesAside, tiles = quickTiles, ...props }: QuickProps & {
+export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props }: QuickProps & {
   /** Another log on the page is open, and may need the keyboard: the tiles step out of its way. A running feed stays. */
   tilesAside?: boolean;
   /** What this baby has on. A tile with no quick panel goes where it goes. */
   tiles?: readonly Tracker[];
+  /** Today can place the quick actions in its footer and the status and other tiles in its scroll content. */
+  renderDock?: (footer?: ReactNode, status?: ReactNode, otherTiles?: ReactNode) => ReactNode;
 }) {
-  const quick = useQuickLog(props), { fontScale } = useWindowDimensions();
+  const quick = useQuickLog(props), { fontScale, height } = useWindowDimensions();
   usePlaceBackOnLeaving(quick.flow.setSaved);
-  return <View style={{ gap: 8 }}>
-    <QuickPanels quick={quick} keepsPlace={fontScale >= tilesInline} />
-    {!tilesAside && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {tiles.map((tracker, at) => tracker.opens === "quick-log"
-        ? <Tile key={tracker.id} primary={at === 0} many={tiles.length > 4} {...quickFace(quick, tracker)} open={quick.flow.panel === tracker.id} onPress={() => quick.toggle(tracker.id as QuickPanelName)} />
-        : <Tile key={tracker.id} many={tiles.length > 4} icon={tracker.icon} label={tracker.label} hint={tracker.detail} onPress={() => { tap(); router.push(trackerRoute(tracker)); }} />)}
-    </View>}
+  function tileGrid(items: readonly Tracker[], twoColumns = false) {
+    if (tilesAside || !items.length) return null;
+    return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {items.map((tracker, at) => tracker.opens === "quick-log"
+        ? <Tile key={tracker.id} primary={at === 0} many={items.length > 4} twoColumns={twoColumns} {...quickFace(quick, tracker)} open={quick.flow.panel === tracker.id} onPress={() => quick.toggle(tracker.id as QuickPanelName)} />
+        : <Tile key={tracker.id} many={items.length > 4} icon={tracker.icon} label={tracker.label} hint={tracker.detail} onPress={() => { tap(); router.push(trackerRoute(tracker)); }} />)}
+    </View>;
+  }
+  const largeText = fontScale >= tilesInline;
+  const coreTiles = tiles.filter((tracker) => tracker.opens === "quick-log");
+  if (renderDock && largeText && coreTiles.length) {
+    const footer = quick.flow.panel ? <View style={{ gap: 4 }}>
+      <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.52 }} keyboardShouldPersistTaps="handled">
+        <QuickPanels quick={quick} section="panel" twoColumns />
+      </ScrollView>
+      <Button title="Close" accessibilityLabel="Close quick log" variant="ghost" maxFontSizeMultiplier={1.6} onPress={quick.flow.close} />
+    </View> : tileGrid(coreTiles, true);
+    const status = (quick.flow.saved || quick.running) && <View style={{ gap: 8 }}>
+      <QuickPanels quick={quick} section="status" />
+    </View>;
+    return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")));
+  }
+  const log = <View style={{ gap: 8 }}>
+    <QuickPanels quick={quick} keepsPlace={largeText} />
+    {tileGrid(tiles)}
   </View>;
+  if (!renderDock) return log;
+  return largeText ? renderDock(undefined, undefined, log) : renderDock(log);
 }

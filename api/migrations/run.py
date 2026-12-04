@@ -29,8 +29,11 @@ ACTIVE_MIGRATIONS = (
     "migrations.053_add_planned_servings",
     "migrations.054_add_recipe_source_pages",
     "migrations.062_add_recipe_share_links",
+    "migrations.064_add_grocery_measure",
+    "migrations.065_add_workouts_spend",
+    "migrations.067_add_workouts_spend_delivery",
 )
-LATEST_MIGRATION = 62
+LATEST_MIGRATION = 67
 OPTIONAL_MIGRATIONS = (
     "migrations.034_add_workouts_domain",
     "migrations.035_add_workouts_automation",
@@ -49,6 +52,7 @@ OPTIONAL_MIGRATIONS = (
     "migrations.048_add_workouts_cover_upload",
     "migrations.049_add_workouts_coach_attachments",
     "migrations.063_add_workouts_part_results",
+    "migrations.066_add_workouts_attempt_receipts",
 )
 BABY_MIGRATIONS = (
     "migrations.050_add_baby_domain",

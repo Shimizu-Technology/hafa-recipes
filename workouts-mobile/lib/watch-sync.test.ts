@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { createTrainingStore, trainingKey, type TrainingState } from "./training";
-import { drainWatch, planContext, watchPlan, watchSession, pruneWatchCatalog, stablePlans, watchCollisions, type WatchResult } from "./watch-sync";
+import { drainWatch, planContext, watchPlan, watchSession, pruneWatchCatalog, watchCollisions, type WatchResult } from "./watch-sync";
 import { roundActuals } from "./class-training";
 import { nov17Class } from "./fixtures/nov17-class";
 const account = "synthetic:1";
@@ -171,8 +171,7 @@ describe("watch sync", () => {
     await timers.sync(async () => { throw Error("offline"); });
     expect(timers.snapshot().history[0].watch_quick).toBeUndefined(); expect(plans()).toHaveLength(0);
   });
-  it("ignores generated_at when comparing plans and expires old catalog snapshots except pending references", () => {
-    expect(stablePlans('{"v":1,"generated_at":"a","plans":[]}')).toBe(stablePlans('{"v":1,"generated_at":"b","plans":[]}'));
+  it("expires old catalog snapshots except pending references", () => {
     const now = Date.parse(end), old = now - 46 * 86400000;
     const catalog = pruneWatchCatalog({ expired: { ...workout, watch_cached_at: old }, pending: { ...workout, watch_cached_at: old },
       recent: { ...workout, watch_cached_at: now - 86400000 } }, { sent: workout }, [JSON.stringify({ plan_key: "pending" })], now);

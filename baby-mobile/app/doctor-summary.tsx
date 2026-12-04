@@ -1,36 +1,44 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Switch, View } from "react-native";
+import { Switch, View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord } from "@/lib/models";
-import { friendlyTime } from "@/lib/care-format";
-import { atBirthWords, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange } from "@/lib/doctor-summary";
+import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
+import { atBirthWords, checkupTotals, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange, withDoctor } from "@/lib/doctor-summary";
 import { exportOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
-import { dayKey, recordDay } from "@/lib/tracker";
+import { addDays, dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { useCareStats } from "@/lib/use-care-stats";
-import { Button, Chips, Choice, Copy, Grouped, Notice, Row, Screen, Section, useColors } from "@/components/ui";
+import { Button, Card, Chips, Choice, Copy, Grouped, Notice, Row, Screen, Section, useColors } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { babyLabel } from "../lib/spaces";
 import { contactWords, summaryDoctor } from "../lib/contacts";
-import { withDoctor } from "@/lib/doctor-summary";
 
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 type Entries = ReturnType<typeof localEntries>;
+type Dates = { from: string; to: string };
+const rangeLabel = (day: string) => keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 /** Choose dates and a baby, and get one page for the doctor. Open it from Tracker, Journal or `?child=&from=&to=` on an appointment. */
 export default function DoctorSummary() {
   const b = useBaby(), c = useColors(), params = useLocalSearchParams<{ child?: string; from?: string; to?: string; visit?: string; visitTitle?: string; at?: string; visitAt?: string; series?: string; allDay?: string; eventZone?: string }>(),
     { generation, children, profile: { timezone } } = b.state.bootstrap!, nowDate = new Date(),
-    today = dayKey(profileToday(nowDate, timezone)), range = visitSummaryRange(params.at, today, timezone, params.eventZone, params.allDay === "1"),
+    today = dayKey(profileToday(nowDate, timezone)),
+    week = { from: addDays(today, -6), to: today },
+    linked = visitSummaryRange(params.at, today, timezone, params.eventZone, params.allDay === "1"),
+    linkedDates = { from: isDay(params.from) ? params.from! : linked.from, to: isDay(params.to) ? params.to! : linked.to },
     visitDay = params.at && Number.isFinite(new Date(params.at).getTime()) ? recordDay(params.at, params.allDay === "1" ? params.eventZone ?? timezone : timezone) : undefined,
     [otherQuestions, setOtherQuestions] = useState(false), eventId = otherQuestions ? undefined : params.visit,
     [childId, setChild] = useState<string | null>(params.child || (timingChild(b.state, profileToday(nowDate, timezone))?.id ?? null)),
-    [from, setFrom] = useState(isDay(params.from) ? params.from! : range.from),
-    [to, setTo] = useState(isDay(params.to) ? params.to! : range.to),
+    child = children.find((one) => one.id === childId) ?? null,
+    birthDate = child?.birth_date,
+    sinceBirth = birthDate && !customProblem(birthDate, today, today, summaryMaxDays) ? { from: birthDate, to: today } : null,
+    [range, setRange] = useState<"week" | "birth" | Dates>(() => params.visit || params.at || isDay(params.from) || isDay(params.to) ? linkedDates : "week"),
+    dates = typeof range === "object" ? range : range === "birth" && sinceBirth ? sinceBirth : week,
+    selectedRange = typeof range === "object" ? "custom" : range === "birth" && sinceBirth ? "birth" : "week",
+    { from, to } = dates,
     problem = customProblem(from, to, today, summaryMaxDays),
     choice = useMemo(() => (problem ? null : { range: "custom" as const, from, to }), [problem, from, to]),
     answer = useCareStats(choice, childId),
@@ -48,8 +56,8 @@ export default function DoctorSummary() {
     key = JSON.stringify([b.owner, generation, timezone, childId, from, to, params.visit, otherQuestions, visitDay]),
     queue = b.state.outbox.map((change) => change.id).join(),
     // What the screen is on now, for a read that comes back after she's moved on.
-    current = useRef({ key, state: b.state });
-  current.current = { key, state: b.state };
+    current = useRef({ key, queue, state: b.state, refresh: answer.refresh });
+  current.current = { key, queue, state: b.state, refresh: answer.refresh };
   useEffect(() => {
     let active = true;
     if (problem) return;
@@ -63,14 +71,13 @@ export default function DoctorSummary() {
   }, [key, queue, attempt]);
   useEffect(() => {
     setOtherQuestions(false);
-    if (params.visit) { setFrom(isDay(params.from) ? params.from! : range.from); setTo(isDay(params.to) ? params.to! : range.to); }
+    if (params.visit) setRange(linkedDates);
   }, [params.visit, params.at]);
   // A tick is for this baby's page. An entry with no baby shows on each, and shouldn't arrive already ticked.
   useEffect(() => { setPicks({}); }, [b.owner, generation, childId, params.visit]);
   const held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = answer.stats,
     on = (row: BabyRecord) => picks[row.id] ?? (row.kind !== "journal" && !row.data.just_me && (!params.visit || row.kind !== "question" || row.data.event_id === params.visit) && (row.kind !== "question" || !row.child_id || row.child_id === childId)),
     flip = (row: BabyRecord) => setPicks((prior) => ({ ...prior, [row.id]: !on(row) })),
-    child = children.find((one) => one.id === childId) ?? null,
     mineOnPage = !child?.birth_date || (!!childId && mineFor === childId),
     pageDoctor = summaryDoctor(child, b.state.bootstrap, profileToday(nowDate, timezone)),
     doctorKey = JSON.stringify([childId, pageDoctor?.name, pageDoctor?.phone]),
@@ -82,7 +89,7 @@ export default function DoctorSummary() {
       : stats && !stats.complete ? "There are more logs in these days than a summary can add up at once, so its totals wouldn’t be right. Choose fewer days."
       : waiting === 1 ? "1 entry is still waiting to sync, so the totals would leave it out. You can share the full page once it’s synced, or your questions and notes now."
       : waiting ? `${waiting} entries are still waiting to sync, so the totals would leave them out. You can share the full page once they’ve synced, or your questions and notes now.` : "",
-    ready = !problem && !why && !!stats && !!held?.server,
+    ready = !problem && !why && answer.queueCurrent && !!stats && !!held?.server,
     list = (items: BabyRecord[], detail: (row: BabyRecord) => string, title: (row: BabyRecord) => string) => <Grouped separatorInset={16}>
       {items.map((row) => <View key={row.id} style={{ paddingHorizontal: 16 }}>
         <Choice label={title(row) || "Untitled"} detail={detail(row)} selected={on(row)} onPress={() => flip(row)} />
@@ -107,13 +114,10 @@ export default function DoctorSummary() {
   async function share() {
     setBusy("full"); setError(""); setOutcome("");
     try {
-      // The totals as of now, not as of when this screen was opened.
-      const latest = await b.api.careStats(choice!, childId).catch(() => null);
+      const latest = await answer.refresh();
       if (current.current.key !== key) return;
-      if (!latest || !latest.complete || waitingEntries(current.current.state, childId, latest, timezone)) {
-        // The screen then says why. This is for someone scrolled far from there.
+      if (!latest || !latest.complete || current.current.queue !== queue || waitingEntries(current.current.state, childId, latest, timezone)) {
         setOutcome("Nothing was shared, because the totals couldn’t be confirmed just now.");
-        void answer.refresh();
         return;
       }
       await send(latest);
@@ -130,7 +134,8 @@ export default function DoctorSummary() {
     setRetrying(true); setError("");
     try {
       await b.sync().catch(() => undefined);
-      await answer.refresh();
+      if (current.current.key !== key) return;
+      await current.current.refresh();
       setAttempt((count) => count + 1);
     } finally { setRetrying(false); }
   }
@@ -146,10 +151,18 @@ export default function DoctorSummary() {
     <Copy kind="small" tone="muted">One page with daily totals, your questions and the notes you choose.</Copy>
     {!!params.visit && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
     {children.length > 1 && <Chips scroll label="Baby" value={childId ?? ""} onChange={(id) => setChild(id || null)} options={children.map((one) => ({ label: babyLabel(one, b.state.bootstrap), value: one.id }))} />}
-    <View style={{ gap: 8 }}>
-      <DateField dateOnly label="From" value={from} onChange={setFrom} />
-      <DateField dateOnly label="To" value={to} onChange={setTo} />
-    </View>
+    <Chips scroll label="Summary range" value={selectedRange} onChange={(value) => {
+      if (value === "week" || value === "birth") setRange(value);
+      else setRange(dates);
+    }} options={[
+      { label: "Last 7 days", value: "week" },
+      ...(sinceBirth ? [{ label: "Since birth", value: "birth" }] : []),
+      { label: "Custom", value: "custom" },
+    ]} />
+    {selectedRange === "custom" ? <View style={{ gap: 8 }}>
+      <DateField dateOnly label="From" value={from} onChange={(from) => setRange({ from, to })} />
+      <DateField dateOnly label="To" value={to} onChange={(to) => setRange({ from, to })} />
+    </View> : <Copy numeric kind="small" tone="muted">{`${rangeLabel(from)} to ${rangeLabel(to)}`}</Copy>}
     {!!pageDoctor && <Choice label={`Put ${contactWords(pageDoctor)} at the top of the page`} selected={doctorOnPage} disabled={!!busy} onPress={() => { if (!busy) setDoctorFor(doctorOnPage ? null : doctorKey); }} />}
     {!!problem && <Notice>{problem}</Notice>}
     {!!why && <>
@@ -157,15 +170,25 @@ export default function DoctorSummary() {
       {waiting > 0 && <SyncStatus />}
       <Button secondary title="Try again" busy={retrying} onPress={() => void retry()} />
     </>}
+    {ready && stats ? <Section title="Totals from synced records">
+      <Card>
+        <Copy numeric>{`Feeds: ${stats.feeding.count}`}</Copy>
+        <Copy numeric>{`Diapers: ${stats.diapers.pee} pee · ${stats.diapers.poo} poo · ${stats.diapers.dry} dry`}</Copy>
+        {stats.sleep.total_minutes > 0 && <Copy numeric>{`Sleep: ${duration(stats.sleep.total_minutes)}`}</Copy>}
+        {stats.contractions.count > 0 && <Copy numeric>{`Contractions: ${stats.contractions.count}`}</Copy>}
+        {stats.kicks.sessions > 0 && <Copy numeric>{`Kick counts: ${stats.kicks.sessions} sessions · ${stats.kicks.movements} movements`}</Copy>}
+        {checkupTotals(stats).map(({ label, value }) => <Copy numeric key={label}>{`${label}: ${value}`}</Copy>)}
+      </Card>
+    </Section> : !problem && !why && <Copy kind="small" tone="muted">Checking synced records…</Copy>}
     {!!rows && <>
       <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this series" : "Questions for this visit" : "Questions for the doctor"}>
         {!!params.visit && <Choice label="Show other saved questions" detail="Other questions start unticked." selected={otherQuestions} onPress={() => setOtherQuestions((shown) => !shown)} />}
         {rows.questions.length ? list(rows.questions, (row) => [row.child_id ? `For ${children.find((one) => one.id === row.child_id)?.name ?? "baby"}` : "General", params.visit && row.data.event_id !== params.visit && (row.data.event_id ? "Another visit" : "No visit"), summaryWords(row).detail].filter(Boolean).join(" · "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">No questions saved yet.</Copy>}
       </Section>
       {rows.logNotes.length > 0 && <Section title="Notes on your logs">
-        {list(rows.logNotes, (row) => `${when(row)}. ${row.body.trim().slice(0, 160)}`, (row) => row.data.label ?? kindWord(row.kind))}
+        {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
       </Section>}
-      {(rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone)) && <Section title="Also on the page">
+      {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone)) && <Section title="Also on the page">
         <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
       </Section>}
       {!child?.birth_date && rows.her.length > 0 && <Section title="Your own logs">

@@ -1,5 +1,7 @@
 const watch = vi.hoisted(() => ({ clear: vi.fn(async () => undefined), resume: vi.fn() }));
+const share = vi.hoisted(() => ({ suspend: vi.fn(), clear: vi.fn(async () => undefined), resume: vi.fn() }));
 vi.mock("@/lib/watch-native", () => ({ clearWatchPlans: watch.clear, resumeWatchSync: watch.resume, subscribeWatchResync: () => () => {}, watchResyncToken: () => 0, watchSyncSuspended: () => false, nativeWatchBridge: async () => null, watchPlansEpoch: () => 0 }));
+vi.mock("./native-share-session", () => ({ suspendNativeSharing: (options?: { unbind?: boolean }) => { share.suspend(options); return { clear: share.clear(), resume: share.resume }; } }));
 import { createElement, useEffect, StrictMode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -86,6 +88,7 @@ beforeEach(() => {
   fixture.authRenders = 0; fixture.unstableTokenGetter = true; fixture.token = "initial-token"; fixture.subject = "subject-A";
   fixture.sessionId = "session-A"; fixture.identityStatus = 200; fixture.enrollmentStatus = 200;
   fixture.signOut.mockReset(); fixture.signOut.mockResolvedValue(undefined);
+  share.suspend.mockReset(); share.clear.mockReset(); share.clear.mockResolvedValue(undefined); share.resume.mockReset();
   observed = null; mounts = 0; unmounts = 0; serverMember = member;
   cache = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: Infinity } } });
   fixture.disk.set(draftKey("A", "enrollment"), JSON.stringify(member));
@@ -242,6 +245,8 @@ it("repeated recovery taps sign out one captured session, clear only its cache a
   await act(async () => { renderer = create(tree()); }); await settle();
   const press = button("Sign out and choose account").props.onPress;
   await act(async () => { press(); press(); }); await settle();
+  expect(share.suspend).toHaveBeenCalledWith({ unbind: true });
+  expect(share.clear.mock.invocationCallOrder[0]).toBeLessThan(fixture.signOut.mock.invocationCallOrder[0]);
   expect(fixture.signOut).toHaveBeenCalledExactlyOnceWith({ sessionId: "session-A" });
   expect(button("Sign out and choose account").props.busy).toBe(true);
   expect(mounts).toBe(0);
@@ -266,6 +271,7 @@ it("failed sign-out keeps denied training closed and drafts intact, then permits
   fixture.signOut.mockRejectedValueOnce(Error("Synthetic sign-out failure"));
   await act(async () => { renderer = create(tree()); }); await settle();
   await act(async () => { button("Sign out and choose account").props.onPress(); }); await settle();
+  expect(share.resume).toHaveBeenCalledTimes(1);
   expect(visibleText()).toContain("Could not sign out");
   expect(visibleText()).toContain("can’t open Håfa Workouts right now");
   expect(mounts).toBe(0);

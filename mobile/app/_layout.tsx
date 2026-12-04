@@ -15,6 +15,7 @@ import { Figtree_700Bold } from '@expo-google-fonts/figtree/700Bold';
 import { Figtree_400Regular_Italic } from '@expo-google-fonts/figtree/400Regular_Italic';
 import { Fraunces_500Medium } from '@expo-google-fonts/fraunces/500Medium';
 import { Stack } from 'expo-router';
+import { UsageAnalyticsScreenTracker } from '@/components/UsageAnalyticsScreenTracker';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { View, useColorScheme as useSystemColorScheme } from 'react-native';
@@ -302,6 +303,7 @@ function RootLayoutNav() {
               <ExtractionProvider>
                 <AuthProtection>
                   <ShareIntentHandler>
+                  <UsageAnalyticsScreenTracker />
                   <EnvironmentBanner />
                   {/* Global offline indicator */}
                   <OfflineBanner />

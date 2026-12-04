@@ -269,3 +269,29 @@ def test_first_save_does_not_guess_cues_for_repeated_movements():
     with pytest.raises(HTTPException) as error:
         preserve_instructions(workout, original)
     assert error.value.status_code == 409
+
+
+def test_spend_check_telemetry_and_access_logs_drop_identifiers():
+    import logging
+
+    from app.ai_governance import ai_request_context
+    from app.domains.workouts.privacy import WorkoutsAccessLogFilter
+
+    path = "/internal/workouts-ai-spend/check"
+    request_url = f"https://api.example{path}?clerk_subject=private"
+    event = {
+        "event_id": "private-trace",
+        "user": {"id": "private-user"},
+        "exception": {"values": [{"value": "private provider response"}]},
+        "extra": {"attempt_id": "private-attempt"},
+    }
+    expected = {"message": "Workouts AI spend check failed", "level": "error"}
+    for private in (event | {"request": {"url": request_url}}, event | {"transaction": path}):
+        assert redact_workouts_event(private) == expected
+        assert redact_workouts_transaction(private) is None
+    with ai_request_context(route=path):
+        assert redact_workouts_event(event) == expected
+        assert redact_workouts_transaction(event) is None
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, "%s",
+                               ("POST", f"{path}?clerk_subject=private"), None)
+    assert WorkoutsAccessLogFilter().filter(record) is False

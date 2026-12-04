@@ -9,6 +9,9 @@ enum WorkoutsShareStore {
   static let service = "com.shimizutechnology.hafaworkouts.share.v1"
   static let pending = "workouts.share.pending.v1"
   static let sessionKey = "workouts.share.session.v1"
+  // The signed-in Workouts account, kept apart from the import capability so a
+  // share made without AI consent still belongs to that account.
+  static let accountKey = "workouts.share.account.v1"
   static let installationKey = "workouts.share.installation"
   static let staging = "workouts.share.staging.v1"
   static func locked<T>(_ operation: (WorkoutsShareDefaults) throws -> T) rethrows -> T? {
@@ -106,13 +109,39 @@ enum WorkoutsShareStore {
   static func beginStage(_ key: String, _ d: WorkoutsShareDefaults) -> Bool {
     guard reconcileStages(d), d.object(forKey: key + ".stage") == nil,
       d.object(forKey: key + ".capture") == nil else { return false }
-    let session = d.dictionary(forKey: sessionKey)
+    let owner = stageOwner(d)
     var stage: [String: Any] = ["createdAt": Date().timeIntervalSince1970,
-      "paths": [String](), "isPublic": session?["isPublic"] as? Bool ?? false]
-    stage["ownerId"] = session?["ownerId"]; stage["generation"] = session?["generation"]
-    stage["accountScopeId"] = session?["accountScopeId"]
+      "paths": [String](), "isPublic": owner.session?["isPublic"] as? Bool ?? false]
+    stage["ownerId"] = owner.account?["ownerId"]; stage["generation"] = owner.account?["generation"]
+    stage["accountScopeId"] = owner.session?["accountScopeId"]
     d.set(stage, forKey: key + ".stage")
     d.set((d.stringArray(forKey: staging) ?? []) + [key], forKey: staging)
+    return d.synchronize()
+  }
+  // The account binding names the owner. A capability is used only when it was
+  // issued to that same account and generation; builds before the binding
+  // recorded the owner on the capability alone.
+  static func stageOwner(_ d: WorkoutsShareDefaults) -> (account: [String: Any]?, session: [String: Any]?) {
+    let session = d.dictionary(forKey: sessionKey)
+    guard let rawAccount = d.object(forKey: accountKey) else {
+      guard let session, let owner = session["ownerId"] as? String, !owner.isEmpty,
+        let generation = session["generation"] as? Int, generation > 0 else { return (nil, nil) }
+      return (session, session)
+    }
+    guard let account = rawAccount as? [String: Any],
+      let owner = account["ownerId"] as? String, !owner.isEmpty,
+      let generation = account["generation"] as? Int, generation > 0 else { return (nil, nil) }
+    let matches = (session?["ownerId"] as? String) == owner &&
+      (session?["generation"] as? Int) == generation
+    return (account, matches ? session : nil)
+  }
+  static func bindAccount(_ owner: String?, generation: Int, _ d: WorkoutsShareDefaults) -> Bool {
+    if let owner, !owner.isEmpty, generation > 0 {
+      d.set(["ownerId": owner, "generation": generation], forKey: accountKey)
+    } else {
+      // Write an explicit signed-out marker so stageOwner does not fall back to a stale capability.
+      d.set([String: Any](), forKey: accountKey)
+    }
     return d.synchronize()
   }
   static func copyStagedFile(_ key: String, source: URL, destination: URL) throws {
@@ -325,6 +354,64 @@ enum WorkoutsShareStore {
       d.set(keys.filter { $0 != key }, forKey: pending)
       d.removeObject(forKey: key); d.removeObject(forKey: key + ".capture"); return d.synchronize()
   }
+  // Clears the local import capability receipt; when unbindAccount is true, also
+  // writes the explicit signed-out account marker in the same locked journal commit.
+  static func clearLocalSession(_ d: WorkoutsShareDefaults, unbindAccount: Bool = false) throws -> [String: Any]? {
+    let state = d.dictionary(forKey: sessionKey)
+    d.removeObject(forKey: sessionKey)
+    if unbindAccount {
+      // Write an explicit signed-out marker so stageOwner cannot fall back to a stale capability.
+      d.set([String: Any](), forKey: accountKey)
+    }
+    guard d.synchronize() else { throw NSError(domain: service, code: 8) }
+    return state
+  }
+  static func revocationRequest(state: [String: Any]?, token: String?) -> URLRequest? {
+    guard let state, let token, let base = state["apiBaseURL"] as? String,
+      let url = baseURL(base) else { return nil }
+    var request = URLRequest(url: url.appendingPathComponent("api/v1/workouts/share/session"))
+    request.httpMethod = "DELETE"
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    return request
+  }
+  // Fire-and-forget outside the file lock and JS mutation queue so a slow remote
+  // DELETE never blocks local account unbinding or teardown.
+  static func revokeRemoteSession(_ request: URLRequest, session: URLSession? = nil, completion: (() -> Void)? = nil) {
+    let client = session ?? network()
+    client.dataTask(with: request) { _, _, _ in
+      defer { client.finishTasksAndInvalidate() }
+      completion?()
+    }.resume()
+  }
+  static func clearSession(defaults: UserDefaults, container: URL, unbindAccount: Bool = false,
+    readToken: () -> String? = token, clearToken: () throws -> Void = { try setToken(nil) },
+    revoke: (URLRequest) -> Void = { revokeRemoteSession($0) }) throws {
+    let old = try withFileLock(container) { () throws -> ([String: Any]?, String?) in
+      defaults.synchronize()
+      let currentToken = readToken()
+      // Revoke before reading the journal: corruption or protection failures
+      // must not leave an import capability usable after account sign-out.
+      try clearToken()
+      let d = try WorkoutsShareDefaults(defaults: defaults, container: container)
+      let state = try clearLocalSession(d, unbindAccount: unbindAccount)
+      return (state, currentToken)
+    }
+    guard let old else {
+      try clearToken()
+      throw NSError(domain: service, code: 2)
+    }
+    if let request = revocationRequest(state: old.0, token: old.1) {
+      revoke(request)
+    }
+  }
+  static func clearSession(unbindAccount: Bool = false) throws {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
+      let defaults = UserDefaults(suiteName: group) else {
+      try setToken(nil)
+      throw NSError(domain: service, code: 2)
+    }
+    try clearSession(defaults: defaults, container: container, unbindAccount: unbindAccount)
+  }
 }
 
 // Capture receipts need cross-process durability, not a successful preference
@@ -340,7 +427,8 @@ final class WorkoutsShareDefaults {
 
   static func isReceipt(_ key: String) -> Bool {
     key == WorkoutsShareStore.pending || key == WorkoutsShareStore.staging ||
-      key == WorkoutsShareStore.sessionKey || key == WorkoutsShareStore.installationKey ||
+      key == WorkoutsShareStore.sessionKey || key == WorkoutsShareStore.accountKey ||
+      key == WorkoutsShareStore.installationKey ||
       key.hasPrefix("hafaworkoutsShareKey.") && (key.hasSuffix(".capture") || key.hasSuffix(".stage"))
   }
   init(defaults: UserDefaults, container: URL) throws {
@@ -383,6 +471,9 @@ final class WorkoutsShareDefaults {
       #if os(iOS)
       try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: temporary.path)
       #endif
+      var backup = URLResourceValues(); backup.isExcludedFromBackup = true
+      var excluded = temporary
+      try excluded.setResourceValues(backup)
       try file.write(contentsOf: data)
       guard fcntl(fd, F_FULLFSYNC) == 0, try Data(contentsOf: temporary) == data,
         rename(temporary.path, journalURL.path) == 0 else { return false }

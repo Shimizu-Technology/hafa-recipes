@@ -3,6 +3,12 @@ import { addDays, clockIn, keyDate, recordDay } from "./tracker";
 
 const minute = 60_000;
 
+export type PoopColor = NonNullable<RecordData["color"]>;
+export const diaperColorSwatches: readonly { label: string; value: PoopColor; fill: string }[] = [
+  { label: "Black", value: "black", fill: "#1A1512" }, { label: "Green", value: "green", fill: "#5E6B38" }, { label: "Yellow", value: "yellow", fill: "#D8AE3F" },
+  { label: "Brown", value: "brown", fill: "#7A5230" }, { label: "Red", value: "red", fill: "#B3392F" }, { label: "White", value: "white", fill: "#F7F3EA" },
+];
+
 /** "45 min", "1 h", "1 h 20 min"; never negative. */
 export function duration(minutes: number) {
   if (!Number.isFinite(minutes)) return "";
@@ -59,6 +65,27 @@ const sides = { left: "Left side", right: "Right side", both: "Both sides" } as 
 /** Kami's words on screen; the stored values stay wet, dirty, both and dry so older entries still count. */
 export const diaperWords = { wet: "Pee", dirty: "Poo", both: "Pee and poo", dry: "Dry" } as const;
 export const colorWords = { black: "Black", green: "Green", yellow: "Yellow", brown: "Brown", red: "Red", white: "White" } as const;
+const textureWords = { runny: "Runny", seedy: "Seedy", soft: "Soft", formed: "Formed", hard: "Hard", sticky: "Sticky", other: "Other" } as const;
+export const textureOptions = Object.entries(textureWords).map(([value, label]) => ({ value, label }));
+export const textureNoteLimit = 40;
+export const hasPoo = (type: RecordData["type"]) => type === "dirty" || type === "both";
+
+export function diaperTexture(data: RecordData) {
+  if (!hasPoo(data.type) || !data.texture) return "";
+  const note = data.texture === "other" ? data.texture_note?.trim() : "";
+  return note ? `Other: ${note}` : textureWords[data.texture] ?? "";
+}
+
+/** PATCH keeps omitted fields. Use null for a cleared texture or a cleared Other note. */
+export function withDiaperTexture(data: RecordData, texture: RecordData["texture"], note?: string | null): RecordData {
+  if (texture && !hasPoo(data.type)) texture = null;
+  const { texture_note: _note, ...rest } = data;
+  return {
+    ...rest, texture,
+    ...(texture === "other" && note !== undefined ? { texture_note: note?.trim() || null } : {}),
+  };
+}
+
 export const contentWords = { breast_milk: "Breast milk", formula: "Formula" } as const;
 
 export const methodWords = { armpit: "Armpit", rectal: "Rectal", oral: "Oral", ear: "Ear", forehead: "Forehead", other: "Other" } as const;
@@ -102,6 +129,8 @@ export function careSummary(kind: Kind, data: RecordData, occurredAt: string, no
     const parts = ["Diaper"];
     if (data.type && diaperWords[data.type]) parts.push(diaperWords[data.type]);
     if (data.color && colorWords[data.color]) parts.push(colorWords[data.color]);
+    const texture = diaperTexture(data);
+    if (texture) parts.push(texture);
     return parts.join(" · ");
   }
   const d = data as Record<string, any>;

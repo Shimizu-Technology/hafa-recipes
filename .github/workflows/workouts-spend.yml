@@ -1,0 +1,93 @@
+name: Workouts AI spend
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: workouts-ai-spend
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: >-
+      vars.WORKOUTS_SPEND_CHECK_ENABLED == 'true' ||
+      (github.event_name == 'workflow_dispatch' && vars.WORKOUTS_SPEND_CHECK_ENABLED == 'manual')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check the Workouts AI spend ledger
+        env:
+          WORKOUTS_SPEND_CHECK_TOKEN: ${{ secrets.WORKOUTS_SPEND_CHECK_TOKEN }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+
+          token = os.environ.get("WORKOUTS_SPEND_CHECK_TOKEN", "")
+          if not token.strip() or any(c in token for c in '\r\n'):
+              raise SystemExit("WORKOUTS_SPEND_CHECK_TOKEN is missing or invalid")
+          escaped = token.replace('\\', '\\\\').replace('"', '\\"')
+          url = "https://recipe-api-x5na.onrender.com/internal/workouts-ai-spend/check"
+
+          def safe(value, pattern=r"[A-Za-z0-9_:+.-]+"):
+              return value if isinstance(value, str) and re.fullmatch(pattern, value) else "-"
+
+          data, status = {}, "unavailable"
+          with tempfile.TemporaryDirectory() as directory:
+              output = os.path.join(directory, "response.json")
+              try:
+                  response = subprocess.run([
+                      "curl", "--config", "-", "--silent", "--request", "POST",
+                      "--connect-timeout", "10", "--max-time", "145", "--max-filesize", "10000000",
+                      "--output", output, "--write-out", "%{http_code}", url,
+                  ], input=f'header = "Authorization: Bearer {escaped}"\n', text=True,
+                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=150)
+                  if response.returncode == 0:
+                      status = safe(response.stdout)
+                      with open(output) as body:
+                          parsed = json.load(body)
+                          if isinstance(parsed, dict):
+                              data = parsed
+              except (OSError, ValueError, subprocess.TimeoutExpired):
+                  pass
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              def line(value):
+                  summary.write(value + "\n")
+
+              line(f"Check HTTP status: {status}")
+              line(f"Previous successful check: {safe(data.get('previous_successful_check'))}")
+              if data.get("error_code"):
+                  line(f"Check error: {safe(data['error_code'])}")
+              for warning in data.get("warnings", []):
+                  line(f"Warning: {safe(warning)}")
+              sentry = data.get("sentry", {})
+              line(f"Sentry reconciliation: {safe(sentry.get('status'))} through {safe(sentry.get('through'))}")
+              line(f"Sentry alert filter: {safe(sentry.get('alert_filter'))}")
+              backlog = data.get("backlog", {})
+              for key in ("due", "retry_wait", "sending"):
+                  line(f"- Backlog ({key}): {int(backlog.get(key, 0))}")
+              for failure in data.get("mail_failures", []):
+                  line(f"- Mail failure for {safe(failure['chst_day'])}: {safe(failure['code'])}")
+              line("")
+              line("| ChST day | Estimated USD | Unpriced | Pending | Failed/overdue | Completeness | Delivery |")
+              line("|---|---:|---:|---:|---:|---|---|")
+              for day in data.get("days", []):
+                  completeness = "incomplete" if day["incomplete"] else "complete"
+                  if day["marker_gap"]:
+                      completeness += " (marker gap)"
+                  if day["partial_coverage"]:
+                      completeness += " (partial coverage)"
+                  line(f"| {safe(day['chst_day'])} | {safe(day['estimated_usd'])} | {int(day['unpriced'])} "
+                       f"| {int(day['pending'])} | {int(day['failed_or_overdue'])} | {completeness} "
+                       f"| {safe(day['delivery'])} |")
+          raise SystemExit(0 if status == "200" and data.get("status") == "ok" else 1)
+          PY

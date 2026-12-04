@@ -95,8 +95,10 @@ async def reset_measurement_context(db, owner, generation):
 
     await invalidate_export_snapshots(db, owner, generation)
     if await db.scalar(text("SELECT to_regclass('public.workouts_coach_messages') IS NOT NULL")):
+        from app.domains.workouts.attempt_receipts import preserve_attempts
         from app.domains.workouts.automation_models import WorkoutCoachMessage, WorkoutProposal
 
+        await preserve_attempts(db, owner, "coach")
         await db.execute(
             delete(WorkoutCoachMessage).where(
                 WorkoutCoachMessage.app_user_id == owner,

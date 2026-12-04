@@ -210,3 +210,206 @@ Alert thresholds should be implemented in the admin/analytics slice for:
 - p95 latency regression;
 - unknown model pricing; and
 - daily estimated cost exceeding the operator's budget.
+
+## Workouts daily spend email
+
+The internal check uses Guam calendar days and sends when estimated Workouts AI
+spend exceeds $5. It processes up to eight due claims per check, oldest first.
+Manual runs catch up after a missed schedule. A rejected send waits at least
+two hours, with extra time for larger backlogs, before becoming due again. An interrupted send can be reclaimed after its
+three-minute lease. Each retry uses the original request body and
+`spend:<chst_day>:crossed`. Resend retains that key for 24 hours. If Resend
+accepted the original request and the API could not record that acceptance, a
+retry outside that window can deliver a duplicate. Check Resend history and the
+routed inbox when investigating ambiguous delivery.
+[Resend idempotency](https://resend.com/docs/dashboard/emails/idempotency-keys)
+
+### Owner-approved setup
+
+1. Keep the GitHub repository variable `WORKOUTS_SPEND_CHECK_ENABLED` unset
+   until the owner approves activation. Back up the production database,
+   verify the restore point, set `MIGRATION_067_RESTORE_POINT` to its reference
+   in the migration environment, and apply the active migration chain. If migration 065 is still pending,
+   also supply `MIGRATION_065_RESTORE_POINT`. Finish deploying the delivery and reconciliation changes before enabling the job.
+2. Set the same dedicated `WORKOUTS_SPEND_CHECK_TOKEN` in Render and in GitHub
+   Actions secrets. In Render set `WORKOUTS_SPEND_RESEND_KEY` to a sending-only
+   key for the verified domain. Set `WORKOUTS_SPEND_EMAIL_FROM` to
+   `noreply@shimizu-technology.com` and `WORKOUTS_SPEND_EMAIL_TO` to
+   `admin@shimizu-technology.com`. Use a configured scoped key or T3
+   `request_secret` for credential transfer.
+3. **Sentry is optional until the read token is added.** Leaving
+   `WORKOUTS_SPEND_SENTRY_TOKEN`, `WORKOUTS_SPEND_SENTRY_ORG`, or
+   `WORKOUTS_SPEND_SENTRY_PROJECT` unset skips Sentry reconciliation and
+   alert-filter auditing: `/internal/workouts-ai-spend/check` still delivers
+   threshold emails and returns `200` with `warnings: ["SENTRY_NOT_CONFIGURED"]`
+   and `sentry.status: "SENTRY_NOT_CONFIGURED"`. Keep
+   `WORKOUTS_SPEND_MARKER_ENABLED` false while Sentry is unconfigured (enabling
+   markers without Sentry fails closed with `503`).
+   To turn Sentry on later:
+   - Set `WORKOUTS_SPEND_SENTRY_ORG` to the Sentry organization slug,
+     `WORKOUTS_SPEND_SENTRY_PROJECT` to the API project's numeric ID, and
+     `WORKOUTS_SPEND_SENTRY_TOKEN` to a read-only token with `org:read`,
+     limited to the organization containing the API project. Keep
+     `WORKOUTS_SPEND_MARKER_ENABLED` false until the alert exclusions below are
+     verified.
+   - Complete the Sentry alert exclusions below, then run
+     `/internal/workouts-ai-spend/check` until `sentry.status` and
+     `sentry.alert_filter` both report `ok` (rerunning on `CATCH_UP` as needed)
+     and `warnings` is empty.
+   - Set `WORKOUTS_SPEND_MARKER_ENABLED` to `true` only after the alert filter
+     audit passes, then verify marker receipt below.
+   [Sentry event search](https://docs.sentry.io/api/explore/query-explore-events-in-table-format/)
+4. Keep the existing `WORKOUTS_SPEND_COVERAGE_START` value if set. Otherwise,
+   set it to the ledger activation time as an ISO 8601 datetime with a
+   timezone offset. The value must be at or before the current time.
+5. Follow the alert and delivery checks below. With approval, set the
+   repository variable to `manual` when ready for the production Actions
+   verification. After verification, set it to `true` to enable the hourly
+   job at :17 UTC.
+
+### Sentry alert exclusions
+
+Use a separate operator token with alert write access. Inventory every
+email-producing alert for the API project, including default issue-owner email
+actions and monitors that count error events. Follow the `rel="next"` links
+with `results="true"` for each inventory. Compare the inventory with Sentry's
+alert list before enabling marker emission. Keep a copy of each rule's original
+configuration. The following examples assume `SENTRY_OPERATOR_TOKEN`,
+`SENTRY_ORG`, `SENTRY_PROJECT_ID`, `WORKFLOW_ID`, and, if needed, `DETECTOR_ID`
+are set in the operator shell. Use an approved scoped token and keep request
+tracing off. [Sentry alert inventory](https://docs.sentry.io/api/monitors/fetch-alerts/)
+[Monitor inventory](https://docs.sentry.io/api/monitors/fetch-an-organizations-monitors/)
+
+```bash
+sentry_request() {
+  local token="${SENTRY_OPERATOR_TOKEN:?Set SENTRY_OPERATOR_TOKEN}"
+  case "$token" in
+    *$'\r'*|*$'\n'*) return 2 ;;
+  esac
+  token="${token//\\/\\\\}"
+  token="${token//\"/\\\"}"
+  printf 'header = "Authorization: Bearer %s"\n' "$token" |
+    curl --config - --fail-with-body --silent --show-error "$@"
+}
+sentry_api="https://sentry.io/api/0/organizations/$SENTRY_ORG"
+sentry_request --include "$sentry_api/workflows/?project=$SENTRY_PROJECT_ID&type=alert&per_page=100"
+sentry_request --include "$sentry_api/detectors/?project=$SENTRY_PROJECT_ID&per_page=100"
+sentry_request "$sentry_api/workflows/$WORKFLOW_ID/" > current-alert.json
+```
+
+For each issue alert, add the following condition to **every** action filter
+group capable of producing email. Its `logicType` must be `all`, so no other
+condition can bypass the exclusion. For an existing group with alternative
+conditions, preserve its trigger and filter behavior when restructuring it and
+verify the affected notifications before enabling markers. A missing
+`monitor` tag passes this condition, so an untagged error can match its usual
+rule. [Sentry alert API](https://docs.sentry.io/api/monitors/update-an-alert-by-id/)
+[Sentry tag comparison implementation](https://github.com/getsentry/sentry/blob/master/src/sentry/workflow_engine/handlers/condition/utils/match.py)
+
+```json
+{
+  "type": "tagged_event",
+  "comparison": {"key": "monitor", "match": "ne", "value": "workouts-spend-marker"},
+  "conditionResult": true
+}
+```
+
+Prepare `reviewed-alert.json` from the existing alert. Preserve its
+`id`, `name`, `enabled`, `environment`, `owner`, `detectorIds`, `config`,
+`triggers` and `actionFilters`, with the reviewed exclusion applied. For an
+email-producing metric alert that counts error events, update each applicable
+data source query to `(<existing query>) AND !monitor:workouts-spend-marker`,
+or `!monitor:workouts-spend-marker` for an empty query. Preserve the monitor's
+other settings and send the reviewed monitor payload with the API's
+`dataSources` and `conditionGroup` format. Re-read the updated rules and check
+their configuration. [Sentry monitor API](https://docs.sentry.io/api/monitors/update-a-monitor-by-id/)
+
+```bash
+sentry_request --request PUT --header 'Content-Type: application/json' \
+  --data-binary @reviewed-alert.json "$sentry_api/workflows/$WORKFLOW_ID/"
+sentry_request --request PUT --header 'Content-Type: application/json' \
+  --data-binary @reviewed-monitor.json "$sentry_api/detectors/$DETECTOR_ID/"
+```
+
+### Verify receipt and marker behavior
+
+1. From an approved environment, POST to `/internal/workouts-ai-spend/check`
+   with the dedicated Bearer and an empty query and body. Confirm the response
+   is `no-store` and that the alert filter audit reports `ok`. With the owner,
+   emit a synthetic untagged control error that meets the existing rule's
+   trigger. Confirm its usual rule matched. Repeat for each rule whose logic
+   changed. Turn on `WORKOUTS_SPEND_MARKER_ENABLED` once the exclusions pass.
+2. Verify the first threshold email from the configured sender in the routed
+   Shimizu Technology company mailbox with read-only access before public
+   Workouts access. Confirm the subject's Guam day, recipient and persisted
+   provider ID. Use an approved canary environment if no suitable crossing
+   is available during verification.
+3. Pick a day with confirmed delivery and set `SPEND_VERIFY_DAY` to that day in
+   ISO format in the approved API environment. Emit the synthetic tagged
+   event below. In Sentry search the API's configured environment for
+   `monitor:workouts-spend-marker chst_day:<day>` and confirm it has no request,
+   user, provider, or breadcrumb details.
+4. Once the marker is searchable, repeat the authenticated POST in the API
+   environment where the email was sent. Confirm the response shows the day
+   as `sent` and `incomplete` with `marker_gap: true`. Verify the marker did not
+   trigger a Sentry email and Resend did not send another threshold email.
+   - **Canary.** Record the environment, Guam day, delivery state,
+     completeness, marker gap and email outcomes from the canary check in
+     the verification summary.
+   - **Production.** For a day verified in production, dispatch the approved
+     Actions job manually against its fixed production endpoint. Confirm the
+     Actions summary shows the same day as `sent` and `incomplete` with a
+     marker gap.
+
+```bash
+python - <<'PY'
+import os
+
+import sentry_sdk
+
+from app import main
+from app.domains.workouts.spend import MARKER_MONITOR, MARKER_WARNING, parse_chst_day
+
+day = parse_chst_day(os.environ["SPEND_VERIFY_DAY"])
+if not main.settings.workouts_spend_marker_enabled or day is None:
+    raise SystemExit("Enable approved marker emission and supply a valid ChST day")
+sentry_sdk.capture_event({
+    "message": MARKER_WARNING,
+    "level": "error",
+    "tags": {"monitor": MARKER_MONITOR, "chst_day": day.isoformat()},
+})
+sentry_sdk.flush(timeout=5)
+PY
+```
+
+### Read the check and pause delivery
+
+Review estimated USD, unpriced, pending and failed/overdue attempt counts
+separately. An incomplete day can be at or below $5. Late changes to sent days
+appear in the authenticated response and Actions summary. Use the backlog's
+due, retry-wait and sending counts to distinguish work within the next batch
+from claims waiting on a backoff or lease.
+
+The last fully successful check advances only when mail processing, Sentry
+reconciliation and the rule audit succeed. When Sentry is unconfigured and
+`WORKOUTS_SPEND_MARKER_ENABLED` is false, the check returns `200` with
+`warnings: ["SENTRY_NOT_CONFIGURED"]`, delivers due threshold emails, and leaves
+both `last_success` (`previous_successful_check`) and the separate Sentry
+checkpoint unchanged so enabling Sentry later reconciles from
+`WORKOUTS_SPEND_COVERAGE_START` (or the prior Sentry checkpoint). The separate
+Sentry checkpoint advances after each fully persisted window. Windows advance by up to seven days
+with 48 hours of overlap. Tagged event coverage starts when marker emission is
+enabled. Rerun on `CATCH_UP`. On `SENTRY_QUERY_FAILED`, check
+read access, project and Sentry availability, then rerun from the saved
+checkpoint. On `SENTRY_RECONCILE_FAILED`, check database availability and
+lock contention, then rerun from the saved checkpoint. Review the mail
+outcomes in the same response. Data delayed beyond the overlap or outside
+Sentry retention can require an operator investigation. On `SENTRY_ALERT_FILTER_MISSING`, inspect
+the project's rule inventory and pause marker emission until the exclusions
+pass again.
+
+Unset `WORKOUTS_SPEND_CHECK_ENABLED` to stop Actions runs and remove the
+Render check token to disable direct calls. Disable
+`WORKOUTS_SPEND_MARKER_ENABLED` to stop marker emission. Preserve the spend
+ledger and delivery records so unsent claims and sent identities survive a
+pause.

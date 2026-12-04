@@ -79,6 +79,27 @@ it("reads again when the queue changes, even if it's the same length", async () 
   await settle();
   expect(careStats()).toHaveBeenCalledTimes(2);
 });
+it("requires a fresh answer after the outbox drains, even if the last successful read also saw an empty queue", async () => {
+  await mount(seven);
+  const initial = shown.stats;
+  expect(shown.queueCurrent).toBe(true);
+  careStats().mockImplementationOnce(() => new Promise(() => undefined));
+  mock.baby.state.outbox = [{ id: "queued" }];
+  await act(async () => renderer!.update(<Probe choice={seven} />));
+  expect(shown.queueCurrent).toBe(false);
+
+  const latest = answer([day("2026-11-04", true)]);
+  let finish!: (stats: typeof latest) => void;
+  careStats().mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  mock.baby.state.outbox = [];
+  await act(async () => renderer!.update(<Probe choice={seven} />));
+  expect(shown.stats).toBe(initial);
+  expect(shown.queueCurrent).toBe(false);
+  await act(async () => finish(latest));
+  expect(shown.stats).toBe(latest);
+  expect(shown.queueCurrent).toBe(true);
+});
+
 it("doesn't show a time zone's old days after the family's clock changes", async () => {
   await mount(seven);
   careStats().mockImplementationOnce(() => new Promise(() => undefined));

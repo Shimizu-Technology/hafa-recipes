@@ -2,7 +2,7 @@ import { ImportList } from "@/components/import-list";
 import { updateNativeSharingConsent } from "@/lib/native-share-session";
 import { SourceImage } from "@/components/source-image";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, View, type ScrollView } from "react-native";
+import { Alert, Linking, View, type ScrollView } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -18,7 +18,7 @@ import { importSettingsSummary, linkLooksComplete } from "@/lib/add-composer";
 import { useTraining } from "@/lib/context";
 import { archiveCapturedImport, captureErrors, sharedWorkoutURL, updateImportReferences, type CaptureDraft, type CaptureKind, type CaptureFile } from "@/lib/capture";
 import { createPrivateDraftSlot, type PrivateDraftSnapshot } from "@/lib/private-form";
-import { pickImages, pickDocument, sourceFor, cleanupCaptureFiles } from "@/lib/capture-io";
+import { pickImages, pickDocument, sourceFor, cleanupCaptureFiles, isCameraPermissionError } from "@/lib/capture-io";
 import { ApiError } from "@/lib/api";
 import { DECLINED, defaultShareToDiscover } from "@/lib/discover";
 import { usePublishingDisclosure } from "@/components/publishing-disclosure";
@@ -88,6 +88,18 @@ export default function Capture() {
   const scrollRef = useRef<ScrollView>(null);
   const automatic = useRef<string | null>(null);
   const [error, setError] = useState("");
+  const [cameraDenied, setCameraDenied] = useState(false);
+  function clearError() {
+    setError("");
+    setCameraDenied(false);
+  }
+  async function openCameraSettings() {
+    try {
+      await Linking.openSettings();
+    } catch {
+      if (mounted.current) setError("Could not open Settings. Open Settings on your phone and turn on Camera for Håfa Workouts.");
+    }
+  }
   const [abandon, setAbandon] = useState(false);
   const [busy, setBusy] = useState(false);
   const disclosure = usePublishingDisclosure();
@@ -162,7 +174,7 @@ export default function Capture() {
     slot.assertCurrent(next.revision);
     saved.current = next;
     setStale(false);
-    setError("");
+    clearError();
   }
   function changed() {
     if (!readyRef.current || pendingWrites.current) return;
@@ -258,7 +270,7 @@ export default function Capture() {
       setDraft(next.value);
       setSubmittedId(null);
       setStale(false);
-      setError("");
+      clearError();
       setPanel(null); setPasteNote("");
     })().catch(() => {
       // Keep the existing draft and conflict state if the account or slot moved.
@@ -350,7 +362,7 @@ export default function Capture() {
       readyRef.current = true;
       setReady(true);
       setStale(false);
-      setError("");
+      clearError();
       setPanel(null); setPasteNote("");
     } catch (e) {
       if (mounted.current) setError((e as Error).message);
@@ -361,7 +373,7 @@ export default function Capture() {
   }
   async function startAnother() {
     if (guard.current || !readyRef.current) return;
-    guard.current = true; setBusy(true); setError("");
+    guard.current = true; setBusy(true); clearError();
     const original = draftRef.current;
     try {
       await writes.current.catch(() => undefined);
@@ -387,7 +399,7 @@ export default function Capture() {
   }
   async function chooseClass() {
     if (guard.current || !readyRef.current || stale || draftRef.current.pending_import) return;
-    guard.current = true; setBusy(true); setError("");
+    guard.current = true; setBusy(true); clearError();
     try {
       await flush();
       const preferences = await localDrafts.load<CaptureDraft["programming"]>(owner, `class-preferences:${generation}`); current();
@@ -402,7 +414,7 @@ export default function Capture() {
     if (kind === draftRef.current.kind) return true;
     guard.current = true;
     setBusy(true);
-    setError("");
+    clearError();
     setPasteNote("");
     try {
       if (kind === "text" && draftRef.current.files.length) {
@@ -423,13 +435,14 @@ export default function Capture() {
       if (mounted.current) setBusy(false);
     }
   }
-  async function pick(kind: "images" | "document", camera = false) {
+  async function pick(kind: "images" | "document", camera = false, autoImport = false) {
     if (guard.current || !readyRef.current || stale || draftRef.current.pending_import) return;
     guard.current = true;
     setBusy(true);
-    setError("");
+    clearError();
     let files: CaptureFile[] = [];
     let registered = false;
+    let shouldSubmit = false;
     try {
       await flush();
       const original = saved.current;
@@ -437,8 +450,9 @@ export default function Capture() {
         currentScope();
         slot.assertCurrent(original.revision);
       };
+      const imageLimit: 1 | 4 | 8 = camera && autoImport ? 1 : draftRef.current.class_parts ? 8 : 4;
       files =
-        kind === "images" ? await pickImages(camera, pickerCurrent, owner, draftRef.current.class_parts ? 8 : 4) : await pickDocument(pickerCurrent, owner, draftRef.current.class_parts);
+        kind === "images" ? await pickImages(camera, pickerCurrent, owner, imageLimit) : await pickDocument(pickerCurrent, owner, draftRef.current.class_parts);
       if (files.length) {
         current();
         let next: CaptureDraft = {
@@ -454,6 +468,7 @@ export default function Capture() {
         });
         await cleanupCaptureFiles(next.cleanup_files ?? [], true);
         await persist({ ...registeredDraft, cleanup_files: [] });
+        shouldSubmit = autoImport;
       }
     } catch (e) {
       let active = true;
@@ -476,10 +491,25 @@ export default function Capture() {
           problem = cleanup;
         }
       }
-      if (active) setError((problem as Error).message);
+      if (active) {
+        setCameraDenied(isCameraPermissionError(problem));
+        setError((problem as Error).message);
+      }
     } finally {
       guard.current = false;
       if (mounted.current) setBusy(false);
+    }
+    if (
+      shouldSubmit &&
+      mounted.current &&
+      !!enrollment?.enrolled &&
+      generation >= 1 &&
+      capabilities.data?.imports === true &&
+      !!aiConsent.data?.accepted &&
+      aiConsent.data.disclosure_version === 1 &&
+      !captureErrors(draftRef.current).length
+    ) {
+      await submit(false, false);
     }
   }
   async function submit(fromShare = false, agree = false) {
@@ -492,7 +522,7 @@ export default function Capture() {
     }
     guard.current = true;
     setBusy(true);
-    setError("");
+    clearError();
     try {
       await flush();
       const consent = await api.aiConsent();
@@ -611,7 +641,7 @@ export default function Capture() {
   }
   async function visibility(value: boolean) {
     if (locked || guard.current) return;
-    guard.current = true; setBusy(true); setError("");
+    guard.current = true; setBusy(true); clearError();
     try {
       await flush(); await setNativeShareVisibility(localDrafts, owner, value, current);
       await persist({ ...draftRef.current, is_public: value });
@@ -625,7 +655,7 @@ export default function Capture() {
   const submittable = draft.kind === "url" ? linkLooksComplete(draft.source_url) : !captureErrors(draft).length;
   const limits = capabilities.data?.limits;
   return (
-    <Screen back title={draft.class_parts ? "Today’s class" : "Add workout"} subtitle={draft.class_parts ? "Paste the class, add screenshots or a Safari Full Page PDF. Review each part before saving." : "Save a workout from a link, text, photos or a PDF."} action={<AccountButton />} scrollRef={scrollRef}>
+    <Screen back title={draft.class_parts ? "Today’s class" : "Add workout"} subtitle={draft.class_parts ? "Take a photo of the screen, paste the class, or add screenshots or a Safari Full Page PDF. Review each part before saving." : "Save a workout from a link, text, photos or a PDF."} action={<AccountButton />} scrollRef={scrollRef}>
       {(draft.job_id || submittedId) && <Card compact>
         <Row gap={10} align="flex-start">
           <Ionicons name="checkmark-circle" size={22} color={colors.success} />
@@ -637,6 +667,7 @@ export default function Capture() {
         </Stack>
       </Card>}
       {!!error && <Notice error>{error}</Notice>}
+      {cameraDenied && <Button title="Open Settings" variant="secondary" icon="settings-outline" onPress={() => { void openCameraSettings(); }} />}
       {stale && <Notice>A newer source is saved. Load it before changing this draft.</Notice>}
       {(stale || !ready) && <Button title="Load saved source" secondary busy={busy} onPress={() => { void reloadSaved(); }} />}
       {!enrollment?.enrolled && <Button title="Start saving workouts" onPress={() => router.push("/onboarding")} />}
@@ -650,9 +681,12 @@ export default function Capture() {
         {draft.class_parts && <>
           <Button title="Start a different import" variant="ghost" inline disabled={locked} onPress={() => setAbandon(true)} />
           <Notice>Gym programming stays private. Crop screenshots to leave out the leaderboard and comments.</Notice>
-          {/* Each one acts at once (reads the clipboard, opens a picker), so they are buttons, not a mode switch.
-              Three labelled buttons don't fit one line at phone width, so they stack. */}
+          {/* Each one acts at once (opens the camera, reads the clipboard, opens a picker), so they are buttons, not a mode switch.
+              Labelled buttons don't fit one line at phone width, so they stack. */}
           <Stack gap={8}>
+            <Button title="Take a photo of the screen" icon="camera-outline" variant="secondary" disabled={locked} onPress={() => { void pick("images", true, true); }} />
+            {/* Photo eval (issue 773): a tightly framed workout reads far better than the whole TV under glare. */}
+            <Copy kind="small" tone="muted">Fill the frame with the workout and avoid glare.</Copy>
             <Button title="Paste" icon="clipboard-outline" variant="secondary" disabled={locked} onPress={() => { void paste(); }} />
             <Button title="Screenshots" icon="images-outline" variant="secondary" disabled={locked} onPress={() => { void pick("images"); }} />
             <Button title="PDF" icon="document-attach-outline" variant="secondary" disabled={locked} onPress={() => { void pick("document"); }} />
@@ -809,7 +843,7 @@ export default function Capture() {
               .then(() => {
                 current();
                 setAbandon(false);
-                setError("");
+                clearError();
               })
               .catch((e) => {
                 if (mounted.current) setError(e.message);

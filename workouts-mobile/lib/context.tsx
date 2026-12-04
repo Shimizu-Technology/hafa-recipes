@@ -1,4 +1,7 @@
+import { beginClassSaveBackground } from "./class-save-background";
+import { recoverClassSaves, retireClassSave } from "./class-save";
 import { clearWatchPlans, resumeWatchSync } from "@/lib/watch-native";
+import { suspendNativeSharing } from "./native-share-session";
 import { ActivityIndicator } from "react-native";
 import { Screen, Notice, Button, Copy } from "@/components/ui";
 import {
@@ -82,6 +85,30 @@ function OfflineProvider({
   currentTraining.current = training;
   const cache = useQueryClient();
   const watchSync = useWatchSync(store, ready);
+  const publishSaved = useRef(watchSync.publishSaved);
+  publishSaved.current = watchSync.publishSaved;
+  const { api, localDrafts, enrollment } = training;
+  useEffect(() => {
+    if (!generation || !enrollment?.enrolled) return;
+    let mounted = true;
+    const current = () => mounted && currentTraining.current.enrollment?.generation === generation &&
+      currentTraining.current.isCurrentAccount() && storage.isCurrent();
+    const recover = () => {
+      const scope = {
+        owner, generation, drafts: localDrafts, storage, current,
+        foreground: () => AppState.currentState === "active", accept: api.acceptImportBody,
+      };
+      void recoverClassSaves(scope, async (entry, signal) => {
+        const status = await publishSaved.current(entry.accepted, signal, reason => retireClassSave(scope, entry, reason));
+        if (current() && scope.foreground()) void cache.invalidateQueries({ queryKey: [owner, "library"] });
+        return status;
+      }, beginClassSaveBackground).catch(() => undefined);
+    };
+    recover();
+    const app = AppState.addEventListener("change", state => { if (state === "active") recover(); });
+    const connection = onlineManager.subscribe(online => { if (online) recover(); });
+    return () => { mounted = false; app.remove(); connection(); };
+  }, [api, cache, enrollment?.enrolled, generation, localDrafts, owner, storage]);
   useEffect(() => {
     if (!ready || !store) return;
     const current = () => currentTraining.current.owner === owner &&
@@ -224,8 +251,13 @@ export function TrainingProvider({ children }: PropsWithChildren) {
     const scoped = (query: { queryKey: readonly unknown[] }) =>
       (!!owner && query.queryKey[0] === owner) ||
       (query.queryKey[0] === "identity" && query.queryKey[1] === binding);
+    const sharing = suspendNativeSharing({ unbind: true });
+    // Observe teardown now: an early return below must not leave its rejection unhandled.
+    sharing.clear.catch(() => undefined);
     try {
       await cache.cancelQueries({ predicate: scoped });
+      if (currentAuth.current.binding !== binding || currentAuth.current.sessionId !== sessionId) return;
+      await sharing.clear;
       if (currentAuth.current.binding !== binding || currentAuth.current.sessionId !== sessionId) return;
       try { await clearWatchPlans(); } catch { /* Watch connectivity must not block sign-out. */ }
       await clerk.signOut({ sessionId });
@@ -235,7 +267,7 @@ export function TrainingProvider({ children }: PropsWithChildren) {
       if (currentAuth.current.binding === binding && currentAuth.current.sessionId === sessionId)
         setRecovery({ binding, sessionId, busy: false, error: "Could not sign out. Your private drafts remain saved for this account. Try again." });
     } finally {
-      if (!signedOut && signingOut.current === captured) { signingOut.current = null; resumeWatchSync(); }
+      if (!signedOut && signingOut.current === captured) { signingOut.current = null; sharing.resume(); resumeWatchSync(); }
       // The SDK may settle before its hooks publish. Keep private consumers closed until the captured session leaves.
       if (!signedOut && currentAuth.current.binding === binding && currentAuth.current.sessionId === sessionId)
         setRecovery((value) => ({ ...value, busy: false }));

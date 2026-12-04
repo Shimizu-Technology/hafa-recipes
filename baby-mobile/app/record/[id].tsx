@@ -1,13 +1,15 @@
 import { FeedEnded } from "../../components/feed-ended";
 import { sourceTitle } from "@/lib/source-title";
 import { writtenTitle } from "../../lib/journal-title";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { Image } from "expo-image";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { careSummary, duration, friendlyTime, isCare, summaryHoldsTitle } from "@/lib/care-format";
+import { contractionDetail, contractionLimit, isContractionTiming, lasted, secondsWords } from "../../lib/contractions";
+import { queueSessionAction } from "../../lib/quick-care";
 import { feedOverdue, feedProgress } from "@/lib/feed-reducer";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { moreKinds } from "../../lib/more-logs";
@@ -38,8 +40,20 @@ export default function RecordDetail() {
     openJournal = useOpenJournal(),
     [error, setError] = useState(""),
     [missing, setMissing] = useState(false),
+    [, setContractionTick] = useState(0),
+    stopping = useRef(false),
     record = b.records.find((r) => r.id === id),
     pending = b.state.outbox.some((m) => mutationRecordId(m) === id && m.type !== "import");
+  const contractionStartMs = record?.kind === "contraction" && !record.data.end_at
+    ? new Date(record.occurred_at).getTime()
+    : null;
+  useEffect(() => {
+    if (contractionStartMs === null || !Number.isFinite(contractionStartMs)) return;
+    const remaining = contractionStartMs + contractionLimit - Date.now();
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => setContractionTick((n) => n + 1), remaining);
+    return () => clearTimeout(timer);
+  }, [contractionStartMs]);
   /** Reads it from the service, and says plainly when it's gone: deleted, or the other parent made it private. */
   function load(active = () => true) {
     return b.api.record(id)
@@ -76,6 +90,34 @@ export default function RecordDetail() {
       toast("Saved.");
     } catch (e) {
       setError(messageFor(e));
+    }
+  }
+  async function stopContraction() {
+    if (!record || stopping.current) return;
+    const finishedAt = new Date();
+    if (!isContractionTiming(record, finishedAt)) {
+      setContractionTick((n) => n + 1);
+      return;
+    }
+    stopping.current = true;
+    setError("");
+    try {
+      const actionId = await queueSessionAction(b, record.id, { action: "finish", at: finishedAt.toISOString() });
+      toast("Stopped", {
+        label: "Undo",
+        onPress: async () => {
+          try {
+            await queueSessionAction(b, record.id, { action: "undo", target: actionId, at: new Date().toISOString() });
+            toast("Undone.");
+          } catch (e) {
+            toast(messageFor(e));
+          }
+        },
+      });
+    } catch (e) {
+      setError(messageFor(e));
+    } finally {
+      stopping.current = false;
     }
   }
   if (!record)
@@ -167,6 +209,31 @@ export default function RecordDetail() {
           <Copy kind="heading">{careSummary("diaper", data, record.occurred_at)}</Copy>
         </Card>
       )}
+      {record.kind === "contraction" && (() => {
+        const now = new Date(),
+          seconds = lasted(record),
+          timing = isContractionTiming(record, now);
+        return (
+          <Card tone="hero">
+            <Copy kind="heading">{data.end_at ? "Contraction" : contractionDetail(record, now)}</Copy>
+            <Copy numeric>Started {friendlyTime(record.occurred_at, undefined, clock)}</Copy>
+            {data.end_at ? (
+              <>
+                <Copy numeric>Ended {friendlyTime(data.end_at, undefined, clock)}</Copy>
+                {seconds !== undefined && <Copy numeric>{secondsWords(seconds)}</Copy>}
+              </>
+            ) : timing ? (
+              <Button
+                title="Stop this contraction now"
+                icon="checkmark"
+                onPress={() => void stopContraction()}
+              />
+            ) : (
+              <Copy kind="small" tone="muted">No end time was recorded for this contraction.</Copy>
+            )}
+          </Card>
+        );
+      })()}
       {!!record.body && !(record.kind === "source" && record.body === data.source_text && !data.summary) && (
         <Section
           title={

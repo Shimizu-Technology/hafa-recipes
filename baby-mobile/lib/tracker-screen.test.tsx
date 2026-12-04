@@ -341,16 +341,19 @@ describe("each view has its own things, once", () => {
     expect(view().props.options.map((o: any) => o.label)).toEqual(["Day", "Calendar", "Stats"]);
     expect(view().props.label).toBe("Tracker view");
   });
-  it("Day has care history and what shows, and no doctor summary or add button", async () => {
+  it("puts Doctor summary above the Day content and opens it for this baby in one tap", async () => {
     await mount();
-    expect(quiet()).toEqual(["Care history", "What shows"]);
+    expect(quiet()).toEqual(["Doctor summary", "Care history", "What shows"]);
+    const summary = renderer!.root.findAll((n) => String(n.type) === "QuietRow")[0];
+    await act(async () => summary.props.onPress());
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/doctor-summary", params: { child: "baby" } });
     expect(buttons()).not.toContain("Add event");
     expect(renderer!.root.findAll((n) => String(n.type) === "Row")).toHaveLength(0);
   });
-  it("Calendar has none of those, and adds on the selected day with a small +", async () => {
+  it("Calendar has Doctor summary and adds on the selected day with a small +", async () => {
     await mount();
     await show("month");
-    expect(quiet().filter((title) => ["Doctor summary", "Care history", "What shows"].includes(title))).toEqual([]);
+    expect(quiet().filter((title) => ["Doctor summary", "Care history", "What shows"].includes(title))).toEqual(["Doctor summary"]);
     expect(buttons()).not.toContain("Add event");
     const plus = () => renderer!.root.findAll((n) => String(n.type) === "HeaderIconButton")[0];
     expect(plus().props.label).toContain("November 4");
@@ -540,7 +543,7 @@ it("goes straight to the day and the log once she's born, with nothing else to c
   await act(async () => renderer!.update(<Tracker />));
   expect(renderer!.root.findAll((n) => String(n.type) === "TrackerMonth")).toHaveLength(0);
   expect(screen().props.footer).toBeTruthy();
-  expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title)).toEqual(["Care history", "What shows"]);
+  expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title)).toEqual(["Doctor summary", "Care history", "What shows"]);
 });
 
 describe("Tracker follows the trackers", () => {

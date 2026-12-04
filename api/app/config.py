@@ -1,9 +1,10 @@
 from dataclasses import dataclass
 from functools import lru_cache
+from math import isfinite
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AwareDatetime, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 UNSUPPORTED_ASYNCPG_QUERY_PARAMS = frozenset({"sslmode", "channel_binding"})
@@ -85,6 +86,7 @@ class Settings(BaseSettings):
     ai_canary_percentages: dict[str, int] = Field(default_factory=dict)
     ai_model_pricing: dict[str, dict[str, float]] = Field(
         default_factory=lambda: {
+            "whisper-1": {"audio_per_minute": 0.006},
             "gpt-5.6-luna": {
                 "input_per_million": 0.20,
                 "cached_input_per_million": 0.02,
@@ -237,6 +239,15 @@ class Settings(BaseSettings):
     workouts_ai_max_attempt_microusd: int = Field(
         default=5_000_000, ge=1, le=5_000_000
     )
+    workouts_spend_coverage_start: AwareDatetime | None = None
+    workouts_spend_check_token: SecretStr | None = None
+    workouts_spend_resend_key: SecretStr | None = None
+    workouts_spend_marker_enabled: bool = False
+    workouts_spend_sentry_token: SecretStr | None = None
+    workouts_spend_sentry_org: str = ""
+    workouts_spend_sentry_project: str = ""
+    workouts_spend_email_from: str = ""
+    workouts_spend_email_to: str = ""
     workouts_ai_budget_database_url: SecretStr | None = None
     workouts_share_encryption_key: str | None = None
     workouts_development_ai_api_key: SecretStr | None = None
@@ -299,6 +310,12 @@ class Settings(BaseSettings):
         audience = value.strip().lower().replace("-", "_") if isinstance(value, str) else ""
         return audience if audience in {"private_family", "public", "paid"} else "disabled"
 
+    @field_validator("workouts_spend_coverage_start", mode="before")
+    @classmethod
+    def normalize_empty_coverage_start(cls, value):
+        """A blank setting means coverage hasn't started; it must never stop the shared API."""
+        return None if isinstance(value, str) and not value.strip() else value
+
     @field_validator("workouts_ai_budget_database_url", mode="before")
     @classmethod
     def normalize_empty_budget_authority(cls, value):
@@ -355,6 +372,7 @@ class Settings(BaseSettings):
                 raise ValueError("Baby Ask reasoning effort must be none, low, medium, high, xhigh, or max")
         supported_canary_capabilities = {
             "recipe_extraction",
+            "recipe_cost_estimate",
             "ocr",
             "cover_selection",
             "recipe_chat",
@@ -387,8 +405,10 @@ class Settings(BaseSettings):
             if not model_id.strip():
                 raise ValueError("AI pricing model IDs cannot be empty")
             required_prices = {"input_per_million", "output_per_million"}
-            if not required_prices.issubset(prices):
+            if prices.keys() != {"audio_per_minute"} and not required_prices.issubset(prices):
                 raise ValueError(f"AI pricing for {model_id} is missing required token rates")
+            if any(not isfinite(price) for price in prices.values()):
+                raise ValueError(f"AI pricing for {model_id} must be finite")
             if any(price < 0 for price in prices.values()):
                 raise ValueError(f"AI pricing for {model_id} cannot contain negative rates")
         if self.job_worker_poll_seconds <= 0:
