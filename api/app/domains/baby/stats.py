@@ -7,16 +7,21 @@ category is left out of that category's averages rather than counted as zero.
 
 import math
 from datetime import UTC, date, datetime, time, timedelta
-from typing import NamedTuple
+from typing import NamedTuple, get_args
 
 from sqlalchemy import and_, or_, select
 
 from app.domains.baby.feeds import reduce_feed
 from app.domains.baby.models import BabyRecord
 from app.domains.baby.queries import row_scope
+from app.domains.baby.schemas import DiaperColor, DiaperTexture
 from app.domains.baby.sessions import SESSION_KINDS
 
 CARE_KINDS = ("feeding", "sleep", "diaper")
+POO_DETAILS = (
+    ("color", "color_counts", frozenset(get_args(DiaperColor))),
+    ("texture", "texture_counts", frozenset(get_args(DiaperTexture))),
+)
 # Logs about the person, not a baby: `about: "her"` in baby-mobile/lib/trackers.ts.
 HER_LOG_LABELS = frozenset({"How I'm feeling", "My weight", "Blood pressure", "Vitamins and medicine"})
 MAX_CUSTOM_DAYS = 92
@@ -125,12 +130,12 @@ async def care_rows(db, owner, generation, child_id, stats_range, *, tracked=Non
     )
 
 
-async def care_stats(db, owner, generation, child_id, zone, stats_range, *, tracked=None, spans=False):
+async def care_stats(db, owner, generation, child_id, zone, stats_range, *, tracked=None, spans=False, checkup=False):
     rows = await care_rows(db, owner, generation, child_id, stats_range, tracked=tracked)
     if tracked is not None:
         for row in rows[:ROW_LIMIT]:
             tracked["records"][row.id] = (row.space_id, row.generation, row.revision)
-    result = summarize(rows[:ROW_LIMIT], stats_range, zone, complete=len(rows) <= ROW_LIMIT)
+    result = summarize(rows[:ROW_LIMIT], stats_range, zone, complete=len(rows) <= ROW_LIMIT, checkup=checkup)
     if spans:
         add_sleep_spans(result["days"], rows[:ROW_LIMIT], stats_range, zone)
     return result
@@ -347,7 +352,7 @@ def average(total, days):
     return rounded(total / days) if days else None
 
 
-def summarize(rows, stats_range, zone, *, complete=True):
+def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
     """Totals for rows already scoped to one child; sleeps may start before the range."""
     start, end = stats_range.start.astimezone(UTC), stats_range.end.astimezone(UTC)
     days = {
@@ -364,6 +369,9 @@ def summarize(rows, stats_range, zone, *, complete=True):
         }
         for day in stats_range.days
     }
+    if checkup:
+        for day in days.values():
+            day["diapers"].update(color_counts={}, texture_counts={})
     feed_times, bottles, timed, unusable, open_sleeps, slept_spans = [], 0, 0, 0, [], []
     unknown_ends = 0
     for row in rows:
@@ -387,10 +395,18 @@ def summarize(rows, stats_range, zone, *, complete=True):
         day = days[at.astimezone(zone).date()]
         if row.kind == "diaper":
             kind = text_in(data, "type")
-            day["diapers"]["count"] += 1
-            day["diapers"]["pee"] += kind in {"wet", "both"}
-            day["diapers"]["poo"] += kind in {"dirty", "both"}
-            day["diapers"]["dry"] += kind == "dry"
+            poo = kind in {"dirty", "both"}
+            diapers = day["diapers"]
+            diapers["count"] += 1
+            diapers["pee"] += kind in {"wet", "both"}
+            diapers["poo"] += poo
+            diapers["dry"] += kind == "dry"
+            if checkup and poo:
+                for field, key, allowed in POO_DETAILS:
+                    value = text_in(data, field)
+                    if value in allowed:
+                        counts = diapers[key]
+                        counts[value] = counts.get(value, 0) + 1
             continue
         if row.kind != "feeding":
             continue
@@ -434,7 +450,8 @@ def summarize(rows, stats_range, zone, *, complete=True):
             day["feeding"][key] = rounded(day["feeding"][key])
         for key in ("total_minutes", "longest_minutes"):
             day["sleep"][key] = rounded(day["sleep"][key])
-    return {
+    gaps = feed_gaps(feed_times, zone)
+    result = {
         "range": {
             "kind": stats_range.kind,
             "start": stats_range.start.astimezone(zone).isoformat(),
@@ -445,7 +462,7 @@ def summarize(rows, stats_range, zone, *, complete=True):
         "feeding": {
             "count": total("feeding", "count"),
             "average_per_day": average(total("feeding", "count", fed), len(fed)),
-            "average_gap_minutes": average_gap(feed_times, zone),
+            "average_gap_minutes": average(sum(gaps), len(gaps)),
             "left": total("feeding", "left"),
             "right": total("feeding", "right"),
             "both": total("feeding", "both"),
@@ -478,6 +495,9 @@ def summarize(rows, stats_range, zone, *, complete=True):
             "days_total": len(finished),
         },
     }
+    if checkup:
+        result["feeding"]["longest_gap_minutes"] = rounded(max(gaps)) if gaps else None
+    return result
 
 
 def merged_spans(spans):
@@ -528,12 +548,11 @@ def add_sleep_spans(days, rows, stats_range, zone):
                 )
 
 
-def average_gap(times, zone):
+def feed_gaps(times, zone):
     """Start to start, skipping any gap across a day with no feeds: that is missing data, not a gap."""
     times = sorted(times)
-    gaps = [
+    return [
         minutes_between(earlier, later)
         for earlier, later in zip(times, times[1:], strict=False)
         if (later.astimezone(zone).date() - earlier.astimezone(zone).date()).days <= 1
     ]
-    return average(sum(gaps), len(gaps))

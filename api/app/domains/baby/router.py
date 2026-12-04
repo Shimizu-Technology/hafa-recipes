@@ -1058,7 +1058,7 @@ async def care_range_stats(
             stats_range = last_days(int(window[:-1]), zone, at)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
-    result = await care_stats(db, access, member.generation, child_id, zone, stats_range, spans=True)
+    result = await care_stats(db, access, member.generation, child_id, zone, stats_range, spans=True, checkup=True)
     result = await session_stats(db, access, member.generation, child_id, zone, result, stats_range)
     return await own_log_stats(db, access, member.generation, zone, result, stats_range)
 
