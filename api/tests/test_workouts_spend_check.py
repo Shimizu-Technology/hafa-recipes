@@ -393,7 +393,7 @@ async def test_sentry_pagination_late_marker_on_sent_day_and_failed_query(monito
                 "actions": [{"type": "email", "status": "active"}],
             }]}])
         assert request.url.path.endswith("/detectors/")
-        return httpx.Response(200, json=[{"type": "error", "workflowIds": ["1"]}])
+        return httpx.Response(200, json=[{"type": "error", "projectId": "123", "workflowIds": ["1"]}])
 
     monitor.transport(sentry)
     assert (await monitor.api.client.post(PATH, headers=AUTH)).status_code == 200
@@ -417,6 +417,54 @@ async def test_sentry_pagination_late_marker_on_sent_day_and_failed_query(monito
     assert report["days"][0]["failed_or_overdue"] == 0
     phase = "fixed"
     assert (await monitor.api.client.post(PATH, headers=AUTH)).status_code == 200
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+async def test_locked_sentry_marker_day_keeps_checkpoint_and_other_due_day_sends(monitor, monkeypatch):
+    monkeypatch.setattr(spend_sentry, "check", SENTRY_CHECK)
+    monitor.config.workouts_spend_sentry_token = SecretStr("fake-sentry")
+    monitor.config.workouts_spend_sentry_org = "fixture-org"
+    monitor.config.workouts_spend_sentry_project = "123"
+    checkpoint = monitor.now - timedelta(days=2)
+    locked = checkpoint.date()
+    healthy = locked + timedelta(days=1)
+    async with monitor.api.sessions.begin() as db:
+        await spend.record_checkpoint(db, spend_sentry.CHECKPOINT, checkpoint)
+        await spend.record_checkpoint(db, spend_check.LAST_SUCCESS, checkpoint)
+        db.add_all([
+            spend.SpendDay(chst_day=day, priced_microusd=6_000_000)
+            for day in (locked, healthy)
+        ])
+
+    sends = []
+
+    def provider(request):
+        if request.url.host == "api.resend.com":
+            sends.append(request.headers["Idempotency-Key"])
+            return httpx.Response(200, json={"id": "healthy-delivery"})
+        if request.url.path.endswith("/events/"):
+            return httpx.Response(200, json={"data": [{"chst_day": locked.isoformat()}]})
+        assert request.url.path.endswith("/workflows/")
+        return httpx.Response(200, json=[])
+
+    monitor.transport(provider)
+    async with monitor.api.sessions.begin() as db:
+        await db.get(spend.SpendDay, locked, with_for_update=True)
+        response = await asyncio.wait_for(monitor.api.client.post(PATH, headers=AUTH), timeout=15)
+
+    assert response.status_code == 503
+    report = response.json()
+    assert report["sentry"]["status"] == "SENTRY_RECONCILE_FAILED"
+    assert datetime.fromisoformat(report["sentry"]["through"]) == checkpoint
+    assert report["mail_failures"] == [{"chst_day": locked.isoformat(), "code": "CLAIM_LOCK_TIMEOUT"}]
+    assert sends == [f"spend:{healthy}:crossed"]
+    days = {day["chst_day"]: day for day in report["days"]}
+    assert days[locked.isoformat()]["marker_gap"] is False
+    assert days[healthy.isoformat()]["delivery"] == "sent"
+    async with monitor.api.sessions() as db:
+        for name in (spend_sentry.CHECKPOINT, spend_check.LAST_SUCCESS):
+            assert (await db.get(spend.SpendCheckState, name)).recorded_at == checkpoint
+        assert (await db.get(spend_check.SpendDelivery, healthy)).provider_id == "healthy-delivery"
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")

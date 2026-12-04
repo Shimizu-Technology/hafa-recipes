@@ -243,9 +243,13 @@ routed inbox when investigating ambiguous delivery.
    the organization containing the API project. Keep
    `WORKOUTS_SPEND_MARKER_ENABLED` false until the alert exclusions are verified.
    [Sentry event search](https://docs.sentry.io/api/explore/query-explore-events-in-table-format/)
-4. Finish the alert and delivery checks below. With approval, set the
-   repository variable to `manual` for the manual Actions verification and
-   then to `true` to enable the hourly job at :17 UTC.
+4. Keep the existing `WORKOUTS_SPEND_COVERAGE_START` value if set. Otherwise,
+   set it to the ledger activation time as an ISO 8601 datetime with a
+   timezone offset. The value must be at or before the current time.
+5. Follow the alert and delivery checks below. With approval, set the
+   repository variable to `manual` when ready for the production Actions
+   verification. After verification, set it to `true` to enable the hourly
+   job at :17 UTC.
 
 ### Sentry alert exclusions
 
@@ -329,10 +333,17 @@ sentry_request --request PUT --header 'Content-Type: application/json' \
    event below. In Sentry search the API's configured environment for
    `monitor:workouts-spend-marker chst_day:<day>` and confirm it has no request,
    user, provider, or breadcrumb details.
-4. Once the marker is searchable, run the check and dispatch the Actions job
-   manually. Both must show the day as `sent` and `incomplete` with a marker gap.
-   Verify the tagged event did not trigger a Sentry email and Resend did not
-   send another threshold email for that day.
+4. Once the marker is searchable, repeat the authenticated POST in the API
+   environment where the email was sent. Confirm the response shows the day
+   as `sent` and `incomplete` with `marker_gap: true`. Verify the marker did not
+   trigger a Sentry email and Resend did not send another threshold email.
+   - **Canary.** Record the environment, Guam day, delivery state,
+     completeness, marker gap and email outcomes from the canary check in
+     the verification summary.
+   - **Production.** For a day verified in production, dispatch the approved
+     Actions job manually against its fixed production endpoint. Confirm the
+     Actions summary shows the same day as `sent` and `incomplete` with a
+     marker gap.
 
 ```bash
 python - <<'PY'
@@ -369,8 +380,10 @@ advances after each fully persisted window. Windows advance by up to seven days
 with 48 hours of overlap. Tagged event coverage starts when marker emission is
 enabled. Rerun on `CATCH_UP`. On `SENTRY_QUERY_FAILED`, check
 read access, project and Sentry availability, then rerun from the saved
-checkpoint. Data delayed beyond the overlap or outside Sentry retention can
-require an operator investigation. On `SENTRY_ALERT_FILTER_MISSING`, inspect
+checkpoint. On `SENTRY_RECONCILE_FAILED`, check database availability and
+lock contention, then rerun from the saved checkpoint. Review the mail
+outcomes in the same response. Data delayed beyond the overlap or outside
+Sentry retention can require an operator investigation. On `SENTRY_ALERT_FILTER_MISSING`, inspect
 the project's rule inventory and pause marker emission until the exclusions
 pass again.
 
