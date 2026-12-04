@@ -14,6 +14,7 @@ from sqlalchemy.orm import load_only
 
 from app.auth import ClerkUser, get_current_user
 from app.db import get_db
+from app.grocery_measure import supports_grocery_measure, week_start
 from app.models.grocery import GroceryItem, GroceryMutationReceipt
 from app.models.meal_plan import MealPlanEntry
 from app.models.recipe import Recipe
@@ -106,11 +107,8 @@ class AddToGroceryRequest(BaseModel):
 
 def get_week_bounds(target_date: date) -> tuple[date, date]:
     """Get the Monday and Sunday of the week containing target_date."""
-    # Monday = 0, Sunday = 6
-    days_since_monday = target_date.weekday()
-    week_start = target_date - timedelta(days=days_since_monday)
-    week_end = week_start + timedelta(days=6)
-    return week_start, week_end
+    start = week_start(target_date)
+    return start, start + timedelta(days=6)
 
 
 def _normalized_quantity(quantity: object) -> Optional[str]:
@@ -558,9 +556,10 @@ async def add_plan_to_grocery(request: AddToGroceryRequest, db: AsyncSession = D
     if modern:
         db.add(GroceryMutationReceipt(list_id=grocery_list.id, mutation_id=request.mutation_id,
             actor_user_id=user.id, operation="add", request_hash=request_hash))
+    from_plan = {"added_from_plan": True} if await supports_grocery_measure(db) else {}
     for item in preview["items"]:
         db.add(GroceryItem(user_id=user.id, list_id=grocery_list.id, checked=False, added_by_name=user.display_name,
-            **{key: UUID(value) if key == "recipe_id" else value for key, value in item.items() if key != "unscaled"}))
+            **from_plan, **{key: UUID(value) if key == "recipe_id" else value for key, value in item.items() if key != "unscaled"}))
     grocery_list.revision = (getattr(grocery_list, "revision", 0) or 0) + 1
     await db.commit()
     return preview

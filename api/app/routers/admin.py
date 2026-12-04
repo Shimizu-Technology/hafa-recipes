@@ -1,14 +1,14 @@
 """Focused administrator APIs for moderation and operational recovery."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Date, and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,9 +17,18 @@ from app.config import get_settings
 from app.cover_jobs import cover_job_worker
 from app.db import get_db
 from app.deletion_cleanup import deletion_cleanup_worker
+from app.grocery_measure import (
+    CHST,
+    MIGRATION_NAME,
+    chst_today,
+    supports_grocery_measure,
+    week_start,
+)
 from app.job_worker import ACTIVE_JOB_STATUSES, job_worker
 from app.models.deletion import DeletionCleanupJob
+from app.models.grocery import GroceryCheckoff, GroceryList, GroceryListMember
 from app.models.identity import AppUser
+from app.models.meal_plan import MealPlanEntry
 from app.models.moderation import AdminAuditEvent, ContentReport
 from app.models.recipe import ExtractionJob, Recipe
 from app.moderation import require_admin
@@ -27,6 +36,65 @@ from app.public_identity import public_contributor_id
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 settings = get_settings()
+
+
+class GroceryMeasureWeek(BaseModel):
+    week_start: date
+    planned: bool
+    shopped: bool
+    checked_items: int
+    plan_origin_checked_items: int
+
+
+class GroceryMeasureResponse(BaseModel):
+    available: bool
+    weeks: list[GroceryMeasureWeek] = Field(default_factory=list)
+
+
+@router.get("/grocery-measure/{list_id}", dependencies=[Depends(require_admin)])
+async def grocery_measure(
+    list_id: UUID, db: AsyncSession = Depends(get_db),
+) -> GroceryMeasureResponse:
+    if not await supports_grocery_measure(db):
+        return GroceryMeasureResponse(available=False)
+    activated = await db.scalar(
+        text("SELECT min(applied_at) FROM schema_migrations WHERE name = :name"),
+        {"name": MIGRATION_NAME},
+    )
+    if activated is None:
+        return GroceryMeasureResponse(available=False)
+    grocery_list = await db.get(GroceryList, list_id)
+    if grocery_list is None:
+        raise HTTPException(status_code=404, detail="Grocery list not found")
+
+    first = week_start(max(activated, grocery_list.created_at or activated).astimezone(CHST).date())
+    last = week_start(chst_today())
+    joined_day = func.timezone(CHST.key, GroceryListMember.joined_at).cast(Date)
+    planned_days = await db.scalars(
+        select(MealPlanEntry.date).distinct()
+        .join(GroceryListMember, GroceryListMember.user_id == MealPlanEntry.user_id)
+        .where(
+            GroceryListMember.list_id == list_id,
+            MealPlanEntry.date.between(first, last + timedelta(days=6)),
+            MealPlanEntry.date >= func.coalesce(joined_day, first),
+        )
+    )
+    planned = {week_start(day) for day in planned_days}
+    checkoffs = await db.execute(
+        select(GroceryCheckoff.week_start, func.count(), func.count().filter(GroceryCheckoff.added_from_plan))
+        .where(GroceryCheckoff.list_id == list_id, GroceryCheckoff.week_start.between(first, last))
+        .group_by(GroceryCheckoff.week_start)
+    )
+    checked = {week: (total, from_plan) for week, total, from_plan in checkoffs}
+    weeks = []
+    for offset in range((last - first).days // 7 + 1):
+        week = last - timedelta(weeks=offset)
+        total, from_plan = checked.get(week, (0, 0))
+        weeks.append(GroceryMeasureWeek(
+            week_start=week, planned=week in planned, shopped=total > 0,
+            checked_items=total, plan_origin_checked_items=from_plan,
+        ))
+    return GroceryMeasureResponse(available=True, weeks=weeks)
 
 
 class AdminReason(BaseModel):

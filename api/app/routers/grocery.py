@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from app.auth import ClerkUser, get_current_user
 from app.db import get_db
+from app.grocery_measure import set_item_checked
 from app.grocery_sync import grocery_account_scope_id, grocery_mutation_hash
 from app.models.grocery import (
     GroceryItem,
@@ -949,7 +950,7 @@ async def sync_grocery_mutation(
     elif mutation.operation is GroceryMutationOperation.SET_CHECKED:
         item = await _mutation_item(db, grocery_list, mutation.item_id)
         assert mutation.checked is not None
-        item.checked = mutation.checked
+        await set_item_checked(db, item, mutation.checked)
     else:
         item = await _mutation_item(db, grocery_list, mutation.item_id)
         await db.delete(item)
@@ -1139,7 +1140,7 @@ async def update_grocery_item(
     if item_update.notes is not None:
         item.notes = item_update.notes
     if item_update.checked is not None:
-        item.checked = item_update.checked
+        await set_item_checked(db, item, item_update.checked)
 
     grocery_list.revision += 1
     await db.commit()
@@ -1168,7 +1169,7 @@ async def toggle_grocery_item(
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
 
-    item.checked = not item.checked
+    await set_item_checked(db, item, not item.checked)
     grocery_list.revision += 1
     await db.commit()
     await db.refresh(item)

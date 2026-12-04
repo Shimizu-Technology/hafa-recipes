@@ -182,6 +182,84 @@ async def test_accept_edited_class_cannot_drop_gym_privacy(data_api, marker):  #
     assert (await data_api.client.post(path, json={"workout": edited}, headers=GENERATION)).json() == accepted.json()
 
 
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+async def test_class_acceptance_replays_after_expiry_and_purge(data_api):  # noqa: F811
+    import importlib
+
+    from sqlalchemy import func, select
+
+    from app.domains.workouts.automation_models import WorkoutImport
+    from app.domains.workouts.automation_router import router
+    from app.domains.workouts.imports import WorkoutImportWorker
+    from app.domains.workouts.lifecycle import now
+    from app.domains.workouts.models import WorkoutRecord, WorkoutsMembership, WorkoutVersion
+
+    await enroll(data_api)
+    await enroll(data_api, other=True)
+    await importlib.import_module("migrations.035_add_workouts_automation").run_migration(
+        configured=settings(), migration_engine=data_api.engine
+    )
+    data_api.app.include_router(router)
+    identifier = uuid4()
+    async with data_api.sessions.begin() as db:
+        db.add(WorkoutImport(
+            id=identifier, app_user_id="owner", generation=1, request_id=uuid4(),
+            request_hash="a" * 64, payload={}, status="ready",
+            result={"workout": deepcopy(SAMPLE), "warnings": []},
+            ai_accepted_at=now(), expires_at=now() + timedelta(days=1),
+        ))
+
+    # The frozen edit omits fields restored from the import during acceptance.
+    edited = deepcopy(SAMPLE)
+    edited.pop("instructions")
+    edited["blocks"][0]["exercises"][1].pop("instructions")
+    body = {"workout": edited, "acknowledge_warnings": True}
+    path = f"/api/v1/workouts/imports/{identifier}/accept"
+    client = data_api.client
+    first = await client.post(path, json=body, headers=GENERATION)
+    assert first.status_code == 200, first.text
+    saved = first.json()
+    assert saved["content"]["instructions"] == SAMPLE["instructions"]
+    assert saved["content"]["blocks"][0]["exercises"][1]["instructions"] == "Unbroken"
+
+    # A client that loses the original response can submit the same body again.
+    replay = await client.post(path, json=body, headers=GENERATION)
+    assert replay.status_code == 200 and replay.json() == saved
+    async with data_api.sessions.begin() as db:
+        job = await db.get(WorkoutImport, identifier)
+        job.expires_at = now() - timedelta(seconds=1)
+
+    expired = await client.post(path, json=body, headers=GENERATION)
+    assert expired.status_code == 200 and expired.json() == saved
+    await WorkoutImportWorker(session_factory=data_api.sessions).purge_expired()
+    async with data_api.sessions() as db:
+        assert await db.get(WorkoutImport, identifier) is None
+
+    purged = await client.post(path, json=body, headers=GENERATION)
+    assert purged.status_code == 200 and purged.json() == saved
+    cleared = deepcopy(edited)
+    cleared["blocks"][0]["exercises"][1]["instructions"] = None
+    for changes in (
+        {"workout": cleared},
+        {"acknowledge_warnings": False},
+        {"is_public": True},
+        {"update_existing": True},
+    ):
+        conflict = await client.post(path, json={**body, **changes}, headers=GENERATION)
+        assert conflict.status_code == 409, conflict.text
+    other = await client.post(path, json=body, headers={**GENERATION, "X-Test-User": "other"})
+    assert other.status_code == 404
+
+    async with data_api.sessions.begin() as db:
+        assert await db.scalar(select(func.count()).select_from(WorkoutRecord)) == 1
+        assert await db.scalar(select(func.count()).select_from(WorkoutVersion)) == saved["revision"]
+        # Retain the older row to exercise lookup scoping as well as the write fence.
+        membership = await db.get(WorkoutsMembership, "owner")
+        membership.generation += 1
+    assert (await client.post(path, json=body, headers=GENERATION)).status_code == 409
+    assert (await client.post(path, json=body, headers={"X-Workouts-Generation": "2"})).status_code == 404
+
+
 @pytest.mark.parametrize("kind", ["text", "document"])
 async def test_class_privacy_trims_members_before_provider_and_drops_context(kind, monkeypatch):
     private = "PRIVATE_MEMBER_A 12:43\nPRIVATE_MEMBER_B 4 rounds"

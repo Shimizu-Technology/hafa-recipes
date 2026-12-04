@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ reader: false, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true }));
+const scope = vi.hoisted(() => ({ reader: false, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false }));
 vi.mock("react-native", () => ({
-  View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale }),
+  View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667 }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   Alert: { alert() {} },
   AccessibilityInfo: { isScreenReaderEnabled: async () => scope.reader, announceForAccessibility: (text: string) => scope.announced.push(text) },
@@ -57,7 +57,12 @@ function setup() {
 }
 const breast = (id: string, side: "left" | "right" | "both", at = "2026-11-04T15:00:00.000Z") => ({ id, kind: "feeding", title: "Feeding", body: "", child_id: "baby",
   occurred_at: at, data: { method: "breast", side }, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
-const view = (rows: BabyRecord[]) => <QuickLog child={child} rows={[...pendingRecords(scope.account.state), ...rows]} now={new Date()} />;
+const View = "View" as React.ElementType;
+const view = (rows: BabyRecord[]) => <QuickLog child={child} rows={[...pendingRecords(scope.account.state), ...rows]} now={new Date()}
+  renderDock={scope.thumbReach ? (footer: React.ReactNode, content?: React.ReactNode) => <>
+    <View testID="today-dock">{footer}</View>
+    <View testID="today-content">{content}</View>
+  </> : undefined} />;
 async function mount(rows: BabyRecord[] = []) { await act(async () => { renderer = create(view(rows)); }); }
 async function refresh(rows: BabyRecord[] = []) { await act(async () => renderer!.update(view(rows))); }
 const targets = () => renderer!.root.findAll((n) => String(n.type) === "Pressable");
@@ -75,7 +80,7 @@ const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true;
+  scope.reader = false; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -825,6 +830,31 @@ it("gives each tile its own row at the largest text sizes, so no word breaks in 
   scope.fontScale = 1;
   await refresh();
   expect(target("Breastfeed")!.props.style.flexBasis).toBe(0);
+});
+
+it.each([
+  ["Breastfeed", "Left", "feeding", "45%"],
+  ["Bottle", "Formula", "feeding", "45%"],
+  ["Diaper", "Pee", "diaper", "45%"],
+  ["Sleep", "Start", "sleep", "100%"],
+] as const)("keeps %s and its save action in the large-text Today dock", async (tile, choice, kind, choiceWidth) => {
+  setup();
+  scope.fontScale = 2.35;
+  scope.thumbReach = true;
+  await mount();
+  const dock = () => renderer!.root.findByProps({ testID: "today-dock" });
+  expect(dock().findByProps({ accessibilityLabel: tile }).props.style.flexBasis).toBe("45%");
+  await press(tile);
+  expect(target(tile)).toBeUndefined();
+  expect(target(choice)?.props.style.flexBasis).toBe(choiceWidth);
+  expect(dock().findByProps({ accessibilityLabel: choice })).toBe(target(choice));
+  await press(choice);
+  expect(saves()).toHaveLength(1);
+  expect(lastSave().kind).toBe(kind);
+  expect(target(choice)).toBeUndefined();
+  expect(renderer!.root.findByProps({ testID: "today-content" }).findAll(
+    (node) => String(node.type) === "Text" && node.props.children === "Saved",
+  )).toHaveLength(1);
 });
 
 describe("a note and a colour, seconds apart", () => {

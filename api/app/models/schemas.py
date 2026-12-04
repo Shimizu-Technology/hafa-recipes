@@ -176,6 +176,7 @@ class RecipeResponse(BaseModel):
     thumbnail_url: Optional[str] = None
     thumbnail_pending: bool = False
     thumbnail_pending_until: Optional[datetime] = None
+    cost_estimate_pending_until: Optional[datetime] = None
     extraction_method: Optional[str] = None
     extraction_quality: Optional[str] = None
     has_audio_transcript: bool = False

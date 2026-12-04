@@ -38,8 +38,11 @@ vi.mock("react-native", () => ({
   },
 }));
 vi.mock("@clerk/expo", () => ({
-  useAuth: () => ({ userId: mock.user, getToken: async () => "token" }),
-  useClerk: () => ({ signOut: mock.signOut }),
+  useAuth: () => ({ userId: mock.user, sessionId: `session-${mock.user}`, getToken: async () => "token" }),
+  useClerk: () => ({
+    signOut: mock.signOut,
+    get session() { return { id: `session-${mock.user}`, user: { id: mock.user } }; },
+  }),
 }));
 vi.mock("expo-secure-store", () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: "when-unlocked-this-device-only",
@@ -228,6 +231,35 @@ describe("from the review of #543: when the queue meets a failure", () => {
     await mount(); await flush();
     expect(baby.state.outbox).toEqual([]);
     expect(baby.state.records.map((row) => row.id)).toEqual(["next"]);
+  });
+  it.each(["matching save", "different note", "newer revision"] as const)("checks a diaper retry conflict against the %s", async (scenario) => {
+    const diaper = { ...optimisticRecord({
+      id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: "baby",
+      occurred_at: "2026-11-04T02:00:00.000Z", data: { type: "dirty" },
+    }), revision: 1 };
+    const colored = { ...diaper, data: { type: "dirty", color: "yellow" } } satisfies BabyRecord;
+    const server = {
+      ...colored,
+      body: scenario === "different note" ? "Another parent’s note" : "",
+      occurred_at: "2026-11-04T02:00:00+00:00",
+      revision: scenario === "newer revision" ? 3 : 2,
+    };
+    const color = { id: "color", generation: 1, type: "save" as const, files: [], record: colored };
+    const note = { ...color, id: "note", base: { after: [color.id] }, record: { ...colored, body: "Local note" } };
+    mock.api = { ...base(), record: vi.fn(async () => server),
+      save: vi.fn(async (value: BabyRecord) => ({ ...value, revision: 3 }))
+        .mockRejectedValueOnce(new ApiError("This item changed on another device; reload before saving", 409)),
+    };
+    mock.saved = { ...emptyState(), bootstrap, records: [diaper], outbox: [color, note] } as DeviceState;
+    await mount(); await flush();
+    if (scenario === "matching save") {
+      expect(mock.api.save).toHaveBeenNthCalledWith(2, expect.objectContaining({ revision: 2, body: "Local note" }), 1);
+      expect(baby.state.outbox).toEqual([]);
+    } else {
+      expect(mock.api.save).toHaveBeenCalledTimes(1);
+      expect(baby.state.outbox[0]).toMatchObject({ id: "color", conflict: true });
+      expect(baby.state.outbox[1]).toMatchObject({ id: "note", record: { revision: 1 } });
+    }
   });
   it("16: still stops at a 410 for a save with a file, where the upload may be what expired", async () => {
     const file = { id: "f", uri: "file://x", name: "x", mime_type: "image/png", uploaded_id: "up" };

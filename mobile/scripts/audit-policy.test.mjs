@@ -52,7 +52,8 @@ const reviewedAt = Date.parse('2026-10-24T12:00:00Z');
 const buildToolAdvisories = [
   { packageName: 'decode-uri-component', source: 1243857, parent: 'node_modules/query-string' },
   { packageName: 'minimatch', source: 1244623, parent: 'node_modules/@expo/fingerprint' },
-  { packageName: 'picomatch', source: 1247710, parent: 'node_modules/micromatch' },
+  { packageName: 'minimatch', source: 1251034, parent: 'node_modules/@expo/fingerprint' },
+  { packageName: 'ws', source: 1251030, parent: 'node_modules/viem' },
 ];
 
 describe.each(buildToolAdvisories)('$packageName temporary dependency review', (advisory) => {
@@ -98,6 +99,20 @@ describe.each(buildToolAdvisories)('$packageName temporary dependency review', (
     }
   });
 
+  it('rejects drift in the reviewed upstream path of the ws exception', () => {
+    if (advisory.packageName !== 'ws') return;
+    for (const parent of ['', 'node_modules/new-runtime-library']) {
+      const changed = structuredClone(lockfile);
+      changed.packages[parent] ??= { version: '1.0.0', integrity: 'sha512-new' };
+      changed.packages[parent].dependencies ??= {};
+      changed.packages[parent].dependencies.viem = '2.55.19';
+      expect(accepted(changed)).toBe(false);
+    }
+    const walletChanged = structuredClone(lockfile);
+    walletChanged.packages['node_modules/@coinbase/wallet-sdk'].version += '-changed';
+    expect(accepted(walletChanged)).toBe(false);
+  });
+
   it('rejects changed dependency ranges and dependency kinds', () => {
     const rangeChanged = structuredClone(lockfile);
     rangeChanged.packages[advisory.parent].dependencies[advisory.packageName] = '*';
@@ -120,7 +135,7 @@ describe.each(buildToolAdvisories)('$packageName temporary dependency review', (
 
 
 it.each([
-  ['deepmerge', 1243505], ['zod', 1243066], ['braces', 1240992], ['minimatch', 1244012],
+  ['deepmerge', 1243505], ['zod', 1243066], ['braces', 1240992], ['minimatch', 1244012], ['picomatch', 1247710],
 ])('no longer accepts %s %i, which is fixed or withdrawn', (packageName, source) => {
   expect(isAcceptedAdvisory({ packageName, source, lockfile, now: reviewedAt })).toBe(false);
 });

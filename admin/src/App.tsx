@@ -9,6 +9,7 @@ import { AuditPage } from './pages/AuditPage'
 import { ContributorsPage } from './pages/ContributorsPage'
 import { CleanupJobsPage } from './pages/CleanupJobsPage'
 import { DashboardPage } from './pages/DashboardPage'
+import { GroceryMeasurePage } from './pages/GroceryMeasurePage'
 import { JobsPage } from './pages/JobsPage'
 import { RecipesPage } from './pages/RecipesPage'
 import { ReportsPage } from './pages/ReportsPage'
@@ -20,6 +21,7 @@ export function AdminRoutes({ preview = false }: { preview?: boolean }) {
         <Route index element={<DashboardPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="recipes" element={<RecipesPage />} />
+        <Route path="grocery-measure" element={<GroceryMeasurePage />} />
         <Route path="contributors" element={<ContributorsPage />} />
         <Route path="jobs" element={<JobsPage />} />
         <Route path="cleanup" element={<CleanupJobsPage />} />

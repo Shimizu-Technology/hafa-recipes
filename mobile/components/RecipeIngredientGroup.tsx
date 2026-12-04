@@ -18,17 +18,18 @@ type Props = {
   checked?: (index: number) => boolean;
   onToggle?: (index: number) => void;
   showCosts?: boolean;
+  selectable?: boolean;
 };
 
 /** Detail and Cook share the same amount, notes and uncertainty hierarchy. */
-export function RecipeIngredientGroup({ title, ingredients, scaleFactor, isScaled, scaleFontSize, checked, onToggle, showCosts = false }: Props) {
+export function RecipeIngredientGroup({ title, ingredients, scaleFactor, isScaled, scaleFontSize, checked, onToggle, showCosts = false, selectable = false }: Props) {
   const colors = useColors();
   const { fontScale } = useWindowDimensions();
   const lineHeight = scaleFontSize(24);
   const textScale = useContext(TextScaleContext);
   if (ingredients.length === 0) return null;
   return <View style={styles.group}>
-    {title ? <Text accessibilityRole="header" style={[styles.title, { color: colors.textSecondary, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>{title}</Text> : null}
+    {title ? <Text selectable={selectable} accessibilityRole="header" style={[styles.title, { color: colors.textSecondary, fontSize: scaleFontSize(17), lineHeight: scaleFontSize(24) }]}>{title}</Text> : null}
     <Card noPadding style={styles.card}>
       {ingredients.map((ingredient, index) => {
         const amount = getIngredientAmount(ingredient);
@@ -46,11 +47,11 @@ export function RecipeIngredientGroup({ title, ingredients, scaleFactor, isScale
             <Ionicons name={isChecked ? 'checkmark-circle' : 'ellipse-outline'} size={24} color={isChecked ? colors.actionText : colors.textSecondary} />
           </TouchableOpacity>}
           <View style={styles.main}>
-            <Text accessibilityLabel={spokenQuantity(`${prefix}${ingredient.name}`)} style={[styles.name, { color, fontSize: scaleFontSize(17), lineHeight }, isChecked && styles.checked]}>
+            <Text selectable={selectable} accessibilityLabel={spokenQuantity(`${prefix}${ingredient.name}`)} style={[styles.name, { color, fontSize: scaleFontSize(17), lineHeight }, isChecked && styles.checked]}>
               {prefix ? <Text style={[styles.amount, isScaled && !isChecked && { color: colors.actionText }]}>{prefix}</Text> : null}
               {ingredient.name}
             </Text>
-            {notes ? <Text style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{notes}</Text> : null}
+            {notes ? <Text selectable={selectable} style={[styles.secondary, { color: colors.textSecondary, fontSize: scaleFontSize(15), lineHeight: scaleFontSize(21) }]}>{notes}</Text> : null}
             {uncertainty ? amount.isEstimate && amount.reason ? <TouchableOpacity accessibilityRole="button"
               accessibilityLabel={`Why this AI estimate for ${ingredient.name}?`}
               onPress={() => Alert.alert('AI estimate', amount.reason!)} style={styles.estimate}>

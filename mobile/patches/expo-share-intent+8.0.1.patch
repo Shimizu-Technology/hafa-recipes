@@ -1242,7 +1242,7 @@ index eb5971b..2857850 100644
              constants_1.shareExtensionPreprocessorFileName,
              "PrivacyInfo.xcprivacy",
 diff --git a/node_modules/expo-share-intent/plugin/build/ios/writeIosShareExtensionFiles.js b/node_modules/expo-share-intent/plugin/build/ios/writeIosShareExtensionFiles.js
-index 9ceec1c..1e2d7ed 100644
+index 9ceec1c..b3550d5 100644
 --- a/node_modules/expo-share-intent/plugin/build/ios/writeIosShareExtensionFiles.js
 +++ b/node_modules/expo-share-intent/plugin/build/ios/writeIosShareExtensionFiles.js
 @@ -27,6 +27,10 @@ async function writeShareExtensionFiles(platformProjectRoot, scheme, appIdentifi
@@ -1302,3 +1302,21 @@ index 9ceec1c..1e2d7ed 100644
          CFBundleName: "$(PRODUCT_NAME)",
          CFBundleDisplayName: parameters.iosShareExtensionName || `${appName} - Share Extension`,
          CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)",
+@@ -99,8 +122,16 @@ function getPrivacyInfoContent() {
+         NSPrivacyAccessedAPITypes: [
+             {
+                 NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults",
+-                NSPrivacyAccessedAPITypeReasons: ["CA92.1"],
++                NSPrivacyAccessedAPITypeReasons: ["1C8F.1"],
+             },
++            {
++                NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryFileTimestamp",
++                NSPrivacyAccessedAPITypeReasons: ["C617.1"],
++            },
++            {
++                NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategorySystemBootTime",
++                NSPrivacyAccessedAPITypeReasons: ["35F9.1"],
++            },
+         ],
+         NSPrivacyCollectedDataTypes: [],
+         NSPrivacyTracking: false,

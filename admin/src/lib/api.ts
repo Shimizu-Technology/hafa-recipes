@@ -5,6 +5,7 @@ import type {
   CleanupJobPreview,
   ContributorPreview,
   Dashboard,
+  GroceryMeasure,
   JobFilter,
   JobPreview,
   ModerationStatus,
@@ -121,6 +122,8 @@ export function createAdminApi(
 
   return {
     dashboard: (signal) => request<Dashboard>('/api/admin/dashboard', { signal }),
+    groceryMeasure: (listId, signal) =>
+      request<GroceryMeasure>(`/api/admin/grocery-measure/${encodeURIComponent(listId)}`, { signal }),
     reports: (status: ReportFilter, signal) =>
       request<ReportPreview[]>(`/api/admin/reports${query({ status })}`, { signal }),
     updateReport: (id: string, status: Exclude<ReportStatus, 'open'>, reason: string) =>

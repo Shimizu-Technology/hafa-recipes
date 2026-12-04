@@ -6,6 +6,7 @@ const navigation = [
   { to: '/', label: 'Overview', end: true },
   { to: '/reports', label: 'Reports' },
   { to: '/recipes', label: 'Recipes' },
+  { to: '/grocery-measure', label: 'Planning and shopping' },
   { to: '/contributors', label: 'Contributors' },
   { to: '/jobs', label: 'Extraction jobs' },
   { to: '/cleanup', label: 'Deletion cleanup' },

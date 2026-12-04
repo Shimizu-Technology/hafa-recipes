@@ -1,3 +1,4 @@
+import { captureUsageAction } from '@/lib/usageAnalytics';
 import { RecipeBrowseHeader } from '@/components/RecipeBrowseHeader';
 import { FilterButton, SearchLauncher, SearchRow } from '@/components/chrome/SearchField';
 import { Chip, ChipRow } from '@/components/chrome/Chips';
@@ -357,6 +358,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
       // Use selected meal type if provided, otherwise use current filter
       const mealType = selectedMealType || mealTypeParam;
       const randomRecipe = await api.getRandomRecipe(mealType, sourceTypeParam);
+      captureUsageAction('surprise_recipe_opened');
       router.push(`/recipe/${randomRecipe.id}`);
     } catch (error: any) {
       Alert.alert(

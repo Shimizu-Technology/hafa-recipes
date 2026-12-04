@@ -1,3 +1,4 @@
+import { captureUsageAction } from '@/lib/usageAnalytics';
 import { PublishingConfirmationProvider } from '@/contexts/PublishingConfirmation';
 import { useRecipeOwnerGeneration } from '@/hooks/useOfflineLease';
 import { usePrivateRecipeDraft } from '@/hooks/usePrivateRecipeDraft';
@@ -555,6 +556,7 @@ function ExtractScreenContent() {
         publicConfirmed: requestedPublic,
         request: { url: importUrl, location: draft.selectedLocation, notes: draft.notes.trim(), is_public: requestedPublic },
       });
+      captureUsageAction('recipe_url_import_queued');
       if (JSON.stringify({ ...currentDraft.current, isPublic: draft.isPublic }) === JSON.stringify(draft)) {
         setUrl('');
         setNotes('');
