@@ -26,7 +26,7 @@ describe("class Save journal", () => {
   it("recovers an interruption after journaling and before network, under the original owner and generation", async () => {
     const { disk, scope } = setup();
     const background = vi.fn(async (controller: AbortController) => {
-      expect(JSON.parse([...disk.values()][0])).toEqual({ owner: "owner", generation: 1, id: "import", body });
+      expect(JSON.parse([...disk.values()][0])).toEqual({ owner: "owner", generation: 1, id: "import", body, notDispatched: true });
       controller.abort();
       return () => {};
     });
@@ -36,7 +36,7 @@ describe("class Save journal", () => {
     expect(scope.accept).not.toHaveBeenCalled();
     const handoff = vi.fn();
     await recoverClassSaves(scope, handoff);
-    expect(scope.accept.mock.calls[0]).toEqual(["import", body, 1, expect.any(AbortSignal), scope.foreground]);
+    expect(scope.accept.mock.calls[0]).toEqual(["import", body, 1, expect.any(AbortSignal), scope.foreground, expect.any(Function)]);
     expect(handoff).toHaveBeenCalledWith(expect.objectContaining({ accepted: workout }), expect.any(AbortSignal));
     expect(disk.size).toBe(1);
   });
@@ -53,6 +53,34 @@ describe("class Save journal", () => {
     await recoverClassSaves(session, async entry => { await retireClassSave(session, entry); });
     expect(transport.mock.calls.map(([, options]) => options.body)).toEqual([body, body]);
     expect(disk.size).toBe(0);
+  });
+
+  it("can replace a request when expiry interrupts token acquisition before transport", async () => {
+    const { disk, scope } = setup();
+    let tokenStarted!: () => void;
+    const started = new Promise<void>(resolve => { tokenStarted = resolve; });
+    const token = vi.fn<() => Promise<string>>()
+      .mockImplementationOnce(() => { tokenStarted(); return new Promise(() => {}); })
+      .mockResolvedValue("test");
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () =>
+      new Response(JSON.stringify({ id: "saved", revision: 1, generation: 1, content: workout })));
+    const session = { ...scope, accept: createWorkoutsApi("https://example.test", token, transport).acceptImportBody };
+    let expire!: () => void;
+    const saving = saveClass(session, "import", body, async controller => {
+      expire = () => controller.abort();
+      return () => {};
+    });
+    await started;
+    expire();
+    await expect(saving).rejects.toThrow("Could not reach");
+    expect(transport).not.toHaveBeenCalled();
+    expect(JSON.parse([...disk.values()][0])).toMatchObject({ body, notDispatched: true });
+
+    const edited = '{ "acknowledge_warnings": true, "workout": { "title": "Correction" } }';
+    const result = await saveClass(session, "import", edited);
+    await result.watch;
+    expect(result.body).toBe(edited);
+    expect(transport.mock.calls.map(([, options]) => options?.body)).toEqual([edited]);
   });
 
   it("keeps the exact request when the background assertion expires during acceptance", async () => {

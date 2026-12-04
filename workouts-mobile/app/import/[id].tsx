@@ -27,6 +27,9 @@ import { usePublishingDisclosure } from "@/components/publishing-disclosure";
 import { DECLINED, INCOMPLETE_MESSAGE, defaultShareToDiscover, isIncomplete, publishable } from "@/lib/discover";
 import { WorkoutSource } from "@/components/workout-source";
 import { ImportProgress } from "@/components/import-progress";
+
+const CLASS_SAVE_CONFLICT = "This class was already saved; your changes weren't applied";
+
 export default function ImportReview() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { localDrafts, api, owner, enrollment, storage, isCurrentAccount } = useTraining();
@@ -82,6 +85,7 @@ export default function ImportReview() {
   const pendingSpot = useRef<string | null>(null);
   const [attemptedUpdate, setAttemptedUpdate] = useState<boolean | null>(null);
   const [updateConflict, setUpdateConflict] = useState(false);
+  const [classConflictId, setClassConflictId] = useState<string | null>(null);
   /** null = the default for this source (link imports public, everything else private). */
   const [shareChoice, setShareChoice] = useState<boolean | null>(null);
   const [notice, setNotice] = useState("");
@@ -132,6 +136,7 @@ export default function ImportReview() {
     setAttempted(false);
     setAttemptedUpdate(null);
     setUpdateConflict(false);
+    setClassConflictId(null);
     setShareChoice(null);
     setNotice("");
     setCaption("");
@@ -176,7 +181,7 @@ export default function ImportReview() {
     };
   }, [owner, id, generation, storage, epoch, restoreAttempt]);
   function update(value: AuthoredWorkout) {
-    if (!routeReady || !isCurrent()) return;
+    if (saving.current || !routeReady || !isCurrent()) return;
     setEdited(value);
     void localDrafts.save(owner, `import-edit:${generation}:${id}`, value).catch(() => {
       if (isCurrent()) setError("Could not keep your corrections on this device. Stay here until saved.");
@@ -250,7 +255,8 @@ export default function ImportReview() {
         foreground: () => AppState.currentState === "active", accept: api.acceptImportBody,
       };
       async function saveReviewedClass() {
-        const { workout, watch } = await saveClass(saveScope, id, importAcceptanceBody(content, false, !automatic),
+        const body = importAcceptanceBody(content, false, !automatic);
+        const { body: acceptedBody, workout, watch } = await saveClass(saveScope, id, body,
           beginClassSaveBackground, async (entry, signal) => {
             if (watchSync) return watchSync.publishSaved(entry.accepted, signal, reason => retireClassSave(saveScope, entry, reason));
             await retireClassSave(saveScope, entry);
@@ -258,6 +264,11 @@ export default function ImportReview() {
         watchSave = await waitForWatchSave(watch);
         if (watchSave === "pending") {
           void watch.then(status => { if (status) watchSave = status; }, () => undefined);
+        }
+        if (acceptedBody !== body) {
+          current();
+          setClassConflictId(workout.id);
+          throw Error(CLASS_SAVE_CONFLICT);
         }
         return workout;
       }
@@ -308,11 +319,17 @@ export default function ImportReview() {
       navigate();
     } catch (e) {
       if (isCurrent()) {
-        const conflict = updateExisting && (e as { status?: number }).status === 409 &&
-          (e as { detail?: string }).detail === "Workout changed; save a separate copy or extract again from its latest version";
+        const { status, detail } = e as { status?: number; detail?: string };
+        if (isClass && !q.data.replace_target && status === 409 && detail === "Creation identity was already used for different content") {
+          // Foreground recovery can finish and retire its journal before this tap.
+          setError(CLASS_SAVE_CONFLICT);
+          void q.refetch();
+          return;
+        }
+        const conflict = updateExisting && status === 409 && detail === "Workout changed; save a separate copy or extract again from its latest version";
         setUpdateConflict(conflict);
         setError(
-          isIncomplete(e) && sharing && /discover|shar/i.test((e as { detail?: string }).detail ?? "")
+          isIncomplete(e) && sharing && /discover|shar/i.test(detail ?? "")
             ? INCOMPLETE_MESSAGE
             : conflict
               ? "Your saved workout changed while you reviewed this import. Its newer edit is safe. You can keep this import as a separate private workout."
@@ -411,7 +428,7 @@ export default function ImportReview() {
   const result = q.data?.result;
   const workout = withReviewDefaults((routeReady ? edited : null) ?? result?.workout);
   const hasExercises = !!workout?.blocks.some(block => block.exercises.length);
-  const savedId = q.data?.accepted_workout_id;
+  const savedId = (routeReady ? classConflictId : null) ?? q.data?.accepted_workout_id;
   const reviewAction = savedId
     ? "Open the saved workout to check or edit those details."
     : "Check the source or edit the details before saving.";
@@ -501,13 +518,13 @@ export default function ImportReview() {
           <ImportProgress job={q.data} autoSave={!isClass && capabilities.data?.server_auto_save} connectionError={q.error} refreshing={q.isFetching} active={visible && active}
             refresh={() => { void q.refetch(); }} openLibrary={() => router.replace("/(tabs)/library")} />
         )}
-        {!!q.data?.accepted_workout_id && (
+        {!!savedId && (
           <>
           <Button
             title="Open saved workout"
-            onPress={() => router.replace({ pathname: "/workout/[id]", params: { id: q.data!.accepted_workout_id! } })}
+            onPress={() => router.replace({ pathname: "/workout/[id]", params: { id: savedId } })}
           />
-          <Button title="Check details" secondary onPress={() => router.push({ pathname: "/edit-workout/[id]", params: { id: savedId!, review: "1" } })} />
+          <Button title="Check details" secondary onPress={() => router.push({ pathname: "/edit-workout/[id]", params: { id: savedId, review: "1" } })} />
           </>
         )}
         {q.data && (["failed", "expired", "cancelled"].includes(q.data.status) || (q.data.status === "incomplete" && !workout)) && (

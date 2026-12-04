@@ -11,6 +11,7 @@ export interface ClassSave {
   id: string;
   body: string;
   accepted?: Workout;
+  notDispatched?: true;
   rejected?: boolean;
   reason?: Rejection;
 }
@@ -26,7 +27,7 @@ export interface ClassSaveScope {
 type AcceptedSave = ClassSave & { accepted: Workout };
 type Handoff = (entry: AcceptedSave, signal: AbortSignal) => Promise<WatchSaveStatus | undefined>;
 type Background = (controller: AbortController) => Promise<() => void>;
-type Completion = { workout: Workout; watch: Promise<WatchSaveStatus | undefined> };
+type Completion = { body: string; workout: Workout; watch: Promise<WatchSaveStatus | undefined> };
 
 const kind = (generation: number, id: string) => `class-save:${generation}:${id}`;
 const inFlight = new Map<string, { completion: Promise<Completion>; controller: AbortController }>();
@@ -75,11 +76,13 @@ export function saveClass(
     check();
     if (entry && (entry.owner !== owner || entry.generation !== generation || entry.id !== id))
       throw Error("This class Save belongs to another training setup.");
-    const corrected = entry?.rejected && (!entry.reason || entry.reason === "http-422") && body !== undefined && entry.body !== body;
-    if (entry?.rejected && !corrected) throw Error("This class Save cannot be retried. Review the import or start a new one.");
-    if (!entry || corrected) {
+    const alreadyAccepted = entry?.reason === "watch-context-too-large" && entry.accepted && body !== undefined;
+    const changed = body !== undefined && entry?.body !== body;
+    const corrected = entry?.rejected && (!entry.reason || entry.reason === "http-422") && changed;
+    if (entry?.rejected && !corrected && !alreadyAccepted) throw Error("This class Save cannot be retried. Review the import or start a new one.");
+    if (!entry || corrected || (entry.notDispatched && !entry.accepted && changed)) {
       if (body === undefined) throw Error("Class Save is no longer pending.");
-      entry = { owner, generation, id, body };
+      entry = { owner, generation, id, body, notDispatched: true };
       await drafts.save(owner, slot, entry);
     }
     check();
@@ -88,8 +91,16 @@ export function saveClass(
     check();
     let accepted = entry.accepted;
     if (!accepted) {
+      const request = entry;
       try {
-        accepted = await scope.accept(id, entry.body, generation, controller.signal, scope.foreground);
+        accepted = await scope.accept(id, request.body, generation, controller.signal, scope.foreground,
+          request.notDispatched ? async () => {
+            check();
+            // Once transport may see these bytes, recovery must reuse them after an interruption.
+            entry = { ...request, notDispatched: undefined };
+            await drafts.save(owner, slot, entry);
+            check();
+          } : undefined);
       } catch (error) {
         const { status, local } = error as { status?: number; local?: boolean };
         if (!local && (status === 404 || status === 409 || status === 410 || status === 422) &&
@@ -98,18 +109,19 @@ export function saveClass(
         throw error;
       }
       check();
-      entry = { ...entry, accepted };
+      entry = { ...entry, notDispatched: undefined, accepted };
       await drafts.save(owner, slot, entry);
     }
-    let handoffResult: ReturnType<Handoff> | undefined;
-    if (handoff) {
+    let handoffResult: ReturnType<Handoff> | WatchSaveStatus | undefined;
+    if (alreadyAccepted) handoffResult = "too_large";
+    else if (handoff) {
       if (controller.signal.aborted) handoffResult = expiry;
       else if (scope.current()) handoffResult = handoff({ ...entry, accepted }, controller.signal);
     }
     // The UI wait is separate. Retain the assertion through handoff or its expiry.
     const watch = Promise.race([Promise.resolve(handoffResult), expiry]).finally(finish);
     void watch.catch(() => undefined);
-    return { workout: accepted, watch };
+    return { body: entry.body, workout: accepted, watch };
   })();
   inFlight.set(key, { completion, controller });
   void completion.catch(finish);

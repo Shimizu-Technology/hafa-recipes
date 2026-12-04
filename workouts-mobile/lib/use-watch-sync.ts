@@ -22,7 +22,8 @@ export function useWatchSync(store: TrainingStore | null, ready: boolean) {
   const generation = enrollment?.generation;
   const enabled = !!watchBridge && !!generation && !!enrollment?.enrolled;
   const libraryKey = useMemo(() => [owner, "library", "search", generation] as const, [owner, generation]);
-  const publisher = useMemo(() => createWatchPublisher(owner, generation ?? 0, localDrafts), [owner, generation, localDrafts, storage]);
+  const plansEpoch = watchPlansEpoch();
+  const publisher = useMemo(() => createWatchPublisher(owner, generation ?? 0, localDrafts), [owner, generation, localDrafts, storage, plansEpoch]);
   const activePublisher = useRef<typeof publisher | null>(publisher);
   useLayoutEffect(() => {
     activePublisher.current = publisher;

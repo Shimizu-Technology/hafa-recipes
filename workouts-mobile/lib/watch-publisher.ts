@@ -10,6 +10,8 @@ type Pending = Accepted & { sequence: number; status?: WatchSaveStatus; attempt?
 
 export function createWatchPublisher(owner: string, generation: number, storage: ReturnType<typeof drafts>) {
   const overlay = new Map<string, Pending>();
+  // Keep dates after the matching library revision retires the Save overlay.
+  const savedClassDates = new Map<string, string>();
   let authoritative: Workout[] = [];
   let captures: Promise<unknown> = Promise.resolve();
   let pins: Promise<unknown> = Promise.resolve();
@@ -49,6 +51,7 @@ export function createWatchPublisher(owner: string, generation: number, storage:
         }
         saved = { ...accepted, workout: known, sequence: 0 };
         overlay.set(id, saved);
+        if (known.programming?.date) savedClassDates.set(id, known.programming.date);
       }
       if (!lease) return;
       const inputs = options.read();
@@ -56,7 +59,14 @@ export function createWatchPublisher(owner: string, generation: number, storage:
         item, workout: [...inputs.library, ...authoritative].reduce(
           (newest, w) => w.id === newest.id && w.revision > newest.revision ? w : newest, item.workout),
       }));
-      const snapshot = planContext({ ...inputs, priority: items.map(({ workout }) => workout) });
+      for (const [id, lastDate] of savedClassDates) {
+        const date = inputs.library.find(w => w.id === id)?.programming?.date ?? lastDate;
+        if (date < inputs.today) savedClassDates.delete(id);
+        else if (date !== lastDate) savedClassDates.set(id, date);
+      }
+      const snapshot = planContext({
+        ...inputs, priority: items.map(({ workout }) => workout), savedClassDates,
+      });
       return { lease, items, saved, snapshot };
     });
     captures = capture;

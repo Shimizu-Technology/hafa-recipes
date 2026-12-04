@@ -98,6 +98,33 @@ it("prioritizes simultaneous Saves over a full context and preserves class date 
   expect(latest.plans.length).toBeLessThan(22);
 });
 
+it("keeps a saved class ahead of lower-priority plans after the library takes over", async () => {
+  const f = setup();
+  const saved = { ...workout, programming: { ...workout.programming!, date: "2026-11-18" } };
+  const finish = vi.fn(async () => {});
+  await expect(f.publisher.publish({ ...f.options, accepted: { workout: saved, finish } })).resolves.toBe("queued");
+  const fillers = Array.from({ length: 20 }, (_, index) => ({ ...workout, id: `other-${index}` }));
+  const library = [...fillers, saved];
+  f.publisher.observeLibrary(library);
+  f.setLibrary(library);
+  // Keep the control context identical except for the publisher's Save history.
+  const control = setup(library);
+  await control.publisher.publish(control.options);
+  const ids = (latest: ReturnType<typeof f.latest>) => latest.plans.map((plan: { source: { workout_id: string } }) => plan.source.workout_id);
+  const unpinned = ids(control.latest());
+  expect(unpinned).not.toContain(saved.id);
+
+  await f.publisher.publish(f.options);
+  const pinned = ids(f.latest());
+  expect(pinned[0]).toBe(saved.id);
+  expect(pinned.slice(1)).toEqual(unpinned.slice(0, -1));
+  expect(new TextEncoder().encode(JSON.stringify(f.latest())).length).toBeLessThan(16 * 1024);
+  expect(finish).toHaveBeenCalledOnce();
+
+  await f.publisher.publish({ ...f.options, read: () => ({ ...f.options.read(), today: "2026-11-19" }) });
+  expect(ids(f.latest())).not.toContain(saved.id);
+});
+
 it("follows a third publication when the second supersedes a Save but also loses its lease", async () => {
   const f = setup();
   const firstArrived = deferred(), rejectFirst = deferred();

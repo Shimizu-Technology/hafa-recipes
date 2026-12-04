@@ -120,6 +120,7 @@ interface RequestOptions {
   signal?: AbortSignal;
   serializedBody?: boolean;
   foreground?(): boolean;
+  beforeDispatch?(): Promise<void>;
 }
 function workoutRecord(row: RecordEnvelope<Workout>): Workout {
   return {
@@ -245,6 +246,10 @@ export function createWorkoutsApi(
       if (options.generation != null) headers["X-Workouts-Generation"] = String(options.generation);
       if (options.revision != null) headers["If-Match"] = `"${options.revision}"`;
       if (options.creationKey) headers["Idempotency-Key"] = options.creationKey;
+      if (options.beforeDispatch) {
+        await bounded(options.beforeDispatch);
+        guardAccount();
+      }
       const response = await bounded(() => transport(
         `${base.replace(/\/$/, "")}${path.startsWith("/api/") ? path : `/api/v1/workouts${path}`}`,
         {
@@ -302,9 +307,11 @@ export function createWorkoutsApi(
     }
     throw new ApiError("This library is too large to load at once. Contact support.", 0);
   }
-  async function acceptImportBody(id: string, body: string, generation: number, signal?: AbortSignal, foreground?: () => boolean) {
+  async function acceptImportBody(
+    id: string, body: string, generation: number, signal?: AbortSignal, foreground?: () => boolean, beforeDispatch?: () => Promise<void>,
+  ) {
     return workoutRecord((await request<RecordEnvelope<Workout>>(
-      `/imports/${encodeURIComponent(id)}/accept`, "POST", body, { generation, signal, foreground, serializedBody: true },
+      `/imports/${encodeURIComponent(id)}/accept`, "POST", body, { generation, signal, foreground, beforeDispatch, serializedBody: true },
     )).data);
   }
 

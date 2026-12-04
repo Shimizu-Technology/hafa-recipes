@@ -29,6 +29,8 @@ const fixture = vi.hoisted(() => ({
   cancelImport: vi.fn(),
   acceptImport: vi.fn(),
   publishSaved: vi.fn(),
+  beginClassSave: vi.fn(),
+  acceptClassBody: vi.fn(),
   importSource: vi.fn(),
   saveProfile: vi.fn(),
   updateWorkout: vi.fn(),
@@ -66,6 +68,7 @@ const fixture = vi.hoisted(() => ({
   foreground: new Set<(state: string) => void>(),
   os: "android", nativeSharing: false, nativeCaptures: vi.fn(), nativeAck: vi.fn(), clipboard: vi.fn()
 }));
+vi.mock("./class-save-background", () => ({ beginClassSaveBackground: fixture.beginClassSave }));
 vi.mock("@/lib/context", () => {
   const storage = {
     isCurrent: () => fixture.current,
@@ -113,10 +116,7 @@ vi.mock("@/lib/context", () => {
     importJob: fixture.importJob,
     cancelImport: fixture.cancelImport,
     acceptImport: fixture.acceptImport,
-    acceptImportBody: (id: string, raw: string, generation: number) => {
-      const body = JSON.parse(raw);
-      return fixture.acceptImport(id, body.workout, generation, !!body.is_public, body.acknowledge_warnings);
-    },
+    acceptImportBody: fixture.acceptClassBody,
     importSource: fixture.importSource,
     saveProfile: fixture.saveProfile,
     saveProfileSnapshot: async (...args: unknown[]) => {
@@ -346,6 +346,12 @@ beforeEach(() => {
   fixture.intent = { webUrl: "", text: "", files: [] };
   for (const value of Object.values(fixture)) if (vi.isMockFunction(value)) value.mockReset();
   fixture.publishSaved.mockResolvedValue(undefined);
+  fixture.beginClassSave.mockResolvedValue(() => {});
+  fixture.acceptClassBody.mockImplementation(async (id, raw, generation, _signal, _foreground, beforeDispatch) => {
+    await beforeDispatch?.();
+    const body = JSON.parse(raw);
+    return fixture.acceptImport(id, body.workout, generation, !!body.is_public, body.acknowledge_warnings);
+  });
   fixture.aiConsent.mockResolvedValue({ accepted: true, disclosure_version: 1 });
   fixture.capabilities.mockResolvedValue({ imports: true, limits: { successful_or_pending_imports_per_rolling_day: 3 } });
   fixture.publishingRequired = false; fixture.publishingAgreed = true;
@@ -3400,6 +3406,66 @@ it.each([
   }
   expect(cache.getQueryData([fixture.owner, "workout", "saved-class", 1])).toMatchObject({ id: "saved-class", revision: 1 });
   expect(fixture.replace).toHaveBeenCalledWith({ pathname: "/workout/[id]", params: { id: "saved-class", watchSave: delayedStatus ?? "queued" } });
+});
+
+it.each(["committed", "never sent", "unknown"])("preserves a class edit after Save expires (%s)", async outcome => {
+  const id = "class-job", edited = { ...nov17Class, title: "Corrected class" };
+  const saved = { ...nov17Class, id: "saved-class" };
+  const editKey = draftKey(fixture.owner, "import-edit:1:class-job");
+  const saveKey = draftKey(fixture.owner, "class-save:1:class-job");
+  const job = { id, generation: 1, status: "ready", result: {
+    status: "ready", workout: nov17Class, source: { platform: "text", channels: [], coverage_notes: [] }, warnings: [], evidence: [],
+  } };
+  fixture.params = { id };
+  fixture.importJob.mockResolvedValue(job);
+  fixture.importSource.mockResolvedValue({ kind: "text", class_parts: true, text: "class" });
+  fixture.publishSaved.mockImplementation(async (_saved, _signal, finish) => { await finish(); });
+  let expire!: () => void;
+  fixture.beginClassSave.mockImplementationOnce(async (controller: AbortController) => {
+    expire = () => controller.abort();
+    if (outcome === "never sent") expire();
+    return () => {};
+  });
+  if (outcome !== "never sent") fixture.acceptImport.mockImplementationOnce(async () => { expire(); return saved; });
+  await mount(ImportReview);
+  await click("Save workout");
+  const original = JSON.parse(fixture.map.get(saveKey)!);
+  expect(original.accepted).toBeUndefined();
+  expect(JSON.parse(original.body).workout.title).toBe(nov17Class.title);
+
+  await click("Correct workout details");
+  await act(async () => nodes("WorkoutEditor")[0].props.onChange(edited));
+  await settle();
+  expect(JSON.parse(fixture.map.get(editKey)!)).toMatchObject({ title: edited.title });
+  const response = deferred<typeof saved>();
+  fixture.acceptImport.mockReturnValueOnce(response.promise);
+  await click("Save workout");
+  expect(fixture.map.has(editKey)).toBe(true);
+  expect(fixture.replace).not.toHaveBeenCalled();
+  if (outcome === "unknown") response.reject(Error("No connection"));
+  else response.resolve(outcome === "committed" ? saved : { ...saved, title: edited.title });
+  await settle();
+
+  const bodies = fixture.acceptClassBody.mock.calls.map(([, raw]) => raw);
+  if (outcome === "never sent") {
+    expect(bodies).toHaveLength(1);
+    expect(JSON.parse(bodies[0]).workout.title).toBe(edited.title);
+    expect(fixture.map.has(editKey)).toBe(false);
+    expect(fixture.replace).toHaveBeenCalledWith({ pathname: "/workout/[id]", params: { id: saved.id } });
+  } else {
+    expect(bodies).toEqual([original.body, original.body]);
+    expect(JSON.parse(fixture.map.get(editKey)!)).toMatchObject({ title: edited.title });
+    expect(fixture.replace).not.toHaveBeenCalled();
+    if (outcome === "committed") {
+      expect(JSON.stringify(renderer!.toJSON())).toContain("This class was already saved; your changes weren't applied");
+      await click("Check details");
+      expect(fixture.push).toHaveBeenCalledWith({ pathname: "/edit-workout/[id]", params: { id: saved.id, review: "1" } });
+      expect(fixture.map.has(saveKey)).toBe(false);
+    } else {
+      expect(JSON.stringify(renderer!.toJSON())).toContain("No connection");
+      expect(JSON.parse(fixture.map.get(saveKey)!)).toMatchObject({ body: original.body });
+    }
+  }
 });
 
 it("Safari WodUp visible text becomes a private class draft rather than a URL import", async () => {

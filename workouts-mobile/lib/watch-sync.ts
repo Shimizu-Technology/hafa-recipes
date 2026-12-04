@@ -44,7 +44,7 @@ export function watchPlan(workout: Workout, source: SessionSource, account: stri
   return plan;
 }
 export function planContext(options: { account: string; units: string; today: string; programs: Program[];
-  library: Workout[]; state?: TrainingState; leadIn: number; priority?: Workout[] }) {
+  library: Workout[]; state?: TrainingState; leadIn: number; priority?: Workout[]; savedClassDates?: ReadonlyMap<string, string> }) {
   const next = new Date(`${options.today}T12:00:00Z`); next.setUTCDate(next.getUTCDate() + 2);
   const through = next.toISOString().slice(0, 10);
   const entries: Array<{ plan: WatchPlan; workout: Workout }> = [];
@@ -59,7 +59,10 @@ export function planContext(options: { account: string; units: string; today: st
       add(s.workout, { program_id: p.id, program_revision: p.revision, program_session_id: s.id }, s.date);
   for (const w of options.library) if (w.programming?.date && w.programming.date >= options.today && w.programming.date <= through)
     add(w, { workout_id: w.id, workout_revision: w.revision }, w.programming.date);
-  entries.sort((a, b) => (a.plan.date ?? "").localeCompare(b.plan.date ?? ""));
+  const savedClassPriority = ({ source }: WatchPlan) =>
+    Number(!!source && "workout_id" in source && !!options.savedClassDates?.has(source.workout_id));
+  entries.sort((a, b) => savedClassPriority(b.plan) - savedClassPriority(a.plan) ||
+    (a.plan.date ?? "").localeCompare(b.plan.date ?? ""));
   const priority = new Set(options.priority?.map(w => w.id));
   const scheduled = entries.splice(0).filter(({ plan }) => !plan.source || !priority.has(sourceKey(plan.source)));
   for (const w of options.priority ?? [])
