@@ -97,6 +97,99 @@ async def grocery_measure(
     return GroceryMeasureResponse(available=True, weeks=weeks)
 
 
+MAX_EVIDENCE_SUMMARY_WINDOW = timedelta(days=366)
+
+
+class ExtractionEvidenceSummaryResponse(BaseModel):
+    window_start: datetime
+    window_end: datetime
+    eligible_recipe_count: int
+    excluded_recipe_count: int
+    ingredient_count: int
+    missing_quantity_count: int
+    missing_quantity_rate: float | None
+
+
+def _usable_assessment_counts(
+    ingredient_count: object, missing_count: object
+) -> tuple[int, int] | None:
+    if (
+        type(ingredient_count) is not int
+        or type(missing_count) is not int
+        or ingredient_count <= 0
+        or missing_count < 0
+        or missing_count > ingredient_count
+    ):
+        return None
+    return ingredient_count, missing_count
+
+
+@router.get(
+    "/extraction-evidence/summary",
+    response_model=ExtractionEvidenceSummaryResponse,
+    dependencies=[Depends(require_admin)],
+)
+async def extraction_evidence_summary(
+    start: datetime = Query(..., description="Inclusive timezone-aware window start"),
+    end: datetime = Query(..., description="Exclusive timezone-aware window end"),
+    db: AsyncSession = Depends(get_db),
+) -> ExtractionEvidenceSummaryResponse:
+    if start.tzinfo is None or start.utcoffset() is None:
+        raise HTTPException(status_code=422, detail="start must include a timezone offset")
+    if end.tzinfo is None or end.utcoffset() is None:
+        raise HTTPException(status_code=422, detail="end must include a timezone offset")
+    start_utc = start.astimezone(timezone.utc)
+    end_utc = end.astimezone(timezone.utc)
+    if end_utc <= start_utc:
+        raise HTTPException(status_code=422, detail="end must be after start")
+    if end_utc - start_utc > MAX_EVIDENCE_SUMMARY_WINDOW:
+        raise HTTPException(
+            status_code=422,
+            detail=f"window cannot exceed {MAX_EVIDENCE_SUMMARY_WINDOW.days} days",
+        )
+
+    rows = (
+        await db.execute(
+            select(
+                Recipe.extraction_evidence["assessment"]["ingredientCount"],
+                Recipe.extraction_evidence["assessment"]["missingQuantityCount"],
+            ).where(
+                Recipe.created_at >= start_utc,
+                Recipe.created_at < end_utc,
+                Recipe.source_type != "manual",
+                or_(
+                    Recipe.extraction_method.is_(None),
+                    Recipe.extraction_method != "manual",
+                ),
+            )
+        )
+    ).all()
+
+    eligible_recipe_count = 0
+    excluded_recipe_count = 0
+    total_ingredients = 0
+    total_missing = 0
+    for ingredient_count, missing_count in rows:
+        counts = _usable_assessment_counts(ingredient_count, missing_count)
+        if counts is None:
+            excluded_recipe_count += 1
+            continue
+        eligible_recipe_count += 1
+        total_ingredients += counts[0]
+        total_missing += counts[1]
+
+    rate = (total_missing / total_ingredients) if total_ingredients > 0 else None
+    return ExtractionEvidenceSummaryResponse(
+        window_start=start_utc,
+        window_end=end_utc,
+        eligible_recipe_count=eligible_recipe_count,
+        excluded_recipe_count=excluded_recipe_count,
+        ingredient_count=total_ingredients,
+        missing_quantity_count=total_missing,
+        missing_quantity_rate=rate,
+    )
+
+
 class AdminReason(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
