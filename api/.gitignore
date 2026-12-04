@@ -38,3 +38,6 @@ downloads/
 Thumbs.db
 
 instagram_cookies.txt
+
+# Local permissioned real-import eval fixtures and reports (never commit)
+evals/local/
