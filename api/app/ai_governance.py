@@ -2,23 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import math
 import re
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Iterator
 from uuid import UUID, uuid4
 
-from sqlalchemy import text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.domains.workouts import spend
 from app.public_identity import public_contributor_id
 
 logger = logging.getLogger("hafa.ai")
@@ -220,11 +222,13 @@ async def record_ai_invocation(
     invocation_id: UUID | None = None,
     workouts_usage: bool = False,
     audio_duration_seconds: float | None = None,
+    spend_dispatch: spend.Dispatch | None = None,
 ) -> None:
     """Persist and log only allowlisted operational metadata."""
 
     from app.db import AsyncSessionLocal
     from app.models.ai import AIInvocation
+    from app.models.identity import AppUser
 
     context = current_ai_context()
     usage = extract_token_usage(response)
@@ -287,9 +291,16 @@ async def record_ai_invocation(
     }
     if audio_duration_seconds is not None:
         safe_log["audio_duration_seconds"] = audio_duration_seconds
-    logger.info(json.dumps(safe_log, separators=(",", ":"), sort_keys=True))
+    saved = False
+    timeout = asyncio.timeout(spend.WRITE_TIMEOUT) if workouts_usage else nullcontext()
     try:
-        async with AsyncSessionLocal() as db:
+        async with timeout, AsyncSessionLocal() as db:
+            if workouts_usage and context.user_id and await db.scalar(
+                select(AppUser.id).where(AppUser.id == context.user_id)
+                .with_for_update(read=True, key_share=True)
+            ) is None:
+                values.update(user_id=None, job_id=None, request_id=str(uuid4()))
+                safe_log.update(user=None, job_id=None, request_id=values["request_id"])
             if invocation_id is None:
                 db.add(AIInvocation(**values))
             else:
@@ -298,18 +309,24 @@ async def record_ai_invocation(
                     AIInvocation.capability == capability, AIInvocation.status == "started",
                 ).values(**values))
             await db.commit()
+            saved = True
     except Exception as exc:
         logger.warning(
             json.dumps(
                 {
                     "event": "ai_provenance_write_failed",
-                    "request_id": context.request_id,
+                    "request_id": values["request_id"],
                     "error_code": type(exc).__name__,
                 },
                 separators=(",", ":"),
                 sort_keys=True,
             )
         )
+
+    finally:
+        if spend_dispatch:
+            await spend_dispatch.settle(cost, provenance_saved=saved)
+    logger.info(json.dumps(safe_log, separators=(",", ":"), sort_keys=True))
 
 
 class AIInvocationTracker:
@@ -351,6 +368,7 @@ class AIInvocationTracker:
         self.extra_cost_microusd = 0
         self.require_dispatch = require_dispatch
         self.workouts_usage = workouts_usage
+        self._spend_dispatch: spend.Dispatch | None = None
         self._dispatched = False
         self._audio_duration_seconds: float | None = None
         self._started = 0.0
@@ -363,6 +381,14 @@ class AIInvocationTracker:
 
     async def mark_dispatched(self, _request, *, audio_duration_seconds: float | None = None) -> None:
         """HTTPX request hook, called after request preparation and before transport."""
+        if self.workouts_usage and not self._dispatched:
+            coverage_start = get_settings().workouts_spend_coverage_start
+            dispatched_at = spend.now()
+            if coverage_start is not None and dispatched_at >= coverage_start:
+                self._spend_dispatch = spend.Dispatch(
+                    self.capability, self.model, audio_duration_seconds, dispatched_at, coverage_start,
+                )
+                await self._spend_dispatch.mark()
         self._dispatched = True
         self._audio_duration_seconds = audio_duration_seconds
 
@@ -390,6 +416,8 @@ class AIInvocationTracker:
     async def __aexit__(self, exc_type, exc, traceback) -> bool:
         """Persist privacy-safe provenance and never suppress caller errors."""
 
+        if not self._dispatched and self._spend_dispatch:
+            await self._spend_dispatch.retire()
         if self.require_dispatch and not self._dispatched:
             return False
         if exc is not None and self.error_code == "unclassified_provider_error":
@@ -401,6 +429,7 @@ class AIInvocationTracker:
             accounting = {
                 "workouts_usage": True,
                 "audio_duration_seconds": self._audio_duration_seconds,
+                "spend_dispatch": self._spend_dispatch if self._dispatched else None,
             }
         await record_ai_invocation(
             capability=self.capability,

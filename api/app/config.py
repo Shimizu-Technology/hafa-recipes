@@ -4,7 +4,7 @@ from math import isfinite
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AwareDatetime, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 UNSUPPORTED_ASYNCPG_QUERY_PARAMS = frozenset({"sslmode", "channel_binding"})
@@ -239,6 +239,7 @@ class Settings(BaseSettings):
     workouts_ai_max_attempt_microusd: int = Field(
         default=5_000_000, ge=1, le=5_000_000
     )
+    workouts_spend_coverage_start: AwareDatetime | None = None
     workouts_ai_budget_database_url: SecretStr | None = None
     workouts_share_encryption_key: str | None = None
     workouts_development_ai_api_key: SecretStr | None = None
