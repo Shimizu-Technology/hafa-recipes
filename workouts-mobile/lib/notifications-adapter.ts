@@ -1,5 +1,7 @@
 import { Platform, Linking } from "react-native";
 import type { LocalNotifications, NotificationIntent } from "./reminders";
+// A repeating request reuses its identifier. The delivery date distinguishes each morning.
+const handledMorning = new Map<string, number>();
 let activeScope: string | null = null;
 export function notificationOwner(scope: string | null) {
   activeScope = scope;
@@ -53,7 +55,7 @@ export async function nativeNotifications(): Promise<LocalNotifications> {
             !item.identifier.startsWith("hafa-workouts:v1:") ||
             typeof data?.owner_scope !== "string" ||
             typeof data.fingerprint !== "string" ||
-            !["rest", "routine"].includes(String(data.kind))
+            !["rest", "routine", "morning"].includes(String(data.kind))
           )
             return [];
           return [{ ...data, id: item.identifier } as unknown as NotificationIntent];
@@ -63,8 +65,10 @@ export async function nativeNotifications(): Promise<LocalNotifications> {
         await notifications.scheduleNotificationAsync({
           identifier: intent.id,
           content: {
-            title: intent.kind === "rest" ? "Your rest timer finished" : "Time for your Håfa routine",
-            body: "Open Håfa Workouts when you are ready.",
+            title: intent.kind === "morning" ? "Today’s class" :
+              intent.kind === "rest" ? "Your rest timer finished" : "Time for your Håfa routine",
+            body: intent.kind === "morning" ? "Open Håfa Workouts to import today’s class." :
+              "Open Håfa Workouts when you are ready.",
             sound: "default",
             data: { ...intent },
           },
@@ -72,8 +76,9 @@ export async function nativeNotifications(): Promise<LocalNotifications> {
             intent.kind === "rest"
               ? { type: notifications.SchedulableTriggerInputTypes.DATE, date: new Date(intent.until!), channelId }
               : {
-                  type: notifications.SchedulableTriggerInputTypes.WEEKLY,
-                  weekday: intent.weekday!,
+                  ...(intent.kind === "morning"
+                    ? { type: notifications.SchedulableTriggerInputTypes.DAILY }
+                    : { type: notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: intent.weekday! }),
                   hour: intent.hour!,
                   minute: intent.minute!,
                   channelId,
@@ -91,7 +96,9 @@ export async function observeNotificationResponses(scope: string, onResponse: (i
   if (Platform.OS === "web") return () => {};
   try {
     const notifications = await import("expo-notifications");
+    let listening = true;
     const handle = (response: Awaited<ReturnType<typeof notifications.getLastNotificationResponseAsync>>) => {
+      if (!listening) return;
       const request = response?.notification.request;
       const data = request?.content.data;
       if (
@@ -100,13 +107,22 @@ export async function observeNotificationResponses(scope: string, onResponse: (i
         activeScope === scope &&
         typeof data.kind === "string"
       ) {
+        if (data.kind === "morning" && response) {
+          if (response.actionIdentifier !== notifications.DEFAULT_ACTION_IDENTIFIER) return;
+          const date = response.notification.date;
+          if (date <= (handledMorning.get(request.identifier) ?? -Infinity)) return;
+          handledMorning.set(request.identifier, date);
+        }
         onResponse({ ...data, id: request.identifier } as unknown as NotificationIntent);
-        void notifications.clearLastNotificationResponseAsync();
+        void notifications.clearLastNotificationResponseAsync().catch(() => undefined);
       }
     };
-    handle(await notifications.getLastNotificationResponseAsync());
     const subscription = notifications.addNotificationResponseReceivedListener(handle);
-    return () => subscription.remove();
+    void notifications.getLastNotificationResponseAsync().then(handle).catch(() => undefined);
+    return () => {
+      listening = false;
+      subscription.remove();
+    };
   } catch {
     return () => {};
   }

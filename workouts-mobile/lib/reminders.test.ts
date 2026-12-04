@@ -139,3 +139,100 @@ it("the countdown saves when it's picked, keeps the other choices and schedules 
   await expect(f.controller.setLeadIn(7)).rejects.toThrow("Choose a countdown of off, 3, 5 or 10 seconds.");
   expect(f.controller.snapshot().settings.lead_in_seconds).toBe(0);
 });
+
+const morning = { hour: 7, minute: 15 };
+
+it("starts off and requests notification permission only when saving the morning reminder on", async () => {
+  const f = fixture();
+  f.permission("denied");
+  await f.controller.load();
+  expect(f.controller.snapshot().settings.morning).toBeFalsy();
+  await f.controller.saveMorning(null);
+  await f.controller.resume();
+  expect(f.adapter.permission).not.toHaveBeenCalledWith(true);
+  expect(f.pending.size).toBe(0);
+
+  vi.mocked(f.adapter.permission).mockImplementation(async (request) => request ? "granted" : "denied");
+  await f.controller.saveMorning(morning);
+  expect(vi.mocked(f.adapter.permission).mock.calls.filter(([request]) => request)).toEqual([[true]]);
+  expect([...f.pending.values()]).toEqual([expect.objectContaining({ kind: "morning", ...morning })]);
+});
+
+it("edits the morning time in place and leaves the existing alert choices intact", async () => {
+  const f = fixture();
+  await f.controller.load();
+  const otherSettings = { ...defaultReminderSettings(), weekly_enabled: true, days: [1] };
+  await f.controller.save(otherSettings);
+  vi.mocked(f.adapter.permission).mockClear();
+  await f.controller.saveMorning(morning);
+  const original = [...f.pending.values()].find(({ kind }) => kind === "morning")!;
+  await f.controller.saveMorning({ hour: 8, minute: 30 });
+  expect(f.adapter.cancel).toHaveBeenCalledWith(original.id);
+  expect(f.pending.size).toBe(2);
+  expect(f.pending.get(original.id)).toMatchObject({ hour: 8, minute: 30 });
+  expect(f.adapter.permission).not.toHaveBeenCalledWith(true);
+
+  await f.controller.save(otherSettings);
+  const restored = createReminders(f.deps);
+  await restored.load();
+  expect(restored.snapshot().settings.morning).toEqual({ hour: 8, minute: 30 });
+});
+
+it("disables and cancels the saved morning reminder without requesting permission", async () => {
+  const f = fixture();
+  await f.controller.load();
+  await f.controller.saveMorning(morning);
+  const [intent] = f.pending.values();
+  await f.controller.saveMorning(null);
+  expect(f.adapter.cancel).toHaveBeenCalledWith(intent.id);
+  expect(f.pending.size).toBe(0);
+  expect(f.controller.snapshot().settings.morning).toBeNull();
+  expect(f.adapter.permission).not.toHaveBeenCalledWith(true);
+});
+
+it("cancels an outstanding morning reminder during the sign-out cleanup", async () => {
+  const f = fixture();
+  await f.controller.load();
+  await f.controller.saveMorning(morning);
+  const [intent] = f.pending.values();
+  f.owner(null);
+  await f.controller.cleanupOwned();
+  expect(f.adapter.cancel).toHaveBeenCalledWith(intent.id);
+  expect(f.pending.size).toBe(0);
+});
+
+it("keeps the morning reminder off on denial and provides the device Settings path", async () => {
+  const f = fixture();
+  f.permission("denied");
+  await f.controller.load();
+  await expect(f.controller.saveMorning(morning)).rejects.toThrow(
+    "The morning reminder is off. Allow notifications for Håfa Workouts in Settings"
+  );
+  expect(f.controller.snapshot().settings.morning).toBeNull();
+  expect(f.adapter.schedule).not.toHaveBeenCalled();
+  await f.controller.openSettings();
+  expect(f.adapter.openSettings).toHaveBeenCalledOnce();
+});
+
+it("reconciles a timezone change at the same wall-clock time without a second alert", async () => {
+  const f = fixture();
+  const formatter = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions");
+  const options = Intl.DateTimeFormat().resolvedOptions();
+  try {
+    formatter.mockReturnValue({ ...options, timeZone: "Pacific/Guam" });
+    await f.controller.load();
+    await f.controller.saveMorning(morning);
+    const [original] = f.pending.values();
+    formatter.mockReturnValue({ ...options, timeZone: "America/Los_Angeles" });
+    await f.controller.resume();
+    expect(f.adapter.cancel).toHaveBeenCalledWith(original.id);
+    expect(f.pending.size).toBe(1);
+    expect(f.pending.get(original.id)).toMatchObject({
+      ...morning,
+      fingerprint: expect.stringContaining("America/Los_Angeles"),
+    });
+    expect(f.adapter.permission).not.toHaveBeenCalledWith(true);
+  } finally {
+    formatter.mockRestore();
+  }
+});
