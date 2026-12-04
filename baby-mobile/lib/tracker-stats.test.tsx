@@ -15,7 +15,7 @@ vi.mock("@/lib/care-stats", () => import("./care-stats"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/contractions", () => import("./contractions"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
-const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Notice: "Notice", Section: "Section", fonts: {}, useColors: () => ({ progressFill: "#E0A894" }) }));
+const ui = vi.hoisted(() => ({ QuietRow: "QuietRow", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Notice: "Notice", Section: "Section", fonts: {}, useColors: () => ({ progressFill: "#E0A894", muted: "#B5A39A" }) }));
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 import { TrackerStats } from "../components/tracker-stats";
@@ -38,6 +38,34 @@ beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(con
   mock.baby = { state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } } };
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("Diaper colors", () => {
+  it("shows one row per day with one mark per counted color, spoken counts, and the static note", async () => {
+    await mount(answer([
+      day("2026-11-02", false, { diapers: { count: 0, pee: 0, poo: 0, dry: 0, color_counts: {} } }),
+      day("2026-11-03", false, { diapers: { count: 4, pee: 0, poo: 4, dry: 0, color_counts: { yellow: 2, green: 1 } } }),
+      day(today, true, { diapers: { count: 1, pee: 0, poo: 1, dry: 0, color_counts: { black: 1 } } }),
+    ]));
+    const title = renderer!.root.find((n) => String(n.type) === "Copy" && n.props.children === "Diaper colors");
+    const history = title.parent!;
+    const rows = history.findAll((n) => String(n.type) === "View" && n.props.accessible);
+    const monday = new Date(2026, 10, 2).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    const tuesday = new Date(2026, 10, 3).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    const wednesday = new Date(2026, 10, 4).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    expect(rows.map((row) => row.props.accessibilityLabel)).toEqual([
+      `${monday}: No colors logged`, `${tuesday}: 1 green, 2 yellow`, `${wednesday}: 1 black`,
+    ]);
+    const marks = (row: typeof rows[number]) => row.findAll((n) => String(n.type) === "View" && n.props.style?.backgroundColor);
+    expect(marks(rows[0])).toHaveLength(0);
+    expect(marks(rows[1]).map((mark) => mark.props.style.backgroundColor)).toEqual(["#5E6B38", "#D8AE3F", "#D8AE3F"]);
+    expect(marks(rows[2]).map((mark) => mark.props.style)).toEqual([
+      expect.objectContaining({ backgroundColor: "#1A1512", borderColor: "#B5A39A", borderWidth: 1 }),
+    ]);
+    expect(history.children.at(-1)).toMatchObject({ props: {
+      children: "Tell your pediatrician about white or very pale stools (log as White), red stools, or stools still black after the first few days.",
+    } });
+  });
+});
 
 describe("with little or nothing logged", () => {
   it("says nothing's there, with no charts, when nothing was logged", async () => {

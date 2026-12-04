@@ -8,7 +8,7 @@ import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
 import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, stepAmount, updateCare, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
-import { careSummary, contentWords, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture } from "@/lib/care-format";
+import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, finishFeed, startFeed, switchFeed, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
@@ -37,7 +37,6 @@ const placeBack = (current: Saved | null) => (current?.faded ? null : current);
 export function usePlaceBackOnLeaving(setSaved: (change: typeof placeBack) => void) {
   useFocusEffect(useCallback(() => () => setSaved(placeBack), []));
 }
-type PoopColor = NonNullable<BabyRecord["data"]["color"]>;
 type Texture = NonNullable<BabyRecord["data"]["texture"]>;
 type TextureFollow = {
   texture?: Texture | null;
@@ -45,10 +44,7 @@ type TextureFollow = {
   onTexture?: (value: Texture | null) => void;
   onTextureNote?: (note: string) => void;
 };
-const swatches: { label: string; value?: PoopColor; fill?: string }[] = [
-  { label: "Black", value: "black", fill: "#1A1512" }, { label: "Green", value: "green", fill: "#5E6B38" }, { label: "Yellow", value: "yellow", fill: "#D8AE3F" },
-  { label: "Brown", value: "brown", fill: "#7A5230" }, { label: "Red", value: "red", fill: "#B3392F" }, { label: "White", value: "white", fill: "#F7F3EA" }, { label: "Other" },
-];
+const swatches: { label: string; value?: PoopColor; fill?: string }[] = [...diaperColorSwatches, { label: "Other" }];
 const diaperChoices = [{ label: "Pee", type: "wet" }, { label: "Poo", type: "dirty" }, { label: "Both", type: "both" }, { label: "Dry", type: "dry" }] as const;
 type DiaperType = (typeof diaperChoices)[number]["type"];
 

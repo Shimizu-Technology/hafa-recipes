@@ -1,12 +1,14 @@
 import type { BabyRecord, DeviceState, Kind } from "./models";
+import { diaperColorSwatches, type PoopColor } from "./care-format";
 import { mutationRecordId, pendingRecords } from "./outbox";
 import { clockIn, dayRange, keyDate, recordDay, type CareDay } from "./tracker";
 import { trackerFor } from "./trackers";
 
 /** One range as the API works it out. Every number here comes from `GET /care/stats`. */
-export interface StatsDay extends Omit<CareDay, "dots" | "feeding" | "sleep"> {
+export interface StatsDay extends Omit<CareDay, "dots" | "feeding" | "sleep" | "diapers"> {
   partial: boolean;
   feeding: { count: number; left: number; right: number; both: number; bottle_ml: number; bottle_oz: number; breast_minutes: number };
+  diapers: CareDay["diapers"] & { color_counts?: Partial<Record<PoopColor, number>> };
   sleep: { total_minutes: number; longest_minutes: number; spans?: NonNullable<CareDay["sleep"]["spans"]> };
   contractions: { count: number; timed: number; average_seconds: number | null };
   kicks: { sessions: number; movements: number };
@@ -28,6 +30,13 @@ export interface CareStats {
   own?: { count: number; logs: OwnLog[] };
 }
 export type StatsChoice = { range: "24h" | "7d" | "30d" } | { range: "custom"; from: string; to: string };
+
+export function diaperColorsForDay({ diapers }: StatsDay) {
+  return diaperColorSwatches.flatMap(({ value, fill }) => {
+    const count = diapers.color_counts?.[value] ?? 0;
+    return count > 0 ? [{ color: value, fill, count }] : [];
+  });
+}
 
 export const statsRanges = [{ label: "24 hours", value: "24h" }, { label: "7 days", value: "7d" }, { label: "30 days", value: "30d" }, { label: "Custom", value: "custom" }];
 const maxCustomDays = 92;
