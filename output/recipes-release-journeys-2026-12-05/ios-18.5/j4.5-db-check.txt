@@ -1,0 +1,6 @@
+ chst_today | chst_week_start |               list_id                | planned_entries_this_week | remaining_grocery_items | remaining_checked_items | checkoffs_this_week | plan_origin_checkoffs_this_week 
+------------+-----------------+--------------------------------------+---------------------------+-------------------------+-------------------------+---------------------+---------------------------------
+ 2026-12-05 | 2026-11-30      | 4843fe0e-a813-410e-b6ad-79e603421b0c |                         2 |                       2 |                       0 |                   1 |                               1
+(1 row)
+
+
