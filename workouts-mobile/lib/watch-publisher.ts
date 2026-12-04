@@ -3,8 +3,10 @@ import type { Workout } from "./models";
 import type { WatchBridge } from "./watch-native";
 import { planContext, pruneWatchCatalog, type WatchCatalog } from "./watch-sync";
 
-export type WatchSaveStatus = "pending" | "cached" | "queued";
-type Pending = { workout: Workout; finish(): Promise<void> | undefined; durable: boolean };
+export type WatchSaveStatus = "pending" | "cached" | "queued" | "too_large";
+export type FinishWatchSave = (reason?: "watch-context-too-large") => Promise<void> | undefined;
+type Accepted = { workout: Workout; finish: FinishWatchSave };
+type Pending = Accepted & { sequence: number; status?: WatchSaveStatus; attempt?: Promise<unknown> };
 
 export function createWatchPublisher(owner: string, generation: number, storage: ReturnType<typeof drafts>) {
   const overlay = new Map<string, Pending>();
@@ -16,7 +18,7 @@ export function createWatchPublisher(owner: string, generation: number, storage:
   function observeLibrary(workouts: Workout[]) {
     authoritative = workouts;
     for (const [id, item] of overlay) {
-      if (item.durable && workouts.some(w => w.id === id && w.revision >= item.workout.revision)) overlay.delete(id);
+      if (item.status && workouts.some(w => w.id === id && w.revision >= item.workout.revision)) overlay.delete(id);
     }
   }
 
@@ -25,40 +27,45 @@ export function createWatchPublisher(owner: string, generation: number, storage:
     bridge: Pick<WatchBridge, "reservePlans" | "setPlans"> | null;
     read(): Parameters<typeof planContext>[0];
     upsert?(workout: Workout): void;
-    accepted?: Omit<Pending, "durable">;
+    accepted?: Accepted;
     pendingResults?: string[];
-  }): Promise<WatchSaveStatus> {
+  }): Promise<WatchSaveStatus | undefined> {
     const { bridge, current, accepted } = options;
-    // Do not let a later reservation read the cache while an earlier Save is
-    // still waiting to install its overlay. Pinning and transport can overlap.
+    // Serialize the reservation and snapshot read so later candidates see the Save overlay.
     const capture = captures.catch(() => undefined).then(async () => {
-      if (!current()) return null;
-      const lease = await bridge?.reservePlans?.(owner, generation).catch(() => null);
-      if (!current()) return null;
+      if (!current()) return;
+      const lease = await bridge?.reservePlans(owner, generation).catch(() => null);
+      if (!current()) return;
+      let saved: Pending | undefined;
       if (accepted) {
-        const saved = accepted.workout;
-        const known = [overlay.get(saved.id)?.workout, authoritative.find(w => w.id === saved.id)]
-          .reduce<Workout>((newest, w) => w && w.revision >= newest.revision ? w : newest, saved);
-        overlay.delete(saved.id);
-        overlay.set(saved.id, { ...accepted, workout: known, durable: false });
+        const id = accepted.workout.id;
+        const known = [overlay.get(id)?.workout, authoritative.find(w => w.id === id)]
+          .reduce<Workout>((newest, w) => w && w.revision >= newest.revision ? w : newest, accepted.workout);
         options.upsert?.(known);
+        overlay.delete(id);
+        if (!bridge) {
+          await accepted.finish();
+          return;
+        }
+        saved = { ...accepted, workout: known, sequence: 0 };
+        overlay.set(id, saved);
       }
-      if (!bridge || !lease) return null;
+      if (!lease) return;
       const inputs = options.read();
-      const captured = [...overlay.values()].reverse();
-      const priority = captured.map(({ workout }) => {
-        const fresh = inputs.library.find(w => w.id === workout.id && w.revision > workout.revision);
-        const fetched = authoritative.find(w => w.id === workout.id && w.revision > (fresh ?? workout).revision);
-        return fetched ?? fresh ?? workout;
-      });
-      return { lease, captured, priority, snapshot: planContext({ ...inputs, priority }) };
+      const items = [...overlay.values()].reverse().map(item => ({
+        item, workout: [...inputs.library, ...authoritative].reduce(
+          (newest, w) => w.id === newest.id && w.revision > newest.revision ? w : newest, item.workout),
+      }));
+      const snapshot = planContext({ ...inputs, priority: items.map(({ workout }) => workout) });
+      return { lease, items, saved, snapshot };
     });
     captures = capture;
     const candidate = await capture;
-    if (!candidate || !bridge) return "pending";
-    const { lease, captured, priority, snapshot } = candidate;
-    // Serialize the read/merge/write. Keys include the source revision, so a delayed
-    // candidate can add a historical pin but cannot change another revision's snapshot.
+    if (!bridge) return;
+    if (!candidate) return "pending";
+    const { lease, items, saved, snapshot } = candidate;
+    const included = new Set(Object.values(snapshot.catalog).map(w => `${w.id}:${w.revision}`));
+    const advertised = items.filter(({ workout }) => included.has(`${workout.id}:${workout.revision}`));
     const pin = pins.catch(() => undefined).then(async () => {
       if (!current()) return;
       const prior = await storage.load<WatchCatalog>(owner, catalogKey) ?? {};
@@ -67,25 +74,37 @@ export function createWatchPublisher(owner: string, generation: number, storage:
       if (current() && JSON.stringify(prior) !== JSON.stringify(next)) await storage.save(owner, catalogKey, next);
     });
     pins = pin;
-    await pin;
-    if (!current()) return "pending";
-    const result = await bridge.setPlans(snapshot.json, owner, generation, lease.epoch, lease.sequence);
-    if (!result.cached) return "pending";
-
-    const included = new Set(Object.values(snapshot.catalog).map(w => `${w.id}:${w.revision}`));
-    for (const [index, item] of captured.entries()) {
-      const w = priority[index];
-      if (!included.has(`${w.id}:${w.revision}`) || overlay.get(w.id) !== item || !current()) continue;
-      // The native cache retries the latest committed context on activation. Until it
-      // accepts transport, keep the journal too, so another pass still prioritizes it.
-      if (result.transportAccepted && !item.durable) {
-        item.durable = true;
-        await item.finish()?.catch(() => undefined);
+    const send = pin.then(async () => {
+      if (!current()) return "pending";
+      // An oversized class cannot fit even in an otherwise empty context.
+      for (const { item, workout } of items) {
+        if (!snapshot.oversized.has(workout) || overlay.get(workout.id) !== item || item.status) continue;
+        item.status = "too_large";
+        try {
+          await item.finish("watch-context-too-large");
+          if (overlay.get(workout.id) === item) overlay.delete(workout.id);
+        } catch { item.status = undefined; }
       }
-    }
-    observeLibrary(authoritative);
-    if (accepted && !priority.some(w => w.id === accepted.workout.id && included.has(`${w.id}:${w.revision}`))) return "pending";
-    return result.transportAccepted ? "queued" : "cached";
+      if (!current()) return "pending";
+      const result = await bridge.setPlans(snapshot.json, owner, generation, lease.epoch, lease.sequence);
+      if (!result.cached) return "pending";
+      const status = result.transportAccepted ? "queued" : "cached";
+      for (const { item, workout } of advertised) {
+        if (!current() || overlay.get(workout.id) !== item || item.sequence > lease.sequence) continue;
+        item.sequence = lease.sequence;
+        const firstWrite = !item.status;
+        item.status = status;
+        if (firstWrite) await item.finish()?.catch(() => undefined);
+      }
+      observeLibrary(authoritative);
+      return status;
+    });
+    for (const { item } of advertised) item.attempt = send;
+    if (!saved) return send;
+    await send.catch(() => undefined);
+    // A later candidate may have cached this class before our older lease was rejected.
+    if (!saved.status && saved.attempt !== send) await saved.attempt?.catch(() => undefined);
+    return saved.status ?? "pending";
   }
   return { observeLibrary, publish };
 }

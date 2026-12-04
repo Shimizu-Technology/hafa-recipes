@@ -1,4 +1,4 @@
-import { waitForWatchSave } from "./watch-publisher";
+import { beginClassSaveBackground } from "./class-save-background";
 import { recoverClassSaves, retireClassSave } from "./class-save";
 import { clearWatchPlans, resumeWatchSync } from "@/lib/watch-native";
 import { ActivityIndicator } from "react-native";
@@ -98,9 +98,10 @@ function OfflineProvider({
         foreground: () => AppState.currentState === "active", accept: api.acceptImportBody,
       };
       void recoverClassSaves(scope, async (entry, signal) => {
-        await waitForWatchSave(publishSaved.current(entry.accepted!, signal, () => retireClassSave(scope, entry)));
+        const status = await publishSaved.current(entry.accepted, signal, reason => retireClassSave(scope, entry, reason));
         if (current() && scope.foreground()) void cache.invalidateQueries({ queryKey: [owner, "library"] });
-      }).catch(() => undefined);
+        return status;
+      }, beginClassSaveBackground).catch(() => undefined);
     };
     recover();
     const app = AppState.addEventListener("change", state => { if (state === "active") recover(); });

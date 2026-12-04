@@ -79,12 +79,18 @@ export function planContext(options: { account: string; units: string; today: st
   const context = { v: 1, generated_at: new Date().toISOString(), account_key: options.account, units: options.units,
     lead_in_seconds: options.leadIn, plans: [] as WatchPlan[] };
   const catalog: Record<string, Workout> = {};
+  const oversized = new Set<Workout>();
+  const size = (value: typeof context) => new TextEncoder().encode(JSON.stringify(value)).length;
   for (const e of entries) {
     context.plans.push(e.plan);
-    if (new TextEncoder().encode(JSON.stringify(context)).length >= 16 * 1024) { context.plans.pop(); continue; }
+    if (size(context) >= 16 * 1024) {
+      context.plans.pop();
+      if (priority.has(e.workout.id) && size({ ...context, plans: [e.plan] }) >= 16 * 1024) oversized.add(e.workout);
+      continue;
+    }
     catalog[e.plan.plan_key] = e.workout;
   }
-  return { json: JSON.stringify(context), catalog };
+  return { json: JSON.stringify(context), catalog, oversized };
 }
 export function sourceOf(s: SessionRequest): SessionSource {
   if (s.workout_id && s.workout_revision) return { workout_id: s.workout_id, workout_revision: s.workout_revision };

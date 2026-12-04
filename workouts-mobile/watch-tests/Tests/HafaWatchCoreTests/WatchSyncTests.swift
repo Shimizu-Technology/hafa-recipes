@@ -43,6 +43,22 @@ final class WatchSyncTests: XCTestCase {
     let context = try decoder.decode(PlanLibrary.Context.self, from: Data(contentsOf: url))
     XCTAssertNil(context.accountKey); XCTAssertTrue(context.plans.isEmpty)
   }
+  func testClearPlansSucceedsWhenWatchPushThrows() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cache = WatchPlanCache(url: dir.appendingPathComponent("outgoing-plans.json"))
+    var fence = WatchPublicationFence(cache: cache)
+    let old = try fence.reserve(owner: "synthetic", generation: 1)
+    let valid = #"{"v":1,"plans":[],"account_key":"synthetic:1"}"#
+    XCTAssertTrue(try fence.commit(old, json: valid))
+    var attempted: String?
+    XCTAssertNoThrow(try fence.clear { context in
+      attempted = context
+      throw CocoaError(.fileWriteUnknown)
+    })
+    XCTAssertEqual(attempted, WatchPlanCache.empty)
+    XCTAssertEqual(WatchPublicationFence(cache: cache).context, WatchPlanCache.empty)
+  }
   func testDeletingAnAccountPurgesOnlyItsInboxAndKeepsReplayReceipts() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }

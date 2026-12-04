@@ -3340,7 +3340,7 @@ it("Today's class starts private, remembers gym/track and requires review even w
   expect(fixture.sourceFor.mock.calls[0][0]).toMatchObject({ class_parts: true, is_public: false, programming: { gym_name: "My gym", track: "BUILD | BRIK" } });
   expect(fixture.push).toHaveBeenCalledWith({ pathname: "/import/[id]", params: { id: "class-job", auto: "0" } });
 });
-it("a class review never offers Discover or saves automatically and preserves all class parts", async () => {
+it.each([false, true])("saves a reviewed class privately and opens the cached workout only while active (locked: %s)", async locked => {
   fixture.params = { id: "class-job", auto: "1" };
   fixture.capabilities.mockResolvedValue(serverCaps);
   fixture.importJob.mockResolvedValue({ id: "class-job", generation: 1, status: "ready", result: {
@@ -3356,6 +3356,10 @@ it("a class review never offers Discover or saves automatically and preserves al
     expect(fixture.replace).not.toHaveBeenCalled();
     expect(invalidate).not.toHaveBeenCalled();
     expect(saved.id).toBe("saved-class");
+    if (locked) {
+      fixture.appState = "background";
+      fixture.foreground.forEach(listener => listener("background"));
+    }
     await finish();
     return "queued";
   });
@@ -3366,6 +3370,15 @@ it("a class review never offers Discover or saves automatically and preserves al
   expect(fixture.acceptImport).toHaveBeenCalledWith("class-job", authoredWorkout(nov17Class), 1, false, true);
   expect(fixture.publishSaved).toHaveBeenCalledOnce();
   expect(fixture.map.has(key)).toBe(false);
+  if (locked) {
+    expect(fixture.replace).not.toHaveBeenCalled();
+    expect(cache.getQueryData([fixture.owner, "workout", "saved-class", 1])).toBeUndefined();
+    await act(async () => {
+      fixture.appState = "active";
+      fixture.foreground.forEach(listener => listener("active"));
+    });
+  }
+  expect(cache.getQueryData([fixture.owner, "workout", "saved-class", 1])).toMatchObject({ id: "saved-class", revision: 1 });
   expect(fixture.replace).toHaveBeenCalledWith({ pathname: "/workout/[id]", params: { id: "saved-class", watchSave: "queued" } });
 });
 

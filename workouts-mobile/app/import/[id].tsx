@@ -11,7 +11,7 @@ import { WorkoutInstructions } from "@/components/workout-instructions";
 import { WorkoutEditor } from "@/components/workout-editor";
 import { QueryState } from "@/components/query-state";
 import { importAcceptanceBody } from "@/lib/api";
-import { retireClassSave, saveClass } from "@/lib/class-save";
+import { dismissClassSave, retireClassSave, saveClass } from "@/lib/class-save";
 import { waitForWatchSave, type WatchSaveStatus } from "@/lib/watch-publisher";
 import { beginClassSaveBackground } from "@/lib/class-save-background";
 import { useOfflineTraining, useTraining } from "@/lib/context";
@@ -22,7 +22,7 @@ import { recoverySource } from "@/lib/import-recovery";
 import type { ExtractionRequest, ImportJob } from "@/lib/capture";
 import * as Crypto from "expo-crypto";
 import { type PrivateDraftSnapshot } from "@/lib/private-form";
-import type { AuthoredWorkout } from "@/lib/models";
+import type { AuthoredWorkout, Workout } from "@/lib/models";
 import { usePublishingDisclosure } from "@/components/publishing-disclosure";
 import { DECLINED, INCOMPLETE_MESSAGE, defaultShareToDiscover, isIncomplete, publishable } from "@/lib/discover";
 import { WorkoutSource } from "@/components/workout-source";
@@ -59,6 +59,7 @@ export default function ImportReview() {
   }
   const cache = useQueryClient();
   const [visible, setVisible] = useState(false);
+  const deferredNavigation = useRef<(() => void) | null>(null);
   const [active, setActive] = useState(AppState.currentState === "active");
   const [original, setOriginal] = useState<PrivateDraftSnapshot<CaptureDraft> | null>(null);
   const [edited, setEdited] = useState<AuthoredWorkout | null>(null);
@@ -99,7 +100,14 @@ export default function ImportReview() {
     }, [])
   );
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (state) => setActive(state === "active"));
+    const sub = AppState.addEventListener("change", state => {
+      setActive(state === "active");
+      if (state === "active") {
+        const navigate = deferredNavigation.current;
+        deferredNavigation.current = null;
+        navigate?.();
+      }
+    });
     return () => sub.remove();
   }, []);
   const q = useQuery({
@@ -241,12 +249,17 @@ export default function ImportReview() {
         current: () => activeSaveAccount.current === saveAccount && storage.isCurrent() && isCurrentAccount() && generation === importGeneration,
         foreground: () => AppState.currentState === "active", accept: api.acceptImportBody,
       };
+      async function saveReviewedClass() {
+        const { workout, watch } = await saveClass(saveScope, id, importAcceptanceBody(content, false, !automatic),
+          beginClassSaveBackground, async (entry, signal) => {
+            if (watchSync) return watchSync.publishSaved(entry.accepted, signal, reason => retireClassSave(saveScope, entry, reason));
+            await retireClassSave(saveScope, entry);
+          });
+        watchSave = await waitForWatchSave(watch);
+        return workout;
+      }
       let accepted = journaled
-        ? await saveClass(saveScope, id, importAcceptanceBody(content, false, !automatic), beginClassSaveBackground,
-            async (entry, signal) => {
-              if (watchSync) watchSave = await waitForWatchSave(watchSync.publishSaved(entry.accepted!, signal,
-                () => retireClassSave(saveScope, entry)));
-            })
+        ? await saveReviewedClass()
         : sharing
         ? await disclosure.run(() => {
             // The retry runs after the disclosure sheet; never send it for a changed import or account.
@@ -279,7 +292,17 @@ export default function ImportReview() {
       await updateImportReferences(localDrafts, owner, importGeneration, current, (items) => items.filter((item) => item.id !== id));
       await retireOriginalSource();
       current();
-      router.replace({ pathname: "/workout/[id]", params: { id: saved.id, ...(watchSave ? { watchSave } : {}) } });
+      const navigate = () => {
+        if (!isCurrent()) return;
+        if (journaled && AppState.currentState !== "active") {
+          deferredNavigation.current = navigate;
+          return;
+        }
+        if (journaled) cache.setQueryData<Workout>([owner, "workout", saved.id, generation],
+          prior => prior && prior.revision > saved.revision ? prior : saved);
+        router.replace({ pathname: "/workout/[id]", params: { id: saved.id, ...(watchSave ? { watchSave } : {}) } });
+      };
+      navigate();
     } catch (e) {
       if (isCurrent()) {
         const conflict = updateExisting && (e as { status?: number }).status === 409 &&
@@ -352,6 +375,7 @@ export default function ImportReview() {
       current();
       if (!absent) await api.cancelImport(id, q.data!.generation);
       current();
+      await dismissClassSave({ owner, generation, drafts: localDrafts, current: isCurrent }, id, dismiss);
       await retireOriginalSource();
       current();
       await updateImportReferences(localDrafts, owner, generation, current, items => items.filter(item => item.id !== id));

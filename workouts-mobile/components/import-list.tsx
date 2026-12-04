@@ -1,3 +1,4 @@
+import { dismissClassSave } from "@/lib/class-save";
 import { useCallback, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { ActivityIndicator, AppState } from "react-native";
 import { router, useFocusEffect } from "expo-router";
@@ -134,6 +135,8 @@ function ImportCard({ id, label, autoSave, onRemoved }: { id: string; label: str
         catch (e) { if (![404, 410].includes((e as { status?: number }).status ?? 0)) throw e; }
         guard();
       }
+      if (cancel) await dismissClassSave({ owner, generation: enrollment.generation, drafts: localDrafts,
+        current: () => storage.isCurrent() && isCurrentAccount() }, id, true);
       await retireCapturedImport(storage, owner, enrollment.generation, id, guard, cleanupCaptureFiles, Crypto.randomUUID);
       await localDrafts.remove(owner, `import-retry:${enrollment.generation}:${id}`); guard();
       await localDrafts.remove(owner, `import-retry-caption:${enrollment.generation}:${id}`); guard();

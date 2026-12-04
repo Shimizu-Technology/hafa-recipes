@@ -14,35 +14,34 @@ final class PhoneWatchLink: NSObject, WCSessionDelegate, @unchecked Sendable {
   private lazy var publications = WatchPublicationFence(cache: WatchPlanCache(url: plansURL))
   func clearPlans() throws {
     try queue.sync {
-      defer { _ = try? pushPlans() }
-      try publications.reset()
+      try publications.clear { json in _ = try pushPlans(json) }
     }
   }
   func reservePlans(owner: String, generation: Int) throws -> [String: Int] {
     try queue.sync {
       let previous = publications.context
       let lease = try publications.reserve(owner: owner, generation: generation)
-      if publications.context != previous { _ = try? pushPlans() }
+      if publications.context != previous { _ = try? pushPlans(publications.context) }
       return ["epoch": lease.epoch, "sequence": lease.sequence]
     }
   }
   func setPlans(_ json: String, lease: WatchPublicationFence.Lease) throws -> [String: Bool] {
     try queue.sync {
       guard try publications.commit(lease, json: json) else { return ["cached": false, "transportAccepted": false] }
-      return ["cached": true, "transportAccepted": (try? pushPlans()) ?? false]
+      return ["cached": true, "transportAccepted": (try? pushPlans(publications.context)) ?? false]
     }
   }
-  @discardableResult private func pushPlans() throws -> Bool {
+  @discardableResult private func pushPlans(_ json: String) throws -> Bool {
     guard WCSession.isSupported() else { return false }
     let session = WCSession.default
     guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return false }
-    let json = publications.context
     func stable(_ raw: String) -> NSDictionary? {
       guard var object = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] else { return nil }
       object.removeValue(forKey: "generated_at")
       return object as NSDictionary
     }
-    if let prior = session.applicationContext["plans"] as? String, stable(prior) == stable(json) { return true }
+    if let prior = session.applicationContext["plans"] as? String,
+       let before = stable(prior), let after = stable(json), before == after { return true }
     try session.updateApplicationContext(["plans": json])
     return true
   }
@@ -52,9 +51,9 @@ final class PhoneWatchLink: NSObject, WCSessionDelegate, @unchecked Sendable {
     WCSession.default.activate()
   }
   func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
-    queue.async { try? self.pushPlans() }
+    queue.async { try? self.pushPlans(self.publications.context) }
   }
-  func sessionWatchStateDidChange(_ session: WCSession) { queue.async { try? self.pushPlans() } }
+  func sessionWatchStateDidChange(_ session: WCSession) { queue.async { try? self.pushPlans(self.publications.context) } }
   func sessionDidBecomeInactive(_ session: WCSession) {}
   func sessionDidDeactivate(_ session: WCSession) { session.activate() }
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {

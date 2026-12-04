@@ -136,14 +136,19 @@ struct WatchPublicationFence {
     let active = record.lease
     guard lease.owner == active.owner, lease.generation == active.generation, lease.epoch == active.epoch,
       lease.sequence > active.sequence, lease.sequence <= issued else { return false }
-    guard json.utf8.count < 16 * 1024,
-      let payload = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+    guard json.utf8.count < 16 * 1024 else { throw CocoaError(.fileWriteOutOfSpace) }
+    guard let payload = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
       payload["v"] as? Int == 1, payload["account_key"] as? String == "\(lease.owner):\(lease.generation)"
     else { throw CocoaError(.fileWriteInvalidFileName) }
     let next = Record(lease: lease, json: json)
     try persist(next)
     record = next
     return true
+  }
+
+  mutating func clear(push: (String) throws -> Void) throws {
+    defer { try? push(context) }
+    try reset()
   }
 
   mutating func reset(owner: String = "", generation: Int = 0) throws {

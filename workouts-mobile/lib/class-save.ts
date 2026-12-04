@@ -1,8 +1,10 @@
 import type { createWorkoutsApi } from "./api";
 import { draftKey, type drafts } from "./drafts";
 import type { Workout } from "./models";
+import type { WatchSaveStatus } from "./watch-publisher";
 
 type DraftStore = ReturnType<typeof drafts>;
+type Rejection = "http-404" | "http-409" | "http-410" | "http-422" | "cancelled" | "dismissed" | "watch-context-too-large";
 export interface ClassSave {
   owner: string;
   generation: number;
@@ -10,6 +12,7 @@ export interface ClassSave {
   body: string;
   accepted?: Workout;
   rejected?: boolean;
+  reason?: Rejection;
 }
 export interface ClassSaveScope {
   owner: string;
@@ -20,69 +23,97 @@ export interface ClassSaveScope {
   foreground(): boolean;
   accept: ReturnType<typeof createWorkoutsApi>["acceptImportBody"];
 }
-type Handoff = (entry: ClassSave, signal: AbortSignal) => void | Promise<void>;
+type AcceptedSave = ClassSave & { accepted: Workout };
+type Handoff = (entry: AcceptedSave, signal: AbortSignal) => Promise<WatchSaveStatus | undefined>;
 type Background = (controller: AbortController) => Promise<() => void>;
+type Completion = { workout: Workout; watch: Promise<WatchSaveStatus | undefined> };
 
 const kind = (generation: number, id: string) => `class-save:${generation}:${id}`;
-const inFlight = new Map<string, Promise<Workout>>();
+const inFlight = new Map<string, { completion: Promise<Completion>; controller: AbortController }>();
 
-export function retireClassSave(scope: ClassSaveScope, entry: ClassSave) {
-  if (scope.current()) return scope.drafts.remove(scope.owner, kind(scope.generation, entry.id));
+export function retireClassSave(scope: ClassSaveScope, entry: ClassSave, reason?: "watch-context-too-large") {
+  if (!scope.current()) return;
+  const key = kind(scope.generation, entry.id);
+  return reason
+    ? scope.drafts.save(scope.owner, key, { ...entry, rejected: true, reason })
+    : scope.drafts.remove(scope.owner, key);
+}
+
+export async function dismissClassSave(scope: Pick<ClassSaveScope, "owner" | "generation" | "drafts" | "current">, id: string, dismiss: boolean) {
+  const slot = kind(scope.generation, id);
+  inFlight.get(draftKey(scope.owner, slot))?.controller.abort();
+  const entry = await scope.drafts.load<ClassSave>(scope.owner, slot);
+  if (entry && scope.current())
+    await scope.drafts.save(scope.owner, slot, { ...entry, rejected: true, reason: dismiss ? "dismissed" : "cancelled" });
 }
 
 export function saveClass(
   scope: ClassSaveScope, id: string, body?: string, background?: Background, handoff?: Handoff,
-): Promise<Workout> {
+): Promise<Completion> {
   const { owner, generation, drafts } = scope;
   const slot = kind(generation, id), key = draftKey(owner, slot);
   const pending = inFlight.get(key);
-  if (pending) return pending;
+  // Both recovery and the Save button use the same covered operation and handoff result.
+  if (pending) return pending.completion;
 
-  const work = (async () => {
-    const controller = new AbortController();
-    const check = () => {
-      if (controller.signal.aborted || !scope.current()) throw Error("Class Save was interrupted. Your request is kept for recovery.");
-    };
+  const controller = new AbortController();
+  let end: (() => void) | undefined;
+  let expire!: () => void;
+  const expiry = new Promise<"pending">(resolve => { expire = () => resolve("pending"); });
+  controller.signal.addEventListener("abort", expire, { once: true });
+  const check = () => {
+    if (controller.signal.aborted || !scope.current()) throw Error("Class Save was interrupted. Your request is kept for recovery.");
+  };
+  const finish = () => {
+    controller.signal.removeEventListener("abort", expire);
+    end?.();
+    inFlight.delete(key);
+  };
+  const completion = (async () => {
     check();
     let entry = await drafts.load<ClassSave>(owner, slot);
     check();
     if (entry && (entry.owner !== owner || entry.generation !== generation || entry.id !== id))
       throw Error("This class Save belongs to another training setup.");
-    if (!entry || (entry.rejected && body !== undefined && entry.body !== body)) {
+    const corrected = entry?.rejected && (!entry.reason || entry.reason === "http-422") && body !== undefined && entry.body !== body;
+    if (entry?.rejected && !corrected) throw Error("This class Save cannot be retried. Review the import or start a new one.");
+    if (!entry || corrected) {
       if (body === undefined) throw Error("Class Save is no longer pending.");
       entry = { owner, generation, id, body };
       await drafts.save(owner, slot, entry);
     }
     check();
     if (!scope.foreground()) throw Error("Open Håfa Workouts to continue saving your class.");
-    const end = await background?.(controller);
-    try {
-      check();
-      let accepted: Workout;
+    end = await background?.(controller);
+    check();
+    let accepted = entry.accepted;
+    if (!accepted) {
       try {
         accepted = await scope.accept(id, entry.body, generation, controller.signal, scope.foreground);
       } catch (error) {
-        // A validation rejection permits an explicit corrected Save. An ambiguous failure
-        // keeps the original bytes, since the first request may already have committed.
-        if ((error as { status?: number }).status === 422 && scope.current() && !entry.accepted)
-          await drafts.save(owner, slot, { ...entry, rejected: true });
+        const { status, local } = error as { status?: number; local?: boolean };
+        if (!local && (status === 404 || status === 409 || status === 410 || status === 422) &&
+          !controller.signal.aborted && scope.current())
+          await drafts.save(owner, slot, { ...entry, rejected: true, reason: `http-${status}` satisfies Rejection });
         throw error;
       }
       check();
-      entry = { ...entry, accepted, rejected: false };
+      entry = { ...entry, accepted };
       await drafts.save(owner, slot, entry);
-      if (!controller.signal.aborted && scope.current()) await handoff?.(entry, controller.signal);
-      return accepted;
-    } finally {
-      end?.();
     }
+    const handoffResult = !controller.signal.aborted && scope.current()
+      ? handoff?.({ ...entry, accepted }, controller.signal) : undefined;
+    // The UI wait is separate. Retain the assertion through handoff or its expiry.
+    const watch = Promise.race([Promise.resolve(handoffResult), expiry]).finally(finish);
+    void watch.catch(() => undefined);
+    return { workout: accepted, watch };
   })();
-  inFlight.set(key, work);
-  void work.finally(() => inFlight.delete(key)).catch(() => undefined);
-  return work;
+  inFlight.set(key, { completion, controller });
+  void completion.catch(finish);
+  return completion;
 }
 
-export async function recoverClassSaves(scope: ClassSaveScope, handoff?: Handoff) {
+export async function recoverClassSaves(scope: ClassSaveScope, handoff?: Handoff, background?: Background) {
   if (!scope.current() || !scope.foreground()) return;
   const prefix = draftKey(scope.owner, kind(scope.generation, ""));
   for (const key of await scope.storage.getAllKeys()) {
@@ -90,8 +121,8 @@ export async function recoverClassSaves(scope: ClassSaveScope, handoff?: Handoff
     if (!key.startsWith(prefix)) continue;
     try {
       const id = decodeURIComponent(key.slice(prefix.length));
-      if ((await scope.drafts.load<ClassSave>(scope.owner, kind(scope.generation, id)))?.rejected) continue;
-      await saveClass(scope, id, undefined, undefined, handoff);
+      const { watch } = await saveClass(scope, id, undefined, background, handoff);
+      await watch;
     } catch { /* Keep unresolved requests scoped to this owner and generation. */ }
   }
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWorkoutsApi } from "./api";
-import { recoverClassSaves, retireClassSave, saveClass } from "./class-save";
-import { drafts } from "./drafts";
+import { dismissClassSave, recoverClassSaves, retireClassSave, saveClass } from "./class-save";
+import { waitForWatchSave } from "./watch-publisher";
+import { draftKey, drafts } from "./drafts";
 import { nov17Class } from "./fixtures/nov17-class";
 
 const body = '{ "acknowledge_warnings": true, "workout": {} }';
@@ -50,7 +51,7 @@ describe("class Save journal", () => {
     await recoverClassSaves(session, async () => { throw Error("interrupted before durable handoff"); });
     expect(JSON.parse([...disk.values()][0]).accepted).toMatchObject({ id: "saved", revision: 2, title: "Edited" });
     await recoverClassSaves(session, async entry => { await retireClassSave(session, entry); });
-    expect(transport.mock.calls.map(([, options]) => options.body)).toEqual([body, body, body]);
+    expect(transport.mock.calls.map(([, options]) => options.body)).toEqual([body, body]);
     expect(disk.size).toBe(0);
   });
 
@@ -68,6 +69,74 @@ describe("class Save journal", () => {
     expect(end).toHaveBeenCalledOnce();
     expect(handoff).not.toHaveBeenCalled();
     expect(JSON.parse([...disk.values()][0])).toMatchObject({ body });
+  });
+
+  it("hands off a persisted acceptance offline without requesting a Clerk token or replaying", async () => {
+    const { disk, scope } = setup();
+    const first = await saveClass(scope, "import", body);
+    await first.watch;
+    const accept = vi.fn(async () => { throw Error("Offline"); });
+    const handoff = vi.fn(async (entry: Parameters<typeof retireClassSave>[1]) => {
+      await retireClassSave(scope, entry);
+      return undefined;
+    });
+    await recoverClassSaves({ ...scope, accept }, handoff);
+    expect(accept).not.toHaveBeenCalled();
+    expect(handoff).toHaveBeenCalledWith(expect.objectContaining({ accepted: workout }), expect.any(AbortSignal));
+    expect(disk.size).toBe(0);
+  });
+
+  it.each([404, 409, 410])("retains the frozen request and stops auto-replaying HTTP %s", async status => {
+    const { disk, scope } = setup();
+    scope.accept.mockRejectedValueOnce(Object.assign(Error("Terminal"), { status }));
+    await expect(saveClass(scope, "import", body)).rejects.toThrow("Terminal");
+    await recoverClassSaves(scope);
+    expect(scope.accept).toHaveBeenCalledOnce();
+    expect(JSON.parse([...disk.values()][0])).toMatchObject({ body, rejected: true, reason: `http-${status}` });
+  });
+
+  it.each([true, false])("stops replay after explicit import dismissal or cancel (%s)", async dismiss => {
+    const { disk, scope } = setup();
+    scope.accept.mockRejectedValueOnce(Error("Offline"));
+    await expect(saveClass(scope, "import", body)).rejects.toThrow("Offline");
+    await dismissClassSave(scope, "import", dismiss);
+    await recoverClassSaves(scope);
+    expect(scope.accept).toHaveBeenCalledOnce();
+    expect(JSON.parse([...disk.values()][0])).toMatchObject({ body, rejected: true, reason: dismiss ? "dismissed" : "cancelled" });
+  });
+
+  it("shares covered acceptance and watch status when recovery and Save race past the UI wait", async () => {
+    vi.useFakeTimers();
+    try {
+      const { disk, scope } = setup();
+      disk.set(draftKey(scope.owner, "class-save:1:import"), JSON.stringify({ owner: scope.owner, generation: 1, id: "import", body }));
+      let accept!: () => void, publishing!: (value: "queued") => void, started!: () => void;
+      const entered = new Promise<void>(resolve => { started = resolve; });
+      scope.accept.mockImplementationOnce(async () => {
+        started();
+        await new Promise<void>(resolve => { accept = resolve; });
+        return workout;
+      });
+      const end = vi.fn();
+      const background = vi.fn(async () => end);
+      const handoff = vi.fn(() => new Promise<"queued">(resolve => { publishing = resolve; }));
+      const recovering = recoverClassSaves(scope, handoff, background);
+      await entered;
+      const tapped = saveClass(scope, "import", body, background, handoff);
+      expect(background).toHaveBeenCalledOnce();
+      accept();
+      const { watch } = await tapped;
+      const uiWait = waitForWatchSave(watch);
+      await vi.advanceTimersByTimeAsync(2000);
+      await expect(uiWait).resolves.toBe("pending");
+      expect(end).not.toHaveBeenCalled();
+      publishing("queued");
+      await expect(watch).resolves.toBe("queued");
+      await recovering;
+      expect(scope.accept).toHaveBeenCalledOnce();
+      expect(handoff).toHaveBeenCalledOnce();
+      expect(end).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 
   it("keeps Clerk foreground-only even if the app locks after the journal write", async () => {

@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 import type { EventSubscription } from "expo-modules-core";
 export interface WatchBridge {
-  reservePlans?(owner: string, generation: number): Promise<{ epoch: number; sequence: number }>;
+  reservePlans(owner: string, generation: number): Promise<{ epoch: number; sequence: number }>;
   setPlans(json: string, owner: string, generation: number, epoch: number, sequence: number):
     Promise<{ cached: boolean; transportAccepted: boolean }>;
   clearPlans(): Promise<void>;

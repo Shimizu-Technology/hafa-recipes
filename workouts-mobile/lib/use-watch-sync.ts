@@ -6,7 +6,7 @@ import type { TrainingStore } from "./training";
 import { dateInTimezone } from "./training";
 import { drainWatch, watchAccountKey, type WatchAttention, type WatchCatalog } from "./watch-sync";
 import type { Program, TrainingProfile, Workout } from "./models";
-import { createWatchPublisher, type WatchSaveStatus } from "./watch-publisher";
+import { createWatchPublisher, type FinishWatchSave, type WatchSaveStatus } from "./watch-publisher";
 import { nativeWatchBridge, watchPlansEpoch, watchSyncSuspended, resumeWatchSync, subscribeWatchResync, watchResyncToken, type WatchBridge } from "./watch-native";
 
 export function useWatchSync(store: TrainingStore | null, ready: boolean) {
@@ -79,18 +79,17 @@ export function useWatchSync(store: TrainingStore | null, ready: boolean) {
   }, [resync, watchBridge, enabled, store, ready, generation, owner, units, localDrafts, storage, api, library.data, programs.data, profile.data, isCurrentAccount, publisher, cache, libraryKey]);
   const account = generation ? watchAccountKey(owner, generation) : "";
   return { attention: attention.account === account ? attention.items : [],
-    async publishSaved(workout: Workout, signal: AbortSignal, finish: () => Promise<void> | undefined): Promise<WatchSaveStatus | undefined> {
+    async publishSaved(workout: Workout, signal: AbortSignal, finish: FinishWatchSave): Promise<WatchSaveStatus | undefined> {
       if (!generation || !enrollment?.enrolled || workout.generation !== generation) return;
       const epoch = watchPlansEpoch();
       const current = () => activePublisher.current === publisher && !signal.aborted && !watchSyncSuspended() && epoch === watchPlansEpoch() && isCurrentAccount() && storage.isCurrent();
       const bridge = watchBridge ?? await nativeWatchBridge();
-      const status = await publisher.publish({ bridge, current, read, accepted: { workout, finish }, upsert: saved => {
+      return publisher.publish({ bridge, current, read, accepted: { workout, finish }, upsert: saved => {
         cache.setQueryData<Workout[]>(libraryKey, old => {
           const newer = old?.find(w => w.id === saved.id && w.revision > saved.revision);
           return [newer ?? saved, ...(old ?? []).filter(w => w.id !== saved.id)];
         });
       } });
-      return bridge ? status : undefined;
     },
     async discard(id: string) {
       if (!attention.items.some(item => item.id === id && item.discardable) || attention.account !== account || !watchBridge || !isCurrentAccount() || !storage.isCurrent() || AppState.currentState !== "active") return;
