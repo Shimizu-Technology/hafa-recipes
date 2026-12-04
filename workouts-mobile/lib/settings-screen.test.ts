@@ -9,7 +9,8 @@ import { Linking } from "react-native";
 const clerk = vi.hoisted(() => ({ signOut: vi.fn() }));
 const revoke = vi.hoisted(() => vi.fn(async () => undefined));
 const resume = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/native-share-session", () => ({ suspendNativeSharing: () => ({ clear: revoke(), resume }) }));
+const suspend = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/native-share-session", () => ({ suspendNativeSharing: (options?: { unbind?: boolean }) => { suspend(options); return { clear: revoke(), resume }; } }));
 vi.mock("@clerk/expo", () => ({ useClerk: () => clerk, useAuth: () => ({ userId: "subject", sessionId: "original-session" }) }));
 vi.mock("@/components/account-identity", () => ({ useAccountIdentity: () => ({ initial: "L", name: "Leon Shimizu", email: "leon@example.com" }) }));
 type AlertButton = { text: string; style?: string; onPress?(): void };
@@ -63,6 +64,7 @@ it("keeps cached account data after a failed sign-out and clears it only after s
   clearPlans.mockRejectedValueOnce(Error("watchAppNotInstalled"));
   clerk.signOut.mockRejectedValueOnce(Error("offline"));
   await act(async () => { signOut().props.onClick(); });
+  expect(suspend).toHaveBeenCalledWith({ unbind: true });
   expect(revoke).toHaveBeenCalled();
   expect(revoke.mock.invocationCallOrder[0]).toBeLessThan(clerk.signOut.mock.invocationCallOrder[0]);
   expect(clearPlans.mock.invocationCallOrder[0]).toBeLessThan(clerk.signOut.mock.invocationCallOrder[0]);

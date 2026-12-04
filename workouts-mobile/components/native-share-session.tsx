@@ -3,7 +3,7 @@ import { AppState, Platform } from "react-native";
 import { useAuth } from "@clerk/expo";
 import { useTraining } from "@/lib/context";
 import { configuration } from "@/lib/config";
-import { nativeShareVisibilityKey, nativeSharePreferenceVersion, nativeSharingSuspended, observeNativeShareAuthSession,
+import { clearNativeShareSession, nativeShareVisibilityKey, nativeSharePreferenceVersion, nativeSharingSuspended, observeNativeShareAuthSession,
   refreshNativeSharing, revokeNativeSharing, serializeShare, subscribeNativeSharePreference } from "@/lib/native-share-session";
 import * as Share from "@/modules/hafa-workouts-share/src";
 
@@ -12,13 +12,19 @@ export function NativeShareAccountGuard() {
   useEffect(() => {
     if (Platform.OS !== "ios" || !isLoaded) return;
     const binding = isSignedIn && userId && sessionId ? `${configuration.clerkEnvironment}:${configuration.clerkKey}:${userId}:${sessionId}` : null;
-    if (observeNativeShareAuthSession(binding) || !binding) void revokeNativeSharing().then(refreshNativeSharing).catch(() => undefined);
+    if (observeNativeShareAuthSession(binding) || !binding) {
+      // Clear both local receipts atomically under one native lock; remote DELETE runs outside the lock and queue.
+      void clearNativeShareSession().then(refreshNativeSharing).catch(() => undefined);
+    }
   }, [isLoaded, isSignedIn, userId, sessionId]);
   return null;
 }
 export function useNativeShareSession() {
   const { api, owner, enrollment, localDrafts, isCurrentAccount } = useTraining();
-  const generation = enrollment?.enrolled ? enrollment.generation : undefined;
+  const enrolled = enrollment?.enrolled;
+  const generation = enrolled ? enrollment.generation : undefined;
+  const draftsRef = useRef(localDrafts);
+  draftsRef.current = localDrafts;
   const account = useRef({ owner, generation, isCurrentAccount, active: false });
   useLayoutEffect(() => {
     const committed = { owner, generation, isCurrentAccount, active: true };
@@ -26,7 +32,13 @@ export function useNativeShareSession() {
     return () => { committed.active = false; };
   }, [owner, generation, isCurrentAccount]);
   useEffect(() => {
-    if (Platform.OS !== "ios" || !Share.nativeSharingAvailable || !generation) return;
+    if (Platform.OS !== "ios" || !Share.nativeSharingAvailable) return;
+    if (!generation) {
+      if (enrolled === false) {
+        void clearNativeShareSession().catch(() => undefined);
+      }
+      return;
+    }
     let alive = true; let syncing = false; let again = false;
     const current = () => alive && account.current.active && account.current.owner === owner &&
       account.current.generation === generation && account.current.isCurrentAccount() && !nativeSharingSuspended();
@@ -37,6 +49,8 @@ export function useNativeShareSession() {
       try {
         await serializeShare(async () => {
           if (!current()) return;
+          // Bind first: an old account's capability is ignored once the binding names this one.
+          await Share.bindAccount(owner, generation);
           const previous = await Share.sessionOwner();
           if (previous && previous !== `${owner}:${generation}`) await Share.clearSession();
         });
@@ -46,7 +60,7 @@ export function useNativeShareSession() {
         const consent = await api.aiConsent();
         if (!current()) return;
         if (!consent.accepted || consent.disclosure_version !== 1) { await revokeNativeSharing(); return; }
-        const requested = await localDrafts.load<boolean>(owner, nativeShareVisibilityKey) === true;
+        const requested = await draftsRef.current.load<boolean>(owner, nativeShareVisibilityKey) === true;
         const disclosure = requested ? await api.publishingDisclosure() : null;
         if (!current()) return;
         const session = await api.createShareSession(await Share.installationId(), requested && disclosure?.requires_acceptance === false, generation);
@@ -64,6 +78,9 @@ export function useNativeShareSession() {
     void sync();
     const subscription = AppState.addEventListener("change", state => { if (state === "active") void sync(); });
     const unsubscribe = subscribeNativeSharePreference(() => { void sync(); });
-    return () => { alive = false; subscription.remove(); unsubscribe(); void revokeNativeSharing().catch(() => undefined); };
-  }, [api, owner, generation, localDrafts]);
+    return () => {
+      alive = false; subscription.remove(); unsubscribe();
+      void clearNativeShareSession().catch(() => undefined);
+    };
+  }, [api, owner, enrolled, generation]);
 }
