@@ -295,7 +295,9 @@ async def record_ai_invocation(
         safe_log["audio_duration_seconds"] = audio_duration_seconds
     saved = False
     if workouts_usage:
-        from app.domains.workouts import spend  # Lazy, like app.db: importing this module needs no database.
+        from app.domains.workouts import (
+            spend,  # Lazy, like app.db: importing this module needs no database.
+        )
     timeout = asyncio.timeout(spend.WRITE_TIMEOUT) if workouts_usage else nullcontext()
     try:
         async with timeout, AsyncSessionLocal() as db:
