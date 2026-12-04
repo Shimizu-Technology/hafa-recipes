@@ -361,10 +361,10 @@ async def test_reextract_target_is_owned_and_generation_fenced_before_extraction
         assert await db.scalar(select(func.count()).select_from(WorkoutImport)) == 0
 
 
-async def ready_profile(api):
+async def ready_profile(api, *, headers=GENERATION):
     r = await api.client.put(
         "/api/v1/workouts/profile",
-        headers=GENERATION | {"If-Match": "0"},
+        headers=headers | {"If-Match": "0"},
         json={
             "adult_confirmed": True,
             "equipment": [],
@@ -375,7 +375,7 @@ async def ready_profile(api):
     )
     assert r.status_code == 200, r.text
     r = await api.client.put(
-        "/api/v1/workouts/readiness", headers=GENERATION, json={"state": "ready"}
+        "/api/v1/workouts/readiness", headers=headers, json={"state": "ready"}
     )
     assert r.status_code == 200, r.text
 
