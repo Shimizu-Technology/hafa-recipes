@@ -194,11 +194,18 @@ async def check(sessions, settings):
         reports = await day_reports(db, finished)
         backlog = {status: sum(day["delivery"] == status for day in reports)
                    for status in ("due", "retry_wait", "sending")}
-        successful = not failures and reconciliation["status"] == reconciliation["alert_filter"] == "ok"
-        if successful:
+        sentry_ok = reconciliation["status"] == reconciliation["alert_filter"] == "ok"
+        sentry_skipped = (
+            reconciliation["status"] == reconciliation["alert_filter"] == "SENTRY_NOT_CONFIGURED"
+            and not settings.workouts_spend_marker_enabled
+        )
+        warnings = ["SENTRY_NOT_CONFIGURED"] if sentry_skipped else []
+        successful = not failures and (sentry_ok or sentry_skipped)
+        if not failures and sentry_ok:
             await spend.record_checkpoint(db, LAST_SUCCESS, finished)
     return {
         "status": "ok" if successful else "failed",
+        "warnings": warnings,
         "sentry": reconciliation,
         "previous_successful_check": previous.recorded_at.isoformat() if previous else None,
         "days": reports,

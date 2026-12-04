@@ -67,6 +67,8 @@ jobs:
               line(f"Previous successful check: {safe(data.get('previous_successful_check'))}")
               if data.get("error_code"):
                   line(f"Check error: {safe(data['error_code'])}")
+              for warning in data.get("warnings", []):
+                  line(f"Warning: {safe(warning)}")
               sentry = data.get("sentry", {})
               line(f"Sentry reconciliation: {safe(sentry.get('status'))} through {safe(sentry.get('through'))}")
               line(f"Sentry alert filter: {safe(sentry.get('alert_filter'))}")
