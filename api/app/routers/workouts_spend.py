@@ -6,6 +6,7 @@ import secrets
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from app.ai_governance import ai_request_context
 from app.config import get_settings
 from app.db import AsyncSessionLocal
 from app.domains.workouts import spend, spend_check
@@ -46,7 +47,8 @@ async def check_workouts_spend(request: Request):
                     or not settings.workouts_spend_email_to.strip()
                     or coverage is None or coverage > spend.now()):
                 return response(503, error="DISABLED")
-            result = await spend_check.check(AsyncSessionLocal, settings)
+            with ai_request_context(route="/internal/workouts-ai-spend/check"):
+                result = await spend_check.check(AsyncSessionLocal, settings)
     except Exception:
         return response(503, error="CHECK_FAILED")
     return response(200 if result["status"] == "ok" else 503, result=result)

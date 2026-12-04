@@ -168,13 +168,24 @@ class Dispatch:
                 day.unpriced_count += int(cost is None)
 
 
+def overdue_attempt(current):
+    return (
+        (SpendAttempt.lease_until <= current) & SpendAttempt.settled_at.is_(None)
+        & SpendAttempt.incident.is_(False)
+    )
+
+
+def requires_maintenance(current):
+    return or_(SpendAttempt.lease_until <= current - RETENTION, overdue_attempt(current))
+
+
 async def check_day(db, day, coverage_start, current):
     """Fold expiring evidence under the day lock and return the day and live pending count."""
     record = await lock_day(db, day, coverage_start)
     attempts = SpendAttempt.chst_day == day
     pending = SpendAttempt.settled_at.is_(None)
     expired = await db.execute(update(SpendAttempt).where(
-        attempts, pending, SpendAttempt.lease_until <= current, SpendAttempt.incident.is_(False),
+        attempts, overdue_attempt(current),
     ).values(incident=True))
     record.incident_count += expired.rowcount
     await db.execute(delete(SpendAttempt).where(
@@ -193,11 +204,7 @@ async def maintain_spend(sessions, coverage_start):
     async with asyncio.timeout(WRITE_TIMEOUT), sessions.begin() as db:
         if not await supports_spend(db):
             return
-        days = (await db.scalars(select(SpendAttempt.chst_day).where(or_(
-            SpendAttempt.lease_until <= current - RETENTION,
-            (SpendAttempt.lease_until <= current) & SpendAttempt.settled_at.is_(None)
-            & SpendAttempt.incident.is_(False),
-        )).distinct().order_by(SpendAttempt.chst_day).limit(7))).all()
+        days = (await db.scalars(select(SpendAttempt.chst_day).where(requires_maintenance(current)).distinct().order_by(SpendAttempt.chst_day).limit(7))).all()
         await lock_day(db, current.astimezone(CHST).date(), coverage_start)
     for day in days:
         async with asyncio.timeout(WRITE_TIMEOUT), sessions.begin() as db:

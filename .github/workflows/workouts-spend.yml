@@ -51,7 +51,9 @@ jobs:
                   if response.returncode == 0:
                       status = safe(response.stdout)
                       with open(output) as body:
-                          data = json.load(body)
+                          parsed = json.load(body)
+                          if isinstance(parsed, dict):
+                              data = parsed
               except (OSError, ValueError, subprocess.TimeoutExpired):
                   pass
 

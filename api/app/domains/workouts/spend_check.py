@@ -20,6 +20,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 
 from app.domains.workouts import spend
 
@@ -82,14 +83,19 @@ def delivery_status(day, delivery, current):
 
 async def day_reports(db, current):
     day, attempt = spend.SpendDay, spend.SpendAttempt
-    pending = (
-        select(attempt.chst_day, func.count().label("total"))
-        .where(attempt.settled_at.is_(None), attempt.lease_until > current)
+    unsettled = (
+        select(
+            attempt.chst_day,
+            func.count().filter(attempt.lease_until > current).label("pending"),
+            func.count().filter(spend.overdue_attempt(current)).label("overdue"),
+        )
+        .where(attempt.settled_at.is_(None))
         .group_by(attempt.chst_day).subquery()
     )
+    incidents = day.incident_count + func.coalesce(unsettled.c.overdue, 0)
     rows = await db.execute(
-        select(day, SpendDelivery, func.coalesce(pending.c.total, 0))
-        .outerjoin(pending, pending.c.chst_day == day.chst_day)
+        select(day, SpendDelivery, func.coalesce(unsettled.c.pending, 0), incidents)
+        .outerjoin(unsettled, unsettled.c.chst_day == day.chst_day)
         .outerjoin(SpendDelivery, SpendDelivery.chst_day == day.chst_day)
         .order_by(day.chst_day)
     )
@@ -98,19 +104,20 @@ async def day_reports(db, current):
         "estimated_usd": f"{Decimal(item.priced_microusd) / 1_000_000:.6f}",
         "unpriced": item.unpriced_count,
         "pending": live,
-        "failed_or_overdue": item.incident_count,
+        "failed_or_overdue": failed_or_overdue,
         "marker_gap": item.marker_gap,
         "partial_coverage": item.partial_coverage,
-        "incomplete": bool(item.unpriced_count or live or item.incident_count
+        "incomplete": bool(item.unpriced_count or live or failed_or_overdue
                            or item.marker_gap or item.partial_coverage),
         "delivery": delivery_status(item, delivery, current),
-    } for item, delivery, live in rows]
+    } for item, delivery, live, failed_or_overdue in rows]
 
 
 async def claim(sessions, day, settings):
-    current = spend.now()
     async with sessions.begin() as db:
-        record = await db.get(spend.SpendDay, day, with_for_update={"skip_locked": True})
+        await db.execute(text("SET LOCAL lock_timeout = '5s'"))
+        record = await db.get(spend.SpendDay, day, with_for_update=True)
+        current = spend.now()
         if record is None or record.threshold_delivered_at is not None or record.priced_microusd <= THRESHOLD:
             return None
         delivery = await db.get(SpendDelivery, day)
@@ -118,8 +125,8 @@ async def claim(sessions, day, settings):
             return None
         if delivery is None:
             payload = json.dumps({
-                "from": settings.workouts_spend_email_from,
-                "to": [settings.workouts_spend_email_to],
+                "from": settings.workouts_spend_email_from.strip(),
+                "to": [settings.workouts_spend_email_to.strip()],
                 "subject": f"Håfa Workouts AI spend crossed $5 for {day} ChST",
                 "text": f"Estimated AI spend for {day} ChST reached "
                         f"${Decimal(record.priced_microusd) / 1_000_000:.6f}. "
@@ -134,7 +141,12 @@ async def claim(sessions, day, settings):
 
 
 async def deliver(client, sessions, day, settings, retry_delay):
-    claimed = await claim(sessions, day, settings)
+    try:
+        claimed = await claim(sessions, day, settings)
+    except DBAPIError as error:
+        if getattr(error.orig, "sqlstate", None) != "55P03":  # lock_not_available
+            raise
+        return "CLAIM_LOCK_TIMEOUT"
     if claimed is None:
         return None
     token, payload = claimed
@@ -142,7 +154,7 @@ async def deliver(client, sessions, day, settings, retry_delay):
     try:
         response = await client.post("https://api.resend.com/emails", content=payload.encode(), headers={
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {settings.workouts_spend_resend_key.get_secret_value()}",
+            "Authorization": f"Bearer {settings.workouts_spend_resend_key.get_secret_value().strip()}",
             "Idempotency-Key": f"spend:{day}:crossed",
         })
         response.raise_for_status()
@@ -174,10 +186,9 @@ async def check(sessions, settings):
         previous = await db.get(SpendCheckState, LAST_SUCCESS)
         await spend.lock_day(db, current.astimezone(spend.CHST).date(), coverage)
         attempt = spend.SpendAttempt
-        stale = (await db.scalars(select(attempt.chst_day).where(or_(
-            attempt.lease_until <= current - spend.RETENTION,
-            (attempt.lease_until <= current) & attempt.settled_at.is_(None) & attempt.incident.is_(False),
-        )).distinct().order_by(attempt.chst_day))).all()
+        stale = (await db.scalars(select(attempt.chst_day).where(
+            spend.requires_maintenance(current),
+        ).distinct().order_by(attempt.chst_day))).all()
     for day in stale:
         async with sessions.begin() as db:
             await spend.check_day(db, day, coverage, current)
@@ -186,7 +197,7 @@ async def check(sessions, settings):
         due = await due_days(db, current)
         remaining = await db.scalar(select(func.count()).select_from(spend.SpendDay).where(crossed())) if due else 0
     # Leave room for the queued hourly batches before a rejected claim competes again.
-    retry_delay = RETRY_DELAY + timedelta(hours=max(0, (remaining - 1) // BATCH_SIZE))
+    retry_delay = min(timedelta(hours=12), RETRY_DELAY + timedelta(hours=max(0, (remaining - 1) // BATCH_SIZE)))
     failures = []
     async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
         for day in due:
