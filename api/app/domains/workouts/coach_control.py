@@ -5,9 +5,16 @@ from datetime import timedelta
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import String, func, select
 
 from app.config import get_settings
+from app.domains.workouts.attempt_receipts import (
+    RETENTION,
+    attempt_schema_present,
+    count_attempts,
+    record_attempt,
+    reject_erased_attempt,
+)
 from app.domains.workouts.automation_models import WorkoutCoachMessage
 from app.domains.workouts.imports import require_ai_consent
 from app.domains.workouts.lifecycle import membership_for, now
@@ -15,14 +22,17 @@ from app.models.ai import AIInvocation
 
 
 async def message_quota_count(db, owner):
-    requests = select(cast(WorkoutCoachMessage.request_id, String)).where(
-        WorkoutCoachMessage.app_user_id == owner,
-        WorkoutCoachMessage.created_at >= now() - timedelta(days=1),
-    ).union(select(AIInvocation.request_id).where(
-        AIInvocation.user_id == owner,
-        AIInvocation.capability == "workout_coach",
-        AIInvocation.created_at >= now() - timedelta(days=1),
-    ))
+    current = now()
+    cutoff = current - timedelta(days=1)
+    audit = select(AIInvocation.request_id, AIInvocation.created_at).where(
+        AIInvocation.user_id == owner, AIInvocation.capability == "workout_coach"
+    )
+    if await attempt_schema_present(db):
+        return await count_attempts(db, owner, "coach", cutoff,
+                                    audit.where(AIInvocation.created_at > current - RETENTION))
+    requests = select(WorkoutCoachMessage.request_id.cast(String)).where(
+        WorkoutCoachMessage.app_user_id == owner, WorkoutCoachMessage.created_at >= cutoff,
+    ).union(audit.with_only_columns(AIInvocation.request_id).where(AIInvocation.created_at >= cutoff))
     return await db.scalar(select(func.count()).select_from(requests.subquery()))
 
 
@@ -36,17 +46,20 @@ async def cancel_message(db, owner, generation, request_id, *, limit):
         WorkoutCoachMessage.request_id == request_id,
     ))
     if row is None:
+        await reject_erased_attempt(db, owner, "coach", request_id)
         # Stop can reach the server before Send. Bound these content-free
         # tombstones with the same retained daily receipt/quota accounting.
         if await message_quota_count(db, owner) >= limit:
             raise HTTPException(429, "The beta coach allows 50 messages per rolling day")
+        admitted_at = now()
         row = WorkoutCoachMessage(
             id=uuid4(), app_user_id=owner, generation=generation, request_id=request_id,
             request_hash="0" * 64, user_message="", assistant_message="",
             proposals={"state": "failed", "cancelled": True, "hidden": True, "actions": []},
-            used_health_context=False,
+            used_health_context=False, created_at=admitted_at,
         )
         db.add(row)
+        await record_attempt(db, owner, "coach", request_id, admitted_at)
     elif row.proposals.get("state") == "pending":
         row.proposals = {key: value for key, value in row.proposals.items()
                          if key in {"focus", "consent_at", "attachment_id", "attachment_expires_at"}} | {

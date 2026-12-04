@@ -18,6 +18,7 @@ from sqlalchemy import String, cast, delete, func, select, text, update
 from app.config import get_settings
 from app.db.database import AsyncSessionLocal
 from app.domains.workouts import coach_images
+from app.domains.workouts.attempt_receipts import record_attempt, reject_erased_attempt
 from app.domains.workouts.automation_models import WorkoutCoachMessage, WorkoutProposal
 from app.domains.workouts.automation_router import effective_profile, proposal_context_hash
 from app.domains.workouts.budget import BudgetError, ProviderEnvelope, provider_budget
@@ -688,7 +689,6 @@ class WorkoutCoach:
         if not request.message.strip():
             raise HTTPException(422, "Write a coaching message")
         await membership_for(db, user_id, generation=generation, write=True)
-        consent = await require_ai_consent(db, user_id, generation)
         existing = await db.scalar(
             select(WorkoutCoachMessage).where(
                 WorkoutCoachMessage.app_user_id == user_id,
@@ -696,6 +696,9 @@ class WorkoutCoach:
                 WorkoutCoachMessage.request_id == request.request_id,
             )
         )
+        if existing is None:
+            await reject_erased_attempt(db, user_id, "coach", request.request_id)
+        consent = await require_ai_consent(db, user_id, generation)
         digest = content_digest(request.model_dump(mode="json", exclude_none=True))
         if existing:
             if existing.proposals.get("state") == "cleared":
@@ -736,6 +739,7 @@ class WorkoutCoach:
         consent_at = consent.accepted_at
         attachment = await coach_images.bind(db, user_id, generation, request.attachment_id, request.request_id, consent_at) if request.attachment_id else {}
         token = str(uuid4())
+        admitted_at = now()
         row = WorkoutCoachMessage(
             id=uuid4(),
             app_user_id=user_id,
@@ -753,8 +757,10 @@ class WorkoutCoach:
                 "focus": focus,
             },
             used_health_context=False,
+            created_at=admitted_at,
         )
         db.add(row)
+        await record_attempt(db, user_id, "coach", request.request_id, admitted_at)
         await db.commit()
         message_id = row.id
 

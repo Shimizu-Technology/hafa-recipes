@@ -10,6 +10,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
+from app.domains.workouts.attempt_receipts import reject_erased_attempt
 from app.domains.workouts.automation_models import WorkoutCoachMessage
 from app.domains.workouts.imports import require_ai_consent
 from app.domains.workouts.lifecycle import membership_for
@@ -75,6 +76,8 @@ async def message_events(coach, owner, generation, request):
                             WorkoutCoachMessage.generation == generation,
                             WorkoutCoachMessage.request_id == request.request_id,
                         ))
+                        if row is None:
+                            await reject_erased_attempt(db, owner, "coach", request.request_id)
                         digest = content_digest(request.model_dump(mode="json", exclude_none=True))
                         hidden_stop = row and row.proposals.get("hidden") is True and row.proposals.get("cancelled") is True
                         if row is None or (row.request_hash != digest and not hidden_stop):
@@ -86,8 +89,9 @@ async def message_events(coach, owner, generation, request):
                             await require_ai_consent(db, owner, generation,
                                 expected=datetime.fromisoformat(row.proposals["consent_at"]))
                         event = {"type": "receipt", "receipt": message_response(row)}
-                except Exception:
-                    event = {"type": "error", "code": "coach_request_unavailable", "status": event.get("status", 503)}
+                except Exception as error:
+                    status = 410 if isinstance(error, HTTPException) and error.status_code == 410 else event.get("status", 503)
+                    event = {"type": "error", "code": "coach_request_unavailable", "status": status}
             # Encode only the allowlisted event/receipt, using the same datetime
             # wire conversion as FastAPI JSON responses; never repr raw objects.
             wire = jsonable_encoder({**event, "request_id": str(request.request_id), "generation": generation})

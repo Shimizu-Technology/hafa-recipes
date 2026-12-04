@@ -50,6 +50,7 @@ OPTIONAL_MIGRATIONS = (
     "migrations.048_add_workouts_cover_upload",
     "migrations.049_add_workouts_coach_attachments",
     "migrations.063_add_workouts_part_results",
+    "migrations.066_add_workouts_attempt_receipts",
 )
 BABY_MIGRATIONS = (
     "migrations.050_add_baby_domain",

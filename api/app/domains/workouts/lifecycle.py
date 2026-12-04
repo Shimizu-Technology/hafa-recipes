@@ -108,8 +108,11 @@ async def erase_product_data(db, membership, requested_generation: int):
     # Optional automation may be absent in a supported 034-only environment.
     # Once installed, product erasure removes pending sources and coach memory.
     if await optional_table_exists(db, "workouts_import_jobs"):
+        from app.domains.workouts.attempt_receipts import preserve_attempts
         from app.domains.workouts.automation_models import AUTOMATION_TABLES
 
+        await preserve_attempts(db, owner, "import")
+        await preserve_attempts(db, owner, "coach")
         for table in AUTOMATION_TABLES:
             await db.execute(delete(table).where(table.c.app_user_id == membership.app_user_id))
     if await optional_table_exists(db, "workouts_activity_log"):
