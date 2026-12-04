@@ -1,10 +1,20 @@
 import { Platform, Linking } from "react-native";
+import * as notifications from "expo-notifications";
 import type { LocalNotifications, NotificationIntent } from "./reminders";
 // A repeating request reuses its identifier. The delivery date distinguishes each morning.
 const handledMorning = new Map<string, number>();
 let activeScope: string | null = null;
 export function notificationOwner(scope: string | null) {
   activeScope = scope;
+}
+function logNativeNotificationError(
+  context: "nativeNotifications" | "observeNotificationResponses",
+  error: unknown
+) {
+  if (typeof __DEV__ !== "undefined" && __DEV__) {
+    const detail = error instanceof Error ? `${error.name}: ${error.message}` : typeof error;
+    console.warn(`[hafa-workouts] ${context} unavailable (${detail})`);
+  }
 }
 const unavailable: LocalNotifications = {
   permission: async () => "unavailable",
@@ -18,7 +28,6 @@ const unavailable: LocalNotifications = {
 export async function nativeNotifications(): Promise<LocalNotifications> {
   if (Platform.OS === "web") return unavailable;
   try {
-    const notifications = await import("expo-notifications");
     const channelId = "hafa-workouts-reminders";
     notifications.setNotificationHandler({
       handleNotification: async (notification) => {
@@ -88,14 +97,14 @@ export async function nativeNotifications(): Promise<LocalNotifications> {
       cancel: notifications.cancelScheduledNotificationAsync,
       openSettings: () => Linking.openSettings(),
     };
-  } catch {
+  } catch (error) {
+    logNativeNotificationError("nativeNotifications", error);
     return unavailable;
   }
 }
 export async function observeNotificationResponses(scope: string, onResponse: (intent: NotificationIntent) => void) {
   if (Platform.OS === "web") return () => {};
   try {
-    const notifications = await import("expo-notifications");
     let listening = true;
     const handle = (response: Awaited<ReturnType<typeof notifications.getLastNotificationResponseAsync>>) => {
       if (!listening) return;
@@ -123,7 +132,8 @@ export async function observeNotificationResponses(scope: string, onResponse: (i
       listening = false;
       subscription.remove();
     };
-  } catch {
+  } catch (error) {
+    logNativeNotificationError("observeNotificationResponses", error);
     return () => {};
   }
 }
