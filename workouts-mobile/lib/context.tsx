@@ -252,6 +252,8 @@ export function TrainingProvider({ children }: PropsWithChildren) {
       (!!owner && query.queryKey[0] === owner) ||
       (query.queryKey[0] === "identity" && query.queryKey[1] === binding);
     const sharing = suspendNativeSharing({ unbind: true });
+    // Observe teardown now: an early return below must not leave its rejection unhandled.
+    sharing.clear.catch(() => undefined);
     try {
       await cache.cancelQueries({ predicate: scoped });
       if (currentAuth.current.binding !== binding || currentAuth.current.sessionId !== sessionId) return;
