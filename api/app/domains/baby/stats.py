@@ -497,6 +497,12 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
     }
     if checkup:
         result["feeding"]["longest_gap_minutes"] = rounded(max(gaps)) if gaps else None
+        for _, key, _ in POO_DETAILS:
+            totals_by_value = {}
+            for day in days.values():
+                for value, count in day["diapers"][key].items():
+                    totals_by_value[value] = totals_by_value.get(value, 0) + count
+            result["diapers"][key] = totals_by_value
     return result
 
 

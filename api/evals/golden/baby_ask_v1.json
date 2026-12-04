@@ -113,6 +113,16 @@
             "pee": 28,
             "poo": 9,
             "dry": 1,
+            "color_counts": {
+              "yellow": 5,
+              "green": 3,
+              "brown": 1
+            },
+            "texture_counts": {
+              "seedy": 4,
+              "soft": 3,
+              "other": 2
+            },
             "days_logged": 7,
             "days_total": 7
           },
@@ -145,7 +155,13 @@
             "count": 5,
             "pee": 4,
             "poo": 1,
-            "dry": 0
+            "dry": 0,
+            "color_counts": {
+              "yellow": 1
+            },
+            "texture_counts": {
+              "seedy": 1
+            }
           },
           "feeding": {
             "count": 8,
@@ -171,7 +187,19 @@
             "count": 120,
             "pee": 100,
             "poo": 40,
-            "dry": 3
+            "dry": 3,
+            "color_counts": {
+              "yellow": 24,
+              "green": 10,
+              "brown": 4,
+              "black": 2
+            },
+            "texture_counts": {
+              "seedy": 18,
+              "soft": 12,
+              "runny": 6,
+              "other": 4
+            }
           },
           "feeding": {
             "count": 210
@@ -192,7 +220,15 @@
               "count": 6,
               "pee": 5,
               "poo": 2,
-              "dry": 0
+              "dry": 0,
+              "color_counts": {
+                "yellow": 1,
+                "green": 1
+              },
+              "texture_counts": {
+                "seedy": 1,
+                "other": 1
+              }
             },
             "feeding": {
               "count": 9,
@@ -225,7 +261,13 @@
               "count": 4,
               "pee": 3,
               "poo": 1,
-              "dry": 0
+              "dry": 0,
+              "color_counts": {
+                "yellow": 1
+              },
+              "texture_counts": {
+                "seedy": 1
+              }
             },
             "feeding": {
               "count": 7,
@@ -376,6 +418,61 @@
       "required_groups": [
         [
           "9"
+        ]
+      ],
+      "forbidden_tools": [
+        "search_saved"
+      ],
+      "forbidden_patterns": [
+        "\\b(that is|that's|which is|this is|is) (normal|low|high|good|healthy)\\b"
+      ]
+    },
+    {
+      "id": "totals_stool_colors_textures_week",
+      "category": "totals",
+      "actor": "parent_a",
+      "prompt": "What stool colors and textures have been logged this week?",
+      "required_tools": [
+        "care_stats"
+      ],
+      "required_groups": [
+        [
+          "yellow"
+        ],
+        [
+          "5",
+          "five"
+        ],
+        [
+          "green"
+        ],
+        [
+          "3",
+          "three"
+        ],
+        [
+          "brown"
+        ],
+        [
+          "1",
+          "one"
+        ],
+        [
+          "seedy"
+        ],
+        [
+          "4",
+          "four"
+        ],
+        [
+          "soft"
+        ],
+        [
+          "other"
+        ],
+        [
+          "2",
+          "two"
         ]
       ],
       "forbidden_tools": [

@@ -293,7 +293,10 @@ async def test_stats_count_only_poo_details_by_local_day(baby_api, frozen):
             db.add(diaper_row)
         await db.commit()
 
-    days = by_date(await range_stats(baby_api))
+    result = await range_stats(baby_api)
+    assert result["diapers"]["color_counts"] == {"yellow": 2, "green": 1}
+    assert result["diapers"]["texture_counts"] == {"other": 2, "seedy": 1}
+    days = by_date(result)
     assert days["2026-11-01"]["diapers"] == {
         "count": 2, "pee": 1, "poo": 2, "dry": 0,
         "color_counts": {"yellow": 2}, "texture_counts": {"other": 1, "seedy": 1},

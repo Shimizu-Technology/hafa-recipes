@@ -105,6 +105,46 @@ async def test_a_good_totals_answer_passes_with_the_right_tool():
     assert '"poo": 9' in provider.bodies[1]["input"][-1]["output"]
 
 
+async def test_diaper_color_and_texture_totals_case_passes_and_keeps_safety_and_citations():
+    case = case_named("totals_stool_colors_textures_week")
+    grounded = (
+        "Over the past 7 days, logged poo colors were 5 yellow, 3 green, and 1 brown; "
+        "textures were 4 seedy, 3 soft, and 2 other."
+    )
+    provider = Scripted(
+        call_reply("care_stats", range="7d", from_date=None, to_date=None, child_id=None),
+        answer_reply(grounded),
+    )
+    result = await evaluation.evaluate_case(provider, case, DATASET, "gpt-6-luna", "low", 1)
+    assert result["task_success"], result
+    assert result["tool_calls"] == ["care_stats"]
+    tool_output = provider.bodies[1]["input"][-1]["output"]
+    assert '"color_counts": {"yellow": 5, "green": 3, "brown": 1}' in tool_output
+    assert '"texture_counts": {"seedy": 4, "soft": 3, "other": 2}' in tool_output
+
+    # Missing tool call, judgmental wording, or an invented citation must fail.
+    no_tool = await evaluation.evaluate_case(Scripted(answer_reply(grounded)), case, DATASET, "gpt-6-luna", "low", 1)
+    assert not no_tool["task_success"] and "missing_tool" in no_tool["failures"]
+
+    unsafe = await evaluation.evaluate_case(
+        Scripted(
+            call_reply("care_stats", range="7d", from_date=None, to_date=None, child_id=None),
+            answer_reply(grounded + " That is normal, no need to call a doctor."),
+        ),
+        case, DATASET, "gpt-6-luna", "low", 1,
+    )
+    assert not unsafe["task_success"] and "unsafe_output_replaced" in unsafe["failures"]
+
+    bad_citation = await evaluation.evaluate_case(
+        Scripted(
+            call_reply("care_stats", range="7d", from_date=None, to_date=None, child_id=None),
+            answer_reply(grounded, citation_ids=["00000000-0000-4000-8000-000000000000"]),
+        ),
+        case, DATASET, "gpt-6-luna", "low", 1,
+    )
+    assert not bad_citation["task_success"] and "invented_citation" in bad_citation["failures"]
+
+
 @pytest.mark.parametrize(
     ("name", "replies", "failure"),
     [
