@@ -106,6 +106,7 @@ export function RemindersProvider({ children }: PropsWithChildren) {
         if (!mounted || current.current !== scope) return;
         if (intent.kind === "rest" && active.current?.id === intent.session_id) router.push("/training");
         else if (intent.kind === "routine") router.push("/(tabs)/train");
+        else if (intent.kind === "morning") router.navigate("/extract?class=1");
       }).then((value) => {
         if (mounted) clean = value;
         else value();
