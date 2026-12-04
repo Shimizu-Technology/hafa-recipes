@@ -16,10 +16,17 @@ has approved signing out.
 
 ## Driving it with agent-device
 
-Preconditions: Doctor passed. Reuse the four existing `+clerk_test` development
-Clerk fixtures from the operator's private QA notes. Never create or delete a
-Clerk user. A fresh QA database gives the fixture a local library. Use distinct
-accounts for cross-user cases. The Clerk test email code is `424242`.
+Preconditions: Doctor passed. Resolve an existing `+clerk_test` fixture
+privately through the development Clerk Backend API. Read
+`CLERK_DEVELOPMENT_SECRET_KEY` from the main checkout's local API dotenv file
+and use it as the bearer token for `GET /v1/users?query=clerk_test&limit=50`.
+Keep the selected fixture's address and Clerk user ID in private run scratch
+for the allowlist and ownership check. Keep the key, address, and ID out of
+the worktree, logs, and evidence. If the local file lacks a usable development
+key, record the blocker. Never create or delete a Clerk user.
+
+A fresh QA database gives the fixture a local library. Use distinct accounts
+for cross-user cases. The Clerk test email code is `424242`.
 
 Recipes normally starts email sign-in with a password. For an email-code-only
 fixture, save the original `mobile/app/(auth)/sign-in.tsx` in the private run

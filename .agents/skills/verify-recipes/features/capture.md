@@ -38,9 +38,11 @@ the current label or ref, then `"$DEVICE" press <ref-or-label>`.
   Query the saved effect in the same PostgreSQL environment as Doctor.
 
   Set `TITLE` to the exact title you entered. Set `FIXTURE_APP_USER_ID` privately
-  to the signed-in fixture's application user ID: look it up in the run database
-  from that fixture's development Clerk identity, using the operator's private QA
-  notes. Never print it or put it in evidence.
+  to the signed-in fixture's application user ID. In the run database, look up
+  `clerk_identities.app_user_id` by the development issuer in the run's
+  `api.env` and the `clerk_user_id` saved during [fixture setup](account.md).
+  Require exactly one matching identity. Keep the application user ID out of
+  tool output and evidence.
 
   ```bash
   TITLE="QA Lime Rice 18.5"  # the exact title entered, including any retry suffix
