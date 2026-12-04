@@ -780,3 +780,24 @@ All three apps accept the advisory temporarily until the existing 2027-01-15 dea
 Expo published SDK 57 patch releases, and `expo-doctor` on `main` failed its version check. The lock now matches the SDK-expected patches. Exactly 12 entries changed, all Expo-owned patch releases with no new dependencies: `expo-build-properties` 57.0.24, `expo-constants` 57.0.25, `expo-dev-client` 57.0.22 (with `expo-dev-launcher` 57.0.23 and `expo-dev-menu` 57.0.22), `expo-image-manipulator` 57.0.23, `expo-image-picker` 57.0.22, `expo-notifications` 57.0.26, `expo-router` 57.0.32 (still `query-string` 7.1.3), `expo-sharing` 57.0.27, `expo-splash-screen` 57.0.12 and `@expo/metro-runtime` 57.0.19.
 
 Fresh audit on the new tree: 15 inherited findings, 8 reviewed advisories, 0 unexpected. No advisory exception was added or widened, and the 2027-01-15 deadline is unchanged. Native evidence: `npm run export:all` produced iOS, Android and web bundles, and `npm run check:native-bundles` confirmed both Hermes bundles select Clerk native and the Expo Router fork, with the reviewed build/socket and wallet dependencies absent. Doctor 21/21; 2,201 tests passed. Reviewed lock SHA-256: `3d0fd46630528eee4024acd23b8d246cca6786e428be2a9fe47804be424326d6`.
+
+### Expo SDK 57.0.34 and runtime audit alignment
+
+`cross-spawn:1250823` is fixed by 7.1.2 within the existing ranges, matching Recipes and Baby.
+Expo's patch also updates `node-forge` to 1.4.4, clearing `1251036`. Updates to `glob` 14.0.7,
+`minimatch` 11.0.10 and `terser` 5.51.4 clear the affected 14.x/11.x copies and `terser:1251040`.
+`ws` moves to 7.5.14 and 8.23.1 for `1251030` and `1251031`. The scoped `viem` override
+covers its exact `ws` 8.21.0 pin, which remains pinned upstream.
+
+- [`glob:1250742`](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) remains on the Apple Watch target
+  plugin's `glob` 10.5.0. Its `^10.4.2` range has no patched release. The plugin traverses
+  developer-controlled project paths during Expo prebuild.
+- [`glob:1250818`](https://github.com/advisories/GHSA-qxr8-q827-836c) remains on the same plugin's
+  nested Expo config and config-plugins copies of `glob` 13.0.7. They expand build configuration
+  globs during prebuild. The patched 14.x line is outside their ranges.
+- [`minimatch:1251034`](https://github.com/advisories/GHSA-c859-jr93-m5j4) remains on the 9.0.9
+  and 10.2.6 copies. The Apple Watch target plugin's glob tree and Expo fingerprint use them for
+  build-time matching of repository paths and patterns. Neither range can install the 11.x fix.
+
+The iOS and Android Hermes source-map check rejects both `glob` and `minimatch`.
+These exceptions use the existing expiry. Reviewed lock SHA-256: `529ffa46dbef4f0688f91314d6e9d53c3a9ea44cb2d35e23289bced5c4a2895b`.

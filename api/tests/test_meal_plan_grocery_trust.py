@@ -32,6 +32,8 @@ class _Result:
 
 
 class _Session:
+    info = {"grocery_measure_supported": False}
+
     def __init__(self, entries):
         self.entries = entries
         self.added = []

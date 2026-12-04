@@ -61,6 +61,10 @@ const wait = async () => new Promise((resolve) => setTimeout(resolve, 160))
 const copy = <T,>(value: T): T => structuredClone(value)
 
 export const mockAdminApi: AdminApi = {
+  async groceryMeasure() {
+    await wait()
+    return { available: true, weeks: [{ week_start: '2026-01-05', planned: true, shopped: true, checked_items: 3, plan_origin_checked_items: 2 }] }
+  },
   async dashboard() {
     await wait()
     const value: Dashboard = { open_reports: reports.filter((item) => ['open', 'reviewing'].includes(item.status)).length, hidden_recipes: recipes.filter((item) => item.moderation_status === 'hidden').length, hidden_contributors: contributors.filter((item) => item.moderation_status === 'hidden').length, jobs_needing_attention: jobs.filter((item) => ['failed', 'expired', 'queued'].includes(item.status)).length, cleanup_jobs_needing_attention: cleanupJobs.filter((item) => item.status === 'failed').length, recent_actions: auditEvents }

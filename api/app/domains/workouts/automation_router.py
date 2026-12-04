@@ -3,9 +3,9 @@
 from collections import Counter
 from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from pydantic import Field, StrictBool, model_validator
 from sqlalchemy import select, update
 
@@ -51,6 +51,7 @@ from app.domains.workouts.router import (
     content_digest,
     owned_record,
     record_response,
+    replay_creation,
     validated_workout,
 )
 from app.domains.workouts.schemas import (
@@ -348,9 +349,31 @@ def store_workout(
 
 @router.post("/imports/{import_id}/accept", response_model=RecordResponse)
 async def accept_import(
-    import_id: UUID, request: AcceptImport, user: User, db: Database, generation: Generation
+    import_id: UUID,
+    request: AcceptImport,
+    user: User,
+    db: Database,
+    generation: Generation,
+    http_request: Request,
 ):
     await membership_for(db, user.id, generation=generation, write=True)
+    acceptance_key = uuid5(NAMESPACE_URL, f"hafa-workouts:class-accept:v1:{import_id}")
+    # Use the submitted workout before restoring source fields. Its JSON also
+    # distinguishes omitted instructions from explicit nulls that clear them.
+    acceptance_digest = content_digest(
+        {
+            "workout": (await http_request.json()).get("workout"),
+            "acknowledge_warnings": request.acknowledge_warnings,
+            "is_public": request.is_public,
+            "update_existing": request.update_existing,
+        }
+    )
+    existing = await replay_creation(
+        db, WorkoutRecord, user.id, generation, acceptance_key, acceptance_digest
+    )
+    if existing is not None:
+        return record_response(existing)
+
     row = await owned_record(db, WorkoutImport, import_id, user.id, generation)
     if row.expires_at <= now():
         raise HTTPException(410, "Import expired")
@@ -392,7 +415,10 @@ async def accept_import(
         raise HTTPException(422, "An import cannot claim generated coaching provenance")
     content = validated_workout(workout, authored=False)
     original_programming = row.result["workout"].get("programming") or (row.payload or {}).get("programming") or {}
-    if (row.payload or {}).get("class_parts") or original_programming.get("source_kind") == "gym":
+    is_class = (
+        (row.payload or {}).get("class_parts") or original_programming.get("source_kind") == "gym"
+    )
+    if is_class:
         content["programming"] = {**(content.get("programming") or original_programming), "source_kind": "gym"}
         if request.is_public:
             raise HTTPException(422, "Gym programming stays private.")
@@ -452,6 +478,9 @@ async def accept_import(
         await append_workout_version(db, saved, content)
     else:
         saved = store_workout(db, user.id, generation, content, original_content=original_content)
+        if is_class and not target:
+            saved.creation_request_id = acceptance_key
+            saved.creation_request_hash = acceptance_digest
         from app.domains.workouts.source_media import retain_source_cover
 
         await retain_source_cover(db, user.id, generation, saved.content.get("source_thumbnail_url"), content=saved.content)

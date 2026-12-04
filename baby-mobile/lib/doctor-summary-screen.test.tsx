@@ -58,6 +58,18 @@ it("leaves a private journal entry off the page unless she ticks it", async () =
   await share();
   expect(mock.shared[1]).toContain("So tired and scared tonight");
 });
+it("passes a texture-only Other note from the summary to the one-page PDF as escaped text", async () => {
+  const diaper: BabyRecord = { ...row("diaper", "diaper", ""), data: { type: "dirty", texture: "other", texture_note: 'bits < & "specks"' } };
+  mock.baby.api.records.mockImplementation(async (filters: { kinds: string[] }) =>
+    ({ items: filters.kinds.includes("diaper") ? [diaper] : [], total: 1, has_more: false }));
+  await mount();
+  const choice = choices().find((n) => n.props.label === "Diaper");
+  expect(choice?.props.detail).toContain('Other: bits < & "specks"');
+  expect(choice?.props.selected).toBe(true);
+  await share();
+  expect(mock.shared[0]).toContain("Other: bits &lt; &amp; &quot;specks&quot;");
+  expect(mock.shared[0]).not.toContain(diaper.data.texture_note);
+});
 describe("naming the doctor", () => {
   const offer = () => choices().find((n) => /at the top of the page/.test(n.props.label));
   it("isn't offered against an API without contacts", async () => {

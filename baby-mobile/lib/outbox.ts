@@ -536,6 +536,15 @@ export function producedRevision(done: Mutation, row: BabyRecord) {
   if (done.type === "session_action") return row.data.session_actions?.find((known) => known.id === done.action.id)?.revision;
   return undefined;
 }
+/** An interrupted diaper edit can be acknowledged from the next revision if it has the entire intended save. */
+export function matchesDiaperEdit(change: Extract<Mutation, { type: "save" }>, row: BabyRecord) {
+  const record = change.record;
+  const details = (data: BabyRecord["data"]) => Object.fromEntries(Object.entries(data).filter(([, value]) => value != null));
+  return row.id === record.id && row.kind === "diaper" && row.revision === producedRevision(change, row) &&
+    (!change.space_id || row.space_id === change.space_id) && row.child_id === record.child_id &&
+    row.title === record.title && row.body === record.body && instant(row.occurred_at) === instant(record.occurred_at) &&
+    same(details(row.data), details(record.data));
+}
 /**
  * A change built just before this request follows it, and only that one step. Anything else keeps its revision, and the
  * API answers it with a conflict for review. That fence is what stops it overwriting an edit it never saw, or deleting

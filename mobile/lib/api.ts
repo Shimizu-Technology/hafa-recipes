@@ -694,11 +694,12 @@ class ApiClient {
     return data;
   }
 
-  async getRandomRecipe(mealType?: string, sourceType?: string): Promise<RecipeListItem> {
+  async getRandomRecipe(mealType?: string, sourceType?: string, scope?: 'library'): Promise<RecipeListItem> {
     const { data } = await this.client.get('/api/recipes/discover/random', {
       params: { 
         meal_type: mealType || undefined,
         source_type: sourceType || undefined,
+        ...(scope && { scope }),
       },
     });
     return data;

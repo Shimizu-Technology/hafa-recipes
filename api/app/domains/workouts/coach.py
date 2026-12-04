@@ -150,19 +150,25 @@ class CoachFailure(Exception):
 
 
 def normalize_usage(data):
-    usage = data.get("usage") or {}
+    usage = data.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    input_details = usage.get("input_tokens_details")
+    output_details = usage.get("output_tokens_details")
     return {
         "id": data.get("id"),
+        "model": data.get("model"),
         "usage": {
-            "prompt_tokens": usage.get("input_tokens", 0),
-            "completion_tokens": usage.get("output_tokens", 0),
+            "prompt_tokens": usage.get("input_tokens"),
+            "completion_tokens": usage.get("output_tokens"),
             "prompt_tokens_details": {
-                "cached_tokens": (usage.get("input_tokens_details") or {}).get("cached_tokens", 0)
+                "cached_tokens": (
+                    input_details.get("cached_tokens") if isinstance(input_details, dict) else None
+                ),
             },
             "completion_tokens_details": {
-                "reasoning_tokens": (usage.get("output_tokens_details") or {}).get(
-                    "reasoning_tokens", 0
-                )
+                "reasoning_tokens": (
+                    output_details.get("reasoning_tokens") if isinstance(output_details, dict) else None
+                ),
             },
         },
     }
@@ -209,7 +215,12 @@ class ProductionCoachProvider:
             primary_model=settings.workout_coach_model,
             prompt_version=PROMPT_VERSION,
             schema_version="coach-tools-2",
+            require_dispatch=True,
+            workouts_usage=True,
         ) as invocation:
+            def capture_usage(data):
+                invocation.observed_response = normalize_usage(data)
+
             try:
                 guard = self._budget_guard or provider_budget(settings)
                 async with guard.attempt(
@@ -226,7 +237,9 @@ class ProductionCoachProvider:
                     ),
                 ) as paid:
                     async with httpx.AsyncClient(
-                        timeout=45, transport=httpx.AsyncHTTPTransport(retries=0)
+                        timeout=45,
+                        transport=httpx.AsyncHTTPTransport(retries=0),
+                        event_hooks={"request": [invocation.mark_dispatched]},
                     ) as client:
                         body = {
                             "model": invocation.model,
@@ -242,9 +255,13 @@ class ProductionCoachProvider:
                         headers = {"Authorization": f"Bearer {self.key(settings)}"}
                         if on_text_delta is None:
                             response = await client.post(url, headers=headers, json=body)
-                            if response.status_code != 200 or len(response.content) > 256000:
+                            if len(response.content) > 256000:
                                 raise CoachFailure("provider_unavailable")
                             data = response.json()
+                            if isinstance(data, dict):
+                                capture_usage(data)
+                            if response.status_code != 200:
+                                raise CoachFailure("provider_unavailable")
                         else:
                             body["stream"] = True
                             headers["Accept"] = "text/event-stream"
@@ -252,12 +269,14 @@ class ProductionCoachProvider:
                                 async with client.stream("POST", url, headers=headers, json=body) as response:
                                     if response.status_code != 200:
                                         raise CoachFailure("provider_unavailable")
-                                    data = await completed_response(response, on_text_delta)
+                                    data = await completed_response(
+                                        response, on_text_delta, capture_usage=capture_usage
+                                    )
                     if data.get("status") != "completed":
                         raise CoachFailure("provider_incomplete")
                     response_parts(data, allow_tools=bool(tools))
                     paid.complete(outcome="success")
-                    invocation.succeed(normalize_usage(data))
+                    invocation.succeed(invocation.observed_response)
                     return data
             except BudgetError as exc:
                 invocation.fail(exc.code)

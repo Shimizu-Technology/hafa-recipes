@@ -18,7 +18,7 @@ import { nextVisitDraft, withFittingVisit } from "@/lib/visits";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
-import { careSummary, colorWords, contentWords, defaultChild, diaperWords, friendlyTime, isCare } from "@/lib/care-format";
+import { careSummary, colorWords, contentWords, defaultChild, diaperWords, friendlyTime, hasPoo, isCare, textureNoteLimit, textureOptions, withDiaperTexture } from "@/lib/care-format";
 import { nextFeed } from "@/lib/care-glance";
 import { undoSaved } from "@/lib/quick-care";
 import { CollectionSources } from "@/components/collection-sources";
@@ -306,13 +306,17 @@ export default function Edit() {
           fitted = snapshotVisit(fit(given), pregnancy?.due_date, pregnancy?.birth_date),
           from = stampedDraft(b.state, b.state.drafts[slot], fitted.kind === "event" ? eventWrite(fitted) : withFittingVisit(fitted, b.records));
         const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, ...record } = from,
-          choice = choiceFor(b.state.bootstrap, from), data = choice?.just_me ? { ...from.data, just_me: true } : from.data;
+          choice = choiceFor(b.state.bootstrap, from),
+          data = choice?.just_me ? { ...from.data, just_me: true } : from.data;
+        const diaperData = from.kind === "diaper"
+          ? withDiaperTexture(data, data.texture, data.texture_note)
+          : data;
         return {
           id, generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
           // A title changes only when she changes it. What's stored goes back byte for byte, whatever the body now says.
           record: { ...record, title: from.title === (from.kind === "journal" ? b.records.find((row) => row.id === from.id)?.title : undefined) ? from.title
             : from.title.trim() || firstLine(from) || (from.kind === "source" ? "Saved source" : kindWord(from.kind)),
-            data: from.kind === "source" ? { ...data, source_text: data.source_text || from.body || undefined } : data,
+            data: from.kind === "source" ? { ...data, source_text: data.source_text || from.body || undefined } : diaperData,
             ...(revision ? { revision } : {}) }, files,
           // A draft kept by an older build doesn't know what it saw, so it follows nothing.
           ...(base ?? from.existing ? { base: base ?? { after: [] } } : {}),
@@ -632,10 +636,14 @@ export default function Edit() {
             value,
             label: value === "both" ? "Pee and poo" : diaperWords[value as "wet"],
           }))}
-          onChange={(type) => data({ type: type as RecordData["type"] })}
+          onChange={(value) => {
+            const type = value as RecordData["type"];
+            if (hasPoo(type) || !draft.data.texture) data({ type });
+            else change({ data: withDiaperTexture({ ...draft.data, type }, null) });
+          }}
         />
       )}
-      {sendsCareDetails && draft.kind === "diaper" && (draft.data.type === "dirty" || draft.data.type === "both") && (
+      {sendsCareDetails && draft.kind === "diaper" && hasPoo(draft.data.type) && <>
         <Chips
           value={draft.data.color ?? ""}
           label="Colour"
@@ -643,7 +651,19 @@ export default function Edit() {
             .map(([value, label]) => ({ value, label }))]}
           onChange={(color) => data({ color: (color || null) as RecordData["color"] })}
         />
-      )}
+        <Copy kind="small">Texture</Copy>
+        <Chips
+          value={draft.data.texture ?? ""}
+          label="Texture"
+          options={[{ value: "", label: "Not set" }, ...textureOptions]}
+          onChange={(value) => {
+            const texture = (value || null) as RecordData["texture"];
+            if (texture !== draft.data.texture) change({ data: withDiaperTexture(draft.data, texture) });
+          }}
+        />
+        {draft.data.texture === "other" && <Field label="Texture note (optional)" value={draft.data.texture_note ?? ""}
+          maxLength={textureNoteLimit} onChange={(texture_note) => data({ texture_note })} />}
+      </>}
       {sendsCareDetails && draft.kind === "feeding" && draft.data.method === "bottle" && (
         <Chips
           value={draft.data.contents ?? ""}

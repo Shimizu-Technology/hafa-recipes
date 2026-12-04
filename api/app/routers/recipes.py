@@ -7,7 +7,18 @@ from copy import deepcopy
 from typing import List, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Body,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import Row, String, and_, case, cast, delete, desc, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
@@ -76,6 +87,12 @@ from app.services.nutrition import (
     ingredients_for_nutrition,
     nutrition_fingerprint,
     sanitized_nutrition,
+)
+from app.services.recipe_costs import (
+    PENDING_FIELD,
+    cost_estimate_pending_until,
+    finish_recipe_cost,
+    prepare_recipe_cost,
 )
 from app.services.storage import storage_service
 from app.services.video import video_service
@@ -552,8 +569,7 @@ def _serialize_edit_components(edit: RecipeEdit) -> list[dict]:
         value = ingredient.model_dump()
         if "quantityEstimate" not in ingredient.model_fields_set:
             value.pop("quantityEstimate", None)
-        if value.get("estimatedCost") is None:
-            value.pop("estimatedCost", None)
+        value.pop("estimatedCost", None)  # Older clients can echo prices for an edited amount.
         return value
 
     if edit.components is not None:
@@ -651,12 +667,13 @@ def _build_edited_extracted(
     if old_extracted.get("sharedCopy"):
         # A saved copy keeps its "Shared by" credit through edits.
         new_extracted["sharedCopy"] = old_extracted["sharedCopy"]
-    return invalidate_changed_inputs(
+    new_extracted = invalidate_changed_inputs(
         old_extracted,
         new_extracted,
         nutrition_recalculated=edit.nutrition_recalculated,
         nutrition_model=edit.nutrition_model,
     )
+    return prepare_recipe_cost(new_extracted, old_extracted, extraction_method=extraction_method)
 
 
 def recipe_card_columns():
@@ -787,6 +804,8 @@ def recipe_to_detail_response(
     response_data["has_audio_transcript"] = bool(recipe.has_audio_transcript)
     response_data["extracted"] = normalized_recipe_extracted(recipe)
     is_owner = bool(recipe.user_id and recipe.user_id == viewer_user_id)
+    if is_owner:
+        response_data["cost_estimate_pending_until"] = cost_estimate_pending_until(recipe.extracted or {})
     response = RecipeResponse.model_validate(response_data)
 
     return response.model_copy(
@@ -803,6 +822,17 @@ def recipe_to_detail_response(
             **review_response_fields(recipe, include_evidence=is_owner),
         }
     )
+
+
+async def _saved_recipe_response(
+    db: AsyncSession, background_tasks: BackgroundTasks | None, recipe: Recipe, user_id: str, previous: dict,
+) -> RecipeResponse:
+    response = recipe_to_detail_response(recipe, user_id)
+    marker = recipe.extracted.get(PENDING_FIELD)
+    if background_tasks is not None and marker and marker != previous.get(PENDING_FIELD):
+        background_tasks.add_task(finish_recipe_cost, recipe.id, user_id, marker)
+        await db.rollback()  # Release the post-commit refresh transaction before background provider I/O.
+    return response
 
 
 async def resolve_public_contributor_filter(
@@ -834,6 +864,8 @@ async def create_manual_recipe(
     image: Optional[UploadFile] = File(None, description="Optional recipe image"),
     db: AsyncSession = Depends(get_db),
     user: ClerkUser = Depends(get_current_user),
+    *,
+    background_tasks: BackgroundTasks = None,
 ):
     """
     Create a recipe manually (not from video extraction).
@@ -964,6 +996,7 @@ async def create_manual_recipe(
         total_minutes=compute_total_minutes(extracted),  # Compute for SQL filtering
     )
     apply_recipe_review(new_recipe, extracted, user_reviewed=True)
+    new_recipe.extracted = prepare_recipe_cost(new_recipe.extracted, {}, extraction_method=extraction_method)
     if new_recipe.is_public:
         require_recipe_publishable(new_recipe)
         await require_current_publishing_disclosure(db, user.id)
@@ -986,7 +1019,7 @@ async def create_manual_recipe(
             await db.commit()
             await db.refresh(new_recipe)
 
-    return recipe_to_detail_response(new_recipe, user.id)
+    return await _saved_recipe_response(db, background_tasks, new_recipe, user.id, {})
 
 
 class CaptureRecipeCreate(BaseModel):
@@ -2395,6 +2428,8 @@ async def edit_recipe(
     edit: RecipeEdit,
     db: AsyncSession = Depends(get_db),
     user: ClerkUser = Depends(get_current_user),
+    *,
+    background_tasks: BackgroundTasks = None,
 ):
     """
     Fully edit a recipe's content.
@@ -2467,7 +2502,7 @@ async def edit_recipe(
     await db.commit()
     await db.refresh(recipe)
 
-    return recipe_to_detail_response(recipe, user.id)
+    return await _saved_recipe_response(db, background_tasks, recipe, user.id, old_extracted)
 
 
 @router.post("/{recipe_id}/edit", response_model=RecipeResponse)
@@ -2477,6 +2512,8 @@ async def edit_recipe_with_image(
     image: Optional[UploadFile] = File(None, description="Optional new recipe image"),
     db: AsyncSession = Depends(get_db),
     user: ClerkUser = Depends(get_current_user),
+    *,
+    background_tasks: BackgroundTasks = None,
 ):
     """
     Edit a recipe with optional image upload.
@@ -2596,7 +2633,7 @@ async def edit_recipe_with_image(
     await db.commit()
     await db.refresh(recipe)
 
-    return recipe_to_detail_response(recipe, user.id)
+    return await _saved_recipe_response(db, background_tasks, recipe, user.id, old_extracted)
 
 
 @router.post("/{recipe_id}/restore", response_model=RecipeResponse)

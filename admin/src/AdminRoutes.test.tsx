@@ -25,6 +25,7 @@ describe('AdminRoutes', () => {
     for (const [link, heading] of [
       ['Reports', 'Reports and appeals'],
       ['Recipes', 'Recipe moderation'],
+      ['Planning and shopping', 'Planning and shopping'],
       ['Contributors', 'Contributor moderation'],
       ['Extraction jobs', 'Extraction jobs'],
       ['Deletion cleanup', 'Deletion cleanup'],
@@ -33,6 +34,24 @@ describe('AdminRoutes', () => {
       await user.click(screen.getByRole('link', { name: link }))
       expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeVisible()
     }
+  })
+
+  it('validates the grocery list ID before showing weekly results', async () => {
+    const user = userEvent.setup()
+    renderAdmin()
+    await user.click(screen.getByRole('link', { name: 'Planning and shopping' }))
+    const input = screen.getByLabelText('Grocery list ID')
+    await user.type(input, 'invalid-list')
+    await user.click(screen.getByRole('button', { name: 'View weeks' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a grocery list ID in UUID format.')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+
+    await user.clear(input)
+    await user.type(input, '14544976-e84f-41ab-8efb-70bd50a7cb21')
+    await user.click(screen.getByRole('button', { name: 'View weeks' }))
+    const row = await screen.findByRole('row', { name: '2026-01-05 Yes Yes 3 2' })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(row).toBeVisible()
   })
 
   it('prevents blank featured placement and no-op recipe audit events', async () => {

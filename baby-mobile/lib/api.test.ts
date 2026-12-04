@@ -103,11 +103,13 @@ describe("Baby wire boundaries", () => {
     await expect(api.save(row, 1)).rejects.toMatchObject({ status: 409 });
     expect(transport).not.toHaveBeenCalled();
   });
-  it("keeps token-refresh failures in the authentication pause rather than failing queued records", async () => {
+  it("treats a thrown token-fetch error as retryable and keeps SDK details private", async () => {
     const transport = vi.fn<typeof fetch>();
+    const signInRequired = vi.fn();
     const api = createBabyApi("https://service.example", async () => { throw Error("private SDK detail"); },
-      () => true, transport);
-    await expect(api.save(row, 1)).rejects.toMatchObject({ status: 401, message: expect.stringContaining("sign-in") });
+      () => true, transport, undefined, signInRequired);
+    await expect(api.save(row, 1)).rejects.toMatchObject({ status: 0, message: expect.stringContaining("offline") });
+    expect(signInRequired).not.toHaveBeenCalled();
     expect(transport).not.toHaveBeenCalled();
   });
   it("retains the account fence when token refresh rejects after an account change", async () => {
@@ -117,6 +119,32 @@ describe("Baby wire boundaries", () => {
       () => current, transport);
     await expect(api.save(row, 1)).rejects.toMatchObject({ status: 409 });
     expect(transport).not.toHaveBeenCalled();
+  });
+  it("retries a 401 with a fresh bearer and the same fenced write", async () => {
+    const getToken = vi.fn().mockResolvedValueOnce("cached").mockResolvedValueOnce("fresh");
+    const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const signInRequired = vi.fn();
+    const api = createBabyApi("https://service.example", getToken, () => true, transport, undefined, signInRequired);
+    await api.request("/records", "POST", { id: row.id }, 1, "queued-change");
+    expect(getToken.mock.calls).toEqual([[undefined], [{ skipCache: true }]]);
+    const [[firstUrl, first], [secondUrl, second]] = transport.mock.calls;
+    expect(secondUrl).toBe(firstUrl);
+    expect(second).toMatchObject({
+      method: first?.method,
+      body: first?.body,
+      headers: { ...first?.headers, Authorization: "Bearer fresh" },
+    });
+    expect(signInRequired.mock.calls).toEqual([[false]]);
+  });
+  it("keeps a failed fresh-token lookup after a 401 in the normal retry state", async () => {
+    const getToken = vi.fn().mockResolvedValueOnce("cached").mockRejectedValueOnce(new TypeError("Network request failed"));
+    const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 401 }));
+    const signInRequired = vi.fn();
+    const api = createBabyApi("https://service.example", getToken, () => true, transport, undefined, signInRequired);
+    await expect(api.save(row, 1)).rejects.toMatchObject({ status: 0 });
+    expect(transport).toHaveBeenCalledOnce();
+    expect(signInRequired).not.toHaveBeenCalled();
   });
   it("fences account changes while a response is in flight", async () => {
     let current = true;

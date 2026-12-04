@@ -845,3 +845,47 @@ describe("the event's ⋯ menu and Ask", () => {
     expect(mock.push).toHaveBeenCalledWith({ pathname: "/ask-entry", params: { record_id: "class" } });
   });
 });
+
+describe("editing a diaper", () => {
+  const chips = (label: string) => found("Chips", (props) => props.label === label);
+  const note = () => found("Field", (props) => props.label === "Texture note (optional)");
+  const openDiaper = async (data: BabyRecord["data"]) => {
+    const b = setup([{ ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: "baby",
+      occurred_at: "2026-11-02T00:00:00.000Z", data }), revision: 4 }]);
+    mock.params = { id: "diaper", kind: "diaper" };
+    await mount(Edit);
+    return b;
+  };
+
+  it("opens Other with a short note and saves it separately from the entry note", async () => {
+    const b = await openDiaper({ type: "dirty", color: "yellow" });
+    expect(chips("Texture").props.options.map((option: { value: string }) => option.value))
+      .toEqual(["", "runny", "seedy", "soft", "formed", "hard", "sticky", "other"]);
+    await act(async () => chips("Texture").props.onChange("other"));
+    expect(note().props.maxLength).toBe(40);
+    await act(async () => note().props.onChange("  stringy  "));
+    await press("Button", "Save changes");
+    expect(b.state.outbox[0].record).toMatchObject({ revision: 4, body: "",
+      data: { type: "dirty", color: "yellow", texture: "other", texture_note: "stringy" } });
+  });
+
+  it.each([["Texture", "", "dirty", null], ["Texture", "formed", "dirty", "formed"], ["Diaper", "wet", "wet", null]])(
+    "updates %s to %j and drops the Other note", async (label, value, type, texture) => {
+      const b = await openDiaper({ type: "dirty", texture: "other", texture_note: "stringy" });
+      expect(note().props.value).toBe("stringy");
+      await act(async () => chips(label).props.onChange(value));
+      expect(note()).toBeUndefined();
+      if (type === "wet") expect(chips("Texture")).toBeUndefined();
+      await press("Button", "Save changes");
+      expect(b.state.outbox[0].record.data).toEqual({ type, texture });
+      expect(b.state.outbox[0].record.data).not.toHaveProperty("texture_note");
+    },
+  );
+
+  it("clears only the note when the texture stays Other", async () => {
+    const b = await openDiaper({ type: "both", texture: "other", texture_note: "stringy" });
+    await act(async () => note().props.onChange(" "));
+    await press("Button", "Save changes");
+    expect(b.state.outbox[0].record.data).toEqual({ type: "both", texture: "other", texture_note: null });
+  });
+});

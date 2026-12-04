@@ -3,13 +3,16 @@
 # ruff: noqa: F811 -- imported isolated PostgreSQL fixtures
 import asyncio
 import json
+import logging
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from pydantic import SecretStr
 from sqlalchemy import select
 
-from app import ai_governance, config
+from app import ai_governance, config, db
+from app.ai_governance import AIInvocationTracker, ai_usage_metrics
 from app.domains.workouts import coach, extraction
 from app.domains.workouts.budget import BudgetGuard
 from app.domains.workouts.budget_models import WorkoutsAIAdmission
@@ -21,34 +24,23 @@ from app.domains.workouts.extraction import (
     SourceMetadata,
     SourcePart,
 )
+from app.models.ai import AIInvocation
 from app.services.video import video_service
 from tests.test_workout_extraction import TEXT, FakeAcquirer, complete_workout, evidence
 from tests.test_workouts_ai_budget import LUNA, budget_api, policy  # noqa: F401
 from tests.test_workouts_data_integration import DATABASE_URL, data_api, settings  # noqa: F401
-from tests.workouts_provider_fakes import FakeBudget
+from tests.workouts_provider_fakes import FakeBudget, FakeInvocationTracker
 
 
-class Tracker:
+class Tracker(FakeInvocationTracker):
     selected_model = None
     attempts = []
 
     def __init__(self, **values):
-        self.model = self.selected_model or values["primary_model"]
-        self.status = None
+        super().__init__(**values)
+        self.model = self.selected_model or self.model
         self.values = values
         self.attempts.append(self)
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        return False
-
-    def succeed(self, response=None):
-        self.status = "success"
-
-    def fail(self, code, response=None):
-        self.status = code
 
 
 @pytest.fixture
@@ -699,3 +691,192 @@ async def test_normal_transcription_dispatch_without_legacy_authority(provider_e
     path.write_bytes(b"synthetic audio")
     text = await ProductionExtractionProvider(development_api_key="fake").transcribe(str(path))
     assert text and len(calls) == 1 and Tracker.attempts[-1].status == "success"
+
+
+@pytest.fixture
+def usage_accounting(data_api, provider_environment, monkeypatch):
+    # Exercise the actual tracker and database writer using the disposable fixture.
+    monkeypatch.setattr(ai_governance, "AIInvocationTracker", AIInvocationTracker)
+    monkeypatch.setattr(ai_governance, "get_settings", lambda: provider_environment)
+    monkeypatch.setattr(db, "AsyncSessionLocal", data_api.sessions)
+    return data_api.sessions
+
+
+def mock_http_transport(monkeypatch, handler):
+    class Client(httpx.AsyncClient):
+        def __init__(self, **kwargs):
+            super().__init__(**(kwargs | {"transport": httpx.MockTransport(handler)}))
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+async def test_rejected_output_keeps_usage_for_each_model(usage_accounting, monkeypatch):
+    refused = completion()
+    refused["choices"][0]["message"]["refusal"] = "Private refusal"
+    replies = iter([
+        refused | {"model": "gpt-5.6-luna"},
+        completion({"ingredients": []}) | {"model": "gpt-5.6-terra"},
+    ])
+    mock_http_transport(monkeypatch, lambda _: httpx.Response(200, json=next(replies)))
+    provider = ProductionExtractionProvider(development_api_key="fake", budget_guard=FakeBudget())
+    with pytest.raises(ExtractionFailure, match="provider_invalid_response"):
+        await provider.extract(source())
+
+    async with usage_accounting() as session:
+        rows = (await session.scalars(select(AIInvocation).order_by(AIInvocation.created_at))).all()
+    assert [(row.status, row.error_code, row.input_tokens, row.output_tokens,
+             row.estimated_cost_microusd) for row in rows] == [
+        ("failed", "provider_incomplete_response", 1, 1, 1),
+        ("failed", "provider_invalid_response", 1, 1, 14),
+    ]
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+async def test_rejected_class_transcript_keeps_usage(usage_accounting, monkeypatch):
+    reply = completion() | {"model": "gpt-5.6-luna"}
+    reply["choices"][0]["finish_reason"] = "length"
+    mock_http_transport(monkeypatch, lambda _: httpx.Response(200, json=reply))
+    provider = ProductionExtractionProvider(development_api_key="fake", budget_guard=FakeBudget())
+    with pytest.raises(ExtractionFailure, match="provider_incomplete_response"):
+        await provider.transcribe_class(source())
+
+    async with usage_accounting() as session:
+        row = (await session.scalars(select(AIInvocation))).one()
+    assert (row.status, row.error_code, row.input_tokens, row.output_tokens,
+            row.estimated_cost_microusd) == ("failed", "provider_incomplete_response", 1, 1, 1)
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("status", ["failed", "incomplete"])
+async def test_failed_coach_stream_keeps_usage(usage_accounting, monkeypatch, status):
+    frame = {
+        "type": f"response.{status}",
+        "response": coach_response() | {"model": "gpt-5.6-luna", "status": status},
+    }
+    mock_http_transport(monkeypatch, lambda _: httpx.Response(
+        200, headers={"content-type": "text/event-stream"},
+        content=f"data: {json.dumps(frame)}\n\n".encode(),
+    ))
+
+    async def receive(_delta):
+        pytest.fail("A failed response may not emit final text")
+
+    provider = ProductionCoachProvider(development_api_key="fake", budget_guard=FakeBudget())
+    with pytest.raises(CoachFailure, match="provider_unavailable"):
+        await provider.respond([], tools=[], on_text_delta=receive)
+
+    async with usage_accounting() as session:
+        row = (await session.scalars(select(AIInvocation))).one()
+    assert (row.status, row.provider_request_id, row.input_tokens, row.output_tokens,
+            row.estimated_cost_microusd) == ("failed", "fake", 2, 1, 2)
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+async def test_workouts_model_price_and_missing_usage(usage_accounting, monkeypatch):
+    priced = coach_response() | {"model": "gpt-5.6-luna"}
+    replies = iter([
+        priced | {"usage": None},
+        priced | {"usage": {"input_tokens": 2}},
+        coach_response(),
+        priced | {"model": "  gpt-5.6-luna-2026-08-07  "},
+        priced | {"model": "gpt-5.6-terra"},
+        priced | {"model": "unregistered-model"},
+        priced | {"model": "-2026-08-07"},
+        priced | {"model": "x" * 97},
+        priced | {"usage": {"input_tokens": 0, "output_tokens": 0}},
+    ])
+    mock_http_transport(monkeypatch, lambda _: httpx.Response(200, json=next(replies)))
+    provider = ProductionCoachProvider(development_api_key="fake", budget_guard=FakeBudget())
+    for _ in range(9):
+        await provider.respond([], tools=[])
+    async with usage_accounting() as session:
+        metrics = await ai_usage_metrics(session)
+        rows = (await session.scalars(select(AIInvocation).order_by(AIInvocation.created_at))).all()
+    assert metrics["attempts"] == 9 and metrics["unknown_costs"] == 5
+    assert [
+        (row.model, row.input_tokens, row.output_tokens, row.estimated_cost_microusd)
+        for row in rows
+    ] == [
+        ("gpt-5.6-luna", None, None, None),
+        ("gpt-5.6-luna", 2, None, None),
+        ("gpt-5.6-luna", 2, 1, 2),
+        ("gpt-5.6-luna-2026-08-07", 2, 1, 2),
+        ("gpt-5.6-terra", 2, 1, 16),
+        ("unregistered-model", 2, 1, None),
+        ("-2026-08-07", 2, 1, None),
+        ("gpt-5.6-luna", 2, 1, None),
+        ("gpt-5.6-luna", 0, 0, 0),
+    ]
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_coach_rejection_or_cancellation_preserves_known_usage(
+    usage_accounting, monkeypatch, cancelled
+):
+    reply = coach_response() | {
+        "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "Synthetic"}]}],
+    }
+    if cancelled:
+        def cancel_after_response(*args, **kwargs):
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(coach, "response_parts", cancel_after_response)
+
+    mock_http_transport(monkeypatch, lambda _: httpx.Response(200, json=reply))
+    provider = ProductionCoachProvider(development_api_key="fake", budget_guard=FakeBudget())
+    with pytest.raises(asyncio.CancelledError if cancelled else CoachFailure):
+        await provider.respond([], tools=[])
+
+    async with usage_accounting() as session:
+        row = (await session.scalars(select(AIInvocation))).one()
+    assert row.status == "failed"
+    assert row.error_code == ("cancelled" if cancelled else "provider_unavailable")
+    assert (row.input_tokens, row.output_tokens, row.estimated_cost_microusd) == (2, 1, 2)
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize(("rate", "expected_cost"), [(0.012, 12_250), (None, None)])
+async def test_audio_accounts_for_exact_probed_duration_at_dispatch(
+    usage_accounting, provider_environment, monkeypatch, tmp_path, caplog, rate, expected_cost
+):
+    async def probe(_):
+        return 61.25
+
+    if rate is None:
+        del provider_environment.ai_model_pricing["whisper-1"]
+    else:
+        # A different rate proves that pricing comes from the registry.
+        provider_environment.ai_model_pricing["whisper-1"] = {"audio_per_minute": rate}
+    monkeypatch.setattr(video_service, "_get_media_duration", probe)
+    path = tmp_path / "synthetic.mp3"
+    path.write_bytes(b"synthetic audio")
+    sent = []
+
+    def transcribe(request):
+        sent.append(request.url.path)
+        return httpx.Response(200, headers={"content-type": "text/plain"}, text="Synthetic transcript")
+
+    mock_http_transport(monkeypatch, transcribe)
+    guard = FakeBudget()
+    provider = ProductionExtractionProvider(development_api_key="fake", budget_guard=guard)
+
+    # The guard admits this request, but file opening fails before transport.
+    with pytest.raises(ExtractionFailure, match="transcription_failed"):
+        await provider.transcribe(str(tmp_path / "missing.mp3"))
+    assert len(guard.reservations) == 1 and sent == []
+    async with usage_accounting() as session:
+        assert (await ai_usage_metrics(session))["attempts"] == 0
+
+    with caplog.at_level(logging.INFO, logger="hafa.ai"):
+        assert await provider.transcribe(str(path)) == "Synthetic transcript"
+    assert sent == ["/v1/audio/transcriptions"]
+    async with usage_accounting() as session:
+        row = (await session.scalars(select(AIInvocation))).one()
+        metrics = await ai_usage_metrics(session)
+    assert row.estimated_cost_microusd == expected_cost and row.input_tokens is None
+    assert metrics["unknown_costs"] == int(rate is None)
+    [record] = [json.loads(record.message) for record in caplog.records if record.name == "hafa.ai"]
+    assert record["audio_duration_seconds"] == 61.25
+    assert "Synthetic transcript" not in caplog.text

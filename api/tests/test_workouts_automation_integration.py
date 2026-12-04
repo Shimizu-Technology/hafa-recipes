@@ -707,8 +707,13 @@ async def test_import_accept_is_a_reviewed_separate_library_write(automation_api
     assert first.status_code == 200, first.text
     replay = await api.client.post(path, headers=GENERATION, json={})
     assert first.json()["id"] == replay.json()["id"]
-    async with api.sessions() as db:
+    async with api.sessions.begin() as db:
         assert await db.scalar(select(func.count()).select_from(WorkoutRecord)) == 1
+        saved = await db.get(WorkoutRecord, first.json()["id"])
+        assert saved.creation_request_id is None and saved.creation_request_hash is None
+        expired_job = await db.get(WorkoutImport, job["id"])
+        expired_job.expires_at = now() - timedelta(seconds=1)
+    assert (await api.client.post(path, headers=GENERATION, json={})).status_code == 410
 
 
 async def test_revocation_cancels_queued_source_and_clears_private_input(automation_api):
