@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import os
@@ -15,20 +16,21 @@ import time
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from dotenv import dotenv_values
 from openai import AsyncOpenAI
 from PIL import Image, ImageDraw, ImageFont
 
 from evals.phase_budget import (
+    ALLOWED_VISION_DETAILS,
     PHASE_HARD_CAP_MICROUSD,
     CallBudgetSpec,
     PhaseBudgetError,
     PhaseBudgetLedger,
     RunEstimate,
     actual_model_call_microusd,
-    estimate_messages_budget_inputs,
+    estimate_chat_request_budget_inputs,
     format_usd,
 )
 
@@ -357,6 +359,8 @@ def score_quantities(case: dict[str, Any], recipe: dict[str, Any] | None) -> dic
             "missing_source_quantity_count": 0,
             "missing_amount_rate": None,
             "evidence_missing_quantity_rate": None,
+            "estimated_amount_rate": None,
+            "source_missing_amount_rate": None,
             "expected_stated_quantity_count": expected_stated,
             "expected_flexible_quantity_count": expected_flexible,
             "expected_unstated_quantity_count": expected_unstated,
@@ -437,18 +441,24 @@ def score_quantities(case: dict[str, Any], recipe: dict[str, Any] | None) -> dic
         else:
             wrong_quantity += 1
 
+    # Production missingQuantityCount (#800 evidence summary) counts `not_stated` only.
+    # Keep AI-estimated amounts and source-unstated (`not_stated + estimated`) separate.
+    not_stated_rate = round(not_stated_count / ingredient_count, 4) if ingredient_count > 0 else None
+    estimated_rate = round(estimated_count / ingredient_count, 4) if ingredient_count > 0 else None
+    source_missing_rate = (
+        round(missing_source_count / ingredient_count, 4) if ingredient_count > 0 else None
+    )
+
     return {
         "extracted_ingredient_count": ingredient_count,
         "supported_quantity_count": supported_count,
         "estimated_quantity_count": estimated_count,
         "not_stated_quantity_count": not_stated_count,
         "missing_source_quantity_count": missing_source_count,
-        "missing_amount_rate": (
-            round(missing_source_count / ingredient_count, 4) if ingredient_count > 0 else None
-        ),
-        "evidence_missing_quantity_rate": (
-            round(not_stated_count / ingredient_count, 4) if ingredient_count > 0 else None
-        ),
+        "missing_amount_rate": not_stated_rate,
+        "evidence_missing_quantity_rate": not_stated_rate,
+        "estimated_amount_rate": estimated_rate,
+        "source_missing_amount_rate": source_missing_rate,
         "expected_stated_quantity_count": expected_stated,
         "expected_flexible_quantity_count": expected_flexible,
         "expected_unstated_quantity_count": expected_unstated,
@@ -495,8 +505,15 @@ def render_page(text: str) -> str:
     return f"data:image/png;base64,{encoded}"
 
 
-def build_messages(case: dict[str, Any]) -> list[dict[str, Any]]:
-    """Build the production prompt shape for one redacted benchmark case."""
+def build_messages(
+    case: dict[str, Any],
+    *,
+    vision_detail: Literal["low", "high"] = "high",
+) -> list[dict[str, Any]]:
+    """Build the production prompt shape for one redacted benchmark case with explicit vision detail."""
+
+    if vision_detail not in ALLOWED_VISION_DETAILS:
+        raise ValueError(f"vision_detail must be one of {sorted(ALLOWED_VISION_DETAILS)}")
 
     from app.services.prompts import (
         get_ocr_extraction_prompt,
@@ -518,14 +535,20 @@ def build_messages(case: dict[str, Any]) -> list[dict[str, Any]]:
         pages = case["pages"]
         for index, page in enumerate(pages, start=1):
             content.append({"type": "text", "text": f"[SLIDE {index} OF {len(pages)}]"})
-            content.append({"type": "image_url", "image_url": {"url": render_page(page)}})
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": render_page(page), "detail": vision_detail},
+                }
+            )
         content.append(
             {
                 "type": "text",
                 "text": get_tiktok_slideshow_prompt(
-                    "https://example.invalid/redacted-slideshow",
-                    case.get("source_text", ""),
-                    "Guam",
+                    len(pages),
+                    source_url="https://example.invalid/redacted-slideshow",
+                    source_context=case.get("source_text", ""),
+                    location="Guam",
                 ),
             }
         )
@@ -535,7 +558,12 @@ def build_messages(case: dict[str, Any]) -> list[dict[str, Any]]:
         timestamps = case.get("frame_timestamps") or [float(i * 5) for i in range(len(pages))]
         for page, ts in zip(pages, timestamps, strict=True):
             content.append({"type": "text", "text": f"VIDEO FRAME @ {ts:.2f} SECONDS"})
-            content.append({"type": "image_url", "image_url": {"url": render_page(page)}})
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": render_page(page), "detail": vision_detail},
+                }
+            )
         content.append(
             {
                 "type": "text",
@@ -553,7 +581,12 @@ def build_messages(case: dict[str, Any]) -> list[dict[str, Any]]:
         pages = case["pages"]
         for index, page in enumerate(pages, start=1):
             content.append({"type": "text", "text": f"[PAGE {index} OF {len(pages)}]"})
-            content.append({"type": "image_url", "image_url": {"url": render_page(page)}})
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": render_page(page), "detail": vision_detail},
+                }
+            )
         content.append({"type": "text", "text": get_ocr_extraction_prompt("Guam")})
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -691,17 +724,29 @@ def build_case_budget_spec(
     *,
     max_completion_tokens: int = DEFAULT_MAX_COMPLETION_TOKENS,
     retries: int = 0,
+    vision_detail: Literal["low", "high"] = "high",
 ) -> tuple[list[dict[str, Any]], CallBudgetSpec]:
-    """Build chat messages and a conservative worst-case CallBudgetSpec for one golden case."""
+    """Build chat messages and a complete worst-case CallBudgetSpec including response_format schema."""
 
-    messages = build_messages(case)
-    text_bytes, image_count = estimate_messages_budget_inputs(messages)
+    from app.services.prompts import RECIPE_RESPONSE_FORMAT
+
+    messages = build_messages(case, vision_detail=vision_detail)
+    request_inputs = estimate_chat_request_budget_inputs(
+        messages,
+        response_format=RECIPE_RESPONSE_FORMAT,
+        service_tier="default",
+        n=1,
+    )
     spec = CallBudgetSpec(
-        kind="vision" if image_count > 0 else "model",
+        kind="vision" if request_inputs.image_count > 0 else "model",
         model=model,
-        text_input_bytes=text_bytes,
+        text_input_bytes=request_inputs.text_input_bytes,
+        schema_input_bytes=request_inputs.schema_input_bytes,
         max_output_tokens=max_completion_tokens,
-        image_count=image_count,
+        image_count=request_inputs.image_count,
+        image_specs=request_inputs.image_specs,
+        vision_detail=vision_detail,
+        billing_tier=request_inputs.billing_tier,
         retries=retries,
         case_id=str(case["id"]),
     )
@@ -714,7 +759,8 @@ def estimate_golden_run(
     *,
     max_completion_tokens: int = DEFAULT_MAX_COMPLETION_TOKENS,
     retries: int = 0,
-    pricing: dict[str, dict[str, float]] | None = None,
+    vision_detail: Literal["low", "high"] = "high",
+    pricing: dict[str, dict[str, Any]] | None = None,
 ) -> RunEstimate:
     """Compute pre-run typical and worst-case cost estimates for the golden dataset."""
 
@@ -730,6 +776,7 @@ def estimate_golden_run(
                 case,
                 max_completion_tokens=max_completion_tokens,
                 retries=retries,
+                vision_detail=vision_detail,
             )
             worst = spec.worst_case_microusd(pricing=pricing)
             if spec.kind == "vision":
@@ -737,7 +784,10 @@ def estimate_golden_run(
                 max_images = max(max_images, spec.image_count)
             else:
                 model_worst += worst
-            typical_input = max(1, spec.text_input_bytes // 4) + spec.image_count * 1_600
+            typical_input = (
+                max(1, (spec.text_input_bytes + spec.schema_input_bytes) // 4)
+                + spec.image_count * (400 if vision_detail == "low" else 1_600)
+            )
             typical_total += actual_model_call_microusd(
                 model,
                 input_tokens=typical_input,
@@ -764,6 +814,25 @@ def estimate_golden_run(
     )
 
 
+def _extract_cache_write_tokens(response: Any) -> int | None:
+    usage = response.get("usage") if isinstance(response, dict) else getattr(response, "usage", None)
+    if usage is None:
+        return None
+    if isinstance(usage, dict):
+        direct = usage.get("cache_creation_input_tokens")
+        if direct is not None:
+            return direct
+        details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
+        return details.get("cache_write_tokens") if isinstance(details, dict) else None
+    direct = getattr(usage, "cache_creation_input_tokens", None)
+    if direct is not None:
+        return direct
+    details = getattr(usage, "prompt_tokens_details", None) or getattr(
+        usage, "input_tokens_details", None
+    )
+    return getattr(details, "cache_write_tokens", None) if details is not None else None
+
+
 async def evaluate_case(
     client: AsyncOpenAI,
     model: str,
@@ -774,6 +843,7 @@ async def evaluate_case(
     run_id: str,
     max_completion_tokens: int = DEFAULT_MAX_COMPLETION_TOKENS,
     retries: int = 0,
+    vision_detail: Literal["low", "high"] = "high",
 ) -> dict[str, Any]:
     """Run and score one provider call under the shared phase budget cap."""
 
@@ -785,6 +855,7 @@ async def evaluate_case(
         case,
         max_completion_tokens=max_completion_tokens,
         retries=retries,
+        vision_detail=vision_detail,
     )
     started = time.perf_counter()
     async with ledger.guarded_call(spec, run_id=run_id, entry_point=ENTRY_POINT) as lease:
@@ -799,11 +870,14 @@ async def evaluate_case(
             latency_ms = round((time.perf_counter() - started) * 1000)
             usage = extract_token_usage(response)
             reported_model = getattr(response, "model", None) or model
+            reported_tier = getattr(response, "service_tier", None)
             cost = lease.settle_model_usage(
                 reported_model,
                 input_tokens=usage["input_tokens"],
                 cached_input_tokens=usage["cached_input_tokens"],
                 output_tokens=usage["output_tokens"],
+                cache_write_input_tokens=_extract_cache_write_tokens(response),
+                billing_tier=reported_tier,
             )
             message = response.choices[0].message
             raw = message.content or ""
@@ -892,10 +966,16 @@ def summarize(model: str, results: list[dict[str, Any]]) -> dict[str, Any]:
         "total_evidence_missing_quantities": total_not_stated,
         "total_missing_source_quantities": total_missing_source,
         "missing_amount_rate": (
-            round(total_missing_source / total_ingredients, 4) if total_ingredients > 0 else None
+            round(total_not_stated / total_ingredients, 4) if total_ingredients > 0 else None
         ),
         "evidence_missing_quantity_rate": (
             round(total_not_stated / total_ingredients, 4) if total_ingredients > 0 else None
+        ),
+        "estimated_amount_rate": (
+            round(total_estimated / total_ingredients, 4) if total_ingredients > 0 else None
+        ),
+        "source_missing_amount_rate": (
+            round(total_missing_source / total_ingredients, 4) if total_ingredients > 0 else None
         ),
         "total_expected_stated_quantities": total_expected_stated,
         "total_expected_flexible_quantities": total_expected_flexible,
@@ -976,22 +1056,37 @@ def print_estimate(estimate: RunEstimate, remaining_microusd: int) -> None:
 
 
 async def run(args: argparse.Namespace) -> Path | None:
-    """Validate the dataset, print/record pre-run estimate, or execute under the $10 cap."""
+    """Validate the dataset, provision ledger once, print/record pre-run estimate, or execute under the $10 cap."""
 
-    dataset = json.loads(args.dataset.read_text())
+    ledger = PhaseBudgetLedger(hard_cap_microusd=args.hard_cap_microusd)
+    if getattr(args, "init_ledger", False):
+        snap = ledger.init_ledger()
+        print(
+            f"Initialized canonical phase budget ledger at {snap.ledger_path} "
+            f"(hard_cap={format_usd(snap.hard_cap_microusd)})"
+        )
+        return None
+
+    dataset = json.loads(args.dataset.read_text(encoding="utf-8"))
     validate_dataset(dataset)
+    dataset_fingerprint = (
+        "sha256:"
+        + hashlib.sha256(
+            json.dumps(dataset, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+                "utf-8"
+            )
+        ).hexdigest()
+    )
     api_key = _resolve_local_openai_key(args.env_file)
     _ensure_eval_settings_env()
 
-    ledger = PhaseBudgetLedger(
-        path=args.budget_file,
-        hard_cap_microusd=args.hard_cap_microusd,
-    )
+    vision_detail = getattr(args, "vision_detail", "high")
     estimate = estimate_golden_run(
         dataset,
         args.models,
         max_completion_tokens=args.max_completion_tokens,
         retries=args.retries,
+        vision_detail=vision_detail,
     )
     snap_before = ledger.snapshot()
     print_estimate(estimate, snap_before.remaining_microusd)
@@ -1037,6 +1132,7 @@ async def run(args: argparse.Namespace) -> Path | None:
                     run_id=run_id,
                     max_completion_tokens=args.max_completion_tokens,
                     retries=args.retries,
+                    vision_detail=vision_detail,
                 )
             )
         reports.append(summarize(model, results))
@@ -1047,6 +1143,8 @@ async def run(args: argparse.Namespace) -> Path | None:
         "report_version": "hafa-model-comparison-v2",
         "generated_at": generated_at,
         "dataset_version": dataset["dataset_version"],
+        "dataset_fingerprint": dataset_fingerprint,
+        "vision_detail": vision_detail,
         "privacy": dataset["privacy"],
         "prompt_version": PROMPT_VERSIONS["recipe_extraction"],
         "schema_version": RECIPE_SCHEMA_VERSION,
@@ -1059,6 +1157,7 @@ async def run(args: argparse.Namespace) -> Path | None:
             "phase_settled_microusd": snap_after.settled_microusd,
             "phase_reserved_microusd": snap_after.reserved_microusd,
             "phase_remaining_microusd": snap_after.remaining_microusd,
+            "halted": snap_after.halted,
         },
         "models": reports,
         "contains_provider_outputs": False,
@@ -1099,12 +1198,17 @@ def parse_args() -> argparse.Namespace:
         default=["gpt-5.6-luna"],
     )
     parser.add_argument("--reasoning-effort", default="none")
+    parser.add_argument("--vision-detail", choices=sorted(ALLOWED_VISION_DETAILS), default="high")
     parser.add_argument("--max-completion-tokens", type=int, default=DEFAULT_MAX_COMPLETION_TOKENS)
     parser.add_argument("--retries", type=int, default=0)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--env-file", type=Path)
-    parser.add_argument("--budget-file", type=Path)
     parser.add_argument("--hard-cap-microusd", type=int, default=PHASE_HARD_CAP_MICROUSD)
+    parser.add_argument(
+        "--init-ledger",
+        action="store_true",
+        help="Provision the single canonical phase budget ledger once (refuses if it already exists).",
+    )
     parser.add_argument("--record-estimate", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args()
