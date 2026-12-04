@@ -37,17 +37,18 @@ the current label or ref, then `"$DEVICE" press <ref-or-label>`.
   text field. Clear the text and pasteboard after checking it.
   Query the saved effect in the same PostgreSQL environment as Doctor.
 
-  Set `TITLE` to the exact title you entered. Set `FIXTURE_APP_USER_ID` privately
+  Set `TITLE` to the exact title you entered. Export `FIXTURE_APP_USER_ID` privately
   to the signed-in fixture's application user ID. In the run database, look up
   `clerk_identities.app_user_id` by the development issuer in the run's
-  `api.env` and the `clerk_user_id` saved during [fixture setup](account.md).
-  Require exactly one matching identity. Keep the application user ID out of
-  tool output and evidence.
+  `api.env` and the signed-in fixture's `clerk_user_id` saved during
+  [fixture setup](account.md). Require exactly one matching row and keep
+  identity values out of tool output and evidence.
 
   ```bash
-  TITLE="QA Lime Rice 18.5"  # the exact title entered, including any retry suffix
+  : "${TITLE:?set TITLE to the exact title entered, including any retry suffix}"
   : "${FIXTURE_APP_USER_ID:?set privately for the signed-in fixture}"
-  psql -Xw -v ON_ERROR_STOP=1 -v title="$TITLE" -v owner="$FIXTURE_APP_USER_ID" <<'SQL'
+  psql -Xw -v ON_ERROR_STOP=1 -v title="$TITLE" <<'SQL'
+  \getenv owner FIXTURE_APP_USER_ID
   SELECT r.id, r.source_type, r.review_state, r.is_public,
          (r.user_id::text = :'owner') AS owned_by_signed_in_fixture,
          r.extracted->>'title' AS title,

@@ -134,6 +134,9 @@ dev-lifecycle claim --session "$QA_SESSION" --owner "$QA_OWNER" process "$METRO_
 Wait for the active migrations to finish, `Application startup complete` in
 the API log, and `Waiting on` in the Metro log. The schema helper creates the
 base tables and applies the tracked migration chain through `prepare_schema()`.
+Check that both server claims are active. If a claim recorded the launch shell
+before it became the server, confirm that the listener still has the exact
+PID started above and claim that PID again.
 
 Build a development client from this checkout or establish that the existing
 simulator build has the same native dependencies. To build without launching:
@@ -228,8 +231,16 @@ mkdir -p "$EVIDENCE"
 
 ## Cleanup
 
-Stop any recording and clear synthetic pasteboard contents. Sign out of the
-run's fixture. If this run installed Recipes on a previously clean reserved
+Stop any recording and clear synthetic pasteboard contents. If the bound
+driver rejects an empty clipboard write, use `"$DEVICE" clipboard write ' '`
+and confirm that a read contains only whitespace. Sign out of the run's
+fixture and verify the signed-out screen. If Settings keeps the fixture signed
+in, use a temporary Settings button that calls the existing Clerk `signOut()`
+directly. Require the loopback API, development Clerk, and the allowlisted
+fixture email. Restart the run's Metro with `--clear` if it serves the previous
+bundle. Verify sign-out and restore Settings from its original.
+
+If this run installed Recipes on a previously clean reserved
 device, remove that installation with `"$DEVICE" uninstall "$APP"`. Close the
 T3 device session via `device_close` with both IDs. Pass `shutdown=true` only if this run
 booted that simulator. Verify its boot state with `device_list` and release the

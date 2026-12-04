@@ -16,14 +16,19 @@ has approved signing out.
 
 ## Driving it with agent-device
 
-Preconditions: Doctor passed. Resolve an existing `+clerk_test` fixture
-privately through the development Clerk Backend API. Read
-`CLERK_DEVELOPMENT_SECRET_KEY` from the main checkout's local API dotenv file
-and use it as the bearer token for `GET /v1/users?query=clerk_test&limit=50`.
-Keep the selected fixture's address and Clerk user ID in private run scratch
-for the allowlist and ownership check. Keep the key, address, and ID out of
-the worktree, logs, and evidence. If the local file lacks a usable development
-key, record the blocker. Never create or delete a Clerk user.
+Preconditions: Doctor passed. Read the full address of an existing
+`+clerk_test` fixture from the operator's local private QA notes. Search for
+the fixture alias and the `+clerk_test@` suffix together, and save the address
+directly to a shell variable or a private run scratch file with permissions
+`0600`.
+
+The development Clerk Backend API is an alternative only when the main
+checkout's local API dotenv file contains a real development
+`CLERK_DEVELOPMENT_SECRET_KEY`. Use it as the bearer token for
+`GET /v1/users?query=clerk_test&limit=50` and keep any returned fixture
+subject in private scratch for the ownership check. Keep keys, addresses,
+and IDs out of the worktree, logs, evidence, and PR. Never create or delete
+a Clerk user.
 
 A fresh QA database gives the fixture a local library. Use distinct accounts
 for cross-user cases. The Clerk test email code is `424242`.
@@ -60,15 +65,42 @@ directory and make a temporary, uncommitted change in the QA worktree:
    in place of `attemptSecondFactor`. Keep the existing `complete` and session
    ID checks, `setActive`, and post-sign-in navigation. If supporting resend,
    use `prepareFirstFactor` again for that branch.
-4. With the bound driver fill **Email** via `fill --text-stdin` using the
-   private fixture address as input. Press **Sign In**, enter the test code
+4. Find the editable **Email** field's ref in a fresh snapshot and fill it
+   via `fill <ref> --text-stdin` using the private fixture address as input.
+   Filter any verification-screen snapshots before printing them so the
+   address, masked destination, and code stay private. Press
+   **Sign In**, enter the test code
    into **Verification code**, and press **Verify and sign in**. Confirm
-   Library opens and the local API recognizes the fixture. In the run DB
-   check that a `clerk_identities` row exists for the development issuer.
-   Record its count only. Capture proof after authentication completes.
+   Library opens and the local API recognizes the fixture. In the run DB,
+   match `clerk_identities` on both the development issuer from `api.env` and
+   the signed-in fixture's privately saved `clerk_user_id`. Require one
+   match and record only the count. Capture proof after authentication
+   completes.
 5. Restore the original sign-in file after fixture authentication on both
    runtimes or during Cleanup after failure. Remove the private allowlist and
    stop Metro before discarding its scratch directory. Commit only the skill.
+
+When using local QA notes for a single-fixture run, verify that the run
+database has zero identities for the development issuer before signing in.
+Sign in only with the selected fixture. After Library opens, save
+`clerk_user_id` from the sole newly created identity for that issuer directly
+to private scratch. Use the saved subject for both the identity count and the
+recipe ownership check. For runs with multiple fixtures, capture each
+subject privately during fixture setup before running its checks.
+
+With the run database environment still active, export `FIXTURE_ISSUER`
+and `FIXTURE_CLERK_USER_ID` privately and check the match:
+
+```bash
+: "${FIXTURE_ISSUER:?set the issuer from the run API environment}"
+: "${FIXTURE_CLERK_USER_ID:?set the privately saved fixture subject}"
+psql -XwAt -v ON_ERROR_STOP=1 <<'SQL'
+\getenv issuer FIXTURE_ISSUER
+\getenv subject FIXTURE_CLERK_USER_ID
+SELECT count(*) FROM clerk_identities
+WHERE issuer = :'issuer' AND clerk_user_id = :'subject';
+SQL
+```
 
 ## Gotchas
 
