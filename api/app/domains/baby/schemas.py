@@ -424,12 +424,16 @@ class SleepData(DomainModel):
     end_at: AwareDatetime | None = None
 
 
+DiaperColor = Literal["black", "green", "yellow", "brown", "red", "white"]
+DiaperTexture = Literal["runny", "seedy", "soft", "formed", "hard", "sticky", "other"]
+
+
 class DiaperData(DomainModel):
     type: Literal["wet", "dirty", "both", "dry"]
-    color: Literal["black", "green", "yellow", "brown", "red", "white"] | None = Field(
+    color: DiaperColor | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    texture: Literal["runny", "seedy", "soft", "formed", "hard", "sticky", "other"] | None = Field(
+    texture: DiaperTexture | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     texture_note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] | None = Field(

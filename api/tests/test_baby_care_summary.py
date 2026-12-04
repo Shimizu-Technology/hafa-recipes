@@ -43,18 +43,28 @@ def by_date(result):
 
 
 @needs_database
-async def test_headerless_summary_keeps_its_keys_with_diaper_texture(baby_api, frozen):
+async def test_headerless_summary_keeps_its_keys_with_diaper_texture_and_feed_gaps(baby_api, frozen):
     body = shared.payload("diaper", occurred_at="2026-11-01T08:00:00+10:00",
                           data={"type": "dirty", "texture": "other", "texture_note": "mucusy"})
     saved = await baby_api.client.post(f"{API}/records", headers={**GEN, "X-Baby-Client": "2"}, json=body)
     assert saved.status_code == 200, saved.text
+    await log(baby_api, "feeding", "2026-11-01T08:00:00+10:00", method="breast")
+    await log(baby_api, "feeding", "2026-11-01T11:00:00+10:00", method="bottle")
     result = await summary(baby_api, "2026-11-01", "2026-11-02")
     assert set(result) == {"range", "complete", "days", "feeding", "diapers", "sleep"}
     first, second = result["days"]
     for day in (first, second):
         assert set(day) == {"date", "partial", "feeding", "diapers", "sleep", "dots"}
+        assert set(day["feeding"]) == {"count", "left", "right", "both", "bottle_ml", "bottle_oz", "breast_minutes"}
+        assert set(day["diapers"]) == {"count", "pee", "poo", "dry"}
     assert first["diapers"] == {"count": 1, "pee": 0, "poo": 1, "dry": 0}
     assert set(result["diapers"]) == {"count", "pee", "poo", "dry", "average_per_day", "days_logged", "days_total"}
+    assert set(result["feeding"]) == {
+        "count", "average_per_day", "average_gap_minutes", "left", "right", "both", "bottle_count",
+        "bottle_ml", "bottle_oz", "breast_minutes", "timed_breast_feeds", "unknown_end_feeds",
+        "days_logged", "days_total",
+    }
+    assert result["feeding"]["average_gap_minutes"] == 180
 
 
 @needs_database
