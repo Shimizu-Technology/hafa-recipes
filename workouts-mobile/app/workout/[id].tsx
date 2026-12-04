@@ -1,7 +1,7 @@
 import { YourResults } from "@/components/your-results";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { workoutCardMeta } from "@/lib/library-view";
-import { AccessibilityInfo, View } from "react-native";
+import { AccessibilityInfo, AppState, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,8 +30,20 @@ import { workoutDeletionBlock } from "@/lib/organization";
 import { AskCoachPill } from "@/components/ask-coach-pill";
 import { reportAskScroll, resetAskScroll } from "@/lib/ask-pill";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-export default function WorkoutDetail() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+export default function WorkoutRoute() {
+  const { id, watchSave } = useLocalSearchParams<{ id: string; watchSave?: string }>();
+  // A lock can arrive after replace() but before the destination commits.
+  const [opened, setOpened] = useState(AppState.currentState === "active");
+  useEffect(() => {
+    if (opened) return;
+    if (AppState.currentState === "active") { setOpened(true); return; }
+    const listener = AppState.addEventListener("change", state => { if (state === "active") setOpened(true); });
+    return () => listener.remove();
+  }, [opened]);
+  return opened ? <WorkoutDetail id={id} watchSave={watchSave} /> : null;
+}
+
+function WorkoutDetail({ id, watchSave }: { id: string; watchSave?: string }) {
   const { api, owner, enrollment, isCurrentAccount, units } = useTraining();
   const mounted = useRef(true);
   const action = useRef<"start" | "delete" | null>(null);
@@ -65,6 +77,24 @@ export default function WorkoutDetail() {
   const [diagnosticScope, setDiagnosticScope] = useState<string | null>(null);
   const cache = useQueryClient();
   const toast = useToast();
+  useEffect(() => {
+    const message = watchSave === "queued"
+      ? "Phone watch cache saved. Transfer queued. Check your watch to confirm it appears."
+      : watchSave === "cached" ? "Phone watch cache saved. Transfer pending. Watch visibility is unconfirmed."
+      : watchSave === "pending" ? "Class saved. Phone watch cache and transfer are pending. Watch visibility is unconfirmed."
+      : watchSave === "too_large" ? "Class saved. This class is too large for the watch. Its watch cache and transfer were skipped."
+      : "";
+    if (!message) return;
+    const notify = () => {
+      router.setParams({ watchSave: undefined });
+      toast(message);
+    };
+    if (AppState.currentState === "active") { notify(); return; }
+    const listener = AppState.addEventListener("change", state => {
+      if (state === "active") { listener.remove(); notify(); }
+    });
+    return () => listener.remove();
+  }, [watchSave, toast]);
   const disclosure = usePublishingDisclosure();
   const capabilities = useQuery({
     queryKey: [owner, "capabilities", enrollment?.generation],
