@@ -88,7 +88,8 @@ async def lock_day(db, day, coverage_start):
     await db.execute(insert(SpendDay).values(
         chst_day=day, partial_coverage=day == start.date() and start.time() != datetime.min.time(),
     ).on_conflict_do_nothing())
-    return await db.get(SpendDay, day, with_for_update=True)
+    # Refresh from the locked row; a session that loaded this day earlier would otherwise keep stale counts.
+    return await db.get(SpendDay, day, with_for_update=True, populate_existing=True)
 
 
 class Dispatch:

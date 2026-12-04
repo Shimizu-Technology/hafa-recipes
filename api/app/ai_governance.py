@@ -13,15 +13,17 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from decimal import Decimal
-from typing import Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 from uuid import UUID, uuid4
 
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.domains.workouts import spend
 from app.public_identity import public_contributor_id
+
+if TYPE_CHECKING:
+    from app.domains.workouts import spend
 
 logger = logging.getLogger("hafa.ai")
 
@@ -292,6 +294,8 @@ async def record_ai_invocation(
     if audio_duration_seconds is not None:
         safe_log["audio_duration_seconds"] = audio_duration_seconds
     saved = False
+    if workouts_usage:
+        from app.domains.workouts import spend  # Lazy, like app.db: importing this module needs no database.
     timeout = asyncio.timeout(spend.WRITE_TIMEOUT) if workouts_usage else nullcontext()
     try:
         async with timeout, AsyncSessionLocal() as db:
@@ -382,6 +386,8 @@ class AIInvocationTracker:
     async def mark_dispatched(self, _request, *, audio_duration_seconds: float | None = None) -> None:
         """HTTPX request hook, called after request preparation and before transport."""
         if self.workouts_usage and not self._dispatched:
+            from app.domains.workouts import spend
+
             coverage_start = get_settings().workouts_spend_coverage_start
             dispatched_at = spend.now()
             if coverage_start is not None and dispatched_at >= coverage_start:

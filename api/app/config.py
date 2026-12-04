@@ -302,6 +302,12 @@ class Settings(BaseSettings):
         audience = value.strip().lower().replace("-", "_") if isinstance(value, str) else ""
         return audience if audience in {"private_family", "public", "paid"} else "disabled"
 
+    @field_validator("workouts_spend_coverage_start", mode="before")
+    @classmethod
+    def normalize_empty_coverage_start(cls, value):
+        """A blank setting means coverage hasn't started; it must never stop the shared API."""
+        return None if isinstance(value, str) and not value.strip() else value
+
     @field_validator("workouts_ai_budget_database_url", mode="before")
     @classmethod
     def normalize_empty_budget_authority(cls, value):

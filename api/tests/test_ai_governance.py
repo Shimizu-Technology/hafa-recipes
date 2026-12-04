@@ -319,3 +319,21 @@ def test_chat_zero_usage_is_not_replaced_by_responses_fallback():
         )["input_tokens"]
         == 0
     )
+
+
+def test_blank_spend_coverage_start_means_not_started():
+    configured = Settings(
+        database_url="postgresql://user:pass@example.com/db",
+        openai_api_key="test",
+        workouts_spend_coverage_start="  ",
+    )
+    assert configured.workouts_spend_coverage_start is None
+
+
+def test_importing_ai_governance_needs_no_database_module():
+    import subprocess
+    import sys
+
+    code = "import sys, app.ai_governance; sys.exit(int('app.db' in sys.modules or 'app.domains.workouts.spend' in sys.modules))"
+    env = {"PATH": "/usr/bin:/bin", "ENVIRONMENT": "test"}
+    assert subprocess.run([sys.executable, "-c", code], cwd=".", env=env).returncode == 0
