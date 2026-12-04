@@ -9,6 +9,9 @@ enum WorkoutsShareStore {
   static let service = "com.shimizutechnology.hafaworkouts.share.v1"
   static let pending = "workouts.share.pending.v1"
   static let sessionKey = "workouts.share.session.v1"
+  // The signed-in Workouts account, kept apart from the import capability so a
+  // share made without AI consent still belongs to that account.
+  static let accountKey = "workouts.share.account.v1"
   static let installationKey = "workouts.share.installation"
   static let staging = "workouts.share.staging.v1"
   static func locked<T>(_ operation: (WorkoutsShareDefaults) throws -> T) rethrows -> T? {
@@ -106,13 +109,29 @@ enum WorkoutsShareStore {
   static func beginStage(_ key: String, _ d: WorkoutsShareDefaults) -> Bool {
     guard reconcileStages(d), d.object(forKey: key + ".stage") == nil,
       d.object(forKey: key + ".capture") == nil else { return false }
-    let session = d.dictionary(forKey: sessionKey)
+    let owner = stageOwner(d)
     var stage: [String: Any] = ["createdAt": Date().timeIntervalSince1970,
-      "paths": [String](), "isPublic": session?["isPublic"] as? Bool ?? false]
-    stage["ownerId"] = session?["ownerId"]; stage["generation"] = session?["generation"]
-    stage["accountScopeId"] = session?["accountScopeId"]
+      "paths": [String](), "isPublic": owner.session?["isPublic"] as? Bool ?? false]
+    stage["ownerId"] = owner.account?["ownerId"]; stage["generation"] = owner.account?["generation"]
+    stage["accountScopeId"] = owner.session?["accountScopeId"]
     d.set(stage, forKey: key + ".stage")
     d.set((d.stringArray(forKey: staging) ?? []) + [key], forKey: staging)
+    return d.synchronize()
+  }
+  // The account binding names the owner. A capability is used only when it was
+  // issued to that same account and generation; builds before the binding
+  // recorded the owner on the capability alone.
+  static func stageOwner(_ d: WorkoutsShareDefaults) -> (account: [String: Any]?, session: [String: Any]?) {
+    let session = d.dictionary(forKey: sessionKey)
+    guard let account = d.dictionary(forKey: accountKey) else { return (session, session) }
+    let matches = session?["ownerId"] as? String == account["ownerId"] as? String &&
+      session?["generation"] as? Int == account["generation"] as? Int
+    return (account, matches ? session : nil)
+  }
+  static func bindAccount(_ owner: String?, generation: Int, _ d: WorkoutsShareDefaults) -> Bool {
+    if let owner, !owner.isEmpty, generation > 0 {
+      d.set(["ownerId": owner, "generation": generation], forKey: accountKey)
+    } else { d.removeObject(forKey: accountKey) }
     return d.synchronize()
   }
   static func copyStagedFile(_ key: String, source: URL, destination: URL) throws {
@@ -340,7 +359,8 @@ final class WorkoutsShareDefaults {
 
   static func isReceipt(_ key: String) -> Bool {
     key == WorkoutsShareStore.pending || key == WorkoutsShareStore.staging ||
-      key == WorkoutsShareStore.sessionKey || key == WorkoutsShareStore.installationKey ||
+      key == WorkoutsShareStore.sessionKey || key == WorkoutsShareStore.accountKey ||
+      key == WorkoutsShareStore.installationKey ||
       key.hasPrefix("hafaworkoutsShareKey.") && (key.hasSuffix(".capture") || key.hasSuffix(".stage"))
   }
   init(defaults: UserDefaults, container: URL) throws {

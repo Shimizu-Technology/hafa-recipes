@@ -75,8 +75,8 @@ describe("Workouts native share generation", () => {
     const beginning = store.slice(store.indexOf("static func beginStage"), store.indexOf("static func copyStagedFile"));
     const promotion = store.slice(store.indexOf("static func promoteStage"), store.indexOf("static func discardOwner"));
     expect(loader.indexOf("beginStage(sharedKey)")).toBeLessThan(loader.indexOf("try await loadCaptureAttachment"));
-    expect(beginning).toContain('stage["ownerId"] = session?["ownerId"]');
-    expect(beginning).toContain('"isPublic": session?["isPublic"] as? Bool ?? false');
+    expect(beginning).toContain('stage["ownerId"] = owner.account?["ownerId"]');
+    expect(beginning).toContain('"isPublic": owner.session?["isPublic"] as? Bool ?? false');
     expect(confirmation).not.toContain("sessionKey");
     expect(promotion).not.toContain("sessionKey");
     expect(promotion).toContain('capture["ownerId"] = stage["ownerId"]');
@@ -364,6 +364,69 @@ print("Workouts native journal fixtures passed: failed preference flush, migrati
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 90000);
 
+// #843: the class card carries one privacy line, in its detail text.
+it("shows a single privacy line on the class share sheet", () => {
+  const confirmation = native("CaptureConfirmation.swift");
+  const approved = "This class stays private. Open Håfa Workouts to confirm its date and review the parts before importing.";
+  expect(confirmation.split(approved)).toHaveLength(2);
+  expect(confirmation).not.toContain("Class programming stays private");
+  expect(confirmation).toContain("capturePrivacy?.isHidden = captureClassPage");
+  expect(confirmation.match(/stays private\./g)).toHaveLength(1);
+});
+// #841: a signed-in share belongs to that account even without an import capability.
+it.skipIf(process.platform !== "darwin")("binds shares to the signed-in account without an import capability", () => {
+  const directory = mkdtempSync(join(tmpdir(), "hafa-workouts-account-"));
+  try {
+    writeFileSync(join(directory, "main.swift"), String.raw`import Foundation
+let suite = "hafa-workout-account-tests.\(UUID().uuidString)"
+let defaults = UserDefaults(suiteName: suite)!
+let container = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: container) }
+func journal() -> WorkoutsShareDefaults { try! WorkoutsShareDefaults(defaults: defaults, container: container) }
+// promoteStage copies these stage fields onto the capture the app recovers.
+func share(_ d: WorkoutsShareDefaults) -> [String: Any] {
+    let key = "hafaworkoutsShareKey.\(UUID().uuidString)"
+    assert(WorkoutsShareStore.beginStage(key, d))
+    var stage = journal().dictionary(forKey: key + ".stage")!; stage["key"] = key
+    return stage
+}
+// Signed out: no account, no capability. The capture stays accountless and the app asks.
+let signedOut = share(journal())
+assert(signedOut["ownerId"] == nil && signedOut["generation"] == nil)
+// Signed in to A without AI consent: no capability, but the capture is A's.
+assert(WorkoutsShareStore.bindAccount("owner-a", generation: 3, journal()))
+let signedIn = share(journal())
+assert(signedIn["ownerId"] as? String == "owner-a" && signedIn["generation"] as? Int == 3)
+assert(signedIn["accountScopeId"] == nil && signedIn["isPublic"] as? Bool == false)
+// A capability left from another account never lends its scope or visibility to A's share.
+let stale = journal()
+stale.set(["ownerId": "owner-b", "generation": 5, "accountScopeId": "scope-b", "isPublic": true], forKey: WorkoutsShareStore.sessionKey)
+assert(stale.synchronize())
+let mismatched = share(journal())
+assert(mismatched["ownerId"] as? String == "owner-a" && mismatched["accountScopeId"] == nil)
+// A's own capability still adds its scope for the extension's direct import.
+let own = journal()
+own.set(["ownerId": "owner-a", "generation": 3, "accountScopeId": "scope-a", "isPublic": false], forKey: WorkoutsShareStore.sessionKey)
+assert(own.synchronize())
+assert(share(journal())["accountScopeId"] as? String == "scope-a")
+// Switching to B binds later shares to B; A's capture keeps its owner.
+assert(WorkoutsShareStore.bindAccount("owner-b", generation: 5, journal()))
+assert(share(journal())["ownerId"] as? String == "owner-b")
+assert(journal().dictionary(forKey: (signedIn["key"] as! String) + ".stage")?["ownerId"] as? String == "owner-a")
+// Signing out clears the binding durably.
+assert(WorkoutsShareStore.bindAccount(nil, generation: 0, journal()))
+let cleared = journal()
+cleared.removeObject(forKey: WorkoutsShareStore.sessionKey); assert(cleared.synchronize())
+assert(journal().dictionary(forKey: WorkoutsShareStore.accountKey) == nil)
+assert(share(journal())["ownerId"] == nil)
+print("Workouts share account binding passed")
+`);
+    const binary = join(directory, "test");
+    execFileSync("xcrun", ["swiftc", new URL("../modules/hafa-workouts-share/ios/HafaWorkoutsShareStore.swift", import.meta.url).pathname, join(directory, "main.swift"), "-o", binary], { timeout: 60000 });
+    expect(execFileSync(binary, { encoding: "utf8", timeout: 10000 })).toContain("Workouts share account binding passed");
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 90000);
 it("refreshes multiline privacy rows for Dynamic Type without retaining the controller in configuration blocks", () => {
   const confirmation = native("CaptureConfirmation.swift");
   expect(confirmation).not.toContain("UISegmentedControl");

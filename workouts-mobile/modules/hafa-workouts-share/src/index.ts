@@ -13,6 +13,7 @@ type Bridge = {
   configureSession(token: string, base: string, scope: string, expires: string, owner: string, generation: number, isPublic: boolean): Promise<void>;
   clearSession(): Promise<void>;
   sessionOwner(): Promise<string | null>;
+  bindAccount(owner: string | null, generation: number): Promise<void>;
   captures(): Promise<string>;
   acknowledge(key: string): Promise<boolean>;
   discardCaptures(owner: string): Promise<void>;
@@ -24,6 +25,8 @@ export const configureSession = (value: ShareSession, base: string, owner: strin
   bridge!.configureSession(value.token, base, value.account_scope_id, value.expires_at, owner, value.generation, value.is_public);
 export const clearSession = async () => { await bridge?.clearSession(); };
 export const sessionOwner = async () => bridge?.sessionOwner() ?? null;
+/** Records which account owns later shares; null when no Workouts account is signed in. */
+export const bindAccount = async (owner: string | null, generation = 0) => { await bridge?.bindAccount(owner, generation); };
 export const captures = async (): Promise<NativeCapture[]> => bridge ? JSON.parse(await bridge.captures()) : [];
 export const acknowledge = async (key: string) => bridge?.acknowledge(key) ?? false;
 export const discardCaptures = async (owner: string) => { await bridge?.discardCaptures(owner); };

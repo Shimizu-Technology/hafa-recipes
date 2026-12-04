@@ -42,6 +42,10 @@ public final class HafaWorkoutsShareModule: Module {
         return true
       }) != nil else { throw NSError(domain: WorkoutsShareStore.service, code: 2) }
     }
+    AsyncFunction("bindAccount") { (owner: String?, generation: Int) throws in
+      guard WorkoutsShareStore.locked({ WorkoutsShareStore.bindAccount(owner, generation: generation, $0) }) == true
+      else { throw NSError(domain: WorkoutsShareStore.service, code: 8) }
+    }
     AsyncFunction("captures") { () throws -> String in
       guard let entries = try WorkoutsShareStore.withLock({ defaults, container in
         let d = try WorkoutsShareDefaults(defaults: defaults, container: container)

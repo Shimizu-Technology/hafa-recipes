@@ -7,6 +7,10 @@ export function serializeShare<R>(operation: () => Promise<R>): Promise<R> {
 }
 /** Retire every in-flight registration before awaiting native I/O. */
 export function revokeNativeSharing() { preferenceVersion++; return serializeShare(Share.clearSession); }
+/** Shares belong to the signed-in account whether or not it has an import capability. */
+export function bindNativeShareAccount(owner: string | null, generation?: number) {
+  return serializeShare(() => Share.bindAccount(owner, generation));
+}
 export const nativeShareVisibilityKey = "native-share-public";
 const preferenceListeners = new Set<() => void>();
 let preferenceVersion = 0;

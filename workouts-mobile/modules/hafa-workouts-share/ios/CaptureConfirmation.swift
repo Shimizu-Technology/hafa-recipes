@@ -173,7 +173,8 @@
     captureTitle?.text = title; captureDetail?.text = detail
     if finished { captureDoneTitle = "Done"; captureImporting = true; captureSpinner?.stopAnimating(); UIAccessibility.post(notification: .announcement, argument: title) }
     else if captureImporting { captureSpinner?.startAnimating() }
-    if captureClassPage { capturePrivacy?.text = "Class programming stays private. Open Håfa Workouts to review and save its parts." }
+    // A class card says it stays private in its detail line; the Discover footnote does not apply.
+    capturePrivacy?.isHidden = captureClassPage
     refreshCaptureControls()
   }
   private func refreshCaptureControls() {

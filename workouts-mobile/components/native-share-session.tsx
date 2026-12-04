@@ -3,7 +3,7 @@ import { AppState, Platform } from "react-native";
 import { useAuth } from "@clerk/expo";
 import { useTraining } from "@/lib/context";
 import { configuration } from "@/lib/config";
-import { nativeShareVisibilityKey, nativeSharePreferenceVersion, nativeSharingSuspended, observeNativeShareAuthSession,
+import { bindNativeShareAccount, nativeShareVisibilityKey, nativeSharePreferenceVersion, nativeSharingSuspended, observeNativeShareAuthSession,
   refreshNativeSharing, revokeNativeSharing, serializeShare, subscribeNativeSharePreference } from "@/lib/native-share-session";
 import * as Share from "@/modules/hafa-workouts-share/src";
 
@@ -12,6 +12,7 @@ export function NativeShareAccountGuard() {
   useEffect(() => {
     if (Platform.OS !== "ios" || !isLoaded) return;
     const binding = isSignedIn && userId && sessionId ? `${configuration.clerkEnvironment}:${configuration.clerkKey}:${userId}:${sessionId}` : null;
+    if (!binding) void bindNativeShareAccount(null).catch(() => undefined);
     if (observeNativeShareAuthSession(binding) || !binding) void revokeNativeSharing().then(refreshNativeSharing).catch(() => undefined);
   }, [isLoaded, isSignedIn, userId, sessionId]);
   return null;
@@ -39,6 +40,7 @@ export function useNativeShareSession() {
           if (!current()) return;
           const previous = await Share.sessionOwner();
           if (previous && previous !== `${owner}:${generation}`) await Share.clearSession();
+          if (current()) await Share.bindAccount(owner, generation);
         });
         // Network calls stay outside the native mutation queue. Sign-out must
         // disable an existing capability immediately, even during a slow refresh.
@@ -64,6 +66,9 @@ export function useNativeShareSession() {
     void sync();
     const subscription = AppState.addEventListener("change", state => { if (state === "active") void sync(); });
     const unsubscribe = subscribeNativeSharePreference(() => { void sync(); });
-    return () => { alive = false; subscription.remove(); unsubscribe(); void revokeNativeSharing().catch(() => undefined); };
+    return () => {
+      alive = false; subscription.remove(); unsubscribe();
+      void revokeNativeSharing().catch(() => undefined); void bindNativeShareAccount(null).catch(() => undefined);
+    };
   }, [api, owner, generation, localDrafts]);
 }

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   owner: "owner", generation: 3, current: true, accepted: true, wantsPublic: false, requiresDisclosure: true,
   signedIn: true, aiConsent: vi.fn(), provision: vi.fn(), configure: vi.fn(), clear: vi.fn(),
-  sessionOwner: vi.fn(), listener: null as null | ((state: string) => void),
+  sessionOwner: vi.fn(), bind: vi.fn(), listener: null as null | ((state: string) => void),
   accountGuard: (() => true) as () => boolean,
 }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AppState: {
@@ -13,7 +13,7 @@ vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AppState: {
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: state.signedIn, userId: "subject", sessionId: "session" }) }));
 vi.mock("@/lib/config", () => ({ configuration: { apiBase: "https://example.test" } }));
 vi.mock("@/modules/hafa-workouts-share/src", () => ({
-  nativeSharingAvailable: true, clearSession: state.clear, configureSession: state.configure, sessionOwner: state.sessionOwner,
+  nativeSharingAvailable: true, clearSession: state.clear, bindAccount: state.bind, configureSession: state.configure, sessionOwner: state.sessionOwner,
   installationId: async () => "installation",
 }));
 vi.mock("@/lib/context", () => {
@@ -40,7 +40,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.aiConsent.mockImplementation(async () => ({ accepted: state.accepted, disclosure_version: 1 }));
   state.sessionOwner.mockResolvedValue("owner:3"); state.clear.mockResolvedValue(undefined);
-  state.configure.mockResolvedValue(undefined);
+  state.configure.mockResolvedValue(undefined); state.bind.mockResolvedValue(undefined);
   state.provision.mockImplementation(async (_: string, is_public: boolean, generation: number) => ({ token: "hfws_v1.example", generation, is_public }));
 });
 afterEach(async () => { if (tree) await act(async () => tree!.unmount()); tree = undefined; await serializeShare(async () => undefined); });
@@ -58,6 +58,23 @@ it("requested Discover visibility requires an already accepted publishing disclo
 it("revoked AI consent disables native credentials without provisioning", async () => {
   state.accepted = false; await mount();
   expect(state.clear).toHaveBeenCalled(); expect(state.provision).not.toHaveBeenCalled();
+});
+it("binds later shares to the signed-in account even without AI consent (#841)", async () => {
+  state.accepted = false; await mount();
+  expect(state.bind).toHaveBeenCalledWith("owner", 3);
+  expect(state.provision).not.toHaveBeenCalled();
+});
+it("a signed-out account and an unmounted registrar leave later shares accountless (#841)", async () => {
+  await mount(); expect(state.bind).toHaveBeenLastCalledWith("owner", 3);
+  await act(async () => tree!.unmount()); tree = undefined;
+  await serializeShare(async () => undefined);
+  expect(state.bind).toHaveBeenLastCalledWith(null, undefined);
+  state.bind.mockClear(); state.signedIn = false; await mount(NativeShareAccountGuard);
+  expect(state.bind).toHaveBeenCalledWith(null, undefined);
+});
+it("an account change before binding never binds the old account (#841)", async () => {
+  state.sessionOwner.mockImplementationOnce(async () => { state.current = false; return "owner:3"; });
+  await mount(); expect(state.bind).not.toHaveBeenCalledWith("owner", 3);
 });
 it("retired membership credentials are cleared before checking consent or provisioning", async () => {
   state.sessionOwner.mockResolvedValue("owner:2"); await mount();
