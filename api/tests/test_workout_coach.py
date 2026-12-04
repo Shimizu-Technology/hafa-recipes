@@ -18,7 +18,7 @@ from app.domains.workouts.coach import (
 )
 from app.domains.workouts.coach_actions import health_derived, tool_definitions
 from tests.test_workouts_data_integration import settings
-from tests.workouts_provider_fakes import FakeBudget
+from tests.workouts_provider_fakes import FakeBudget, FakeInvocationTracker
 
 
 @pytest.fixture
@@ -55,7 +55,7 @@ def streamed_provider(monkeypatch):
         def __init__(self, **kwargs):
             assert kwargs["timeout"] == 45
             assert isinstance(kwargs["transport"], httpx.AsyncHTTPTransport)
-            super().__init__(timeout=45, transport=httpx.MockTransport(handle))
+            super().__init__(**(kwargs | {"transport": httpx.MockTransport(handle)}))
 
         async def __aexit__(self, *args):
             try:
@@ -63,14 +63,11 @@ def streamed_provider(monkeypatch):
             finally:
                 state.clients_closed += 1
 
-    class Tracker:
+    class Tracker(FakeInvocationTracker):
         def __init__(self, **kwargs):
-            self.model = kwargs["primary_model"]
+            super().__init__(**kwargs)
             self.record = {"configuration": kwargs, "terminal": [], "exits": 0}
             state.tracked.append(self.record)
-
-        async def __aenter__(self):
-            return self
 
         async def __aexit__(self, *args):
             self.record["exits"] += 1
@@ -379,16 +376,10 @@ async def test_real_adapter_response_contract_and_safe_accounting(monkeypatch):
     monkeypatch.setattr(coach, "get_settings", lambda: configured)
     captured, tracked = [], []
 
-    class Tracker:
+    class Tracker(FakeInvocationTracker):
         def __init__(self, **kwargs):
             tracked.append(kwargs)
-            self.model = kwargs["primary_model"]
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
+            super().__init__(**kwargs)
 
         def succeed(self, data):
             tracked.append(data)
@@ -451,15 +442,9 @@ async def test_provider_error_never_exposes_response_details(monkeypatch):
     configured = settings(workouts_ai_enabled=True).model_copy(update={"environment": "production"})
     monkeypatch.setattr(coach, "get_settings", lambda: configured)
 
-    class Tracker:
+    class Tracker(FakeInvocationTracker):
         def __init__(self, **kwargs):
             self.model = "synthetic"
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
 
         def fail(self, error):
             assert error == "provider_unavailable"

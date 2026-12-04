@@ -19,7 +19,7 @@ from app.domains.workouts.extraction import (
     SourceMetadata,
     SourcePart,
 )
-from tests.workouts_provider_fakes import FakeBudget
+from tests.workouts_provider_fakes import FakeBudget, FakeInvocationTracker
 
 PAGE = "B. Every minute for 8 minutes:\nMinute 1\nSkiErg Max calories\nMinute 2\nMax Plank Shoulder Taps"
 
@@ -50,23 +50,7 @@ def provider(monkeypatch):
         openai_reasoning_effort="none")
     monkeypatch.setattr(app.config, "get_settings", lambda: settings)
 
-    class Tracker:
-        def __init__(self, **values):
-            self.model = values["primary_model"]
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        def fail(self, *args, **kwargs):
-            pass
-
-        def succeed(self, *args, **kwargs):
-            pass
-
-    monkeypatch.setattr(app.ai_governance, "AIInvocationTracker", Tracker)
+    monkeypatch.setattr(app.ai_governance, "AIInvocationTracker", FakeInvocationTracker)
     state = SimpleNamespace(payloads=[], replies=[])
 
     def respond(request):
