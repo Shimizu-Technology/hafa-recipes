@@ -20,7 +20,7 @@
         "applinks:hafa-recipes.com"
       ],
       "bundleIdentifier": "com.shimizutechnology.recipeextractor",
-      "buildNumber": "126",
+      "buildNumber": "127",
       "privacyManifests": {
         "NSPrivacyTracking": false,
         "NSPrivacyCollectedDataTypes": [
