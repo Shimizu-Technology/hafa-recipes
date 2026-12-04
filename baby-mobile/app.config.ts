@@ -22,6 +22,7 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: "com.shimizutechnology.hafababy",
+    buildNumber: "49",
     appleTeamId: "4T358A5S74",
     supportsTablet: false,
     usesAppleSignIn: true,
