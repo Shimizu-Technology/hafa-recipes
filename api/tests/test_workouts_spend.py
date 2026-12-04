@@ -38,6 +38,7 @@ START = DISPATCH - timedelta(hours=1)
 @pytest.fixture
 def coverage(usage_accounting, provider_environment, monkeypatch):
     provider_environment.workouts_spend_coverage_start = START
+    provider_environment.workouts_spend_marker_enabled = True
     monkeypatch.setattr(spend, "now", lambda: DISPATCH)
     return usage_accounting
 
@@ -107,17 +108,22 @@ async def test_dispatch_marker_failure_is_redacted_and_repairs_once(ledger, monk
     events, calls = [], []
     fail_transaction(monkeypatch, ledger, 1, RuntimeError("private SQL and parameters"), committed=committed)
 
-    def capture(message, *, level):
-        events.append((message, level))
+    def capture(event):
+        events.append(event)
         return None if sdk_drops else "synthetic-event-id"
 
-    monkeypatch.setattr(spend.sentry_sdk, "capture_message", capture)
+    monkeypatch.setattr(spend.sentry_sdk, "capture_event", capture)
     await call_coach(monkeypatch, lambda: calls.append(True))
-    assert calls == [True] and events == [(spend.MARKER_WARNING, "warning")]
+    assert calls == [True] and events == [{
+        "message": spend.MARKER_WARNING, "level": "error",
+        "tags": {"monitor": spend.MARKER_MONITOR, "chst_day": DISPATCH.date().isoformat()},
+    }]
     assert spend.MARKER_WARNING in caplog.text and "private SQL" not in caplog.text
-    assert redact_workouts_event({"message": events[0][0], "request": {"data": "private"}}) == {
-        "message": spend.MARKER_WARNING, "level": "warning", "tags": {"product": "workouts", "spend_marker": "dispatch_write_failed"},
-    }
+    event = events[0] | {"request": {"data": "private"}, "user": {"id": "private"},
+                        "contexts": {"provider": "private"}, "breadcrumbs": ["private"]}
+    assert redact_workouts_event(event) == events[0] | {"fingerprint": [spend.MARKER_MONITOR]}
+    invalid = event | {"tags": {"monitor": spend.MARKER_MONITOR, "chst_day": "2030-02-31"}}
+    assert redact_workouts_event(invalid) is None
     async with ledger() as db:
         day = (await db.scalars(select(SpendDay))).one()
         attempt = (await db.scalars(select(SpendAttempt))).one()

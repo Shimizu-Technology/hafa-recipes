@@ -14,7 +14,7 @@ from pydantic import SecretStr
 from sqlalchemy import text
 
 from app.ai_governance import current_ai_context
-from app.domains.workouts import spend, spend_check
+from app.domains.workouts import spend, spend_check, spend_sentry
 from app.routers import workouts_spend
 from tests.test_workouts_data_integration import DATABASE_URL, data_api, settings  # noqa: F401
 from tests.test_workouts_spend import DISPATCH, migration
@@ -22,6 +22,7 @@ from tests.test_workouts_spend import DISPATCH, migration
 PATH = "/internal/workouts-ai-spend/check"
 AUTH = {"Authorization": "Bearer test-spend"}
 HTTP_CLIENT = httpx.AsyncClient
+SENTRY_CHECK = spend_sentry.check
 delivery_migration = import_module("migrations.067_add_workouts_spend_delivery")
 
 
@@ -42,6 +43,10 @@ async def monitor(data_api, monkeypatch):
     data_api.app.include_router(workouts_spend.router)
     monkeypatch.setattr(workouts_spend, "AsyncSessionLocal", data_api.sessions)
     monkeypatch.setattr(workouts_spend, "get_settings", lambda: config)
+    async def reconciled(*_):
+        return {"status": "ok", "through": None, "alert_filter": "ok"}
+
+    monkeypatch.setattr(spend_sentry, "check", reconciled)
     fixture = SimpleNamespace(api=data_api, config=config, now=DISPATCH)
     monkeypatch.setattr(spend, "now", lambda: fixture.now)
 
@@ -346,3 +351,68 @@ async def test_delivery_migration_detects_drift(monitor, sql, error):
     for dry_run in (False, True):
         with pytest.raises(RuntimeError, match=error):
             await delivery_migration.run_migration(dry_run=dry_run, migration_engine=engine)
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+async def test_sentry_pagination_late_marker_on_sent_day_and_failed_query(monitor, monkeypatch):
+    monkeypatch.setattr(spend_sentry, "check", SENTRY_CHECK)
+    monitor.config.workouts_spend_sentry_token = SecretStr("fake-sentry")
+    monitor.config.workouts_spend_sentry_org = "fixture-org"
+    monitor.config.workouts_spend_sentry_project = "123"
+    monitor.config.workouts_spend_coverage_start = monitor.now - timedelta(days=3)
+    day = monitor.now.date() - timedelta(days=2)
+    async with monitor.api.sessions.begin() as db:
+        db.add(spend.SpendDay(chst_day=day, threshold_delivered_at=monitor.now, priced_microusd=6_000_000))
+    events, phase = [], "initial"
+
+    def sentry(request):
+        assert request.url.host == "sentry.io"  # Any extra Resend delivery fails the test.
+        assert request.url.params["project"] == "123"
+        assert request.headers["Authorization"] == "Bearer fake-sentry"
+        if request.url.path.endswith("/events/"):
+            assert request.url.params["query"] == "monitor:workouts-spend-marker"
+            assert request.url.params["environment"] == "production"
+            events.append(request.url.params)
+            if phase == "initial":
+                return httpx.Response(200, json={"data": []})
+            if "cursor" not in request.url.params:
+                return httpx.Response(200, json={"data": [{"chst_day": day.isoformat()}]}, headers={
+                    "Link": '<https://elsewhere.test/events>; rel="next"; results="true"; cursor="next-page"',
+                })
+            assert request.url.params["cursor"] == "next-page"
+            if phase == "page_failure":
+                return httpx.Response(502)
+            return httpx.Response(200, json={"data": [{spend_sentry.DAY_FIELD: day.isoformat()}]})
+        if request.url.path.endswith("/workflows/"):
+            return httpx.Response(200, json=[{"enabled": True, "id": "1", "actionFilters": [{
+                "logicType": "any-short" if phase == "filter_missing" else "all",
+                "conditions": [{"type": "tagged_event", "conditionResult": True, "comparison": {
+                    "key": "monitor", "match": "ne", "value": spend.MARKER_MONITOR,
+                }}],
+                "actions": [{"type": "email", "status": "active"}],
+            }]}])
+        assert request.url.path.endswith("/detectors/")
+        return httpx.Response(200, json=[{"type": "error", "workflowIds": ["1"]}])
+
+    monitor.transport(sentry)
+    assert (await monitor.api.client.post(PATH, headers=AUTH)).status_code == 200
+    initial = monitor.now
+    monitor.now += timedelta(hours=1)
+    phase = "page_failure"
+    failed = await monitor.api.client.post(PATH, headers=AUTH)
+    assert failed.status_code == 503
+    assert failed.json()["sentry"]["status"] == "SENTRY_QUERY_FAILED"
+    assert failed.json()["days"][0]["marker_gap"] is False
+    assert datetime.fromisoformat(failed.json()["sentry"]["through"]) == initial
+    assert datetime.fromisoformat(events[-1]["start"]) == initial - spend_sentry.OVERLAP
+    phase = "filter_missing"
+    marked = await monitor.api.client.post(PATH, headers=AUTH)
+    report = marked.json()
+    assert marked.status_code == 503
+    assert report["sentry"]["alert_filter"] == "SENTRY_ALERT_FILTER_MISSING"
+    assert report["days"][0]["incomplete"] is True
+    assert report["days"][0]["marker_gap"] is True
+    assert report["days"][0]["delivery"] == "sent"
+    assert report["days"][0]["failed_or_overdue"] == 0
+    phase = "fixed"
+    assert (await monitor.api.client.post(PATH, headers=AUTH)).status_code == 200

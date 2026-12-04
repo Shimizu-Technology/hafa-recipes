@@ -180,6 +180,8 @@ async def deliver(client, sessions, day, settings, retry_delay):
 
 
 async def check(sessions, settings):
+    from app.domains.workouts import spend_sentry
+
     current = spend.now()
     coverage = settings.workouts_spend_coverage_start
     async with sessions.begin() as db:
@@ -189,6 +191,7 @@ async def check(sessions, settings):
         stale = (await db.scalars(select(attempt.chst_day).where(
             spend.requires_maintenance(current),
         ).distinct().order_by(attempt.chst_day))).all()
+    reconciliation = await spend_sentry.check(sessions, settings, current)
     for day in stale:
         async with sessions.begin() as db:
             await spend.check_day(db, day, coverage, current)
@@ -209,10 +212,12 @@ async def check(sessions, settings):
         reports = await day_reports(db, finished)
         backlog = {status: sum(day["delivery"] == status for day in reports)
                    for status in ("due", "retry_wait", "sending")}
-        if not failures:
+        successful = not failures and reconciliation["status"] == reconciliation["alert_filter"] == "ok"
+        if successful:
             await record_checkpoint(db, LAST_SUCCESS, finished)
     return {
-        "status": "failed" if failures else "ok",
+        "status": "ok" if successful else "failed",
+        "sentry": reconciliation,
         "previous_successful_check": previous.recorded_at.isoformat() if previous else None,
         "days": reports,
         "backlog": backlog,

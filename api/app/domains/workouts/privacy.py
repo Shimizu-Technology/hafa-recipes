@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException
 
 from app.ai_governance import current_ai_context
 from app.config import get_settings
-from app.domains.workouts.spend import MARKER_WARNING
+from app.domains.workouts.spend import MARKER_MONITOR, MARKER_WARNING, parse_chst_day
 
 logger = logging.getLogger(__name__)
 _PRIVATE_ROUTES = set()
@@ -156,11 +156,17 @@ def redact_workouts_event(event, hint=None):
     domain we deliberately discard exception values, breadcrumbs and contexts;
     source/provider errors can otherwise contain imported or health text.
     """
-    if event.get("message") == MARKER_WARNING:
+    tags = event.get("tags") or {}
+    if tags.get("monitor") == MARKER_MONITOR or event.get("message") == MARKER_WARNING:
+        day = parse_chst_day(tags.get("chst_day"))
+        if day is None:
+            return None
         return {
-            key: event[key] for key in ("event_id", "timestamp", "release", "environment") if key in event
-        } | {"message": MARKER_WARNING, "level": "warning",
-            "tags": {"product": "workouts", "spend_marker": "dispatch_write_failed"},}
+            key: event[key] for key in ("event_id", "timestamp", "environment") if key in event
+        } | {
+            "message": MARKER_WARNING, "level": "error", "fingerprint": [MARKER_MONITOR],
+            "tags": {"monitor": MARKER_MONITOR, "chst_day": day.isoformat()},
+        }
     if _spend_check_event(event):
         return {"message": "Workouts AI spend check failed", "level": "error"}
     if _recipe_link_event(event):

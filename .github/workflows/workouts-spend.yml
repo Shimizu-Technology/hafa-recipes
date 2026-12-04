@@ -13,7 +13,9 @@ concurrency:
 
 jobs:
   check:
-    if: vars.WORKOUTS_SPEND_CHECK_ENABLED == 'true'
+    if: >-
+      vars.WORKOUTS_SPEND_CHECK_ENABLED == 'true' ||
+      (github.event_name == 'workflow_dispatch' && vars.WORKOUTS_SPEND_CHECK_ENABLED == 'manual')
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -65,6 +67,9 @@ jobs:
               line(f"Previous successful check: {safe(data.get('previous_successful_check'))}")
               if data.get("error_code"):
                   line(f"Check error: {safe(data['error_code'])}")
+              sentry = data.get("sentry", {})
+              line(f"Sentry reconciliation: {safe(sentry.get('status'))} through {safe(sentry.get('through'))}")
+              line(f"Sentry alert filter: {safe(sentry.get('alert_filter'))}")
               backlog = data.get("backlog", {})
               for key in ("due", "retry_wait", "sending"):
                   line(f"- Backlog ({key}): {int(backlog.get(key, 0))}")
