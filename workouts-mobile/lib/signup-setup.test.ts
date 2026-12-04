@@ -4,6 +4,7 @@ import React from "react";
 import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 const gate = vi.hoisted(() => ({
+  bind: vi.fn(async () => undefined),
   revoke: vi.fn(async () => undefined), onboard: vi.fn(), opened: vi.fn(),
   loaded: true, sessionLoaded: true,
   auth: { sessionId: "session_A", userId: "user_A", getToken: async () => "token" },
@@ -14,7 +15,7 @@ vi.mock("@clerk/expo", () => ({ useAuth: () => ({ ...gate.auth, isLoaded: gate.l
 vi.mock("./config", () => ({ configuration: { clerkEnvironment: "production", apiBase: "https://service.example" } }));
 vi.mock("./api", async (original) => ({ ...(await original<object>()), createWorkoutsApi: () => ({ onboard: gate.onboard }) }));
 vi.mock("../components/ui", () => ({ Button: "Button", Copy: "Copy", Notice: "Notice", Screen: "Screen" }));
-vi.mock("./native-share-session", () => ({ revokeNativeSharing: gate.revoke }));
+vi.mock("./native-share-session", () => ({ bindNativeShareAccount: gate.bind, revokeNativeSharing: gate.revoke }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-crypto", () => ({}));
 vi.mock("react-native", () => ({ Platform: { OS: "web" } }));
@@ -84,7 +85,7 @@ function prepareGate(setup: ReturnType<typeof createSignupSetup>) {
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     if (!String(args[0]).includes("react-test-renderer is deprecated")) throw Error(String(args[0]));
   });
-  gate.loaded = true; gate.sessionLoaded = true; gate.opened.mockClear(); gate.onboard.mockReset(); gate.clerk.signOut.mockReset(); gate.revoke.mockReset();
+  gate.loaded = true; gate.sessionLoaded = true; gate.opened.mockClear(); gate.onboard.mockReset(); gate.clerk.signOut.mockReset(); gate.bind.mockReset(); gate.bind.mockResolvedValue(undefined); gate.revoke.mockReset();
   gate.auth.sessionId = "session_A"; gate.auth.userId = "user_A";
   gate.clerk.session = { id: "session_A", user: { id: "user_A" } };
   vi.spyOn(signupSetup, "begin").mockImplementation(setup.begin);
@@ -231,6 +232,8 @@ it("revokes native sharing before sign-out and preserves setup recovery when cle
   const clears = watch.clear.mock.calls.length;
   await act(async () => leave());
   expect(watch.clear.mock.calls.length).toBe(clears + 1);
+  expect(gate.bind).toHaveBeenCalledWith(null);
+  expect(gate.bind.mock.invocationCallOrder.at(-1)).toBeLessThan(gate.revoke.mock.invocationCallOrder.at(-1)!);
   expect(gate.revoke.mock.invocationCallOrder.at(-1)).toBeLessThan(gate.clerk.signOut.mock.invocationCallOrder[0]);
   expect(await setup.pending("session_A", "user_A")).toBe(false);
   expect(await setup.recoverable("user_A")).toBe(true);

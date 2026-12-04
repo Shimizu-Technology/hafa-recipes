@@ -394,9 +394,18 @@ func share(_ d: WorkoutsShareDefaults) -> [String: Any] {
     var stage = journal().dictionary(forKey: key + ".stage")!; stage["key"] = key
     return stage
 }
+// Legacy fallback: a pre-#845 journal with no accountKey still stamps from sessionKey.
+let legacy = journal()
+legacy.set(["ownerId": "legacy-owner", "generation": 2, "accountScopeId": "legacy-scope", "isPublic": true], forKey: WorkoutsShareStore.sessionKey)
+assert(legacy.synchronize())
+let legacyShare = share(journal())
+assert(legacyShare["ownerId"] as? String == "legacy-owner" && legacyShare["generation"] as? Int == 2)
+assert(legacyShare["accountScopeId"] as? String == "legacy-scope" && legacyShare["isPublic"] as? Bool == true)
+let resetLegacy = journal()
+resetLegacy.removeObject(forKey: WorkoutsShareStore.sessionKey); assert(resetLegacy.synchronize())
 // Signed out: no account, no capability. The capture stays accountless and the app asks.
 let signedOut = share(journal())
-assert(signedOut["ownerId"] == nil && signedOut["generation"] == nil)
+assert(signedOut["ownerId"] == nil && signedOut["generation"] == nil && signedOut["isPublic"] as? Bool == false)
 // Signed in to A without AI consent: no capability, but the capture is A's.
 assert(WorkoutsShareStore.bindAccount("owner-a", generation: 3, journal()))
 let signedIn = share(journal())
@@ -407,7 +416,14 @@ let stale = journal()
 stale.set(["ownerId": "owner-b", "generation": 5, "accountScopeId": "scope-b", "isPublic": true], forKey: WorkoutsShareStore.sessionKey)
 assert(stale.synchronize())
 let mismatched = share(journal())
-assert(mismatched["ownerId"] as? String == "owner-a" && mismatched["accountScopeId"] == nil)
+assert(mismatched["ownerId"] as? String == "owner-a" && mismatched["accountScopeId"] == nil && mismatched["isPublic"] as? Bool == false)
+// Same owner with an older generation never lends its scope or visibility either.
+let staleGen = journal()
+staleGen.set(["ownerId": "owner-a", "generation": 2, "accountScopeId": "scope-old", "isPublic": true], forKey: WorkoutsShareStore.sessionKey)
+assert(staleGen.synchronize())
+let mismatchedGen = share(journal())
+assert(mismatchedGen["ownerId"] as? String == "owner-a" && mismatchedGen["generation"] as? Int == 3)
+assert(mismatchedGen["accountScopeId"] == nil && mismatchedGen["isPublic"] as? Bool == false)
 // A's own capability still adds its scope for the extension's direct import.
 let own = journal()
 own.set(["ownerId": "owner-a", "generation": 3, "accountScopeId": "scope-a", "isPublic": false], forKey: WorkoutsShareStore.sessionKey)
@@ -417,12 +433,25 @@ assert(share(journal())["accountScopeId"] as? String == "scope-a")
 assert(WorkoutsShareStore.bindAccount("owner-b", generation: 5, journal()))
 assert(share(journal())["ownerId"] as? String == "owner-b")
 assert(journal().dictionary(forKey: (signedIn["key"] as! String) + ".stage")?["ownerId"] as? String == "owner-a")
-// Signing out clears the binding durably.
+// Signing out writes an explicit signed-out marker so a lingering capability never stamps a share.
+let lingering = journal()
+lingering.set(["ownerId": "owner-b", "generation": 5, "accountScopeId": "scope-b", "isPublic": true], forKey: WorkoutsShareStore.sessionKey)
+assert(lingering.synchronize())
 assert(WorkoutsShareStore.bindAccount(nil, generation: 0, journal()))
-let cleared = journal()
-cleared.removeObject(forKey: WorkoutsShareStore.sessionKey); assert(cleared.synchronize())
-assert(journal().dictionary(forKey: WorkoutsShareStore.accountKey) == nil)
-assert(share(journal())["ownerId"] == nil)
+assert(journal().dictionary(forKey: WorkoutsShareStore.accountKey) != nil)
+let afterSignOut = share(journal())
+assert(afterSignOut["ownerId"] == nil && afterSignOut["generation"] == nil)
+assert(afterSignOut["accountScopeId"] == nil && afterSignOut["isPublic"] as? Bool == false)
+// Malformed receipts without valid owner/generation never match via nil == nil.
+let malformedSession = journal()
+malformedSession.set(["accountScopeId": "scope-malformed", "isPublic": true], forKey: WorkoutsShareStore.sessionKey)
+assert(malformedSession.synchronize())
+let afterMalformed = share(journal())
+assert(afterMalformed["ownerId"] == nil && afterMalformed["accountScopeId"] == nil && afterMalformed["isPublic"] as? Bool == false)
+// The journal file is excluded from iCloud backup.
+let journalURL = container.appendingPathComponent(WorkoutsShareDefaults.journalName)
+let excluded = try journalURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+assert(excluded == true)
 print("Workouts share account binding passed")
 `);
     const binary = join(directory, "test");

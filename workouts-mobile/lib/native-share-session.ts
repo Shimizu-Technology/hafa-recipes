@@ -26,10 +26,20 @@ export function observeNativeShareAuthSession(binding: string | null) {
   authSession = binding; suspended = binding === null; suspension++; preferenceVersion++;
   return true;
 }
-export function suspendNativeSharing() {
+/** Unbind the account before revoking the capability, and still revoke if unbinding fails. */
+export function clearNativeShareSession(): Promise<void> {
+  preferenceVersion++;
+  let unbound: unknown;
+  const unbind = bindNativeShareAccount(null).catch((error: unknown) => {
+    unbound = error ?? Error("Could not clear the share account.");
+  });
+  const revoke = revokeNativeSharing();
+  return unbind.then(() => revoke).then(() => { if (unbound) throw unbound; });
+}
+export function suspendNativeSharing(options?: { unbind?: boolean }) {
   const lease = ++suspension, binding = authSession;
   suspended = true;
-  return { clear: revokeNativeSharing(), resume() {
+  return { clear: options?.unbind ? clearNativeShareSession() : revokeNativeSharing(), resume() {
     if (lease !== suspension || binding !== authSession) return;
     suspended = false; suspension++; preferenceVersion++;
     refreshNativeSharing();

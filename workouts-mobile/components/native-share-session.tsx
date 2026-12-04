@@ -22,7 +22,10 @@ export function NativeShareAccountGuard() {
 }
 export function useNativeShareSession() {
   const { api, owner, enrollment, localDrafts, isCurrentAccount } = useTraining();
-  const generation = enrollment?.enrolled ? enrollment.generation : undefined;
+  const enrolled = enrollment?.enrolled;
+  const generation = enrolled ? enrollment.generation : undefined;
+  const draftsRef = useRef(localDrafts);
+  draftsRef.current = localDrafts;
   const account = useRef({ owner, generation, isCurrentAccount, active: false });
   useLayoutEffect(() => {
     const committed = { owner, generation, isCurrentAccount, active: true };
@@ -30,7 +33,14 @@ export function useNativeShareSession() {
     return () => { committed.active = false; };
   }, [owner, generation, isCurrentAccount]);
   useEffect(() => {
-    if (Platform.OS !== "ios" || !Share.nativeSharingAvailable || !generation) return;
+    if (Platform.OS !== "ios" || !Share.nativeSharingAvailable) return;
+    if (!generation) {
+      if (enrolled === false) {
+        void bindNativeShareAccount(null).catch(() => undefined);
+        void revokeNativeSharing().catch(() => undefined);
+      }
+      return;
+    }
     let alive = true; let syncing = false; let again = false;
     const current = () => alive && account.current.active && account.current.owner === owner &&
       account.current.generation === generation && account.current.isCurrentAccount() && !nativeSharingSuspended();
@@ -52,7 +62,7 @@ export function useNativeShareSession() {
         const consent = await api.aiConsent();
         if (!current()) return;
         if (!consent.accepted || consent.disclosure_version !== 1) { await revokeNativeSharing(); return; }
-        const requested = await localDrafts.load<boolean>(owner, nativeShareVisibilityKey) === true;
+        const requested = await draftsRef.current.load<boolean>(owner, nativeShareVisibilityKey) === true;
         const disclosure = requested ? await api.publishingDisclosure() : null;
         if (!current()) return;
         const session = await api.createShareSession(await Share.installationId(), requested && disclosure?.requires_acceptance === false, generation);
@@ -74,5 +84,5 @@ export function useNativeShareSession() {
       alive = false; subscription.remove(); unsubscribe();
       void bindNativeShareAccount(null).catch(() => undefined); void revokeNativeSharing().catch(() => undefined);
     };
-  }, [api, owner, generation, localDrafts]);
+  }, [api, owner, enrolled, generation]);
 }

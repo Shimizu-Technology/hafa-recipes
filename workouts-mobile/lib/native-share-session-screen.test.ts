@@ -2,16 +2,18 @@ import { createElement, Suspense, startTransition } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
-  owner: "owner", generation: 3, current: true, accepted: true, wantsPublic: false, requiresDisclosure: true,
-  signedIn: true, aiConsent: vi.fn(), provision: vi.fn(), configure: vi.fn(), clear: vi.fn(),
+  owner: "owner", enrolled: true, generation: 3, current: true, accepted: true, wantsPublic: false, requiresDisclosure: true,
+  signedIn: true, userId: "subject", sessionId: "session",
+  localDrafts: { load: async () => false as unknown },
+  aiConsent: vi.fn(), provision: vi.fn(), configure: vi.fn(), clear: vi.fn(),
   sessionOwner: vi.fn(), bind: vi.fn(), listener: null as null | ((state: string) => void),
   accountGuard: (() => true) as () => boolean,
 }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AppState: {
   addEventListener: (_: string, listener: (state: string) => void) => { state.listener = listener; return { remove() {} }; },
 } }));
-vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: state.signedIn, userId: "subject", sessionId: "session" }) }));
-vi.mock("@/lib/config", () => ({ configuration: { apiBase: "https://example.test" } }));
+vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: state.signedIn, userId: state.userId, sessionId: state.sessionId }) }));
+vi.mock("@/lib/config", () => ({ configuration: { apiBase: "https://example.test", clerkEnvironment: "development", clerkKey: "pk_test" } }));
 vi.mock("@/modules/hafa-workouts-share/src", () => ({
   nativeSharingAvailable: true, clearSession: state.clear, bindAccount: state.bind, configureSession: state.configure, sessionOwner: state.sessionOwner,
   installationId: async () => "installation",
@@ -19,8 +21,7 @@ vi.mock("@/modules/hafa-workouts-share/src", () => ({
 vi.mock("@/lib/context", () => {
   const api = { aiConsent: state.aiConsent, createShareSession: state.provision,
     publishingDisclosure: async () => ({ requires_acceptance: state.requiresDisclosure }) };
-  const localDrafts = { load: async () => state.wantsPublic };
-  return { useTraining: () => ({ api, localDrafts, owner: state.owner, enrollment: { enrolled: true, generation: state.generation },
+  return { useTraining: () => ({ api, localDrafts: state.localDrafts, owner: state.owner, enrollment: { enrolled: state.enrolled, generation: state.generation },
     isCurrentAccount: state.accountGuard }) };
 });
 import { NativeShareAccountGuard, useNativeShareSession } from "../components/native-share-session";
@@ -34,8 +35,10 @@ async function mount(component = Registrar) {
 }
 beforeEach(() => {
   observeNativeShareAuthSession(null); observeNativeShareAuthSession("test-session");
-  state.owner = "owner"; state.generation = 3; state.current = true; state.accepted = true;
+  state.owner = "owner"; state.enrolled = true; state.generation = 3; state.current = true; state.accepted = true;
   state.wantsPublic = false; state.requiresDisclosure = true; state.signedIn = true;
+  state.userId = "subject"; state.sessionId = "session";
+  state.localDrafts = { load: async () => state.wantsPublic };
   state.accountGuard = () => state.current;
   vi.clearAllMocks();
   state.aiConsent.mockImplementation(async () => ({ accepted: state.accepted, disclosure_version: 1 }));
@@ -202,4 +205,35 @@ it("a consent response cannot resume native sharing after a newer sign-out suspe
   finish(); await consent;
   state.listener!("active"); await serializeShare(async () => undefined);
   expect(state.configure).toHaveBeenCalledTimes(1);
+});
+it("clears the previous account binding when switching to a signed-in unenrolled account (#841)", async () => {
+  observeNativeShareAuthSession("development:pk_test:subject-a:session-a");
+  state.signedIn = true; state.userId = "subject-b"; state.sessionId = "session-b";
+  await mount(NativeShareAccountGuard);
+  expect(state.bind).toHaveBeenCalledWith(null, undefined);
+  expect(state.bind.mock.invocationCallOrder[0]).toBeLessThan(state.clear.mock.invocationCallOrder[0]);
+  await act(async () => tree!.unmount()); tree = undefined;
+  state.bind.mockClear(); state.clear.mockClear();
+  state.enrolled = false; state.generation = 0;
+  await mount();
+  expect(state.bind).toHaveBeenCalledWith(null, undefined);
+  expect(state.clear).toHaveBeenCalled();
+});
+it("suspendNativeSharing({ unbind: true }) unbinds before revoking and still revokes when unbind fails", async () => {
+  const sharing = suspendNativeSharing({ unbind: true });
+  await sharing.clear;
+  expect(state.bind).toHaveBeenCalledWith(null, undefined);
+  expect(state.bind.mock.invocationCallOrder[0]).toBeLessThan(state.clear.mock.invocationCallOrder[0]);
+  state.bind.mockClear(); state.clear.mockClear();
+  state.bind.mockRejectedValueOnce(Error("locked"));
+  await expect(suspendNativeSharing({ unbind: true }).clear).rejects.toThrow("locked");
+  expect(state.clear).toHaveBeenCalled();
+});
+it("replacing localDrafts does not unbind and rebind the share session", async () => {
+  await mount();
+  expect(state.bind).toHaveBeenCalledTimes(1);
+  state.localDrafts = { load: async () => state.wantsPublic };
+  await act(async () => { tree!.update(createElement(Registrar)); });
+  await serializeShare(async () => undefined);
+  expect(state.bind).toHaveBeenCalledTimes(1);
 });

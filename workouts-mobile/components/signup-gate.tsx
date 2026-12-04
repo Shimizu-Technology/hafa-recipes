@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type PropsWithChildren } from "react";
 import { useAuth, useClerk, useSession } from "@clerk/expo";
 import { ApiError, createWorkoutsApi } from "../lib/api";
 import { configuration } from "../lib/config";
-import { revokeNativeSharing } from "../lib/native-share-session";
+import { bindNativeShareAccount, revokeNativeSharing } from "../lib/native-share-session";
 import { signupSetup } from "../lib/signup-setup";
 import { Button, Copy, Notice, Screen } from "./ui";
 
@@ -58,7 +58,10 @@ export function SignupGate({ children }: PropsWithChildren) {
       if (working || !current() || !sessionId || !userId) return;
       working = true; setBusy(true); setError("");
       try {
+        let unbound: unknown;
+        await bindNativeShareAccount(null).catch((error: unknown) => { unbound = error ?? Error("Could not clear the share account."); });
         await revokeNativeSharing();
+        if (unbound) throw unbound;
         if (!current()) return;
         try { await clearWatchPlans(); } catch { /* Watch connectivity must not block sign-out. */ }
         await clerk.signOut();

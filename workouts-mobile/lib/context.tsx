@@ -1,6 +1,7 @@
 import { beginClassSaveBackground } from "./class-save-background";
 import { recoverClassSaves, retireClassSave } from "./class-save";
 import { clearWatchPlans, resumeWatchSync } from "@/lib/watch-native";
+import { suspendNativeSharing } from "./native-share-session";
 import { ActivityIndicator } from "react-native";
 import { Screen, Notice, Button, Copy } from "@/components/ui";
 import {
@@ -250,8 +251,11 @@ export function TrainingProvider({ children }: PropsWithChildren) {
     const scoped = (query: { queryKey: readonly unknown[] }) =>
       (!!owner && query.queryKey[0] === owner) ||
       (query.queryKey[0] === "identity" && query.queryKey[1] === binding);
+    const sharing = suspendNativeSharing({ unbind: true });
     try {
       await cache.cancelQueries({ predicate: scoped });
+      if (currentAuth.current.binding !== binding || currentAuth.current.sessionId !== sessionId) return;
+      await sharing.clear;
       if (currentAuth.current.binding !== binding || currentAuth.current.sessionId !== sessionId) return;
       try { await clearWatchPlans(); } catch { /* Watch connectivity must not block sign-out. */ }
       await clerk.signOut({ sessionId });
@@ -261,7 +265,7 @@ export function TrainingProvider({ children }: PropsWithChildren) {
       if (currentAuth.current.binding === binding && currentAuth.current.sessionId === sessionId)
         setRecovery({ binding, sessionId, busy: false, error: "Could not sign out. Your private drafts remain saved for this account. Try again." });
     } finally {
-      if (!signedOut && signingOut.current === captured) { signingOut.current = null; resumeWatchSync(); }
+      if (!signedOut && signingOut.current === captured) { signingOut.current = null; sharing.resume(); resumeWatchSync(); }
       // The SDK may settle before its hooks publish. Keep private consumers closed until the captured session leaves.
       if (!signedOut && currentAuth.current.binding === binding && currentAuth.current.sessionId === sessionId)
         setRecovery((value) => ({ ...value, busy: false }));

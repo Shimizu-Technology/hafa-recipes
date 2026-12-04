@@ -123,15 +123,25 @@ enum WorkoutsShareStore {
   // recorded the owner on the capability alone.
   static func stageOwner(_ d: WorkoutsShareDefaults) -> (account: [String: Any]?, session: [String: Any]?) {
     let session = d.dictionary(forKey: sessionKey)
-    guard let account = d.dictionary(forKey: accountKey) else { return (session, session) }
-    let matches = session?["ownerId"] as? String == account["ownerId"] as? String &&
-      session?["generation"] as? Int == account["generation"] as? Int
+    guard let rawAccount = d.object(forKey: accountKey) else {
+      guard let session, let owner = session["ownerId"] as? String, !owner.isEmpty,
+        let generation = session["generation"] as? Int, generation > 0 else { return (nil, nil) }
+      return (session, session)
+    }
+    guard let account = rawAccount as? [String: Any],
+      let owner = account["ownerId"] as? String, !owner.isEmpty,
+      let generation = account["generation"] as? Int, generation > 0 else { return (nil, nil) }
+    let matches = (session?["ownerId"] as? String) == owner &&
+      (session?["generation"] as? Int) == generation
     return (account, matches ? session : nil)
   }
   static func bindAccount(_ owner: String?, generation: Int, _ d: WorkoutsShareDefaults) -> Bool {
     if let owner, !owner.isEmpty, generation > 0 {
       d.set(["ownerId": owner, "generation": generation], forKey: accountKey)
-    } else { d.removeObject(forKey: accountKey) }
+    } else {
+      // Write an explicit signed-out marker so stageOwner does not fall back to a stale capability.
+      d.set([String: Any](), forKey: accountKey)
+    }
     return d.synchronize()
   }
   static func copyStagedFile(_ key: String, source: URL, destination: URL) throws {
@@ -403,6 +413,9 @@ final class WorkoutsShareDefaults {
       #if os(iOS)
       try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: temporary.path)
       #endif
+      var backup = URLResourceValues(); backup.isExcludedFromBackup = true
+      var excluded = temporary
+      try excluded.setResourceValues(backup)
       try file.write(contentsOf: data)
       guard fcntl(fd, F_FULLFSYNC) == 0, try Data(contentsOf: temporary) == data,
         rename(temporary.path, journalURL.path) == 0 else { return false }
