@@ -127,6 +127,21 @@ export async function normalizeImages(inputs: ImageInputs, guard: CaptureGuard, 
     throw error;
   }
 }
+export class CameraPermissionError extends Error {
+  readonly cameraPermissionDenied = true;
+  constructor(message = "Camera access is off. Turn on Camera in Settings to take a photo, or choose an existing image.") {
+    super(message);
+    this.name = "CameraPermissionError";
+  }
+}
+export function isCameraPermissionError(error: unknown): boolean {
+  return (
+    error instanceof CameraPermissionError ||
+    (typeof error === "object" &&
+      error !== null &&
+      (error as { cameraPermissionDenied?: unknown }).cameraPermissionDenied === true)
+  );
+}
 export async function pickImages(camera: boolean, guard: CaptureGuard, owner: string, limit: 1 | 4 | 8 = 4): Promise<CaptureFile[]> {
   guard();
   const lease = await journal.begin(owner, Crypto.randomUUID());
@@ -136,7 +151,7 @@ export async function pickImages(camera: boolean, guard: CaptureGuard, owner: st
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       guard();
       if (!permission.granted)
-        throw Error("Camera access is off. You can choose an existing image or paste text instead.");
+        throw new CameraPermissionError();
     }
     const sdkPrefix = FileSystem.cacheDirectory ? `${FileSystem.cacheDirectory}ImagePicker/` : null;
     const result = await lease.native(
