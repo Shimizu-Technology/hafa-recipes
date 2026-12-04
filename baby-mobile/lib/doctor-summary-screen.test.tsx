@@ -2,9 +2,10 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answer, day } from "./care-stats-fixtures";
+import type { StatsChoice } from "./care-stats";
 import { emptyState, optimisticRecord, type BabyRecord } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), shared: [] as string[], exportWait: null as Promise<void> | null, result: { level: 0, fits: true } }));
+const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), readChoice: null as StatsChoice | null, shared: [] as string[], exportWait: null as Promise<void> | null, result: { level: 0, fits: true } }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Switch: "Switch", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: mock.push }, useLocalSearchParams: () => mock.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
@@ -14,11 +15,15 @@ vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/doctor-summary", () => import("./doctor-summary"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
-vi.mock("@/lib/use-care-stats", () => ({ useCareStats: (choice: unknown, child: string | null) => ({ stats: !choice ? undefined : typeof mock.stats === "function" ? mock.stats(child) : mock.stats, error: mock.error, loading: false, refresh: mock.refresh }) }));
+vi.mock("@/lib/use-care-stats", () => ({ useCareStats: (choice: StatsChoice | null, child: string | null) => {
+  mock.readChoice = choice;
+  return { stats: !choice ? undefined : typeof mock.stats === "function" ? mock.stats(child) : mock.stats,
+    queueCurrent: true, error: mock.error, refresh: () => mock.refresh(choice, child) };
+} }));
 vi.mock("@/lib/files", () => ({ exportOnePagePdf: async (html: (level: number) => string) => { mock.shared.push(html(0)); if (mock.exportWait) await mock.exportWait; return mock.result; } }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
+vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
   useColors: () => ({ action: "action" }),
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer] }));
 import DoctorSummary from "../app/doctor-summary";
@@ -29,6 +34,8 @@ let renderer: ReactTestRenderer | undefined;
 const choices = () => renderer!.root.findAll((n) => String(n.type) === "Choice");
 
 const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === title);
+const totals = () => renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === "Totals from synced records");
+const rangeChips = () => renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Summary range")!;
 const footerButton = () => button("Share PDF")!;
 const notices = () => renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children);
 async function mount() { await act(async () => { renderer = create(<DoctorSummary />); await new Promise((resolve) => setTimeout(resolve, 5)); }); }
@@ -41,12 +48,12 @@ const update = () => act(async () => { renderer!.update(<DoctorSummary />); awai
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined);
-  mock.params = {}; mock.shared = []; mock.exportWait = null; mock.result = { level: 0, fits: true }; mock.stats = answer([day("2026-11-04")]); mock.error = undefined; mock.refresh = vi.fn(async () => undefined);
+  mock.params = {}; mock.shared = []; mock.exportWait = null; mock.result = { level: 0, fits: true }; mock.stats = answer([day("2026-11-04")]); mock.error = undefined; mock.refresh = vi.fn(async (choice, child) => mock.baby.api.careStats(choice, child).catch(() => undefined));
   mock.baby = { owner: "owner", sync: vi.fn(async () => undefined), state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-10" }], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } },
     api: { records: vi.fn(async (filters: any) => { const items = [secret, question, note].filter((item) => filters.kinds.includes(item.kind)); return { items, total: items.length, has_more: false }; }),
       careStats: vi.fn(async () => (typeof mock.stats === "function" ? mock.stats() : mock.stats)) } };
 });
-afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("leaves a private journal entry off the page unless she ticks it", async () => {
   await mount();
@@ -186,6 +193,35 @@ it("opens on the dates and baby an appointment links with", async () => {
   expect(fields.map((n) => n.props.value)).toEqual(["2026-10-01", "2026-10-15"]);
   expect(mock.baby.api.records.mock.calls.every(([filters]: any[]) => filters.child_id === "baby")).toBe(true);
 });
+describe("summary ranges", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-08T16:00:00Z") }); // November 9 in Guam.
+  });
+  const select = (value: string) => act(async () => rangeChips().props.onChange(value));
+  const labels = () => rangeChips().props.options.map((option: { label: string }) => option.label);
+
+  it("defaults to seven calendar days and can switch to birth or edit a custom range", async () => {
+    await mount();
+    expect(labels()).toEqual(["Last 7 days", "Since birth", "Custom"]);
+    expect(rangeChips().props.value).toBe("week");
+    expect(mock.readChoice).toEqual({ range: "custom", from: "2026-11-03", to: "2026-11-09" });
+    await select("birth"); // October 10 through November 9 is 31 days inclusive.
+    expect(mock.readChoice).toEqual({ range: "custom", from: "2026-10-10", to: "2026-11-09" });
+    await select("custom");
+    const from = renderer!.root.findAll((n) => String(n.type) === "DateField").find((n) => n.props.label === "From")!;
+    await act(async () => from.props.onChange("2026-11-01"));
+    expect(mock.readChoice).toEqual({ range: "custom", from: "2026-11-01", to: "2026-11-09" });
+    await select("week");
+    expect(mock.readChoice).toEqual({ range: "custom", from: "2026-11-03", to: "2026-11-09" });
+  });
+
+  it.each(["2026-10-09", "2026-11-10", undefined])("hides Since birth for birth date %s", async (birth) => {
+    mock.baby.state.bootstrap.children[0].birth_date = birth;
+    await mount();
+    expect(labels()).toEqual(["Last 7 days", "Custom"]);
+  });
+});
+
 it("won't make a page for more than a month, and says so", async () => {
   mock.params = { from: "2026-08-01", to: "2026-10-15" };
   await mount();
@@ -266,6 +302,7 @@ describe("when the full page can't be right", () => {
   const thisWeek = () => { const stats = answer([day(new Date(Date.now() + 36_000_000).toISOString().slice(0, 10), true)]); stats.range.start = new Date(Date.now() - 7 * 86_400_000).toISOString(); return stats; };
   const blocked = (reason: RegExp) => {
     expect(notices().join()).toMatch(reason);
+    expect(totals()).toBeUndefined();
     expect(footerButton().props.disabled).toBe(true);
     expect(button("Try again")).toBeTruthy();
   };
@@ -309,12 +346,25 @@ describe("when the full page can't be right", () => {
     expect(mock.baby.api.records.mock.calls.length).toBeGreaterThan(reads);
   });
   it("adds up afresh at the moment she shares, and puts those numbers on the page", async () => {
+    const diapers = { count: 4, pee: 2, poo: 3, dry: 1 },
+      first = day("2026-11-03", false, { diapers: { ...diapers, color_counts: { yellow: 2 }, texture_counts: { other: 2, seedy: 1 } } }),
+      second = day("2026-11-04", true, { diapers: { ...diapers, color_counts: { yellow: 1, green: 2 }, texture_counts: { other: 1 } } });
+    mock.stats = answer([first, second]);
+    mock.stats.feeding.longest_gap_minutes = 95;
     await mount();
-    const days = [day("2026-11-04", true, { feeding: { ...day("x").feeding, count: 12 } })];
-    mock.baby.api.careStats = vi.fn(async () => answer(days));
+    const lines = totals()!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
+    expect(lines).toEqual(expect.arrayContaining([
+      "Diapers: 4 pee · 6 poo · 2 dry", "Longest gap between feeds: 1 h 35 min", "Poo colors: Green 2, Yellow 3", "Poo textures: Seedy 1, Other 3",
+    ]));
+    const latest = answer([first, { ...second, feeding: { ...second.feeding, count: 12 } }]);
+    latest.feeding.longest_gap_minutes = 80;
+    mock.baby.api.careStats = vi.fn(async () => latest);
     await share();
     expect(mock.baby.api.careStats).toHaveBeenCalledWith({ range: "custom", from: expect.any(String), to: expect.any(String) }, "baby");
     expect(mock.shared[0]).toContain("12 feeds");
+    expect(mock.shared[0]).toContain("<b>Longest gap between feeds:</b> 1 h 20 min");
+    expect(mock.shared[0]).toContain("<b>Poo colors:</b> Green 2, Yellow 3");
+    expect(mock.shared[0]).toContain("<b>Poo textures:</b> Seedy 1, Other 3");
   });
   it.each([["can't be read", () => Promise.reject(Error("You're offline."))], ["comes back short", async () => ({ ...answer([day("2026-11-04")]), complete: false })]])("shares nothing if that last read %s", async (_name, read) => {
     await mount();

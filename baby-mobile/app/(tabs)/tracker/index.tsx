@@ -114,6 +114,8 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
       <SyncStatus />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? setLinkedChild : undefined} />}
       <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
+      {view !== "stats" && <QuietRow title="Doctor summary" detail="One page to bring to an appointment"
+        onPress={() => router.push({ pathname: "/doctor-summary", params: { child: scope ?? undefined } })} />}
       {view === "month" ? <>
         <TrackerMonth today={today} day={day} childId={scope} birthDate={child?.birth_date} onPick={pick} onOpen={(key) => { pick(key); setView("day"); }}>
           <CalendarDay key={day} day={day} today={today} items={dayEvents} known={!events.failed && events.complete} logged={future ? undefined : dayWords} logs={rows.map(logRow)} onAdd={() => addEvent(day)} onOpen={future ? undefined : () => { setView("day"); scroller.current?.scrollTo({ y: 0, animated: false }); }} />
