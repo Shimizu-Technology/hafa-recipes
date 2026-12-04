@@ -5,14 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
+import re
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import Any, Iterator
 from uuid import UUID, uuid4
 
-from sqlalchemy import text
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -153,7 +156,12 @@ def estimate_cost_microusd(
 
     settings = get_settings()
     prices = settings.ai_model_pricing.get(model)
-    if not prices or input_tokens is None or output_tokens is None:
+    if (
+        not prices
+        or not {"input_per_million", "output_per_million"} <= prices.keys()
+        or input_tokens is None
+        or output_tokens is None
+    ):
         return None
     cached = min(cached_input_tokens or 0, input_tokens)
     uncached = input_tokens - cached
@@ -175,6 +183,27 @@ def _safe_job_id(value: str | None) -> UUID | None:
         return None
 
 
+def _workouts_audio_cost(model: str, duration_seconds: float) -> int | None:
+    rate = get_settings().ai_model_pricing.get(model, {}).get("audio_per_minute")
+    if rate is None or not math.isfinite(rate) or rate <= 0:
+        return None
+    return round(Decimal(str(duration_seconds)) * Decimal(str(rate)) * 1_000_000 / 60)
+
+
+def _workouts_models(selected_model: str, response: Any) -> tuple[str, str | None]:
+    reported = _value(response, "model")
+    reported = reported.strip() if isinstance(reported, str) else ""
+    if not reported:
+        return selected_model, selected_model
+    if len(reported) > 96:
+        return selected_model, None
+    if reported.startswith(selected_model):
+        suffix = reported[len(selected_model):]
+        if not suffix or re.fullmatch(r"-[0-9]{4}-[0-9]{2}-[0-9]{2}", suffix):
+            return reported, selected_model
+    return reported, reported
+
+
 async def record_ai_invocation(
     *,
     capability: str,
@@ -188,6 +217,9 @@ async def record_ai_invocation(
     latency_ms: int,
     response: Any = None,
     extra_cost_microusd: int = 0,
+    invocation_id: UUID | None = None,
+    workouts_usage: bool = False,
+    audio_duration_seconds: float | None = None,
 ) -> None:
     """Persist and log only allowlisted operational metadata."""
 
@@ -196,18 +228,27 @@ async def record_ai_invocation(
 
     context = current_ai_context()
     usage = extract_token_usage(response)
-    cost = estimate_cost_microusd(
-        model,
-        **{
-            "input_tokens": usage["input_tokens"],
-            "cached_input_tokens": usage["cached_input_tokens"],
-            "output_tokens": usage["output_tokens"],
-        },
-    )
+    priced_model = model
+    if workouts_usage and audio_duration_seconds is None:
+        model, priced_model = _workouts_models(model, response)
+        usage = {
+            key: value if type(value) is int and 0 <= value <= 2_147_483_647 else None
+            for key, value in usage.items()
+        }
+    cost = None
+    if audio_duration_seconds is not None:
+        cost = _workouts_audio_cost(model, audio_duration_seconds)
+    elif priced_model:
+        cost = estimate_cost_microusd(
+            priced_model,
+            input_tokens=usage["input_tokens"],
+            cached_input_tokens=usage["cached_input_tokens"],
+            output_tokens=usage["output_tokens"],
+        )
     if cost is not None:
         cost += extra_cost_microusd  # Priced per call rather than per token, such as a web search.
     provider_request_id = _value(response, "id")
-    record = AIInvocation(
+    values = dict(
         request_id=context.request_id,
         user_id=context.user_id,
         job_id=_safe_job_id(context.job_id),
@@ -244,10 +285,18 @@ async def record_ai_invocation(
         **usage,
         "estimated_cost_microusd": cost,
     }
+    if audio_duration_seconds is not None:
+        safe_log["audio_duration_seconds"] = audio_duration_seconds
     logger.info(json.dumps(safe_log, separators=(",", ":"), sort_keys=True))
     try:
         async with AsyncSessionLocal() as db:
-            db.add(record)
+            if invocation_id is None:
+                db.add(AIInvocation(**values))
+            else:
+                await db.execute(update(AIInvocation).where(
+                    AIInvocation.id == invocation_id, AIInvocation.user_id == context.user_id,
+                    AIInvocation.capability == capability, AIInvocation.status == "started",
+                ).values(**values))
             await db.commit()
     except Exception as exc:
         logger.warning(
@@ -276,6 +325,9 @@ class AIInvocationTracker:
         fallback_reason: str | None = None,
         allow_canary: bool = True,
         rollout_variant: str | None = None,
+        invocation_id: UUID | None = None,
+        require_dispatch: bool = False,
+        workouts_usage: bool = False,
     ):
         """Select the model and initialize a failure-safe attempt outcome."""
 
@@ -290,10 +342,17 @@ class AIInvocationTracker:
         self.prompt_version = prompt_version
         self.schema_version = schema_version
         self.fallback_reason = fallback_reason
+        self.invocation_id = invocation_id
         self.status = "provider_error"
         self.error_code: str | None = "unclassified_provider_error"
         self.response: Any = None
+        # Provider metadata observed before outcome validation can survive a failure.
+        self.observed_response: Any = None
         self.extra_cost_microusd = 0
+        self.require_dispatch = require_dispatch
+        self.workouts_usage = workouts_usage
+        self._dispatched = False
+        self._audio_duration_seconds: float | None = None
         self._started = 0.0
 
     async def __aenter__(self) -> "AIInvocationTracker":
@@ -301,6 +360,11 @@ class AIInvocationTracker:
 
         self._started = time.perf_counter()
         return self
+
+    async def mark_dispatched(self, _request, *, audio_duration_seconds: float | None = None) -> None:
+        """HTTPX request hook, called after request preparation and before transport."""
+        self._dispatched = True
+        self._audio_duration_seconds = audio_duration_seconds
 
     def succeed(self, response: Any = None) -> None:
         """Mark the validated provider attempt successful."""
@@ -326,10 +390,18 @@ class AIInvocationTracker:
     async def __aexit__(self, exc_type, exc, traceback) -> bool:
         """Persist privacy-safe provenance and never suppress caller errors."""
 
+        if self.require_dispatch and not self._dispatched:
+            return False
         if exc is not None and self.error_code == "unclassified_provider_error":
             self.status = "provider_error"
             self.error_code = type(exc).__name__[:64]
         latency_ms = round((time.perf_counter() - self._started) * 1000)
+        accounting = {}
+        if self.workouts_usage:
+            accounting = {
+                "workouts_usage": True,
+                "audio_duration_seconds": self._audio_duration_seconds,
+            }
         await record_ai_invocation(
             capability=self.capability,
             model=self.model,
@@ -340,8 +412,10 @@ class AIInvocationTracker:
             status=self.status,
             error_code=self.error_code,
             latency_ms=latency_ms,
-            response=self.response,
+            response=self.response if self.response is not None else self.observed_response,
             extra_cost_microusd=self.extra_cost_microusd,
+            invocation_id=self.invocation_id,
+            **accounting,
         )
         return False
 

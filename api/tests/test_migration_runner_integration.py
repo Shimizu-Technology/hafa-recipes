@@ -2,13 +2,16 @@
 
 import importlib
 import os
+from functools import partial
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.database import Base
 from app.models import ai, deletion, grocery, identity, meal_plan, moderation, recipe  # noqa: F401
@@ -116,6 +119,26 @@ async def test_active_chain_replays_on_current_base_schema(monkeypatch):
         assert disclosure_constraint == 1
         assert review_constraints == 5
         assert recipe_revision == 1
+
+        # Exercise the deployed application's real startup checks on the unexpanded schema.
+        from app import main
+
+        async with engine.begin() as connection:
+            await connection.execute(text("DROP TABLE grocery_checkoffs"))
+            await connection.execute(text("ALTER TABLE grocery_items DROP COLUMN added_from_plan"))
+            await connection.execute(text("DELETE FROM schema_migrations WHERE version = 64"))
+        sessions = async_sessionmaker(engine)
+        for name in ("verify_database_invariants", "verify_ai_governance_schema",
+                     "verify_moderation_schema", "verify_grocery_sync_schema", "verify_widget_credential_schema"):
+            monkeypatch.setattr(main, name, partial(getattr(main, name), session_factory=sessions))
+        for worker in (main.job_worker, main.workout_import_worker, main.cover_job_worker,
+                       main.deletion_cleanup_worker, main.baby_push_worker):
+            monkeypatch.setattr(worker, "start", AsyncMock())
+        monkeypatch.setattr(main, "start_baby_worker", AsyncMock())
+        async with main.app.router.lifespan_context(main.app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=main.app), base_url="http://test",
+        ) as client:
+            assert (await client.get("/up")).status_code == 200
     finally:
         async with engine.begin() as connection:
             await connection.execute(text("DROP SCHEMA public CASCADE"))

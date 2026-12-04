@@ -1,3 +1,4 @@
+import { captureUsageAction } from '@/lib/usageAnalytics';
 import { PublishingConfirmationProvider } from '@/contexts/PublishingConfirmation';
 import { RecipeIngredientGroup } from '@/components/RecipeIngredientGroup';
 import { RecipeCopyAction } from '@/components/RecipeCopyAction';
@@ -590,10 +591,13 @@ function RecipeDetailScreenContent() {
   const cookPresentation = getCookDraftPresentation(recipe.review_state, instructionCount);
   const facts = recipeFacts(hasKnownServings ? currentServings : null, extracted.times);
   const tagLabels = recipeTagLabels(extracted.tags);
-  const openCookMode = () => router.push({
-    pathname: `/cook-mode/${id}` as any,
-    params: isScaled ? { scaleFactor: scaleFactor.toString(), servings: currentServings.toString() } : {},
-  });
+  const openCookMode = () => {
+    captureUsageAction('cook_mode_started');
+    router.push({
+      pathname: `/cook-mode/${id}` as any,
+      params: isScaled ? { scaleFactor: scaleFactor.toString(), servings: currentServings.toString() } : {},
+    });
+  };
   /** Gate cook mode while keeping incomplete drafts usable. */
   const handleCook = () => {
     if (!cookPresentation.canCook) {
@@ -857,7 +861,9 @@ function RecipeDetailScreenContent() {
 
                 </RNView>}
 
-              {costSummary && <RecipeDetailRow icon="pricetag-outline" title="Cost"
+              {costSummary && <RecipeDetailRow icon="pricetag-outline" title="Estimated cost"
+                value={`$${costSummary.total.toFixed(2)}`}
+                accessibilityValue={{ text: `$${costSummary.total.toFixed(2)}` }}
                 accessibilityState={{ expanded: activeTab === 'cost' }}
                 onPress={() => selectTab(activeTab === 'cost' ? 'ingredients' : 'cost')}
                 accessory={<Ionicons name={activeTab === 'cost' ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />} />}

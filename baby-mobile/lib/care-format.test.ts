@@ -31,6 +31,13 @@ it("shows open sleep as happening now and finished sleep as a duration", () => {
   expect(careSummary("diaper", {}, at(20, 18))).toBe("Diaper");
 });
 
+it("shows poo texture after colour and keeps an Other note in the care summary", () => {
+  expect(careSummary("diaper", { type: "dirty", color: "yellow", texture: "seedy" }, at(20, 18))).toBe("Diaper · Poo · Yellow · Seedy");
+  expect(careSummary("diaper", { type: "both", texture: "other", texture_note: "stringy" }, at(20, 18))).toBe("Diaper · Pee and poo · Other: stringy");
+  expect(careSummary("diaper", { type: "dirty", texture: "other" }, at(20, 18))).toBe("Diaper · Poo · Other");
+  expect(careSummary("diaper", { type: "wet", texture: "other", texture_note: "stringy" }, at(20, 18))).toBe("Diaper · Pee");
+});
+
 it("formats durations, relative and calendar times for quick scanning", () => {
   expect(duration(-3)).toBe("0 min");
   expect(duration(60)).toBe("1 h");

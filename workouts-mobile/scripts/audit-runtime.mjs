@@ -4,9 +4,21 @@ import { createHash } from "node:crypto";
 
 // Exact reviewed dependency tree: any lock change requires renewed reachability
 // assessment. These are temporary documented exceptions, not security fixes.
-const reviewedLock = "3d0fd46630528eee4024acd23b8d246cca6786e428be2a9fe47804be424326d6";
+const reviewedLock = "529ffa46dbef4f0688f91314d6e9d53c3a9ea44cb2d35e23289bced5c4a2895b";
 // Expo CLI/config/fingerprint and Metro file matching; absent from native bundles.
-const reviewed = new Set(["decode-uri-component:1147955", "decode-uri-component:1243857", "glob:1244013", "minimatch:1244623", "picomatch:1247710", "stream-json:1164823", "stream-json:1241262", "stream-json:1241263"]);
+const reviewed = new Set([
+  "decode-uri-component:1147955",
+  "decode-uri-component:1243857",
+  "glob:1244013",
+  "glob:1250742",
+  "glob:1250818",
+  "minimatch:1244623",
+  "minimatch:1251034",
+  "picomatch:1247710",
+  "stream-json:1164823",
+  "stream-json:1241262",
+  "stream-json:1241263",
+]);
 const lock = readFileSync(new URL("../package-lock.json", import.meta.url));
 const now = Date.now();
 if (createHash("sha256").update(lock).digest("hex") !== reviewedLock || now < Date.parse("2026-10-24T00:00:00Z") || now >= Date.parse("2027-01-15T00:00:00Z")) {

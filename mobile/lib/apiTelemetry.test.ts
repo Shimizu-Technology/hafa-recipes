@@ -93,3 +93,21 @@ describe('search requests', () => {
     expect(mocks.client.get).toHaveBeenLastCalledWith('/api/recipes/search', expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 });
+
+describe('random recipe requests', () => {
+  it('omits scope for the default request and sends library scope when requested', async () => {
+    const endpoint = '/api/recipes/discover/random';
+    await api.getRandomRecipe();
+    const [defaultUrl, defaultConfig] = mocks.client.get.mock.lastCall!;
+    expect(defaultUrl).toBe(endpoint);
+    expect(defaultConfig).toHaveProperty('params');
+    expect((defaultConfig as { params: unknown }).params).toStrictEqual({
+      meal_type: undefined, source_type: undefined,
+    });
+
+    await api.getRandomRecipe('dinner', 'manual', 'library');
+    expect(mocks.client.get).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({
+      params: { meal_type: 'dinner', source_type: 'manual', scope: 'library' },
+    }));
+  });
+});

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Stack, router } from "expo-router";
-import { ScrollView, View, useWindowDimensions } from "react-native";
+import { ScrollView, View } from "react-native";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { sleepGlanceDetail, babyAge, careGlance } from "@/lib/care-glance";
@@ -37,16 +37,12 @@ import { DayOfLife, ThisWeek } from "../../../components/this-week";
 import { useTimingTips } from "@/lib/use-timing-tips";
 import { journalHome } from "../../../lib/use-open-journal";
 
-/** The docked log covers too much of the screen at the largest text sizes, so it scrolls with the page there. */
-const dockBelow = 1.5;
-
 export default function Today() {
   const scroller = useRef<ScrollView>(null);
   const b = useBaby(), c = useColors(),
     now = useMinuteClock(),
     // Here, because a baby who's due and one who's born each get their own layout, and a half-typed question outlasts both.
     visitDrafts = useVisitDrafts(),
-    { fontScale } = useWindowDimensions(),
     children = b.state.bootstrap!.children,
     // The profile's calendar day, as the API counts pregnancy weeks and baby age.
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
@@ -145,10 +141,9 @@ export default function Today() {
   const feedsShow = showing("breast", "bottle"),
     todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
     todayLine = `Today: ${todayWords}`;
-  const quickLog = child && showCare ? <QuickLog child={child} rows={latestCare.all} now={now} tiles={tiles} who={children.length > 1 ? child.name : undefined} /> : null;
-  return (
+  const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode) => (
     <Screen title={titleText} subtitle={child && showCare ? babyAge(child, today) : undefined} numericSubtitle={showCare}
-      footer={fontScale < dockBelow ? quickLog : undefined}>
+      footer={footer}>
       <Stack.Screen options={{ title: titleText }} />
       <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>
       <SyncStatus />
@@ -156,6 +151,7 @@ export default function Today() {
       <WaitingShares />
       {children.length > 1 && <ChildFilter />}
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}
+      {quickStatus}
       {timer ? <LegacyTimer />
         : child && showCare ? (!feedsShow && !running ? null : <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")} />) : null}
       {showCare && !!todayWords && <PressTarget accessibilityRole="button" accessibilityLabel={todayLine} accessibilityHint="Opens today in Tracker"
@@ -164,7 +160,7 @@ export default function Today() {
         <View style={{ flexShrink: 1 }}><Copy numeric kind="small" tone="muted">{todayLine}</Copy></View>
         <Icon name="chevron-forward" size={16} color={c.muted} />
       </PressTarget>}
-      {fontScale >= dockBelow && quickLog}
+      {quickContent}
       {stage === "none" && !showCare && <Copy kind="small" tone="muted">In the meantime</Copy>}
       {showCare && !tiles.length && whatShows}
       {!!child && parentHere && stage === "baby" && <TrackerSuggestion child={child} today={today} now={now} />}
@@ -188,4 +184,6 @@ export default function Today() {
       </Grouped>
     </Screen>
   );
+  return child && showCare ? <QuickLog child={child} rows={latestCare.all} now={now} tiles={tiles}
+    who={children.length > 1 ? child.name : undefined} renderDock={screen} /> : screen();
 }

@@ -5,7 +5,7 @@ import { useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord } from "@/lib/models";
-import { friendlyTime } from "@/lib/care-format";
+import { diaperTexture, friendlyTime } from "@/lib/care-format";
 import { atBirthWords, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange } from "@/lib/doctor-summary";
 import { exportOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
@@ -163,7 +163,7 @@ export default function DoctorSummary() {
         {rows.questions.length ? list(rows.questions, (row) => [row.child_id ? `For ${children.find((one) => one.id === row.child_id)?.name ?? "baby"}` : "General", params.visit && row.data.event_id !== params.visit && (row.data.event_id ? "Another visit" : "No visit"), summaryWords(row).detail].filter(Boolean).join(" · "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">No questions saved yet.</Copy>}
       </Section>
       {rows.logNotes.length > 0 && <Section title="Notes on your logs">
-        {list(rows.logNotes, (row) => `${when(row)}. ${row.body.trim().slice(0, 160)}`, (row) => row.data.label ?? kindWord(row.kind))}
+        {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
       </Section>}
       {(rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone)) && <Section title="Also on the page">
         <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>

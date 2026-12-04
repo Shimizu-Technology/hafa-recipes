@@ -94,24 +94,25 @@ def test_usage_and_cost_include_cached_tokens_without_double_counting():
     )
 
 
-def test_canary_is_deterministic_and_zero_percent_rolls_back(monkeypatch):
-    configured = SimpleNamespace(
-        ai_canary_models={"recipe_extraction": "candidate-model"},
-        ai_canary_percentages={"recipe_extraction": 100},
+@pytest.mark.parametrize("capability", ["recipe_extraction", "recipe_cost_estimate"])
+def test_canary_is_deterministic_and_zero_percent_rolls_back(monkeypatch, capability):
+    configured = Settings(
+        ai_canary_models={capability: "candidate-model"},
+        ai_canary_percentages={capability: 100},
     )
     monkeypatch.setattr(ai_governance, "get_settings", lambda: configured)
 
     with ai_request_context(request_id="request_one"):
-        first = select_ai_model("recipe_extraction", "primary-model")
-        second = select_ai_model("recipe_extraction", "primary-model")
+        first = select_ai_model(capability, "primary-model")
+        second = select_ai_model(capability, "primary-model")
 
     assert first == second
     assert first.model == "candidate-model"
     assert first.variant == "canary"
 
-    configured.ai_canary_percentages["recipe_extraction"] = 0
+    configured.ai_canary_percentages[capability] = 0
     with ai_request_context(request_id="request_one"):
-        rolled_back = select_ai_model("recipe_extraction", "primary-model")
+        rolled_back = select_ai_model(capability, "primary-model")
     assert rolled_back.model == "primary-model"
     assert rolled_back.variant == "primary"
 
@@ -130,6 +131,16 @@ def test_config_rejects_invalid_canary_and_pricing():
             database_url="postgresql://user:pass@example.com/db",
             openai_api_key="test",
             ai_model_pricing={"candidate": {"input_per_million": 1.0}},
+        )
+
+
+@pytest.mark.parametrize("rate", [float("nan"), float("inf"), -float("inf")])
+def test_config_rejects_nonfinite_pricing(rate):
+    with pytest.raises(ValueError, match="must be finite"):
+        Settings(
+            database_url="postgresql://user:pass@example.com/db",
+            openai_api_key="test",
+            ai_model_pricing={"whisper-1": {"audio_per_minute": rate}},
         )
 
 

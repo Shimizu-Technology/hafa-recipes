@@ -56,6 +56,7 @@ import {
   birthStep,
   feedEdit,
   finishedFeedNotice,
+  matchesDiaperEdit,
   plainFeedNotice,
   rejectedAction,
   removedFeedNotice,
@@ -624,7 +625,17 @@ export function BabyProvider({ children }: PropsWithChildren) {
                     : {}),
                 },
               };
-              result = await api.save(feedEdit(value), fenceOf(next));
+              try {
+                result = await api.save(feedEdit(value), fenceOf(next));
+              } catch (failure) {
+                if (next.record.kind !== "diaper" || !next.record.revision || files.length ||
+                    !(failure instanceof ApiError) || failure instanceof MovedError ||
+                    failure.local || failure.reason || failure.status !== 409 || !current() || reauthenticating.current) throw failure;
+                const saved = await api.record(value.id).catch(() => undefined);
+                if (!current() || reauthenticating.current) return;
+                if (!saved || !matchesDiaperEdit(next, saved)) throw failure;
+                result = saved;
+              }
               // Chosen on the share sheet. A category that's gone, full or in another space leaves the post unfiled in Saved.
               if (next.file_into) {
                 const filed = await changeCategory(api, next.file_into, [result.id], next.generation).catch(() => undefined);

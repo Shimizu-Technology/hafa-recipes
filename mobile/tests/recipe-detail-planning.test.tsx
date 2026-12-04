@@ -136,8 +136,8 @@ it('unmounts collapsed nutrition while retaining the chosen basis across reopeni
     await act(async () => toggle().props.onPress());
     expect(panels()).toHaveLength(1);
     const order = root.container.queryAll(node => node.type === 'NutritionPanel' ||
-      node.type === 'TouchableOpacity' && ['Nutrition', 'Cost'].includes(node.props.accessibilityLabel));
-    expect(order.map(node => node.type === 'NutritionPanel' ? 'panel' : node.props.accessibilityLabel)).toEqual(['Nutrition', 'panel', 'Cost']);
+      node.type === 'TouchableOpacity' && ['Nutrition', 'Estimated cost'].includes(node.props.accessibilityLabel));
+    expect(order.map(node => node.type === 'NutritionPanel' ? 'panel' : node.props.accessibilityLabel)).toEqual(['Nutrition', 'panel', 'Estimated cost']);
     await act(async () => panels()[0].props.onBasisChange('whole-recipe'));
     await act(async () => toggle().props.onPress());
     expect(panels()).toHaveLength(0);
@@ -178,7 +178,10 @@ it.each(['light', 'dark'] as const)('keeps neutral steps and readable cost foreg
     expect(effectiveStyle(stepNumber[0].props.style).color).toBe(Colors[theme].textSecondary);
     // Start cooking is the one full-width primary action; there is no floating dock.
     expect(root.container.queryAll(node => node.type === 'Button' && node.props.title === 'Start cooking')).toHaveLength(1);
-    const cost = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel === 'Cost')[0];
+    const cost = root.container.queryAll(node => node.type === 'TouchableOpacity' && node.props.accessibilityLabel === 'Estimated cost')[0];
+    const amount = `$${(m.totalEstimatedCost! * 2).toFixed(2)}`;
+    expect(cost.props.accessibilityValue).toEqual({ text: amount });
+    expect(root.container.queryAll(node => node.type === 'Text' && node.props.children === amount)).toHaveLength(1);
     await act(async () => cost.props.onPress());
     const totalBox = root.container.queryAll(node => node.type === 'View' &&
       Array.isArray(node.props.children) && node.props.children.some((child: any) => child?.props?.children === 'Estimated Total Cost'));
