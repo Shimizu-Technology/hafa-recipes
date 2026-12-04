@@ -143,6 +143,12 @@ def _monitor_event(event):
     )
 
 
+def _spend_check_event(event):
+    return any(isinstance(value, str) and "/internal/workouts-ai-spend" in value for value in (
+        (event.get("request") or {}).get("url"), event.get("transaction"), current_ai_context().route,
+    ))
+
+
 def redact_workouts_event(event, hint=None):
     """Retain a minimal diagnostic without request bodies or local variable data.
 
@@ -155,6 +161,8 @@ def redact_workouts_event(event, hint=None):
             key: event[key] for key in ("event_id", "timestamp", "release", "environment") if key in event
         } | {"message": MARKER_WARNING, "level": "warning",
             "tags": {"product": "workouts", "spend_marker": "dispatch_write_failed"},}
+    if _spend_check_event(event):
+        return {"message": "Workouts AI spend check failed", "level": "error"}
     if _recipe_link_event(event):
         return {'message': 'Recipe link request failed', 'level': event.get('level', 'error')}
     if _monitor_event(event):
@@ -187,7 +195,7 @@ def redact_workouts_event(event, hint=None):
 
 def redact_workouts_transaction(event, hint=None):
     """Do not capture traces whose spans can include health/source metadata."""
-    if _recipe_link_event(event) or _monitor_event(event):
+    if _recipe_link_event(event) or _monitor_event(event) or _spend_check_event(event):
         return None
     if _private_product(event):
         return None
@@ -206,5 +214,5 @@ class WorkoutsAccessLogFilter:
     def filter(self, record):
         values = record.args if isinstance(record.args, tuple) else (record.args,)
         return not any(isinstance(value, str) and any(
-            path in value for path in ("/api/v1/workouts", "/api/v1/baby", "/internal/import-health", "/public/r/")
+            path in value for path in ("/api/v1/workouts", "/api/v1/baby", "/internal/import-health", "/internal/workouts-ai-spend", "/public/r/")
         ) for value in (*values, record.msg))

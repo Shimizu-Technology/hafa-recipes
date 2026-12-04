@@ -240,6 +240,10 @@ class Settings(BaseSettings):
         default=5_000_000, ge=1, le=5_000_000
     )
     workouts_spend_coverage_start: AwareDatetime | None = None
+    workouts_spend_check_token: SecretStr | None = None
+    workouts_spend_resend_key: SecretStr | None = None
+    workouts_spend_email_from: str = ""
+    workouts_spend_email_to: str = ""
     workouts_ai_budget_database_url: SecretStr | None = None
     workouts_share_encryption_key: str | None = None
     workouts_development_ai_api_key: SecretStr | None = None

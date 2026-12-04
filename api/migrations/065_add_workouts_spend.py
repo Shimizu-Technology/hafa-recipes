@@ -27,6 +27,8 @@ def _inspect_tables(connection):
             (index["name"], index["column_names"], index["unique"],
              {key: value for key, value in index["dialect_options"].items() if value})
             for index in schema.get_indexes(table.name)
+            # Migration 066 adds only this secondary index to the original tables.
+            if index["name"] != "ix_workouts_ai_spend_days_unsent_crossed" or table is not TABLES[0]
         ]
         foreign_keys = [
             (key["constrained_columns"], key["referred_table"], key["referred_columns"], key["options"])
