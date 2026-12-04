@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 const clearSession = vi.hoisted(() => vi.fn(async () => undefined));
-vi.mock("@/modules/hafa-workouts-share/src", () => ({ clearSession }));
-import { revokeNativeSharing, serializeShare } from "./native-share-session";
+const teardownSession = vi.hoisted(() => vi.fn(async () => undefined));
+const bindAccount = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/modules/hafa-workouts-share/src", () => ({ clearSession, teardownSession, bindAccount }));
+import { bindNativeShareAccount, clearNativeShareSession, revokeNativeSharing, serializeShare } from "./native-share-session";
 const require = createRequire(import.meta.url);
 const plugin = require("../plugins/with-workouts-share.cjs");
 const native = (file: string) => readFileSync(new URL(`../modules/hafa-workouts-share/ios/${file}`, import.meta.url), "utf8");
@@ -195,6 +197,33 @@ describe("native account changes", () => {
   it("continues cleanup after an earlier native operation failed", async () => {
     await expect(serializeShare(async () => { throw Error("native failure"); })).rejects.toThrow("native failure");
     await revokeNativeSharing(); expect(clearSession).toHaveBeenCalled();
+  });
+  it("runs atomic teardown and unbind without waiting on an earlier clearSession's remote DELETE", async () => {
+    let finishDelete!: () => void;
+    let remoteDone = false;
+    const remoteDelete = new Promise<void>(resolve => { finishDelete = () => { remoteDone = true; resolve(); }; });
+    const events: string[] = [];
+    clearSession.mockImplementationOnce(async () => { events.push("clear-local"); void remoteDelete; });
+    teardownSession.mockImplementationOnce(async () => { events.push("teardown"); });
+    bindAccount.mockImplementationOnce(async () => { events.push("unbind"); });
+    await Promise.all([revokeNativeSharing(), clearNativeShareSession(), bindNativeShareAccount(null)]);
+    expect(remoteDone).toBe(false);
+    expect(events).toEqual(["clear-local", "teardown", "unbind"]);
+    expect(bindAccount).toHaveBeenCalledWith(null, undefined);
+    finishDelete();
+  });
+  it("keeps native clearSession and teardownSession non-blocking on remote DELETE while clearing receipts under one lock", () => {
+    const module = native("HafaWorkoutsShareModule.swift");
+    const store = native("HafaWorkoutsShareStore.swift");
+    expect(module).toContain('AsyncFunction("clearSession")');
+    expect(module).toContain("WorkoutsShareStore.clearSession(unbindAccount: false)");
+    expect(module).toContain('AsyncFunction("teardownSession")');
+    expect(module).toContain("WorkoutsShareStore.clearSession(unbindAccount: true)");
+    expect(module).not.toContain("session.data(for:");
+    const clearBody = store.slice(store.indexOf("static func clearSession(defaults:"));
+    expect(clearBody.indexOf("clearLocalSession(d, unbindAccount: unbindAccount)"))
+      .toBeLessThan(clearBody.indexOf("revoke(request)"));
+    expect(clearBody).not.toContain("await ");
   });
 });
 
@@ -457,6 +486,161 @@ print("Workouts share account binding passed")
     const binary = join(directory, "test");
     execFileSync("xcrun", ["swiftc", new URL("../modules/hafa-workouts-share/ios/HafaWorkoutsShareStore.swift", import.meta.url).pathname, join(directory, "main.swift"), "-o", binary], { timeout: 60000 });
     expect(execFileSync(binary, { encoding: "utf8", timeout: 10000 })).toContain("Workouts share account binding passed");
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}, 90000);
+// #841: teardown atomically clears both receipts in one locked write and never waits behind a remote DELETE.
+it.skipIf(process.platform !== "darwin")("tears down both receipts in one locked write and never blocks behind a pending remote DELETE", () => {
+  const directory = mkdtempSync(join(tmpdir(), "hafa-workouts-teardown-"));
+  try {
+    writeFileSync(join(directory, "main.swift"), String.raw`import Foundation
+final class CountingDefaults: UserDefaults {
+    var syncCount = 0
+    override func synchronize() -> Bool {
+        syncCount += 1
+        return super.synchronize()
+    }
+}
+final class BlockingDeleteProtocol: URLProtocol {
+    static let lock = NSLock()
+    static var startedCount = 0
+    static var capturedAuth: [String] = []
+    static var capturedMethods: [String] = []
+    static var capturedPaths: [String] = []
+    static let started = DispatchSemaphore(value: 0)
+    static let release = DispatchSemaphore(value: 0)
+    static let finished = DispatchSemaphore(value: 0)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.lock.lock()
+        Self.startedCount += 1
+        Self.capturedMethods.append(request.httpMethod ?? "")
+        Self.capturedPaths.append(request.url?.path ?? "")
+        Self.capturedAuth.append(request.value(forHTTPHeaderField: "Authorization") ?? "")
+        Self.lock.unlock()
+        Self.started.signal()
+        DispatchQueue.global().async {
+            _ = Self.release.wait(timeout: .now() + 5)
+            let response = HTTPURLResponse(url: self.request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocolDidFinishLoading(self)
+            Self.finished.signal()
+        }
+    }
+    override func stopLoading() {}
+}
+func blockingSession() -> URLSession {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [BlockingDeleteProtocol.self]
+    return URLSession(configuration: config)
+}
+let suite = "hafa-workout-teardown-tests.\(UUID().uuidString)"
+let defaults = CountingDefaults(suiteName: suite)!
+let container = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: container) }
+func journal() -> WorkoutsShareDefaults { try! WorkoutsShareDefaults(defaults: defaults, container: container) }
+func share() -> [String: Any] {
+    let key = "hafaworkoutsShareKey.\(UUID().uuidString)"
+    let staged = WorkoutsShareStore.withFileLock(container) {
+        WorkoutsShareStore.withJournal(defaults, container) { WorkoutsShareStore.beginStage(key, $0) } ?? false
+    } ?? false
+    assert(staged)
+    return journal().dictionary(forKey: key + ".stage")!
+}
+var storedToken: String? = "hfws_v1.token-a"
+assert(WorkoutsShareStore.bindAccount("owner-a", generation: 3, journal()))
+let seedA = journal()
+seedA.set(["apiBaseURL": "https://example.test", "ownerId": "owner-a", "generation": 3,
+    "accountScopeId": "scope-a", "isPublic": true], forKey: WorkoutsShareStore.sessionKey)
+assert(seedA.synchronize())
+
+// (a) Consent-only revocation starts a remote DELETE that stays blocked, clears only the capability,
+// and returns immediately while preserving owner-a's account binding.
+let consentStart = ProcessInfo.processInfo.systemUptime
+try WorkoutsShareStore.clearSession(defaults: defaults, container: container, unbindAccount: false,
+    readToken: { storedToken }, clearToken: { storedToken = nil },
+    revoke: { WorkoutsShareStore.revokeRemoteSession($0, session: blockingSession()) })
+assert(ProcessInfo.processInfo.systemUptime - consentStart < 1.0)
+assert(BlockingDeleteProtocol.started.wait(timeout: .now() + 2) == .success)
+assert(storedToken == nil)
+assert(journal().dictionary(forKey: WorkoutsShareStore.sessionKey) == nil)
+let unconsentedShare = share()
+assert(unconsentedShare["ownerId"] as? String == "owner-a" && unconsentedShare["generation"] as? Int == 3)
+assert(unconsentedShare["accountScopeId"] == nil && unconsentedShare["isPublic"] as? Bool == false)
+
+// Still while owner-a's remote DELETE is pending (BlockingDeleteProtocol.release NOT signaled):
+// sign-out teardown runs immediately and a staged share is NOT stamped with owner-a.
+let teardownDuringDeleteStart = ProcessInfo.processInfo.systemUptime
+try WorkoutsShareStore.clearSession(defaults: defaults, container: container, unbindAccount: true,
+    readToken: { storedToken }, clearToken: { storedToken = nil },
+    revoke: { WorkoutsShareStore.revokeRemoteSession($0, session: blockingSession()) })
+assert(ProcessInfo.processInfo.systemUptime - teardownDuringDeleteStart < 1.0)
+let afterSignOutDuringDelete = share()
+assert(afterSignOutDuringDelete["ownerId"] == nil && afterSignOutDuringDelete["generation"] == nil)
+assert(afterSignOutDuringDelete["accountScopeId"] == nil && afterSignOutDuringDelete["isPublic"] as? Bool == false)
+
+// Still while owner-a's remote DELETE is pending: switching to owner-b stamps owner-b, never owner-a.
+assert(WorkoutsShareStore.bindAccount("owner-b", generation: 5, journal()))
+let switchedDuringDelete = share()
+assert(switchedDuringDelete["ownerId"] as? String == "owner-b" && switchedDuringDelete["generation"] as? Int == 5)
+
+// (b) Teardown clears both receipts (accountKey and sessionKey) atomically in one locked write.
+storedToken = "hfws_v1.token-b"
+let seedB = journal()
+seedB.set(["apiBaseURL": "https://example.test", "ownerId": "owner-b", "generation": 5,
+    "accountScopeId": "scope-b", "isPublic": true], forKey: WorkoutsShareStore.sessionKey)
+assert(seedB.synchronize())
+
+// Failure atomicity: if the journal commit fails, token is revoked and neither receipt is half-cleared on disk.
+let journalURL = container.appendingPathComponent(WorkoutsShareDefaults.journalName)
+let savedURL = container.appendingPathComponent("saved.plist")
+try FileManager.default.moveItem(at: journalURL, to: savedURL)
+try FileManager.default.createDirectory(at: journalURL, withIntermediateDirectories: false)
+var threw = false
+do {
+    try WorkoutsShareStore.clearSession(defaults: defaults, container: container, unbindAccount: true,
+        readToken: { storedToken }, clearToken: { storedToken = nil },
+        revoke: { WorkoutsShareStore.revokeRemoteSession($0, session: blockingSession()) })
+} catch { threw = true }
+assert(threw && storedToken == nil)
+try FileManager.default.removeItem(at: journalURL)
+try FileManager.default.moveItem(at: savedURL, to: journalURL)
+let intact = journal()
+assert(intact.dictionary(forKey: WorkoutsShareStore.accountKey)?["ownerId"] as? String == "owner-b")
+assert(intact.dictionary(forKey: WorkoutsShareStore.sessionKey)?["ownerId"] as? String == "owner-b")
+
+// Single locked commit: syncCount increases by 2 (1 defaults sync on lock entry + 1 atomic journal commit for both receipts).
+storedToken = "hfws_v1.token-b"
+defaults.syncCount = 0
+try WorkoutsShareStore.clearSession(defaults: defaults, container: container, unbindAccount: true,
+    readToken: { storedToken }, clearToken: { storedToken = nil },
+    revoke: { WorkoutsShareStore.revokeRemoteSession($0, session: blockingSession()) })
+assert(defaults.syncCount == 2)
+assert(storedToken == nil)
+assert(BlockingDeleteProtocol.started.wait(timeout: .now() + 2) == .success)
+let afterAtomicTeardown = journal()
+assert(afterAtomicTeardown.dictionary(forKey: WorkoutsShareStore.sessionKey) == nil)
+let marker = afterAtomicTeardown.dictionary(forKey: WorkoutsShareStore.accountKey)
+assert(marker != nil && marker?["ownerId"] == nil)
+let stagedAfterTeardown = share()
+assert(stagedAfterTeardown["ownerId"] == nil && stagedAfterTeardown["generation"] == nil)
+assert(stagedAfterTeardown["accountScopeId"] == nil && stagedAfterTeardown["isPublic"] as? Bool == false)
+
+BlockingDeleteProtocol.lock.lock()
+assert(BlockingDeleteProtocol.capturedMethods == ["DELETE", "DELETE"])
+assert(BlockingDeleteProtocol.capturedPaths == ["/api/v1/workouts/share/session", "/api/v1/workouts/share/session"])
+assert(BlockingDeleteProtocol.capturedAuth == ["Bearer hfws_v1.token-a", "Bearer hfws_v1.token-b"])
+BlockingDeleteProtocol.lock.unlock()
+BlockingDeleteProtocol.release.signal()
+BlockingDeleteProtocol.release.signal()
+assert(BlockingDeleteProtocol.finished.wait(timeout: .now() + 2) == .success)
+assert(BlockingDeleteProtocol.finished.wait(timeout: .now() + 2) == .success)
+print("Workouts share atomic teardown and non-blocking DELETE passed")
+`);
+    const binary = join(directory, "test");
+    execFileSync("xcrun", ["swiftc", new URL("../modules/hafa-workouts-share/ios/HafaWorkoutsShareStore.swift", import.meta.url).pathname, join(directory, "main.swift"), "-o", binary], { timeout: 60000 });
+    expect(execFileSync(binary, { encoding: "utf8", timeout: 15000 })).toContain("Workouts share atomic teardown and non-blocking DELETE passed");
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 90000);
 it("refreshes multiline privacy rows for Dynamic Type without retaining the controller in configuration blocks", () => {

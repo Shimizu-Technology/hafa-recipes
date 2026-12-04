@@ -5,7 +5,7 @@ const state = vi.hoisted(() => ({
   owner: "owner", enrolled: true, generation: 3, current: true, accepted: true, wantsPublic: false, requiresDisclosure: true,
   signedIn: true, userId: "subject", sessionId: "session",
   localDrafts: { load: async () => false as unknown },
-  aiConsent: vi.fn(), provision: vi.fn(), configure: vi.fn(), clear: vi.fn(),
+  aiConsent: vi.fn(), provision: vi.fn(), configure: vi.fn(), clear: vi.fn(), teardown: vi.fn(),
   sessionOwner: vi.fn(), bind: vi.fn(), listener: null as null | ((state: string) => void),
   accountGuard: (() => true) as () => boolean,
 }));
@@ -15,7 +15,7 @@ vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AppState: {
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: state.signedIn, userId: state.userId, sessionId: state.sessionId }) }));
 vi.mock("@/lib/config", () => ({ configuration: { apiBase: "https://example.test", clerkEnvironment: "development", clerkKey: "pk_test" } }));
 vi.mock("@/modules/hafa-workouts-share/src", () => ({
-  nativeSharingAvailable: true, clearSession: state.clear, bindAccount: state.bind, configureSession: state.configure, sessionOwner: state.sessionOwner,
+  nativeSharingAvailable: true, clearSession: state.clear, teardownSession: state.teardown, bindAccount: state.bind, configureSession: state.configure, sessionOwner: state.sessionOwner,
   installationId: async () => "installation",
 }));
 vi.mock("@/lib/context", () => {
@@ -43,6 +43,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.aiConsent.mockImplementation(async () => ({ accepted: state.accepted, disclosure_version: 1 }));
   state.sessionOwner.mockResolvedValue("owner:3"); state.clear.mockResolvedValue(undefined);
+  state.teardown.mockResolvedValue(undefined);
   state.configure.mockResolvedValue(undefined); state.bind.mockResolvedValue(undefined);
   state.provision.mockImplementation(async (_: string, is_public: boolean, generation: number) => ({ token: "hfws_v1.example", generation, is_public }));
 });
@@ -58,36 +59,52 @@ it("requested Discover visibility requires an already accepted publishing disclo
   state.requiresDisclosure = false; state.listener!("active"); await serializeShare(async () => undefined);
   expect(state.provision).toHaveBeenLastCalledWith("installation", true, 3);
 });
-it("revoked AI consent disables native credentials without provisioning", async () => {
+it("revoked AI consent disables native credentials without provisioning or unbinding", async () => {
   state.accepted = false; await mount();
-  expect(state.clear).toHaveBeenCalled(); expect(state.provision).not.toHaveBeenCalled();
+  expect(state.clear).toHaveBeenCalled(); expect(state.teardown).not.toHaveBeenCalled();
+  expect(state.provision).not.toHaveBeenCalled();
 });
 it("binds later shares to the signed-in account even without AI consent (#841)", async () => {
   state.accepted = false; await mount();
   expect(state.bind).toHaveBeenCalledWith("owner", 3);
+  expect(state.clear).toHaveBeenCalled();
+  expect(state.teardown).not.toHaveBeenCalled();
   expect(state.provision).not.toHaveBeenCalled();
 });
-it("a signed-out account and an unmounted registrar leave later shares accountless (#841)", async () => {
+it("a signed-out account and an unmounted registrar atomically tear down native ownership (#841)", async () => {
   await mount(); expect(state.bind).toHaveBeenLastCalledWith("owner", 3);
+  state.teardown.mockClear();
   await act(async () => tree!.unmount()); tree = undefined;
   await serializeShare(async () => undefined);
-  expect(state.bind).toHaveBeenLastCalledWith(null, undefined);
-  state.bind.mockClear(); state.signedIn = false; await mount(NativeShareAccountGuard);
-  expect(state.bind).toHaveBeenCalledWith(null, undefined);
+  expect(state.teardown).toHaveBeenCalledTimes(1);
+  state.teardown.mockClear(); state.signedIn = false; await mount(NativeShareAccountGuard);
+  expect(state.teardown).toHaveBeenCalledTimes(1);
 });
 it("an account that is no longer current is never bound (#841)", async () => {
   state.current = false; await mount(); expect(state.bind).not.toHaveBeenCalled();
 });
-it("unbinds before a slow remote revocation, on unmount and on an account switch (#841)", async () => {
-  await mount(); state.bind.mockClear(); state.clear.mockClear();
+it("tears down atomically on unmount and account switch without waiting on a pending remote DELETE (#841)", async () => {
+  let finishRemoteDelete!: () => void;
+  let remoteDeleteDone = false;
+  const remoteDelete = new Promise<void>(resolve => { finishRemoteDelete = () => { remoteDeleteDone = true; resolve(); }; });
+  state.clear.mockImplementationOnce(async () => { void remoteDelete; });
+  await mount();
+  await revokeNativeSharing();
+  state.bind.mockClear(); state.clear.mockClear(); state.teardown.mockClear();
   await act(async () => tree!.unmount()); tree = undefined;
   await serializeShare(async () => undefined);
-  expect(state.bind.mock.invocationCallOrder[0]).toBeLessThan(state.clear.mock.invocationCallOrder[0]);
-  state.bind.mockClear(); state.clear.mockClear();
+  expect(remoteDeleteDone).toBe(false);
+  expect(state.teardown).toHaveBeenCalledTimes(1);
+  expect(state.bind).not.toHaveBeenCalled();
+  expect(state.clear).not.toHaveBeenCalled();
+  state.teardown.mockClear();
   observeNativeShareAuthSession("another-session"); observeNativeShareAuthSession("test-session-a");
   await mount(NativeShareAccountGuard);
-  expect(state.bind).toHaveBeenCalledWith(null, undefined);
-  expect(state.bind.mock.invocationCallOrder[0]).toBeLessThan(state.clear.mock.invocationCallOrder[0]);
+  expect(remoteDeleteDone).toBe(false);
+  expect(state.teardown).toHaveBeenCalledTimes(1);
+  expect(state.bind).not.toHaveBeenCalled();
+  expect(state.clear).not.toHaveBeenCalled();
+  finishRemoteDelete();
 });
 it("binds the current account before clearing another account's capability (#841)", async () => {
   state.sessionOwner.mockResolvedValue("owner-old:1"); await mount();
@@ -127,7 +144,7 @@ it("unmount revokes immediately during a slow refresh and never installs its lat
   await mount(); expect(state.provision).toHaveBeenCalled();
   await act(async () => tree!.unmount()); tree = undefined;
   await serializeShare(async () => undefined);
-  expect(state.clear).toHaveBeenCalled();
+  expect(state.teardown).toHaveBeenCalled();
   finish({ generation: 3, token: "hfws_v1.late" });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   await serializeShare(async () => undefined); expect(state.configure).not.toHaveBeenCalled();
@@ -178,7 +195,7 @@ it("a new private choice retires an outstanding public refresh before it can rea
 });
 it("a loaded signed-out account removes native credentials even outside the protected training screens", async () => {
   state.signedIn = false; await mount(NativeShareAccountGuard);
-  expect(state.clear).toHaveBeenCalled(); expect(state.provision).not.toHaveBeenCalled();
+  expect(state.teardown).toHaveBeenCalled(); expect(state.provision).not.toHaveBeenCalled();
 });
 
 it("foreground consent changes clear the old epoch and provision a fresh capability without AppState", async () => {
@@ -210,24 +227,22 @@ it("clears the previous account binding when switching to a signed-in unenrolled
   observeNativeShareAuthSession("development:pk_test:subject-a:session-a");
   state.signedIn = true; state.userId = "subject-b"; state.sessionId = "session-b";
   await mount(NativeShareAccountGuard);
-  expect(state.bind).toHaveBeenCalledWith(null, undefined);
-  expect(state.bind.mock.invocationCallOrder[0]).toBeLessThan(state.clear.mock.invocationCallOrder[0]);
+  expect(state.teardown).toHaveBeenCalledTimes(1);
   await act(async () => tree!.unmount()); tree = undefined;
-  state.bind.mockClear(); state.clear.mockClear();
+  state.teardown.mockClear(); state.clear.mockClear();
   state.enrolled = false; state.generation = 0;
   await mount();
-  expect(state.bind).toHaveBeenCalledWith(null, undefined);
-  expect(state.clear).toHaveBeenCalled();
+  expect(state.teardown).toHaveBeenCalledTimes(1);
+  expect(state.clear).not.toHaveBeenCalled();
 });
-it("suspendNativeSharing({ unbind: true }) unbinds before revoking and still revokes when unbind fails", async () => {
+it("suspendNativeSharing({ unbind: true }) uses atomic teardown and propagates teardown failure", async () => {
   const sharing = suspendNativeSharing({ unbind: true });
   await sharing.clear;
-  expect(state.bind).toHaveBeenCalledWith(null, undefined);
-  expect(state.bind.mock.invocationCallOrder[0]).toBeLessThan(state.clear.mock.invocationCallOrder[0]);
-  state.bind.mockClear(); state.clear.mockClear();
-  state.bind.mockRejectedValueOnce(Error("locked"));
+  expect(state.teardown).toHaveBeenCalledTimes(1);
+  expect(state.clear).not.toHaveBeenCalled();
+  state.teardown.mockClear();
+  state.teardown.mockRejectedValueOnce(Error("locked"));
   await expect(suspendNativeSharing({ unbind: true }).clear).rejects.toThrow("locked");
-  expect(state.clear).toHaveBeenCalled();
 });
 it("replacing localDrafts does not unbind and rebind the share session", async () => {
   await mount();

@@ -5,7 +5,7 @@ export function serializeShare<R>(operation: () => Promise<R>): Promise<R> {
   const next = mutations.catch(() => undefined).then(operation); mutations = next;
   return next;
 }
-/** Retire every in-flight registration before awaiting native I/O. */
+/** Retire every in-flight registration before awaiting native I/O (preserves the signed-in account binding). */
 export function revokeNativeSharing() { preferenceVersion++; return serializeShare(Share.clearSession); }
 /** Shares belong to the signed-in account whether or not it has an import capability. */
 export function bindNativeShareAccount(owner: string | null, generation?: number) {
@@ -26,15 +26,10 @@ export function observeNativeShareAuthSession(binding: string | null) {
   authSession = binding; suspended = binding === null; suspension++; preferenceVersion++;
   return true;
 }
-/** Unbind the account before revoking the capability, and still revoke if unbinding fails. */
+/** Atomically clear both the account binding and local capability under one native lock. */
 export function clearNativeShareSession(): Promise<void> {
   preferenceVersion++;
-  let unbound: unknown;
-  const unbind = bindNativeShareAccount(null).catch((error: unknown) => {
-    unbound = error ?? Error("Could not clear the share account.");
-  });
-  const revoke = revokeNativeSharing();
-  return unbind.then(() => revoke).then(() => { if (unbound) throw unbound; });
+  return serializeShare(Share.teardownSession);
 }
 export function suspendNativeSharing(options?: { unbind?: boolean }) {
   const lease = ++suspension, binding = authSession;

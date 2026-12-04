@@ -354,6 +354,64 @@ enum WorkoutsShareStore {
       d.set(keys.filter { $0 != key }, forKey: pending)
       d.removeObject(forKey: key); d.removeObject(forKey: key + ".capture"); return d.synchronize()
   }
+  // Clears the local import capability receipt; when unbindAccount is true, also
+  // writes the explicit signed-out account marker in the same locked journal commit.
+  static func clearLocalSession(_ d: WorkoutsShareDefaults, unbindAccount: Bool = false) throws -> [String: Any]? {
+    let state = d.dictionary(forKey: sessionKey)
+    d.removeObject(forKey: sessionKey)
+    if unbindAccount {
+      // Write an explicit signed-out marker so stageOwner cannot fall back to a stale capability.
+      d.set([String: Any](), forKey: accountKey)
+    }
+    guard d.synchronize() else { throw NSError(domain: service, code: 8) }
+    return state
+  }
+  static func revocationRequest(state: [String: Any]?, token: String?) -> URLRequest? {
+    guard let state, let token, let base = state["apiBaseURL"] as? String,
+      let url = baseURL(base) else { return nil }
+    var request = URLRequest(url: url.appendingPathComponent("api/v1/workouts/share/session"))
+    request.httpMethod = "DELETE"
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    return request
+  }
+  // Fire-and-forget outside the file lock and JS mutation queue so a slow remote
+  // DELETE never blocks local account unbinding or teardown.
+  static func revokeRemoteSession(_ request: URLRequest, session: URLSession? = nil, completion: (() -> Void)? = nil) {
+    let client = session ?? network()
+    client.dataTask(with: request) { _, _, _ in
+      defer { client.finishTasksAndInvalidate() }
+      completion?()
+    }.resume()
+  }
+  static func clearSession(defaults: UserDefaults, container: URL, unbindAccount: Bool = false,
+    readToken: () -> String? = token, clearToken: () throws -> Void = { try setToken(nil) },
+    revoke: (URLRequest) -> Void = { revokeRemoteSession($0) }) throws {
+    let old = try withFileLock(container) { () throws -> ([String: Any]?, String?) in
+      defaults.synchronize()
+      let currentToken = readToken()
+      // Revoke before reading the journal: corruption or protection failures
+      // must not leave an import capability usable after account sign-out.
+      try clearToken()
+      let d = try WorkoutsShareDefaults(defaults: defaults, container: container)
+      let state = try clearLocalSession(d, unbindAccount: unbindAccount)
+      return (state, currentToken)
+    }
+    guard let old else {
+      try clearToken()
+      throw NSError(domain: service, code: 2)
+    }
+    if let request = revocationRequest(state: old.0, token: old.1) {
+      revoke(request)
+    }
+  }
+  static func clearSession(unbindAccount: Bool = false) throws {
+    guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
+      let defaults = UserDefaults(suiteName: group) else {
+      try setToken(nil)
+      throw NSError(domain: service, code: 2)
+    }
+    try clearSession(defaults: defaults, container: container, unbindAccount: unbindAccount)
+  }
 }
 
 // Capture receipts need cross-process durability, not a successful preference

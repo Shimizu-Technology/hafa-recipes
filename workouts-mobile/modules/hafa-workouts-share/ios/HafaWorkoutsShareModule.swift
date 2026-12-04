@@ -67,28 +67,13 @@ public final class HafaWorkoutsShareModule: Module {
     AsyncFunction("discardCaptures") { (owner: String) throws in
       guard WorkoutsShareStore.discardOwner(owner) else { throw NSError(domain: WorkoutsShareStore.service, code: 4) }
     }
-    AsyncFunction("clearSession") { () async throws in
-      let old = try WorkoutsShareStore.withLock { defaults, container -> ([String: Any]?, String?) in
-        let token = WorkoutsShareStore.token()
-        // Revoke before reading the journal: corruption or protection failures
-        // must not leave an import capability usable after account sign-out.
-        try WorkoutsShareStore.setToken(nil)
-        let d = try WorkoutsShareDefaults(defaults: defaults, container: container)
-        let state = d.dictionary(forKey: WorkoutsShareStore.sessionKey)
-        d.removeObject(forKey: WorkoutsShareStore.sessionKey)
-        guard d.synchronize() else { throw NSError(domain: WorkoutsShareStore.service, code: 8) }
-        return (state, token)
-      }
-      guard let old else {
-        try WorkoutsShareStore.setToken(nil)
-        throw NSError(domain: WorkoutsShareStore.service, code: 2)
-      }
-      guard let state = old.0, let token = old.1, let base = state["apiBaseURL"] as? String,
-        let url = WorkoutsShareStore.baseURL(base) else { return }
-      var request = URLRequest(url: url.appendingPathComponent("api/v1/workouts/share/session"))
-      request.httpMethod = "DELETE"; request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-      let session = WorkoutsShareStore.network(); defer { session.finishTasksAndInvalidate() }
-      _ = try? await session.data(for: request)
+    // Consent-only revocation: clears the local capability while keeping the signed-in account binding.
+    AsyncFunction("clearSession") { () throws in
+      try WorkoutsShareStore.clearSession(unbindAccount: false)
+    }
+    // Account teardown: clears both the account binding and local capability in one locked write.
+    AsyncFunction("teardownSession") { () throws in
+      try WorkoutsShareStore.clearSession(unbindAccount: true)
     }
   }
 }

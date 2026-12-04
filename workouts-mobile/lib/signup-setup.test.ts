@@ -4,8 +4,7 @@ import React from "react";
 import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 const gate = vi.hoisted(() => ({
-  bind: vi.fn(async () => undefined),
-  revoke: vi.fn(async () => undefined), onboard: vi.fn(), opened: vi.fn(),
+  clear: vi.fn(async () => undefined), onboard: vi.fn(), opened: vi.fn(),
   loaded: true, sessionLoaded: true,
   auth: { sessionId: "session_A", userId: "user_A", getToken: async () => "token" },
   clerk: { session: { id: "session_A", user: { id: "user_A" } }, signOut: vi.fn() },
@@ -15,7 +14,7 @@ vi.mock("@clerk/expo", () => ({ useAuth: () => ({ ...gate.auth, isLoaded: gate.l
 vi.mock("./config", () => ({ configuration: { clerkEnvironment: "production", apiBase: "https://service.example" } }));
 vi.mock("./api", async (original) => ({ ...(await original<object>()), createWorkoutsApi: () => ({ onboard: gate.onboard }) }));
 vi.mock("../components/ui", () => ({ Button: "Button", Copy: "Copy", Notice: "Notice", Screen: "Screen" }));
-vi.mock("./native-share-session", () => ({ bindNativeShareAccount: gate.bind, revokeNativeSharing: gate.revoke }));
+vi.mock("./native-share-session", () => ({ clearNativeShareSession: gate.clear }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-crypto", () => ({}));
 vi.mock("react-native", () => ({ Platform: { OS: "web" } }));
@@ -85,7 +84,7 @@ function prepareGate(setup: ReturnType<typeof createSignupSetup>) {
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     if (!String(args[0]).includes("react-test-renderer is deprecated")) throw Error(String(args[0]));
   });
-  gate.loaded = true; gate.sessionLoaded = true; gate.opened.mockClear(); gate.onboard.mockReset(); gate.clerk.signOut.mockReset(); gate.bind.mockReset(); gate.bind.mockResolvedValue(undefined); gate.revoke.mockReset();
+  gate.loaded = true; gate.sessionLoaded = true; gate.opened.mockClear(); gate.onboard.mockReset(); gate.clerk.signOut.mockReset(); gate.clear.mockReset(); gate.clear.mockResolvedValue(undefined);
   gate.auth.sessionId = "session_A"; gate.auth.userId = "user_A";
   gate.clerk.session = { id: "session_A", user: { id: "user_A" } };
   vi.spyOn(signupSetup, "begin").mockImplementation(setup.begin);
@@ -222,19 +221,18 @@ it("holds a mismatched session without error and cannot open a replacement owner
 
 it("revokes native sharing before sign-out and preserves setup recovery when cleanup fails", async () => {
   const { setup } = fixture(); await setup.begin("session_A", "user_A"); prepareGate(setup);
-  gate.onboard.mockRejectedValue(Error("Offline")); gate.revoke.mockRejectedValueOnce(Error("Locked"));
+  gate.onboard.mockRejectedValue(Error("Offline")); gate.clear.mockRejectedValueOnce(Error("Locked"));
   await mountGate();
   const leave = () => renderer!.root.findAll(n => n.props.title === "Sign out")[0].props.onPress();
   await act(async () => leave()); expect(gate.clerk.signOut).not.toHaveBeenCalled();
   expect(await setup.pending("session_A", "user_A")).toBe(true);
-  gate.revoke.mockResolvedValue(undefined); gate.clerk.signOut.mockResolvedValue(undefined);
+  gate.clear.mockResolvedValue(undefined); gate.clerk.signOut.mockResolvedValue(undefined);
   watch.clear.mockRejectedValueOnce(Error("watchAppNotInstalled"));
   const clears = watch.clear.mock.calls.length;
   await act(async () => leave());
   expect(watch.clear.mock.calls.length).toBe(clears + 1);
-  expect(gate.bind).toHaveBeenCalledWith(null);
-  expect(gate.bind.mock.invocationCallOrder.at(-1)).toBeLessThan(gate.revoke.mock.invocationCallOrder.at(-1)!);
-  expect(gate.revoke.mock.invocationCallOrder.at(-1)).toBeLessThan(gate.clerk.signOut.mock.invocationCallOrder[0]);
+  expect(gate.clear).toHaveBeenCalledWith();
+  expect(gate.clear.mock.invocationCallOrder.at(-1)).toBeLessThan(gate.clerk.signOut.mock.invocationCallOrder[0]);
   expect(await setup.pending("session_A", "user_A")).toBe(false);
   expect(await setup.recoverable("user_A")).toBe(true);
 });
