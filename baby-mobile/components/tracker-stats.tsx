@@ -3,7 +3,7 @@ import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { summaryMaxDays } from "@/lib/doctor-summary";
-import { basedOn, blankStats, customProblem, nothingYet, ownLatest, statsNote, statsRanges, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
+import { basedOn, blankStats, customProblem, diaperColorsForDay, nothingYet, ownLatest, statsNote, statsRanges, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
 import { duration } from "@/lib/care-format";
 import { secondsWords } from "@/lib/contractions";
 import { addDays, clockIn, keyDate } from "@/lib/tracker";
@@ -28,6 +28,32 @@ function Tile({ label, value, note }: { label: string; value: string; note?: str
 /** What an average rests on. Before any finished day has a log, there's nothing yet to rest it on. */
 const averageNote = (logged: number, total: number) => (logged ? basedOn(logged, total) : "starts after a full day is logged");
 const Tiles = ({ children }: { children: React.ReactNode }) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>{children}</View>;
+
+function DiaperColors({ days }: { days: StatsDay[] }) {
+  const c = useColors();
+  const rows = days.map((day) => ({ date: keyDate(day.date), key: day.date, colors: diaperColorsForDay(day) }));
+  if (!rows.some((row) => row.colors.length)) return null;
+
+  return <View style={{ gap: 8 }}>
+    <Copy kind="label">Diaper colors</Copy>
+    {rows.map(({ date, key, colors }) => {
+      const label = date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+      const counts = colors.map(({ color, count }) => `${count} ${color}`).join(", ");
+      return <View key={key} accessible accessibilityLabel={`${label}: ${counts || "No colors logged"}`}
+        style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <View style={{ flexBasis: "45%" }}>
+          <Copy kind="small" tone="muted">{date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</Copy>
+        </View>
+        <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
+          {colors.length ? colors.flatMap(({ color, count, fill }) => Array.from({ length: count }, (_, index) =>
+            <View key={`${color}-${index}`} style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: fill, borderWidth: 1, borderColor: c.muted }} />
+          )) : <Copy kind="small" tone="muted">{nothing}</Copy>}
+        </View>
+      </View>;
+    })}
+    <Copy kind="small" tone="muted">Tell your pediatrician about white or very pale stools (log as White), red stools, or stools still black after the first few days.</Copy>
+  </View>;
+}
 
 /** The Tracker's Stats: what was logged, by the API's numbers, and no opinion on any of them. */
 export function TrackerStats({ answer, choice, onChoose, today, childId, on, now, growth, onOpen }: {
@@ -107,6 +133,7 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
             <StatBars colors={colors} onOpen={onOpen} bars={days.map((day) => bar(day, [day.diapers.pee, day.diapers.poo, day.diapers.dry], String(day.diapers.count), `${words(day.diapers.count, "diaper")}: ${day.diapers.pee} pee, ${day.diapers.poo} poo, ${day.diapers.dry} dry`))} />
             <Legend colors={colors} items={[`Pee ${stats.diapers.pee}`, `Poo ${stats.diapers.poo}`, `Dry ${stats.diapers.dry}`]} />
             {bothDiapers && <Copy kind="small" tone="muted">A diaper with both is in pee and in poo. The number on top counts it once.</Copy>}
+            <DiaperColors days={days} />
           </Card>
         </Section>}
       {stats.sleep.total_minutes + stats.sleep.open.length + stats.sleep.unusable > 0 && <Section title="Sleep">

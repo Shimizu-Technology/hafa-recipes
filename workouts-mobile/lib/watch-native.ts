@@ -1,11 +1,16 @@
 import { Platform } from "react-native";
 import type { EventSubscription } from "expo-modules-core";
 export interface WatchBridge {
-  setPlans(json: string): Promise<void>;
+  reservePlans(owner: string, generation: number): Promise<{ epoch: number; sequence: number }>;
+  setPlans(json: string, owner: string, generation: number, epoch: number, sequence: number):
+    Promise<{ cached: boolean; transportAccepted: boolean }>;
   clearPlans(): Promise<void>;
   purgeResults(owner: string, account?: string): Promise<void>;
   pendingResults(): Promise<string[]>;
   markImported(id: string): Promise<void>;
+  beginClassSave(): Promise<string | null>;
+  endClassSave(id: string): Promise<void>;
+  addListener(event: "onClassSaveExpired", listener: (event: { id: string }) => void): EventSubscription;
   addListener(event: "onResults", listener: () => void): EventSubscription;
 }
 export async function nativeWatchBridge(): Promise<WatchBridge | null> {

@@ -4,7 +4,7 @@ from math import isfinite
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AwareDatetime, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 UNSUPPORTED_ASYNCPG_QUERY_PARAMS = frozenset({"sslmode", "channel_binding"})
@@ -239,6 +239,15 @@ class Settings(BaseSettings):
     workouts_ai_max_attempt_microusd: int = Field(
         default=5_000_000, ge=1, le=5_000_000
     )
+    workouts_spend_coverage_start: AwareDatetime | None = None
+    workouts_spend_check_token: SecretStr | None = None
+    workouts_spend_resend_key: SecretStr | None = None
+    workouts_spend_marker_enabled: bool = False
+    workouts_spend_sentry_token: SecretStr | None = None
+    workouts_spend_sentry_org: str = ""
+    workouts_spend_sentry_project: str = ""
+    workouts_spend_email_from: str = ""
+    workouts_spend_email_to: str = ""
     workouts_ai_budget_database_url: SecretStr | None = None
     workouts_share_encryption_key: str | None = None
     workouts_development_ai_api_key: SecretStr | None = None
@@ -300,6 +309,12 @@ class Settings(BaseSettings):
         """Accept the mobile spelling; unknown values disable Baby AI, never the shared API."""
         audience = value.strip().lower().replace("-", "_") if isinstance(value, str) else ""
         return audience if audience in {"private_family", "public", "paid"} else "disabled"
+
+    @field_validator("workouts_spend_coverage_start", mode="before")
+    @classmethod
+    def normalize_empty_coverage_start(cls, value):
+        """A blank setting means coverage hasn't started; it must never stop the shared API."""
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("workouts_ai_budget_database_url", mode="before")
     @classmethod

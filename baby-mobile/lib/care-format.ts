@@ -3,6 +3,12 @@ import { addDays, clockIn, keyDate, recordDay } from "./tracker";
 
 const minute = 60_000;
 
+export type PoopColor = NonNullable<RecordData["color"]>;
+export const diaperColorSwatches: readonly { label: string; value: PoopColor; fill: string }[] = [
+  { label: "Black", value: "black", fill: "#1A1512" }, { label: "Green", value: "green", fill: "#5E6B38" }, { label: "Yellow", value: "yellow", fill: "#D8AE3F" },
+  { label: "Brown", value: "brown", fill: "#7A5230" }, { label: "Red", value: "red", fill: "#B3392F" }, { label: "White", value: "white", fill: "#F7F3EA" },
+];
+
 /** "45 min", "1 h", "1 h 20 min"; never negative. */
 export function duration(minutes: number) {
   if (!Number.isFinite(minutes)) return "";

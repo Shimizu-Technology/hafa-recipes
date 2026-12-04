@@ -361,10 +361,10 @@ async def test_reextract_target_is_owned_and_generation_fenced_before_extraction
         assert await db.scalar(select(func.count()).select_from(WorkoutImport)) == 0
 
 
-async def ready_profile(api):
+async def ready_profile(api, *, headers=GENERATION):
     r = await api.client.put(
         "/api/v1/workouts/profile",
-        headers=GENERATION | {"If-Match": "0"},
+        headers=headers | {"If-Match": "0"},
         json={
             "adult_confirmed": True,
             "equipment": [],
@@ -375,7 +375,7 @@ async def ready_profile(api):
     )
     assert r.status_code == 200, r.text
     r = await api.client.put(
-        "/api/v1/workouts/readiness", headers=GENERATION, json={"state": "ready"}
+        "/api/v1/workouts/readiness", headers=headers, json={"state": "ready"}
     )
     assert r.status_code == 200, r.text
 
@@ -714,6 +714,40 @@ async def test_import_accept_is_a_reviewed_separate_library_write(automation_api
         expired_job = await db.get(WorkoutImport, job["id"])
         expired_job.expires_at = now() - timedelta(seconds=1)
     assert (await api.client.post(path, headers=GENERATION, json={})).status_code == 410
+
+
+async def test_class_acceptance_replay_returns_the_edited_revision(automation_api):
+    api = automation_api
+    identifier = uuid4()
+    workout = {
+        "title": "Reviewed class",
+        "blocks": [{"id": "main", "label": "Strength", "exercises": [{"name": "Squat", "reps_min": 8, "reps_max": 8}]}],
+        "programming": {"source_kind": "gym"},
+    }
+    async with api.sessions.begin() as db:
+        db.add(WorkoutImport(
+            id=identifier, app_user_id="owner", generation=1, request_id=uuid4(),
+            request_hash="a" * 64, payload={"class_parts": True}, status="ready",
+            result={"workout": workout, "warnings": []},
+            ai_accepted_at=now(), expires_at=now() + timedelta(days=1),
+        ))
+
+    path = f"/api/v1/workouts/imports/{identifier}/accept"
+    body = {"workout": workout, "acknowledge_warnings": True}
+    accepted = await api.client.post(path, headers=GENERATION, json=body)
+    assert accepted.status_code == 200, accepted.text
+    saved = accepted.json()
+    edited = await api.client.put(
+        f"/api/v1/workouts/library/{saved['id']}?expected_revision=1",
+        headers=GENERATION, json={**workout, "title": "Edited class"},
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["revision"] == 2
+    replay = await api.client.post(path, headers=GENERATION, json=body)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == saved["id"]
+    assert replay.json()["revision"] == 2
+    assert replay.json()["content"] == edited.json()["content"]
 
 
 async def test_revocation_cancels_queued_source_and_clears_private_input(automation_api):

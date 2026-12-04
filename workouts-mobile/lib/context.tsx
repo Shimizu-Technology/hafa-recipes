@@ -1,3 +1,5 @@
+import { beginClassSaveBackground } from "./class-save-background";
+import { recoverClassSaves, retireClassSave } from "./class-save";
 import { clearWatchPlans, resumeWatchSync } from "@/lib/watch-native";
 import { ActivityIndicator } from "react-native";
 import { Screen, Notice, Button, Copy } from "@/components/ui";
@@ -82,6 +84,30 @@ function OfflineProvider({
   currentTraining.current = training;
   const cache = useQueryClient();
   const watchSync = useWatchSync(store, ready);
+  const publishSaved = useRef(watchSync.publishSaved);
+  publishSaved.current = watchSync.publishSaved;
+  const { api, localDrafts, enrollment } = training;
+  useEffect(() => {
+    if (!generation || !enrollment?.enrolled) return;
+    let mounted = true;
+    const current = () => mounted && currentTraining.current.enrollment?.generation === generation &&
+      currentTraining.current.isCurrentAccount() && storage.isCurrent();
+    const recover = () => {
+      const scope = {
+        owner, generation, drafts: localDrafts, storage, current,
+        foreground: () => AppState.currentState === "active", accept: api.acceptImportBody,
+      };
+      void recoverClassSaves(scope, async (entry, signal) => {
+        const status = await publishSaved.current(entry.accepted, signal, reason => retireClassSave(scope, entry, reason));
+        if (current() && scope.foreground()) void cache.invalidateQueries({ queryKey: [owner, "library"] });
+        return status;
+      }, beginClassSaveBackground).catch(() => undefined);
+    };
+    recover();
+    const app = AppState.addEventListener("change", state => { if (state === "active") recover(); });
+    const connection = onlineManager.subscribe(online => { if (online) recover(); });
+    return () => { mounted = false; app.remove(); connection(); };
+  }, [api, cache, enrollment?.enrolled, generation, localDrafts, owner, storage]);
   useEffect(() => {
     if (!ready || !store) return;
     const current = () => currentTraining.current.owner === owner &&

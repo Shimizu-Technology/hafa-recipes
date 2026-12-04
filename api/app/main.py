@@ -76,6 +76,7 @@ from app.routers import (
 )
 from app.routers.import_health import router as import_health_router
 from app.routers.platform import router as platform_router
+from app.routers.workouts_spend import router as workouts_spend_router
 from app.widget_credentials import verify_widget_credential_schema
 
 settings = get_settings()
@@ -128,6 +129,7 @@ app.add_middleware(RequestContextMiddleware)
 
 app.include_router(health_router)
 app.include_router(import_health_router)
+app.include_router(workouts_spend_router)
 app.include_router(platform_router)
 app.include_router(baby_router)
 app.include_router(baby_share_router)

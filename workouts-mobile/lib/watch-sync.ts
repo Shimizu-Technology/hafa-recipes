@@ -13,7 +13,7 @@ const sourceKey = (source: SessionSource) => "workout_id" in source ? source.wor
 export const watchAccountKey = (owner: string, generation: number) => `${owner}:${generation}`;
 export function watchPlan(workout: Workout, source: SessionSource, account: string, date?: string, activity?: string): WatchPlan {
   const plan: WatchPlan = { plan_key: JSON.stringify([source, date ?? null]), title: workout.title, date, source,
-    activity_type: ({ cross_training: 11, hiit: 63, functional_strength: 20, strength_training: 50, running: 37, walking: 52, basketball: 6, general_fitness: 3000 } as Record<string, number>)[activity ?? inferActivityType(workout)] ?? 11, runs_outside: false, account_key: account, lead_in_seconds: 3,
+    activity_type: ({ cross_training: 11, hiit: 63, functional_strength: 20, strength_training: 50, running: 37, walking: 52, basketball: 6, general_fitness: 3000 } as Record<string, number>)[activity ?? (workout.programming?.source_kind === "gym" ? "cross_training" : inferActivityType(workout))] ?? 11, runs_outside: false, account_key: account, lead_in_seconds: 3,
     parts: workout.blocks.map(b => ({ block_id: b.id, label: b.label, role: b.role, kind: partKind(b),
       ...(b.execution?.mode === "amrap" ? { cap_seconds: b.execution.time_cap_seconds } :
         b.execution?.mode === "for_time" ? { cap_seconds: b.execution.time_cap_seconds } :
@@ -44,7 +44,7 @@ export function watchPlan(workout: Workout, source: SessionSource, account: stri
   return plan;
 }
 export function planContext(options: { account: string; units: string; today: string; programs: Program[];
-  library: Workout[]; state: TrainingState; leadIn: number }) {
+  library: Workout[]; state?: TrainingState; leadIn: number; priority?: Workout[]; savedClassDates?: ReadonlyMap<string, string> }) {
   const next = new Date(`${options.today}T12:00:00Z`); next.setUTCDate(next.getUTCDate() + 2);
   const through = next.toISOString().slice(0, 10);
   const entries: Array<{ plan: WatchPlan; workout: Workout }> = [];
@@ -59,26 +59,41 @@ export function planContext(options: { account: string; units: string; today: st
       add(s.workout, { program_id: p.id, program_revision: p.revision, program_session_id: s.id }, s.date);
   for (const w of options.library) if (w.programming?.date && w.programming.date >= options.today && w.programming.date <= through)
     add(w, { workout_id: w.id, workout_revision: w.revision }, w.programming.date);
-  entries.sort((a, b) => (a.plan.date ?? "").localeCompare(b.plan.date ?? ""));
-  const recent = [...(options.state.active ? [options.state.active] : []), ...options.state.history.map(h => ({ ...h.request, workout: h.workout, source: sourceOf(h.request) }))]
+  const savedClassPriority = ({ source }: WatchPlan) =>
+    Number(!!source && "workout_id" in source && !!options.savedClassDates?.has(source.workout_id));
+  entries.sort((a, b) => savedClassPriority(b.plan) - savedClassPriority(a.plan) ||
+    (a.plan.date ?? "").localeCompare(b.plan.date ?? ""));
+  const priority = new Set(options.priority?.map(w => w.id));
+  const scheduled = entries.splice(0).filter(({ plan }) => !plan.source || !priority.has(sourceKey(plan.source)));
+  for (const w of options.priority ?? [])
+    add(w, { workout_id: w.id, workout_revision: w.revision }, w.programming?.date ?? undefined, "cross_training");
+  entries.push(...scheduled);
+  const history = options.state?.history ?? [];
+  const recent = [...(options.state?.active ? [options.state.active] : []), ...history.map(h => ({ ...h.request, workout: h.workout, source: sourceOf(h.request) }))]
     .sort((a, b) => b.started_at.localeCompare(a.started_at));
   const used = new Set(entries.flatMap(e => e.plan.source ? [sourceKey(e.plan.source)] : []));
   let recentCount = 0;
   for (const s of recent) {
     const key = sourceKey(s.source);
     if (s.workout.blocks.some(b => b.id === "timer" && b.exercises.some(e => e.name === "Open timer")) ||
-      options.state.history.some(h => h.watch_quick && h.request.client_session_id === ("id" in s ? s.id : s.client_session_id))) continue;
+      history.some(h => h.watch_quick && h.request.client_session_id === ("id" in s ? s.id : s.client_session_id))) continue;
     if (!used.has(key) && recentCount < 5) { used.add(key); recentCount++; add(s.workout, s.source, undefined, s.activity_type ?? undefined); }
   }
   const context = { v: 1, generated_at: new Date().toISOString(), account_key: options.account, units: options.units,
     lead_in_seconds: options.leadIn, plans: [] as WatchPlan[] };
   const catalog: Record<string, Workout> = {};
+  const oversized = new Set<Workout>();
+  const size = (value: typeof context) => new TextEncoder().encode(JSON.stringify(value)).length;
   for (const e of entries) {
     context.plans.push(e.plan);
-    if (new TextEncoder().encode(JSON.stringify(context)).length >= 16 * 1024) { context.plans.pop(); continue; }
+    if (size(context) >= 16 * 1024) {
+      context.plans.pop();
+      if (priority.has(e.workout.id) && size({ ...context, plans: [e.plan] }) >= 16 * 1024) oversized.add(e.workout);
+      continue;
+    }
     catalog[e.plan.plan_key] = e.workout;
   }
-  return { json: JSON.stringify(context), catalog };
+  return { json: JSON.stringify(context), catalog, oversized };
 }
 export function sourceOf(s: SessionRequest): SessionSource {
   if (s.workout_id && s.workout_revision) return { workout_id: s.workout_id, workout_revision: s.workout_revision };
@@ -160,11 +175,10 @@ export function pruneWatchCatalog(prior: WatchCatalog, sent: Record<string, Work
     // Unchanged snapshots keep their timestamp for a week, so retention counts from the last advertisement
     // without a durable write on every pass.
     const unchanged = JSON.stringify(snapshot) === JSON.stringify(workout);
-    catalog[key] = { ...workout, watch_cached_at: unchanged && cached != null && cached >= now - 7 * 86400000 ? cached : now };
+    catalog[key] = { ...(prior[key] ? snapshot as Workout : workout), watch_cached_at: unchanged && cached != null && cached >= now - 7 * 86400000 ? cached : now };
   }
   return catalog;
 }
-export function stablePlans(json: string): string { const { generated_at: _, ...context } = JSON.parse(json); return JSON.stringify(context); }
 export function watchCollisions(state: TrainingState, today: string, timezone: string) {
   return state.history.filter(h => h.watch?.duplicate_phone_id && dateInTimezone(new Date(h.request.started_at), timezone) === today &&
     (state.active?.id === h.watch.duplicate_phone_id || state.history.some(p => p.request.client_session_id === h.watch?.duplicate_phone_id)));

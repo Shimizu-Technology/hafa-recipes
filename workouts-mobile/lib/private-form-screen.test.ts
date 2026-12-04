@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialProfile, type AuthoredWorkout, type Workout } from "./models";
-import { ApiError } from "./api";
+import { ApiError, authoredWorkout } from "./api";
 import { draftKey } from "./drafts";
 import { createPrivateForm } from "./private-form";
 import { workoutErrors } from "./library";
@@ -28,6 +28,9 @@ const fixture = vi.hoisted(() => ({
   importJob: vi.fn(),
   cancelImport: vi.fn(),
   acceptImport: vi.fn(),
+  publishSaved: vi.fn(),
+  beginClassSave: vi.fn(),
+  acceptClassBody: vi.fn(),
   importSource: vi.fn(),
   saveProfile: vi.fn(),
   updateWorkout: vi.fn(),
@@ -63,8 +66,9 @@ const fixture = vi.hoisted(() => ({
   removeFailureScope: "",
   appState: "active", photoFocus: false, routeFocused: true, routeListeners: new Set<(focused: boolean) => void>(),
   foreground: new Set<(state: string) => void>(),
-  os: "android", nativeSharing: false, nativeCaptures: vi.fn(), nativeAck: vi.fn(), clipboard: vi.fn()
+  os: "android", nativeSharing: false, nativeCaptures: vi.fn(), nativeAck: vi.fn(), clipboard: vi.fn(), openSettings: vi.fn()
 }));
+vi.mock("./class-save-background", () => ({ beginClassSaveBackground: fixture.beginClassSave }));
 vi.mock("@/lib/context", () => {
   const storage = {
     isCurrent: () => fixture.current,
@@ -112,6 +116,7 @@ vi.mock("@/lib/context", () => {
     importJob: fixture.importJob,
     cancelImport: fixture.cancelImport,
     acceptImport: fixture.acceptImport,
+    acceptImportBody: fixture.acceptClassBody,
     importSource: fixture.importSource,
     saveProfile: fixture.saveProfile,
     saveProfileSnapshot: async (...args: unknown[]) => {
@@ -129,6 +134,7 @@ vi.mock("@/lib/context", () => {
     profileRevision: () => fixture.revision
   };
   return {
+    useOfflineTraining: () => ({ watchSync: { publishSaved: fixture.publishSaved } }),
     useTraining: () => ({
       owner: fixture.owner,
       enrollment: { enrolled: true, generation: fixture.generation },
@@ -154,7 +160,7 @@ vi.mock("react-native", () => ({
   AppState: { get currentState() { return fixture.appState; }, addEventListener: (_event: string, listener: (state: string) => void) => {
     fixture.foreground.add(listener); return { remove: () => fixture.foreground.delete(listener) };
   } },
-  Linking: { openURL: vi.fn() }
+  Linking: { openURL: vi.fn(), openSettings: fixture.openSettings }
 }));
 vi.mock("@/components/native-share-session", () => ({ useNativeShareSession() {} }));
 vi.mock("@/modules/hafa-workouts-share/src", () => ({
@@ -169,7 +175,8 @@ vi.mock("@/lib/capture-io", () => ({
   pickImages: fixture.pickImages,
   pickDocument: fixture.pickDocument,
   cleanupCaptureFiles: fixture.cleanup, recoverCaptureCleanup: fixture.recoverCleanup,
-  sourceFor: fixture.sourceFor
+  sourceFor: fixture.sourceFor,
+  isCameraPermissionError: (error: unknown) => typeof error === "object" && error !== null && (error as { cameraPermissionDenied?: unknown }).cameraPermissionDenied === true
 }));
 vi.mock("@/components/import-list", () => ({ ImportList: "ImportList" }));
 vi.mock("@/components/recent-imports", () => ({ RecentImports: "RecentImports" }));
@@ -339,6 +346,13 @@ beforeEach(() => {
   fixture.os = "android"; fixture.nativeSharing = false;
   fixture.intent = { webUrl: "", text: "", files: [] };
   for (const value of Object.values(fixture)) if (vi.isMockFunction(value)) value.mockReset();
+  fixture.publishSaved.mockResolvedValue(undefined);
+  fixture.beginClassSave.mockResolvedValue(() => {});
+  fixture.acceptClassBody.mockImplementation(async (id, raw, generation, _signal, _foreground, beforeDispatch) => {
+    await beforeDispatch?.();
+    const body = JSON.parse(raw);
+    return fixture.acceptImport(id, body.workout, generation, !!body.is_public, body.acknowledge_warnings);
+  });
   fixture.aiConsent.mockResolvedValue({ accepted: true, disclosure_version: 1 });
   fixture.capabilities.mockResolvedValue({ imports: true, limits: { successful_or_pending_imports_per_rolling_day: 3 } });
   fixture.publishingRequired = false; fixture.publishingAgreed = true;
@@ -3333,19 +3347,126 @@ it("Today's class starts private, remembers gym/track and requires review even w
   expect(fixture.sourceFor.mock.calls[0][0]).toMatchObject({ class_parts: true, is_public: false, programming: { gym_name: "My gym", track: "BUILD | BRIK" } });
   expect(fixture.push).toHaveBeenCalledWith({ pathname: "/import/[id]", params: { id: "class-job", auto: "0" } });
 });
-it("a class review never offers Discover or saves automatically and preserves all class parts", async () => {
+it.each([
+  { locked: false, delayedStatus: undefined },
+  { locked: true, delayedStatus: undefined },
+  { locked: true, delayedStatus: "queued" },
+  { locked: true, delayedStatus: "cached" },
+  { locked: true, delayedStatus: "too_large" },
+] as const)("saves a reviewed class privately and opens the cached workout only while active (locked: $locked, delayed status: $delayedStatus)", async ({ locked, delayedStatus }) => {
   fixture.params = { id: "class-job", auto: "1" };
   fixture.capabilities.mockResolvedValue(serverCaps);
   fixture.importJob.mockResolvedValue({ id: "class-job", generation: 1, status: "ready", result: {
     status: "ready", workout: nov17Class, source: { platform: "text", channels: [], coverage_notes: [] }, warnings: [], evidence: [] } });
   fixture.importSource.mockResolvedValue({ kind: "text", class_parts: true, text: "class" });
   fixture.acceptImport.mockResolvedValue({ ...nov17Class, id: "saved-class" });
+  const key = draftKey(fixture.owner, "class-save:1:class-job");
+  const invalidate = vi.spyOn(cache, "invalidateQueries");
+  const publication = deferred<void>();
+  fixture.publishSaved.mockImplementationOnce(async (saved, _signal, finish: () => Promise<void>) => {
+    expect(JSON.parse(fixture.map.get(key)!)).toMatchObject({
+      accepted: { id: "saved-class", revision: 1 }, body: expect.any(String),
+    });
+    expect(fixture.replace).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(saved.id).toBe("saved-class");
+    if (locked) {
+      fixture.appState = "background";
+      fixture.foreground.forEach(listener => listener("background"));
+    }
+    if (delayedStatus) await publication.promise;
+    await finish();
+    return delayedStatus ?? "queued";
+  });
   await mount(ImportReview);
   expect(fixture.acceptImport).not.toHaveBeenCalled();
   expect(nodes("Choice").some(n => n.props.label === "Share to Discover")).toBe(false);
+  if (delayedStatus) {
+    vi.useFakeTimers();
+    try {
+      await act(async () => { button("Save workout").props.onPress(); });
+      expect(fixture.publishSaved).toHaveBeenCalledOnce();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [fixture.owner, "library"], refetchType: "none" });
+      expect(fixture.replace).not.toHaveBeenCalled();
+      await act(async () => publication.resolve());
+    } finally { vi.useRealTimers(); }
+  } else {
+    await click("Save workout");
+  }
+  expect(fixture.acceptImport).toHaveBeenCalledWith("class-job", authoredWorkout(nov17Class), 1, false, true);
+  expect(fixture.publishSaved).toHaveBeenCalledOnce();
+  expect(fixture.map.has(key)).toBe(false);
+  if (locked) {
+    expect(fixture.replace).not.toHaveBeenCalled();
+    expect(cache.getQueryData([fixture.owner, "workout", "saved-class", 1])).toBeUndefined();
+    await act(async () => {
+      fixture.appState = "active";
+      fixture.foreground.forEach(listener => listener("active"));
+    });
+  }
+  expect(cache.getQueryData([fixture.owner, "workout", "saved-class", 1])).toMatchObject({ id: "saved-class", revision: 1 });
+  expect(fixture.replace).toHaveBeenCalledWith({ pathname: "/workout/[id]", params: { id: "saved-class", watchSave: delayedStatus ?? "queued" } });
+});
+
+it.each(["committed", "never sent", "unknown"])("preserves a class edit after Save expires (%s)", async outcome => {
+  const id = "class-job", edited = { ...nov17Class, title: "Corrected class" };
+  const saved = { ...nov17Class, id: "saved-class" };
+  const editKey = draftKey(fixture.owner, "import-edit:1:class-job");
+  const saveKey = draftKey(fixture.owner, "class-save:1:class-job");
+  const job = { id, generation: 1, status: "ready", result: {
+    status: "ready", workout: nov17Class, source: { platform: "text", channels: [], coverage_notes: [] }, warnings: [], evidence: [],
+  } };
+  fixture.params = { id };
+  fixture.importJob.mockResolvedValue(job);
+  fixture.importSource.mockResolvedValue({ kind: "text", class_parts: true, text: "class" });
+  fixture.publishSaved.mockImplementation(async (_saved, _signal, finish) => { await finish(); });
+  let expire!: () => void;
+  fixture.beginClassSave.mockImplementationOnce(async (controller: AbortController) => {
+    expire = () => controller.abort();
+    if (outcome === "never sent") expire();
+    return () => {};
+  });
+  if (outcome !== "never sent") fixture.acceptImport.mockImplementationOnce(async () => { expire(); return saved; });
+  await mount(ImportReview);
   await click("Save workout");
-  expect(fixture.acceptImport).toHaveBeenCalledWith("class-job", nov17Class, 1, false, true);
-  expect(fixture.replace).toHaveBeenCalledWith({ pathname: "/workout/[id]", params: { id: "saved-class" } });
+  const original = JSON.parse(fixture.map.get(saveKey)!);
+  expect(original.accepted).toBeUndefined();
+  expect(JSON.parse(original.body).workout.title).toBe(nov17Class.title);
+
+  await click("Correct workout details");
+  await act(async () => nodes("WorkoutEditor")[0].props.onChange(edited));
+  await settle();
+  expect(JSON.parse(fixture.map.get(editKey)!)).toMatchObject({ title: edited.title });
+  const response = deferred<typeof saved>();
+  fixture.acceptImport.mockReturnValueOnce(response.promise);
+  await click("Save workout");
+  expect(fixture.map.has(editKey)).toBe(true);
+  expect(fixture.replace).not.toHaveBeenCalled();
+  if (outcome === "unknown") response.reject(Error("No connection"));
+  else response.resolve(outcome === "committed" ? saved : { ...saved, title: edited.title });
+  await settle();
+
+  const bodies = fixture.acceptClassBody.mock.calls.map(([, raw]) => raw);
+  if (outcome === "never sent") {
+    expect(bodies).toHaveLength(1);
+    expect(JSON.parse(bodies[0]).workout.title).toBe(edited.title);
+    expect(fixture.map.has(editKey)).toBe(false);
+    expect(fixture.replace).toHaveBeenCalledWith({ pathname: "/workout/[id]", params: { id: saved.id } });
+  } else {
+    expect(bodies).toEqual([original.body, original.body]);
+    expect(JSON.parse(fixture.map.get(editKey)!)).toMatchObject({ title: edited.title });
+    expect(fixture.replace).not.toHaveBeenCalled();
+    if (outcome === "committed") {
+      expect(JSON.stringify(renderer!.toJSON())).toContain("This class was already saved; your changes weren't applied");
+      await click("Check details");
+      expect(fixture.push).toHaveBeenCalledWith({ pathname: "/edit-workout/[id]", params: { id: saved.id, review: "1" } });
+      expect(fixture.map.has(saveKey)).toBe(false);
+    } else {
+      expect(JSON.stringify(renderer!.toJSON())).toContain("No connection");
+      expect(JSON.parse(fixture.map.get(saveKey)!)).toMatchObject({ body: original.body });
+    }
+  }
 });
 
 it("Safari WodUp visible text becomes a private class draft rather than a URL import", async () => {
@@ -3654,4 +3775,88 @@ it("an ambiguous class date is blocked locally before transport", async () => {
   expect(button("Import workout").props.disabled).toBe(true);
   await click("Import workout"); expect(fixture.startImport).not.toHaveBeenCalled();
   expect(JSON.stringify(nodes("Notice").map(n => n.props.children))).toContain("Use a class date like");
+});
+describe("Today's class photo of the gym screen", () => {
+  const screenPhoto = { uri: "file:///cache/hafa-workouts-capture/gym-screen.jpg", name: "gym-screen.jpg", mime_type: "image/jpeg", owned: true };
+
+  it("launches the camera once and imports the taken photo through the class-image path to review", async () => {
+    fixture.params = { class: "1" };
+    fixture.map.set(draftKey(fixture.owner, "class-preferences:1"), JSON.stringify({ gym_name: "Unified", track: "BUILD | BRIK" }));
+    fixture.capabilities.mockResolvedValue(serverCaps);
+    fixture.pickImages.mockResolvedValueOnce([screenPhoto]);
+    fixture.startImport.mockResolvedValueOnce({ id: "screen-photo-job" });
+    await mount(Capture);
+    expect(JSON.stringify(nodes("Copy").map(n => n.props.children))).toContain("Fill the frame with the workout and avoid glare.");
+    await click("Take a photo of the screen");
+    expect(fixture.pickImages).toHaveBeenCalledTimes(1);
+    expect(fixture.pickImages).toHaveBeenCalledWith(true, expect.any(Function), fixture.owner, 1);
+    expect(fixture.sourceFor).toHaveBeenCalledTimes(1);
+    expect(fixture.sourceFor.mock.calls[0][0]).toMatchObject({
+      kind: "images",
+      class_parts: true,
+      is_public: false,
+      files: [screenPhoto],
+      programming: { source_kind: "gym", gym_name: "Unified", track: "BUILD | BRIK" }
+    });
+    expect(fixture.startImport).toHaveBeenCalledTimes(1);
+    expect(fixture.startImport.mock.calls[0][3]).toEqual({ auto_save: false, is_public: false });
+    expect(fixture.push).toHaveBeenCalledWith({ pathname: "/import/[id]", params: { id: "screen-photo-job", auto: "0" } });
+  });
+
+  it("leaves an in-progress class draft untouched when the camera is canceled", async () => {
+    fixture.params = { class: "1" };
+    const existing = { uri: "file:///cache/hafa-workouts-capture/existing.jpg", name: "existing.jpg", mime_type: "image/jpeg", owned: true };
+    const savedDraft = {
+      request_id: "existing-class",
+      generation: 1,
+      class_parts: true,
+      is_public: false,
+      kind: "images",
+      text: "Coach note",
+      source_url: "",
+      files: [existing],
+      programming: { source_kind: "gym", gym_name: "Unified", track: "BUILD | BRIK", date: "2026-11-17" }
+    };
+    fixture.map.set(draftKey(fixture.owner, "capture:1"), JSON.stringify(savedDraft));
+    fixture.pickImages.mockResolvedValueOnce([]);
+    await mount(Capture);
+    await click("Take a photo of the screen");
+    expect(fixture.pickImages).toHaveBeenCalledTimes(1);
+    expect(fixture.startImport).not.toHaveBeenCalled();
+    expect(fixture.cleanup).not.toHaveBeenCalled();
+    expect(fixture.push).not.toHaveBeenCalled();
+    expect(nodes("SourceImage")).toHaveLength(1);
+    expect(nodes("SourceImage")[0].props.uri).toBe(existing.uri);
+    expect(JSON.parse(fixture.map.get(draftKey(fixture.owner, "capture:1"))!)).toMatchObject(savedDraft);
+  });
+
+  it("shows plain copy and an Open Settings action when camera permission is denied", async () => {
+    fixture.params = { class: "1" };
+    fixture.openSettings.mockResolvedValueOnce(undefined);
+    fixture.pickImages.mockRejectedValueOnce(
+      Object.assign(Error("Camera access is off. Turn on Camera in Settings to take a photo, or choose an existing image."), { cameraPermissionDenied: true })
+    );
+    await mount(Capture);
+    await act(async () => nodes("Field").find(n => n.props.label === "Workout text")!.props.onChange("Keep this draft"));
+    await click("Take a photo of the screen");
+    expect(fixture.startImport).not.toHaveBeenCalled();
+    expect(nodes("Field").find(n => n.props.label === "Workout text")!.props.value).toBe("Keep this draft");
+    const notice = nodes("Notice").find(n => n.props.error)!;
+    expect(notice.props.children).toContain("Camera access is off");
+    expect(notice.props.children).toContain("Settings");
+    await click("Open Settings");
+    expect(fixture.openSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the photo in the draft without bypassing AI consent when consent is not yet accepted", async () => {
+    fixture.params = { class: "1" };
+    fixture.aiConsent.mockResolvedValue({ accepted: false, disclosure_version: 1 });
+    fixture.pickImages.mockResolvedValueOnce([screenPhoto]);
+    await mount(Capture);
+    await click("Take a photo of the screen");
+    expect(fixture.pickImages).toHaveBeenCalledTimes(1);
+    expect(fixture.startImport).not.toHaveBeenCalled();
+    expect(nodes("SourceImage")).toHaveLength(1);
+    expect(nodes("SourceImage")[0].props.uri).toBe(screenPhoto.uri);
+  });
 });

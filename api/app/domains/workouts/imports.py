@@ -11,6 +11,13 @@ from sqlalchemy import delete, func, or_, select, text
 from app.ai_governance import ai_request_context
 from app.config import get_settings
 from app.db.database import AsyncSessionLocal
+from app.domains.workouts.attempt_receipts import (
+    attempt_schema_present,
+    preserve_attempts,
+    purge_attempts,
+    record_attempt,
+    reject_erased_attempt,
+)
 from app.domains.workouts.automation_models import WorkoutImport
 from app.domains.workouts.extraction import (
     IMPORT_STAGES,
@@ -29,6 +36,7 @@ from app.domains.workouts.import_usage_service import (
 from app.domains.workouts.lifecycle import lock_owner, membership_for, now
 from app.domains.workouts.models import WorkoutsConsent
 from app.domains.workouts.router import content_digest
+from app.domains.workouts.spend import maintain_spend
 
 TERMINAL = {"ready", "incomplete", "failed", "cancelled", "expired"}
 RETRYABLE = {"source_or_provider_unavailable", "source_or_provider_timeout"}
@@ -50,7 +58,6 @@ async def create_import(
     display_name="Håfa member", replace_target=None, is_admin=False,
 ):
     await membership_for(db, user_id, generation=generation, write=True)
-    consent = await require_ai_consent(db, user_id, generation)
     content = request.model_dump(mode="json")
     if replace_target:
         content["_replace"] = replace_target
@@ -67,10 +74,12 @@ async def create_import(
             WorkoutImport.request_id == request_id,
         )
     )
+    consent = await require_ai_consent(db, user_id, generation)
     if existing:
         if existing.request_hash != digest:
             raise HTTPException(409, "Import identity was used for different source content")
         return existing
+    await reject_erased_attempt(db, user_id, "import", request_id)
     if replace_target:
         from app.domains.workouts.models import WorkoutRecord
         from app.domains.workouts.router import owned_record
@@ -84,27 +93,21 @@ async def create_import(
     )
     if not unlimited:
         await enforce_attempt_allowance(db, user_id)
-        # Preserve durable sharing protection across workers/restarts and apply
-        # it equally to foreground imports, including unsuccessful attempts.
-        recent = await db.scalar(select(func.count()).select_from(WorkoutImport).where(
-            WorkoutImport.app_user_id == user_id,
-            WorkoutImport.created_at >= now() - timedelta(hours=1),
-        ))
-        if recent >= 30:
-            raise HTTPException(429, "Import limit reached; try again later",
-                                headers={"Retry-After": "3600"})
-        from app.rate_limit import QuotaWindow, RateLimitExceeded, ai_rate_limiter
+        await enforce_attempt_allowance(db, user_id, limit=30, window=timedelta(hours=1))
+        if not await attempt_schema_present(db):
+            from app.rate_limit import QuotaWindow, RateLimitExceeded, ai_rate_limiter
 
-        try:
-            await ai_rate_limiter.consume_quota(
-                user_id=user_id, capability="workout_import",
-                windows=(QuotaWindow(seconds=3600, limit=30), QuotaWindow(seconds=86400, limit=100)),
-            )
-        except RateLimitExceeded as exc:
-            raise HTTPException(
-                429, "You have imported many workouts recently; please try again later",
-                headers={"Retry-After": str(exc.retry_after)},
-            ) from None
+            try:
+                await ai_rate_limiter.consume_quota(
+                    user_id=user_id, capability="workout_import",
+                    windows=(QuotaWindow(seconds=3600, limit=30), QuotaWindow(seconds=86400, limit=100)),
+                )
+            except RateLimitExceeded as exc:
+                raise HTTPException(
+                    429, "You have imported many workouts recently; please try again later",
+                    headers={"Retry-After": str(exc.retry_after)},
+                ) from None
+    admitted_at = now()
     row = WorkoutImport(
         id=uuid4(),
         app_user_id=user_id,
@@ -114,9 +117,11 @@ async def create_import(
         payload=content,
         status="queued",
         ai_accepted_at=consent.accepted_at,
-        expires_at=now() + timedelta(hours=24),
+        created_at=admitted_at,
+        expires_at=admitted_at + timedelta(hours=24),
     )
     db.add(row)
+    await record_attempt(db, user_id, "import", request_id, admitted_at)
     await db.commit()
     return row
 
@@ -265,6 +270,7 @@ class WorkoutImportWorker:
                 # Sweep even under a continuous queue; successful dispatches
                 # must not indefinitely defer content-free receipt retention.
                 await self.purge_expired()
+                await maintain_spend(self.sessions, get_settings().workouts_spend_coverage_start)
                 if worked:
                     continue
                 self.wake.clear()
@@ -529,6 +535,7 @@ class WorkoutImportWorker:
                 ))
                 for job in expired:
                     await release_source_cover(db, owner, job.generation, job.id)
+                await preserve_attempts(db, owner, "import")
                 await db.execute(
                     delete(WorkoutImport).where(
                         WorkoutImport.app_user_id == owner, WorkoutImport.expires_at < current
@@ -536,6 +543,7 @@ class WorkoutImportWorker:
                 )
         async with self.sessions.begin() as db:
             await purge_import_usage(db)
+            await purge_attempts(db)
         from app.domains.workouts.export_service import cleanup_expired_exports
         from app.domains.workouts.lifecycle import optional_table_exists
 

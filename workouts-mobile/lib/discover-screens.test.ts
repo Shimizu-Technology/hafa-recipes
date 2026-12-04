@@ -45,6 +45,7 @@ const fixture = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
   toast: vi.fn(),
+  setParams: vi.fn(),
   map: new Map<string, string>(),
   focus: false,
   appState: "active",
@@ -141,7 +142,7 @@ vi.mock("expo-router", async () => {
   const { useEffect } = await import("react");
   return ({
   Stack: { Screen: "NativeHeader" },
-  router: { push: fixture.push, replace: fixture.replace, back: fixture.back, canGoBack: () => true, navigate: fixture.navigate },
+  router: { push: fixture.push, replace: fixture.replace, back: fixture.back, canGoBack: () => true, navigate: fixture.navigate, setParams: fixture.setParams },
   useFocusEffect(callback: () => (() => void) | void) { useEffect(() => fixture.focus ? callback() : undefined, [callback, fixture.focus]); },
   useLocalSearchParams: () => fixture.params,
 }); });
@@ -274,7 +275,7 @@ beforeEach(() => {
   cache = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   for (const mock of [fixture.capabilities, fixture.discover, fixture.discoverWorkout, fixture.saveDiscovered, fixture.workout,
     fixture.importJob, fixture.importSource, fixture.acceptImport, fixture.publishingDisclosure, fixture.acceptPublishingDisclosure,
-    fixture.push, fixture.replace, fixture.back, fixture.toast, fixture.cancelImport, fixture.deleteWorkout, fixture.blockDiscoverContributor,
+    fixture.push, fixture.replace, fixture.back, fixture.toast, fixture.setParams, fixture.cancelImport, fixture.deleteWorkout, fixture.blockDiscoverContributor,
     fixture.unpublishWorkout, fixture.announce, fixture.start, fixture.publishWorkout, fixture.navigate, fixture.share]) mock.mockReset();
   fixture.params = {};
   fixture.discoverRandom.mockReset();
@@ -298,6 +299,23 @@ afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
   renderer = undefined;
   cache.clear();
+});
+
+it("defers watch Save detail queries and toast if the phone locks before the route mounts", async () => {
+  fixture.params = { id: saved.id, watchSave: "queued" };
+  fixture.workout.mockResolvedValue(saved);
+  fixture.appState = "background";
+  await mount(WorkoutDetail);
+  expect(fixture.workout).not.toHaveBeenCalled();
+  expect(fixture.toast).not.toHaveBeenCalled();
+  await act(async () => {
+    fixture.appState = "active";
+    fixture.appStateListeners.forEach(listener => listener("active"));
+  });
+  await settle();
+  expect(fixture.workout).toHaveBeenCalledWith(saved.id);
+  expect(fixture.toast).toHaveBeenCalledWith("Phone watch cache saved. Transfer queued. Check your watch to confirm it appears.");
+  expect(fixture.setParams).toHaveBeenCalledWith({ watchSave: undefined });
 });
 
 it("shows the calm unavailable state and never requests the feed when capabilities.discover is false", async () => {

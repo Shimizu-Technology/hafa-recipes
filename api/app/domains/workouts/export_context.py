@@ -24,6 +24,7 @@ source_context: ContextVar["SnapshotSourceContext | None"] = ContextVar(
 def datasets():
     # All names/models are server constants; no arbitrary columns/ORM payloads.
     from app.domains.workouts.activity_log_models import WorkoutsActivityLog
+    from app.domains.workouts.attempt_receipts import WorkoutAttemptReceipt
     from app.domains.workouts.automation_models import (
         WorkoutCoachMessage,
         WorkoutImport,
@@ -83,6 +84,7 @@ def datasets():
         ("workouts_activity_log", "completed_activity_log", WorkoutsActivityLog),
         ("workouts_recipe_grant_epochs", "recipe_grant_epoch", WorkoutsRecipeGrantEpoch),
         ("workouts_import_usage", "import_allowance_receipts", WorkoutImportUsage),
+        (WorkoutAttemptReceipt.__tablename__, "ai_attempt_receipts", WorkoutAttemptReceipt),
     )
 
 
@@ -115,6 +117,8 @@ class SnapshotSourceContext:
             or await db.scalar(text("SHOW transaction_read_only")) != "on"
         ):
             raise ValueError("Private export source requires readonly repeatable read")
+        from app.domains.workouts.attempt_receipts import RETENTION, WorkoutAttemptReceipt
+
         tables, totals = set(), {}
         for gate, name, model in datasets():
             if gate and not await optional_table_exists(db, gate):
@@ -122,9 +126,10 @@ class SnapshotSourceContext:
             if gate:
                 tables.add(gate)
             predicate = [model.app_user_id == owner]
-            # Content-free allowance survives product-only deletion and spans
-            # generations by design; its legacy export is owner-only.
-            if name != "import_allowance_receipts":
+            # Content-free receipts span Workouts generations.
+            if model is WorkoutAttemptReceipt:
+                predicate.append(model.admitted_at > func.now() - RETENTION)
+            elif name != "import_allowance_receipts":
                 predicate.append(model.generation == generation)
             totals[name] = await db.scalar(
                 select(func.count()).select_from(model).where(*predicate)
