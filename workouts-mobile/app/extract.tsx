@@ -685,6 +685,8 @@ export default function Capture() {
               Labelled buttons don't fit one line at phone width, so they stack. */}
           <Stack gap={8}>
             <Button title="Take a photo of the screen" icon="camera-outline" variant="secondary" disabled={locked} onPress={() => { void pick("images", true, true); }} />
+            {/* Photo eval (issue 773): a tightly framed workout reads far better than the whole TV under glare. */}
+            <Copy kind="small" tone="muted">Fill the frame with the workout and avoid glare.</Copy>
             <Button title="Paste" icon="clipboard-outline" variant="secondary" disabled={locked} onPress={() => { void paste(); }} />
             <Button title="Screenshots" icon="images-outline" variant="secondary" disabled={locked} onPress={() => { void pick("images"); }} />
             <Button title="PDF" icon="document-attach-outline" variant="secondary" disabled={locked} onPress={() => { void pick("document"); }} />
