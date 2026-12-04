@@ -1,12 +1,29 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { basedOn, customProblem, statsNote, waitingEntries } from "./care-stats";
+import { basedOn, customProblem, diaperColorsForDay, statsNote, waitingEntries } from "./care-stats";
 import { answer, day } from "./care-stats-fixtures";
 
 const guam = "Pacific/Guam", now = new Date("2026-11-04T10:00:00Z"); // 8 PM on Nov 4 in Guam.
 const row = (id: string, kind: BabyRecord["kind"], occurred_at: string, data: BabyRecord["data"] = {}) => optimisticRecord({ id, kind, title: "", body: "", child_id: "baby", occurred_at, data });
 const save = (record: BabyRecord): Mutation => ({ id: `m${record.id}`, generation: 1, type: "save", files: [], record });
 const state = (outbox: Mutation[], records: BabyRecord[] = []): DeviceState => ({ ...emptyState(), outbox, records });
+
+describe("diaper colors from care stats", () => {
+  it("pairs each logged color count with its swatch", () => {
+    const statsDay = day("2026-11-03", false, { diapers: { count: 5, pee: 2, poo: 4, dry: 0,
+      color_counts: { yellow: 2, green: 1, red: 0 } } });
+    expect(diaperColorsForDay(statsDay)).toEqual([
+      { color: "green", fill: "#5E6B38", count: 1 },
+      { color: "yellow", fill: "#D8AE3F", count: 2 },
+    ]);
+  });
+
+  it("returns no marks for empty counts or an older response without counts", () => {
+    const statsDay = day("2026-11-03");
+    expect(diaperColorsForDay(statsDay)).toEqual([]);
+    expect(diaperColorsForDay({ ...statsDay, diapers: { ...statsDay.diapers, color_counts: {} } })).toEqual([]);
+  });
+});
 
 describe("what the app says about dates and days", () => {
   it("counts logged days out of finished ones, in her words", () => {
