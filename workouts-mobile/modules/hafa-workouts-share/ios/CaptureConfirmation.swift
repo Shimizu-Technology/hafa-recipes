@@ -49,9 +49,9 @@
     refreshCaptureControls(); captureSpinner?.startAnimating()
     DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
       guard let self, self.captureWriteID == id, !self.captureConfirmationFinished else { return }
-      self.captureDetail?.text = self.captureDurable
+      self.setCaptureDetail(self.captureDurable
         ? "Saving is taking longer. Your source is safe. You can close this sheet and continue in Håfa Workouts."
-        : "Saving is taking longer. You can wait, or close this sheet and share the source again."
+        : "Saving is taking longer. You can wait, or close this sheet and share the source again.")
     }
     WorkoutsShareStore.performCaptureWrite(operation) { [weak self] result in
       guard let self, self.captureWriteID == id, !self.captureConfirmationFinished else { return }
@@ -66,7 +66,7 @@
     writeCapture({ WorkoutsShareStore.promoteStage(key, payload: payload) }) { controller, result in
       guard result != nil else {
         controller.captureDoneTitle = "Try saving source again"
-        controller.captureDetail?.text = "Couldn’t save this source. Try again before closing this sheet."
+        controller.setCaptureDetail("Couldn’t save this source. Try again before closing this sheet.")
         return
       }
       // The card opens on Private whatever the saved default, so Discover here is always a tap.
@@ -81,9 +81,9 @@
     writeCapture({ WorkoutsShareStore.chooseVisibility(key, isPublic: requested, tapped: true) }) { controller, saved in
       if saved {
         controller.captureIsPublic = requested
-        controller.captureDetail?.text = "Choice saved for this workout. Incomplete imports always stay private."
+        controller.setCaptureDetail("Choice saved for this workout. Incomplete imports always stay private.")
       } else {
-        controller.captureDetail?.text = "Couldn’t save the choice. Try again. Your source and last saved choice are safe."
+        controller.setCaptureDetail("Couldn’t save the choice. Try again. Your source and last saved choice are safe.")
       }
     }
   }
@@ -95,7 +95,7 @@
     let key = sharedKey, requested = captureIsPublic
     writeCapture({ WorkoutsShareStore.chooseVisibility(key, isPublic: requested, confirmed: true) }) { controller, saved in
       guard saved else {
-        controller.captureDetail?.text = "Couldn’t save the choice. Try again. Your source and last saved choice are safe."
+        controller.setCaptureDetail("Couldn’t save the choice. Try again. Your source and last saved choice are safe.")
         return
       }
       if controller.captureClassPage { controller.completeConfirmation(accepted: false); return }
@@ -170,12 +170,18 @@
       captureBrand = brand; captureTitle = heading; captureDetail = message; capturePrivacy = privacy; captureSpinner = spinner; captureDone = done
       refreshCaptureFonts()
     }
-    captureTitle?.text = title; captureDetail?.text = detail
+    captureTitle?.text = title; setCaptureDetail(detail)
     if finished { captureDoneTitle = "Done"; captureImporting = true; captureSpinner?.stopAnimating(); UIAccessibility.post(notification: .announcement, argument: title) }
     else if captureImporting { captureSpinner?.startAnimating() }
-    // A class card says it stays private in its detail line; the Discover footnote does not apply.
-    capturePrivacy?.isHidden = captureClassPage
     refreshCaptureControls()
+  }
+  // A class card shows one privacy sentence: in its detail when the detail says
+  // it, otherwise in the footnote. The Discover footnote never applies to a class.
+  private func setCaptureDetail(_ text: String) {
+    captureDetail?.text = text
+    guard captureClassPage else { return }
+    capturePrivacy?.text = "This class stays private."
+    capturePrivacy?.isHidden = text.contains("stays private")
   }
   private func refreshCaptureControls() {
     let enabled = captureDurable && !captureWriting && !captureImporting && !captureConfirmationFinished

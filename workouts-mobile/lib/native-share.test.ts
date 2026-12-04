@@ -364,14 +364,17 @@ print("Workouts native journal fixtures passed: failed preference flush, migrati
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 90000);
 
-// #843: the class card carries one privacy line, in its detail text.
+// #843: the class card carries exactly one privacy sentence in every state.
 it("shows a single privacy line on the class share sheet", () => {
   const confirmation = native("CaptureConfirmation.swift");
   const approved = "This class stays private. Open Håfa Workouts to confirm its date and review the parts before importing.";
   expect(confirmation.split(approved)).toHaveLength(2);
   expect(confirmation).not.toContain("Class programming stays private");
-  expect(confirmation).toContain("capturePrivacy?.isHidden = captureClassPage");
-  expect(confirmation.match(/stays private\./g)).toHaveLength(1);
+  const setter = confirmation.slice(confirmation.indexOf("private func setCaptureDetail"), confirmation.indexOf("private func refreshCaptureControls"));
+  expect(setter).toContain('capturePrivacy?.text = "This class stays private."');
+  expect(setter).toContain('capturePrivacy?.isHidden = text.contains("stays private")');
+  // Every detail change goes through the setter, so no state shows two lines or none.
+  expect(confirmation).not.toMatch(/captureDetail\?\.text = (?!text)/);
 });
 // #841: a signed-in share belongs to that account even without an import capability.
 it.skipIf(process.platform !== "darwin")("binds shares to the signed-in account without an import capability", () => {

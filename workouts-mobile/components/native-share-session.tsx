@@ -12,8 +12,11 @@ export function NativeShareAccountGuard() {
   useEffect(() => {
     if (Platform.OS !== "ios" || !isLoaded) return;
     const binding = isSignedIn && userId && sessionId ? `${configuration.clerkEnvironment}:${configuration.clerkKey}:${userId}:${sessionId}` : null;
-    if (!binding) void bindNativeShareAccount(null).catch(() => undefined);
-    if (observeNativeShareAuthSession(binding) || !binding) void revokeNativeSharing().then(refreshNativeSharing).catch(() => undefined);
+    if (observeNativeShareAuthSession(binding) || !binding) {
+      // Unbind before revocation waits on the network, so a share made meanwhile is never the old account's.
+      void bindNativeShareAccount(null).catch(() => undefined);
+      void revokeNativeSharing().then(refreshNativeSharing).catch(() => undefined);
+    }
   }, [isLoaded, isSignedIn, userId, sessionId]);
   return null;
 }
@@ -38,9 +41,10 @@ export function useNativeShareSession() {
       try {
         await serializeShare(async () => {
           if (!current()) return;
+          // Bind first: an old account's capability is ignored once the binding names this one.
+          await Share.bindAccount(owner, generation);
           const previous = await Share.sessionOwner();
           if (previous && previous !== `${owner}:${generation}`) await Share.clearSession();
-          if (current()) await Share.bindAccount(owner, generation);
         });
         // Network calls stay outside the native mutation queue. Sign-out must
         // disable an existing capability immediately, even during a slow refresh.
@@ -68,7 +72,7 @@ export function useNativeShareSession() {
     const unsubscribe = subscribeNativeSharePreference(() => { void sync(); });
     return () => {
       alive = false; subscription.remove(); unsubscribe();
-      void revokeNativeSharing().catch(() => undefined); void bindNativeShareAccount(null).catch(() => undefined);
+      void bindNativeShareAccount(null).catch(() => undefined); void revokeNativeSharing().catch(() => undefined);
     };
   }, [api, owner, generation, localDrafts]);
 }

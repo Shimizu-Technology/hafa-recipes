@@ -72,9 +72,24 @@ it("a signed-out account and an unmounted registrar leave later shares accountle
   state.bind.mockClear(); state.signedIn = false; await mount(NativeShareAccountGuard);
   expect(state.bind).toHaveBeenCalledWith(null, undefined);
 });
-it("an account change before binding never binds the old account (#841)", async () => {
-  state.sessionOwner.mockImplementationOnce(async () => { state.current = false; return "owner:3"; });
-  await mount(); expect(state.bind).not.toHaveBeenCalledWith("owner", 3);
+it("an account that is no longer current is never bound (#841)", async () => {
+  state.current = false; await mount(); expect(state.bind).not.toHaveBeenCalled();
+});
+it("unbinds before a slow remote revocation, on unmount and on an account switch (#841)", async () => {
+  await mount(); state.bind.mockClear(); state.clear.mockClear();
+  await act(async () => tree!.unmount()); tree = undefined;
+  await serializeShare(async () => undefined);
+  expect(state.bind.mock.invocationCallOrder[0]).toBeLessThan(state.clear.mock.invocationCallOrder[0]);
+  state.bind.mockClear(); state.clear.mockClear();
+  observeNativeShareAuthSession("another-session"); observeNativeShareAuthSession("test-session-a");
+  await mount(NativeShareAccountGuard);
+  expect(state.bind).toHaveBeenCalledWith(null, undefined);
+  expect(state.bind.mock.invocationCallOrder[0]).toBeLessThan(state.clear.mock.invocationCallOrder[0]);
+});
+it("binds the current account before clearing another account's capability (#841)", async () => {
+  state.sessionOwner.mockResolvedValue("owner-old:1"); await mount();
+  expect(state.bind).toHaveBeenCalledWith("owner", 3);
+  expect(state.bind.mock.invocationCallOrder[0]).toBeLessThan(state.clear.mock.invocationCallOrder[0]);
 });
 it("retired membership credentials are cleared before checking consent or provisioning", async () => {
   state.sessionOwner.mockResolvedValue("owner:2"); await mount();
