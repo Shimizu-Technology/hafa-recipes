@@ -237,11 +237,27 @@ routed inbox when investigating ambiguous delivery.
    `noreply@shimizu-technology.com` and `WORKOUTS_SPEND_EMAIL_TO` to
    `admin@shimizu-technology.com`. Use a configured scoped key or T3
    `request_secret` for credential transfer.
-3. Set `WORKOUTS_SPEND_SENTRY_ORG` to the Sentry organization slug and
-   `WORKOUTS_SPEND_SENTRY_PROJECT` to the API project's numeric ID. Set
-   `WORKOUTS_SPEND_SENTRY_TOKEN` to a read-only token with `org:read`, limited to
-   the organization containing the API project. Keep
-   `WORKOUTS_SPEND_MARKER_ENABLED` false until the alert exclusions are verified.
+3. **Sentry is optional until the read token is added.** Leaving
+   `WORKOUTS_SPEND_SENTRY_TOKEN`, `WORKOUTS_SPEND_SENTRY_ORG`, or
+   `WORKOUTS_SPEND_SENTRY_PROJECT` unset skips Sentry reconciliation and
+   alert-filter auditing: `/internal/workouts-ai-spend/check` still delivers
+   threshold emails and returns `200` with `warnings: ["SENTRY_NOT_CONFIGURED"]`
+   and `sentry.status: "SENTRY_NOT_CONFIGURED"`. Keep
+   `WORKOUTS_SPEND_MARKER_ENABLED` false while Sentry is unconfigured (enabling
+   markers without Sentry fails closed with `503`).
+   To turn Sentry on later:
+   - Set `WORKOUTS_SPEND_SENTRY_ORG` to the Sentry organization slug,
+     `WORKOUTS_SPEND_SENTRY_PROJECT` to the API project's numeric ID, and
+     `WORKOUTS_SPEND_SENTRY_TOKEN` to a read-only token with `org:read`,
+     limited to the organization containing the API project. Keep
+     `WORKOUTS_SPEND_MARKER_ENABLED` false until the alert exclusions below are
+     verified.
+   - Complete the Sentry alert exclusions below, then run
+     `/internal/workouts-ai-spend/check` until `sentry.status` and
+     `sentry.alert_filter` both report `ok` (rerunning on `CATCH_UP` as needed)
+     and `warnings` is empty.
+   - Set `WORKOUTS_SPEND_MARKER_ENABLED` to `true` only after the alert filter
+     audit passes, then verify marker receipt below.
    [Sentry event search](https://docs.sentry.io/api/explore/query-explore-events-in-table-format/)
 4. Keep the existing `WORKOUTS_SPEND_COVERAGE_START` value if set. Otherwise,
    set it to the ledger activation time as an ISO 8601 datetime with a
@@ -375,8 +391,13 @@ due, retry-wait and sending counts to distinguish work within the next batch
 from claims waiting on a backoff or lease.
 
 The last fully successful check advances only when mail processing, Sentry
-reconciliation and the rule audit succeed. The separate Sentry checkpoint
-advances after each fully persisted window. Windows advance by up to seven days
+reconciliation and the rule audit succeed. When Sentry is unconfigured and
+`WORKOUTS_SPEND_MARKER_ENABLED` is false, the check returns `200` with
+`warnings: ["SENTRY_NOT_CONFIGURED"]`, delivers due threshold emails, and leaves
+both `last_success` (`previous_successful_check`) and the separate Sentry
+checkpoint unchanged so enabling Sentry later reconciles from
+`WORKOUTS_SPEND_COVERAGE_START` (or the prior Sentry checkpoint). The separate
+Sentry checkpoint advances after each fully persisted window. Windows advance by up to seven days
 with 48 hours of overlap. Tagged event coverage starts when marker emission is
 enabled. Rerun on `CATCH_UP`. On `SENTRY_QUERY_FAILED`, check
 read access, project and Sentry availability, then rerun from the saved

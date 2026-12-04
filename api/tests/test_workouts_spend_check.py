@@ -402,6 +402,7 @@ async def test_sentry_pagination_late_marker_on_sent_day_and_failed_query(monito
     phase = "page_failure"
     failed = await monitor.api.client.post(PATH, headers=AUTH)
     assert failed.status_code == 503
+    assert failed.json()["warnings"] == []
     assert failed.json()["sentry"]["status"] == "SENTRY_QUERY_FAILED"
     assert failed.json()["days"][0]["marker_gap"] is False
     assert datetime.fromisoformat(failed.json()["sentry"]["through"]) == initial
@@ -410,13 +411,16 @@ async def test_sentry_pagination_late_marker_on_sent_day_and_failed_query(monito
     marked = await monitor.api.client.post(PATH, headers=AUTH)
     report = marked.json()
     assert marked.status_code == 503
+    assert report["warnings"] == []
     assert report["sentry"]["alert_filter"] == "SENTRY_ALERT_FILTER_MISSING"
     assert report["days"][0]["incomplete"] is True
     assert report["days"][0]["marker_gap"] is True
     assert report["days"][0]["delivery"] == "sent"
     assert report["days"][0]["failed_or_overdue"] == 0
     phase = "fixed"
-    assert (await monitor.api.client.post(PATH, headers=AUTH)).status_code == 200
+    fixed = await monitor.api.client.post(PATH, headers=AUTH)
+    assert fixed.status_code == 200
+    assert fixed.json()["warnings"] == []
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
@@ -468,16 +472,61 @@ async def test_locked_sentry_marker_day_keeps_checkpoint_and_other_due_day_sends
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
-async def test_unconfigured_sentry_cannot_advance_last_success(monitor, monkeypatch):
+async def test_unconfigured_sentry_skips_with_warning_delivers_mail_and_keeps_checkpoints(monitor, monkeypatch):
     monkeypatch.setattr(spend_sentry, "check", SENTRY_CHECK)
-    monitor.transport(lambda request: pytest.fail("An unconfigured check must make no provider calls"))
+    day = monitor.now.date()
+    async with monitor.api.sessions.begin() as db:
+        db.add(spend.SpendDay(chst_day=day, priced_microusd=5_000_001))
+    sends = []
+
+    def resend_only(request):
+        assert request.url.host == "api.resend.com"
+        sends.append(request.headers["Idempotency-Key"])
+        return httpx.Response(200, json={"id": "provider-id"})
+
+    monitor.transport(resend_only)
 
     response = await monitor.api.client.post(PATH, headers=AUTH)
 
-    assert response.status_code == 503
-    assert response.json()["sentry"] == {
+    assert response.status_code == 200
+    report = response.json()
+    assert report["status"] == "ok"
+    assert report["warnings"] == ["SENTRY_NOT_CONFIGURED"]
+    assert report["sentry"] == {
         "status": "SENTRY_NOT_CONFIGURED", "through": None, "alert_filter": "SENTRY_NOT_CONFIGURED",
     }
+    assert report["days"][0]["delivery"] == "sent"
+    assert sends == [f"spend:{day}:crossed"]
+    async with monitor.api.sessions() as db:
+        assert await db.get(spend.SpendCheckState, spend_check.LAST_SUCCESS) is None
+        assert await db.get(spend.SpendCheckState, spend_sentry.CHECKPOINT) is None
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+async def test_unconfigured_sentry_fails_closed_when_markers_enabled_or_mail_fails(monitor, monkeypatch):
+    monkeypatch.setattr(spend_sentry, "check", SENTRY_CHECK)
+    monitor.config.workouts_spend_marker_enabled = True
+    monitor.transport(lambda request: pytest.fail("No provider calls expected when no day crossed"))
+
+    markers_on = await monitor.api.client.post(PATH, headers=AUTH)
+
+    assert markers_on.status_code == 503
+    assert markers_on.json()["status"] == "failed"
+    assert markers_on.json()["warnings"] == []
+    assert markers_on.json()["sentry"]["status"] == "SENTRY_NOT_CONFIGURED"
+
+    monitor.config.workouts_spend_marker_enabled = False
+    day = monitor.now.date()
+    async with monitor.api.sessions.begin() as db:
+        (await db.get(spend.SpendDay, day)).priced_microusd = 5_000_001
+    monitor.transport(lambda request: httpx.Response(502))
+
+    mail_failed = await monitor.api.client.post(PATH, headers=AUTH)
+
+    assert mail_failed.status_code == 503
+    assert mail_failed.json()["status"] == "failed"
+    assert mail_failed.json()["warnings"] == ["SENTRY_NOT_CONFIGURED"]
+    assert mail_failed.json()["mail_failures"] == [{"chst_day": day.isoformat(), "code": "MAIL_FAILED"}]
     async with monitor.api.sessions() as db:
         assert await db.get(spend.SpendCheckState, spend_check.LAST_SUCCESS) is None
         assert await db.get(spend.SpendCheckState, spend_sentry.CHECKPOINT) is None
