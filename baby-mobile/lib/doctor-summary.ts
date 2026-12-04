@@ -3,7 +3,7 @@ import { contactWords } from "./contacts";
 import type { CareContact } from "./models";
 import type { BabyApi } from "./api";
 import { basedOn, type CareStats, type StatsDay } from "./care-stats";
-import { duration, weightText } from "./care-format";
+import { diaperTexture, duration, weightText } from "./care-format";
 import { secondsWords } from "./contractions";
 import { kindWord, type BabyRecord, type Child, type DeviceState, type Kind } from "./models";
 import { mutationRecordId, pendingRecords } from "./outbox";
@@ -26,6 +26,10 @@ export function visitSummaryRange(at: string | undefined, today: string, timezon
   return { from: addDays(to, -7), to };
 }
 
+// A texture alone is a count for the stats, not a note; only words typed for Other count as a note.
+const otherTextureNote = (row: BabyRecord) =>
+  row.kind === "diaper" && row.data.texture === "other" && diaperTexture(row.data).startsWith("Other: ");
+
 /** Questions, however old, and in these dates: notes on care logs and journal entries. */
 function entriesIn(all: BabyRecord[], childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string) {
   all = [...new Map(all.map((row) => [row.id, row])).values()];
@@ -36,7 +40,7 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
   return {
     questions: all.filter((row) => row.kind === "question" && ((eventId ? row.data.event_id === eventId : forBaby(row) || !!visitId && row.data.event_id === visitId) || !!visitDay && !!row.data.just_me && forBaby(row) && recordDay(row.occurred_at, timezone) === visitDay)).sort(newest),
     // A log with no baby isn't this baby's, unlike a general note.
-    logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && inRange(row) && !!row.body.trim()).sort(newest),
+    logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && inRange(row) && (!!row.body.trim() || otherTextureNote(row))).sort(newest),
     journal: all.filter((row) => row.kind === "journal" && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
     logs: all.filter((row) => !!childId && row.child_id === childId && moreKinds.includes(row.kind) && !isNote(row) && inRange(row)).sort(newest),
@@ -174,8 +178,9 @@ function noteLine(row: BabyRecord, timezone: string, letters: number, prepared: 
     title = row.kind === "journal" || row.kind === "question" ? (repeatsTitle(row) ? "" : row.title.trim()) : row.data.label ?? kindWord(row.kind),
     when = time(row.occurred_at) > prepared.getTime() ? `For ${shortDay(recordDay(row.occurred_at, timezone))}` : `${shortDay(recordDay(row.occurred_at, timezone))}, ${clockIn(new Date(row.occurred_at), timezone)}`,
     colour = row.kind === "diaper" && row.data.color ? ` (colour: ${row.data.color})` : "",
+    texture = row.kind === "diaper" ? diaperTexture(row.data) : "",
     from = row.data.provenance === "clinician_instruction" ? " <i>Clinician instruction, labelled by the parent.</i>" : "";
-  return `<li><b>${escape(when)}${title ? `, ${escape(title)}` : ""}${colour}.</b> ${escape(body)}${from}</li>`;
+  return `<li><b>${escape(when)}${title ? `, ${escape(title)}` : ""}${colour}${texture ? ` · ${escape(texture)}` : ""}.</b>${body ? ` ${escape(body)}` : ""}${from}</li>`;
 }
 /** The question, then her notes on it. A title that ends in its own punctuation needs no colon. */
 function questionLine(row: BabyRecord, letters: number, children: SummaryPage["children"]) {
