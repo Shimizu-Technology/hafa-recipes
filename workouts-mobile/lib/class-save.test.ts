@@ -71,6 +71,29 @@ describe("class Save journal", () => {
     expect(JSON.parse([...disk.values()][0])).toMatchObject({ body });
   });
 
+  it("reports pending when the background assertion expires while persisting acceptance", async () => {
+    const { disk, scope } = setup();
+    let expire!: () => void;
+    const end = vi.fn();
+    const handoff = vi.fn();
+    const persist = scope.storage.setItem;
+    vi.spyOn(scope.storage, "setItem")
+      .mockImplementationOnce(persist)
+      .mockImplementationOnce(async (key, value) => {
+        expire();
+        await persist(key, value);
+      });
+    const result = await saveClass(scope, "import", body, async controller => {
+      expire = () => controller.abort();
+      return end;
+    }, handoff);
+    expect(result.workout).toEqual(workout);
+    await expect(result.watch).resolves.toBe("pending");
+    expect(end).toHaveBeenCalledOnce();
+    expect(handoff).not.toHaveBeenCalled();
+    expect(JSON.parse([...disk.values()][0])).toMatchObject({ body, accepted: workout });
+  });
+
   it("hands off a persisted acceptance offline without requesting a Clerk token or replaying", async () => {
     const { disk, scope } = setup();
     const first = await saveClass(scope, "import", body);

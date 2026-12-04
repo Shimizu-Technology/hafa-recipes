@@ -98,6 +98,48 @@ it("prioritizes simultaneous Saves over a full context and preserves class date 
   expect(latest.plans.length).toBeLessThan(22);
 });
 
+it("follows a third publication when the second supersedes a Save but also loses its lease", async () => {
+  const f = setup();
+  const firstArrived = deferred(), rejectFirst = deferred();
+  const secondArrived = deferred(), releaseSecond = deferred();
+  const thirdCommitted = deferred(), acknowledgeThird = deferred();
+  const native = f.setPlans.getMockImplementation()!;
+  f.setPlans
+    .mockImplementationOnce(async () => {
+      firstArrived.resolve();
+      await rejectFirst.promise;
+      return { cached: false, transportAccepted: false };
+    })
+    .mockImplementationOnce(async (...args) => {
+      secondArrived.resolve();
+      await releaseSecond.promise;
+      return native(...args);
+    })
+    .mockImplementationOnce(async (...args) => {
+      const result = await native(...args);
+      thirdCommitted.resolve();
+      await acknowledgeThird.promise;
+      return result;
+    });
+  const finish = vi.fn(async () => {});
+  const first = f.publisher.publish({ ...f.options, accepted: { workout, finish } });
+  await firstArrived.promise;
+  const second = f.publisher.publish(f.options);
+  await secondArrived.promise;
+  rejectFirst.resolve();
+  // Let the Save start waiting on the second attempt before starting the third.
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const third = f.publisher.publish(f.options);
+  await thirdCommitted.promise;
+  releaseSecond.resolve();
+  await expect(second).resolves.toBe("pending");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  acknowledgeThird.resolve();
+  await expect(third).resolves.toBe("queued");
+  await expect(first).resolves.toBe("queued");
+  expect(finish).toHaveBeenCalledOnce();
+});
+
 it.each(["unpaired", "app missing", "no bridge"])("retires the journal and overlay with the watch %s", async mode => {
   const f = setup();
   const key = draftKey("owner", "class-save:1:import");

@@ -256,6 +256,9 @@ export default function ImportReview() {
             await retireClassSave(saveScope, entry);
           });
         watchSave = await waitForWatchSave(watch);
+        if (watchSave === "pending") {
+          void watch.then(status => { if (status) watchSave = status; }, () => undefined);
+        }
         return workout;
       }
       let accepted = journaled

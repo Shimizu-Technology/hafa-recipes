@@ -102,8 +102,12 @@ export function createWatchPublisher(owner: string, generation: number, storage:
     for (const { item } of advertised) item.attempt = send;
     if (!saved) return send;
     await send.catch(() => undefined);
-    // A later candidate may have cached this class before our older lease was rejected.
-    if (!saved.status && saved.attempt !== send) await saved.attempt?.catch(() => undefined);
+    // Follow later candidates that include this class while its cache status is unknown.
+    let previous: Promise<unknown> = send;
+    while (!saved.status && saved.attempt && saved.attempt !== previous) {
+      previous = saved.attempt;
+      await previous.catch(() => undefined);
+    }
     return saved.status ?? "pending";
   }
   return { observeLibrary, publish };

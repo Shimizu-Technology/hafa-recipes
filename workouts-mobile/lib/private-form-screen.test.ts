@@ -3340,7 +3340,13 @@ it("Today's class starts private, remembers gym/track and requires review even w
   expect(fixture.sourceFor.mock.calls[0][0]).toMatchObject({ class_parts: true, is_public: false, programming: { gym_name: "My gym", track: "BUILD | BRIK" } });
   expect(fixture.push).toHaveBeenCalledWith({ pathname: "/import/[id]", params: { id: "class-job", auto: "0" } });
 });
-it.each([false, true])("saves a reviewed class privately and opens the cached workout only while active (locked: %s)", async locked => {
+it.each([
+  { locked: false, delayedStatus: undefined },
+  { locked: true, delayedStatus: undefined },
+  { locked: true, delayedStatus: "queued" },
+  { locked: true, delayedStatus: "cached" },
+  { locked: true, delayedStatus: "too_large" },
+] as const)("saves a reviewed class privately and opens the cached workout only while active (locked: $locked, delayed status: $delayedStatus)", async ({ locked, delayedStatus }) => {
   fixture.params = { id: "class-job", auto: "1" };
   fixture.capabilities.mockResolvedValue(serverCaps);
   fixture.importJob.mockResolvedValue({ id: "class-job", generation: 1, status: "ready", result: {
@@ -3349,6 +3355,7 @@ it.each([false, true])("saves a reviewed class privately and opens the cached wo
   fixture.acceptImport.mockResolvedValue({ ...nov17Class, id: "saved-class" });
   const key = draftKey(fixture.owner, "class-save:1:class-job");
   const invalidate = vi.spyOn(cache, "invalidateQueries");
+  const publication = deferred<void>();
   fixture.publishSaved.mockImplementationOnce(async (saved, _signal, finish: () => Promise<void>) => {
     expect(JSON.parse(fixture.map.get(key)!)).toMatchObject({
       accepted: { id: "saved-class", revision: 1 }, body: expect.any(String),
@@ -3360,13 +3367,26 @@ it.each([false, true])("saves a reviewed class privately and opens the cached wo
       fixture.appState = "background";
       fixture.foreground.forEach(listener => listener("background"));
     }
+    if (delayedStatus) await publication.promise;
     await finish();
-    return "queued";
+    return delayedStatus ?? "queued";
   });
   await mount(ImportReview);
   expect(fixture.acceptImport).not.toHaveBeenCalled();
   expect(nodes("Choice").some(n => n.props.label === "Share to Discover")).toBe(false);
-  await click("Save workout");
+  if (delayedStatus) {
+    vi.useFakeTimers();
+    try {
+      await act(async () => { button("Save workout").props.onPress(); });
+      expect(fixture.publishSaved).toHaveBeenCalledOnce();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: [fixture.owner, "library"], refetchType: "none" });
+      expect(fixture.replace).not.toHaveBeenCalled();
+      await act(async () => publication.resolve());
+    } finally { vi.useRealTimers(); }
+  } else {
+    await click("Save workout");
+  }
   expect(fixture.acceptImport).toHaveBeenCalledWith("class-job", authoredWorkout(nov17Class), 1, false, true);
   expect(fixture.publishSaved).toHaveBeenCalledOnce();
   expect(fixture.map.has(key)).toBe(false);
@@ -3379,7 +3399,7 @@ it.each([false, true])("saves a reviewed class privately and opens the cached wo
     });
   }
   expect(cache.getQueryData([fixture.owner, "workout", "saved-class", 1])).toMatchObject({ id: "saved-class", revision: 1 });
-  expect(fixture.replace).toHaveBeenCalledWith({ pathname: "/workout/[id]", params: { id: "saved-class", watchSave: "queued" } });
+  expect(fixture.replace).toHaveBeenCalledWith({ pathname: "/workout/[id]", params: { id: "saved-class", watchSave: delayedStatus ?? "queued" } });
 });
 
 it("Safari WodUp visible text becomes a private class draft rather than a URL import", async () => {

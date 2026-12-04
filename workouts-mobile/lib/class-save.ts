@@ -101,8 +101,11 @@ export function saveClass(
       entry = { ...entry, accepted };
       await drafts.save(owner, slot, entry);
     }
-    const handoffResult = !controller.signal.aborted && scope.current()
-      ? handoff?.({ ...entry, accepted }, controller.signal) : undefined;
+    let handoffResult: ReturnType<Handoff> | undefined;
+    if (handoff) {
+      if (controller.signal.aborted) handoffResult = expiry;
+      else if (scope.current()) handoffResult = handoff({ ...entry, accepted }, controller.signal);
+    }
     // The UI wait is separate. Retain the assertion through handoff or its expiry.
     const watch = Promise.race([Promise.resolve(handoffResult), expiry]).finally(finish);
     void watch.catch(() => undefined);
