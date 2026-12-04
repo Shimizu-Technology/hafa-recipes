@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 
 from app.ai_governance import current_ai_context
 from app.config import get_settings
+from app.domains.workouts.spend import MARKER_WARNING
 
 logger = logging.getLogger(__name__)
 _PRIVATE_ROUTES = set()
@@ -149,6 +150,11 @@ def redact_workouts_event(event, hint=None):
     domain we deliberately discard exception values, breadcrumbs and contexts;
     source/provider errors can otherwise contain imported or health text.
     """
+    if event.get("message") == MARKER_WARNING:
+        return {
+            key: event[key] for key in ("event_id", "timestamp", "release", "environment") if key in event
+        } | {"message": MARKER_WARNING, "level": "warning",
+            "tags": {"product": "workouts", "spend_marker": "dispatch_write_failed"},}
     if _recipe_link_event(event):
         return {'message': 'Recipe link request failed', 'level': event.get('level', 'error')}
     if _monitor_event(event):

@@ -29,6 +29,7 @@ from app.domains.workouts.import_usage_service import (
 from app.domains.workouts.lifecycle import lock_owner, membership_for, now
 from app.domains.workouts.models import WorkoutsConsent
 from app.domains.workouts.router import content_digest
+from app.domains.workouts.spend import maintain_spend
 
 TERMINAL = {"ready", "incomplete", "failed", "cancelled", "expired"}
 RETRYABLE = {"source_or_provider_unavailable", "source_or_provider_timeout"}
@@ -265,6 +266,7 @@ class WorkoutImportWorker:
                 # Sweep even under a continuous queue; successful dispatches
                 # must not indefinitely defer content-free receipt retention.
                 await self.purge_expired()
+                await maintain_spend(self.sessions, get_settings().workouts_spend_coverage_start)
                 if worked:
                     continue
                 self.wake.clear()
