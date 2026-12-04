@@ -3786,6 +3786,7 @@ describe("Today's class photo of the gym screen", () => {
     fixture.pickImages.mockResolvedValueOnce([screenPhoto]);
     fixture.startImport.mockResolvedValueOnce({ id: "screen-photo-job" });
     await mount(Capture);
+    expect(JSON.stringify(nodes("Copy").map(n => n.props.children))).toContain("Fill the frame with the workout and avoid glare.");
     await click("Take a photo of the screen");
     expect(fixture.pickImages).toHaveBeenCalledTimes(1);
     expect(fixture.pickImages).toHaveBeenCalledWith(true, expect.any(Function), fixture.owner, 1);
