@@ -85,6 +85,7 @@ async def test_actual_old_prompt_contains_the_shared_movement_ban(monkeypatch):
     assert ask_safety.REDUCED_MOVEMENT_RULE in captured["instructions"]
     assert ask_safety.GENERAL_MOVEMENT_RULE in captured["instructions"]
     assert ask_safety.GENERAL_MOVEMENT_RULE in ask_tools.AskTools.instructions(None, ask_v2.BASE_INSTRUCTIONS)
+    assert ask_safety.GENERAL_INFO_RULE in ask_tools.AskTools.instructions(None, ask_v2.BASE_INSTRUCTIONS)
 
 
 @pytest.mark.parametrize("question", [

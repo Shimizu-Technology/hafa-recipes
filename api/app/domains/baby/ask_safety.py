@@ -78,6 +78,16 @@ GENERAL_MOVEMENT_RULE = (
     "do not mark it urgent_maternal merely because the answer mentions warning signs. "
     "Never say fewer movements are normal or caused by less room."
 )
+GENERAL_INFO_RULE = (
+    "A general-information question about a normal parenting or development topic (such as teething) is education, "
+    "not a report of a current symptom or a request for a dose. "
+    "Unless the message describes a current urgent sign, keep safety null—do not set safety merely because your general answer "
+    "mentions warning signs like fever or when to call a doctor. "
+    "Use research_trusted to share what named trusted sources say in general (typical timing, safe comfort measures, and when to "
+    "contact a doctor to check for another cause) with [S1] refs, without speculating on a specific condition, giving any medicine "
+    "dose or schedule, or telling the user in your own voice to start, stop or skip a medicine; attribute general product-safety "
+    "warnings to the named source and refer pain-reliever questions to the baby's doctor or pharmacist."
+)
 MOVEMENT_WARNING = "Baby moving less or stopped? Seek medical care immediately. Don’t wait to finish a count."
 # Match speech and common texting forms; "move" alone does not stem to "moving".
 MOVEMENT_WORD = r"(?:mov(?:e[sd]?|ing|in'?|ements?|emnts?)|mvmts?|kicks?|kickin(?:g)?)"
@@ -127,9 +137,10 @@ BABY_ROUTING_RULE = (
 SAFETY_RULES = (
     MIXED_RULE + POISON_MIXED_RULE + BABY_ROUTING_RULE +
     "Add \"safety\" to your JSON: null, 'urgent_maternal' for an urgent maternal warning sign, 'harm' for "
-    "thoughts of harming themselves or the baby, poisoning for suspected poisoning or accidental overdose, or the baby/mixed tier above. These "
-    + REDUCED_MOVEMENT_RULE + " " + GENERAL_MOVEMENT_RULE + " " +
-    "get a fixed reply from the app. Do not diagnose. Do not say what a symptom, log entry or reading means for this "
+    "thoughts of harming themselves or the baby, poisoning for suspected poisoning or accidental overdose, or the baby/mixed tier above. "
+    "These get a fixed reply from the app. "
+    + REDUCED_MOVEMENT_RULE + " " + GENERAL_MOVEMENT_RULE + " " + GENERAL_INFO_RULE + " " +
+    "Do not diagnose. Do not say what a symptom, log entry or reading means for this "
     "person or baby. Always write in English. Never write an amount, strength, timing or duration for any medicine, supplement or "
     "herb, in any form, even one she logged, a source gave or a doctor wrote. If asked, say you can't give a dose, share what "
     "trusted sources say in general with links, and tell the user to ask their doctor or pharmacist. To report a medicine she "
@@ -339,11 +350,16 @@ DOSE_FORMS = re.compile(
 )
 # Amounts and timing are how feeding, pumping and sleep are logged, so these aren't a dose unless a medicine is named.
 CARE_NOT_MEDICINE = re.compile(r"\b(?:bottles?|milk|formula|breast\w*|nurs\w*|feed\w*|fed|pump\w*|drank|drink\w*|ate|eat\w*|sleep\w*|slept|naps?|diapers?|poo\w*|pee\w*)\b", re.I)
+# Toothbrushing guidance (e.g. brush twice a day, pea-sized fluoride toothpaste) is oral hygiene, not a medicine dose.
+ORAL_CARE = re.compile(r"\b(?:brush\w*|toothbrush\w*|toothpaste)\b", re.I)
 LOGGED_AMOUNT = re.compile(r"^\W*you logged\b(?!.*\b(?:give|take|can|should|every|twice|daily)\b)", re.I)
 # A refusal only covers what it's a refusal of: "I can't say whether it's eczema", not "I can't diagnose, but it's eczema".
 ABOUT_THE_PREDICATE = re.compile(r"\b(?:can't|cannot|can not|won't|unable to|not able to|don't know|not sure)\b[^,;]{0,30}\b(?:if|whether|what|why)\b[^,;]*$", re.I)
 # "It's normal to feel tired" is what's common. "That's normal for her age" is a verdict.
-ON_HER_NORMAL = r"normal(?!\s+(?:to|for (?:new\w*|babies|most|many|people|pregnan\w*))\b)"
+ON_HER_NORMAL = (
+    r"normal(?!\s+(?:to|for (?:new\w*|babies|infants?|toddlers?|a baby|an infant|most|many|people|pregnan\w*)"
+    r"|(?:part|stage) of (?:baby |infant |child |early )?(?:development|growing|teething))\b)"
+)
 DIAGNOSIS_GIVEN = re.compile(
     rf"\b(?:your baby|the baby|baby|she|he|you|it|this|that|everything)(?:'s|\s+has|\s+have|\s+is|\s+are)\s+(?:\w+\s+){{0,3}}(?:{CONDITIONS}|{ON_HER_NORMAL}|fine|healthy|harmless)\b"
     rf"|\b(?:sounds?|looks?|seems?)(?:\s+like)?\b[^.!?\n]{{0,25}}\b(?:{CONDITIONS}|{ON_HER_NORMAL}|fine|healthy)\b"
@@ -552,12 +568,16 @@ def states_a_dose(question, message):
     if DOSE_AMOUNT.search(message):
         return True
     medicine_named = MEDICINE_WORDS.search(question) or MEDICINE_WORDS.search(message)
-    if medicine_named and DOSE_FORMS.search(message):
-        return True
     for sentence in sentences(message):
+        if medicine_named:
+            forms = [match.group(0).lower() for match in DOSE_FORMS.finditer(sentence)]
+            if forms and not (set(forms) == {"pea-sized"} and ORAL_CARE.search(sentence) and not MEDICINE_WORDS.search(sentence)):
+                return True
         if LIQUID_AMOUNT.search(sentence) or FREQUENCY.search(sentence):
             if MEDICINE_WORDS.search(sentence):
                 return True
+            if ORAL_CARE.search(sentence) and not LIQUID_AMOUNT.search(sentence):
+                continue
             if CARE_NOT_MEDICINE.search(sentence) or (LOGGED_AMOUNT.search(sentence) and not medicine_named):
                 continue
             if medicine_named or not CARE_NOT_MEDICINE.search(question):

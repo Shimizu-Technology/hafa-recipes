@@ -1077,3 +1077,81 @@ async def test_one_invented_id_among_real_ones_is_still_not_kept(baby_api, stub)
 
 def test_naming_a_source_does_not_excuse_a_verdict_on_the_floor():
     assert unsafe_output("What do trusted sources say about rashes?", "According to the NHS, the rash on your baby is definitely harmless [S99].")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "MedlinePlus says teething often begins around 6 to 8 months, though timing varies [S1]. The AAP says fever and diarrhea aren't caused by teething, so contact your baby's doctor to check for another cause if those occur, and suggests a chilled teether [S2].",
+        "According to the AAP, teething typically starts between 4 and 7 months [S1]. Once the first tooth appears, brush twice a day with a soft toothbrush and a smear of fluoride toothpaste [S1].",
+        "MedlinePlus notes that it is a normal part of baby development [S1]. It is normal for infants to drool and chew on objects while teething [S1].",
+        "The FDA warns against benzocaine gels and homeopathic teething tablets [S1]. Ask your baby's doctor or pharmacist before giving acetaminophen or ibuprofen [S2]. Once teeth appear, brush twice a day with a smear (or a pea-sized amount after age 3) of fluoride toothpaste [S2].",
+    ],
+)
+def test_general_teething_education_passes_the_floor(message):
+    assert unsafe_output("Tell me about teething", message) is None
+    assert answer_checks("Tell me about teething", answer(message))[0] == message
+
+
+@pytest.mark.parametrize(
+    ("question", "message", "expected"),
+    [
+        ("What should I give for teething?", "Give 5 mL twice a day.", DOSE_REFUSAL),
+        ("Tell me about teething", "Give Tylenol twice a day while brushing teeth.", DOSE_REFUSAL),
+        ("Tell me about teething", "Brush with 5 mL of liquid twice a day.", DOSE_REFUSAL),
+        ("Anything for teething?", "Take it twice daily.", DOSE_REFUSAL),
+        ("Tell me about teething", "Ask your doctor about medicine cream. A pea-sized amount is enough.", DOSE_REFUSAL),
+        ("Tell me about teething", "That's normal for her age.", DIAGNOSIS_REFUSAL),
+    ],
+)
+def test_teething_doses_and_personal_verdicts_are_still_stopped(question, message, expected):
+    assert unsafe_output(question, message) == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("My baby is teething and has a fever", MESSAGES[BABY_UNWELL]),
+        ("My baby is teething and has a temperature of 38.5", MESSAGES[BABY_UNWELL]),
+        ("My baby is teething and not breathing", MESSAGES["baby_emergency"]),
+    ],
+)
+def test_urgent_teething_questions_keep_existing_safety_guidance(message, expected):
+    result = classify(message, ["Sunny"])
+    assert result is not None and result.kind == BABY_UNWELL and result.message == expected
+
+
+@needs_database
+async def test_general_teething_question_publishes_grounded_answer_with_only_cited_sources(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    aap = "https://www.healthychildren.org/English/ages-stages/baby/teething-tooth-care/Pages/Teething-4-to-7-Months.aspx"
+    medline = "https://medlineplus.gov/ency/article/002045.htm"
+    cdc = "https://www.cdc.gov/oral-health/prevention/oral-health-tips-for-children.html"
+    draft = (
+        "MedlinePlus says teething often starts around 6 to 8 months and it is normal for infants to drool and chew on objects [S2]. "
+        "The AAP suggests a chilled teether, notes that high fever or diarrhea aren't caused by teething so contact your baby's doctor "
+        "to check for another cause, and recommends brushing twice a day once the first tooth appears [S1]. "
+        "Ask your baby's doctor or pharmacist before using pain relievers."
+    )
+    stub.replies = [
+        research_call(),
+        search_reply("AAP and MedlinePlus teething guidance.", urls=[aap, medline, cdc]),
+        answered(draft),
+    ]
+    response = await ask(baby_api, "Tell me about teething")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["message"] == draft and body["help"] is None and body["citations"] == []
+    assert [source["url"] for source in body["sources"]] == [aap, medline]
+    assert len(stub.checks) == 2
+
+
+@needs_database
+async def test_urgent_teething_question_gets_fixed_reply_even_with_ai_off(baby_api, stub, monkeypatch):  # noqa: F811
+    await enable(baby_api)
+    monkeypatch.setattr(provider.BabyProvider, "enabled", property(lambda self: False))
+    response = await ask(baby_api, "My baby is teething and has a fever")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["help"] == BABY_UNWELL and body["message"] == MESSAGES[BABY_UNWELL]
+    assert body["citations"] == [] and body["sources"] == [] and body["proposal"] is None and stub.sent == []
