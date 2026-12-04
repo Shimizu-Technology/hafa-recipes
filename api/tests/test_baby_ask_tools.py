@@ -125,22 +125,33 @@ async def test_bad_arguments_are_refused_before_anything_is_read(baby_api, name,
 
 async def test_day_log_matches_the_stats_service_for_that_day(baby_api):
     child = await add_child(baby_api, HEADERS)
-    for kind_of_diaper in ("wet", "dirty", "both"):
+    for data in (
+        {"type": "wet"},
+        {"type": "dirty", "color": "yellow", "texture": "seedy"},
+        {"type": "both", "color": "green", "texture": "other", "texture_note": "mucusy"},
+    ):
         await add(baby_api, HEADERS, kind="diaper", title="Diaper", child_id=child,
-                  occurred_at=f"{TODAY}T09:00:00+10:00", data={"type": kind_of_diaper})
+                  occurred_at=f"{TODAY}T09:00:00+10:00", data=data)
     await add(baby_api, HEADERS, kind="diaper", title="Other day", child_id=child,
-              occurred_at="2026-11-03T09:00:00+10:00", data={"type": "wet"})
+              occurred_at="2026-11-03T09:00:00+10:00", data={"type": "dirty", "color": "brown", "texture": "soft"})
     await add(baby_api, HEADERS, kind="journal", title="Day journal", child_id=child, occurred_at=f"{TODAY}T09:30:00+10:00")
-    await add(baby_api, OTHER, kind="diaper", title="Theirs", occurred_at=f"{TODAY}T09:00:00+10:00", data={"type": "wet"})
+    await add(baby_api, OTHER, kind="diaper", title="Theirs", occurred_at=f"{TODAY}T09:00:00+10:00",
+              data={"type": "dirty", "color": "red", "texture": "runny"})
     tools = make_tools()
     result = await run(baby_api, tools, "day_log", date=TODAY, child_id=None)
     assert [item["kind"] for item in result["entries"]] == ["diaper"] * 3 and result["all_entries_shown"]
-    assert result["totals"]["diapers"] == {"count": 3, "pee": 2, "poo": 2, "dry": 0}
+    assert result["totals"]["diapers"] == {
+        "count": 3, "pee": 2, "poo": 2, "dry": 0,
+        "color_counts": {"yellow": 1, "green": 1},
+        "texture_counts": {"seedy": 1, "other": 1},
+    }
     async with baby_api.sessions() as db:
         at = datetime(2026, 11, 5, tzinfo=GUAM)
         service = await care_stats(db, "owner", 1, UUID(child), GUAM,
-                                   custom_days(date(2026, 11, 4), date(2026, 11, 4), GUAM, at))
+                                   custom_days(date(2026, 11, 4), date(2026, 11, 4), GUAM, at), checkup=True)
     assert result["totals"]["diapers"]["poo"] == service["diapers"]["poo"]
+    assert result["totals"]["diapers"]["color_counts"] == service["diapers"]["color_counts"]
+    assert result["totals"]["diapers"]["texture_counts"] == service["diapers"]["texture_counts"]
 
 
 async def test_day_log_asks_which_child_when_there_is_a_choice(baby_api):
@@ -409,30 +420,43 @@ async def test_a_medicine_entry_opens_for_a_meds_question(baby_api):
     result = await run(baby_api, make_tools(question="Did she get any meds?"), "open_entry", record_id=medicine)
     assert result.get("id") == medicine and "error" not in result
 # Stats, events and the journal.
-WEEK_DIAPERS = [("dirty", 1), ("dirty", 3), ("both", 6), ("wet", 2), ("dry", 4)]
+WEEK_DIAPERS = [
+    ({"type": "dirty", "color": "yellow", "texture": "seedy"}, 1),
+    ({"type": "dirty", "color": "yellow", "texture": "other", "texture_note": "mucusy"}, 3),
+    ({"type": "both", "color": "green", "texture": "other"}, 6),
+    ({"type": "wet"}, 2),
+    ({"type": "dry"}, 4),
+]
 
 
 async def seed_week(baby_api, child):
     at = datetime.now(GUAM)
-    for kind_of_diaper, days_ago in WEEK_DIAPERS:
+    for data, days_ago in WEEK_DIAPERS:
         await add(baby_api, HEADERS, kind="diaper", title="Diaper", child_id=child,
-                  occurred_at=(at - timedelta(days=days_ago)).isoformat(), data={"type": kind_of_diaper})
+                  occurred_at=(at - timedelta(days=days_ago)).isoformat(), data=data)
     # Outside the week, and another person's: neither may count.
     await add(baby_api, HEADERS, kind="diaper", title="Old", child_id=child,
-              occurred_at=(at - timedelta(days=20)).isoformat(), data={"type": "dirty"})
+              occurred_at=(at - timedelta(days=20)).isoformat(), data={"type": "dirty", "color": "black", "texture": "sticky"})
     await add(baby_api, OTHER, kind="diaper", title="Theirs",
-              occurred_at=(at - timedelta(days=1)).isoformat(), data={"type": "dirty"})
+              occurred_at=(at - timedelta(days=1)).isoformat(), data={"type": "dirty", "color": "red", "texture": "runny"})
 
 
 async def test_poos_this_week_is_exactly_what_stats_says(baby_api):
     child = await add_child(baby_api, HEADERS)
+    sibling = await add_child(baby_api, HEADERS, name="Kai")
     await seed_week(baby_api, child)
-    tools = make_tools()
+    # Another child's diaper must stay out of this child's color and texture totals.
+    await add(baby_api, HEADERS, kind="diaper", title="Sibling", child_id=sibling,
+              occurred_at=(datetime.now(GUAM) - timedelta(days=1)).isoformat(),
+              data={"type": "dirty", "color": "white", "texture": "hard"})
+    tools = make_tools(child_id=UUID(child))
     result = await run(baby_api, tools, "care_stats", range="7d", from_date=None, to_date=None, child_id=None)
     # Two dirty and one both within the last 7 days, counted by hand.
     assert result["diapers"]["poo"] == 3 and result["diapers"]["count"] == 5
+    assert result["diapers"]["color_counts"] == {"yellow": 2, "green": 1}
+    assert result["diapers"]["texture_counts"] == {"seedy": 1, "other": 2}
     async with baby_api.sessions() as db:
-        service = await care_stats(db, "owner", 1, UUID(child), GUAM, last_days(7, GUAM, datetime.now(UTC)))
+        service = await care_stats(db, "owner", 1, UUID(child), GUAM, last_days(7, GUAM, datetime.now(UTC)), checkup=True)
     for section in ("feeding", "diapers"):
         assert result[section] == service[section]
     assert result["range"]["kind"] == "7d" == service["range"]["kind"]
@@ -541,9 +565,25 @@ def test_logs_and_the_journal_are_each_offered_only_when_asked_about():
         return {tool["name"] for tool in make_tools(question=question).request_fields(True)["tools"]}
 
     always = {"search_saved", "open_entry", "baby_profile", "research_trusted"}
+    with_logs = always | {"day_log", "care_stats", "events"}
     assert offered("Summarize my tea post") == always
-    assert offered("How many poos this week?") == always | {"day_log", "care_stats", "events"}
+    assert offered("What colors appear?") == always
+    assert offered("How many poos this week?") == with_logs
     assert offered("What did I write in my journal?") == always | {"journal"}
+
+
+@pytest.mark.parametrize("question", ["What stool colors appear?", "Show stools breakdown"])
+def test_stool_questions_grant_log_access_without_diaper_poo_or_time_words(question):
+    assert "logs" in permissions_for(question)
+    offered = {tool["name"] for tool in make_tools(question=question).request_fields(True)["tools"]}
+    assert {"day_log", "care_stats"}.issubset(offered)
+
+
+@pytest.mark.parametrize("question", ["Which texture appears most?", "Show textures breakdown"])
+def test_texture_questions_grant_log_access_without_diaper_poo_or_time_words(question):
+    assert "logs" in permissions_for(question)
+    offered = {tool["name"] for tool in make_tools(question=question).request_fields(True)["tools"]}
+    assert {"day_log", "care_stats"}.issubset(offered)
 
 
 async def test_the_journal_read_is_refused_for_a_question_about_something_else(baby_api, stub):  # noqa: F811

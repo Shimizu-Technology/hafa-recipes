@@ -41,7 +41,7 @@ NOT_IN_DAY_LOG = ("source", "collection", "journal")
 # When these miss, Ask says it can't look there and she can ask again: it says less, not more.
 LOG_QUESTION = re.compile(
     r"\b(feed\w*|fed|ate|eat\w*|nurs\w*|breast\w*|bottle\w*|formula|pump\w*|sleep\w*|slept|nap\w*|woke|awake|diaper\w*|"
-    r"poo\w*|pee\w*|wet|dirty|contraction\w*|kick\w*|medicine\w*|meds?|medication\w*|prescri\w*|antibiotic\w*|dose\w*|dosage|gave|given|"
+    r"poo\w*|pee\w*|wet|dirty|stool\w*|texture\w*|contraction\w*|kick\w*|medicine\w*|meds?|medication\w*|prescri\w*|antibiotic\w*|dose\w*|dosage|gave|given|"
     r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|milestone\w*|log|logs|logged|"
     r"stats?|totals?|count|how many|how much|how often|last time|when did|today|tonight|yesterday|morning|afternoon|"
     r"evening|week|weeks|month|months|day|days|date|dates|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|"
@@ -435,7 +435,10 @@ class DayArguments(DomainModel):
 def day_totals(stats):
     return {
         "feeding": {key: value for key, value in stats["feeding"].items() if not key.startswith(("average", "days"))},
-        "diapers": {key: stats["diapers"][key] for key in ("count", "pee", "poo", "dry")},
+        "diapers": {
+            key: stats["diapers"][key]
+            for key in ("count", "pee", "poo", "dry", "color_counts", "texture_counts")
+        },
         "sleep": {key: stats["sleep"][key] for key in ("total_minutes", "longest_minutes", "sleeps")},
         "complete": stats["complete"],
     }
@@ -462,7 +465,7 @@ async def day_log(tools, db, owner, arguments):
     rows = list(await db.scalars(query.order_by(BabyRecord.occurred_at).limit(DAY_LIMIT + 1)))
     stats = await care_stats(
         db, owner, tools.generation, child, tools.zone,
-        custom_days(arguments.date, arguments.date, tools.zone, at), tracked=tools.tracked,
+        custom_days(arguments.date, arguments.date, tools.zone, at), tracked=tools.tracked, checkup=True,
     )
     found = await entries(tools, db, owner, rows[:DAY_LIMIT])
     return {
@@ -512,7 +515,7 @@ async def care_stats_tool(tools, db, owner, arguments):
     child = await which_child(tools, db, owner, arguments.child_id)
     stats = await care_stats(
         db, owner, tools.generation, child, tools.zone,
-        stats_range_for(arguments, tools.zone, now()), tracked=tools.tracked,
+        stats_range_for(arguments, tools.zone, now()), tracked=tools.tracked, checkup=True,
     )
     # Totals only: nothing here is a record the model could quote or cite.
     sleep = {key: value for key, value in stats["sleep"].items() if key != "open"}
