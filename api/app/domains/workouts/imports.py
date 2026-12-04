@@ -12,6 +12,7 @@ from app.ai_governance import ai_request_context
 from app.config import get_settings
 from app.db.database import AsyncSessionLocal
 from app.domains.workouts.attempt_receipts import (
+    attempt_schema_present,
     preserve_attempts,
     purge_attempts,
     record_attempt,
@@ -93,18 +94,19 @@ async def create_import(
     if not unlimited:
         await enforce_attempt_allowance(db, user_id)
         await enforce_attempt_allowance(db, user_id, limit=30, window=timedelta(hours=1))
-        from app.rate_limit import QuotaWindow, RateLimitExceeded, ai_rate_limiter
+        if not await attempt_schema_present(db):
+            from app.rate_limit import QuotaWindow, RateLimitExceeded, ai_rate_limiter
 
-        try:
-            await ai_rate_limiter.consume_quota(
-                user_id=user_id, capability="workout_import",
-                windows=(QuotaWindow(seconds=3600, limit=30), QuotaWindow(seconds=86400, limit=100)),
-            )
-        except RateLimitExceeded as exc:
-            raise HTTPException(
-                429, "You have imported many workouts recently; please try again later",
-                headers={"Retry-After": str(exc.retry_after)},
-            ) from None
+            try:
+                await ai_rate_limiter.consume_quota(
+                    user_id=user_id, capability="workout_import",
+                    windows=(QuotaWindow(seconds=3600, limit=30), QuotaWindow(seconds=86400, limit=100)),
+                )
+            except RateLimitExceeded as exc:
+                raise HTTPException(
+                    429, "You have imported many workouts recently; please try again later",
+                    headers={"Retry-After": str(exc.retry_after)},
+                ) from None
     admitted_at = now()
     row = WorkoutImport(
         id=uuid4(),

@@ -4,6 +4,7 @@
 import asyncio
 from datetime import timedelta
 from importlib import import_module
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -11,7 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 
 from app.auth import ClerkUser
-from app.domains.workouts import coach, coach_control, import_usage_service
+from app.domains.workouts import coach, coach_control, coach_router, import_usage_service
 from app.domains.workouts.attempt_receipts import WorkoutAttemptReceipt, purge_attempts
 from app.domains.workouts.automation_models import WorkoutCoachMessage, WorkoutImport
 from app.domains.workouts.import_usage_models import WorkoutImportUsage
@@ -19,8 +20,13 @@ from app.domains.workouts.lifecycle import membership_for, now
 from app.domains.workouts.measurement_service import reset_measurement_context
 from app.models.ai import AIInvocation
 from app.models.identity import AppUser
-from app.rate_limit import ai_rate_limiter
-from tests.test_workouts_automation_integration import automation_api, enqueue, native_share_api
+from app.rate_limit import QuotaWindow, UserRateLimiter, ai_rate_limiter
+from tests.test_workouts_automation_integration import (
+    automation_api,
+    enqueue,
+    native_share_api,
+    ready_profile,
+)
 from tests.test_workouts_coach_integration import coach_api, consent, send, stop
 from tests.test_workouts_data_integration import (
     DATABASE_URL,
@@ -40,6 +46,105 @@ async def apply(api, **options):
     await migration.run_migration(
         configured=settings(**options), migration_engine=api.engine
     )
+
+
+async def test_import_switches_away_from_process_quota_after_migration(native_share_api, monkeypatch):
+    api = native_share_api
+    limiter = UserRateLimiter(clock=lambda: 0)
+    windows = (QuotaWindow(seconds=3600, limit=30), QuotaWindow(seconds=86400, limit=100))
+    for _ in range(30):
+        await limiter.consume_quota(user_id="owner", capability="workout_import", windows=windows)
+    consume = AsyncMock(wraps=limiter.consume_quota)
+    monkeypatch.setattr(ai_rate_limiter, "consume_quota", consume)
+
+    response = await enqueue(api)
+    assert response.status_code == 429 and response.headers["Retry-After"] == "3600"
+    consume.assert_awaited_once_with(user_id="owner", capability="workout_import", windows=windows)
+
+    await apply(api)
+    consume.reset_mock()
+    assert (await enqueue(api)).status_code == 202
+    consume.assert_not_called()
+    async with api.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(WorkoutAttemptReceipt)) == 1
+
+
+async def erase_and_reenroll(api):
+    assert (await api.client.delete("/api/v1/workouts/data", headers=GENERATION)).status_code == 200
+    await enroll(api, generation=2)
+    headers = {"X-Workouts-Generation": "2"}
+    response = await api.client.put(
+        "/api/v1/workouts/ai-consent", headers=headers,
+        json={"accepted": True, "disclosure_version": 1},
+    )
+    assert response.status_code == 200, response.text
+    return headers
+
+
+@pytest.mark.parametrize(("limit", "age_hours", "retry_after"), [(30, 0, "3600"), (100, 2, "86400")])
+async def test_import_receipts_limit_parallel_admissions_after_erasure(
+    native_share_api, limit, age_hours, retry_after, monkeypatch,
+):
+    api = native_share_api
+    await apply(api)
+    assert (await enqueue(api)).status_code == 202
+    async with api.sessions.begin() as db:
+        admitted_at = now() - timedelta(hours=age_hours)
+        job = await db.scalar(select(WorkoutImport))
+        job.created_at = admitted_at
+        receipt = await db.get(WorkoutAttemptReceipt, ("owner", "import", job.request_id))
+        receipt.admitted_at = admitted_at
+        db.add_all(
+            WorkoutAttemptReceipt(app_user_id="owner", kind="import", request_id=uuid4(), admitted_at=admitted_at)
+            for _ in range(limit - 2)
+        )
+    headers = await erase_and_reenroll(api)
+
+    async def enqueue_after_erase():
+        return await api.client.post("/api/v1/workouts/imports", headers=headers, json={
+            "request_id": str(uuid4()),
+            "source": {"kind": "text", "text": "Squats 3 sets of 10", "ai_consent": True},
+        })
+
+    responses = await asyncio.gather(enqueue_after_erase(), enqueue_after_erase())
+    assert sorted(response.status_code for response in responses) == [202, 429]
+    monkeypatch.setattr("app.rate_limit.ai_rate_limiter", UserRateLimiter())
+    response = await enqueue_after_erase()
+    assert response.status_code == 429 and response.headers["Retry-After"] == retry_after
+    async with api.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(WorkoutImport)) == 1
+        assert await db.scalar(select(func.count()).select_from(WorkoutAttemptReceipt)) == limit
+
+
+async def test_coach_receipts_limit_parallel_admissions_after_erasure(coach_api, monkeypatch):
+    api = coach_api
+    await apply(api)
+    assert (await send(api)).status_code == 200
+    async with api.sessions.begin() as db:
+        admitted_at = now()
+        db.add_all(
+            WorkoutAttemptReceipt(app_user_id="owner", kind="coach", request_id=uuid4(), admitted_at=admitted_at)
+            for _ in range(48)
+        )
+    headers = await erase_and_reenroll(api)
+    await ready_profile(api, headers=headers)
+
+    async def send_after_erase():
+        return await api.client.post("/api/v1/workouts/coach/messages", headers=headers, json={
+            "request_id": str(uuid4()), "message": "Please help me train",
+        })
+
+    responses = await asyncio.gather(send_after_erase(), send_after_erase())
+    assert sorted(response.status_code for response in responses) == [200, 429], [r.text for r in responses]
+    restarted = coach.WorkoutCoach(api.provider, session_factory=api.sessions)
+    monkeypatch.setattr(coach_router, "workout_coach", restarted)
+    response = await send_after_erase()
+    assert response.status_code == 429
+    assert response.json()["detail"] == "The beta coach allows 50 messages per rolling day"
+    assert len(api.provider.sent) == 2
+    async with api.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(WorkoutCoachMessage)) == 1
+        assert await db.scalar(select(func.count()).select_from(WorkoutAttemptReceipt)) == 50
 
 
 async def test_expand_preserves_legacy_imports_at_purge_and_erase(native_share_api, monkeypatch):
