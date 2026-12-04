@@ -9,7 +9,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Keyboard, Modal, Pressable, RefreshControl, View as RNView, StyleSheet, TouchableOpacity, TouchableWithoutFeedback, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, Modal, Pressable, RefreshControl, ScrollView, View as RNView, StyleSheet, TouchableOpacity, TouchableWithoutFeedback, useWindowDimensions } from 'react-native';
 
 import AllContributorsModal from '@/components/AllContributorsModal';
 import FilterBottomSheet, { FilterState, MealTypeFilter, SourceFilter, TimeFilter, cookTimeLabel } from '@/components/FilterBottomSheet';
@@ -169,6 +169,8 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
   const [isRandomLoading, setIsRandomLoading] = useState(false);
   const randomRequestPending = useRef(false);
   const [showSurpriseModal, setShowSurpriseModal] = useState(false);
+  const [chooseFromLibrary, setChooseFromLibrary] = useState(true);
+  const fromLibrary = !!isSignedIn && chooseFromLibrary;
 
   // User filter state (for "recipes by user" feature)
   const [selectedExtractor, setSelectedExtractor] = useState<{ id: string; name: string } | null>(null);
@@ -357,19 +359,35 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
     try {
       // Use selected meal type if provided, otherwise use current filter
       const mealType = selectedMealType || mealTypeParam;
-      const randomRecipe = await api.getRandomRecipe(mealType, sourceTypeParam);
+      const randomRecipe = fromLibrary
+        ? await api.getRandomRecipe(mealType, sourceTypeParam, 'library')
+        : await api.getRandomRecipe(mealType, sourceTypeParam);
       captureUsageAction('surprise_recipe_opened');
       router.push(`/recipe/${randomRecipe.id}`);
     } catch (error: any) {
-      Alert.alert(
-        'No Recipes Found',
-        error?.response?.data?.detail || 'Try removing some filters and try again.'
-      );
+      if (fromLibrary && error?.response?.status === 404) {
+        const filtered = Boolean(selectedMealType || mealTypeParam || sourceTypeParam);
+        Alert.alert(
+          filtered ? 'No matching recipes' : 'Your library is empty',
+          filtered
+            ? 'Try a different meal type or clear your filters.'
+            : 'Add a recipe to get a surprise from your library.',
+          [
+            { text: 'Close', style: 'cancel' },
+            { text: 'Add a recipe', onPress: () => router.push({ pathname: '/add-recipe', params: { isPublic: 'false' } }) },
+          ],
+        );
+      } else {
+        Alert.alert(
+          'No Recipes Found',
+          error?.response?.data?.detail || 'Try removing some filters and try again.'
+        );
+      }
     } finally {
       randomRequestPending.current = false;
       setIsRandomLoading(false);
     }
-  }, [mealTypeParam, sourceTypeParam, router]);
+  }, [fromLibrary, mealTypeParam, sourceTypeParam, router]);
 
   const renderItem = ({ item, index }: { item: RecipeListItem; index: number }) => {
     return (
@@ -454,6 +472,12 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
   };
 
   // Search, filter and tools stay usable while the first page loads.
+  const openSurprise = () => {
+    if (randomRequestPending.current) return;
+    setChooseFromLibrary(true);
+    setShowSurpriseModal(true);
+  };
+
   const discoverTools = <>
     <SearchRow>
       <SearchLauncher />
@@ -461,7 +485,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
     </SearchRow>
     <ChipRow accessibilityLabel="Discover tools">
       <Chip label="Under 30 min" icon="flash-outline" selected={timeFilter === 'quick'} onPress={() => setTimeFilter(current => current === 'quick' ? 'all' : 'quick')} accessibilityLabel="Under 30 minutes filter" />
-      <Chip label="Surprise me" icon="shuffle-outline" onPress={() => { if (!randomRequestPending.current) setShowSurpriseModal(true); }} />
+      <Chip label="Surprise me" icon="shuffle-outline" onPress={openSurprise} />
       <Chip label="Top contributors" icon="people-outline" onPress={() => setShowAllContributors(true)} />
       <Chip label="What can I make?" icon="basket-outline" onPress={() => router.push('/ingredient-search')} accessibilityLabel="What can I make, search by ingredient" />
     </ChipRow>
@@ -506,7 +530,14 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
               </Text>
             </RNView>
 
-            <RNView style={styles.surpriseModalOptions}>
+            {showSurpriseModal && isSignedIn && (
+              <RNView style={styles.surprisePools} accessibilityLabel="Recipe source">
+                <Chip label="From my recipes" selected={fromLibrary} onPress={() => setChooseFromLibrary(true)} />
+                <Chip label="Discover" selected={!fromLibrary} onPress={() => setChooseFromLibrary(false)} />
+              </RNView>
+            )}
+
+            <ScrollView contentContainerStyle={styles.surpriseModalOptions}>
               <TouchableOpacity
                 style={[styles.surpriseOption, { backgroundColor: colors.warning + '15' }]}
                 onPress={() => handleRandomRecipe(undefined)}
@@ -568,7 +599,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
                   Random Dessert
                 </Text>
               </TouchableOpacity>
-            </RNView>
+            </ScrollView>
 
             <TouchableOpacity
               style={[styles.surpriseCancelButton, { borderColor: colors.border }]}
@@ -728,6 +759,7 @@ const styles = StyleSheet.create({
   surpriseModalContent: {
     width: '100%',
     maxWidth: 340,
+    maxHeight: '100%',
     borderRadius: radius.xl,
     padding: spacing.lg,
     ...shadows.strong,
@@ -742,6 +774,12 @@ const styles = StyleSheet.create({
   surpriseModalTitle: {
     fontSize: fontSize.lg,
     fontFamily: fontFamily.semibold, fontWeight: '600',
+  },
+  surprisePools: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
   },
   surpriseModalOptions: {
     gap: spacing.xs,
