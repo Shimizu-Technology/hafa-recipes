@@ -32,6 +32,7 @@ export function MorningReminder({ controller }: { controller: RemindersControlle
         label="Morning reminder"
         detail="Get a daily reminder to import today’s class. The time follows this device."
         selected={enabled}
+        busy={busy}
         onPress={() => {
           if (busy) return;
           setEnabled(!enabled);

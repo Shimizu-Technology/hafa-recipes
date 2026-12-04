@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
 import { MorningReminder } from "@/components/morning-reminder";
-import { morningPermissionDenied, type RemindersController } from "./reminders";
+import { morningPermissionDenied, reminderTimeDate, type RemindersController } from "./reminders";
 
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Choice", Notice: "Notice" }));
 vi.mock("@/components/morning-time-picker", () => ({ MorningTimePicker: "MorningTimePicker" }));
@@ -35,5 +35,16 @@ it("keeps the switch off after denial and opens Settings from the recovery actio
   } finally {
     if (view) await act(async () => { view.unmount(); });
     vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a recurring time exact even when today has a daylight-saving gap", () => {
+  const original = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const date = reminderTimeDate({ hour: 2, minute: 30 });
+    expect([date.getHours(), date.getMinutes()]).toEqual([2, 30]);
+  } finally {
+    process.env.TZ = original;
   }
 });

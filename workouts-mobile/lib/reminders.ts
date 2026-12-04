@@ -4,6 +4,11 @@ export interface ReminderTime {
   minute: number;
 }
 export const defaultMorningTime: ReminderTime = { hour: 7, minute: 0 };
+
+/** A recurring time shown on a fixed day with no daylight-saving change, so a picker never shifts it. */
+export function reminderTimeDate({ hour, minute }: ReminderTime) {
+  return new Date(2001, 0, 1, hour, minute, 0, 0);
+}
 export const morningPermissionDenied = "The morning reminder is off. Allow notifications for Håfa Workouts in Settings, then turn the reminder on again.";
 
 export interface ReminderSettings {
