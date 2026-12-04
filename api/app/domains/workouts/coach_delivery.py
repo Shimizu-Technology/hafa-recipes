@@ -71,12 +71,15 @@ async def message_events(coach, owner, generation, request):
                         if not get_settings().workouts_api_enabled:
                             raise HTTPException(404, "Product unavailable")
                         await membership_for(db, owner, generation=generation)
+                        if event["status"] == 403:
+                            raise HTTPException(403, "Coach access denied")
                         row = await db.scalar(select(WorkoutCoachMessage).where(
                             WorkoutCoachMessage.app_user_id == owner,
                             WorkoutCoachMessage.generation == generation,
                             WorkoutCoachMessage.request_id == request.request_id,
                         ))
                         if row is None:
+                            await require_ai_consent(db, owner, generation)
                             await reject_erased_attempt(db, owner, "coach", request.request_id)
                         digest = content_digest(request.model_dump(mode="json", exclude_none=True))
                         hidden_stop = row and row.proposals.get("hidden") is True and row.proposals.get("cancelled") is True
@@ -90,7 +93,9 @@ async def message_events(coach, owner, generation, request):
                                 expected=datetime.fromisoformat(row.proposals["consent_at"]))
                         event = {"type": "receipt", "receipt": message_response(row)}
                 except Exception as error:
-                    status = 410 if isinstance(error, HTTPException) and error.status_code == 410 else event.get("status", 503)
+                    status = event["status"]
+                    if isinstance(error, HTTPException) and error.status_code in {403, 410}:
+                        status = error.status_code
                     event = {"type": "error", "code": "coach_request_unavailable", "status": status}
             # Encode only the allowlisted event/receipt, using the same datetime
             # wire conversion as FastAPI JSON responses; never repr raw objects.

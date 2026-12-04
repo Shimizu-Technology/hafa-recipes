@@ -1702,7 +1702,7 @@ async def build_export_page(
             []
             if source_context is not None and not source_context.should_fetch(name, offset)
             else [
-                dict(row) | {"request_id": str(row.request_id), stamp.key: row[stamp.key].isoformat()}
+                dict(row) | {"request_id": str(row["request_id"]), stamp.key: row[stamp.key].isoformat()}
                 for row in (await db.execute(
                     query.order_by(stamp, *fields[:-1]).limit(limit).offset(offset)
                 )).mappings()

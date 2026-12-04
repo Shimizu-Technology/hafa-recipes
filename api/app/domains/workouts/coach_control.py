@@ -5,12 +5,10 @@ from datetime import timedelta
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import String, func, select
+from sqlalchemy import select
 
 from app.config import get_settings
 from app.domains.workouts.attempt_receipts import (
-    RETENTION,
-    attempt_schema_present,
     count_attempts,
     record_attempt,
     reject_erased_attempt,
@@ -22,18 +20,10 @@ from app.models.ai import AIInvocation
 
 
 async def message_quota_count(db, owner):
-    current = now()
-    cutoff = current - timedelta(days=1)
     audit = select(AIInvocation.request_id, AIInvocation.created_at).where(
         AIInvocation.user_id == owner, AIInvocation.capability == "workout_coach"
     )
-    if await attempt_schema_present(db):
-        return await count_attempts(db, owner, "coach", cutoff,
-                                    audit.where(AIInvocation.created_at > current - RETENTION))
-    requests = select(WorkoutCoachMessage.request_id.cast(String)).where(
-        WorkoutCoachMessage.app_user_id == owner, WorkoutCoachMessage.created_at >= cutoff,
-    ).union(audit.with_only_columns(AIInvocation.request_id).where(AIInvocation.created_at >= cutoff))
-    return await db.scalar(select(func.count()).select_from(requests.subquery()))
+    return await count_attempts(db, owner, "coach", now() - timedelta(days=1), audit)
 
 
 async def cancel_message(db, owner, generation, request_id, *, limit):

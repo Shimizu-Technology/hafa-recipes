@@ -12,8 +12,6 @@ from app.ai_governance import ai_request_context
 from app.config import get_settings
 from app.db.database import AsyncSessionLocal
 from app.domains.workouts.attempt_receipts import (
-    attempt_schema_present,
-    count_attempts,
     preserve_attempts,
     purge_attempts,
     record_attempt,
@@ -74,13 +72,12 @@ async def create_import(
             WorkoutImport.request_id == request_id,
         )
     )
-    if existing is None:
-        await reject_erased_attempt(db, user_id, "import", request_id)
     consent = await require_ai_consent(db, user_id, generation)
     if existing:
         if existing.request_hash != digest:
             raise HTTPException(409, "Import identity was used for different source content")
         return existing
+    await reject_erased_attempt(db, user_id, "import", request_id)
     if replace_target:
         from app.domains.workouts.models import WorkoutRecord
         from app.domains.workouts.router import owned_record
@@ -94,18 +91,7 @@ async def create_import(
     )
     if not unlimited:
         await enforce_attempt_allowance(db, user_id)
-        # Preserve durable sharing protection across workers/restarts and apply
-        # it equally to foreground imports, including unsuccessful attempts.
-        cutoff = now() - timedelta(hours=1)
-        if await attempt_schema_present(db):
-            recent = await count_attempts(db, user_id, "import", cutoff)
-        else:
-            recent = await db.scalar(select(func.count()).select_from(WorkoutImport).where(
-                WorkoutImport.app_user_id == user_id, WorkoutImport.created_at >= cutoff,
-            ))
-        if recent >= 30:
-            raise HTTPException(429, "Import limit reached; try again later",
-                                headers={"Retry-After": "3600"})
+        await enforce_attempt_allowance(db, user_id, limit=30, window=timedelta(hours=1))
         from app.rate_limit import QuotaWindow, RateLimitExceeded, ai_rate_limiter
 
         try:

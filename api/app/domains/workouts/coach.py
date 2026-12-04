@@ -696,8 +696,6 @@ class WorkoutCoach:
                 WorkoutCoachMessage.request_id == request.request_id,
             )
         )
-        if existing is None:
-            await reject_erased_attempt(db, user_id, "coach", request.request_id)
         consent = await require_ai_consent(db, user_id, generation)
         digest = content_digest(request.model_dump(mode="json", exclude_none=True))
         if existing:
@@ -714,6 +712,7 @@ class WorkoutCoach:
                 existing.assistant_message = "This request timed out. Send a new message to retry."
                 await db.commit()
             return message_response(existing)
+        await reject_erased_attempt(db, user_id, "coach", request.request_id)
         already_processed = await db.scalar(
             select(AIInvocation.id)
             .where(
