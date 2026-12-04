@@ -114,10 +114,12 @@ async def test_overlap_and_a_gap_during_sending(monitor):
 async def test_missed_checks_old_late_crossing_and_bounded_catchup(monitor, monkeypatch):
     monkeypatch.setattr(spend_check, "BATCH_SIZE", 1)
     old, later = monitor.now.date() - timedelta(days=12), monitor.now.date() - timedelta(days=5)
+    after_later = later + timedelta(days=1)
     async with monitor.api.sessions.begin() as db:
         db.add_all([
             spend.SpendDay(chst_day=old, priced_microusd=5_000_000, unpriced_count=1),
             spend.SpendDay(chst_day=later, priced_microusd=5_000_001),
+            spend.SpendDay(chst_day=after_later, priced_microusd=5_000_001),
         ])
 
     sends = []
@@ -133,6 +135,8 @@ async def test_missed_checks_old_late_crossing_and_bounded_catchup(monitor, monk
     assert first["days"][0]["incomplete"] is True
     assert first["mail_failures"] == [{"chst_day": later.isoformat(), "code": "MAIL_FAILED"}]
     async with monitor.api.sessions.begin() as db:
+        rejected = await db.get(spend_check.SpendDelivery, later)
+        assert rejected.available_at == monitor.now + timedelta(hours=3)
         (await db.get(spend.SpendDay, old)).priced_microusd += 1
     second = (await monitor.api.client.post(PATH, headers=AUTH)).json()
     assert second["backlog"]["retry_wait"] == 1
@@ -144,10 +148,11 @@ async def test_missed_checks_old_late_crossing_and_bounded_catchup(monitor, monk
         db.add(spend.SpendDay(chst_day=middle, priced_microusd=5_001_000))
     third = (await monitor.api.client.post(PATH, headers=AUTH)).json()
     assert datetime.fromisoformat(third["previous_successful_check"]) == prior_success
-    assert third["backlog"]["due"] == 1
+    assert third["backlog"]["due"] == 2
+    assert (await monitor.api.client.post(PATH, headers=AUTH)).json()["backlog"]["due"] == 1
     last = (await monitor.api.client.post(PATH, headers=AUTH)).json()
     assert last["backlog"] == {"due": 0, "retry_wait": 0, "sending": 0}
-    assert sends == [f"spend:{day}:crossed" for day in (later, old, later, middle)]
+    assert sends == [f"spend:{day}:crossed" for day in (later, old, later, after_later, middle)]
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")

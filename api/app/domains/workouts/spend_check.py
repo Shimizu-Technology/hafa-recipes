@@ -133,7 +133,7 @@ async def claim(sessions, day, settings):
         return delivery.claim_token, delivery.payload
 
 
-async def deliver(client, sessions, day, settings):
+async def deliver(client, sessions, day, settings, retry_delay):
     claimed = await claim(sessions, day, settings)
     if claimed is None:
         return None
@@ -159,7 +159,7 @@ async def deliver(client, sessions, day, settings):
             return "CLAIM_LOST"
         current = spend.now()
         if provider_id is None:
-            delivery.available_at = current + RETRY_DELAY
+            delivery.available_at = current + retry_delay
             record.threshold_claimed_at = None
             return "MAIL_FAILED"
         delivery.provider_id = provider_id
@@ -184,10 +184,13 @@ async def check(sessions, settings):
 
     async with sessions() as db:
         due = await due_days(db, current)
+        remaining = await db.scalar(select(func.count()).select_from(spend.SpendDay).where(crossed())) if due else 0
+    # Leave room for the queued hourly batches before a rejected claim competes again.
+    retry_delay = RETRY_DELAY + timedelta(hours=max(0, (remaining - 1) // BATCH_SIZE))
     failures = []
     async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
         for day in due:
-            if error := await deliver(client, sessions, day, settings):
+            if error := await deliver(client, sessions, day, settings, retry_delay):
                 failures.append({"chst_day": day.isoformat(), "code": error})
 
     async with sessions.begin() as db:
