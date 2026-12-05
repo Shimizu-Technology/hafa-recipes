@@ -266,12 +266,21 @@ const herLine = (row: BabyRecord, timezone: string, letters: number) => {
   return logLine(row, timezone, letters, `${d.label}: ${typeof d.value === "number" ? `${d.value}${d.unit ? ` ${d.unit}` : ""}` : row.title}`);
 };
 
+/** CDC's figures are for newborns, so the line is only on a page that ends before the baby is 4 weeks old. */
+const newbornDays = 28;
 /**
  * CDC's newborn figures, in one line under a baby's totals (#881): the figures and where they're from, and nothing that
- * sets this baby beside them. The address is printed, since the page has no links. Family-only; a clinician review is
- * required before any public release.
+ * sets this baby beside them. Only while the baby is under 28 days old on the summary's last day, which is already a day
+ * on the family's clock; day 0 is the birth date. The address is printed, since the page has no links. Family-only; a
+ * clinician review is required before any public release.
  */
-export const newbornReferenceShown = (child: Pick<Child, "birth_date"> | null | undefined, stats: CareStats | null) => !!stats && !!child?.birth_date;
+export function newbornReferenceShown(child: Pick<Child, "birth_date"> | null | undefined, stats: CareStats | null) {
+  const birth = child?.birth_date, end = stats?.days[stats.days.length - 1]?.date;
+  if (!birth || !end || !/^\d{4}-\d{2}-\d{2}$/.test(birth)) return false;
+  // Rounded, since a day across a daylight-saving change isn't 24 hours.
+  const days = Math.round((keyDate(end).getTime() - keyDate(birth).getTime()) / 86_400_000);
+  return days >= 0 && days < newbornDays;
+}
 const newbornReference = () => `<p class="small">${escape(newbornReferenceLine)} Source: ${escape(newbornReferenceSource)}, ${escape(newbornReferenceUrl.replace(/^https:\/\//, ""))}.</p>`;
 
 /** One page, in black on white so it survives a photocopier. No colour, no images, no links out, and every word escaped. */

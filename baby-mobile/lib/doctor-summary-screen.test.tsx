@@ -90,6 +90,15 @@ describe("the newborn reference line", () => {
     await share();
     expect(mock.shared[0]).toContain(`${line} Source: CDC, Newborn Breastfeeding Basics, www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html.`);
   });
+  it("is left off once the summary ends on or after the baby's day 28", async () => {
+    // Born October 10, so a summary ending November 7 ends on day 28.
+    mock.stats = answer([day("2026-11-07")]);
+    await mount();
+    expect(words().some((text) => text.includes("CDC reference"))).toBe(false);
+    expect(renderer!.root.findAll((n) => String(n.type) === "MedicalSource")).toHaveLength(0);
+    await share();
+    expect(mock.shared[0]).not.toContain("CDC reference");
+  });
   it("isn't on a pregnancy's summary, or a page of only questions and notes", async () => {
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2026-12-10" }];
     await mount();

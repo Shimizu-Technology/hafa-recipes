@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { answer, day } from "./care-stats-fixtures";
 import { emptyState, optimisticRecord, type BabyRecord, type Mutation } from "./models";
-import { visitSummaryRange, atBirthWords, lastSummaryLevel, localEntries, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryWords, type SummaryPage } from "./doctor-summary";
+import { visitSummaryRange, atBirthWords, newbornReferenceShown, lastSummaryLevel, localEntries, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryWords, type SummaryPage } from "./doctor-summary";
 
 const row = (id: string, kind: BabyRecord["kind"], occurred_at: string, body = "", changes: Partial<BabyRecord> = {}) =>
   ({ ...optimisticRecord({ id, kind, title: kind === "journal" ? `Entry ${id}` : "", body, child_id: "baby", occurred_at, data: {} }), revision: 1, ...changes });
@@ -24,6 +24,19 @@ describe("the newborn reference line", () => {
       html = summaryHtml(page({ stats: few })), around = html.slice(html.indexOf("<h2>Totals</h2>"), html.indexOf("<h2>Day by day</h2>"));
     expect(around).toContain(line);
     expect(around).not.toMatch(/below|above|fewer|more than|low|high|normal|within|range|concern|warning|✓|✗|class="(?!small)/i);
+  });
+  it("is only for a newborn: under 28 days old on the summary's last day", () => {
+    // Born October 10, so November 6 is day 27 and November 7 is day 28.
+    const ending = (date: string) => answer([day("2026-11-01"), day(date)]);
+    expect(summaryHtml(page({ stats: ending("2026-11-06") }))).toContain(line);
+    expect(summaryHtml(page({ stats: ending("2026-11-07") }))).not.toContain("CDC reference");
+    expect(summaryHtml(page({ stats: ending("2026-12-20") }))).not.toContain("CDC reference");
+    expect(newbornReferenceShown({ birth_date: "2026-10-10" }, answer([day("2026-10-10")]))).toBe(true);
+    expect(newbornReferenceShown({ birth_date: "2026-10-10" }, answer([day("2026-10-09")]))).toBe(false);
+  });
+  it("is left off without a birth date", () => {
+    expect(summaryHtml(page({ child: { name: "Mia", birth_date: null } }))).not.toContain("CDC reference");
+    expect(newbornReferenceShown({ birth_date: undefined }, page().stats)).toBe(false);
   });
   it("stays off a page with no baby born yet, and off a page with no totals", () => {
     expect(summaryHtml(page({ child: { name: "Noa", due_date: "2026-12-10" } }))).not.toContain("CDC reference");
