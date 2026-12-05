@@ -57,10 +57,13 @@ from evals.phase_budget import (
 from evals.run_recipe_model_eval import (
     _ensure_eval_settings_env,
     _extract_cache_write_tokens,
+    _preflight_output_path,
     _resolve_local_openai_key,
     print_estimate,
     score_recipe,
     summarize,
+    validate_expected_block,
+    validate_must_not_invent_quantities,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -128,8 +131,16 @@ class RealImportRuntimeConfig:
             raise ValueError(
                 f"vision_detail must be one of {sorted(ALLOWED_VISION_DETAILS)}, got {self.vision_detail!r}"
             )
-        if not 1 <= self.max_frame_count <= 12:
-            raise ValueError("max_frame_count must be between 1 and 12")
+        min_frames = PRODUCTION_MIN_FRAME_COUNT if self.video_frame_extraction_enabled else 1
+        if not min_frames <= self.max_frame_count <= PRODUCTION_MAX_FRAME_COUNT:
+            suffix = (
+                " when video_frame_extraction_enabled is true"
+                if self.video_frame_extraction_enabled
+                else ""
+            )
+            raise ValueError(
+                f"max_frame_count must be between {min_frames} and {PRODUCTION_MAX_FRAME_COUNT}{suffix}"
+            )
         if not 1 <= self.max_slide_count <= MAX_SLIDESHOW_IMAGES:
             raise ValueError(f"max_slide_count must be between 1 and {MAX_SLIDESHOW_IMAGES}")
         if not 1 <= self.max_image_dimension <= 4_096:
@@ -251,9 +262,10 @@ def case_image_ceiling(case: Mapping[str, Any], cfg: RealImportRuntimeConfig) ->
     if cfg.video_frame_extraction_enabled and category != "website_text":
         raw = case.get("max_frame_count")
         if raw is not None:
-            if type(raw) is not int or not 1 <= raw <= PRODUCTION_MAX_FRAME_COUNT:
+            if type(raw) is not int or not PRODUCTION_MIN_FRAME_COUNT <= raw <= PRODUCTION_MAX_FRAME_COUNT:
                 raise ValueError(
-                    f"{case_id}: max_frame_count must be an integer in [1, {PRODUCTION_MAX_FRAME_COUNT}]"
+                    f"{case_id}: max_frame_count must be an integer in "
+                    f"[{PRODUCTION_MIN_FRAME_COUNT}, {PRODUCTION_MAX_FRAME_COUNT}]"
                 )
             if raw > cfg.max_frame_count:
                 raise ValueError(
@@ -301,6 +313,7 @@ def compute_manifest_fingerprint(manifest: dict[str, Any]) -> str:
                 "max_slide_count": case.get("max_slide_count"),
                 "max_frame_count": case.get("max_frame_count"),
                 "expected": case["expected"],
+                "must_not_invent_quantities": case.get("must_not_invent_quantities"),
             }
         )
     payload = {
@@ -320,6 +333,40 @@ def _validate_fingerprint_value(value: object, label: str) -> str:
     return value
 
 
+def _parse_iso_timestamp(value: object, label: str) -> str | None:
+    if value is None:
+        return None
+    if type(value) is not str or not value.strip():
+        raise ValueError(f"{label} generated_at must be a valid ISO-8601 timestamp or null")
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValueError(f"{label} has invalid ISO-8601 generated_at timestamp") from exc
+    return parsed.isoformat()
+
+
+def _validate_report_structure(report: object, *, label: str) -> dict[str, Any]:
+    if not isinstance(report, dict):
+        raise ValueError(f"{label} root must be a JSON object")
+    _validate_fingerprint_value(report.get("manifest_fingerprint"), label)
+    summary = report.get("summary")
+    if summary is not None and not isinstance(summary, dict):
+        raise ValueError(f"{label} summary must be a JSON object")
+    by_category = report.get("by_category")
+    if by_category is not None:
+        if not isinstance(by_category, dict):
+            raise ValueError(f"{label} by_category must be a JSON object")
+        for category, cat_summary in by_category.items():
+            if not isinstance(category, str) or not category.strip():
+                raise ValueError(f"{label} by_category keys must be non-empty strings")
+            if cat_summary is not None and not isinstance(cat_summary, dict):
+                raise ValueError(
+                    f"{label} by_category[{category!r}] must be a JSON object"
+                )
+    _parse_iso_timestamp(report.get("generated_at"), label)
+    return report
+
+
 def compare_real_import_reports(
     baseline_report: dict[str, Any],
     candidate_report: dict[str, Any],
@@ -328,6 +375,8 @@ def compare_real_import_reports(
 ) -> dict[str, Any]:
     """Compare two real-import reports only when their local manifest fingerprints match."""
 
+    _validate_report_structure(baseline_report, label="Baseline report")
+    _validate_report_structure(candidate_report, label="Candidate report")
     baseline_fp = _validate_fingerprint_value(
         baseline_report.get("manifest_fingerprint"), "Baseline report"
     )
@@ -388,8 +437,12 @@ def compare_real_import_reports(
     return {
         "manifest_fingerprint": candidate_fp,
         "dataset_version": candidate_report["dataset_version"],
-        "baseline_generated_at": baseline_report.get("generated_at"),
-        "candidate_generated_at": candidate_report.get("generated_at"),
+        "baseline_generated_at": _parse_iso_timestamp(
+            baseline_report.get("generated_at"), "Baseline report"
+        ),
+        "candidate_generated_at": _parse_iso_timestamp(
+            candidate_report.get("generated_at"), "Candidate report"
+        ),
         "missing_amount_rate_delta": _delta(
             base_summary.get("missing_amount_rate"), cand_summary.get("missing_amount_rate")
         ),
@@ -530,25 +583,16 @@ def validate_real_import_manifest(
 
         max_frames = case.get("max_frame_count")
         if max_frames is not None and (
-            type(max_frames) is not int or not 1 <= max_frames <= PRODUCTION_MAX_FRAME_COUNT
+            type(max_frames) is not int
+            or not PRODUCTION_MIN_FRAME_COUNT <= max_frames <= PRODUCTION_MAX_FRAME_COUNT
         ):
             raise ValueError(
-                f"{case_id}: max_frame_count must be an integer in [1, {PRODUCTION_MAX_FRAME_COUNT}]"
+                f"{case_id}: max_frame_count must be an integer in "
+                f"[{PRODUCTION_MIN_FRAME_COUNT}, {PRODUCTION_MAX_FRAME_COUNT}]"
             )
 
-        expected = case.get("expected")
-        if not isinstance(expected, dict):
-            raise ValueError(f"{case_id}: missing expected block")
-        quantities = expected.get("quantities")
-        if not isinstance(quantities, list) or not quantities:
-            raise ValueError(f"{case_id}: expected.quantities must be a non-empty list")
-        for entry in quantities:
-            if not isinstance(entry, dict) or not str(entry.get("ingredient") or "").strip():
-                raise ValueError(f"{case_id}: each expected.quantities entry needs an ingredient")
-            if entry.get("quantity") is not None and not isinstance(entry.get("quantity"), str):
-                raise ValueError(f"{case_id}: expected quantity must be a string or null")
-            if entry.get("unit") is not None and not isinstance(entry.get("unit"), str):
-                raise ValueError(f"{case_id}: expected unit must be a string or null")
+        validate_expected_block(case_id, case.get("expected"))
+        validate_must_not_invent_quantities(case_id, case.get("must_not_invent_quantities"))
 
     if require_all_categories and not REQUIRED_REAL_CATEGORIES.issubset(categories):
         missing = sorted(REQUIRED_REAL_CATEGORIES - categories)
@@ -914,9 +958,11 @@ class BudgetedExtractorGuard:
         self.case_max_audio_seconds: float | None = None
         self.case_cost_microusd: int = 0
         self.case_input_tokens: int = 0
+        self.case_cached_input_tokens: int = 0
         self.case_output_tokens: int = 0
         self.case_reasoning_tokens: int = 0
         self.case_calls: int = 0
+        self.case_unresolved_calls: int = 0
         self.halted_error: PhaseBudgetError | None = None
         self.stage_channel = SanitizedStageChannel()
 
@@ -932,9 +978,11 @@ class BudgetedExtractorGuard:
         self.case_max_audio_seconds = max_audio_seconds
         self.case_cost_microusd = 0
         self.case_input_tokens = 0
+        self.case_cached_input_tokens = 0
         self.case_output_tokens = 0
         self.case_reasoning_tokens = 0
         self.case_calls = 0
+        self.case_unresolved_calls = 0
         self.stage_channel.reset()
 
     def _effective_max_images(self) -> int:
@@ -990,6 +1038,7 @@ class BudgetedExtractorGuard:
     ) -> None:
         """Persist unresolved reservation; any bookkeeping failure halts via terminal signal."""
 
+        self.case_unresolved_calls += 1
         try:
             self.ledger.mark_unresolved(
                 reservation,
@@ -1150,6 +1199,7 @@ class BudgetedExtractorGuard:
 
         self.case_cost_microusd += actual
         self.case_input_tokens += usage["input_tokens"] or 0
+        self.case_cached_input_tokens += usage["cached_input_tokens"] or 0
         self.case_output_tokens += usage["output_tokens"] or 0
         self.case_reasoning_tokens += usage["reasoning_tokens"] or 0
         return response
@@ -1360,6 +1410,12 @@ class BudgetedExtractorGuard:
                     "photo_slide_download",
                     "failed",
                     error_code="PHOTO_SLIDES_UNAVAILABLE",
+                )
+            elif slides and len(downloaded) < len(slides):
+                guard.stage_channel.record(
+                    "photo_slide_download",
+                    "failed",
+                    error_code="PHOTO_SLIDES_PARTIAL",
                 )
             else:
                 guard.stage_channel.record("photo_slide_download", "ok")
@@ -1576,10 +1632,12 @@ async def evaluate_real_import_case(
         "latency_ms": latency_ms,
         "provider_calls": guard.case_calls,
         "input_tokens": guard.case_input_tokens,
-        "cached_input_tokens": 0,
+        "cached_input_tokens": guard.case_cached_input_tokens,
         "output_tokens": guard.case_output_tokens,
         "reasoning_tokens": guard.case_reasoning_tokens,
-        "estimated_cost_microusd": guard.case_cost_microusd,
+        "estimated_cost_microusd": (
+            None if guard.case_unresolved_calls > 0 else guard.case_cost_microusd
+        ),
         **scores,
     }
 
@@ -1611,6 +1669,20 @@ def summarize_by_category(results: list[dict[str, Any]]) -> dict[str, dict[str, 
 
 def _runtime_config_from_args(args: argparse.Namespace) -> RealImportRuntimeConfig:
     allow_fallback = not bool(getattr(args, "no_fallback", False))
+    raw_frame_count = getattr(args, "max_frame_count", None)
+    if raw_frame_count is None:
+        env_frame_count = os.environ.get("VIDEO_FRAME_MAX_COUNT")
+        if env_frame_count is None or not env_frame_count.strip():
+            resolved_frame_count = DEFAULT_MAX_FRAME_COUNT
+        else:
+            try:
+                resolved_frame_count = int(env_frame_count.strip())
+            except ValueError as exc:
+                raise ValueError(
+                    f"VIDEO_FRAME_MAX_COUNT must be an integer, got {env_frame_count!r}"
+                ) from exc
+    else:
+        resolved_frame_count = int(raw_frame_count)
     return RealImportRuntimeConfig(
         primary_model=args.primary_model,
         fallback_model=args.fallback_model if allow_fallback else None,
@@ -1620,10 +1692,26 @@ def _runtime_config_from_args(args: argparse.Namespace) -> RealImportRuntimeConf
         allow_fallback=allow_fallback,
         disable_canaries=True,
         video_frame_extraction_enabled=bool(args.video_frames),
-        max_frame_count=int(args.max_frame_count),
+        max_frame_count=resolved_frame_count,
         max_slide_count=int(getattr(args, "max_slide_count", MAX_SLIDESHOW_IMAGES)),
         vision_detail=getattr(args, "vision_detail", "high"),
     )
+
+
+def _validate_report_label(raw_label: object) -> str:
+    if raw_label is None:
+        return ""
+    if not isinstance(raw_label, str):
+        raise ValueError("label must be a string")
+    cleaned = raw_label.strip()
+    if not cleaned:
+        return ""
+    if not _SAFE_TOKEN_RE.fullmatch(cleaned) or ".." in cleaned:
+        raise ValueError(
+            "label must be an opaque identifier matching [A-Za-z0-9_.+-]{1,64} "
+            "(no URLs or free-form text in privacy-bounded reports)"
+        )
+    return cleaned
 
 
 async def run(
@@ -1646,11 +1734,27 @@ async def run(
         )
         return None
 
+    validated_label = _validate_report_label(getattr(args, "label", ""))
+    compare_baseline_path = getattr(args, "compare_baseline", None)
+    protected_inputs: tuple[Path, ...] = (args.manifest,) + (
+        (Path(compare_baseline_path),) if compare_baseline_path is not None else ()
+    )
+
     if args.output is not None:
-        assert_safe_report_output_path(args.output, ledger)
+        _preflight_output_path(
+            args.output,
+            ledger=ledger,
+            protected_inputs=protected_inputs,
+            create_parent=False,
+        )
     save_baseline_path = getattr(args, "save_baseline", None)
     if save_baseline_path is not None:
-        assert_safe_report_output_path(Path(save_baseline_path), ledger)
+        _preflight_output_path(
+            Path(save_baseline_path),
+            ledger=ledger,
+            protected_inputs=protected_inputs,
+            create_parent=False,
+        )
 
     if not args.manifest.exists():
         raise FileNotFoundError(
@@ -1665,12 +1769,12 @@ async def run(
     manifest_fingerprint = compute_manifest_fingerprint(manifest)
 
     baseline_report: dict[str, Any] | None = None
-    compare_baseline_path = getattr(args, "compare_baseline", None)
     if compare_baseline_path is not None:
-        baseline_report = json.loads(Path(compare_baseline_path).read_text(encoding="utf-8"))
-        baseline_fp = _validate_fingerprint_value(
-            baseline_report.get("manifest_fingerprint"), "Baseline report"
+        baseline_report = _validate_report_structure(
+            json.loads(Path(compare_baseline_path).read_text(encoding="utf-8")),
+            label="Baseline report",
         )
+        baseline_fp = baseline_report["manifest_fingerprint"]
         if baseline_fp != manifest_fingerprint:
             raise ValueError(
                 "Manifest fingerprint mismatch between baseline report and current manifest; "
@@ -1690,7 +1794,11 @@ async def run(
     runtime_config = _runtime_config_from_args(args)
     estimate = estimate_real_import_run(manifest, config=runtime_config)
     snap_before = ledger.snapshot()
-    print_estimate(estimate, snap_before.remaining_microusd)
+    print_estimate(
+        estimate,
+        snap_before.remaining_microusd,
+        halted=snap_before.halted or snap_before.in_flight_reservations > 0,
+    )
 
     if args.dry_run:
         if args.record_estimate:
@@ -1704,6 +1812,21 @@ async def run(
             f"vision_detail={runtime_config.vision_detail})"
         )
         return None
+
+    if args.output is not None:
+        _preflight_output_path(
+            args.output,
+            ledger=ledger,
+            protected_inputs=protected_inputs,
+            create_parent=True,
+        )
+    if save_baseline_path is not None:
+        _preflight_output_path(
+            Path(save_baseline_path),
+            ledger=ledger,
+            protected_inputs=protected_inputs,
+            create_parent=True,
+        )
 
     estimate_record = ledger.record_pre_run_estimate(estimate, dry_run=False)
     ledger.require_estimate_fits_headroom(estimate_record)
@@ -1768,7 +1891,7 @@ async def run(
         for case in manifest["cases"]:
             results.append(await evaluate_real_import_case(extractor, case, guard=guard))
 
-    overall = summarize(args.label or runtime_config.primary_model, results)
+    overall = summarize(validated_label or runtime_config.primary_model, results)
     snap_after = ledger.snapshot()
     report: dict[str, Any] = {
         "report_version": "hafa-real-import-eval-v2",
@@ -1810,6 +1933,7 @@ async def run(
         / f"real-import-eval-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.json"
     )
     assert_safe_report_output_path(output, ledger)
+    output.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
     output.write_text(rendered, encoding="utf-8")
     if save_baseline_path is not None:
@@ -1839,7 +1963,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--max-frame-count",
         type=int,
-        default=int(os.environ.get("VIDEO_FRAME_MAX_COUNT", DEFAULT_MAX_FRAME_COUNT)),
+        default=None,
     )
     parser.add_argument("--max-slide-count", type=int, default=MAX_SLIDESHOW_IMAGES)
     parser.add_argument("--vision-detail", choices=sorted(ALLOWED_VISION_DETAILS), default="high")

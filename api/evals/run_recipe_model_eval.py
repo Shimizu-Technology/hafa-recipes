@@ -8,6 +8,7 @@ import base64
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import statistics
@@ -25,6 +26,7 @@ from PIL import Image, ImageDraw, ImageFont
 from evals.phase_budget import (
     ALLOWED_VISION_DETAILS,
     PHASE_HARD_CAP_MICROUSD,
+    BudgetPricingError,
     CallBudgetSpec,
     PhaseBudgetError,
     PhaseBudgetLedger,
@@ -95,6 +97,198 @@ _WORD_NUMBERS = {
     "quarter": 0.25,
     "third": 1.0 / 3.0,
 }
+_WHOLE_WORD_NUMBERS = {
+    key: value for key, value in _WORD_NUMBERS.items() if key not in {"half", "quarter", "third"}
+}
+_FRACTION_WORDS = {
+    "half": 0.5,
+    "halves": 0.5,
+    "quarter": 0.25,
+    "quarters": 0.25,
+    "fourth": 0.25,
+    "fourths": 0.25,
+    "third": 1.0 / 3.0,
+    "thirds": 1.0 / 3.0,
+    "eighth": 0.125,
+    "eighths": 0.125,
+}
+_SINGULAR_OVERRIDES = {
+    "leaves": "leaf",
+    "halves": "half",
+}
+_INGREDIENT_MODIFIER_TOKENS = frozenset(
+    {
+        "melted",
+        "unsalted",
+        "salted",
+        "cold",
+        "warm",
+        "hot",
+        "softened",
+        "chilled",
+        "room",
+        "temperature",
+        "ice",
+        "iced",
+        "boiling",
+        "frozen",
+        "thawed",
+        "refrigerated",
+        "cooked",
+        "uncooked",
+        "raw",
+        "fresh",
+        "freshly",
+        "ripe",
+        "overripe",
+        "unripe",
+        "grated",
+        "chopped",
+        "minced",
+        "diced",
+        "sliced",
+        "crushed",
+        "shredded",
+        "julienned",
+        "cubed",
+        "mashed",
+        "pureed",
+        "beaten",
+        "whisked",
+        "peeled",
+        "unpeeled",
+        "deveined",
+        "trimmed",
+        "rinsed",
+        "drained",
+        "toasted",
+        "roasted",
+        "grilled",
+        "baked",
+        "steamed",
+        "boiled",
+        "fried",
+        "sauteed",
+        "smoked",
+        "cured",
+        "dried",
+        "dry",
+        "canned",
+        "jarred",
+        "ground",
+        "powder",
+        "powdered",
+        "puree",
+        "paste",
+        "extract",
+        "cracked",
+        "flaked",
+        "pitted",
+        "seeded",
+        "seedless",
+        "cored",
+        "halved",
+        "quartered",
+        "boneless",
+        "skinless",
+        "divided",
+        "packed",
+        "sifted",
+        "granulated",
+        "unbleached",
+        "bleached",
+        "all",
+        "purpose",
+        "whole",
+        "extra",
+        "virgin",
+        "pure",
+        "organic",
+        "plain",
+        "sweet",
+        "unsweetened",
+        "sweetened",
+        "reduced",
+        "low",
+        "sodium",
+        "kosher",
+        "sea",
+        "table",
+        "coarse",
+        "coarsely",
+        "fine",
+        "finely",
+        "thin",
+        "thinly",
+        "thick",
+        "roughly",
+        "lightly",
+        "heavily",
+        "large",
+        "medium",
+        "small",
+        "baby",
+        "mini",
+        "jumbo",
+        "tall",
+        "short",
+        "long",
+        "grain",
+        "jasmine",
+        "basmati",
+        "neutral",
+        "cooking",
+        "light",
+        "dark",
+        "soft",
+        "firm",
+        "fillet",
+        "wedge",
+        "slice",
+        "piece",
+        "chunk",
+        "cube",
+        "clove",
+        "stalk",
+        "sprig",
+        "leaf",
+        "bunch",
+        "head",
+        "breast",
+        "thigh",
+        "wing",
+        "leg",
+        "strip",
+        "floret",
+        "kernel",
+        "pod",
+        "stick",
+        "pat",
+        "pinch",
+        "dash",
+        "splash",
+        "squeeze",
+        "zest",
+        "for",
+        "garnish",
+        "to",
+        "taste",
+        "optional",
+        "as",
+        "needed",
+        "desired",
+        "or",
+        "plus",
+        "more",
+        "serving",
+        "serve",
+        "with",
+        "of",
+        "the",
+        "a",
+        "an",
+    }
+)
 _UNIT_ALIASES = {
     "c": "cup",
     "cup": "cup",
@@ -245,6 +439,31 @@ def parse_quantity_and_unit(
     words = normalize(text).split()
     if not words:
         return None, unit
+    # Parse mixed word numbers like "one and a half cups" or "two and one quarter cups".
+    if (
+        len(words) >= 4
+        and words[0] in _WHOLE_WORD_NUMBERS
+        and words[1] == "and"
+        and words[2] in _WHOLE_WORD_NUMBERS
+        and words[3] in _FRACTION_WORDS
+    ):
+        value = _WHOLE_WORD_NUMBERS[words[0]] + _WHOLE_WORD_NUMBERS[words[2]] * _FRACTION_WORDS[words[3]]
+        trailing_unit = normalize_unit(" ".join(words[4:])) if len(words) > 4 else None
+        return (value, value), unit or trailing_unit
+    if (
+        len(words) >= 3
+        and words[0] in _WHOLE_WORD_NUMBERS
+        and words[1] == "and"
+        and words[2] in _FRACTION_WORDS
+    ):
+        value = _WHOLE_WORD_NUMBERS[words[0]] + _FRACTION_WORDS[words[2]]
+        trailing_unit = normalize_unit(" ".join(words[3:])) if len(words) > 3 else None
+        return (value, value), unit or trailing_unit
+    # Parse compound word fractions like "one half cup", "one quarter cup", "three quarters cup".
+    if len(words) >= 2 and words[0] in _WHOLE_WORD_NUMBERS and words[1] in _FRACTION_WORDS:
+        value = _WHOLE_WORD_NUMBERS[words[0]] * _FRACTION_WORDS[words[1]]
+        trailing_unit = normalize_unit(" ".join(words[2:])) if len(words) > 2 else None
+        return (value, value), unit or trailing_unit
     if words[0] in _WORD_NUMBERS:
         value = _WORD_NUMBERS[words[0]]
         trailing_unit = normalize_unit(" ".join(words[1:])) if len(words) > 1 else None
@@ -294,6 +513,48 @@ def _extracted_ingredient_dicts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
     return items
 
 
+def _singularize_token(token: str) -> str:
+    if token in _SINGULAR_OVERRIDES:
+        return _SINGULAR_OVERRIDES[token]
+    if len(token) > 4 and token.endswith("ies"):
+        return token[:-3] + "y"
+    if len(token) > 3 and token.endswith(("ches", "shes", "xes", "zes", "oes")):
+        return token[:-2]
+    if len(token) > 3 and token.endswith("s") and not token.endswith(("ss", "us", "is")):
+        return token[:-1]
+    return token
+
+
+def _ingredient_tokens(name: str) -> tuple[str, ...]:
+    return tuple(_singularize_token(token) for token in normalize(name).split())
+
+
+def ingredients_match(actual_name: str, expected_name: str) -> bool:
+    """Match ingredient identities while rejecting distinct compound substitutions."""
+
+    actual_tokens = _ingredient_tokens(actual_name)
+    expected_tokens = _ingredient_tokens(expected_name)
+    if not actual_tokens or not expected_tokens:
+        return False
+    if actual_tokens == expected_tokens:
+        return True
+    exp_width = len(expected_tokens)
+    if exp_width <= len(actual_tokens):
+        for idx in range(len(actual_tokens) - exp_width + 1):
+            if actual_tokens[idx : idx + exp_width] == expected_tokens:
+                extra = actual_tokens[:idx] + actual_tokens[idx + exp_width :]
+                if all(tok in _INGREDIENT_MODIFIER_TOKENS for tok in extra):
+                    return True
+    act_width = len(actual_tokens)
+    if act_width <= len(expected_tokens):
+        for idx in range(len(expected_tokens) - act_width + 1):
+            if expected_tokens[idx : idx + act_width] == actual_tokens:
+                omitted = expected_tokens[:idx] + expected_tokens[idx + act_width :]
+                if all(tok in _INGREDIENT_MODIFIER_TOKENS for tok in omitted):
+                    return True
+    return False
+
+
 def _find_matching_ingredient(
     ingredients: list[dict[str, Any]],
     expected_name: str,
@@ -308,8 +569,7 @@ def _find_matching_ingredient(
         (
             ing
             for ing in ingredients
-            if (name := normalize(str(ing.get("name") or "")))
-            and (target in name or name in target)
+            if ingredients_match(str(ing.get("name") or ""), expected_name)
         ),
         None,
     )
@@ -367,7 +627,9 @@ def score_quantities(case: dict[str, Any], recipe: dict[str, Any] | None) -> dic
             "expected_unstated_quantity_count": expected_unstated,
             "matched_quantity_count": 0,
             "matched_flexible_quantity_count": 0,
-            "missed_expected_quantity_count": expected_stated,
+            "missed_stated_quantity_count": expected_stated,
+            "missed_flexible_quantity_count": expected_flexible,
+            "missed_expected_quantity_count": expected_stated + expected_flexible,
             "wrong_quantity_count": 0,
             "invented_expected_quantity_count": 0,
             "quantity_match_rate": 0.0 if expected_stated else None,
@@ -385,7 +647,8 @@ def score_quantities(case: dict[str, Any], recipe: dict[str, Any] | None) -> dic
     extracted_ingredients = _extracted_ingredient_dicts(recipe)
     matched_stated = 0
     matched_flexible = 0
-    missed_expected = 0
+    missed_stated = 0
+    missed_flexible = 0
     wrong_quantity = 0
     invented_expected = 0
 
@@ -402,16 +665,20 @@ def score_quantities(case: dict[str, Any], recipe: dict[str, Any] | None) -> dic
                 elif parsed_num is not None:
                     wrong_quantity += 1
                 else:
-                    missed_expected += 1
+                    missed_flexible += 1
             else:
-                missed_expected += 1
+                missed_flexible += 1
             continue
 
         if is_missing_quantity(expected_item.get("quantity")):
             if matched_ing is not None:
                 has_source_qty = not is_missing_quantity(matched_ing.get("quantity"))
                 has_flex = _has_explicit_flexible_quantity(matched_ing)
-                if has_source_qty or has_flex:
+                has_unexpected_unit = (
+                    is_missing_quantity(expected_item.get("unit"))
+                    and normalize_unit(matched_ing.get("unit")) is not None
+                )
+                if has_source_qty or has_flex or has_unexpected_unit:
                     invented_expected += 1
             continue
 
@@ -420,7 +687,7 @@ def score_quantities(case: dict[str, Any], recipe: dict[str, Any] | None) -> dic
             is_missing_quantity(matched_ing.get("quantity"))
             and not _has_explicit_flexible_quantity(matched_ing)
         ):
-            missed_expected += 1
+            missed_stated += 1
             continue
 
         exp_num, exp_unit = parse_quantity_and_unit(
@@ -465,14 +732,16 @@ def score_quantities(case: dict[str, Any], recipe: dict[str, Any] | None) -> dic
         "expected_unstated_quantity_count": expected_unstated,
         "matched_quantity_count": matched_stated,
         "matched_flexible_quantity_count": matched_flexible,
-        "missed_expected_quantity_count": missed_expected,
+        "missed_stated_quantity_count": missed_stated,
+        "missed_flexible_quantity_count": missed_flexible,
+        "missed_expected_quantity_count": missed_stated + missed_flexible,
         "wrong_quantity_count": wrong_quantity,
         "invented_expected_quantity_count": invented_expected,
         "quantity_match_rate": (
             round(matched_stated / expected_stated, 4) if expected_stated > 0 else None
         ),
         "expected_missing_amount_rate": (
-            round(missed_expected / expected_stated, 4) if expected_stated > 0 else None
+            round(missed_stated / expected_stated, 4) if expected_stated > 0 else None
         ),
     }
 
@@ -556,7 +825,12 @@ def build_messages(
     elif modality == "video_frames":
         content = []
         pages = case["pages"]
-        timestamps = case.get("frame_timestamps") or [float(i * 5) for i in range(len(pages))]
+        raw_timestamps = case.get("frame_timestamps")
+        timestamps = (
+            raw_timestamps
+            if raw_timestamps is not None
+            else [float(i * 5) for i in range(len(pages))]
+        )
         for page, ts in zip(pages, timestamps, strict=True):
             content.append({"type": "text", "text": f"VIDEO FRAME @ {ts:.2f} SECONDS"})
             content.append(
@@ -641,15 +915,18 @@ def score_recipe(case: dict[str, Any], recipe: object) -> dict[str, Any]:
     schema_valid = bool(title and ingredients and steps)
     expected = case["expected"]
     checks = [term in title for term in map(normalize, expected["title_terms"])]
-    checks.extend(contains_term(ingredients, term) for term in expected["ingredients"])
+    checks.extend(
+        any(ingredients_match(ing, term) for ing in ingredients)
+        for term in expected["ingredients"]
+    )
     checks.extend(contains_term(steps, term) for term in expected["step_terms"])
     completeness = sum(checks) / len(checks) if checks else 0.0
 
-    expected_ingredients = [normalize(item) for item in expected["ingredients"]]
     hallucinations = sum(
         1
         for ingredient in ingredients
-        if ingredient and not contains_term(expected_ingredients, ingredient)
+        if ingredient
+        and not any(ingredients_match(ingredient, expected_term) for expected_term in expected["ingredients"])
     )
     invented_quantities = 0
     if case.get("must_not_invent_quantities"):
@@ -676,12 +953,51 @@ def score_recipe(case: dict[str, Any], recipe: object) -> dict[str, Any]:
     }
 
 
+def validate_expected_block(case_id: str, expected: Any) -> None:
+    """Validate all scoring fields required by score_recipe and score_quantities before dispatch."""
+
+    if not isinstance(expected, dict):
+        raise ValueError(f"{case_id}: missing expected block")
+    for field_name in ("title_terms", "ingredients", "step_terms"):
+        terms = expected.get(field_name)
+        if not isinstance(terms, list) or not all(
+            isinstance(item, str) and item.strip() for item in terms
+        ):
+            raise ValueError(f"{case_id}: expected.{field_name} must be a list of non-empty strings")
+    quantities = expected.get("quantities")
+    if not isinstance(quantities, list) or not quantities:
+        raise ValueError(f"{case_id}: expected.quantities must be a non-empty list")
+    for entry in quantities:
+        if not isinstance(entry, dict) or not str(entry.get("ingredient") or "").strip():
+            raise ValueError(f"{case_id}: each expected.quantities entry needs an ingredient")
+        if entry.get("quantity") is not None and not isinstance(entry.get("quantity"), str):
+            raise ValueError(f"{case_id}: expected quantity must be a string or null")
+        if entry.get("unit") is not None and not isinstance(entry.get("unit"), str):
+            raise ValueError(f"{case_id}: expected unit must be a string or null")
+
+
+def validate_must_not_invent_quantities(case_id: str, raw: Any) -> None:
+    """Validate optional must_not_invent_quantities rule before estimation or fingerprinting."""
+
+    if raw is None:
+        return
+    if not isinstance(raw, list) or not all(isinstance(item, str) and item.strip() for item in raw):
+        raise ValueError(f"{case_id}: must_not_invent_quantities must be a list of non-empty strings")
+
+
 def validate_dataset(
     dataset: dict[str, Any],
     *,
     required_categories: frozenset[str] = REQUIRED_GOLDEN_CATEGORIES,
 ) -> None:
     """Validate synthetic golden dataset structure, categories, and expected quantity specs."""
+
+    if not isinstance(dataset, dict):
+        raise ValueError("Dataset root must be a JSON object")
+    if not isinstance(dataset.get("dataset_version"), str) or not dataset["dataset_version"].strip():
+        raise ValueError("Dataset requires a non-empty string dataset_version")
+    if not isinstance(dataset.get("privacy"), str) or not dataset["privacy"].strip():
+        raise ValueError("Dataset requires a non-empty string privacy declaration")
 
     cases = dataset.get("cases")
     if not isinstance(cases, list) or not cases:
@@ -695,28 +1011,34 @@ def validate_dataset(
         raise ValueError(f"Dataset is missing required categories: {missing}")
 
     for case in cases:
+        case_id = case["id"]
         modality = case.get("modality")
         if modality not in ALLOWED_MODALITIES:
-            raise ValueError(f"{case['id']}: unsupported modality {modality!r}")
+            raise ValueError(f"{case_id}: unsupported modality {modality!r}")
         if modality == "text" and not str(case.get("source_text") or "").strip():
-            raise ValueError(f"{case['id']}: text modality requires source_text")
+            raise ValueError(f"{case_id}: text modality requires source_text")
         if modality != "text":
             pages = case.get("pages")
             if not isinstance(pages, list) or not pages:
-                raise ValueError(f"{case['id']}: {modality} modality requires non-empty pages")
-        expected = case.get("expected")
-        if not isinstance(expected, dict):
-            raise ValueError(f"{case['id']}: missing expected block")
-        quantities = expected.get("quantities")
-        if not isinstance(quantities, list) or not quantities:
-            raise ValueError(f"{case['id']}: expected.quantities must be a non-empty list")
-        for entry in quantities:
-            if not isinstance(entry, dict) or not str(entry.get("ingredient") or "").strip():
-                raise ValueError(f"{case['id']}: each expected.quantities entry needs an ingredient")
-            if entry.get("quantity") is not None and not isinstance(entry.get("quantity"), str):
-                raise ValueError(f"{case['id']}: expected quantity must be a string or null")
-            if entry.get("unit") is not None and not isinstance(entry.get("unit"), str):
-                raise ValueError(f"{case['id']}: expected unit must be a string or null")
+                raise ValueError(f"{case_id}: {modality} modality requires non-empty pages")
+            if modality == "video_frames" and case.get("frame_timestamps") is not None:
+                timestamps = case["frame_timestamps"]
+                if not isinstance(timestamps, list) or len(timestamps) != len(pages):
+                    raise ValueError(
+                        f"{case_id}: frame_timestamps must be a list matching len(pages) ({len(pages)})"
+                    )
+                for ts in timestamps:
+                    if (
+                        isinstance(ts, bool)
+                        or type(ts) not in {int, float}
+                        or not math.isfinite(ts)
+                        or ts < 0
+                    ):
+                        raise ValueError(
+                            f"{case_id}: frame_timestamps entries must be finite non-negative numbers"
+                        )
+        validate_expected_block(case_id, case.get("expected"))
+        validate_must_not_invent_quantities(case_id, case.get("must_not_invent_quantities"))
 
 
 def build_case_budget_spec(
@@ -823,15 +1145,34 @@ def _extract_cache_write_tokens(response: Any) -> int | None:
         direct = usage.get("cache_creation_input_tokens")
         if direct is not None:
             return direct
-        details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
-        return details.get("cache_write_tokens") if isinstance(details, dict) else None
+        for key in ("prompt_tokens_details", "input_tokens_details"):
+            if key in usage and usage[key] is not None:
+                details = usage[key]
+                if not isinstance(details, dict):
+                    raise BudgetPricingError(
+                        f"Malformed provider usage {key}: expected object, got {type(details).__name__}"
+                    )
+                value = details.get("cache_write_tokens")
+                if value is not None:
+                    return value
+        return None
     direct = getattr(usage, "cache_creation_input_tokens", None)
     if direct is not None:
         return direct
-    details = getattr(usage, "prompt_tokens_details", None) or getattr(
-        usage, "input_tokens_details", None
-    )
-    return getattr(details, "cache_write_tokens", None) if details is not None else None
+    for attr in ("prompt_tokens_details", "input_tokens_details"):
+        details = getattr(usage, attr, None)
+        if details is not None:
+            if isinstance(details, dict):
+                value = details.get("cache_write_tokens")
+            elif isinstance(details, (str, bytes, int, float, bool, list, tuple, set)):
+                raise BudgetPricingError(
+                    f"Malformed provider usage {attr}: expected object, got {type(details).__name__}"
+                )
+            else:
+                value = getattr(details, "cache_write_tokens", None)
+            if value is not None:
+                return value
+    return None
 
 
 async def evaluate_case(
@@ -860,6 +1201,12 @@ async def evaluate_case(
     )
     started = time.perf_counter()
     async with ledger.guarded_call(spec, run_id=run_id, entry_point=ENTRY_POINT) as lease:
+        usage: dict[str, Any] = {
+            "input_tokens": None,
+            "cached_input_tokens": None,
+            "output_tokens": None,
+            "reasoning_tokens": None,
+        }
         try:
             response = await client.chat.completions.create(
                 model=model,
@@ -867,6 +1214,7 @@ async def evaluate_case(
                 reasoning_effort=reasoning_effort,
                 response_format=RECIPE_RESPONSE_FORMAT,
                 max_completion_tokens=max_completion_tokens,
+                service_tier="default",
             )
             latency_ms = round((time.perf_counter() - started) * 1000)
             usage = extract_token_usage(response)
@@ -880,7 +1228,18 @@ async def evaluate_case(
                 cache_write_input_tokens=_extract_cache_write_tokens(response),
                 billing_tier=reported_tier,
             )
-            message = response.choices[0].message
+            choices = getattr(response, "choices", None)
+            if not choices:
+                return {
+                    "case_id": case["id"],
+                    "category": case["category"],
+                    "latency_ms": latency_ms,
+                    **usage,
+                    "estimated_cost_microusd": cost,
+                    "error_code": "empty_choices",
+                    **score_recipe(case, None),
+                }
+            message = choices[0].message
             raw = message.content or ""
             if getattr(message, "refusal", None):
                 raise ModelRefusal("model_refusal")
@@ -914,6 +1273,21 @@ async def evaluate_case(
                 "error_code": "model_refusal",
                 **score_recipe(case, None),
             }
+        except Exception as exc:
+            if not lease.settled:
+                raise
+            return {
+                "case_id": case["id"],
+                "category": case["category"],
+                "latency_ms": round((time.perf_counter() - started) * 1000),
+                "input_tokens": usage["input_tokens"],
+                "cached_input_tokens": usage["cached_input_tokens"],
+                "output_tokens": usage["output_tokens"],
+                "reasoning_tokens": usage["reasoning_tokens"],
+                "estimated_cost_microusd": lease.actual_microusd,
+                "error_code": f"post_settlement_{type(exc).__name__.lower()}",
+                **score_recipe(case, None),
+            }
 
 
 def summarize(model: str, results: list[dict[str, Any]]) -> dict[str, Any]:
@@ -940,6 +1314,13 @@ def summarize(model: str, results: list[dict[str, Any]]) -> dict[str, Any]:
     total_matched = sum(result.get("matched_quantity_count", 0) for result in results)
     total_matched_flexible = sum(
         result.get("matched_flexible_quantity_count", 0) for result in results
+    )
+    total_missed_stated = sum(
+        result.get("missed_stated_quantity_count", result.get("missed_expected_quantity_count", 0))
+        for result in results
+    )
+    total_missed_flexible = sum(
+        result.get("missed_flexible_quantity_count", 0) for result in results
     )
     total_missed_expected = sum(result.get("missed_expected_quantity_count", 0) for result in results)
     total_wrong = sum(result.get("wrong_quantity_count", 0) for result in results)
@@ -983,6 +1364,8 @@ def summarize(model: str, results: list[dict[str, Any]]) -> dict[str, Any]:
         "total_expected_unstated_quantities": total_expected_unstated,
         "total_matched_quantities": total_matched,
         "total_matched_flexible_quantities": total_matched_flexible,
+        "total_missed_stated_quantities": total_missed_stated,
+        "total_missed_flexible_quantities": total_missed_flexible,
         "total_missed_expected_quantities": total_missed_expected,
         "total_wrong_quantities": total_wrong,
         "total_invented_quantities": total_invented,
@@ -990,7 +1373,7 @@ def summarize(model: str, results: list[dict[str, Any]]) -> dict[str, Any]:
             round(total_matched / total_expected_stated, 4) if total_expected_stated > 0 else None
         ),
         "expected_missing_amount_rate": (
-            round(total_missed_expected / total_expected_stated, 4)
+            round(total_missed_stated / total_expected_stated, 4)
             if total_expected_stated > 0
             else None
         ),
@@ -1035,10 +1418,15 @@ def _ensure_eval_settings_env() -> None:
             os.environ.setdefault(name, value)
 
 
-def print_estimate(estimate: RunEstimate, remaining_microusd: int) -> None:
+def print_estimate(
+    estimate: RunEstimate,
+    remaining_microusd: int,
+    *,
+    halted: bool = False,
+) -> None:
     """Print pre-run estimate against remaining phase headroom before any paid call."""
 
-    fits = estimate.estimated_worst_case_microusd <= remaining_microusd
+    fits = (not halted) and (estimate.estimated_worst_case_microusd <= remaining_microusd)
     print(
         f"Pre-run estimate [{estimate.entry_point}]: {estimate.cases_count} cases x "
         f"{len(estimate.models)} model(s) ({', '.join(estimate.models)})"
@@ -1054,6 +1442,36 @@ def print_estimate(estimate: RunEstimate, remaining_microusd: int) -> None:
         f"  remaining_phase_headroom={format_usd(remaining_microusd)} "
         f"fits_headroom={fits}"
     )
+
+
+def _preflight_output_path(
+    output_path: Path,
+    *,
+    ledger: PhaseBudgetLedger,
+    protected_inputs: tuple[Path, ...] = (),
+    create_parent: bool = False,
+) -> Path:
+    """Verify report output path is safe, distinct from inputs, and has a valid parent directory."""
+
+    resolved = assert_safe_report_output_path(output_path, ledger)
+    for input_path in protected_inputs:
+        if resolved == Path(input_path).expanduser().resolve(strict=False):
+            raise ValueError(
+                f"Refusing to overwrite input file with report output: {resolved}"
+            )
+    if resolved.exists() and resolved.is_dir():
+        raise IsADirectoryError(f"Report output path is an existing directory: {resolved}")
+    parent = resolved.parent
+    for ancestor in (parent, *parent.parents):
+        if ancestor.exists():
+            if not ancestor.is_dir():
+                raise NotADirectoryError(
+                    f"Report output parent cannot be created because {ancestor} is not a directory"
+                )
+            break
+    if create_parent:
+        parent.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 async def run(
@@ -1076,8 +1494,19 @@ async def run(
         )
         return None
 
+    if args.retries != 0:
+        raise ValueError(
+            "--retries must be 0 in recipe golden eval (SDK retries are disabled and "
+            "ledger-guarded retries are not implemented)"
+        )
+
     if args.output is not None:
-        assert_safe_report_output_path(args.output, ledger)
+        _preflight_output_path(
+            args.output,
+            ledger=ledger,
+            protected_inputs=(args.dataset,),
+            create_parent=not args.dry_run,
+        )
 
     dataset = json.loads(args.dataset.read_text(encoding="utf-8"))
     validate_dataset(dataset)
@@ -1101,7 +1530,11 @@ async def run(
         vision_detail=vision_detail,
     )
     snap_before = ledger.snapshot()
-    print_estimate(estimate, snap_before.remaining_microusd)
+    print_estimate(
+        estimate,
+        snap_before.remaining_microusd,
+        halted=snap_before.halted or snap_before.in_flight_reservations > 0,
+    )
 
     if args.dry_run:
         if args.record_estimate:
@@ -1180,6 +1613,7 @@ async def run(
         or REPORTS / f"recipe-model-comparison-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.json"
     )
     assert_safe_report_output_path(output, ledger)
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(f"Wrote privacy-bounded comparison report: {output}")
     for model_report in reports:

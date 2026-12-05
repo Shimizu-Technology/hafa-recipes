@@ -60,23 +60,72 @@ LEDGER_FILENAME = "recipes-p2-eval-budget.json"
 LEDGER_ENV_VAR = "RECIPES_PHASE2_BUDGET_PATH"
 
 
+class PhaseBudgetError(RuntimeError):
+    """Base error for phase-wide evaluation budget enforcement."""
+
+
+class BudgetCapExceededError(PhaseBudgetError):
+    """Raised when a pre-run estimate or per-call reservation exceeds remaining headroom."""
+
+
+class BudgetHaltedError(PhaseBudgetError):
+    """Raised when the phase ledger has been halted due to an accounting surprise."""
+
+
+class BudgetOverrunError(BudgetHaltedError, BudgetCapExceededError):
+    """Raised when a completed call settles above its pre-call reservation or phase cap."""
+
+
+class BudgetPricingError(PhaseBudgetError):
+    """Raised when a paid call cannot be priced reliably."""
+
+
+class BudgetRecordError(PhaseBudgetError):
+    """Raised when the cumulative spend/reservation ledger is missing, corrupt, or unwritable."""
+
+
+class _PostReplaceFsyncError(BudgetRecordError):
+    """Internal signal that os.replace published a file before its directory fsync failed."""
+
+
+class BudgetReconciliationError(BudgetHaltedError, BudgetRecordError):
+    """Raised when durable budget state is missing, replaced, tampered, or still in-flight."""
+
+
+class BudgetModelMismatchError(BudgetHaltedError, BudgetPricingError):
+    """Raised when the provider's served model or billing tier does not match the reserved route."""
+
+
 def _os_home_dir() -> Path:
     """Resolve the OS user home directory without honoring HOME overrides on POSIX."""
 
     try:
         import pwd
-
-        return Path(pwd.getpwuid(os.getuid()).pw_dir)
-    except Exception:
+    except ImportError:
         return Path.home()
+    try:
+        pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+    except Exception as exc:
+        raise BudgetRecordError(
+            f"Could not resolve OS home directory for uid {os.getuid()}: {exc}"
+        ) from exc
+    if not isinstance(pw_dir, str) or not pw_dir.strip():
+        raise BudgetRecordError(
+            f"OS account entry for uid {os.getuid()} returned an empty home directory"
+        )
+    return Path(pw_dir)
+
+
+def _canonicalize_ledger_path(candidate: Path) -> Path:
+    """Resolve parent directories without following a symlink on the ledger leaf itself."""
+
+    return candidate.parent.resolve(strict=False) / candidate.name
 
 
 def default_ledger_path() -> Path:
     """Return the single hard-coded canonical phase-2 ledger path across all worktrees."""
 
-    return (_os_home_dir() / ".local" / "state" / "hafa-recipes" / LEDGER_FILENAME).resolve(
-        strict=False
-    )
+    return _canonicalize_ledger_path(_os_home_dir() / ".local" / "state" / "hafa-recipes" / LEDGER_FILENAME)
 
 
 DEFAULT_LEDGER_PATH = default_ledger_path()
@@ -186,38 +235,6 @@ _ALLOWED_KINDS = frozenset({"model", "vision", "transcription"})
 _ALLOWED_STATUSES = frozenset({"reserved", "settled", "unresolved"})
 
 
-class PhaseBudgetError(RuntimeError):
-    """Base error for phase-wide evaluation budget enforcement."""
-
-
-class BudgetCapExceededError(PhaseBudgetError):
-    """Raised when a pre-run estimate or per-call reservation exceeds remaining headroom."""
-
-
-class BudgetHaltedError(PhaseBudgetError):
-    """Raised when the phase ledger has been halted due to an accounting surprise."""
-
-
-class BudgetOverrunError(BudgetHaltedError, BudgetCapExceededError):
-    """Raised when a completed call settles above its pre-call reservation or phase cap."""
-
-
-class BudgetPricingError(PhaseBudgetError):
-    """Raised when a paid call cannot be priced reliably."""
-
-
-class BudgetRecordError(PhaseBudgetError):
-    """Raised when the cumulative spend/reservation ledger is missing, corrupt, or unwritable."""
-
-
-class BudgetReconciliationError(BudgetHaltedError, BudgetRecordError):
-    """Raised when durable budget state is missing, replaced, tampered, or still in-flight."""
-
-
-class BudgetModelMismatchError(BudgetHaltedError, BudgetPricingError):
-    """Raised when the provider's served model or billing tier does not match the reserved route."""
-
-
 def format_usd(microusd: int) -> str:
     """Format integer microUSD with six decimal places for exact reporting."""
 
@@ -231,7 +248,7 @@ def _resolve_absolute_ledger_path(raw: str | Path, *, source: str) -> Path:
         raise BudgetRecordError(
             f"{source} must be an absolute path so all worktrees share one canonical ledger"
         )
-    return candidate.resolve(strict=False)
+    return _canonicalize_ledger_path(candidate)
 
 
 def assert_safe_report_output_path(
@@ -284,6 +301,22 @@ def _fsync_directory(directory: Path) -> None:
         os.fsync(dir_fd)
     finally:
         os.close(dir_fd)
+
+
+def _mkdir_parents_durable(directory: Path) -> None:
+    """Create missing directories and fsync each newly created directory's parent."""
+
+    missing: list[Path] = []
+    current = directory
+    while not current.exists():
+        missing.append(current)
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    for path_to_create in reversed(missing):
+        path_to_create.mkdir(exist_ok=True)
+        _fsync_directory(path_to_create.parent)
 
 
 def _strict_non_negative_int(value: object, name: str) -> int:
@@ -462,34 +495,41 @@ def _resolve_single_model_pricing(
     pricing: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Decimal]:
     source_table = pricing if pricing is not None else _configured_model_pricing()
-    configured_match = _lookup_pricing_entry(normalized, source_table)
+    exact_configured = source_table.get(normalized)
+    stripped = _strip_snapshot(normalized)
+    family_configured = source_table.get(stripped) if stripped != normalized else None
     floor_match = _lookup_pricing_entry(normalized, DEFAULT_MODEL_PRICING)
 
     if pricing is None and floor_match is None:
         raise BudgetPricingError(
             f"Model {normalized!r} is not in the supported phase-2 pricing catalog"
         )
-    if configured_match is None and (pricing is not None or floor_match is None):
+    if (
+        exact_configured is None
+        and family_configured is None
+        and (pricing is not None or floor_match is None)
+    ):
         raise BudgetPricingError(f"Model {normalized!r} has no configured pricing")
 
-    configured = configured_match[1] if configured_match is not None else {}
+    configured_entries = [entry for entry in (exact_configured, family_configured) if entry is not None]
     floor = floor_match[1] if floor_match is not None else {}
 
-    if "billing_tier" in configured:
-        _validate_billing_tier(configured["billing_tier"])
+    for entry in configured_entries:
+        if "billing_tier" in entry:
+            _validate_billing_tier(entry["billing_tier"])
 
     if kind == "transcription":
-        if "audio_per_minute" not in configured and "audio_per_minute" not in floor:
+        if not any("audio_per_minute" in entry for entry in (*configured_entries, floor)):
             raise BudgetPricingError(f"Transcription model {normalized!r} has no audio_per_minute rate")
         rates: list[Decimal] = []
-        if "audio_per_minute" in configured:
-            rates.append(_strict_positive_decimal(configured["audio_per_minute"], "audio_per_minute"))
-        if "audio_per_minute" in floor:
-            rates.append(_strict_positive_decimal(floor["audio_per_minute"], "audio_per_minute"))
+        for entry in (*configured_entries, floor):
+            if "audio_per_minute" in entry:
+                rates.append(_strict_positive_decimal(entry["audio_per_minute"], "audio_per_minute"))
         return {"audio_per_minute": max(rates)}
 
-    if not ({"input_per_million", "output_per_million"} <= configured.keys()) and not (
-        {"input_per_million", "output_per_million"} <= floor.keys()
+    if not any(
+        {"input_per_million", "output_per_million"} <= entry.keys()
+        for entry in (*configured_entries, floor)
     ):
         raise BudgetPricingError(f"Model {normalized!r} is missing required token rates")
 
@@ -499,7 +539,7 @@ def _resolve_single_model_pricing(
     cache_write_candidates: list[Decimal] = []
     vision_multiplier_candidates: list[Decimal] = []
 
-    for table_entry in (configured, floor):
+    for table_entry in (*configured_entries, floor):
         if "input_per_million" in table_entry:
             input_candidates.append(
                 _strict_positive_decimal(table_entry["input_per_million"], "input_per_million")
@@ -563,9 +603,17 @@ def resolve_model_pricing(
         raise BudgetPricingError(f"Unsupported budget call kind: {kind!r}")
     _validate_billing_tier(billing_tier)
 
-    destinations = alias_destinations(model)
+    cleaned = model.strip()
+    destinations = alias_destinations(cleaned)
+    lookup_targets = (
+        (cleaned,)
+        if len(destinations) == 1
+        and cleaned != destinations[0]
+        and cleaned not in DOCUMENTED_MODEL_ALIASES
+        else destinations
+    )
     resolved_list = [
-        _resolve_single_model_pricing(dest, kind=kind, pricing=pricing) for dest in destinations
+        _resolve_single_model_pricing(dest, kind=kind, pricing=pricing) for dest in lookup_targets
     ]
     if len(resolved_list) == 1:
         return resolved_list[0]
@@ -1263,7 +1311,7 @@ class PhaseBudgetLedger:
     def _locked(self, *, create_parent: bool = False) -> Iterator[None]:
         try:
             if create_parent:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
+                _mkdir_parents_durable(self.path.parent)
             elif not self.path.parent.is_dir():
                 raise BudgetRecordError(
                     f"Budget ledger directory does not exist at {self.path.parent}; "
@@ -1286,7 +1334,13 @@ class PhaseBudgetLedger:
             finally:
                 os.close(lock_fd)
 
-    def _atomic_write_text(self, target: Path, payload: str) -> None:
+    def _atomic_write_text(
+        self,
+        target: Path,
+        payload: str,
+        *,
+        fsync_parent: bool = True,
+    ) -> None:
         tmp_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -1303,7 +1357,6 @@ class PhaseBudgetLedger:
                 os.fsync(tmp.fileno())
             os.replace(tmp_path, target)
             tmp_path = None
-            _fsync_directory(target.parent)
         except OSError as exc:
             if tmp_path is not None:
                 try:
@@ -1311,6 +1364,13 @@ class PhaseBudgetLedger:
                 except OSError:
                     pass
             raise BudgetRecordError(f"Could not persist budget file {target.name}: {exc}") from exc
+        if fsync_parent:
+            try:
+                _fsync_directory(target.parent)
+            except OSError as exc:
+                raise _PostReplaceFsyncError(
+                    f"Could not fsync directory for budget file {target.name}: {exc}"
+                ) from exc
 
     def _write_once_json(self, target: Path, obj: dict[str, Any]) -> None:
         payload = (json.dumps(obj, indent=2, sort_keys=True) + "\n").encode("utf-8")
@@ -1324,7 +1384,13 @@ class PhaseBudgetLedger:
         except OSError as exc:
             raise BudgetRecordError(f"Could not create provisioning record: {exc}") from exc
         try:
-            os.write(fd, payload)
+            view = memoryview(payload)
+            written = 0
+            while written < len(view):
+                chunk = os.write(fd, view[written:])
+                if chunk <= 0:
+                    raise OSError("Short write while creating provisioning record")
+                written += chunk
             os.fsync(fd)
         except OSError as exc:
             raise BudgetRecordError(f"Could not write provisioning record: {exc}") from exc
@@ -1360,7 +1426,7 @@ class PhaseBudgetLedger:
 
         with self._locked(create_parent=True):
             for existing in (self._provision_path, self.path, self._control_path):
-                if existing.exists():
+                if existing.exists() or existing.is_symlink():
                     raise BudgetRecordError(
                         f"Budget state already exists at {existing}; refusing to reinitialize. "
                         "If the ledger was renamed or removed, perform explicit manual "
@@ -1397,10 +1463,27 @@ class PhaseBudgetLedger:
                 "halted_at": None,
                 "in_flight": {},
             }
-            self._atomic_write_text(
-                self._control_path,
-                json.dumps(control, indent=2, sort_keys=True) + "\n",
-            )
+            try:
+                self._atomic_write_text(
+                    self._control_path,
+                    json.dumps(control, indent=2, sort_keys=True) + "\n",
+                )
+            except _PostReplaceFsyncError:
+                halted_control = {
+                    **control,
+                    "halted": True,
+                    "halt_reason": "Control directory fsync failed during ledger initialization",
+                    "halted_at": _utc_now(),
+                }
+                try:
+                    self._atomic_write_text(
+                        self._control_path,
+                        json.dumps(halted_control, indent=2, sort_keys=True) + "\n",
+                        fsync_parent=False,
+                    )
+                except BudgetRecordError:
+                    pass
+                raise
             return self._compute_snapshot(data, control)
 
     def _validate_provision(self, prov: object) -> dict[str, Any]:
@@ -1523,7 +1606,7 @@ class PhaseBudgetLedger:
             seen_charge_ids.add(charge_id)
 
             status = charge.get("status")
-            if status not in _ALLOWED_STATUSES:
+            if type(status) is not str or status not in _ALLOWED_STATUSES:
                 raise BudgetRecordError(f"Invalid charge status: {status!r}")
             reserved = charge.get("reserved_microusd")
             if type(reserved) is not int or reserved <= 0:
@@ -1608,6 +1691,14 @@ class PhaseBudgetLedger:
                 raise BudgetReconciliationError(
                     f"Could not read budget control record: {exc}"
                 ) from exc
+
+        if self.path.is_symlink():
+            reason = (
+                f"Budget ledger at {self.path} was replaced with a symlink "
+                f"(phase_id={prov['phase_id']}); phase halted pending explicit manual reconciliation"
+            )
+            self._persist_control_halt_locked(control, reason)
+            raise BudgetReconciliationError(reason)
 
         if not ledger_exists:
             reason = (
@@ -1704,12 +1795,12 @@ class PhaseBudgetLedger:
 
     def _save_locked(self, data: dict[str, Any], control: dict[str, Any]) -> BudgetSnapshot:
         snap = self._compute_snapshot(data, control)
-        data["hard_cap_microusd"] = snap.hard_cap_microusd
+        stored_cap = data["hard_cap_microusd"]
         data["charge_count"] = len(data["charges"])
         data["settled_microusd"] = snap.settled_microusd
         data["reserved_microusd"] = snap.reserved_microusd
         data["effective_committed_microusd"] = snap.effective_committed_microusd
-        data["remaining_microusd"] = snap.remaining_microusd
+        data["remaining_microusd"] = max(0, stored_cap - snap.effective_committed_microusd)
         payload = json.dumps(data, indent=2, sort_keys=True) + "\n"
         new_sha256 = hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -1723,10 +1814,28 @@ class PhaseBudgetLedger:
         updated_control["halted"] = bool(data["halted"] or control.get("halted", False))
         updated_control["halt_reason"] = data.get("halt_reason") or control.get("halt_reason")
         updated_control["halted_at"] = data.get("halted_at") or control.get("halted_at")
-        self._atomic_write_text(
-            self._control_path,
-            json.dumps(updated_control, indent=2, sort_keys=True) + "\n",
-        )
+        try:
+            self._atomic_write_text(
+                self._control_path,
+                json.dumps(updated_control, indent=2, sort_keys=True) + "\n",
+            )
+        except _PostReplaceFsyncError:
+            if not updated_control["halted"]:
+                halted_control = dict(updated_control)
+                halted_control["halted"] = True
+                halted_control["halt_reason"] = (
+                    f"Control directory fsync failed after publishing sequence {data['sequence']}"
+                )
+                halted_control["halted_at"] = halted_control.get("halted_at") or _utc_now()
+                try:
+                    self._atomic_write_text(
+                        self._control_path,
+                        json.dumps(halted_control, indent=2, sort_keys=True) + "\n",
+                        fsync_parent=False,
+                    )
+                except BudgetRecordError:
+                    pass
+            raise
         control.clear()
         control.update(updated_control)
         return self._compute_snapshot(data, control)
@@ -2044,9 +2153,14 @@ class PhaseBudgetLedger:
                 ) from exc
             raise
 
+        pricing_model = (
+            reported_model.strip()
+            if isinstance(reported_model, str) and reported_model.strip()
+            else served_model
+        )
         try:
             actual = actual_model_call_microusd(
-                served_model,
+                pricing_model,
                 input_tokens=input_tokens,
                 cached_input_tokens=cached_input_tokens,
                 output_tokens=output_tokens,
@@ -2100,9 +2214,14 @@ class PhaseBudgetLedger:
                 ) from exc
             raise
 
+        pricing_model = (
+            effective_reported.strip()
+            if isinstance(effective_reported, str) and effective_reported.strip()
+            else served_model
+        )
         try:
             actual = actual_transcription_call_microusd(
-                served_model,
+                pricing_model,
                 audio_seconds=audio_seconds,
                 billing_tier=served_tier,
                 pricing=pricing,

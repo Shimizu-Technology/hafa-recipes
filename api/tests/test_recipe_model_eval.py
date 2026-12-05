@@ -96,12 +96,16 @@ def test_golden_budget_spec_includes_response_format_schema_and_pinned_image_det
     assert spec_high.image_specs is not None
     assert len(spec_high.image_specs) == 2
     assert all(img.detail == "high" and (img.width, img.height) == (1200, 1600) for img in spec_high.image_specs)
-    assert all(img.detail == "low" for img in spec_low.image_specs or ())
+    assert spec_low.image_specs is not None
+    assert len(spec_low.image_specs) == 2
+    assert all(img.detail == "low" for img in spec_low.image_specs)
     assert spec_high.worst_case_microusd() > spec_low.worst_case_microusd()
 
     # Verify outgoing message payloads carry explicit detail.
     image_parts_high = [p for p in messages_high[1]["content"] if p.get("type") == "image_url"]
     image_parts_low = [p for p in messages_low[1]["content"] if p.get("type") == "image_url"]
+    assert len(image_parts_high) == 2
+    assert len(image_parts_low) == 2
     assert all(p["image_url"]["detail"] == "high" for p in image_parts_high)
     assert all(p["image_url"]["detail"] == "low" for p in image_parts_low)
 
@@ -389,6 +393,7 @@ async def test_golden_eval_init_ledger_dry_run_and_budgeted_execution_with_fake_
     assert first["task_success"] is True
     assert first["quantity_match_rate"] == 1.0
     assert create_mock.await_count == 1
+    assert create_mock.await_args.kwargs["service_tier"] == "default"
 
     with pytest.raises(BudgetCapExceededError):
         await evaluate_case(
@@ -655,7 +660,7 @@ async def test_manifest_fingerprint_verified_at_comparison_and_before_run(
 @pytest.mark.asyncio
 async def test_real_import_sanitized_logging_boundary_hides_sentinels_on_success_and_error(
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ):
     """End-to-end RecipeExtractor + sanitized boundary emits zero sentinels on success and error."""
@@ -780,11 +785,11 @@ async def test_real_import_sanitized_logging_boundary_hides_sentinels_on_success
     monkeypatch.setattr(llm_client.llm_service, "openai_api_key", "test-only-never-dispatched")
 
     real_extractor = extractor_mod.RecipeExtractor()
-    capsys.readouterr()  # Clear prior output.
+    capfd.readouterr()  # Clear prior output.
     with guard.patch_services():
         success_row = await evaluate_real_import_case(real_extractor, case, guard=guard)
 
-    success_captured = capsys.readouterr()
+    success_captured = capfd.readouterr()
     success_combined = success_captured.out + success_captured.err + json.dumps(success_row)
     assert success_row["extraction_success"] is True
     assert success_row["task_success"] is True
@@ -812,9 +817,9 @@ async def test_real_import_sanitized_logging_boundary_hides_sentinels_on_success
                 recipe=None,
             )
 
-    capsys.readouterr()
+    capfd.readouterr()
     error_row = await evaluate_real_import_case(_LeakyErrorExtractor(), case, guard=guard)
-    err_captured = capsys.readouterr()
+    err_captured = capfd.readouterr()
     err_combined = err_captured.out + err_captured.err + json.dumps(error_row)
     assert error_row["extraction_success"] is False
     assert error_row["error_code"] == "extraction_failed"
@@ -827,9 +832,9 @@ async def test_real_import_sanitized_logging_boundary_hides_sentinels_on_success
             print(f"Before raise: {url} {location}")
             raise RuntimeError(f"boom {url} {error_sentinel} {provider_sentinel}")
 
-    capsys.readouterr()
+    capfd.readouterr()
     raised_row = await evaluate_real_import_case(_RaisingExtractor(), case, guard=guard)
-    raised_captured = capsys.readouterr()
+    raised_captured = capfd.readouterr()
     raised_combined = raised_captured.out + raised_captured.err + json.dumps(raised_row)
     assert raised_row["extraction_success"] is False
     assert raised_row["error_code"] == "RuntimeError"
@@ -1060,3 +1065,567 @@ async def test_recovered_video_frame_failure_surfaces_sanitized_error_code(
     assert row_sanitized["extraction_success"] is True
     assert row_sanitized["error_code"] == "stage_failed"
     assert url_sentinel not in combined2
+
+
+def test_spoken_compound_fractions_and_ingredient_identity_scoring():
+    # Spoken fractions from kelaguen transcript parse before single leading number words.
+    assert parse_quantity_and_unit("one half cup", None) == ((0.5, 0.5), "cup")
+    assert parse_quantity_and_unit("one quarter cup", None) == ((0.25, 0.25), "cup")
+    assert parse_quantity_and_unit("three quarters cup", None) == ((0.75, 0.75), "cup")
+    assert parse_quantity_and_unit("one and a half cups", None) == ((1.5, 1.5), "cup")
+    assert parse_quantity_and_unit("half a teaspoon", None) == ((0.5, 0.5), "tsp")
+    assert parse_quantity_and_unit("one cup", None) == ((1.0, 1.0), "cup")
+
+    # Distinct ingredient substitution ("peanut butter" for "butter") must NOT earn credit.
+    dataset = json.loads(DEFAULT_DATASET.read_text(encoding="utf-8"))
+    banana_case = next(c for c in dataset["cases"] if c["id"] == "website_text_banana_bread")
+    base_ingredients = [
+        {"name": "ripe bananas", "quantity": "3", "unit": None},
+        {"name": "melted butter", "quantity": "1/3", "unit": "cup"},
+        {"name": "brown sugar", "quantity": "3/4", "unit": "cup"},
+        {"name": "beaten egg", "quantity": "1", "unit": None},
+        {"name": "vanilla extract", "quantity": "1", "unit": "tsp"},
+        {"name": "baking soda", "quantity": "1", "unit": "tsp"},
+        {"name": "salt", "quantity": "a pinch", "unit": None},
+        {"name": "all-purpose flour", "quantity": "1 1/2", "unit": "cups"},
+    ]
+    good_recipe = {
+        "title": "Classic Banana Bread",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": base_ingredients,
+                "steps": ["Mash bananas, fold in flour, and bake 55 minutes."],
+            }
+        ],
+    }
+    good_score = score_recipe(banana_case, good_recipe)
+    assert good_score["task_success"] is True
+    assert good_score["matched_quantity_count"] == 8
+    assert good_score["hallucinations"] == 0
+
+    substituted = [
+        {"name": "peanut butter", "quantity": "1/3", "unit": "cup"}
+        if ing["name"] == "melted butter"
+        else ing
+        for ing in base_ingredients
+    ]
+    bad_recipe = {
+        "title": "Classic Banana Bread",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": substituted,
+                "steps": ["Mash bananas, fold in flour, and bake 55 minutes."],
+            }
+        ],
+    }
+    bad_score = score_recipe(banana_case, bad_recipe)
+    assert bad_score["task_success"] is False
+    assert bad_score["matched_quantity_count"] == 7
+    assert bad_score["missed_stated_quantity_count"] == 1
+    assert bad_score["hallucinations"] >= 1
+
+
+def test_flexible_and_stated_misses_and_unstated_canonical_unit_penalties():
+    dataset = json.loads(DEFAULT_DATASET.read_text(encoding="utf-8"))
+    slideshow_case = next(c for c in dataset["cases"] if c["category"] == "caption_slideshow")
+    # 6 stated + 1 flexible ("green onion: for garnish").
+    no_recipe = score_quantities(slideshow_case, None)
+    assert no_recipe["missed_stated_quantity_count"] == 6
+    assert no_recipe["missed_flexible_quantity_count"] == 1
+    assert no_recipe["missed_expected_quantity_count"] == 7
+    assert no_recipe["expected_missing_amount_rate"] == 1.0
+
+    empty_recipe = {"title": "Garlic Noodles", "components": [{"name": "Main", "ingredients": [], "steps": ["Boil"]}]}
+    empty_scored = score_quantities(slideshow_case, empty_recipe)
+    assert empty_scored["missed_stated_quantity_count"] == 6
+    assert empty_scored["missed_flexible_quantity_count"] == 1
+    assert empty_scored["missed_expected_quantity_count"] == 7
+    assert empty_scored["expected_missing_amount_rate"] == 1.0
+
+    agg = summarize(
+        "gpt-5.6-luna",
+        [
+            {
+                "case_id": slideshow_case["id"],
+                "task_success": False,
+                "schema_valid": False,
+                "completeness": 0.0,
+                "corrections": 7,
+                "hallucinations": 0,
+                "latency_ms": 50,
+                "input_tokens": 100,
+                "output_tokens": 10,
+                "reasoning_tokens": 0,
+                "estimated_cost_microusd": 100,
+                **empty_scored,
+            }
+        ],
+    )
+    assert agg["total_missed_stated_quantities"] == 6
+    assert agg["total_missed_flexible_quantities"] == 1
+    assert agg["total_missed_expected_quantities"] == 7
+    assert agg["expected_missing_amount_rate"] == 1.0
+
+    # Unstated expectation with canonical unit ("tbsp") is penalized, while quantityEstimate unit is allowed.
+    music_case = next(c for c in dataset["cases"] if c["category"] == "music_only")
+    invented_unit_recipe = {
+        "title": "Garlic Shrimp",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "shrimp", "quantity": "1", "unit": "lb"},
+                    {"name": "olive oil", "quantity": "2", "unit": "tbsp"},
+                    {"name": "garlic", "quantity": "4", "unit": "cloves"},
+                    {"name": "paprika", "quantity": "1/2", "unit": "tsp"},
+                    {"name": "black pepper", "quantity": "to taste", "unit": None},
+                    {"name": "lemon", "quantity": None, "unit": "tbsp"},
+                ],
+                "steps": ["Heat, sear, serve."],
+            }
+        ],
+    }
+    assert score_quantities(music_case, invented_unit_recipe)["invented_expected_quantity_count"] == 1
+
+    estimated_unit_recipe = {
+        "title": "Garlic Shrimp",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "shrimp", "quantity": "1", "unit": "lb"},
+                    {"name": "olive oil", "quantity": "2", "unit": "tbsp"},
+                    {"name": "garlic", "quantity": "4", "unit": "cloves"},
+                    {"name": "paprika", "quantity": "1/2", "unit": "tsp"},
+                    {"name": "black pepper", "quantity": "to taste", "unit": None},
+                    {
+                        "name": "lemon",
+                        "quantity": None,
+                        "unit": None,
+                        "quantityEstimate": {"quantity": "1", "unit": "tbsp", "basis": "typical", "confidence": "medium"},
+                    },
+                ],
+                "steps": ["Heat, sear, serve."],
+            }
+        ],
+    }
+    assert score_quantities(music_case, estimated_unit_recipe)["invented_expected_quantity_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_validation_rejects_incomplete_expected_metadata_timestamps_and_nonzero_retries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    dataset = json.loads(DEFAULT_DATASET.read_text(encoding="utf-8"))
+
+    # Missing dataset_version or privacy is rejected before dispatch.
+    no_privacy = {k: v for k, v in dataset.items() if k != "privacy"}
+    with pytest.raises(ValueError, match="privacy"):
+        validate_dataset(no_privacy)
+    no_version = {k: v for k, v in dataset.items() if k != "dataset_version"}
+    with pytest.raises(ValueError, match="dataset_version"):
+        validate_dataset(no_version)
+
+    # Mismatched or invalid frame_timestamps is rejected with the case id.
+    bad_ts = json.loads(json.dumps(dataset))
+    video_case = next(c for c in bad_ts["cases"] if c["modality"] == "video_frames")
+    video_case["frame_timestamps"] = [1.0]
+    with pytest.raises(ValueError, match=video_case["id"]):
+        validate_dataset(bad_ts)
+
+    # Missing expected.step_terms fails before any provider call.
+    bad_expected = json.loads(json.dumps(dataset))
+    del bad_expected["cases"][0]["expected"]["step_terms"]
+    bad_dataset_path = tmp_path / "bad-dataset.json"
+    bad_dataset_path.write_text(json.dumps(bad_expected), encoding="utf-8")
+    ledger = _init_ledger(tmp_path / "val-ledger.json")
+
+    base_golden_args = dict(
+        dataset=bad_dataset_path,
+        models=["gpt-5.6-luna"],
+        reasoning_effort="none",
+        vision_detail="high",
+        max_completion_tokens=5_000,
+        retries=0,
+        output=None,
+        env_file=None,
+        hard_cap_microusd=10_000_000,
+        record_estimate=False,
+        dry_run=False,
+        init_ledger=False,
+    )
+    with pytest.raises(ValueError, match="expected.step_terms"):
+        await run_golden_eval(argparse.Namespace(**base_golden_args), _test_ledger=ledger)
+    assert ledger.snapshot().settled_charges == 0
+    assert ledger.snapshot().runs_recorded == 0
+
+    # Nonzero --retries is rejected in golden eval before estimation/dispatch.
+    with pytest.raises(ValueError, match="--retries must be 0"):
+        await run_golden_eval(
+            argparse.Namespace(**{**base_golden_args, "dataset": DEFAULT_DATASET, "retries": 1}),
+            _test_ledger=ledger,
+        )
+
+    # Real-import manifest missing expected.title_terms fails before any provider call.
+    bad_manifest = _synthetic_real_manifest()
+    del bad_manifest["cases"][0]["expected"]["title_terms"]
+    with pytest.raises(ValueError, match="expected.title_terms"):
+        validate_real_import_manifest(bad_manifest)
+
+
+@pytest.mark.asyncio
+async def test_evaluate_case_empty_choices_recovers_after_settlement_and_malformed_usage_halts(
+    tmp_path: Path,
+):
+    from evals.phase_budget import BudgetPricingError
+    from evals.run_recipe_model_eval import _extract_cache_write_tokens
+
+    # Malformed prompt_tokens_details raises BudgetPricingError in both dict and SDK branches.
+    assert _extract_cache_write_tokens({"usage": {"prompt_tokens": 10}}) is None
+    with pytest.raises(BudgetPricingError, match="Malformed provider usage"):
+        _extract_cache_write_tokens({"usage": {"prompt_tokens_details": ["bad"]}})
+    with pytest.raises(BudgetPricingError, match="Malformed provider usage"):
+        _extract_cache_write_tokens(SimpleNamespace(usage=SimpleNamespace(prompt_tokens_details="bad")))
+
+    dataset = json.loads(DEFAULT_DATASET.read_text(encoding="utf-8"))
+    kelaguen = dataset["cases"][0]
+
+    # 1. Empty choices after settlement returns an error row (not model_refusal) and keeps settled cost.
+    empty_choices_response = SimpleNamespace(
+        model="gpt-5.6-luna",
+        service_tier="default",
+        choices=[],
+        usage=SimpleNamespace(
+            prompt_tokens=1_000,
+            completion_tokens=100,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=0),
+            completion_tokens_details=SimpleNamespace(reasoning_tokens=0),
+        ),
+    )
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=AsyncMock(return_value=empty_choices_response))
+        )
+    )
+    ledger_ok = _init_ledger(tmp_path / "empty-choices.json")
+    row = await evaluate_case(
+        fake_client,
+        "gpt-5.6-luna",
+        kelaguen,
+        "none",
+        ledger=ledger_ok,
+        run_id="r-empty",
+    )
+    assert row["error_code"] == "empty_choices"
+    assert row["task_success"] is False
+    assert row["estimated_cost_microusd"] > 0
+    assert ledger_ok.snapshot().settled_charges == 1
+    assert ledger_ok.snapshot().halted is False
+
+    # 2. Pre-settlement provider error still propagates and leaves the reservation unresolved.
+    failing_client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=AsyncMock(side_effect=RuntimeError("network drop")))
+        )
+    )
+    ledger_err = _init_ledger(tmp_path / "pre-settle-err.json")
+    with pytest.raises(RuntimeError, match="network drop"):
+        await evaluate_case(
+            failing_client,
+            "gpt-5.6-luna",
+            kelaguen,
+            "none",
+            ledger=ledger_err,
+            run_id="r-fail",
+        )
+    assert ledger_err.snapshot().unresolved_charges == 1
+
+
+def test_print_estimate_respects_halted_flag(capsys: pytest.CaptureFixture[str]):
+    from evals.phase_budget import RunEstimate
+    from evals.run_recipe_model_eval import print_estimate
+
+    est = RunEstimate(
+        entry_point="recipe_golden_eval",
+        cases_count=1,
+        models=("gpt-5.6-luna",),
+        estimated_typical_microusd=100,
+        estimated_worst_case_microusd=200,
+    )
+    print_estimate(est, 10_000, halted=True)
+    out = capsys.readouterr().out
+    assert "fits_headroom=False" in out
+
+    print_estimate(est, 10_000, halted=False)
+    out2 = capsys.readouterr().out
+    assert "fits_headroom=True" in out2
+
+
+@pytest.mark.asyncio
+async def test_real_import_partial_slides_cached_tokens_and_unresolved_cost_none(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.services import llm_client, photo_posts
+
+    ledger = _init_ledger(tmp_path / "real-metrics.json")
+    guard = BudgetedExtractorGuard(ledger, run_id="r-metrics")
+
+    # 1. Partial photo slide download surfaces PHOTO_SLIDES_PARTIAL without leaking raw notes.
+    async def fake_download_photo_images(slides, *args, **kwargs):
+        return [(0, "ZmFrZQ==")], ["Read 1 of 2 slides; secret-note-123"]
+
+    monkeypatch.setattr(photo_posts, "download_photo_images", fake_download_photo_images)
+
+    case = _synthetic_real_manifest()["cases"][0]
+
+    class _SlidesExtractor:
+        async def extract(self, **_kwargs):
+            imgs, _notes = await photo_posts.download_photo_images([["u1"], ["u2"]])
+            assert len(imgs) == 1
+            # Simulate one settled chat call with cached prompt tokens.
+            async def fake_post(url, *, json, **_kw):
+                return httpx.Response(
+                    200,
+                    json={
+                        "model": "gpt-5.6-luna",
+                        "service_tier": "default",
+                        "choices": [{"message": {"content": "{}"}}],
+                        "usage": {
+                            "prompt_tokens": 500,
+                            "completion_tokens": 100,
+                            "prompt_tokens_details": {"cached_tokens": 120},
+                        },
+                    },
+                    request=httpx.Request("POST", url),
+                )
+
+            await guard.execute_chat_post(
+                fake_post,
+                "https://api.openai.com/v1/chat/completions",
+                payload={
+                    "model": "gpt-5.6-luna",
+                    "messages": [{"role": "user", "content": "Extract"}],
+                    "max_completion_tokens": 500,
+                },
+                kwargs={},
+            )
+            return SimpleNamespace(
+                success=True,
+                extraction_method="photo_slideshow",
+                low_confidence=False,
+                error_code=None,
+                recipe={
+                    "title": "Garlic Shrimp",
+                    "components": [
+                        {
+                            "name": "Main",
+                            "ingredients": [
+                                {"name": "shrimp", "quantity": "1", "unit": "lb"},
+                                {"name": "olive oil", "quantity": "2", "unit": "tbsp"},
+                            ],
+                            "steps": ["Sear shrimp."],
+                        }
+                    ],
+                },
+            )
+
+    with guard.patch_services():
+        row = await evaluate_real_import_case(_SlidesExtractor(), case, guard=guard)
+
+    assert row["error_code"] == "PHOTO_SLIDES_PARTIAL"
+    assert "secret-note-123" not in json.dumps(row)
+    assert row["cached_input_tokens"] == 120
+    assert row["estimated_cost_microusd"] > 0
+
+    # 2. A case with an HTTP 500 (unresolved charge) followed by a retry reports None total cost.
+    class _RetryAfter500Extractor:
+        async def extract(self, **_kwargs):
+            attempts = 0
+
+            async def fake_post(url, *, json, **_kw):
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    return httpx.Response(500, request=httpx.Request("POST", url))
+                return httpx.Response(
+                    200,
+                    json={
+                        "model": "gpt-5.6-luna",
+                        "service_tier": "default",
+                        "choices": [{"message": {"content": "{}"}}],
+                        "usage": {"prompt_tokens": 200, "completion_tokens": 50},
+                    },
+                    request=httpx.Request("POST", url),
+                )
+
+            payload = {
+                "model": "gpt-5.6-luna",
+                "messages": [{"role": "user", "content": "Extract"}],
+                "max_completion_tokens": 500,
+            }
+            r1 = await guard.execute_chat_post(
+                fake_post, "https://api.openai.com/v1/chat/completions", payload=payload, kwargs={}
+            )
+            assert r1.status_code == 500
+            r2 = await guard.execute_chat_post(
+                fake_post, "https://api.openai.com/v1/chat/completions", payload=payload, kwargs={}
+            )
+            assert r2.status_code == 200
+            return SimpleNamespace(
+                success=False,
+                extraction_method="caption",
+                low_confidence=False,
+                error_code="RETRY_PARTIAL",
+                recipe=None,
+            )
+
+    unresolved_row = await evaluate_real_import_case(_RetryAfter500Extractor(), case, guard=guard)
+    assert unresolved_row["estimated_cost_microusd"] is None
+    assert summarize("gpt-5.6-luna", [row, unresolved_row])["estimated_total_cost_microusd"] is None
+    _ = llm_client
+
+
+@pytest.mark.asyncio
+async def test_real_import_preflight_baseline_label_output_fingerprint_and_env_parsing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from evals.run_real_import_eval import _runtime_config_from_args, parse_args
+
+    manifest = _synthetic_real_manifest()
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    fp_original = compute_manifest_fingerprint(manifest)
+
+    # 1. Changing only must_not_invent_quantities changes the fingerprint and rejects old baseline.
+    manifest_modified = json.loads(json.dumps(manifest))
+    manifest_modified["cases"][0]["must_not_invent_quantities"] = ["cup", "tbsp"]
+    fp_modified = compute_manifest_fingerprint(manifest_modified)
+    assert fp_modified != fp_original
+
+    valid_baseline = {
+        "dataset_version": manifest["dataset_version"],
+        "manifest_fingerprint": fp_original,
+        "generated_at": "2026-01-15T12:00:00Z",
+        "summary": {"missing_amount_rate": 0.2},
+        "by_category": {"music_only": {"missing_amount_rate": 0.2}},
+    }
+    with pytest.raises(ValueError, match="Manifest fingerprint mismatch"):
+        compare_real_import_reports(
+            valid_baseline,
+            {**valid_baseline, "manifest_fingerprint": fp_modified},
+            expected_manifest_fingerprint=fp_modified,
+        )
+
+    # 2. Malformed baseline summary and URL-bearing generated_at are rejected before paid work.
+    ledger = _init_ledger(tmp_path / "preflight-ledger.json")
+    bad_summary_path = tmp_path / "bad-summary.json"
+    bad_summary_path.write_text(
+        json.dumps({**valid_baseline, "summary": ["invalid"]}), encoding="utf-8"
+    )
+    bad_ts_path = tmp_path / "bad-ts.json"
+    bad_ts_path.write_text(
+        json.dumps({**valid_baseline, "generated_at": "https://tiktok.com/@secret/video/1"}),
+        encoding="utf-8",
+    )
+
+    def _make_args(**overrides):
+        base = dict(
+            manifest=manifest_path,
+            primary_model="gpt-5.6-luna",
+            fallback_model="gpt-5.6-terra",
+            ocr_model="gpt-5.6-luna",
+            ocr_fallback_model="gpt-5.6-terra",
+            transcription_model="whisper-1",
+            no_fallback=False,
+            video_frames=False,
+            max_frame_count=None,
+            max_slide_count=35,
+            vision_detail="high",
+            label="",
+            output=None,
+            save_baseline=None,
+            compare_baseline=None,
+            env_file=None,
+            hard_cap_microusd=10_000_000,
+            init_ledger=False,
+            allow_partial_categories=False,
+            record_estimate=False,
+            dry_run=True,
+        )
+        base.update(overrides)
+        return argparse.Namespace(**base)
+
+    with pytest.raises(ValueError, match="summary must be a JSON object"):
+        await run_real_import_eval(_make_args(compare_baseline=bad_summary_path), _test_ledger=ledger)
+    with pytest.raises(ValueError, match="invalid ISO-8601 generated_at"):
+        await run_real_import_eval(_make_args(compare_baseline=bad_ts_path), _test_ledger=ledger)
+
+    # Valid comparison reserializes timestamp and leaves absent optional metrics as None deltas.
+    cmp = compare_real_import_reports(
+        valid_baseline,
+        {**valid_baseline, "summary": {}},
+        expected_manifest_fingerprint=fp_original,
+    )
+    assert cmp["baseline_generated_at"] == "2026-01-15T12:00:00+00:00"
+    assert cmp["missing_amount_rate_delta"] is None
+
+    # 3. Free-form URL --label is rejected before paid work; opaque label passes.
+    with pytest.raises(ValueError, match="label must be an opaque identifier"):
+        await run_real_import_eval(
+            _make_args(label="https://tiktok.com/@creator/video/123"), _test_ledger=ledger
+        )
+    assert await run_real_import_eval(_make_args(label="baseline-v1"), _test_ledger=ledger) is None
+
+    # 4. --output cannot overwrite --manifest or --compare-baseline, and impossible parent fails preflight.
+    good_baseline_path = tmp_path / "good-baseline.json"
+    good_baseline_path.write_text(json.dumps(valid_baseline), encoding="utf-8")
+    with pytest.raises(ValueError, match="overwrite input file"):
+        await run_real_import_eval(_make_args(output=manifest_path), _test_ledger=ledger)
+    with pytest.raises(ValueError, match="overwrite input file"):
+        await run_real_import_eval(
+            _make_args(compare_baseline=good_baseline_path, output=good_baseline_path),
+            _test_ledger=ledger,
+        )
+    file_blocker = tmp_path / "not-a-dir"
+    file_blocker.write_text("x", encoding="utf-8")
+    with pytest.raises(NotADirectoryError):
+        await run_real_import_eval(
+            _make_args(output=file_blocker / "report.json", dry_run=False),
+            _test_ledger=ledger,
+        )
+    assert ledger.snapshot().runs_recorded == 0
+
+    # Missing output parent is created before live preflight proceeds (no post-spend FileNotFoundError).
+    new_parent_output = tmp_path / "nested-out" / "report.json"
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="No live local OPENAI_API_KEY"):
+        await run_real_import_eval(
+            _make_args(output=new_parent_output, dry_run=False),
+            _test_ledger=ledger,
+        )
+    assert new_parent_output.parent.is_dir()
+
+    # 5. --video-frames with --max-frame-count 1 is rejected before paid work.
+    with pytest.raises(ValueError, match="max_frame_count must be between 6 and 12"):
+        await run_real_import_eval(
+            _make_args(video_frames=True, max_frame_count=1), _test_ledger=ledger
+        )
+
+    # 6. Empty VIDEO_FRAME_MAX_COUNT does not break parse_args (--init-ledger) and falls back cleanly.
+    monkeypatch.setenv("VIDEO_FRAME_MAX_COUNT", "")
+    monkeypatch.setattr(sys, "argv", ["run_real_import_eval.py", "--init-ledger"])
+    parsed = parse_args()
+    assert parsed.init_ledger is True
+    assert parsed.max_frame_count is None
+    assert _runtime_config_from_args(parsed).max_frame_count == 8
+
+    monkeypatch.setenv("VIDEO_FRAME_MAX_COUNT", "not-an-int")
+    with pytest.raises(ValueError, match="VIDEO_FRAME_MAX_COUNT must be an integer"):
+        _runtime_config_from_args(parsed)
+    parsed_override = argparse.Namespace(**{**vars(parsed), "max_frame_count": 7})
+    assert _runtime_config_from_args(parsed_override).max_frame_count == 7
