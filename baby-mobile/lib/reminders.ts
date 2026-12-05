@@ -3,10 +3,11 @@ import { Platform } from "react-native";
 import type { BabyRecord, UpcomingReminder } from "./models";
 import { reminderNotificationData } from "./notification-route";
 import { reminderClock } from "./reminder-clock";
+import type { MedicineReminder } from "./medicine-checks";
 async function clearOwnedReminders(owner: string) {
   if (Platform.OS === "web") return;
   for (const n of await Notifications.getAllScheduledNotificationsAsync())
-    if (n.content.data?.babyOwner === owner || n.content.data?.copyOwner === owner) await Notifications.cancelScheduledNotificationAsync(n.identifier);
+    if (n.content.data?.babyOwner === owner || n.content.data?.copyOwner === owner || n.content.data?.medicineOwner === owner) await Notifications.cancelScheduledNotificationAsync(n.identifier);
 }
 export interface ReminderScope {
   authoritative: boolean;
@@ -138,6 +139,33 @@ async function reconcileOwnedCopies(owner: string, copies: UpcomingReminder[]) {
   } catch { /* Best effort: the push and Today don't depend on it. */ }
 }
 
+/**
+ * A medicine's daily check, held on this phone only. Marked apart from routines and copies, so neither reconcile touches it.
+ * The words stay generic on the lock screen, as a routine's do. Best effort, and nothing else depends on it.
+ */
+async function reconcileOwnedMedicine(owner: string, wanted: MedicineReminder[]) {
+  if (Platform.OS === "web") return;
+  try {
+    const allowed = (await Notifications.getPermissionsAsync()).granted,
+      times = new Map(wanted.map((one) => [one.identity, one.fire_at])),
+      existing = (await Notifications.getAllScheduledNotificationsAsync()).filter((n) => n.content.data?.medicineOwner === owner),
+      kept = new Set<string>();
+    for (const n of existing) {
+      if (allowed && times.get(n.identifier) === n.content.data?.fireAt) kept.add(n.identifier);
+      else await Notifications.cancelScheduledNotificationAsync(n.identifier);
+    }
+    if (!allowed) return;
+    for (const one of wanted) {
+      if (kept.has(one.identity)) continue;
+      await Notifications.scheduleNotificationAsync({
+        identifier: one.identity,
+        content: { title: "Daily check", body: "Open Håfa Baby to see your daily check.", sound: "default", data: { medicineOwner: owner, fireAt: one.fire_at } },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(one.fire_at) },
+      }).catch(() => undefined);
+    }
+  } catch { /* Best effort: Today shows the check either way. */ }
+}
+
 const pending = new Map<string, Promise<unknown>>();
 function ordered<T>(owner: string, work: () => Promise<T>) {
   const next = (pending.get(owner) ?? Promise.resolve()).catch(() => undefined).then(work);
@@ -146,6 +174,9 @@ function ordered<T>(owner: string, work: () => Promise<T>) {
 }
 export function reconcileCopies(owner: string, copies: UpcomingReminder[]) {
   return ordered(owner, () => reconcileOwnedCopies(owner, copies));
+}
+export function reconcileMedicineReminders(owner: string, wanted: MedicineReminder[]) {
+  return ordered(owner, () => reconcileOwnedMedicine(owner, wanted));
 }
 /** The push got here, so the copy of it isn't needed. */
 export function cancelCopy(owner: string, identity: string) {

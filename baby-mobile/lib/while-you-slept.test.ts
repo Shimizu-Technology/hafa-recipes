@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { awayLast, awaySince, awaySummary, awayWords } from "./while-you-slept";
+import { optimisticRecord, type BabyRecord, type Bootstrap, type Kind, type RecordData } from "./models";
+
+const family = "f";
+const boot = (): Bootstrap => ({ generation: 1, ai_available: false, children: [], profile: { display_name: "", timezone: "UTC", ai_consent: false }, personal_space_id: "p", people: { me: "Leon", them: "Kami" },
+  spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: family, kind: "family", role: "parent", generation: 1, access_version: 1 }] });
+const since = "2026-12-20T07:40:00.000Z", until = "2026-12-20T14:00:00.000Z";
+let n = 0;
+const log = (kind: Kind, at: string, data: RecordData = {}, over: Partial<BabyRecord> = {}): BabyRecord => ({
+  ...optimisticRecord({ id: `r${++n}`, kind, title: "", body: "", child_id: "baby", occurred_at: at, data }),
+  revision: 1, space_id: family, created_by: "them", created_at: at, ...over,
+});
+
+describe("while you were away", () => {
+  const night = [
+    log("feeding", "2026-12-20T08:10:00.000Z", { method: "breast", side: "left" }),
+    log("feeding", "2026-12-20T11:00:00.000Z", { method: "breast", side: "right" }),
+    log("diaper", "2026-12-20T08:20:00.000Z", { type: "wet" }),
+    log("diaper", "2026-12-20T09:00:00.000Z", { type: "both" }),
+    log("diaper", "2026-12-20T11:20:00.000Z", { type: "dirty" }),
+    log("sleep", "2026-12-20T09:10:00.000Z", { end_at: "2026-12-20T11:00:00.000Z" }),
+    log("medicine", "2026-12-20T12:10:00.000Z", { name: "Vitamin D" } as never, { title: "Vitamin D" }),
+  ];
+  it("sums up the other parent's feeds, diapers, sleep and medicine, with who and when", () => {
+    const [kami, ...rest] = awaySummary(night, "baby", since, until, boot(), "me");
+    expect(rest).toEqual([]);
+    expect(kami.name).toBe("Kami");
+    expect(awayWords(kami)).toBe("2 feeds, 3 diapers (2 poos), 1 sleep (1 h 50 min), Vitamin D");
+    expect(awayLast(kami, new Date(until), "UTC")).toMatch(/^Last at 12:10\sPM$/);
+    expect(awaySince(since, new Date(until), "UTC")).toMatch(/^Since 7:40\sAM$/);
+  });
+  it("says yesterday in lower case mid-sentence", () => expect(awaySince("2026-12-19T23:40:00.000Z", new Date(until), "UTC")).toMatch(/^Since yesterday 11:40\sPM$/));
+  it("leaves out this parent's own entries, and anything still queued on this phone", () => {
+    expect(awaySummary([log("feeding", "2026-12-20T08:00:00.000Z", {}, { created_by: "me" })], "baby", since, until, boot(), "me")).toEqual([]);
+    expect(awaySummary([log("feeding", "2026-12-20T08:00:00.000Z", {}, { created_by: undefined })], "baby", since, until, boot(), "me")).toEqual([]);
+  });
+  it("counts what was logged after the last look, by when it reached the family, not when it happened", () => {
+    // Logged at 1pm about a feed at 7am: she hasn't seen it yet.
+    const late = log("feeding", "2026-12-20T07:00:00.000Z", {}, { created_at: "2026-12-20T13:00:00.000Z" });
+    expect(awayWords(awaySummary([late], "baby", since, until, boot(), "me")[0])).toBe("1 feed");
+    // Seen at the last look, or logged after this one began: neither belongs here.
+    expect(awaySummary([log("feeding", "2026-12-20T07:30:00.000Z"), log("feeding", "2026-12-20T14:05:00.000Z")], "baby", since, until, boot(), "me")).toEqual([]);
+  });
+  it("shows nothing on the first look, for another baby, for other kinds, or outside a family", () => {
+    expect(awaySummary(night, "baby", null, until, boot(), "me")).toEqual([]);
+    expect(awaySummary(night, "twin", since, until, boot(), "me")).toEqual([]);
+    expect(awaySummary([log("temperature", "2026-12-20T08:00:00.000Z", { value: 99, unit: "f" } as never)], "baby", since, until, boot(), "me")).toEqual([]);
+    expect(awaySummary(night.map((row) => ({ ...row, space_id: "p" })), "baby", since, until, boot(), "me")).toEqual([]);
+  });
+  it("gives each person their own line", () => {
+    const people = awaySummary([...night, log("diaper", "2026-12-20T10:00:00.000Z", { type: "wet" }, { created_by: "grandma" })], "baby", since, until,
+      { ...boot(), people: { me: "Leon", them: "Kami", grandma: "Lola" } }, "me");
+    expect(people.map((person) => [person.name, awayWords(person)])).toEqual([["Kami", "2 feeds, 3 diapers (2 poos), 1 sleep (1 h 50 min), Vitamin D"], ["Lola", "1 diaper"]]);
+  });
+  it("names a medicine once however often it was given, as it was last typed, and a running sleep without a length", () => {
+    const rows = [log("medicine", "2026-12-20T08:00:00.000Z", { name: "Vitamin D" } as never), log("medicine", "2026-12-20T09:00:00.000Z", { name: "vitamin d" } as never), log("sleep", "2026-12-20T12:00:00.000Z")];
+    expect(awayWords(awaySummary(rows, "baby", since, until, boot(), "me")[0])).toBe("1 sleep, vitamin d");
+  });
+});

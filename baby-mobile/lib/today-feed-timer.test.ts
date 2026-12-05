@@ -7,6 +7,7 @@ import { withPendingBirths } from "./outbox";
 
 const scope = vi.hoisted(() => ({
   careError: "",
+  careKinds: undefined as string[] | undefined,
   account: null as unknown,
   care: [] as unknown[],
   tint: "#59453B",
@@ -39,7 +40,7 @@ vi.mock("@/lib/quick-care", () => import("./quick-care"));
 vi.mock("@/lib/feed-timer", () => import("./feed-timer"));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/today-care", () => ({
-  useTodayCare: () => ({ rows: scope.care.slice(0, 3), all: scope.care, loading: false, error: scope.careError, refresh: vi.fn() }),
+  useTodayCare: (options?: { kinds?: string[] }) => { scope.careKinds = options?.kinds; return { rows: scope.care.slice(0, 3), all: scope.care, loading: false, error: scope.careError, readAt: 0, refresh: vi.fn() }; },
 }));
 const ui = await vi.hoisted(async () => {
   const { createElement } = await import("react");
@@ -61,6 +62,8 @@ vi.mock("@/components/due-reminders", () => ({ DueReminders: "DueReminders" }));
 vi.mock("@/components/news-ask", () => ({ NewsAsk: "NewsAsk" }));
 vi.mock("@/components/stage-options", () => ({ BabySetupCard: "BabySetupCard" }));
 vi.mock("@/components/care-glance", () => ({ CareGlance: "CareGlance", useMinuteClock: () => new Date() }));
+vi.mock("@/components/while-you-slept", () => ({ WhileYouSlept: "WhileYouSlept" }));
+vi.mock("@/components/medicine-today", () => ({ MedicineToday: "MedicineToday" }));
 vi.mock("@/components/feed-timer", () => import("../components/feed-timer"));
 vi.mock("@/components/quick-log", () => import("../components/quick-log"));
 vi.mock("@/components/tracker-suggestion", () => ({ TrackerSuggestion: "TrackerSuggestion" }));
@@ -575,4 +578,13 @@ describe("Today follows the trackers", () => {
     expect(tiles()).toContain("Breastfeed");
     for (const label of ["Pumping", "Medicine", "Temperature", "Growth", "How I’m feeling"]) expect(tiles()).not.toContain(label);
   });
+});
+
+it("after the birth, Today reads medicine with the care and shows the away summary and medicine rows", async () => {
+  const account = setup();
+  account.state.bootstrap!.children[0].birth_date = "2026-10-01";
+  await render();
+  expect(scope.careKinds).toEqual(["feeding", "sleep", "diaper", "medicine"]);
+  expect(find("WhileYouSlept", (p) => p.childId === "baby")).toHaveLength(1);
+  expect(find("MedicineToday", (p) => (p.child as { id: string }).id === "baby")).toHaveLength(1);
 });

@@ -635,6 +635,13 @@ export interface UpcomingReminder {
   time_sensitive: boolean;
   data: Record<string, unknown>;
 }
+/** A daily check for one medicine, kept on this phone. It never holds a dose: only the name she logged and, if she chose one, when to remind her. */
+export interface MedicineCheck {
+  child_id: string;
+  name: string;
+  /** "HH:MM" on this phone's clock, or none for no reminder. */
+  remind_at?: string | null;
+}
 export interface DeviceState {
   visitDefaults?: Record<string, { doctor: string | null; location: string | null } | null>;
   feedTimer?: FeedTimer;
@@ -656,6 +663,10 @@ export interface DeviceState {
   newsAskSeen?: boolean;
   /** Today's cards she chose to hide on this phone: "this_week", "day_of_life". */
   hiddenToday?: string[];
+  /** When this person last saw each baby's Today fresh from the API, on this phone, by child id. "While you were away" starts there. */
+  todaySeen?: Record<string, string>;
+  /** Medicines this person chose to check off each day on this phone, each with an optional reminder. Off unless she turns one on. */
+  medicineChecks?: MedicineCheck[];
   routine_sync?: { owner: string; generation: number; complete: boolean; managed_ids: string[] };
   fileUploads: Record<string, string>;
   fileReleases?: string[];

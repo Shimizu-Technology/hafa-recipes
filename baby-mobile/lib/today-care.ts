@@ -63,7 +63,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     if (change.type === "save") local.current.ids.add(change.record.id);
     if (change.type === "delete") local.current.deleted.add(change.record.id);
   }
-  const [page, setPage] = useState<{ key: string; ids: string[]; incomplete: boolean } | null>(null),
+  const [page, setPage] = useState<{ key: string; ids: string[]; incomplete: boolean; at: number } | null>(null),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     /** The last quiet look failed. What's on screen stays, and a panel showing a "Last" can say it may be behind. */
@@ -75,6 +75,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     if (!active.current) return;
     const account = latest.current,
       capturedKey = key,
+      started = Date.now(),
       ticket = ++request.current,
       lease = account.api.lease(),
       generation = account.state.bootstrap?.generation,
@@ -117,7 +118,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       if (valid()) {
         // Gone from this answer means gone: another phone deleted it, and it mustn't stay as the last dose.
         for (const id of settled) if (!queuedSave(latest.current.state, id)) local.current.ids.delete(id);
-        setPage({ key: capturedKey, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped });
+        setPage({ key: capturedKey, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, at: started });
         setStaleFor(null);
       }
     } catch (failure) {
@@ -164,6 +165,8 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     all,
     /** The API has answered for this view. Before that, `all` is only what this phone had. */
     read: page?.key === key,
+    /** When the look behind the API's latest answer for this view began, or 0 before one. Anything logged before then is in it. */
+    readAt: page?.key === key ? page.at : 0,
     /** The API had more than the pages read, its pages overlapped as another phone wrote, or unsent rows pushed read ones past the limit: `all` may be missing some. */
     incomplete: page?.key === key && (page.incomplete || merged.length > limit),
     loading,

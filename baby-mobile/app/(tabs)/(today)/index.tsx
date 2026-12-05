@@ -3,6 +3,7 @@ import { Stack, router } from "expo-router";
 import { ScrollView, View } from "react-native";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
+import { careKinds } from "@/lib/models";
 import { sleepGlanceDetail, babyAge, careGlance } from "@/lib/care-glance";
 import { friendlyTime } from "@/lib/care-format";
 import { contractionLimit, runningContractions } from "../../../lib/contractions";
@@ -20,6 +21,8 @@ import { DueReminders } from "@/components/due-reminders";
 import { NewsAsk } from "@/components/news-ask";
 import { WaitingShares } from "@/components/waiting-shares";
 import { CareGlance, useMinuteClock } from "@/components/care-glance";
+import { WhileYouSlept } from "@/components/while-you-slept";
+import { MedicineToday } from "@/components/medicine-today";
 import { BabySetupCard } from "@/components/stage-options";
 import { canAddBaby, canChangeBaby } from "../../../lib/spaces";
 import { LegacyTimer } from "@/components/feed-timer";
@@ -37,6 +40,9 @@ import { DayOfLife, ThisWeek } from "../../../components/this-week";
 import { useTimingTips } from "@/lib/use-timing-tips";
 import { journalHome } from "../../../lib/use-open-journal";
 
+/** Feeds, sleep and diapers for the glance, and medicine for "last given" and what the other parent logged. */
+const todayKinds = [...careKinds, "medicine" as const];
+
 export default function Today() {
   const scroller = useRef<ScrollView>(null);
   const b = useBaby(), c = useColors(),
@@ -48,7 +54,7 @@ export default function Today() {
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
     child = timingChild(b.state, today),
     records = b.records.filter((r) => !r.child_id || r.child_id === child?.id),
-    latestCare = useTodayCare(),
+    latestCare = useTodayCare({ kinds: todayKinds }),
     glance = careGlance(latestCare.all, child?.id ?? null, now, b.state.bootstrap!.profile.timezone),
     // The bag has its own row, so the Lists row never takes its name.
     routines = records.filter((r) => routineToday(r, now) && !isBag(r)),
@@ -152,6 +158,7 @@ export default function Today() {
       {children.length > 1 && <ChildFilter />}
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}
       {quickStatus}
+      {child && showCare && <WhileYouSlept childId={child.id} rows={latestCare.all} readAt={latestCare.readAt} now={now} refresh={() => latestCare.refresh({ quiet: true })} />}
       {timer ? <LegacyTimer />
         : child && showCare ? (!feedsShow && !running ? null : <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")} />) : null}
       {showCare && !!todayWords && <PressTarget accessibilityRole="button" accessibilityLabel={todayLine} accessibilityHint="Opens today in Tracker"
@@ -161,6 +168,7 @@ export default function Today() {
         <Icon name="chevron-forward" size={16} color={c.muted} />
       </PressTarget>}
       {quickContent}
+      {child && showCare && <MedicineToday child={child} rows={latestCare.all} now={now} />}
       {stage === "none" && !showCare && <Copy kind="small" tone="muted">In the meantime</Copy>}
       {showCare && !tiles.length && whatShows}
       {!!child && parentHere && stage === "baby" && <TrackerSuggestion child={child} today={today} now={now} />}
