@@ -1,15 +1,17 @@
-import type { Bootstrap, CareContact, CareContacts, CareLine, Child } from "./models";
-import { babyLabel, familySpaces, isCaregiver } from "./spaces";
+import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareLine, Child, DeviceState } from "./models";
+import { babyLabel, isCaregiver } from "./spaces";
 import { todayStage, trackerStage } from "./timing";
 
-type Account = Pick<Bootstrap, "contacts" | "contacts_shared" | "children" | "spaces" | "personal_space_id"> | null | undefined;
+type Account = Pick<Bootstrap, "contacts" | "care_contacts" | "children" | "spaces" | "personal_space_id"> | null | undefined;
 export interface CallLine { key: string; heading: string; contact: CareLine }
 export interface ContactPrompt { title: string; child?: string; open?: "doctor" | "delivery" }
 
 /** Only an API that keeps them says it has them. Older ones drop them, so until then nothing here is asked for or shown. */
 export const contactsOn = (bootstrap: Pick<Bootstrap, "contacts"> | null | undefined) => !!bootstrap?.contacts;
-/** An API that keeps an after-hours number and shows her contacts to the other parents in her family. */
-export const contactsShared = (bootstrap: Pick<Bootstrap, "contacts" | "contacts_shared"> | null | undefined) => contactsOn(bootstrap) && !!bootstrap?.contacts_shared;
+/** An API that keeps an after-hours number, and takes saves only at /care-contacts. */
+export const afterHoursOn = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => contactsOn(bootstrap) && !!bootstrap?.care_contacts;
+/** These are her family's, read and saved by its parents. */
+export const contactsShared = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => afterHoursOn(bootstrap) && !!bootstrap?.care_contacts?.shared;
 
 /* What a number copied from a website or a contact card brings with it. The API cleans it the same way (schemas.py). */
 const invisible = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, dashes = /[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, control = /[\p{Cc}\u2028\u2029]/u;
@@ -38,24 +40,42 @@ export function callLabel({ name, phone }: CareContact, office = false) {
   return office ? `Call ${who ? `${who}, office` : "the office"}\n${phone}` : who ? `Call ${who}\n${phone}` : `Call ${phone}`;
 }
 export const afterHoursLabel = (phone: string) => `Call after hours or emergency\n${phone}`;
-/**
- * What goes to the API from the boxes: null if all are empty, which clears it. The after-hours number is sent, null when
- * empty, only by a phone that offers its box, so one that doesn't leaves the saved number alone.
- */
-export function contactFrom(name: string, phone: string, afterHours?: string): CareLine | null {
-  const n = name.trim(), p = plainPhone(phone), a = afterHours === undefined ? undefined : plainPhone(afterHours);
-  return n || p || a ? { ...(n ? { name: n } : {}), ...(p ? { phone: p } : {}), ...(a !== undefined ? { after_hours_phone: a || null } : {}) } : null;
+/** What goes to an older API from two boxes: null if both are empty, which clears it. */
+export function contactFrom(name: string, phone: string): CareContact | null {
+  const n = name.trim(), p = plainPhone(phone);
+  return n || p ? { ...(n ? { name: n } : {}), ...(p ? { phone: p } : {}) } : null;
 }
 /** Only the boxes she's typed in. Everything else shows and sends whatever this phone has heard most recently. */
 export type ContactEdits = Partial<Record<keyof CareContacts, { name?: string; phone?: string; after_hours_phone?: string }>>;
 export const shownContact = (saved: CareLine | null | undefined, edited: ContactEdits[keyof CareContacts]) =>
   ({ name: edited?.name ?? saved?.name ?? "", phone: edited?.phone ?? saved?.phone ?? "", after_hours_phone: edited?.after_hours_phone ?? saved?.after_hours_phone ?? "" });
-/** The contacts she touched, each with the latest of the boxes she didn't. An untouched contact isn't sent, so it can't undo another phone's. */
-export function contactChanges(saved: CareContacts | undefined, edits: ContactEdits, afterHours = false): CareContacts {
+/** For an older API: the contacts she touched, each with the latest of the box she didn't. An untouched contact isn't sent, so it can't undo another phone's. */
+export function contactChanges(saved: CareContacts | undefined, edits: ContactEdits): CareContacts {
   return Object.fromEntries((Object.keys(edits) as (keyof CareContacts)[]).map((key) => {
-    const { name, phone, after_hours_phone } = shownContact(saved?.[key], edits[key]);
-    return [key, contactFrom(name, phone, afterHours ? after_hours_phone : undefined)];
+    const { name, phone } = shownContact(saved?.[key], edits[key]);
+    return [key, contactFrom(name, phone)];
   }));
+}
+const fields = ["name", "phone", "after_hours_phone"] as const;
+/** For /care-contacts: only the boxes now different from what's saved, null where she emptied one. Nothing else is sent. */
+export function contactPatch(saved: CareContacts | undefined, edits: ContactEdits): Pick<CareContactsChange, "doctor" | "delivery"> {
+  return Object.fromEntries((Object.keys(edits) as (keyof CareContacts)[]).flatMap((key) => {
+    const changed = Object.fromEntries(fields.flatMap((field) => {
+      const typed = edits[key]?.[field];
+      if (typed === undefined) return [];
+      const value = field === "name" ? typed.trim() : plainPhone(typed);
+      return value === (saved?.[key]?.[field] ?? "") ? [] : [[field, value || null]];
+    }));
+    return Object.keys(changed).length ? [[key, changed]] : [];
+  }));
+}
+/** What she typed, kept on this phone until it's saved, with the record and revision it was typed against. */
+export interface ContactDraft { generation: number; space_id?: string | null; revision?: number; edits: ContactEdits }
+/** Only into the account generation that typed it, so a late write can't bring it back after her data was cleared. */
+export function withContactDraft(state: DeviceState, draft: ContactDraft | null, generation: number): DeviceState {
+  if (state.bootstrap?.generation !== generation) return state;
+  const { contactDraft: _, ...rest } = state;
+  return draft && Object.keys(draft.edits).length ? { ...rest, contactDraft: draft } : rest;
 }
 
 /** Anyone not known to be born, since a profile with no dates yet may well be a pregnancy. */
@@ -66,8 +86,8 @@ const dialable = (contact: CareLine | null | undefined): contact is CareLine => 
 export const deliveryMatters = (bootstrap: Account, today: Date) => !isCaregiver(bootstrap) && (!bootstrap?.children.length || expecting(bootstrap, today));
 /** Her own doctor means nothing to the app for someone who's only helping with a baby. */
 export const herDoctorMatters = (bootstrap: Account) => !isCaregiver(bootstrap);
-/** "Your doctor" on her own. In a family it's on her partner's phone too, where "your" would be the wrong person. */
-export const herDoctorHeading = (bootstrap: Account) => contactsShared(bootstrap) && familySpaces(bootstrap).length ? "Pregnancy doctor" : "Your doctor";
+/** "Your doctor" on her own. A family's is on her partner's phone too, where "your" would be the wrong person. */
+export const herDoctorHeading = (bootstrap: Account) => contactsShared(bootstrap) ? "Pregnancy doctor" : "Your doctor";
 
 /** A baby's doctor, once however many babies share them. */
 function babyDoctors(bootstrap: Account) {

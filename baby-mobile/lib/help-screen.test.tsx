@@ -63,7 +63,7 @@ it("keeps 911, 988 and the hotline first, in their order, with her own numbers a
 });
 it("labels the office and after-hours numbers, office first, and dials each", async () => {
   const sheih = { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0199" };
-  await signedIn({ contacts: { doctor: sheih }, contacts_shared: true, spaces: [{ id: "f", kind: "family", role: "parent" }], children: [expecting] });
+  await signedIn({ contacts: { doctor: sheih }, care_contacts: { space_id: "f", revision: 1, shared: true }, spaces: [{ id: "f", kind: "family", role: "parent" }], children: [expecting] });
   const mine = buttons().map((n) => n.props.title).filter((title) => title.includes("671-555-01"));
   expect(mine).toEqual(["Call Dr. Sheih, office\n671-555-0100", "Call after hours or emergency\n671-555-0199"]);
   expect(copy()).toContain("Pregnancy doctor");

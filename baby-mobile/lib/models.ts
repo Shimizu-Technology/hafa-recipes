@@ -14,11 +14,11 @@ export interface CareContact {
   name?: string | null;
   phone?: string | null;
 }
-/** Her doctor or where she plans to deliver: `phone` is the office number, and an API that shares them also keeps one for after hours or an emergency. */
+/** Her doctor or where she plans to deliver: `phone` is the office number, and an API with `care_contacts` also keeps one for after hours or an emergency. */
 export interface CareLine extends CareContact {
   after_hours_phone?: string | null;
 }
-/** Shared by the parents of her family once the API says `contacts_shared`; before that, hers alone. Caregivers never read them. The baby's doctor is in `ChildDetails`, so it goes with the baby. */
+/** The family's, read and saved by its parents, once `care_contacts.shared` says so; otherwise hers alone. Caregivers never read them. The baby's doctor is in `ChildDetails`, so it goes with the baby. */
 export interface CareContacts {
   doctor?: CareLine | null;
   delivery?: CareLine | null;
@@ -120,8 +120,22 @@ export interface Bootstrap {
   ask_consent_version?: number | null;
   /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. */
   contacts?: CareContacts;
-  /** The API keeps an after-hours number and shares contacts with the other parents. Until then this phone offers neither. */
-  contacts_shared?: boolean;
+  /** What a save goes against: an API that sends it keeps an after-hours number, and saves only at /care-contacts. Until then this phone offers neither. */
+  care_contacts?: CareContactsState;
+}
+/** Whose record the contacts are (a family's, or null for her own) and the revision this phone read. */
+export interface CareContactsState {
+  space_id: string | null;
+  revision: number;
+  shared: boolean;
+}
+/** Only the fields that changed. A field sent as null is cleared, and a contact sent as null is cleared whole. */
+export type CareLineChange = Partial<Record<keyof CareLine, string | null>>;
+export interface CareContactsChange {
+  space_id: string | null;
+  expected_revision: number;
+  doctor?: CareLineChange | null;
+  delivery?: CareLineChange | null;
 }
 export interface Attachment {
   id: string;
@@ -674,6 +688,8 @@ export interface DeviceState {
   heldDrafts?: HeldDraft[];
   /** By child id, or `new` for a profile not saved yet. Not in `drafts`: those are all records. */
   childDrafts?: Record<string, ChildDraft>;
+  /** Doctor and delivery numbers typed and not saved yet, with the revision they were typed against. */
+  contactDraft?: import("./contacts").ContactDraft;
   imports: ImportJob[];
   /** "Organize everything waiting", while it runs and until she dismisses what it did. */
   organizeRun?: import("./organize-waiting").OrganizeRun;

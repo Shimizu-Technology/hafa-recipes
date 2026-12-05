@@ -72,6 +72,11 @@ describe("offline care and source recovery", () => {
     expect(fencedState(state, 2).childDrafts).toBeUndefined();
     expect(fencedState(state, 1).childDrafts).toEqual({ new: {} });
   });
+  it("drops unsaved contact numbers once her data was cleared", () => {
+    const state = { ...emptyState(), bootstrap: { generation: 1 }, contactDraft: { generation: 1, edits: { doctor: { phone: "671" } } } } as unknown as DeviceState;
+    expect(fencedState(state, 2).contactDraft).toBeUndefined();
+    expect(fencedState(state, 1).contactDraft).toEqual(state.contactDraft);
+  });
   it("retires all stale offline records, drafts, imports and selected child after deletion generation changes", () => {
     const state = {
       ...emptyState(),

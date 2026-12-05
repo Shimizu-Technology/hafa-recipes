@@ -13,6 +13,8 @@ import type {
   Kind,
   PrefsPatch,
   CareContacts,
+  CareContactsChange,
+  CareContactsState,
   Profile,
   ReminderPrefs,
   SessionAction,
@@ -101,6 +103,12 @@ export class ApiError extends Error {
 export class MovedError extends ApiError {
   constructor(readonly moved: Moved) {
     super("This entry moved. It’s being sent to where it lives now.", 409);
+  }
+}
+/** The contacts changed on another phone after this one read them. `current` is what's saved now. */
+export class ContactsChanged extends ApiError {
+  constructor(readonly current: CareContactsState & { contacts: CareContacts }) {
+    super("These numbers were just changed on another phone. The newest are showing now. Make your change again, then save.", 409);
   }
 }
 /** Birth news reached the API before the birth date did. It's kept and sent again once the birth has synced. */
@@ -249,6 +257,7 @@ export function createBabyApi(
             throw new MovedError({ space_id: detail.space_id, generation: detail.generation, revision: detail.revision ?? null, record: detail.record });
           if (detail.code === "phones_not_ready") throw new PhonesNotReady({ ready: false, phones: detail.phones ?? [], older_client_at: detail.older_client_at });
           if (detail.code === "not_born") throw new NotBornYet();
+          if (detail.code === "contacts_changed") throw new ContactsChanged(detail as unknown as ConstructorParameters<typeof ContactsChanged>[0]);
           if (detail.code === "family_exit_required") throw new ApiError("Leave your family first. Your family’s data isn’t erased from here.", 409);
         }
         const safe = refusal || (
@@ -333,6 +342,8 @@ export function createBabyApi(
     },
     profile: (change: ProfileChange, g: Fence) => request<Profile>("/profile", "PATCH", change, g),
     contacts: (value: CareContacts, g: Fence) => request<CareContacts>("/profile/contacts", "PATCH", value, g),
+    /** Only at an API that sent `care_contacts`. One rolled back has no such route and turns it down, so nothing is half-saved. */
+    careContacts: (value: CareContactsChange, g: Fence) => request<CareContactsState & { contacts: CareContacts }>("/care-contacts", "PATCH", value, g),
     child: (value: Partial<Child>, g: Fence) =>
       request<Child>(
         value.revision !== undefined ? `/children/${value.id}` : "/children",

@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactChanges, contactProblem, contactsOn, contactsShared, deliveryMatters, herDoctorHeading, herDoctorMatters, shownContact, type ContactEdits } from "../lib/contacts";
+import { contactChanges, contactPatch, contactProblem, contactsOn, contactsShared, deliveryMatters, herDoctorHeading, herDoctorMatters, shownContact, withContactDraft, type ContactDraft, type ContactEdits } from "../lib/contacts";
+import { ContactsChanged } from "../lib/api";
 import { messageFor } from "@/lib/models";
 import { profileToday } from "@/lib/timing";
 import { Button, Copy, Field, Notice, Screen, useToast } from "@/components/ui";
@@ -11,47 +12,78 @@ import { familyOpen } from "../lib/spaces";
 
 /** Who she is to the app, opened from the row at the top of Settings. */
 export default function ProfileDetails() {
-  const b = useBaby(), toast = useToast(), profile = b.state.bootstrap!.profile,
+  const b = useBaby(), toast = useToast(), profile = b.state.bootstrap!.profile, generation = b.state.bootstrap!.generation,
     // Help's quiet line opens the part it's talking about.
     { open } = useLocalSearchParams<{ open?: string }>(),
-    saved = b.state.bootstrap!.contacts,
+    saved = b.state.bootstrap!.contacts, care = b.state.bootstrap!.care_contacts,
     // Nothing until she edits it, so what shows is the latest, and a save can't send an older value back.
     [edited, setEdited] = useState<string | null>(null),
-    [edits, setEdits] = useState<ContactEdits>({}),
+    // Numbers she typed and hasn't saved are kept on this phone, with the revision she typed them against.
+    [draft, setDraft] = useState<ContactDraft>(() => b.state.contactDraft?.generation === generation ? b.state.contactDraft : { generation, edits: {} }),
+    edits = draft.edits,
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    working = useRef(false);
-  const on = contactsOn(b.state.bootstrap), shared = contactsShared(b.state.bootstrap), today = profileToday(new Date(), profile.timezone),
+    working = useRef(false),
+    finished = useRef(false);
+  const on = contactsOn(b.state.bootstrap), shared = contactsShared(b.state.bootstrap), afterHours = !!care, today = profileToday(new Date(), profile.timezone),
     doctor = shownContact(saved?.doctor, edits.doctor), delivery = shownContact(saved?.delivery, edits.delivery),
     problem = (edits.doctor && contactProblem(doctor.name, doctor.phone, doctor.after_hours_phone)) || (edits.delivery && contactProblem(delivery.name, delivery.phone, delivery.after_hours_phone)) || "",
     // Who else sees these, said the way this API keeps them.
     whoSees = shared ? "The other parents in your family see it too. Caregivers don’t, and it isn’t sent to AI." : "It stays yours, and isn’t shared with family or sent to AI.",
     type = (key: keyof ContactEdits, field: "name" | "phone" | "after_hours_phone") => (value: string) => {
       setError("");
-      setEdits((current) => ({ ...current, [key]: { ...current[key], [field]: value } }));
+      setDraft((current) => ({
+        // The first box she types in fixes what the save is made against.
+        ...(Object.keys(current.edits).length ? current : { generation, space_id: care?.space_id ?? null, revision: care?.revision }),
+        edits: { ...current.edits, [key]: { ...current.edits[key], [field]: value } },
+      }));
     };
-  const latestContacts = useRef(saved);
+  const latestContacts = useRef(saved), latestDraft = useRef(draft);
   latestContacts.current = saved;
+  latestDraft.current = draft;
+  const keep = () => finished.current ? undefined : void b.commit((s) => withContactDraft(s, latestDraft.current, generation)).catch(() => undefined);
+  useEffect(() => {
+    const timer = setTimeout(keep, 400);
+    return () => clearTimeout(timer);
+  }, [draft]);
+  useEffect(() => () => keep(), []);
+  /** What's saved now replaces what this phone had, and what she typed is done with. */
+  const settle = async (contacts: typeof saved, state = care) => {
+    await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, contacts, ...(state ? { care_contacts: state } : {}) } }, null, generation));
+    setDraft({ generation, edits: {} });
+  };
   async function save() {
     if (working.current) return;
     if (problem) return setError(problem);
     working.current = true;
     setBusy(true);
     setError("");
+    const contactsEdited = on && Object.keys(edits).length > 0;
     try {
       const result = await b.api.profile(
         { ...(edited !== null ? { display_name: edited.trim() } : {}), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
-        b.state.bootstrap!.generation
+        generation
       );
       await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
-      if (on && Object.keys(edits).length) {
-        const contacts = await b.api.contacts(contactChanges(latestContacts.current, edits, shared), b.state.bootstrap!.generation);
-        await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, contacts } }));
+      if (contactsEdited && care) {
+        const change = contactPatch(latestContacts.current, edits);
+        if (Object.keys(change).length) {
+          const { contacts, ...state } = await b.api.careContacts({ space_id: draft.space_id !== undefined ? draft.space_id : care.space_id,
+            expected_revision: draft.revision ?? care.revision, ...change }, generation);
+          await settle(contacts, state);
+        } else await settle(latestContacts.current);
+      } else if (contactsEdited) {
+        await settle(await b.api.contacts(contactChanges(latestContacts.current, edits), generation));
       }
+      finished.current = true;
       toast("Your details are saved.");
       router.back();
     } catch (e) {
-      setError(messageFor(e));
+      if (e instanceof ContactsChanged) {
+        const { contacts, ...state } = e.current;
+        await settle(contacts, state).catch(() => undefined);
+        setError(e.message);
+      } else setError(contactsEdited ? "Your numbers aren’t saved yet. What you typed is kept on this phone, so you can try Save again." : messageFor(e));
     } finally {
       working.current = false;
       setBusy(false);
@@ -69,14 +101,14 @@ export default function ProfileDetails() {
     {on && (herDoctorMatters(b.state.bootstrap) || !!saved?.doctor) && <Disclosure title={herDoctorHeading(b.state.bootstrap)} detail="Adds a call button on Help" startOpen={open === "doctor" || !!saved?.doctor}>
       <Copy kind="small" tone="muted">{`Adds a call button on Help. ${whoSees}`}</Copy>
       <Field label="Doctor’s name" value={doctor.name} maxLength={120} onChange={type("doctor", "name")} />
-      <Field label={shared ? "Office phone" : "Doctor’s phone"} purpose="phone" value={doctor.phone} maxLength={40} onChange={type("doctor", "phone")} />
-      {shared && <Field label="After-hours or emergency phone (optional)" purpose="phone" value={doctor.after_hours_phone} maxLength={40} onChange={type("doctor", "after_hours_phone")} />}
+      <Field label={afterHours ? "Office phone" : "Doctor’s phone"} purpose="phone" value={doctor.phone} maxLength={40} onChange={type("doctor", "phone")} />
+      {afterHours && <Field label="After-hours or emergency phone (optional)" purpose="phone" value={doctor.after_hours_phone} maxLength={40} onChange={type("doctor", "after_hours_phone")} />}
     </Disclosure>}
     {on && (deliveryMatters(b.state.bootstrap, today) || !!saved?.delivery) && <Disclosure title="Where you plan to deliver" detail="Adds a call button on Help and the contraction timer" startOpen={open === "delivery" || !!saved?.delivery}>
       <Copy kind="small" tone="muted">{`Adds a call button on Help and the contraction timer. ${whoSees}`}</Copy>
       <Field label="Place’s name" value={delivery.name} maxLength={120} onChange={type("delivery", "name")} />
-      <Field label={shared ? "Main phone" : "Place’s phone"} purpose="phone" value={delivery.phone} maxLength={40} onChange={type("delivery", "phone")} />
-      {shared && <Field label="After-hours or emergency phone (optional)" purpose="phone" value={delivery.after_hours_phone} maxLength={40} onChange={type("delivery", "after_hours_phone")} />}
+      <Field label={afterHours ? "Main phone" : "Place’s phone"} purpose="phone" value={delivery.phone} maxLength={40} onChange={type("delivery", "phone")} />
+      {afterHours && <Field label="After-hours or emergency phone (optional)" purpose="phone" value={delivery.after_hours_phone} maxLength={40} onChange={type("delivery", "after_hours_phone")} />}
     </Disclosure>}
     <Copy kind="small" tone="muted">
       Time zone: {profile.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone}

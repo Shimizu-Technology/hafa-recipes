@@ -1,11 +1,16 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ params: {} as { open?: string }, boot: {} as any, profile: vi.fn(), contacts: vi.fn(), toast: vi.fn(), back: vi.fn() }));
+const f = vi.hoisted(() => {
+  class ContactsChanged extends Error { constructor(readonly current: any) { super("These numbers were just changed on another phone."); } }
+  return { params: {} as { open?: string }, boot: {} as any, draft: undefined as any, profile: vi.fn(), contacts: vi.fn(), careContacts: vi.fn(), toast: vi.fn(), back: vi.fn(), ContactsChanged };
+});
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => f.params }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot }, api: { profile: f.profile, contacts: f.contacts }, commit: async (change: (s: any) => any) => { f.boot = change({ bootstrap: f.boot }).bootstrap; } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, contactDraft: f.draft }, api: { profile: f.profile, contacts: f.contacts, careContacts: f.careContacts },
+  commit: async (change: (s: any) => any) => { const next = change({ bootstrap: f.boot, contactDraft: f.draft }); f.boot = next.bootstrap; f.draft = next.contactDraft; } }) }));
+vi.mock("./api", () => ({ ContactsChanged: f.ContactsChanged }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Field: "Field", Notice: "Notice", Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer], useToast: () => f.toast }));
@@ -25,6 +30,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   f.profile.mockReset().mockImplementation(async (value: object) => value);
   f.contacts.mockReset().mockImplementation(async (value: object) => ({ ...f.boot.contacts, ...value }));
+  f.careContacts.mockReset(); f.draft = undefined;
   f.toast.mockClear(); f.back.mockClear(); f.params = {};
 });
 
@@ -47,23 +53,81 @@ it("sends only the contact she touched, so another phone's edit stays", async ()
   expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Cruz", phone: "671-555-0101" } }, 2);
   expect(f.boot.contacts).toEqual({ doctor: { name: "Dr. Cruz", phone: "671-555-0101" }, delivery: { name: "GMH", phone: "671-555-0103" } });
 });
-it("against an API that shares them, offers an after-hours number and says who else sees them", async () => {
-  await open({ contacts: { doctor: { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0199" } }, contacts_shared: true, spaces: [{ id: "f", kind: "family", role: "parent" }] });
+const sheih = { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0199" };
+const familys = (revision = 4) => ({ contacts: { doctor: sheih }, care_contacts: { space_id: "f", revision, shared: true }, spaces: [{ id: "f", kind: "family", role: "parent" }] });
+const notice = () => view.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children).join(" ");
+it("against an API that keeps them, offers an after-hours number, says who else sees them, and sends only what changed", async () => {
+  await open(familys());
   expect(sections()).toEqual(["Pregnancy doctor", "Where you plan to deliver"]);
   expect(fields().map((n) => n.props.label)).toEqual(["Your name", "Doctor’s name", "Office phone", "After-hours or emergency phone (optional)", "Place’s name", "Main phone", "After-hours or emergency phone (optional)"]);
   expect(fields()[3].props.value).toBe("671-555-0199");
   expect(view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join(" ")).toContain("The other parents in your family see it too. Caregivers don’t");
+  f.careContacts.mockResolvedValue({ space_id: "f", revision: 5, shared: true, contacts: { doctor: { ...sheih, after_hours_phone: "671-555-0188" }, delivery: { after_hours_phone: "671-555-0177" } } });
   await type(3, "671-555-0188");
   await type(6, "671-555-0177");
   await save();
-  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0188" }, delivery: { after_hours_phone: "671-555-0177" } }, 2);
+  expect(f.careContacts).toHaveBeenCalledWith({ space_id: "f", expected_revision: 4, doctor: { after_hours_phone: "671-555-0188" }, delivery: { after_hours_phone: "671-555-0177" } }, 2);
+  expect(f.contacts).not.toHaveBeenCalled();
+  expect(f.boot.care_contacts).toEqual({ space_id: "f", revision: 5, shared: true });
+  expect(f.boot.contacts.doctor.after_hours_phone).toBe("671-555-0188");
+  expect(f.draft).toBeUndefined();
+});
+it("saves against the revision she started typing on, even if a newer one arrives meanwhile", async () => {
+  await open(familys(4));
+  await type(2, "671-555-0111");
+  f.boot = { ...f.boot, care_contacts: { space_id: "f", revision: 5, shared: true } };
+  await act(async () => { view.update(<ProfileDetails />); });
+  f.careContacts.mockResolvedValue({ space_id: "f", revision: 6, shared: true, contacts: {} });
+  await save();
+  expect(f.careContacts.mock.calls[0][0]).toMatchObject({ expected_revision: 4, doctor: { phone: "671-555-0111" } });
+});
+it("when another phone saved first, shows the newest numbers and asks her to make her change again", async () => {
+  await open(familys(4));
+  await type(3, "671-555-0188");
+  const newest = { doctor: { name: "Dr. Sheih", phone: "671-555-0111", after_hours_phone: "671-555-0199" } };
+  f.careContacts.mockRejectedValue(new f.ContactsChanged({ space_id: "f", revision: 5, shared: true, contacts: newest }));
+  await save();
+  expect(notice()).toContain("just changed on another phone");
+  expect(f.boot.contacts).toEqual(newest);
+  expect(f.boot.care_contacts.revision).toBe(5);
+  expect(fields()[2].props.value).toBe("671-555-0111");
+  expect(fields()[3].props.value).toBe("671-555-0199");
+  expect(f.back).not.toHaveBeenCalled();
+  f.careContacts.mockResolvedValue({ space_id: "f", revision: 6, shared: true, contacts: {} });
+  await type(3, "671-555-0188");
+  await save();
+  expect(f.careContacts.mock.calls[1][0]).toEqual({ space_id: "f", expected_revision: 5, doctor: { after_hours_phone: "671-555-0188" } });
+});
+it("with no signal, or an API that turns the save down, says it isn't saved and keeps what she typed for next time", async () => {
+  await open(familys(4));
+  await type(3, "671-555-0188");
+  f.careContacts.mockRejectedValue(Object.assign(new Error("offline"), { status: 404 }));
+  await save();
+  expect(notice()).toContain("aren’t saved yet");
+  expect(f.contacts).not.toHaveBeenCalled();
+  await act(async () => view.unmount());
+  expect(f.draft).toMatchObject({ generation: 2, space_id: "f", revision: 4, edits: { doctor: { after_hours_phone: "671-555-0188" } } });
+  await act(async () => { view = create(<ProfileDetails />); });
+  expect(fields()[3].props.value).toBe("671-555-0188");
+  f.careContacts.mockResolvedValue({ space_id: "f", revision: 5, shared: true, contacts: {} });
+  await save();
+  expect(f.careContacts.mock.calls[1][0]).toMatchObject({ expected_revision: 4 });
+  expect(f.draft).toBeUndefined();
+});
+it("against an older API, offers no after-hours box and saves the way it always did", async () => {
+  await open({ contacts: { doctor: { name: "Dr. Sheih", phone: "671-555-0100" } }, spaces: [{ id: "f", kind: "family", role: "parent" }] });
+  expect(fields().map((n) => n.props.label)).not.toContain("After-hours or emergency phone (optional)");
+  await type(1, "Dr. Sheih MD");
+  await save();
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Sheih MD", phone: "671-555-0100" } }, 2);
+  expect(f.careContacts).not.toHaveBeenCalled();
 });
 it("won't save an after-hours number that can't be dialled", async () => {
-  await open({ contacts: {}, contacts_shared: true });
+  await open({ contacts: {}, care_contacts: { space_id: null, revision: 0, shared: false } });
   await type(3, "her cell");
   await save();
-  expect(f.contacts).not.toHaveBeenCalled();
-  expect(view.root.findByType("Notice" as React.ElementType).props.children).toMatch(/after-hours number/);
+  expect(f.careContacts).not.toHaveBeenCalled();
+  expect(notice()).toMatch(/after-hours number/);
 });
 it("sends the latest of what she didn't touch, not what was there when the screen opened", async () => {
   await open({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" }, delivery: { name: "GMH", phone: "671-555-0103" } } });

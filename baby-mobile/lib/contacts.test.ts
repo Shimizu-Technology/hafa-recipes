@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { summaryHtml, withDoctor } from "./doctor-summary";
-import { afterHoursLabel, callLabel, callLines, contactChanges, contactFrom, contactProblem, contactsOn, contactsShared, deliveryLine, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
+import { afterHoursLabel, afterHoursOn, callLabel, callLines, contactChanges, contactFrom, contactPatch, contactProblem, contactsOn, contactsShared, deliveryLine, withContactDraft, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
 
 const today = new Date(2026, 10, 6);
 const expecting = { id: "e", name: "Noa", birth_date: null, due_date: "2026-12-10", revision: 1 };
@@ -61,13 +61,24 @@ describe("an after-hours number", () => {
     expect(callLabel({ phone: "671-555-0100" }, true)).toBe("Call the office\n671-555-0100");
     expect(afterHoursLabel("671-555-0199")).toBe("Call after hours or emergency\n671-555-0199");
   });
-  it("is sent, null when empty, only by a phone that offers its box", () => {
-    expect(contactFrom("Dr. Sheih", "671-555-0100", "")).toEqual({ name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: null });
-    expect(contactFrom("", "", "671\u2011555\u20110199")).toEqual({ after_hours_phone: "671-555-0199" });
-    expect(contactFrom(" ", "", " ")).toBeNull();
-    expect(contactChanges({ doctor: sheih }, { doctor: { name: "Dr. Sheih MD" } }, true)).toEqual({ doctor: { ...sheih, name: "Dr. Sheih MD" } });
-    expect(contactChanges({ doctor: sheih }, { doctor: { name: "Dr. Sheih MD" } })).toEqual({ doctor: { name: "Dr. Sheih MD", phone: "671-555-0100" } });
-    expect(contactChanges({ doctor: sheih }, { doctor: { after_hours_phone: "" } }, true)).toEqual({ doctor: { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: null } });
+  it("is sent only as the fields that changed, null where she emptied one", () => {
+    expect(contactPatch({ doctor: sheih }, { doctor: { after_hours_phone: "671\u2011555\u20110188" } })).toEqual({ doctor: { after_hours_phone: "671-555-0188" } });
+    expect(contactPatch({ doctor: sheih }, { doctor: { name: " Dr. Sheih ", phone: "671-555-0111" } })).toEqual({ doctor: { phone: "671-555-0111" } });
+    expect(contactPatch({ doctor: sheih }, { doctor: { after_hours_phone: "" } })).toEqual({ doctor: { after_hours_phone: null } });
+    expect(contactPatch({ doctor: sheih }, { doctor: { name: "Dr. Sheih" } })).toEqual({});
+    expect(contactPatch({}, { delivery: { name: "GMH" } })).toEqual({ delivery: { name: "GMH" } });
+  });
+  it("is never sent to an older API", () => {
+    expect(contactChanges({ doctor: sheih }, { doctor: { name: "Dr. Sheih MD", after_hours_phone: "671-555-0188" } })).toEqual({ doctor: { name: "Dr. Sheih MD", phone: "671-555-0100" } });
+    expect(afterHoursOn(account())).toBe(false);
+    expect(afterHoursOn(account({ care_contacts: { space_id: null, revision: 0, shared: false } }))).toBe(true);
+  });
+  it("is kept on this phone until it's saved, and only in the account generation that typed it", () => {
+    const state = { bootstrap: { generation: 2 }, records: [] } as never, draft = { generation: 2, revision: 3, space_id: "f", edits: { doctor: { phone: "671" } } };
+    expect(withContactDraft(state, draft, 2).contactDraft).toEqual(draft);
+    expect(withContactDraft(state, draft, 1)).toBe(state);
+    expect(withContactDraft(withContactDraft(state, draft, 2), null, 2).contactDraft).toBeUndefined();
+    expect(withContactDraft(state, { ...draft, edits: {} }, 2).contactDraft).toBeUndefined();
   });
   it("is checked like the office number", () => {
     expect(contactProblem("Dr. Sheih", "671-555-0100", "call her cell")).toMatch(/after-hours number/);
@@ -77,11 +88,12 @@ describe("an after-hours number", () => {
     const family = { spaces: [{ id: "f", kind: "family", role: "parent" }] };
     expect(callLines(account({ contacts: { doctor: { after_hours_phone: "671-555-0199" } } }), today).map((line) => line.key)).toEqual(["doctor"]);
     expect(callLines(account({ contacts: { doctor: sheih }, ...family }), today)[0].heading).toBe("Your doctor");
-    expect(contactsShared(account({ contacts_shared: true }))).toBe(true);
-    expect(contactsShared({ contacts_shared: true } as never)).toBe(false);
-    expect(callLines(account({ contacts: { doctor: sheih }, contacts_shared: true, ...family }), today)[0].heading).toBe("Pregnancy doctor");
-    expect(callLines(account({ contacts: { doctor: sheih }, contacts_shared: true }), today)[0].heading).toBe("Your doctor");
-    expect(nextContactPrompt(account({ contacts_shared: true, children: [expecting], ...family }), today, change)?.title).toBe("Add the pregnancy doctor’s number");
+    const familys = { care_contacts: { space_id: "f", revision: 1, shared: true } }, hers = { care_contacts: { space_id: null, revision: 1, shared: false } };
+    expect(contactsShared(account(familys))).toBe(true);
+    expect(contactsShared({ ...familys } as never)).toBe(false);
+    expect(callLines(account({ contacts: { doctor: sheih }, ...familys, ...family }), today)[0].heading).toBe("Pregnancy doctor");
+    expect(callLines(account({ contacts: { doctor: sheih }, ...hers, ...family }), today)[0].heading).toBe("Your doctor");
+    expect(nextContactPrompt(account({ ...familys, children: [expecting], ...family }), today, change)?.title).toBe("Add the pregnancy doctor’s number");
   });
 });
 
