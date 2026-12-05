@@ -1,0 +1,227 @@
+"""The widget's care routes (A2): the snapshot, logging a feed or diaper, and timer taps, all with a care token."""
+from datetime import timedelta
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import update
+
+from app.domains.baby import care_widget
+from app.domains.baby.feeds import instant
+from app.domains.baby.lifecycle import now
+from app.domains.baby.models import BabyMembership, BabyRecord
+from app.domains.baby.share_models import BabyCareCredential
+from tests import test_baby_access as foundation
+from tests import test_baby_care_credentials as credentials
+from tests import test_baby_family_records as records
+
+baby_api, family, widget = foundation.baby_api, foundation.family, credentials.widget
+pytestmark = [foundation.pytestmark, pytest.mark.parametrize("baby_api", [68], indirect=True)]
+API, CARE = credentials.API, credentials.CARE
+
+
+@pytest.fixture
+async def care(widget):
+    """The widget routes mounted, a token for "other", and helpers that call them and the app's own routes."""
+    widget.api.client._transport.app.include_router(care_widget.router)
+    widget.api.settings.baby_new_kinds_enabled = True
+    issued = (await widget.issue(owner="other")).json()
+    # A zone where it's around noon, so "today" holds everything these tests log a few minutes back.
+    offset = 12 - now().hour
+    zone = f"Etc/GMT{-offset:+d}"
+    async with widget.api.sessions() as db:
+        member = await db.get(BabyMembership, "other")
+        member.profile = {**(member.profile or {}), "timezone": zone}
+        await db.commit()
+    bearer = {"Authorization": "Bearer " + issued["token"]}
+    client = widget.api.client
+
+    async def snapshot(**params):
+        return await client.get(CARE + "/snapshot", headers=bearer, params=params)
+
+    async def log(body):
+        return await client.post(CARE + "/records", headers=bearer, json=body)
+
+    async def tap(record_id, kind, body):
+        return await client.post(f"{CARE}/records/{record_id}/{kind}", headers=bearer, json=body)
+
+    async def app_save(body, owner="owner"):
+        return await client.post(API + "/records", headers=records.headers(widget.family, owner), json=body)
+
+    async def app_tap(record_id, kind, body, owner="owner"):
+        return await client.post(f"{API}/records/{record_id}/{kind}", headers=records.headers(widget.family, owner),
+                                 json=body)
+
+    return SimpleNamespace(**vars(widget), credential=issued, zone=zone, snapshot=snapshot, log=log, tap=tap,
+                           app_save=app_save, app_tap=app_tap)
+
+
+def at(minutes_ago=0):
+    return (now() - timedelta(minutes=minutes_ago)).isoformat()
+
+
+def diaper(kind="wet", **changes):
+    return {"id": str(uuid4()), "kind": "diaper", "occurred_at": at(), "data": {"type": kind}, **changes}
+
+
+def feed(side="left", minutes_ago=0):
+    start = {"id": str(uuid4()), "action": "start", "at": at(minutes_ago), "side": side}
+    return {"id": str(uuid4()), "kind": "feeding", "occurred_at": start["at"],
+            "data": {"method": "breast", "side": side, "state": "running", "actions": [start]}}
+
+
+def app_record(child_id, kind, data, **changes):
+    return {"id": str(uuid4()), "kind": kind, "title": kind.capitalize(), "body": "", "child_id": child_id,
+            "occurred_at": at(5), "data": data, **changes}
+
+
+async def test_a_logged_diaper_is_the_token_users_idempotent_and_conflicts_as_the_app_does(care):
+    body = diaper("both")
+    first, again = await care.log(body), await care.log(body)
+    assert first.status_code == again.status_code == 200, first.text
+    assert first.json() == again.json()
+    saved = first.json()
+    assert saved["created_by"] == "other" and saved["child_id"] == care.child["id"] and saved["data"] == {"type": "both"}
+    assert set(saved) == {"id", "kind", "child_id", "occurred_at", "revision", "created_at", "updated_at",
+                          "created_by", "data"}
+    # The family sees it in the app as logged by the token's person.
+    seen = await care.api.client.get(f"{API}/records/{saved['id']}", headers=records.headers(care.family))
+    assert seen.status_code == 200 and seen.json()["created_by"] == "other" and seen.json()["title"] == "Diaper"
+    # Reusing the ID for something else is the app's conflict, word for word.
+    conflict = await care.log({**body, "data": {"type": "wet"}})
+    app_conflict = await care.app_save({**app_record(care.child["id"], "diaper", {"type": "wet"}), "id": body["id"],
+                                        "title": "Diaper"})
+    assert conflict.status_code == app_conflict.status_code == 409
+    assert conflict.json() == app_conflict.json()
+
+
+@pytest.mark.parametrize("body", [
+    diaper("dry"),
+    diaper(data={"type": "dirty", "color": "green"}),
+    diaper(body="Notes the widget can't send"),
+    diaper(child_id=str(uuid4())),
+    {"id": str(uuid4()), "kind": "sleep", "occurred_at": at(), "data": {}},
+    {**feed(), "data": {"method": "bottle", "amount": 3, "unit": "oz"}},
+    {**feed(), "data": {**feed()["data"], "state": "finished"}},
+    {**feed(), "data": {**feed("left")["data"], "side": "right"}},
+    {**feed(), "data": {**feed()["data"], "actions": [{"id": str(uuid4()), "action": "finish", "at": at()}]}},
+])
+async def test_only_a_running_breastfeed_or_a_wet_dirty_or_both_diaper_can_be_logged(care, body):
+    result = await care.log(body)
+    assert result.status_code == 422, result.text
+    async with care.api.sessions() as db:
+        assert await db.get(BabyRecord, body["id"]) is None
+
+
+async def test_a_started_feed_takes_taps_from_the_widget_and_the_app_as_one_feed(care):
+    started = await care.log(feed("left", minutes_ago=20))
+    assert started.status_code == 200, started.text
+    record = started.json()
+    assert record["data"]["state"] == "running" and record["created_by"] == "other"
+    switch = {"action_id": str(uuid4()), "action": "switch", "at": at(10), "side": "right"}
+    first, again = await care.tap(record["id"], "feed-action", switch), await care.tap(record["id"], "feed-action", switch)
+    assert first.status_code == again.status_code == 200, first.text
+    assert first.json() == again.json() and first.json()["revision"] == 2
+    # The other parent finishes it in the app; the widget's tap on the finished feed changes nothing after it.
+    finish = {"action_id": str(uuid4()), "action": "finish", "at": at(1)}
+    assert (await care.app_tap(record["id"], "feed-action", finish)).status_code == 200
+    late = await care.tap(record["id"], "feed-action", {"action_id": str(uuid4()), "action": "finish", "at": at()})
+    assert late.status_code == 200 and late.json()["data"]["state"] == "finished"
+    assert instant(late.json()["data"]["end_at"]) == instant(finish["at"])
+    # An ID reused for a different tap is the app's conflict.
+    reused = {**switch, "side": "left"}
+    widget_answer, app_answer = (await care.tap(record["id"], "feed-action", reused),
+                                 await care.app_tap(record["id"], "feed-action", reused))
+    assert widget_answer.status_code == app_answer.status_code == 409
+    assert widget_answer.json() == app_answer.json()
+
+
+async def test_a_tap_on_something_not_being_timed_conflicts_as_in_the_app(care):
+    logged = (await care.log(diaper())).json()
+    bottle = await care.app_save(app_record(care.child["id"], "feeding", {"method": "bottle", "amount": 3, "unit": "oz"}))
+    feed_tap = {"action_id": str(uuid4()), "action": "switch", "at": at(), "side": "right"}
+    session_tap = {"action_id": str(uuid4()), "action": "finish", "at": at()}
+    for record_id, kind, body in ((logged["id"], "feed-action", feed_tap), (bottle.json()["id"], "feed-action", feed_tap),
+                                  (logged["id"], "session-action", session_tap)):
+        widget_answer, app_answer = await care.tap(record_id, kind, body), await care.app_tap(record_id, kind, body)
+        assert widget_answer.status_code == app_answer.status_code == 409, (kind, widget_answer.text)
+        assert widget_answer.json() == app_answer.json()
+
+
+async def test_a_contraction_stop_is_idempotent_and_the_token_users(care):
+    started = await care.app_save(app_record(care.child["id"], "contraction", {}, occurred_at=at(2)))
+    assert started.status_code == 200, started.text
+    stop = {"action_id": str(uuid4()), "action": "finish", "at": at()}
+    first, again = (await care.tap(started.json()["id"], "session-action", stop),
+                    await care.tap(started.json()["id"], "session-action", stop))
+    assert first.status_code == again.status_code == 200, first.text
+    assert first.json() == again.json() and instant(first.json()["data"]["end_at"]) == instant(stop["at"])
+    async with care.api.sessions() as db:
+        row = await db.get(BabyRecord, started.json()["id"])
+        assert row.revision == 2 and row.data["session_actions"][0]["id"] == stop["action_id"]
+
+
+async def test_taps_reach_only_the_bound_child_in_the_bound_space(care):
+    sibling = await care.api.client.post(API + "/children", headers=records.headers(care.family), json={"name": "Two"})
+    elsewhere = await care.app_save(app_record(sibling.json()["id"], "feeding", feed()["data"]))
+    async with care.api.sessions() as db:
+        personal = (await db.get(BabyMembership, "other")).personal_space_id
+    mine = await care.api.client.post(API + "/records", headers=records.headers(personal, "other", generation=1),
+                                      json=app_record(None, "feeding", feed()["data"]))
+    assert elsewhere.status_code == mine.status_code == 200
+    tap = {"action_id": str(uuid4()), "action": "finish", "at": at()}
+    for record_id in (elsewhere.json()["id"], mine.json()["id"], str(uuid4())):
+        for kind in ("feed-action", "session-action"):
+            result = await care.tap(record_id, kind, tap)
+            assert result.status_code == 404, (kind, result.text)
+    async with care.api.sessions() as db:
+        assert (await db.get(BabyRecord, elsewhere.json()["id"])).revision == 1
+
+
+async def test_each_write_needs_its_own_scope(care):
+    async with care.api.sessions() as db:
+        await db.execute(update(BabyCareCredential).where(BabyCareCredential.id == UUID(care.credential["credential_id"]))
+                         .values(scope="care:read_glance"))
+        await db.commit()
+    assert (await care.snapshot()).status_code == 200
+    assert (await care.log(diaper())).status_code == 403
+    for kind in ("feed-action", "session-action"):
+        assert (await care.tap(uuid4(), kind, {"action_id": str(uuid4()), "action": "finish", "at": at()})).status_code == 403
+
+
+async def test_the_snapshot_counts_today_names_the_next_side_and_shows_whats_running(care):
+    child = care.child["id"]
+    empty = await care.snapshot()
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["last_feed"] is None and empty.json()["next_side"] is None and empty.json()["running"] == []
+    for kind in ("wet", "both", "dirty"):
+        assert (await care.log(diaper(kind))).status_code == 200
+    # The app's own diaper carries details and notes the widget never shows.
+    detailed = app_record(child, "diaper", {"type": "dirty", "color": "green", "texture": "seedy"},
+                          body="Private note", occurred_at=at(1))
+    assert (await care.app_save(detailed)).status_code == 200
+    running = (await care.log(feed("right", minutes_ago=3))).json()
+    sleep = await care.app_save(app_record(child, "sleep", {}, occurred_at=at(30)))
+    shown = (await care.snapshot()).json()
+    assert shown["signed_in"] is True and shown["child_id"] == child and shown["space_id"] == str(care.family)
+    assert shown["generation"] == 7 and shown["time_zone"] == care.zone
+    assert shown["today"]["total"] == 4 and shown["today"]["wet"] == 2 and shown["today"]["dirty"] == 3
+    assert shown["today"]["feeds"] == 1 and len(shown["today"]["diapers"]) == 4
+    assert {item["type"] for item in shown["today"]["diapers"]} == {"wet", "both", "dirty"}
+    assert shown["last_feed"]["record_id"] == running["id"] and shown["last_feed"]["method"] == "breast"
+    assert shown["next_side"] == "left"
+    assert [(entry["kind"], entry["record_id"], entry["mine"]) for entry in shown["running"]] == [
+        ("feeding", running["id"], True), ("sleep", sleep.json()["id"], False)]
+    assert shown["running"][0]["current_side"] == "right" and len(shown["running"][0]["segments"]) == 1
+    assert shown["show_child_name"] is False and shown["child_label"] == ""
+    for private in ("Private note", "green", "seedy", "Baby", "color", "texture"):
+        assert private not in str(shown), private
+
+
+async def test_the_childs_first_name_shows_only_when_the_phone_asks(care):
+    patched = await care.api.client.patch(f"{API}/children/{care.child['id']}", headers=records.headers(care.family),
+                                          json={"name": "Nara Lee", "revision": care.child["revision"]})
+    assert patched.status_code == 200, patched.text
+    assert (await care.snapshot()).json()["child_label"] == ""
+    named = (await care.snapshot(show_child_name="true")).json()
+    assert named["show_child_name"] is True and named["child_label"] == "Nara"

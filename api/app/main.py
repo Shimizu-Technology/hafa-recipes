@@ -12,6 +12,7 @@ from app.cover_jobs import cover_job_worker
 from app.database_invariants import verify_database_invariants
 from app.deletion_cleanup import deletion_cleanup_worker
 from app.domains.baby.care_credentials import router as baby_care_router
+from app.domains.baby.care_widget import router as baby_care_widget_router
 from app.domains.baby.push_worker import baby_push_worker
 from app.domains.baby.router import router as baby_router
 from app.domains.baby.runtime import start_baby_worker, stop_baby_worker, verify_baby_schema
@@ -135,6 +136,7 @@ app.include_router(platform_router)
 app.include_router(baby_router)
 app.include_router(baby_share_router)
 app.include_router(baby_care_router)
+app.include_router(baby_care_widget_router)
 app.include_router(workouts_library_router)
 app.include_router(workouts_measurements_router)
 app.include_router(workouts_router)

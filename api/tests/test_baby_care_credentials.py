@@ -267,8 +267,13 @@ OTHER_REFUSALS = {
 REQUEST_BODIES = {
     ("POST", "/api/auth/clerk-transition/onboard"): {"installation_id": "cmi_" + "a" * 40, "intent": "create_account"},
 }
-# Production routes built on care_token(scope). None until A2 mounts its care routes.
-CARE_TOKEN_ROUTES = set()
+# Production routes built on care_token(scope): the widget's care routes (A2), and only those.
+CARE_TOKEN_ROUTES = {
+    ("GET", CARE + "/snapshot"),
+    ("POST", CARE + "/records"),
+    ("POST", CARE + "/records/{identifier}/feed-action"),
+    ("POST", CARE + "/records/{identifier}/session-action"),
+}
 
 
 async def test_the_production_app_refuses_a_care_token_on_every_route(widget, monkeypatch):
@@ -351,6 +356,14 @@ async def test_the_production_app_refuses_a_care_token_on_every_route(widget, mo
     assert not unrefused, "\n".join(map(repr, unrefused))
     assert not validated, validated
     assert len(inventory) > 300, len(inventory)
+    # And each care-token route reads the token: the live one gets past it, a forged one is refused there.
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=production), base_url="http://test") as client:
+        for method, template in sorted(CARE_TOKEN_ROUTES):
+            path = re.sub(r"\{[^}]+\}", str(uuid4()), template)
+            live, invalid = [await client.request(method, path, headers={"Authorization": "Bearer " + bearer})
+                             for bearer in (token, forged)]
+            assert invalid.status_code == 401 and live.status_code in {200, 404, 422}, (method, template, live.text)
+    assert len(validated) == 2 * len(CARE_TOKEN_ROUTES)
 
 
 async def test_sign_out_revokes_from_the_app_with_clerk(widget):
