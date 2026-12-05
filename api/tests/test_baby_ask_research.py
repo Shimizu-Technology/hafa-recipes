@@ -1,6 +1,7 @@
 """Web research: what leaves, what comes back, and what happens when search is down."""
 
 import json
+import re
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -604,3 +605,226 @@ async def test_haiku_runs_the_real_research_request():
     request = client.requests[0]
     assert request["messages"] == [{"role": "user", "content": "How should babies sleep?"}]
     assert request["tools"][0]["allowed_domains"] == list(TRUSTED_HEALTH_DOMAINS)
+
+
+CDC_WITH_REFERRER = (
+    "https://www.cdc.gov/mental-health/living-with/"
+    "?CDC_AAref_Val=https%3A%2F%2Fwww.cdc.gov%2Fmentalhealth%2Fcope-with-stress%2F&utm_source=openai"
+)
+
+
+def test_cdc_referrer_parameter_is_dropped_not_trusted():
+    """Seen live: CDC search results carry the old page address as CDC_AAref_Val, which used to sink the whole result."""
+    assert is_trusted(CDC_WITH_REFERRER) is True
+    result, sources = checked_result(
+        f"Grounding and breaks help ({CDC_WITH_REFERRER}).", [{"url": CDC_WITH_REFERRER, "title": "Coping"}]
+    )
+    assert result["status"] == "ok"
+    assert sources[0]["url"] == "https://www.cdc.gov/mental-health/living-with/"
+    assert "CDC_AAref_Val" not in result["findings"] and "mentalhealth%2Fcope" not in result["findings"]
+
+
+@pytest.mark.parametrize("url", [
+    # Only CDC's own parameter, only on cdc.gov, and nothing else onward may remain.
+    "https://www.nih.gov/x?CDC_AAref_Val=https%3A%2F%2Fwww.cdc.gov%2Fy",
+    "https://www.cdc.gov/x?cdc_aaref_val=https%3A%2F%2Fwww.cdc.gov%2Fy",
+    "https://www.cdc.gov/x?CDC_AAref_Val=https%3A%2F%2Fwww.cdc.gov%2Fy&url=https%3A%2F%2Fevil.example",
+    "https://www.cdc.gov/x?CDC_AAref_Val=x&next=evil.example",
+    "https://www.cdc.gov/x?CDC_AAref_Val=x#https://evil.example",
+])
+def test_cdc_referrer_exception_stays_narrow(url):
+    assert is_trusted(url) is False
+    assert checked_result("A claim.", [{"url": url, "title": "x"}])[0]["status"] == "rejected_source"
+
+
+def test_cdc_referrer_value_is_discarded_whatever_it_holds():
+    url = "https://www.cdc.gov/x?CDC_AAref_Val=https%3A%2F%2Fevil.example%2Fy&a=1"
+    result, sources = checked_result("A claim.", [{"url": url, "title": "x"}])
+    assert result["status"] == "ok" and sources[0]["url"] == "https://www.cdc.gov/x?a=1"
+
+
+def test_an_answer_shows_the_offered_cdc_link_not_the_referrer_spelling():
+    offered = [{"url": "https://www.cdc.gov/mental-health/living-with/", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
+    message, sources = checked_answer(f"Take breaks [S1]: {CDC_WITH_REFERRER} or [CDC]({CDC_WITH_REFERRER}).", offered)
+    assert "CDC_AAref_Val" not in message and "utm_source" not in message
+    assert "https://www.cdc.gov/mental-health/living-with/ or [CDC](https://www.cdc.gov/mental-health/living-with/)" in message
+    assert sources == offered
+
+
+@pytest.mark.parametrize("label", [
+    "https://evil.example/x",
+    f"see {CDC_WITH_REFERRER}",
+    "HTTPS://EVIL.EXAMPLE/y",
+])
+def test_a_link_label_cannot_carry_a_tappable_address(label):
+    offered = [{"url": "https://www.cdc.gov/mental-health/living-with/", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
+    matched, _ = checked_answer(f"Breaks help [S1] [{label}](https://www.cdc.gov/mental-health/living-with/).", offered)
+    unmatched, _ = checked_answer(f"Breaks help [S1] [{label}](https://evil.example/z).", offered)
+    for message in (matched, unmatched):
+        assert not re.search(r"https?://(?!www\.cdc\.gov/mental-health/living-with/\))", message, re.I), message
+        assert "evil.example" not in message.lower() and "CDC_AAref_Val" not in message
+
+
+def test_an_uppercase_bare_link_is_judged_like_any_other():
+    offered = [{"url": "https://www.cdc.gov/mental-health/living-with/", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
+    message, _ = checked_answer("Breaks help [S1]. HTTPS://EVIL.EXAMPLE/x", offered)
+    assert "evil" not in message.lower()
+
+
+JS_SPACE_CLASS = re.escape("\t\n\x0b\x0c\r \u00a0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(map(chr, range(0x2000, 0x200B))))
+
+
+def tappable_in_app(message):
+    """baby-mobile/lib/ask-sources.ts answerParts + openableUrl, with JavaScript's \\s."""
+    pieces = re.split("(\\[S\\d+\\]|https?://[^" + JS_SPACE_CLASS + ")\\]>\"']+)", message)
+    return [piece for piece in pieces if piece and re.fullmatch("https?://[^" + JS_SPACE_CLASS + "\\\\\\x00-\\x1f\\x7f]+", piece, re.I)]
+
+
+def offered_only(message, offered):
+    """Every tappable part in the app is exactly an offered link."""
+    return all(piece in {source["url"] for source in offered} for piece in tappable_in_app(message))
+
+
+OK_SOURCE = [{"url": "https://www.cdc.gov/ok", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
+
+
+@pytest.mark.parametrize("draft", [
+    "See ht[ ](https://off-list.example/drop)tps://off-list.example/page [S1].",
+    "See [S1] https://www.cdc.gov/ok\u0085@off-list.example/page",
+    "See [S1] https://www.cdc.gov/ok\ufeff@off-list.example/page",
+    "HTTPS://off-list.example/x [S1]",
+    "See [S1] https://www.cdc.gov/okhttps://off-list.example",
+])
+def test_no_unoffered_address_is_tappable_in_the_app(draft):
+    message, _ = checked_answer(draft, OK_SOURCE)
+    assert offered_only(message, OK_SOURCE), message
+
+
+def test_an_offered_link_is_encoded_so_the_app_cannot_cut_it_short():
+    result, sources = checked_result("x", [{"url": "https://www.cdc.gov/a]b", "title": None}])
+    assert sources[0]["url"] == "https://www.cdc.gov/a%5Db"
+    offered = [{**sources[0], "ref": "S1"}]
+    message, _ = checked_answer("See [S1] [CDC](https://www.cdc.gov/a]b).", offered)
+    assert tappable_in_app(message) == ["https://www.cdc.gov/a%5Db"], message
+
+
+def test_a_segment_starting_with_an_address_cannot_smuggle_a_host():
+    for draft in ("[S1]https://)@off-list.example", "https://)@off-list.example", "[S1] HTTPS://]@off-list.example/x"):
+        message, _ = checked_answer(draft, OK_SOURCE)
+        # Plain text may remain; nothing in it may be tappable.
+        assert offered_only(message, OK_SOURCE) and not tappable_in_app(message), (draft, message)
+
+
+def test_random_link_soup_never_leaves_an_unoffered_tap():
+    import random
+
+    from app.domains.baby.chat import clean_assistant_message
+
+    rng = random.Random(865)
+    parts = ["ht", "tps://", "https://", "HTTPS://", "off-list.example/x", "www.cdc.gov/ok", "https://www.cdc.gov/ok", "[",
+             "]", "(", ")", "](", "[S1]", " ", "\t", "\u00a0", "\u0085", "\ufeff", "@", ".", "..", ",", "`", "\n", "%2e",
+             "%3A", "/", "http:/\\", "\ue200cite\ue202x\ue201", "\ue200"]
+    for _ in range(3000):
+        draft = "".join(rng.choice(parts) for _ in range(rng.randint(1, 16)))
+        message, _ = checked_answer(draft, OK_SOURCE)
+        # What the app shows is this after reply cleanup, which must have nothing left to change.
+        assert clean_assistant_message(message) == message and offered_only(message, OK_SOURCE), (draft, message)
+
+
+def test_dot_steps_after_an_offered_slash_cannot_move_the_destination():
+    offered = [{"url": "https://www.cdc.gov/guide/", "ref": "S2", "title": "CDC", "domain": "www.cdc.gov"}]
+    for draft in ("ht[ ](https://example.invalid/missing)tps://www.cdc.gov/guide/.. [S2]", "See [S2] https://www.cdc.gov/guide/.."):
+        message, _ = checked_answer(draft, offered)
+        assert offered_only(message, offered) and "https://www.cdc.gov/guide/" in message, (draft, message)
+
+
+def test_a_bare_offered_link_ending_a_sentence_stays_tappable_and_exact():
+    message, _ = checked_answer("Read [S1] https://www.cdc.gov/ok.", OK_SOURCE)
+    assert message == "Read [S1] https://www.cdc.gov/ok\u00a0." and tappable_in_app(message) == ["https://www.cdc.gov/ok"]
+
+
+@pytest.mark.parametrize("url", ["https://www.nih.gov", "https://www.cdc.gov/guide/%2e", "https://www.cdc.gov/guide/?q=end."])
+def test_sentence_punctuation_never_changes_what_an_offered_link_opens(url):
+    offered = [{"url": url, "ref": "S1", "title": "x", "domain": domain_of(url)}]
+    message, _ = checked_answer(f"Read [S1] {url}.", offered)
+    assert tappable_in_app(message) == [url], message
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.cdc.gov/ok", "https://www.nih.gov", "https://www.cdc.gov/guide/%2e",
+    "https://www.cdc.gov/guide/?q=end.", "https://www.cdc.gov/guide/",
+])
+def test_reply_cleanup_keeps_taps_exact(url):
+    """What the app receives is checked_answer and then chat's reply cleanup, which joins " ." to "."."""
+    from app.domains.baby.chat import clean_assistant_message
+
+    offered = [{"url": url, "ref": "S1", "title": "x", "domain": domain_of(url)}]
+    for draft in (f"Read [S1] {url}.", f"Read [S1] {url}..", f"See {url}, then rest [S1]", f"[S1] [x]({url})."):
+        message, _ = checked_answer(draft, offered)
+        shown = clean_assistant_message(message)
+        assert tappable_in_app(shown) and offered_only(shown, offered), (draft, shown)
+        assert clean_assistant_message(shown) == shown
+
+
+@pytest.mark.parametrize(("draft", "expected"), [
+    ("Read [CDC](https://www.cdc.gov/ok)[S1].", "Read [CDC](https://www.cdc.gov/ok)[S1]."),
+    ("Read [S1] [CDC](https://www.cdc.gov/ok)'s advice.", "Read [S1] [CDC](https://www.cdc.gov/ok)'s advice."),
+    ("Read [S1] https://www.cdc.gov/ok then rest.", "Read [S1] https://www.cdc.gov/ok then rest."),
+])
+def test_text_after_an_offered_link_is_kept(draft, expected):
+    message, _ = checked_answer(draft, OK_SOURCE)
+    assert message == expected and offered_only(message, OK_SOURCE)
+
+
+@pytest.mark.parametrize("draft", [
+    "Read [S1] https://www.cdc.gov/ok/extra",
+    "Read [S1] https://www.cdc.gov/ok)https://off-list.example/x",
+    "Read [S1] https://www.cdc.gov/ok'https://off-list.example/x",
+])
+def test_an_offered_prefix_cannot_carry_more_address(draft):
+    message, _ = checked_answer(draft, OK_SOURCE)
+    assert offered_only(message, OK_SOURCE) and "https://off-list" not in message and "/extra" not in message, message
+
+
+def test_uppercase_links_in_findings_are_checked_too():
+    url = "HTTPS://www.cdc.gov/x?CDC_AAref_Val=https%3A%2F%2Foff-list.example"
+    result, _ = checked_result(f"See {url}", [{"url": url, "title": "x"}])
+    assert result["status"] == "ok" and "off-list" not in result["findings"]
+
+
+@pytest.mark.parametrize("body", [
+    "Check ht\ue200tps://off-list.example/smuggled for info",
+    "Check ht\ue200cite\ue202x\ue201tps://off-list.example/smuggled for info",
+    "Check [\ue200S1]HTTPS://off-list.example/upper",
+])
+def test_quoted_saved_notes_never_carry_a_tappable_address(body):
+    """Saved text is added after checked_answer, so the published message as a whole must hold the rule."""
+    from types import SimpleNamespace
+
+    from app.domains.baby.ask_v2 import published_answer
+    from app.domains.baby.chat import clean_assistant_message
+    from app.domains.baby.provider import AnswerOutput
+
+    note = "a0000000-0000-4000-8000-000000000001"
+    offered = [{**OK_SOURCE[0]}]
+    tools = SimpleNamespace(
+        citable={note: {"kind": "journal", "title": "My note"}}, notes={note: body}, logged={}, web_sources=offered,
+        research_failed=False, child_names=(),
+    )
+    result = AnswerOutput(message="Here is what CDC says [S1].", citation_ids=[note], quotes=[{"record_id": note}])
+    shown = clean_assistant_message(published_answer("What did I note?", result, tools)["message"])
+    assert offered_only(shown, OK_SOURCE) and "off-list" not in "".join(tappable_in_app(shown)), shown
+
+
+@pytest.mark.parametrize("draft", [
+    "[S1] " + "https://www.cdc.gov/ok)" * 499,
+    "[S1] " + "https://)" * 1110,
+    "[S1] " + "https://www.cdc.gov/ok)" * 490 + "https://)",
+])
+def test_long_runs_of_joined_addresses_finish_quickly(draft):
+    import time
+
+    started = time.perf_counter()
+    message, _ = checked_answer(draft, OK_SOURCE)
+    assert time.perf_counter() - started < 1.0
+    assert offered_only(message, OK_SOURCE)

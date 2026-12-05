@@ -34,7 +34,7 @@ QUERY_CHARS = 300
 UNSAFE_IN_URL = re.compile(r"[\\\s\x00-\x1f\x7f]")
 PLAIN_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.I)
 RAW_HOST_CHARS = re.compile(r"^[a-z0-9.-]+$", re.I)
-PROSE_URL = re.compile(r"https?://[^\s)\]>\"']+")
+PROSE_URL = re.compile(r"https?://[^\s)\]>\"']+", re.I)
 BARE_HOST = re.compile(r"(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[/?#]|$)", re.I)
 ONWARD_PARAMS = frozenset("url u uri redirect redirect_uri redirect_url next target dest destination continue link goto to out return return_url".split())
 RESEARCH_OUTPUT_TOKENS = 1_200
@@ -95,15 +95,90 @@ def carries_an_address(url):
     )
 
 
+# CDC links can carry the page's old CDC address as an analytics referrer. It is dropped, never followed or trusted.
+CDC_REFERRER_PARAM = "CDC_AAref_Val"
+
+
+def without_cdc_referrer(url):
+    """A cdc.gov link without CDC's referrer parameter. Any other link is returned unchanged."""
+    host = domain_of(url)
+    if not host or not (host == "cdc.gov" or host.endswith(".cdc.gov")):
+        return url
+    parts = urlsplit(url)
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    if not any(key == CDC_REFERRER_PARAM for key, _ in pairs):
+        return url
+    query = urlencode([(key, value) for key, value in pairs if key != CDC_REFERRER_PARAM])
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
+
 def is_trusted(url):
     host = domain_of(url)
-    return bool(host) and listed(host) and not carries_an_address(url)
+    return bool(host) and listed(host) and not carries_an_address(without_cdc_referrer(url))
+
+
+# The app (ask-sources.ts answerParts) splits out lowercase http(s) addresses up to ) ] > " ' or JavaScript whitespace,
+# then makes any piece tappable that openableUrl accepts, in any case and up to whitespace. So any http(s) run up to
+# JavaScript whitespace, in any case, is scanned here, and judged by where the app would end it.
+JS_SPACE = "\t\n\x0b\x0c\r \u00a0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(map(chr, range(0x2000, 0x200B)))
+TAPPABLE = re.compile("https?://[^" + re.escape(JS_SPACE) + "]*", re.I)
+TAP_STOPS = {")": "%29", "]": "%5D", ">": "%3E", '"': "%22", "'": "%27"}
+SENTENCE_PUNCTUATION = ".,;:!?"
 
 
 def clean_url(url):
-    parts = urlsplit(url)
+    parts = urlsplit(without_cdc_referrer(url))
     query = [(key, value) for key, value in parse_qsl(parts.query) if key != "utm_source"]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
+    cleaned = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
+    # Encoded so the app can never cut an offered link short.
+    return "".join(TAP_STOPS.get(character, character) for character in cleaned)
+
+
+def only_offered_links(message, allowed):
+    """Leave nothing the app would make tappable except an offered link, and keep the text around what is dropped.
+
+    One pass scans left to right, resuming where the app would end each address. Passes repeat until nothing changes,
+    because removing one address can join the text around it into another.
+    """
+    urls = sorted(allowed, key=len, reverse=True)
+    while True:
+        parts, position = [], 0
+        while match := TAPPABLE.search(message, position):
+            token, start = match.group(0), match.start()
+            parts.append(message[position:start])
+            url = next((
+                url for url in urls
+                if token.startswith(url) and (len(token) == len(url) or token[len(url)] in TAP_STOPS
+                                              or token[len(url)] in SENTENCE_PUNCTUATION)
+            ), None)
+            if url:
+                # The tap must open exactly the offered link. Punctuation the app would read as part of it stands apart
+                # after a no-break space, which ends a link in the app and survives reply cleanup (it joins " ." to ".").
+                parts.append(url + ("\u00a0" if token[len(url):len(url) + 1] in tuple(SENTENCE_PUNCTUATION) else ""))
+                position = start + len(url)
+            else:
+                # Not an offered link: drop the part the app would read as the address, keep what follows where it ends.
+                scheme = token.index("//") + 2
+                position = start + next(
+                    (index for index in range(scheme, len(token)) if token[index] in TAP_STOPS), len(token))
+        parts.append(message[position:])
+        kept = "".join(parts)
+        if kept == message:
+            return message
+        message = kept
+
+
+def settled_links(message, allowed):
+    """Text as the app will show it after reply cleanup, holding no tappable address but the allowed links."""
+    from app.domains.baby.chat import clean_assistant_message
+
+    message = clean_assistant_message(message)
+    # Cleanup can join a kept link to punctuation a removal left beside it, so filter and clean until both rest.
+    while True:
+        settled = clean_assistant_message(only_offered_links(message, allowed))
+        if settled == message:
+            return message
+        message = settled
 
 
 def name_tokens(names):
@@ -207,7 +282,7 @@ def _normalize_prose_url(raw_url):
     if not RAW_HOST_CHARS.fullmatch(raw_netloc_host) or not RAW_HOST_CHARS.fullmatch(raw_host):
         return None
     normalized = raw_url[:-1] if raw_url.endswith(".") else raw_url
-    return normalized if is_trusted(normalized) else None
+    return without_cdc_referrer(normalized) if is_trusted(normalized) else None
 
 
 def checked_result(text, annotations):
@@ -252,7 +327,9 @@ async def research_for(provider, count, *, query, model=None, effort=None):
 
 
 REF = r"\[(S\d+)\]"
-LINK = re.compile(r"\[(?P<label>[^\]]*)\]\((?P<url>https?://[^)\s]+)\)|https?://[^\s)\]>\"']+")
+LINK = re.compile(r"\[(?P<label>[^\]]*)\]\((?P<url>https?://[^)\s]+)\)|https?://[^\s)\]>\"']+", re.I)
+# The app makes any written-out web address tappable (any case), so none may survive in a label.
+LABEL_URL = re.compile(r"https?://[^\s)\]>\"']+", re.I)
 
 
 def invented_refs(message, offered):
@@ -264,16 +341,34 @@ def checked_answer(message, offered):
 
     The refs in its text choose them, so the model never retypes a link, and what it doesn't cite doesn't attach.
     """
+    from app.domains.baby.chat import clean_assistant_message
+
+    # Reply cleanup runs again on the way out. Running it first means it can't join text into a new link afterward.
+    message = clean_assistant_message(message)
     used = set(re.findall(REF, message))
     chosen = [source for source in offered if source["ref"] in used]
     refs = {source["ref"] for source in chosen}
 
+    offered_urls = {source["url"] for source in chosen}
+
+    def offered_spelling(url):
+        cleaned = clean_url(url) if domain_of(url) else None
+        return cleaned if cleaned in offered_urls else None
+
     def link(match):
-        url = match.group("url") or match.group(0)
-        if domain_of(url) and clean_url(url) in {source["url"] for source in chosen}:
-            return match.group(0)
-        return match.group("label") or ""
+        label = LABEL_URL.sub("", match.group("label") or "").strip()
+        if match.group("url"):
+            cleaned = offered_spelling(match.group("url"))
+            # Show the offered link itself, never the model's spelling of it.
+            return f"[{label or domain_of(cleaned)}]({cleaned})" if cleaned else label
+        # A bare link may end a sentence: try it whole, then without trailing punctuation, which is put back.
+        token = match.group(0)
+        for cut in range(len(token), len(token.rstrip(".,;:!?")) - 1, -1):
+            cleaned = offered_spelling(token[:cut])
+            if cleaned:
+                return cleaned + token[cut:]
+        return token[len(token.rstrip(".,;:!?")):]
 
     message = LINK.sub(link, message)
     message = re.sub(r"\[(S\d+)\]", lambda match: match.group(0) if match.group(1) in refs else "", message)
-    return re.sub(r"[ \t]{2,}", " ", message).strip(), chosen
+    return settled_links(message, offered_urls), chosen
