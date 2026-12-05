@@ -24,6 +24,16 @@ keep ``.provisioned.json``, the hash chain, and all settled/reserved charges int
 recording ``old_cap_microusd``, ``new_cap_microusd``, ``raised_at``, ``reason``, and
 ``sequence`` in ``cap_adjustments``.
 
+Before raising, stop every phase-2 eval process and update every worktree that uses the
+canonical ledger to code that knows the new cap. Older code rejects the raised persisted
+cap and halts the shared control record, even from ``--status``, so only updated code may
+open the ledger after a raise.
+
+Legacy ledgers created before ``provision_sha256`` existed acquire that pin on their first
+successful save after this change. The pin uses the provisioning bytes validated by that
+same load (format, phase, cap and ledger path), so it trusts the provisioning record as it
+exists at that moment; tampering after the pin is detected and fails closed.
+
 Manual reconciliation (never automatic reset):
 If the ledger is missing/replaced while a provisioning record exists, if a checksum/phase
 mismatch is detected, if a leftover in-flight entry remains after a crash or failed write,
@@ -1882,6 +1892,10 @@ class PhaseBudgetLedger:
             data["halt_reason"] = control.get("halt_reason") or "control_halt"
             data["halted_at"] = control.get("halted_at") or _utc_now()
 
+        if "provision_sha256" not in control:
+            # Legacy control record: pin exactly the provisioning bytes validated above.
+            control["provision_sha256"] = actual_prov_sha256
+
         return data, control
 
     def _compute_snapshot(
@@ -1941,18 +1955,14 @@ class PhaseBudgetLedger:
         payload = json.dumps(data, indent=2, sort_keys=True) + "\n"
         new_sha256 = hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-        self._atomic_write_text(self.path, payload)
-
         updated_control = dict(control)
         if "provision_sha256" not in updated_control:
-            try:
-                updated_control["provision_sha256"] = hashlib.sha256(
-                    self._provision_path.read_bytes()
-                ).hexdigest()
-            except OSError as exc:
-                raise BudgetRecordError(
-                    f"Could not read provisioning record while saving control state: {exc}"
-                ) from exc
+            raise BudgetRecordError(
+                "Control record has no validated provisioning checksum; refusing to save"
+            )
+
+        self._atomic_write_text(self.path, payload)
+
         updated_control["prev_ledger_sha256"] = control.get("ledger_sha256")
         updated_control["ledger_sha256"] = new_sha256
         updated_control["sequence"] = data["sequence"]
@@ -2059,10 +2069,7 @@ class PhaseBudgetLedger:
             data["cap_adjustments"] = adjustments
             data["hard_cap_microusd"] = new_cap_microusd
             data["sequence"] = next_sequence
-            self._save_locked(data, control)
-            if self.hard_cap_microusd < new_cap_microusd:
-                self.hard_cap_microusd = new_cap_microusd
-            return self._compute_snapshot(data, control)
+            return self._save_locked(data, control)
 
     def halt_phase(self, reason: str) -> BudgetSnapshot:
         """Durably halt the entire phase budget ledger and control record."""

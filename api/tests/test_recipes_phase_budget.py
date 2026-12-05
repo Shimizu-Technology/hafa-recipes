@@ -1711,7 +1711,11 @@ def test_raise_cap_preserves_charges_hash_chain_and_legacy_provisioned_ledger(tm
     assert before_snap.remaining_microusd == 9_790_000
 
     # Apply the audited cap raise.
-    raised_snap = ledger.raise_cap(20_000_000, reason="Leon round-2 Q2, Dec 5 2026")
+    capped_snap = ledger.raise_cap(20_000_000, reason="Leon round-2 Q2, Dec 5 2026")
+    # An explicitly $10-capped process keeps its own limit after raising the persisted cap.
+    assert ledger.hard_cap_microusd == 10_000_000
+    assert capped_snap.hard_cap_microusd == 10_000_000
+    raised_snap = PhaseBudgetLedger(_test_ledger_path=ledger_path).snapshot()
     assert raised_snap.hard_cap_microusd == 20_000_000
     assert raised_snap.settled_microusd == 210_000
     assert raised_snap.reserved_microusd == 0
@@ -1983,3 +1987,41 @@ def test_tampered_provisioned_file_is_detected_before_and_after_cap_raise(tmp_pa
     with pytest.raises(BudgetReconciliationError, match="symlink"):
         PhaseBudgetLedger(_test_ledger_path=sym_path).snapshot()
     assert json.loads(sym_ledger._control_path.read_text(encoding="utf-8"))["halted"] is True
+
+
+def test_legacy_first_save_pins_validated_provision_bytes_without_rereading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import hashlib
+
+    ledger_path = tmp_path / "legacy-pin-budget.json"
+    ledger = _init_ledger(ledger_path, hard_cap_microusd=10_000_000)
+    legacy_control = json.loads(ledger._control_path.read_text(encoding="utf-8"))
+    legacy_control.pop("provision_sha256", None)
+    ledger._control_path.write_text(
+        json.dumps(legacy_control, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    validated_sha = hashlib.sha256(ledger._provision_path.read_bytes()).hexdigest()
+
+    real_load = ledger._load_locked
+    original_read_bytes = Path.read_bytes
+
+    def load_then_block_provision_reads():
+        loaded = real_load()
+
+        def guarded_read_bytes(self: Path) -> bytes:
+            if self == ledger._provision_path:
+                raise OSError("provisioning record unreadable after load")
+            return original_read_bytes(self)
+
+        monkeypatch.setattr(Path, "read_bytes", guarded_read_bytes)
+        return loaded
+
+    monkeypatch.setattr(ledger, "_load_locked", load_then_block_provision_reads)
+    ledger.raise_cap(20_000_000, reason="Leon round-2 Q2, Dec 5 2026")
+    monkeypatch.undo()
+
+    control = json.loads(ledger._control_path.read_text(encoding="utf-8"))
+    assert control["provision_sha256"] == validated_sha
+    assert control["sequence"] == json.loads(ledger_path.read_text(encoding="utf-8"))["sequence"]
+    assert PhaseBudgetLedger(_test_ledger_path=ledger_path).snapshot().hard_cap_microusd == 20_000_000
