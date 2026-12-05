@@ -1,40 +1,54 @@
 import { HealthNote } from "../components/health-note";
 import { useRef, useState } from "react";
-import { Text, View, useWindowDimensions } from "react-native";
+import { Share, Text, View, useWindowDimensions } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contractionDetail, hourLine, isContractionTiming, lastHour, ownContractions, runningContractions, runningGap, secondsWords, sinceLastContraction, withGaps } from "@/lib/contractions";
+import { callSheet, callSheetLine, callSheetText, clockWords, coverage, currentSession, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps, type CallSheet } from "@/lib/contractions";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { cdcWarningSignsLine, cdcWarningSignsSource, cdcWarningSignsUrl, contractionGuidance, contractionSourceUrl, pretermSourceUrl, medlinePretermSourceUrl } from "@/lib/medical-wording";
 import { careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
 import { friendlyTime } from "@/lib/care-format";
 import { pregnancyProgress, profileToday, timingChild } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
-import { Button, Card, Copy, Empty, Grouped, Notice, PressTarget, Row, Screen, Section, fonts, radii, tap, typeScale, useColors, useToast } from "@/components/ui";
+import { Button, Card, Copy, Field, Grouped, HeaderAction, Notice, PressTarget, Screen, Section, fonts, radii, tap, useColors, useToast } from "@/components/ui";
 import { useSecondClock } from "@/components/feed-timer";
 import { useMinuteClock } from "@/components/care-glance";
 import { LaborCard, useLaborFamily } from "../components/labor-card";
 import { DoctorNote } from "@/components/doctor-note";
 import { careTeamLine } from "../lib/voice-words";
+import { callLines } from "../lib/contacts";
+import { CallContact } from "@/components/call-contact";
 import { MedicalSource } from "@/components/medical-source";
 import { SyncStatus } from "@/components/sync-status";
 
+/** Contractions read for this screen: a whole long labor, with room to spare. */
+const loadLimit = 500;
 /** One big target, half asleep and mid-contraction: the first tap starts the clock, the next stops it. Each one saves. */
 export default function Contractions() {
-  const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), minute = useMinuteClock(),
+  const b = useBaby(), c = useColors(), toast = useToast(), { fontScale, height } = useWindowDimensions(), minute = useMinuteClock(),
+    // An iPhone SE: everything down to this session's list has to fit without scrolling.
+    small = !!height && height < 700,
     [, setExpiryTick] = useState(0),
     timeZone = b.state.bootstrap!.profile.timezone,
     today = profileToday(minute, timeZone),
     child = timingChild(b.state, today),
     childId = child?.id ?? null,
-    care = useTodayCare({ kinds: ["contraction"], limit: 100, child: childId }),
+    // A long labor runs past one page: enough pages for this session's start, its count and its averages.
+    care = useTodayCare({ kinds: ["contraction"], limit: loadLimit, pages: loadLimit / 100, child: childId }),
     rows = ownContractions(care.all, childId),
     // Always ticking: the last hour keeps moving after a stop, as older ones drop out of it.
     tickNow = useSecondClock(true),
     now = new Date(Math.max(tickNow.getTime(), Date.now())),
     [running, ...others] = runningContractions(rows, childId, now),
     writing = useRef(false),
-    week = child?.due_date ? pregnancyProgress(child.due_date, today)?.week : undefined,
+    progress = child?.due_date ? pregnancyProgress(child.due_date, today) : null,
+    week = progress?.week,
+    // Timed together, with a break of over 2 hours between sessions. Only this one is counted and averaged.
+    session = currentSession(rows, now),
+    earlier = sessions(rows).slice(session.length ? 1 : 0),
+    cutOff = sessionCutOff(rows, session, care.incomplete),
+    sheet = callSheet(session, progress, now, timeZone, cutOff),
     // On her partner's phone, timing for her: "Kami's contractions", and the guidance about her. Only when that's
     // been said; until then, everyday words.
     family = useLaborFamily(child), support = family.support,
@@ -70,34 +84,52 @@ export default function Contractions() {
     : recent
       ? [`${secondsWords(recent.sinceStart)} since last start`, recent.lastDuration !== undefined ? `last ${secondsWords(recent.lastDuration)}` : ""].filter(Boolean).join(" · ")
       : "";
-  return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back>
-    <PressTarget accessibilityRole="button" accessibilityLabel={running ? [`Stop. Timing, ${elapsed}, started ${friendlyTime(running.occurred_at, minute, timeZone)}`, subline].filter(Boolean).join(". ") : subline ? `Start. ${subline}` : "Start"} accessibilityHint="Saves straight away" onPress={() => void toggle()}
-      style={{ minHeight: 172, borderRadius: radii.card, alignItems: "center", justifyContent: "center", gap: 4, padding: 16, backgroundColor: c.addFill }}>
-      <Text key={fontScale} maxFontSizeMultiplier={1.5} style={{ fontFamily: fonts.display, fontSize: 48, lineHeight: 56, color: c.onAdd }}>{running ? "Stop" : "Start"}</Text>
-      {!!running && <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 22, lineHeight: 28, color: c.onAdd, fontVariant: ["tabular-nums"] }}>{elapsed}</Text>}
-      {!!subline && <Text key={`s:${fontScale}`} maxFontSizeMultiplier={1.3} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.onAdd, textAlign: "center", fontVariant: ["tabular-nums"] }}>{subline}</Text>}
-    </PressTarget>
-    {/* Secondary to Start, and capped at the same 1.5× so it never outgrows it at the largest text sizes. */}
-    <Button secondary icon="help-circle-outline" title="Open Help" maxFontSizeMultiplier={1.5} onPress={() => router.push("/help")} />
-    {!!guidance && <Notice>{guidance}</Notice>}
-    <SyncStatus />
+  // Earlier sessions, up to 30 rows in all with this one.
+  let room = 30 - Math.min(session.length, 30);
+  const older = earlier.flatMap((one) => { const shown = one.slice(0, Math.max(0, room)); room -= shown.length; return shown.length ? [shown] : []; });
+  const listed = (gap: ReturnType<typeof withGaps>[number]) => <SessionRow key={gap.record.id} gap={gap} at={friendlyTime(gap.record.occurred_at, minute, timeZone)} now={now} />;
+  return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back
+    action={<HeaderAction title="Help" onPress={() => router.push("/help")} />}>
+    {/* The timer, what to do before any math, and this session's numbers, together on the first screen. */}
+    <View style={{ gap: small ? 8 : 12 }}>
+      <PressTarget accessibilityRole="button" accessibilityLabel={running ? [`Stop. Timing, ${elapsed}, started ${friendlyTime(running.occurred_at, minute, timeZone)}`, subline].filter(Boolean).join(". ") : subline ? `Start. ${subline}` : "Start"} accessibilityHint="Saves straight away" onPress={() => void toggle()}
+        style={{ minHeight: small ? 140 : 172, borderRadius: radii.card, alignItems: "center", justifyContent: "center", gap: 4, padding: 16, backgroundColor: c.addFill }}>
+        <Text key={fontScale} maxFontSizeMultiplier={1.5} style={{ fontFamily: fonts.display, fontSize: 48, lineHeight: 56, color: c.onAdd }}>{running ? "Stop" : "Start"}</Text>
+        {!!running && <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 22, lineHeight: 28, color: c.onAdd, fontVariant: ["tabular-nums"] }}>{elapsed}</Text>}
+        {!!subline && <Text key={`s:${fontScale}`} maxFontSizeMultiplier={1.3} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.onAdd, textAlign: "center", fontVariant: ["tabular-nums"] }}>{subline}</Text>}
+      </PressTarget>
+      {/* Some calls come before any timing: this never waits on the numbers below it. */}
+      {!!guidance && <Notice>{guidance}</Notice>}
+      <SyncStatus />
+      {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}
+      {others.map((row) => <View key={row.id} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, padding: 10, borderRadius: radii.card, backgroundColor: c.tile }}>
+        <View style={{ flex: 1, minWidth: 140 }}>
+          <Copy kind="label">Another one is still timing</Copy>
+          <Copy numeric kind="small" tone="muted">{`Started ${friendlyTime(row.occurred_at, minute, timeZone)} · ${secondsWords((now.getTime() - new Date(row.occurred_at).getTime()) / 1000)}`}</Copy>
+        </View>
+        <Button secondary title="Stop this one" onPress={() => void stop(row)} />
+      </View>)}
+      <StatStrip stats={sessionStats(session)} />
+      {/* Being offline already has its one calm line, up top. */}
+      {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
+      {/* One line: when this session began, and how far along. */}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 12, marginTop: 4 }}>
+        <Copy numeric kind="label">{!session.length ? "This session" : cutOff ? coverage(session.length) : `Timing began ${sheet.began}`}</Copy>
+        {!!progress && <Copy numeric kind="small" tone="muted">{weeksDays(progress)}</Copy>}
+      </View>
+      {session.length ? <Grouped separatorInset={16}>{withGaps(session).slice(0, 30).map(listed)}</Grouped>
+        : <Copy kind="small" tone="muted">Tap Start when one begins, and Stop when it ends.</Copy>}
+    </View>
+    {older.length > 0 && <Section title="Earlier">
+      {older.map((one) => <View key={one[0].id} style={{ gap: 8 }}>
+        <Copy numeric kind="small" tone="muted">{`Timing began ${friendlyTime(one[one.length - 1].occurred_at, minute, timeZone)}`}</Copy>
+        <Grouped separatorInset={16}>{withGaps(one).map(listed)}</Grouped>
+      </View>)}
+    </Section>}
     <DoctorNote childId={childId} voice={family.voice} />
-    {others.map((row) => <Card key={row.id} tone="soft">
-      <Copy kind="label">Another one is still timing</Copy>
-      <Copy numeric kind="small" tone="muted">{`Started ${friendlyTime(row.occurred_at, minute, timeZone)} · ${secondsWords((now.getTime() - new Date(row.occurred_at).getTime()) / 1000)}`}</Copy>
-      <Button secondary title="Stop this one" onPress={() => void stop(row)} />
-    </Card>)}
-    <Copy numeric kind="label">{hourLine(lastHour(rows, now))}</Copy>
-    {/* Tell her partner, when to call, the numbers she saved and the bag, in one place under the timer. */}
+    <CallSheetCard sheet={sheet} delivery={callLines(b.state.bootstrap, today).find((line) => line.key === "delivery")} />
+    {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
     <LaborCard child={child} today={today} running={!!running} week={week} family={family} />
-
-    {/* Being offline already has its one calm line, up top. */}
-    {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
-    {rows.length ? <Section title="Recent">
-      <Grouped>{withGaps(rows).slice(0, 30).map(({ record, apart }) => <Row key={record.id} numericTitle numericDetail title={friendlyTime(record.occurred_at, minute, timeZone)}
-        detail={[contractionDetail(record, now), apart === undefined ? "" : `${secondsWords(apart)} apart`].filter(Boolean).join(" · ")}
-        onPress={() => router.push({ pathname: "/record/[id]", params: { id: record.id } })} />)}</Grouped>
-    </Section> : <Empty icon="pulse-outline" title="Nothing timed yet" body="Tap Start when one begins, and Stop when it ends." />}
     <View style={{ gap: 2 }}>
       <Copy kind="small" tone="muted">{cdcWarningSignsLine}</Copy>
       <MedicalSource source={cdcWarningSignsSource} url={cdcWarningSignsUrl} />
@@ -108,4 +140,62 @@ export default function Contractions() {
     <MedicalSource source="MedlinePlus, preterm labor" url={medlinePretermSourceUrl} />
     <HealthNote />
   </Screen>;
+}
+
+const nothing = "–";
+/** Count, average length and average spacing, readable at a glance. It reports them and never says what they mean. */
+function StatStrip({ stats: { count, averageSeconds, averageApart } }: { stats: ReturnType<typeof sessionStats> }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(),
+    tiles = [
+      { label: "Timed", value: String(count), spoken: `${count} timed` },
+      { label: "Avg length", value: averageSeconds === undefined ? nothing : clockWords(averageSeconds), spoken: averageSeconds === undefined ? "" : `average length ${secondsWords(averageSeconds)}` },
+      { label: "Avg apart", value: averageApart === undefined ? nothing : clockWords(averageApart), spoken: averageApart === undefined ? "" : `average apart ${secondsWords(averageApart)}, start to start` },
+    ];
+  // The caption sits inside the card, so the list below starts a line higher on a small phone.
+  return <View style={{ borderRadius: radii.card, backgroundColor: c.surface, paddingVertical: 10, gap: 6 }}>
+    <View accessible accessibilityLabel={`This session: ${tiles.map((tile) => tile.spoken).filter(Boolean).join(", ")}`} style={{ flexDirection: "row" }}>
+      {tiles.map((tile, index) => <View key={tile.label} style={{ flex: 1, alignItems: "center", gap: 2, paddingHorizontal: 4, borderLeftWidth: index ? 1 : 0, borderColor: c.border }}>
+        <Text key={fontScale} maxFontSizeMultiplier={1.5} style={{ fontFamily: fonts.semibold, fontSize: 26, lineHeight: 32, color: c.text, fontVariant: ["tabular-nums"] }}>{tile.value}</Text>
+        <Copy kind="small" tone="muted" limit={1.5}>{tile.label}</Copy>
+      </View>)}
+    </View>
+    <Copy kind="small" tone="muted" align="center">Spacing is measured start to start</Copy>
+  </View>;
+}
+
+/** One contraction: when it began and how far from the one before on the left, how long it lasted on the right. */
+function SessionRow({ gap: { record, seconds, apart }, at, now }: { gap: ReturnType<typeof withGaps>[number]; at: string; now: Date }) {
+  const c = useColors(), length = seconds !== undefined ? clockWords(seconds) : isContractionTiming(record, now) ? "Timing" : "No end";
+  return <PressTarget accessibilityRole="button" onPress={() => router.push({ pathname: "/record/[id]", params: { id: record.id } })}
+    accessibilityLabel={[at, seconds !== undefined ? `${secondsWords(seconds)} long` : length === "Timing" ? "timing now" : "no end time", apart === undefined ? "" : `${secondsWords(apart)} apart`].filter(Boolean).join(", ")}
+    style={{ minHeight: 52, paddingVertical: 8, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: c.surface }}>
+    <View style={{ flex: 1, gap: 1 }}>
+      <Copy numeric kind="label">{at}</Copy>
+      {apart !== undefined && <Copy numeric kind="small" tone="muted">{`${clockWords(apart)} apart`}</Copy>}
+    </View>
+    <Copy numeric kind={seconds !== undefined ? "label" : "small"} tone={seconds !== undefined ? undefined : "muted"}>{length}</Copy>
+  </PressTarget>;
+}
+
+/** Beside the phone: what labor and delivery will ask, ready to read out, copy or send. Measurements only. */
+function CallSheetCard({ sheet, delivery }: { sheet: CallSheet; delivery?: ReturnType<typeof callLines>[number] }) {
+  const toast = useToast(), [symptoms, setSymptoms] = useState(""), text = callSheetText(sheet, symptoms), { count, averageSeconds, averageApart } = sheet.stats;
+  return <Section title="L&D call sheet">
+    <Card>
+      {!!sheet.progress && <Copy numeric kind="label">{weeksDays(sheet.progress)}</Copy>}
+      <Copy numeric kind="small">{sheet.partial ? coverage(count) : sheet.began ? `Timing began ${sheet.began}` : "Nothing timed in this session yet"}</Copy>
+      {count > 0 && <Copy numeric kind="small">{[`${count} timed`, averageSeconds === undefined ? "" : `about ${secondsWords(averageSeconds)} long`,
+        averageApart === undefined ? "" : `about ${secondsWords(averageApart)} apart, start to start`].filter(Boolean).join(" · ")}</Copy>}
+      {sheet.recent.length > 0 && <View style={{ gap: 2 }}>
+        <Copy kind="small" tone="muted">{`Last ${sheet.recent.length}, newest first`}</Copy>
+        {sheet.recent.map((line) => <Copy key={line.id} numeric kind="small">{callSheetLine(line)}</Copy>)}
+      </View>}
+      <Field label="Other symptoms" value={symptoms} onChange={setSymptoms} placeholder="Fluid, bleeding, baby’s movement, pain" />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <Button secondary icon="copy-outline" title="Copy" onPress={() => void Clipboard.setStringAsync(text).then(() => toast("Copied."), () => toast("That couldn’t be copied. Try again."))} />
+        <Button secondary icon="share-outline" title="Share" onPress={() => void Share.share({ message: text }).catch(() => toast("Could not open sharing. Try again."))} />
+      </View>
+      {delivery && <CallContact line={delivery} />}
+    </Card>
+  </Section>;
 }

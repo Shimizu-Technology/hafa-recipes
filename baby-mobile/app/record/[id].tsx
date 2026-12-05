@@ -8,7 +8,7 @@ import { Redirect, router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { careSummary, duration, friendlyTime, isCare, summaryHoldsTitle } from "@/lib/care-format";
-import { contractionDetail, contractionLimit, isContractionTiming, lasted, secondsWords } from "../../lib/contractions";
+import { contractionDetail, contractionLimit, isContractionTiming, lasted, ownContractions, restBefore, secondsWords } from "../../lib/contractions";
 import { queueSessionAction } from "../../lib/quick-care";
 import { feedOverdue, feedProgress } from "@/lib/feed-reducer";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
@@ -212,7 +212,9 @@ export default function RecordDetail() {
       {record.kind === "contraction" && (() => {
         const now = new Date(),
           seconds = lasted(record),
-          timing = isContractionTiming(record, now);
+          timing = isContractionTiming(record, now),
+          // Only here, not in the timer's list: the spacing there is start to start, and this would read as it.
+          rest = restBefore(ownContractions(b.records, record.child_id), record);
         return (
           <Card tone="hero">
             <Copy kind="heading">{data.end_at ? "Contraction" : contractionDetail(record, now)}</Copy>
@@ -231,6 +233,7 @@ export default function RecordDetail() {
             ) : (
               <Copy kind="small" tone="muted">No end time was recorded for this contraction.</Copy>
             )}
+            {rest !== undefined && <Copy numeric kind="small" tone="muted">{`Rest before this one: ${secondsWords(rest)}`}</Copy>}
           </Card>
         );
       })()}

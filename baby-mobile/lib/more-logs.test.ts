@@ -227,7 +227,7 @@ describe("from the review of #543", () => {
     expect(trackerById("shot")).toMatchObject({ kind: "custom", dataLabel: shotLabel, opens: "/well-visits" });
     expect(trackerById("milestone")).toMatchObject({ kind: "milestone", opens: "/milestones" });
     expect(trackerById("kicks")).toMatchObject({ opens: "/kicks", detail: "A tap for each movement, and your history" });
-    expect(trackerById("contractions")).toMatchObject({ opens: "/contractions", detail: "Start, stop, and the last hour" });
+    expect(trackerById("contractions")).toMatchObject({ opens: "/contractions", detail: "Start, stop, and this session" });
     expect(new Set(historyKinds("care"))).toEqual(new Set(trackedKinds.filter((kind) => kind !== "milestone")));
     expect(keepItems.map((item) => item.kind)).toEqual(["source", "journal", "event", "question", "routine"]);
     expect(trackerFor(row("custom", { label: shotLabel }))?.id).toBe("shot");

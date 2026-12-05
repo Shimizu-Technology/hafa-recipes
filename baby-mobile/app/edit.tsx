@@ -34,6 +34,7 @@ import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
 import { babiesFor, babyLabel, caregiverKeeps, choiceFor, fittingChild, stampedDraft, visibilityWord } from "../lib/spaces";
 import { useOpenJournal } from "../lib/use-open-journal";
+import { contractionEndProblem, endFollowsStops, secondsWords, startLocked, timedStartProblem, timerSetTimes } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
   return {
     id: Crypto.randomUUID(),
@@ -248,7 +249,7 @@ export default function Edit() {
       !d.body.trim() &&
       !d.files.length &&
       !d.data.attachment_ids?.length &&
-      !["feeding", "sleep", "diaper"].includes(d.kind) &&
+      !["feeding", "sleep", "diaper", "contraction"].includes(d.kind) &&
       !d.data.url
     )
       throw Error(d.kind === "journal" ? "Write something or add a photo to keep." : "Add a title, a note, or a source to keep.");
@@ -265,6 +266,12 @@ export default function Edit() {
       throw Error("Enter a duration greater than zero, or leave it empty.");
     if (d.kind === "sleep" && d.data.end_at && new Date(d.data.end_at) < new Date(d.occurred_at))
       throw Error("Sleep must end after it starts.");
+    if (d.kind === "contraction") {
+      const stored = b.records.find((r) => r.id === d.id);
+      // A timed one's end isn't edited here, so only its start is checked, against its stop.
+      const problem = endFollowsStops(stored) ? timedStartProblem(stored, d.occurred_at) : contractionEndProblem(d.occurred_at, d.data.end_at);
+      if (problem) throw Error(problem);
+    }
     if (d.kind === "routine" && d.data.enabled && !d.data.reminder_at)
       throw Error("Choose a reminder date and time first.");
     if (d.kind === "source" && d.data.url) {
@@ -437,6 +444,8 @@ export default function Edit() {
     if (draft.log_form && opened) { try { dataFrom(opened.id, draft.log_form, draft.data); logFormProblem.current = ""; } catch (e) { logFormProblem.current = messageFor(e); } }
   }
   const log = draft ? openedAs.current?.tracker : undefined, isLog = log?.opens === "panel";
+  // A contraction the timer touched (see startLocked): both times stay as the timer set them until #887.
+  const timesLocked = draft?.kind === "contraction" && startLocked(b.records.find((r) => r.id === draft.id));
   const notesField = draft && ((!["feeding", "sleep", "diaper"].includes(draft.kind) || showDetails) && (
         <Field
           label={
@@ -542,7 +551,7 @@ export default function Edit() {
       {sharing}
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
       {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title)} onChange={(form) => logForm(form, draft.data)} />}
-      {!isLog && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
+      {!isLog && draft.kind !== "contraction" && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
         <Field
           label={["feeding", "sleep", "diaper"].includes(draft.kind) ? "Label (optional)" : writing ? "Title (optional)" : "Title"}
           maxLength={titleLimit}
@@ -672,8 +681,8 @@ export default function Edit() {
           onChange={(contents) => data({ contents: (contents || null) as RecordData["contents"] })}
         />
       )}
-      {draft.kind !== "collection" && (!writing || showDetails) && <DateField
-        label={draft.kind === "sleep" ? "Sleep started" : "Date and time"}
+      {draft.kind !== "collection" && (!writing || showDetails) && !timesLocked && <DateField
+        label={draft.kind === "sleep" ? "Sleep started" : draft.kind === "contraction" ? "Started" : "Date and time"}
         value={draft.occurred_at}
         timeZone={isCare(draft.kind) || moreKinds.includes(draft.kind) ? b.state.bootstrap!.profile.timezone : undefined}
         onChange={(occurred_at) => change({ occurred_at })}
@@ -691,6 +700,38 @@ export default function Edit() {
           )}
         </>
       )}
+      {draft.kind === "contraction" && (endFollowsStops(b.records.find((r) => r.id === draft.id) ?? draft) ? (
+        // Stopped with the timer: its end follows its stops, which this screen can't change safely yet (#887).
+        <View style={{ gap: 4 }}>
+          {timesLocked && <Copy numeric>{`Started ${friendlyTime(draft.occurred_at, undefined, b.state.bootstrap!.profile.timezone)}`}</Copy>}
+          <Copy kind="small">Ended</Copy>
+          <Copy numeric>{draft.data.end_at ? `${friendlyTime(draft.data.end_at, undefined, b.state.bootstrap!.profile.timezone)} · lasted ${secondsWords((new Date(draft.data.end_at).getTime() - new Date(draft.occurred_at).getTime()) / 1000)}` : "No end time"}</Copy>
+          <Copy kind="small" tone="muted">{`${timerSetTimes} Changing them is coming.`}</Copy>
+        </View>
+      ) : (
+        <>
+          <Choice
+            label="It has ended"
+            detail="Leave off if it has no end time."
+            selected={!!draft.data.end_at}
+            onPress={() => data({ end_at: draft.data.end_at ? null
+              : new Date(Math.min(Date.now(), new Date(draft.occurred_at).getTime() + 60_000)).toISOString() })}
+          />
+          {draft.data.end_at && (() => {
+            const end = new Date(draft.data.end_at).getTime(), seconds = (end - new Date(draft.occurred_at).getTime()) / 1000,
+              nudge = (by: number) => data({ end_at: new Date(end + by * 1000).toISOString() });
+            // The time picker moves by the minute; a stop tapped a little late is seconds out.
+            return <>
+              <DateField label="Ended" value={draft.data.end_at} timeZone={b.state.bootstrap!.profile.timezone} onChange={(end_at) => data({ end_at })} />
+              <Copy numeric kind="small" tone={seconds > 0 ? undefined : "error"}>{seconds > 0 ? `Lasted ${secondsWords(seconds)}` : "It ends before it starts."}</Copy>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Button secondary numeric title="10 sec shorter" onPress={() => nudge(-10)} />
+                <Button secondary numeric title="10 sec longer" onPress={() => nudge(10)} />
+              </View>
+            </>;
+          })()}
+        </>
+      ))}
       {draft.kind === "routine" && (
         <>
           <Chips
