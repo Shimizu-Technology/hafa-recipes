@@ -960,9 +960,10 @@ async def records(
         extra=extra,
         client=client,
     )
-    # The database's own clock, the one created_at comes from, read after the rows: a phone marks "seen up to here"
-    # with it instead of its own clock. Additive, so older builds ignore it.
-    page["server_now"] = await db.scalar(select(func.clock_timestamp()))
+    # Read after the rows, from lifecycle's now(): the clock every BabyRecord created_at is stamped with (on the API
+    # host, not the database's). A phone marks "seen up to here" with it instead of its own clock. Additive, so older
+    # builds ignore it.
+    page["server_now"] = now()
     return page
 
 

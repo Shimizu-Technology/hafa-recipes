@@ -1,6 +1,7 @@
-"""A records page says when the server answered, by the database clock that stamps created_at."""
+"""A records page says when the server answered, on the clock that stamps every BabyRecord created_at."""
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from itertools import count
 
 import pytest
 
@@ -34,3 +35,25 @@ async def test_an_empty_page_still_says_when(baby_api):
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []
     assert moment(response.json()["server_now"]).tzinfo is not None
+
+
+async def test_server_now_is_the_api_hosts_clock_that_stamps_created_at_not_the_databases(baby_api, monkeypatch):
+    """In production the API host and the database are two machines. Moving the API's clock far ahead moves both together."""
+    ahead = datetime.now(UTC) + timedelta(days=3650)
+    ticks = count()
+
+    def far_ahead():
+        return ahead + timedelta(milliseconds=next(ticks))
+
+    monkeypatch.setattr("app.domains.baby.lifecycle.now", far_ahead)
+    monkeypatch.setattr("app.domains.baby.router.now", far_ahead)
+    entry = await add(baby_api, HEADERS, kind="journal", title="Night")
+    response = await baby_api.client.get("/api/v1/baby/records", headers=HEADERS)
+    assert response.status_code == 200, response.text
+    page = response.json()
+    logged = moment(next(row["created_at"] for row in page["items"] if row["id"] == entry))
+    served = moment(page["server_now"])
+    assert logged >= ahead
+    assert logged <= served
+    # It follows that clock, not the database's, which is still ten years behind.
+    assert served >= ahead and served - ahead < timedelta(minutes=1)
