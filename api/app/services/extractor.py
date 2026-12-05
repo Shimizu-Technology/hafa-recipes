@@ -11,7 +11,6 @@ import sentry_sdk
 
 from app.config import get_settings
 from app.recipe_estimates import (
-    ESTIMATE_ONLY_WARNING,
     has_source_quantity,
     normalize_recipe_estimates,
 )
@@ -449,32 +448,65 @@ _CAPTION_METADATA_LINE = re.compile(
 )
 
 _CAPTION_CTA_LINE = re.compile(
-    r"\b(?:follow\s+(?:me\s+)?for\s+more|link\s+in\s+bio|"
-    r"comment\s+.{0,30}\s+for\s+(?:the\s+)?recipe|save\s+this\s+recipe|"
-    r"like\s+and\s+(?:follow|subscribe)|full\s+recipe\s+(?:is\s+)?(?:in|on))\b",
+    r"\b(?:comment|follow|link\s+in\s+(?:my\s+)?bio|save\s+this|"
+    r"save\s+(?:for\s+later|the\s+recipe|it)|dm|tag|"
+    r"like\s+and\s+(?:follow|subscribe)|full\s+recipe\s+(?:is\s+)?(?:in|on)|"
+    r"subscribe|bookmark\s+this|share\s+this)\b",
     re.IGNORECASE,
 )
 
 _IMPERATIVE_COOKING_VERB = re.compile(
-    r"^(?:add|arrange|bake|beat|blend|boil|braise|bring|broil|brown|brush|"
-    r"chill|coat|combine|cook|cool|cover|cut|dip|divide|drain|drizzle|enjoy|"
-    r"flip|fold|fry|garnish|grill|heat|knead|layer|let|line|marinate|melt|"
-    r"microwave|mix|pat|place|pour|preheat|press|put|reduce|refrigerate|"
-    r"remove|repeat|rest|rinse|roast|roll|saute|sauté|scoop|sear|season|"
-    r"serve|set|shake|shape|simmer|spoon|spread|sprinkle|steam|stir|taste|"
-    r"toast|top|toss|transfer|turn|warm|whisk|wrap)\b",
+    r"^(?:add|arrange|bake|beat|blend|boil|braise|bring|broil|"
+    r"brown\s+(?:the|for|in|on|until)|brush|chill|chop|coat|combine|cook|"
+    r"cool\s+(?:the|down|for|until|completely)|cover|cut|dice|dip|divide|"
+    r"drain|drizzle|enjoy|flip|fold|fry|garnish|grill|heat|knead|layer|"
+    r"let|line|marinate|melt|microwave|mince|mix|pat|peel|place|pour|"
+    r"preheat|press|put|reduce|refrigerate|remove|repeat|rest|rinse|roast|"
+    r"roll|saute|sauté|scoop|sear|season|serve|set|shake|shape|simmer|"
+    r"slice|spoon|spread|sprinkle|steam|stir|taste|toast|top|toss|"
+    r"transfer|turn|warm\s+(?:the|up|in|on|for|until)|whisk|wrap)\b",
     re.IGNORECASE,
 )
 
-_CAPTION_QTY_ATOM = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
+_CAPTION_WORD_NUMBERS: dict[str, str] = {
+    "one": "1",
+    "two": "2",
+    "three": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+    "ten": "10",
+    "eleven": "11",
+    "twelve": "12",
+    "half": "1/2",
+    "a half": "1/2",
+    "half a": "1/2",
+    "half an": "1/2",
+    "quarter": "1/4",
+    "a quarter": "1/4",
+    "quarter of a": "1/4",
+    "dozen": "12",
+    "a dozen": "12",
+}
+_CAPTION_NUM_ATOM = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
+_CAPTION_WORD_QTY_ATOM = (
+    "(?:"
+    + "|".join(re.escape(word) for word in sorted(_CAPTION_WORD_NUMBERS, key=len, reverse=True))
+    + ")"
+)
+_CAPTION_NUM_RANGE = rf"{_CAPTION_NUM_ATOM}(?:\s*(?:-|to)\s*{_CAPTION_NUM_ATOM})?"
+_CAPTION_WORD_RANGE = rf"{_CAPTION_WORD_QTY_ATOM}(?:\s*(?:-|to)\s*{_CAPTION_WORD_QTY_ATOM})?"
 _CAPTION_LEADING_QTY = re.compile(
-    rf"^(?P<qty>{_CAPTION_QTY_ATOM}(?:\s*(?:-|to)\s*{_CAPTION_QTY_ATOM})?)"
-    r"(?:\s*(?:\((?P<paren>[^)]{1,24})\))?\s*(?P<rest>.+))$",
+    rf"^(?:(?P<num_qty>{_CAPTION_NUM_RANGE})\s*(?:\((?P<num_paren>[^)]{{1,24}})\))?\s*(?P<num_rest>.+)"
+    rf"|(?P<word_qty>{_CAPTION_WORD_RANGE})\s+(?:\((?P<word_paren>[^)]{{1,24}})\)\s*)?(?P<word_rest>.+))$",
     re.IGNORECASE,
 )
 _CAPTION_TRAILING_QTY = re.compile(
     rf"^(?P<name>[A-Za-z][A-Za-z0-9 ,/'()-]{{1,45}}?)\s*(?::|-)\s*"
-    rf"(?P<qty>{_CAPTION_QTY_ATOM}(?:\s*(?:-|to)\s*{_CAPTION_QTY_ATOM})?)"
+    rf"(?P<qty>{_CAPTION_NUM_RANGE}|{_CAPTION_WORD_RANGE}\b)"
     r"(?:\s*(?P<unit_and_more>.+))?$",
     re.IGNORECASE,
 )
@@ -488,9 +520,11 @@ _CAPTION_UNIT_REGEX = re.compile(
     re.IGNORECASE,
 )
 _EMOJI_STRIP_RE = re.compile(
-    r"[\U0001F300-\U0001F64F\U0001F680-\U0001F6FF\U0001F900-\U0001F9FF"
-    r"\U0001FA70-\U0001FAFF\u2600-\u27BF\uFE0F]+"
+    r"[\U0001F1E0-\U0001F1FF\U0001F300-\U0001F64F\U0001F680-\U0001F6FF"
+    r"\U0001F700-\U0001F7FF\U0001F900-\U0001F9FF\U0001FA70-\U0001FAFF"
+    r"\u2600-\u27BF\uFE0F\u200D]+"
 )
+_TRAILING_HASHTAGS_RE = re.compile(r"(?:\s*#[A-Za-z][A-Za-z0-9_]*|\s+#[0-9_]+)+\s*$")
 _LEADING_BULLET_RE = re.compile(r"^(?:[•·▪▫▸▹◦⁃\-*+☐☑✅✔]|\[[ xX]?\])+\s*")
 
 
@@ -548,8 +582,23 @@ def _build_combined_source_content(
     return "\n\n".join(parts)
 
 
+def _strip_trailing_hashtags_and_emojis(text: str) -> str:
+    cleaned = _EMOJI_STRIP_RE.sub(" ", text or "")
+    cleaned = _TRAILING_HASHTAGS_RE.sub("", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _normalize_caption_qty_str(raw_qty: str) -> str:
+    collapsed = re.sub(r"\s+", " ", raw_qty.strip())
+    parts = re.split(r"\s*(?:-|to)\s*", collapsed, flags=re.IGNORECASE)
+    mapped = [_CAPTION_WORD_NUMBERS.get(part.strip().lower(), part.strip()) for part in parts]
+    return "-".join(mapped) if len(mapped) == 2 else mapped[0]
+
+
 def _normalize_ingredient_key(name: str, *, strip_prep: bool = False) -> str:
-    cleaned = re.sub(r"\([^)]*\)", " ", (name or "").lower())
+    cleaned = _strip_trailing_hashtags_and_emojis(name or "").lower()
+    cleaned = re.sub(r"#[a-z0-9_]+", " ", cleaned)
+    cleaned = re.sub(r"\([^)]*\)", " ", cleaned)
     cleaned = re.sub(r"[^a-z0-9\s]", " ", cleaned)
     tokens = [token for token in cleaned.split() if token]
     if strip_prep:
@@ -610,7 +659,7 @@ def _parse_numeric_quantity(value: str | None) -> tuple[Fraction, Fraction] | No
         return None
 
     def _parse_atom(atom: str) -> Fraction | None:
-        atom = atom.strip()
+        atom = _CAPTION_WORD_NUMBERS.get(atom.strip(), atom.strip())
         if not re.fullmatch(r"(?:\d+(?:\.\d+)?|\d+/\d+|\d+\s+\d+/\d+)", atom):
             return None
         try:
@@ -630,11 +679,11 @@ def _parse_numeric_quantity(value: str | None) -> tuple[Fraction, Fraction] | No
 
 
 def _split_ingredient_name_and_notes(raw_name: str) -> tuple[str, str | None]:
-    cleaned = raw_name.strip().rstrip(",;:")
+    cleaned = _strip_trailing_hashtags_and_emojis(raw_name).rstrip(",;:")
     if "," in cleaned:
         head, tail = cleaned.split(",", 1)
-        head = head.strip()
-        tail = tail.strip()
+        head = _strip_trailing_hashtags_and_emojis(head)
+        tail = _strip_trailing_hashtags_and_emojis(tail)
         if head and tail:
             return head, tail
     return cleaned, None
@@ -645,7 +694,7 @@ def _is_instruction_or_prose_line(line: str) -> bool:
         return True
     if re.search(r"[.!?]\s+[A-Za-z]", line):
         return True
-    if _COOKING_DETAIL_PATTERN.search(line):
+    if _TEMPERATURE.search(line) or _DURATION.search(line):
         return True
     if _IMPERATIVE_COOKING_VERB.match(line):
         return True
@@ -664,11 +713,12 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
     normalized = _normalize_caption_typography(caption)
     items: list[CaptionIngredient] = []
     in_ingredients = False
+    in_explicit_ingredients = False
     current_component: str | None = None
     pending_component: str | None = None
 
     for raw_line in normalized.splitlines():
-        line = _EMOJI_STRIP_RE.sub(" ", raw_line).strip()
+        line = re.sub(r"\s+", " ", _EMOJI_STRIP_RE.sub(" ", raw_line)).strip()
         line = _LEADING_BULLET_RE.sub("", line).strip()
         line = line.strip("*_").strip()
         if not line:
@@ -676,6 +726,9 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
         if line.startswith(("http://", "https://", "www.")):
             continue
         if all(token.startswith(("#", "@")) for token in line.split()):
+            continue
+        line = _TRAILING_HASHTAGS_RE.sub("", line).strip()
+        if not line:
             continue
         if _CAPTION_CTA_LINE.search(line):
             pending_component = None
@@ -685,11 +738,13 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
             continue
         if _CAPTION_STOP_HEADER.match(line):
             in_ingredients = False
+            in_explicit_ingredients = False
             current_component = None
             pending_component = None
             continue
         if _CAPTION_INGREDIENTS_HEADER.match(line):
             in_ingredients = True
+            in_explicit_ingredients = True
             current_component = None
             pending_component = None
             continue
@@ -697,6 +752,7 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
         ing_for_match = _CAPTION_INGREDIENTS_FOR_HEADER.match(line)
         if ing_for_match:
             in_ingredients = True
+            in_explicit_ingredients = True
             current_component = ing_for_match.group(1).strip()
             pending_component = None
             continue
@@ -725,15 +781,17 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
 
         if _is_instruction_or_prose_line(line):
             in_ingredients = False
+            in_explicit_ingredients = False
             pending_component = None
             continue
 
-        # Pattern 1: leading numeric quantity (e.g. "2 cups flour", "1/2 tsp salt", "200g pasta", "2 eggs").
+        # Pattern 1: leading quantity (number, fraction, or word number) + optional unit + name.
         qty_match = _CAPTION_LEADING_QTY.match(line)
         if qty_match:
-            qty_str = re.sub(r"\s+", " ", qty_match.group("qty").strip())
-            paren = (qty_match.group("paren") or "").strip() or None
-            rest = qty_match.group("rest").strip()
+            raw_qty = qty_match.group("num_qty") or qty_match.group("word_qty") or ""
+            qty_str = _normalize_caption_qty_str(raw_qty)
+            paren = (qty_match.group("num_paren") or qty_match.group("word_paren") or "").strip() or None
+            rest = (qty_match.group("num_rest") or qty_match.group("word_rest") or "").strip()
             # Reject time/temperature/serving values such as "20 minutes" or "4 servings".
             first_word = re.match(r"^([A-Za-z]+)", rest)
             if first_word and first_word.group(1).lower() in _NON_INGREDIENT_UNITS:
@@ -763,7 +821,7 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
                 continue
 
             # Require a known unit to implicitly start an ingredient block; unitless
-            # counted items (like "2 eggs") are accepted once inside an ingredient block.
+            # counted items (like "2 eggs" or "two eggs") are accepted once inside an ingredient block.
             if unit_str is not None:
                 if not in_ingredients:
                     in_ingredients = True
@@ -804,7 +862,7 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
         # Pattern 2: trailing quantity inside an ingredient section (e.g. "salt: 1 tsp", "flour - 2 cups").
         trailing = _CAPTION_TRAILING_QTY.match(line)
         if trailing:
-            qty_str = re.sub(r"\s+", " ", trailing.group("qty").strip())
+            qty_str = _normalize_caption_qty_str(trailing.group("qty"))
             unit_tail = (trailing.group("unit_and_more") or "").strip()
             unit_str = None
             if unit_tail:
@@ -828,7 +886,9 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
                 )
                 continue
 
-        # Unstated ingredient line inside an explicit or active ingredient block (e.g. "cilantro", "water").
+        # Plain unstated item only inside an explicit Ingredients section (e.g. "cilantro", "water").
+        if not in_explicit_ingredients:
+            continue
         words = re.findall(r"[A-Za-z0-9']+", line)
         if not words or len(words) > 6 or len(line) > 60 or not re.search(r"[A-Za-z]", line):
             continue
@@ -844,6 +904,8 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
             if stripped_name:
                 name = stripped_name
                 notes = f"{flexible_phrase}, {notes}" if notes and flexible_phrase not in notes.lower() else (notes or flexible_phrase)
+        if not name or not re.search(r"[A-Za-z]", name):
+            continue
         items.append(
             CaptionIngredient(
                 component=current_component,
@@ -914,13 +976,27 @@ def _sync_flat_recipe_lists(recipe: dict) -> dict:
     return recipe
 
 
-def _verify_caption_ingredients(recipe: dict | None, caption: str | None) -> dict | None:
-    """Deterministic post-check ensuring caption ingredients and stated amounts survive intact.
+def _format_caption_ingredient(cap_ing: CaptionIngredient) -> str:
+    parts = [part for part in (cap_ing.quantity, cap_ing.unit, cap_ing.name) if part]
+    label = " ".join(parts)
+    if cap_ing.component:
+        return f"{cap_ing.component}: {label}"
+    return label
 
-    - Matches within the same component when the caption names components.
-    - Restores any missing or altered caption-stated amount and flags a review issue.
-    - Restores any dropped caption ingredient whose amount was unstated, leaving it null
-      so review flags it as missing_quantity.
+
+def _verify_caption_ingredients(recipe: dict | None, caption: str | None) -> dict | None:
+    """Conservative deterministic post-check for caption ingredients and stated amounts.
+
+    - Restores a caption amount only when the match is unambiguous:
+      1) exactly one extracted ingredient with that normalized name in the target
+         component and exactly one caption line for it; and
+      2) either both sides name the same components, or neither names any and the
+         name occurs once in the whole recipe.
+    - Inserts a missing caption ingredient only when it has a stated quantity,
+      matches nothing in the recipe, and its target component is unambiguous.
+    - Otherwise leaves amounts untouched and records flagged items in
+      ``recipe["captionCheck"]`` so review emits ``source_warning`` issues without
+      altering ``lowConfidence`` or frame-recovery triggers.
     - Never touches or discards cooking steps.
     """
 
@@ -938,9 +1014,6 @@ def _verify_caption_ingredients(recipe: dict | None, caption: str | None) -> dic
     if not components:
         return recipe
     result["components"] = components
-
-    consumed: set[tuple[int, int]] = set()
-    restored_names: list[str] = []
 
     def _find_component_index(comp_name: str) -> int | None:
         target_key = _normalize_component_key(comp_name)
@@ -963,10 +1036,10 @@ def _verify_caption_ingredients(recipe: dict | None, caption: str | None) -> dic
             return partial_matches[0]
         return None
 
-    def _find_ingredient_match(
+    def _find_all_ingredient_matches(
         cap_ing: CaptionIngredient,
-        allowed_comp_indices: list[int],
-    ) -> tuple[int, int] | None:
+        comp_indices: list[int],
+    ) -> list[tuple[int, int]]:
         cap_exact = _normalize_ingredient_key(cap_ing.name, strip_prep=False)
         cap_core = _normalize_ingredient_key(cap_ing.name, strip_prep=True)
         cap_unit_canon = _canonical_unit(cap_ing.unit)
@@ -976,139 +1049,240 @@ def _verify_caption_ingredients(recipe: dict | None, caption: str | None) -> dic
             else ""
         )
 
-        # Pass 1: exact normalized name match.
-        for ci in allowed_comp_indices:
+        direct_matches: list[tuple[int, int]] = []
+        for ci in comp_indices:
             for ii, ext in enumerate(components[ci].get("ingredients") or []):
-                if (ci, ii) in consumed or not isinstance(ext, dict):
+                if not isinstance(ext, dict):
                     continue
                 ext_exact = _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=False)
-                if cap_exact and ext_exact == cap_exact:
-                    return ci, ii
+                ext_core = _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True)
+                if (
+                    (cap_exact and ext_exact == cap_exact)
+                    or (cap_core and ext_core == cap_core)
+                    or (cap_with_unit and ext_core == cap_with_unit)
+                ):
+                    direct_matches.append((ci, ii))
+        if direct_matches:
+            return direct_matches
 
-        # Pass 2: core name match (prep adjectives stripped).
-        for ci in allowed_comp_indices:
+        cap_tokens = set(cap_core.split())
+        if not cap_tokens:
+            return []
+        other_caption_cores = {
+            _normalize_ingredient_key(other.name, strip_prep=True)
+            for other in caption_ingredients
+            if other is not cap_ing
+        }
+        subset_matches: list[tuple[int, int]] = []
+        for ci in comp_indices:
             for ii, ext in enumerate(components[ci].get("ingredients") or []):
-                if (ci, ii) in consumed or not isinstance(ext, dict):
+                if not isinstance(ext, dict):
                     continue
                 ext_core = _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True)
-                if cap_core and ext_core == cap_core:
-                    return ci, ii
+                if ext_core in other_caption_cores:
+                    continue
+                ext_tokens = set(ext_core.split())
+                if ext_tokens and (
+                    cap_tokens.issubset(ext_tokens) or ext_tokens.issubset(cap_tokens)
+                ):
+                    subset_matches.append((ci, ii))
+        return subset_matches
 
-        # Pass 3: unit-folded name match (e.g. "4 cloves garlic" <-> "garlic cloves").
-        if cap_with_unit:
-            for ci in allowed_comp_indices:
-                for ii, ext in enumerate(components[ci].get("ingredients") or []):
-                    if (ci, ii) in consumed or not isinstance(ext, dict):
-                        continue
-                    ext_core = _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True)
-                    if ext_core == cap_with_unit:
-                        return ci, ii
-
-        # Pass 4: unique token-subset match within the allowed component(s)
-        # (e.g. caption "chicken" <-> transcript-enriched "chicken thighs",
-        # or caption "oil" <-> "olive oil").
-        cap_tokens = set(cap_core.split())
-        if cap_tokens:
-            other_caption_cores = {
-                _normalize_ingredient_key(other.name, strip_prep=True)
-                for other in caption_ingredients
-                if other is not cap_ing
-            }
-            subset_matches: list[tuple[int, int]] = []
-            for ci in allowed_comp_indices:
-                for ii, ext in enumerate(components[ci].get("ingredients") or []):
-                    if (ci, ii) in consumed or not isinstance(ext, dict):
-                        continue
-                    ext_core = _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True)
-                    if ext_core in other_caption_cores:
-                        continue
-                    ext_tokens = set(ext_core.split())
-                    if ext_tokens and (
-                        cap_tokens.issubset(ext_tokens) or ext_tokens.issubset(cap_tokens)
-                    ):
-                        subset_matches.append((ci, ii))
-            if len(subset_matches) == 1:
-                return subset_matches[0]
-        return None
-
-    def _unstated_compound_covered(name: str, allowed_comp_indices: list[int]) -> bool:
+    def _unstated_compound_covered(name: str, comp_indices: list[int]) -> bool:
         parts = [part.strip() for part in re.split(r"\s+(?:and|&)\s+", name, flags=re.IGNORECASE) if part.strip()]
         if len(parts) < 2:
             return False
         existing_cores = {
             _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True)
-            for ci in allowed_comp_indices
+            for ci in comp_indices
             for ext in (components[ci].get("ingredients") or [])
             if isinstance(ext, dict)
         }
         return all(_normalize_ingredient_key(part, strip_prep=True) in existing_cores for part in parts)
 
-    for cap_ing in caption_ingredients:
-        if cap_ing.component:
-            matched_comp = _find_component_index(cap_ing.component)
-            if matched_comp is not None:
-                allowed_comp_indices = [matched_comp]
-                insert_comp_idx = matched_comp
-            elif len(components) == 1:
-                allowed_comp_indices = [0]
-                insert_comp_idx = 0
-            else:
-                new_component = {
-                    "name": cap_ing.component,
-                    "ingredients": [],
-                    "steps": [],
-                    "notes": None,
-                }
-                components.append(new_component)
-                insert_comp_idx = len(components) - 1
-                allowed_comp_indices = [insert_comp_idx]
-        else:
-            allowed_comp_indices = list(range(len(components)))
-            insert_comp_idx = 0
+    def _group_already_matches(
+        cap_group: list[CaptionIngredient],
+        ext_matches: list[tuple[int, int]],
+    ) -> bool:
+        if len(cap_group) != len(ext_matches):
+            return False
+        used: set[int] = set()
+        for cap_item in cap_group:
+            matched_idx = None
+            for idx, (ci, ii) in enumerate(ext_matches):
+                if idx in used:
+                    continue
+                if _caption_amount_matches(cap_item, components[ci]["ingredients"][ii]):
+                    matched_idx = idx
+                    break
+            if matched_idx is None:
+                return False
+            used.add(matched_idx)
+        return True
 
-        match = _find_ingredient_match(cap_ing, allowed_comp_indices)
-        if match is not None:
-            ci, ii = match
-            consumed.add((ci, ii))
-            ext_ing = components[ci]["ingredients"][ii]
-            if cap_ing.quantity is not None and not _caption_amount_matches(cap_ing, ext_ing):
-                ext_ing["quantity"] = cap_ing.quantity
-                ext_ing["unit"] = cap_ing.unit
-                ext_ing.pop("quantityEstimate", None)
-                restored_names.append(cap_ing.name)
+    caption_named_keys = list(
+        dict.fromkeys(
+            _normalize_component_key(cap.component)
+            for cap in caption_ingredients
+            if cap.component
+        )
+    )
+    caption_has_named_components = bool(caption_named_keys)
+    cap_to_ext: dict[str, int] = {}
+    both_name_same_components = False
+    if caption_has_named_components and all(cap.component for cap in caption_ingredients):
+        mapped_indices: list[int] = []
+        all_matched = True
+        for cap_key in caption_named_keys:
+            idx = _find_component_index(cap_key)
+            if idx is None:
+                all_matched = False
+                break
+            cap_to_ext[cap_key] = idx
+            mapped_indices.append(idx)
+        if (
+            all_matched
+            and len(set(mapped_indices)) == len(mapped_indices)
+            and len(mapped_indices) == len(components)
+        ):
+            both_name_same_components = True
+    neither_names_components = (not caption_has_named_components) and (len(components) == 1)
+
+    caption_total_counts: dict[str, int] = {}
+    caption_comp_counts: dict[tuple[str, str], int] = {}
+    for cap in caption_ingredients:
+        core = _normalize_ingredient_key(cap.name, strip_prep=True)
+        if not core:
+            continue
+        caption_total_counts[core] = caption_total_counts.get(core, 0) + 1
+        if cap.component:
+            comp_key = _normalize_component_key(cap.component)
+            caption_comp_counts[(comp_key, core)] = caption_comp_counts.get((comp_key, core), 0) + 1
+
+    all_comp_indices = list(range(len(components)))
+    initial_matches_by_idx = [
+        _find_all_ingredient_matches(cap_ing, all_comp_indices)
+        for cap_ing in caption_ingredients
+    ]
+
+    restored: list[str] = []
+    flagged: list[str] = []
+
+    for cap_idx, cap_ing in enumerate(caption_ingredients):
+        cap_core = _normalize_ingredient_key(cap_ing.name, strip_prep=True)
+        if not cap_core:
+            continue
+        whole_matches = initial_matches_by_idx[cap_idx]
+
+        # Caption ingredient without a stated quantity: never insert; flag if not extracted.
+        if cap_ing.quantity is None:
+            if whole_matches or _unstated_compound_covered(cap_ing.name, all_comp_indices):
+                continue
+            flagged.append(f"{_format_caption_ingredient(cap_ing)} (amount not stated)")
             continue
 
-        if cap_ing.quantity is None and _unstated_compound_covered(cap_ing.name, allowed_comp_indices):
+        # Missing caption ingredient with a stated quantity: insert only if it matches nothing
+        # in the recipe and its target component is unambiguous.
+        if not whole_matches:
+            if both_name_same_components and cap_ing.component:
+                comp_key = _normalize_component_key(cap_ing.component)
+                target_ci = cap_to_ext[comp_key]
+                if caption_comp_counts.get((comp_key, cap_core), 0) == 1:
+                    components[target_ci].setdefault("ingredients", []).append(
+                        {
+                            "quantity": cap_ing.quantity,
+                            "unit": cap_ing.unit,
+                            "name": cap_ing.name,
+                            "notes": cap_ing.notes,
+                            "estimatedCost": None,
+                        }
+                    )
+                    restored.append(_format_caption_ingredient(cap_ing))
+                    continue
+            elif neither_names_components and caption_total_counts.get(cap_core, 0) == 1:
+                components[0].setdefault("ingredients", []).append(
+                    {
+                        "quantity": cap_ing.quantity,
+                        "unit": cap_ing.unit,
+                        "name": cap_ing.name,
+                        "notes": cap_ing.notes,
+                        "estimatedCost": None,
+                    }
+                )
+                restored.append(_format_caption_ingredient(cap_ing))
+                continue
+            flagged.append(_format_caption_ingredient(cap_ing))
             continue
 
-        target_ingredients = components[insert_comp_idx].setdefault("ingredients", [])
-        target_ingredients.append(
-            {
-                "quantity": cap_ing.quantity,
-                "unit": cap_ing.unit,
-                "name": cap_ing.name,
-                "notes": cap_ing.notes,
-                "estimatedCost": None,
-            }
-        )
-        consumed.add((insert_comp_idx, len(target_ingredients) - 1))
-        if cap_ing.quantity is not None:
-            restored_names.append(cap_ing.name)
+        # Both sides name the same components: restore only on a unique 1-to-1 match in target component.
+        if both_name_same_components and cap_ing.component:
+            comp_key = _normalize_component_key(cap_ing.component)
+            target_ci = cap_to_ext[comp_key]
+            target_matches = [pair for pair in whole_matches if pair[0] == target_ci]
+            cap_count = caption_comp_counts.get((comp_key, cap_core), 0)
+            if len(target_matches) == 1 and cap_count == 1:
+                ci, ii = target_matches[0]
+                ext_ing = components[ci]["ingredients"][ii]
+                if not _caption_amount_matches(cap_ing, ext_ing):
+                    ext_ing["quantity"] = cap_ing.quantity
+                    ext_ing["unit"] = cap_ing.unit
+                    ext_ing.pop("quantityEstimate", None)
+                    restored.append(_format_caption_ingredient(cap_ing))
+                continue
+            cap_group = [
+                other
+                for other in caption_ingredients
+                if other.quantity is not None
+                and other.component
+                and _normalize_component_key(other.component) == comp_key
+                and _normalize_ingredient_key(other.name, strip_prep=True) == cap_core
+            ]
+            if not _group_already_matches(cap_group, target_matches):
+                flagged.append(_format_caption_ingredient(cap_ing))
+            continue
 
-    if restored_names:
-        unique_restored = list(dict.fromkeys(restored_names))
-        listed = ", ".join(unique_restored[:4])
-        if len(unique_restored) > 4:
-            listed = f"{listed}, and {len(unique_restored) - 4} more"
-        caption_warning = (
-            f"Caption amounts were restored for {listed}; compare with the original before cooking."
-        )
-        result["lowConfidence"] = True
-        existing_warning = str(result.get("confidenceWarning") or "").strip()
-        if not existing_warning or existing_warning == ESTIMATE_ONLY_WARNING:
-            result["confidenceWarning"] = caption_warning
-        elif caption_warning not in existing_warning:
-            result["confidenceWarning"] = f"{existing_warning.rstrip('.')}. {caption_warning}"
+        # Neither side names components: restore only on a unique 1-to-1 match in the whole recipe.
+        if neither_names_components:
+            cap_count = caption_total_counts.get(cap_core, 0)
+            if len(whole_matches) == 1 and cap_count == 1:
+                ci, ii = whole_matches[0]
+                ext_ing = components[ci]["ingredients"][ii]
+                if not _caption_amount_matches(cap_ing, ext_ing):
+                    ext_ing["quantity"] = cap_ing.quantity
+                    ext_ing["unit"] = cap_ing.unit
+                    ext_ing.pop("quantityEstimate", None)
+                    restored.append(_format_caption_ingredient(cap_ing))
+                continue
+            cap_group = [
+                other
+                for other in caption_ingredients
+                if other.quantity is not None
+                and _normalize_ingredient_key(other.name, strip_prep=True) == cap_core
+            ]
+            if not _group_already_matches(cap_group, whole_matches):
+                flagged.append(_format_caption_ingredient(cap_ing))
+            continue
+
+        # One-sided or mismatched component labels: never mutate amounts; flag unless already matching uniquely.
+        cap_count = caption_total_counts.get(cap_core, 0)
+        if (
+            len(whole_matches) == 1
+            and cap_count == 1
+            and _caption_amount_matches(
+                cap_ing,
+                components[whole_matches[0][0]]["ingredients"][whole_matches[0][1]],
+            )
+        ):
+            continue
+        flagged.append(_format_caption_ingredient(cap_ing))
+
+    if restored or flagged:
+        result["captionCheck"] = {
+            "restored": list(dict.fromkeys(restored)),
+            "flagged": list(dict.fromkeys(flagged)),
+        }
+    else:
+        result.pop("captionCheck", None)
 
     _sync_flat_recipe_lists(result)
     return normalize_recipe_estimates(result)

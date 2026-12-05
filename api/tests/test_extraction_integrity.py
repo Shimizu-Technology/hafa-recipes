@@ -912,7 +912,8 @@ async def test_reversed_components_keep_salt_amounts_per_component(monkeypatch, 
             source_evidence=result.source_evidence,
         )
         if expect_restored:
-            assert result.low_confidence is True
+            assert result.low_confidence is False
+            assert result.recipe["captionCheck"]["restored"] == ["Dough: 1 tsp salt", "Topping: 2 tsp salt"]
             assert review.state == "needs_review"
             assert any(
                 issue["code"] == "source_warning" and "salt" in issue["message"].lower()
@@ -920,20 +921,19 @@ async def test_reversed_components_keep_salt_amounts_per_component(monkeypatch, 
             )
         else:
             assert result.low_confidence is False
+            assert "captionCheck" not in result.recipe
             assert review.state == "ready"
         assert not audio_path.exists()
 
 
 @pytest.mark.asyncio
-async def test_unstated_caption_cilantro_is_kept_and_flagged_even_when_dropped_by_model(
+async def test_unstated_caption_cilantro_is_flagged_when_dropped_and_kept_null_when_extracted(
     monkeypatch, tmp_path
 ):
-    """B2: an unstated caption ingredient (cilantro) is never dropped and stays null and flagged."""
+    """B2/R3: unstated caption cilantro is never inserted when dropped (flagged instead) and stays null when extracted."""
 
     from app.recipe_review import assess_recipe_review
 
-    audio_path = tmp_path / "cilantro.mp3"
-    audio_path.write_bytes(b"synthetic")
     caption = (
         "Garlic Rice\n"
         "Ingredients:\n"
@@ -943,7 +943,7 @@ async def test_unstated_caption_cilantro_is_kept_and_flagged_even_when_dropped_b
         "cilantro\n"
         "Simmer for 20 minutes."
     )
-    # Simulate the model dropping unstated cilantro because speech did not mention it.
+    # Case 1: model drops unstated cilantro -> post-check flags in review instead of inserting.
     model_dropped_cilantro = _multi_ingredient_recipe(
         [
             {"quantity": "2", "unit": "cups", "name": "rice", "notes": None, "estimatedCost": 2.0},
@@ -952,53 +952,76 @@ async def test_unstated_caption_cilantro_is_kept_and_flagged_even_when_dropped_b
         ],
         steps=["Simmer rice, water, and salt for 20 minutes."],
     )
-    monkeypatch.setattr(
-        "app.services.extractor.video_service.get_video_metadata_ytdlp",
-        AsyncMock(return_value=VideoMetadata(title="Garlic Rice", description=caption)),
+    # Case 2: model keeps unstated cilantro with quantity=None -> preserved as null and flagged as missing_quantity.
+    model_kept_cilantro = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cups", "name": "rice", "notes": None, "estimatedCost": 2.0},
+            {"quantity": "3", "unit": "cups", "name": "water", "notes": None, "estimatedCost": 0.0},
+            {"quantity": "1", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1},
+            {"quantity": None, "unit": None, "name": "cilantro", "notes": None, "estimatedCost": None},
+        ],
+        steps=["Simmer rice, water, and salt for 20 minutes."],
     )
-    monkeypatch.setattr(
-        "app.services.extractor.video_service.fetch_oembed",
-        AsyncMock(return_value=VideoMetadata(title="Garlic Rice")),
-    )
-    monkeypatch.setattr(
-        "app.services.extractor.video_service.download_audio",
-        AsyncMock(return_value=AudioExtractionResult(success=True, file_path=str(audio_path))),
-    )
-    monkeypatch.setattr(
-        "app.services.extractor.openai_service.transcribe_audio",
-        AsyncMock(
-            return_value=TranscriptionResult(
-                success=True,
-                text="Cook two cups of rice in three cups of water with one teaspoon of salt for twenty minutes.",
+
+    for label, draft, expect_inserted in (("dropped", model_dropped_cilantro, False), ("kept", model_kept_cilantro, True)):
+        audio_dir = tmp_path / f"cilantro_{label}"
+        audio_dir.mkdir()
+        audio_path = audio_dir / "cilantro.mp3"
+        audio_path.write_bytes(b"synthetic")
+        monkeypatch.setattr(
+            "app.services.extractor.video_service.get_video_metadata_ytdlp",
+            AsyncMock(return_value=VideoMetadata(title="Garlic Rice", description=caption)),
+        )
+        monkeypatch.setattr(
+            "app.services.extractor.video_service.fetch_oembed",
+            AsyncMock(return_value=VideoMetadata(title="Garlic Rice")),
+        )
+        monkeypatch.setattr(
+            "app.services.extractor.video_service.download_audio",
+            AsyncMock(return_value=AudioExtractionResult(success=True, file_path=str(audio_path))),
+        )
+        monkeypatch.setattr(
+            "app.services.extractor.openai_service.transcribe_audio",
+            AsyncMock(
+                return_value=TranscriptionResult(
+                    success=True,
+                    text="Cook two cups of rice in three cups of water with one teaspoon of salt for twenty minutes.",
+                )
+            ),
+        )
+        llm_call = AsyncMock(return_value=ExtractionResult(success=True, recipe=draft))
+        monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", llm_call)
+
+        result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/2002")
+
+        assert result.success is True
+        llm_call.assert_awaited_once()
+        by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
+        review = assess_recipe_review(
+            result.recipe,
+            source_type="tiktok",
+            extraction_method=result.extraction_method,
+            content_revision=1,
+            source_evidence=result.source_evidence,
+        )
+        assert review.state == "needs_review"
+        if expect_inserted:
+            assert result.low_confidence is True
+            assert "cilantro" in by_name
+            assert by_name["cilantro"]["quantity"] is None
+            assert by_name["cilantro"]["unit"] is None
+            assert any(
+                issue["code"] == "missing_quantity" and issue["path"] == "components.0.ingredients.3.quantity"
+                for issue in review.evidence["assessment"]["issues"]
             )
-        ),
-    )
-    llm_call = AsyncMock(return_value=ExtractionResult(success=True, recipe=model_dropped_cilantro))
-    monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", llm_call)
-
-    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/2002")
-
-    assert result.success is True
-    assert result.low_confidence is True
-    llm_call.assert_awaited_once()
-    by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
-    assert "cilantro" in by_name
-    assert by_name["cilantro"]["quantity"] is None
-    assert by_name["cilantro"]["unit"] is None
-
-    review = assess_recipe_review(
-        result.recipe,
-        source_type="tiktok",
-        extraction_method=result.extraction_method,
-        content_revision=1,
-        source_evidence=result.source_evidence,
-    )
-    assert review.state == "needs_review"
-    assert any(
-        issue["code"] == "missing_quantity" and issue["path"] == "components.0.ingredients.3.quantity"
-        for issue in review.evidence["assessment"]["issues"]
-    )
-    assert not audio_path.exists()
+        else:
+            assert result.low_confidence is False
+            assert "cilantro" not in by_name
+            assert any(
+                issue["code"] == "source_warning" and "cilantro" in issue["message"].lower()
+                for issue in review.evidence["assessment"]["issues"]
+            )
+        assert not audio_path.exists()
 
 
 @pytest.mark.asyncio
@@ -1205,13 +1228,15 @@ async def test_caption_slideshow_uses_single_vision_call_and_deterministic_postc
         vision_call,
     )
 
+    from app.recipe_review import assess_recipe_review
+
     result = await RecipeExtractor()._extract_from_tiktok_photo(
         "https://www.tiktok.com/@baker/photo/555"
     )
 
     assert result.success is True
     assert result.extraction_method == "tiktok_photo_vision"
-    assert result.low_confidence is True
+    assert result.low_confidence is False
     text_call.assert_not_awaited()
     vision_call.assert_awaited_once()
     by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
@@ -1220,8 +1245,21 @@ async def test_caption_slideshow_uses_single_vision_call_and_deterministic_postc
     assert by_name["salt"]["quantity"] == "1" and by_name["salt"]["unit"] == "tsp"
     assert by_name["milk"]["quantity"] == "1" and by_name["milk"]["unit"] == "cup"
     assert by_name["eggs"]["quantity"] == "2"
-    assert "sugar" in (result.confidence_warning or "").lower()
-    assert "salt" in (result.confidence_warning or "").lower()
+
+    review = assess_recipe_review(
+        result.recipe,
+        source_type="tiktok",
+        extraction_method=result.extraction_method,
+        content_revision=1,
+        source_evidence=result.source_evidence,
+    )
+    assert review.state == "needs_review"
+    warning_messages = [
+        issue["message"].lower()
+        for issue in review.evidence["assessment"]["issues"]
+        if issue["code"] == "source_warning"
+    ]
+    assert any("sugar" in msg and "salt" in msg for msg in warning_messages)
 
 
 @pytest.mark.asyncio
@@ -1264,6 +1302,8 @@ async def test_slideshow_with_no_readable_slides_falls_back_to_caption_only(monk
     monkeypatch.setattr("app.services.extractor.llm_service.extract_from_tiktok_slideshow", vision_call)
     monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", text_call)
 
+    from app.recipe_review import assess_recipe_review
+
     result = await RecipeExtractor()._extract_from_tiktok_photo(
         "https://www.tiktok.com/@chef/photo/556"
     )
@@ -1276,4 +1316,477 @@ async def test_slideshow_with_no_readable_slides_falls_back_to_caption_only(monk
     text_call.assert_awaited_once()
     by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
     assert by_name["jasmine rice"]["quantity"] == "2"
-    assert by_name["cilantro"]["quantity"] is None
+    assert "cilantro" not in by_name
+    review = assess_recipe_review(
+        result.recipe,
+        source_type="tiktok",
+        extraction_method=result.extraction_method,
+        content_revision=1,
+        source_evidence=result.source_evidence,
+    )
+    assert review.state == "needs_review"
+    assert any(
+        issue["code"] == "source_warning" and "cilantro" in issue["message"].lower()
+        for issue in review.evidence["assessment"]["issues"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_cta_comment_banana_in_ingredients_is_not_added(monkeypatch, tmp_path):
+    """B1: CTA lines like 'Comment BANANA' inside an Ingredients section are ignored."""
+
+    from app.recipe_review import assess_recipe_review
+
+    audio_path = tmp_path / "banana.mp3"
+    audio_path.write_bytes(b"synthetic")
+    caption = (
+        "Banana Bread\n"
+        "Ingredients:\n"
+        "2 cups flour\n"
+        "1 tsp salt\n"
+        "two eggs\n"
+        "Comment BANANA\n"
+        "Follow for more\n"
+        "Link in bio\n"
+        "Save this\n"
+        "DM me for the PDF\n"
+        "Tag a friend\n"
+        "#recipe #baking\n"
+        "Bake at 350F for 20 minutes."
+    )
+    model_output = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cups", "name": "flour", "notes": None, "estimatedCost": 1.0},
+            {"quantity": "1", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1},
+            {"quantity": "2", "unit": None, "name": "eggs", "notes": None, "estimatedCost": 1.0},
+        ],
+        steps=["Mix ingredients and bake at 350°F for 20 minutes."],
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.get_video_metadata_ytdlp",
+        AsyncMock(return_value=VideoMetadata(title="Banana Bread", description=caption)),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_oembed",
+        AsyncMock(return_value=VideoMetadata(title="Banana Bread")),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=True, file_path=str(audio_path))),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.openai_service.transcribe_audio",
+        AsyncMock(
+            return_value=TranscriptionResult(
+                success=True,
+                text="Combine two cups of flour, one teaspoon of salt, and two eggs, then bake at 350F for 20 minutes.",
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=model_output)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@baker/video/3001")
+
+    assert result.success is True
+    names = [ing["name"] for ing in result.recipe["components"][0]["ingredients"]]
+    assert names == ["flour", "salt", "eggs"]
+    assert not any("comment" in name.lower() or "banana" in name.lower() for name in names)
+    review = assess_recipe_review(
+        result.recipe,
+        source_type="tiktok",
+        extraction_method=result.extraction_method,
+        content_revision=1,
+        source_evidence=result.source_evidence,
+    )
+    assert review.state == "ready"
+    assert review.evidence["assessment"]["issues"] == []
+
+
+@pytest.mark.asyncio
+async def test_trailing_hashtag_stripped_so_salt_is_not_duplicated(monkeypatch, tmp_path):
+    """B1: '1 tsp salt #recipe' strips trailing hashtags/emojis and matches extracted salt."""
+
+    from app.recipe_review import assess_recipe_review
+    from app.services.extractor import _parse_caption_ingredients
+
+    audio_path = tmp_path / "salt_tag.mp3"
+    audio_path.write_bytes(b"synthetic")
+    caption = (
+        "Simple Bread\n"
+        "Ingredients:\n"
+        "2 cups flour\n"
+        "1 cup water\n"
+        "1 tsp salt #recipe 🧂\n"
+        "Bake at 350F for 20 minutes."
+    )
+    parsed = _parse_caption_ingredients(caption)
+    assert [item.name for item in parsed] == ["flour", "water", "salt"]
+
+    model_output = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cups", "name": "flour", "notes": None, "estimatedCost": 1.0},
+            {"quantity": "1", "unit": "cup", "name": "water", "notes": None, "estimatedCost": 0.0},
+            {"quantity": "1", "unit": "tsp", "name": "kosher salt", "notes": None, "estimatedCost": 0.1},
+        ],
+        steps=["Mix dough and bake at 350°F for 20 minutes."],
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.get_video_metadata_ytdlp",
+        AsyncMock(return_value=VideoMetadata(title="Simple Bread", description=caption)),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_oembed",
+        AsyncMock(return_value=VideoMetadata(title="Simple Bread")),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=True, file_path=str(audio_path))),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.openai_service.transcribe_audio",
+        AsyncMock(
+            return_value=TranscriptionResult(
+                success=True,
+                text="Mix two cups of flour, one cup of water, and one teaspoon of kosher salt, then bake at 350F for 20 minutes.",
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=model_output)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@baker/video/3002")
+
+    assert result.success is True
+    names = [ing["name"] for ing in result.recipe["components"][0]["ingredients"]]
+    assert names == ["flour", "water", "kosher salt"]
+    review = assess_recipe_review(
+        result.recipe,
+        source_type="tiktok",
+        extraction_method=result.extraction_method,
+        content_revision=1,
+        source_evidence=result.source_evidence,
+    )
+    assert review.state == "ready"
+    assert review.evidence["assessment"]["issues"] == []
+
+
+@pytest.mark.asyncio
+async def test_unsectioned_caption_salt_vs_dough_topping_no_mutation_and_warns(monkeypatch, tmp_path):
+    """B2: unsectioned '1 tsp salt' against Topping (2 tsp) and Dough (1 tsp) never mutates and flags review."""
+
+    from app.recipe_review import assess_recipe_review
+
+    audio_path = tmp_path / "unsectioned_salt.mp3"
+    audio_path.write_bytes(b"synthetic")
+    caption = (
+        "Cinnamon Bread\n"
+        "Ingredients:\n"
+        "2 cups flour\n"
+        "1/2 cup sugar\n"
+        "1 tsp salt\n"
+        "Bake at 350F for 20 minutes."
+    )
+    model_output = _complete_recipe()
+    model_output["components"] = [
+        {
+            "name": "Topping",
+            "ingredients": [
+                {"quantity": "1/2", "unit": "cup", "name": "sugar", "notes": None, "estimatedCost": 0.5},
+                {"quantity": "2", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1},
+            ],
+            "steps": ["Mix sugar and salt for the topping."],
+            "notes": None,
+        },
+        {
+            "name": "Dough",
+            "ingredients": [
+                {"quantity": "2", "unit": "cups", "name": "flour", "notes": None, "estimatedCost": 1.0},
+                {"quantity": "1", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1},
+            ],
+            "steps": ["Mix dough, add topping, and bake at 350°F for 20 minutes."],
+            "notes": None,
+        },
+    ]
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.get_video_metadata_ytdlp",
+        AsyncMock(return_value=VideoMetadata(title="Cinnamon Bread", description=caption)),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_oembed",
+        AsyncMock(return_value=VideoMetadata(title="Cinnamon Bread")),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=True, file_path=str(audio_path))),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.openai_service.transcribe_audio",
+        AsyncMock(
+            return_value=TranscriptionResult(
+                success=True,
+                text="For the topping use half a cup sugar and two teaspoons salt; for the dough use two cups flour and one teaspoon salt. Bake at 350F for 20 minutes.",
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=model_output)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@baker/video/3003")
+
+    assert result.success is True
+    comps = {comp["name"]: {ing["name"]: ing for ing in comp["ingredients"]} for comp in result.recipe["components"]}
+    assert comps["Topping"]["salt"]["quantity"] == "2" and comps["Topping"]["salt"]["unit"] == "tsp"
+    assert comps["Dough"]["salt"]["quantity"] == "1" and comps["Dough"]["salt"]["unit"] == "tsp"
+    assert len(result.recipe["components"][0]["ingredients"]) == 2
+    assert len(result.recipe["components"][1]["ingredients"]) == 2
+
+    review = assess_recipe_review(
+        result.recipe,
+        source_type="tiktok",
+        extraction_method=result.extraction_method,
+        content_revision=1,
+        source_evidence=result.source_evidence,
+    )
+    assert review.state == "needs_review"
+    assert any(
+        issue["code"] == "source_warning" and "1 tsp salt" in issue["message"].lower()
+        for issue in review.evidence["assessment"]["issues"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_named_dough_topping_caption_vs_single_unnamed_component_no_duplicate_and_warns(
+    monkeypatch, tmp_path
+):
+    """B2: named Dough/Topping caption against one unnamed component never overwrites or duplicates salt."""
+
+    from app.recipe_review import assess_recipe_review
+
+    audio_path = tmp_path / "named_vs_unnamed.mp3"
+    audio_path.write_bytes(b"synthetic")
+    caption = (
+        "Cinnamon Bread\n"
+        "Ingredients:\n"
+        "Dough:\n"
+        "2 cups flour\n"
+        "1 tsp salt\n\n"
+        "Topping:\n"
+        "1/2 cup sugar\n"
+        "2 tsp salt\n\n"
+        "Bake at 350F for 20 minutes."
+    )
+    model_output = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cups", "name": "flour", "notes": None, "estimatedCost": 1.0},
+            {"quantity": "1/2", "unit": "cup", "name": "sugar", "notes": None, "estimatedCost": 0.5},
+            {"quantity": "3", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1},
+        ],
+        steps=["Mix ingredients and bake at 350°F for 20 minutes."],
+    )
+    model_output["components"][0]["name"] = "Main"
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.get_video_metadata_ytdlp",
+        AsyncMock(return_value=VideoMetadata(title="Cinnamon Bread", description=caption)),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_oembed",
+        AsyncMock(return_value=VideoMetadata(title="Cinnamon Bread")),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=True, file_path=str(audio_path))),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.openai_service.transcribe_audio",
+        AsyncMock(
+            return_value=TranscriptionResult(
+                success=True,
+                text="Combine flour, sugar, and three teaspoons total salt, then bake at 350F for 20 minutes.",
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=model_output)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@baker/video/3004")
+
+    assert result.success is True
+    ingredients = result.recipe["components"][0]["ingredients"]
+    salt_entries = [ing for ing in ingredients if ing["name"].lower() == "salt"]
+    assert len(salt_entries) == 1
+    assert salt_entries[0]["quantity"] == "3" and salt_entries[0]["unit"] == "tsp"
+
+    review = assess_recipe_review(
+        result.recipe,
+        source_type="tiktok",
+        extraction_method=result.extraction_method,
+        content_revision=1,
+        source_evidence=result.source_evidence,
+    )
+    assert review.state == "needs_review"
+    warning_messages = [
+        issue["message"].lower()
+        for issue in review.evidence["assessment"]["issues"]
+        if issue["code"] == "source_warning"
+    ]
+    assert any("1 tsp salt" in msg and "2 tsp salt" in msg for msg in warning_messages)
+
+
+@pytest.mark.asyncio
+async def test_postcheck_amount_correction_does_not_trigger_frame_recovery(monkeypatch, tmp_path):
+    """S1: a post-check amount restoration must not set lowConfidence or invoke frame recovery."""
+
+    from app.recipe_review import assess_recipe_review
+
+    audio_path = tmp_path / "no_frame_recovery.mp3"
+    audio_path.write_bytes(b"synthetic")
+    caption = (
+        "Soy Garlic Rice\n"
+        "Ingredients:\n"
+        "2 cups rice\n"
+        "2 tbsp soy sauce\n"
+        "1 tsp salt\n"
+        "Simmer everything in a pot for 20 minutes."
+    )
+    # Confident extraction except soy sauce took the casual spoken amount (1 tbsp) instead of caption (2 tbsp).
+    model_output = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cups", "name": "rice", "notes": None, "estimatedCost": 2.0},
+            {"quantity": "1", "unit": "tbsp", "name": "soy sauce", "notes": None, "estimatedCost": 0.5},
+            {"quantity": "1", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1},
+        ],
+        steps=["Simmer rice, soy sauce, and salt in a pot for 20 minutes."],
+    )
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", True)
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.get_video_metadata_ytdlp",
+        AsyncMock(return_value=VideoMetadata(title="Soy Garlic Rice", description=caption)),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_oembed",
+        AsyncMock(return_value=VideoMetadata(title="Soy Garlic Rice")),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=True, file_path=str(audio_path))),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.openai_service.transcribe_audio",
+        AsyncMock(
+            return_value=TranscriptionResult(
+                success=True,
+                text="Cook two cups of rice with a tablespoon of soy sauce and one teaspoon of salt, and simmer for twenty minutes.",
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=model_output)),
+    )
+    extract_frames = AsyncMock(side_effect=AssertionError("Frame recovery must not run for a post-check correction"))
+    frame_vision = AsyncMock(side_effect=AssertionError("Vision recovery must not run for a post-check correction"))
+    monkeypatch.setattr("app.services.extractor.video_service.extract_video_frames", extract_frames)
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_from_video_frames", frame_vision)
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/3005")
+
+    assert result.success is True
+    assert result.low_confidence is False
+    assert result.recipe.get("lowConfidence") is False
+    extract_frames.assert_not_awaited()
+    frame_vision.assert_not_awaited()
+
+    by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
+    assert by_name["soy sauce"]["quantity"] == "2" and by_name["soy sauce"]["unit"] == "tbsp"
+
+    review = assess_recipe_review(
+        result.recipe,
+        source_type="tiktok",
+        extraction_method=result.extraction_method,
+        content_revision=1,
+        source_evidence=result.source_evidence,
+    )
+    assert review.state == "needs_review"
+    source_warnings = [
+        issue
+        for issue in review.evidence["assessment"]["issues"]
+        if issue["code"] == "source_warning"
+    ]
+    assert any("soy sauce" in issue["message"].lower() for issue in source_warnings)
+
+    # Resolving the source_warning clears it and marks the recipe ready without re-injecting captionCheck.
+    resolved = assess_recipe_review(
+        result.recipe,
+        source_type="tiktok",
+        extraction_method=result.extraction_method,
+        content_revision=2,
+        previous_extracted=result.recipe,
+        previous_evidence=review.evidence,
+        verified_paths=[],
+        resolved_issue_ids=[issue["id"] for issue in source_warnings],
+    )
+    assert resolved.state == "ready"
+    assert resolved.evidence["assessment"]["issues"] == []
+
+
+def test_caption_parser_word_numbers_explicit_section_and_multiple_caption_lines():
+    """R1/R2: word numbers parse cleanly, plain text outside Ingredients is skipped, and duplicate caption lines warn without mutating."""
+
+    from app.recipe_review import assess_recipe_review
+    from app.services.extractor import _parse_caption_ingredients, _verify_caption_ingredients
+
+    # Word numbers + plain item outside explicit Ingredients section.
+    unsectioned_caption = (
+        "Two cups flour\n"
+        "Half a cup sugar\n"
+        "Best served warm\n"
+        "Simmer 10 minutes\n"
+        "350F\n"
+    )
+    parsed = _parse_caption_ingredients(unsectioned_caption)
+    assert [(item.quantity, item.unit, item.name) for item in parsed] == [
+        ("2", "cups", "flour"),
+        ("1/2", "cup", "sugar"),
+    ]
+
+    # Duplicate caption lines for salt in an unsectioned recipe: no mutation, warning added.
+    duplicate_caption = (
+        "Ingredients:\n"
+        "2 cups flour\n"
+        "1 tsp salt\n"
+        "2 tsp salt\n"
+    )
+    draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cups", "name": "flour", "notes": None, "estimatedCost": 1.0},
+            {"quantity": "3", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1},
+        ]
+    )
+    verified = _verify_caption_ingredients(draft, duplicate_caption)
+    by_name = {ing["name"]: ing for ing in verified["components"][0]["ingredients"]}
+    assert by_name["salt"]["quantity"] == "3" and by_name["salt"]["unit"] == "tsp"
+    assert len(verified["components"][0]["ingredients"]) == 2
+    assert verified.get("lowConfidence") is False
+
+    review = assess_recipe_review(
+        verified,
+        source_type="tiktok",
+        extraction_method="whisper",
+        content_revision=1,
+    )
+    assert review.state == "needs_review"
+    assert any(
+        issue["code"] == "source_warning"
+        and "1 tsp salt" in issue["message"].lower()
+        and "2 tsp salt" in issue["message"].lower()
+        for issue in review.evidence["assessment"]["issues"]
+    )

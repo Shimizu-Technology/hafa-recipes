@@ -299,6 +299,43 @@ def _without_recomputed_warning(message: str) -> str | None:
     return _EXTRACTOR_WARNING_PREFIX + ", and ".join(remaining).rstrip(".") + "."
 
 
+def _format_caption_check_items(items: object, *, limit: int = 4) -> str:
+    if not isinstance(items, list):
+        return ""
+    unique = list(
+        dict.fromkeys(
+            entry.strip()
+            for entry in items
+            if isinstance(entry, str) and entry.strip()
+        )
+    )
+    if not unique:
+        return ""
+    listed = ", ".join(unique[:limit])
+    if len(unique) > limit:
+        listed = f"{listed}, and {len(unique) - limit} more"
+    return listed
+
+
+def _caption_check_warnings(caption_check: object) -> list[str]:
+    """Turn deterministic caption post-check records into source_warning messages."""
+
+    if not isinstance(caption_check, dict):
+        return []
+    warnings: list[str] = []
+    restored = _format_caption_check_items(caption_check.get("restored"))
+    if restored:
+        warnings.append(
+            f"Caption amounts were restored for {restored}; compare with the original before cooking."
+        )
+    flagged = _format_caption_check_items(caption_check.get("flagged"))
+    if flagged:
+        warnings.append(
+            f"Caption details need a quick check ({flagged}); compare with the original before cooking."
+        )
+    return warnings
+
+
 def _source_warnings(extracted: dict, previous_evidence: dict | None) -> list[str]:
     """Keep model warnings separate from generated old-client warning summaries.
 
@@ -317,10 +354,14 @@ def _source_warnings(extracted: dict, previous_evidence: dict | None) -> list[st
         ]
     elif previous_evidence:
         candidates = list(assessment.get("reasons") or [])
-    elif extracted.get("lowConfidence") is True:
-        candidates = [extracted.get("confidenceWarning") or "Check the original source for unclear cooking details."]
     else:
         candidates = []
+        if extracted.get("lowConfidence") is True:
+            candidates.append(
+                extracted.get("confidenceWarning")
+                or "Check the original source for unclear cooking details."
+            )
+        candidates.extend(_caption_check_warnings(extracted.get("captionCheck")))
     warnings = []
     for candidate in candidates:
         if not isinstance(candidate, str) or not candidate.strip():
