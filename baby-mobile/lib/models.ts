@@ -323,6 +323,8 @@ export interface RecordPage {
   items: BabyRecord[];
   total: number;
   has_more: boolean;
+  /** When the server answered, by its own clock, from the response's Date header. Set by this app's client, never by the API's body. */
+  server_at?: string;
   timing?: { mode: "now" | "upcoming"; stage: "pregnancy" | "baby"; pregnancy_week?: number; pregnancy_day?: number;
     baby_age_weeks?: number; child_id?: string; basis: "child" | "query"; today?: string };
 }

@@ -126,12 +126,12 @@ describe("a routine schedule from an earlier build", () => {
 });
 
 describe("medicine daily checks", () => {
-  const wanted = [{ identity: "medicine:baby:vitamin d:2027-01-02", fire_at: "2027-01-02T19:00:00.000Z" }];
-  it("are scheduled with words that say nothing on the lock screen, marked as this person's", async () => {
+  const wanted = [{ identity: "medicine:baby:vitamin d:2027-01-02", fire_at: "2027-01-02T19:00:00.000Z", child_id: "baby" }];
+  it("are scheduled with words that say nothing on the lock screen, marked as this person's and naming only whose Today to open", async () => {
     await reconcileMedicineReminders("owner", wanted);
     expect(native.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
       identifier: wanted[0].identity,
-      content: expect.objectContaining({ title: "Daily check", body: "Open Håfa Baby to see your daily check.", data: { medicineOwner: "owner", fireAt: wanted[0].fire_at } }),
+      content: expect.objectContaining({ title: "Daily check", body: "Open Håfa Baby to see your daily check.", data: { medicineOwner: "owner", fireAt: wanted[0].fire_at, child_id: "baby" } }),
     }));
     expect(JSON.stringify(native.scheduleNotificationAsync.mock.calls)).not.toMatch(/vitamin d"|dose/i);
   });

@@ -3,7 +3,7 @@ import { AppState } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useBaby } from "./context";
 import { careKinds, messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
-import { newestFirst } from "./feed-reducer";
+import { instant, newestFirst } from "./feed-reducer";
 import { pendingRecords, replaceRecord } from "./outbox";
 import { spacesLive } from "./spaces";
 
@@ -33,6 +33,12 @@ export function todayCareRows(
     .sort(newestFirst)
     .slice(0, limit);
 }
+/** The newest time the server says anything here was logged. Only the server's own times, never this phone's. */
+function newestLogged(rows: readonly BabyRecord[]) {
+  let newest: string | null = null;
+  for (const row of rows) if (row.created_at && (!newest || instant(row.created_at) > instant(newest))) newest = row.created_at;
+  return newest;
+}
 const queuedSave = (state: DeviceState, id: string) => state.outbox.some((change) => change.type === "save" && change.record.id === id);
 /** Enough recent care for today's totals at newborn frequency (about 30 entries a day per baby). */
 export const glanceLimit = 100;
@@ -53,6 +59,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     viewKey = useRef(key),
     active = useRef(false),
     request = useRef(0),
+    answers = useRef(0),
     looking = useRef(false),
     seenTick = useRef(tick),
     local = useRef({ key, ids: new Set<string>(), deleted: new Set<string>() });
@@ -63,7 +70,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     if (change.type === "save") local.current.ids.add(change.record.id);
     if (change.type === "delete") local.current.deleted.add(change.record.id);
   }
-  const [page, setPage] = useState<{ key: string; ids: string[]; incomplete: boolean; at: number } | null>(null),
+  const [page, setPage] = useState<{ key: string; ids: string[]; incomplete: boolean; seq: number; serverAt: string | null } | null>(null),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     /** The last quiet look failed. What's on screen stays, and a panel showing a "Last" can say it may be behind. */
@@ -75,7 +82,6 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     if (!active.current) return;
     const account = latest.current,
       capturedKey = key,
-      started = Date.now(),
       ticket = ++request.current,
       lease = account.api.lease(),
       generation = account.state.bootstrap?.generation,
@@ -91,12 +97,14 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     }
     try {
       const items: BabyRecord[] = [], seen = new Set<string>();
-      let response: RecordPage, fetched = 0, overlapped = false;
+      let response: RecordPage, fetched = 0, overlapped = false, serverAt: string | null = null;
       do {
         response = await account.api.records({ kinds, child_id: childId, include_general: true, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
         account.api.assertLease(lease);
         if (!valid()) return;
         fetched += response.items.length;
+        // The first page's: what it holds is everything logged before then, by the server's clock.
+        serverAt ??= response.server_at ?? newestLogged(response.items);
         // Another phone writing between pages shifts them, so one can come back twice (and another be skipped).
         for (const row of response.items) {
           if (seen.has(row.id)) overlapped = true;
@@ -118,7 +126,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       if (valid()) {
         // Gone from this answer means gone: another phone deleted it, and it mustn't stay as the last dose.
         for (const id of settled) if (!queuedSave(latest.current.state, id)) local.current.ids.delete(id);
-        setPage({ key: capturedKey, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, at: started });
+        setPage({ key: capturedKey, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq: ++answers.current, serverAt });
         setStaleFor(null);
       }
     } catch (failure) {
@@ -165,8 +173,11 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     all,
     /** The API has answered for this view. Before that, `all` is only what this phone had. */
     read: page?.key === key,
-    /** When the look behind the API's latest answer for this view began, or 0 before one. Anything logged before then is in it. */
-    readAt: page?.key === key ? page.at : 0,
+    /**
+     * The API's latest answer for this view: `seq` goes up with each one, and `serverAt` is when the server answered by its
+     * own clock (its Date header, or else the newest entry it returned), so nothing here leans on the phone's clock.
+     */
+    answer: page?.key === key ? { seq: page.seq, serverAt: page.serverAt } : null,
     /** The API had more than the pages read, its pages overlapped as another phone wrote, or unsent rows pushed read ones past the limit: `all` may be missing some. */
     incomplete: page?.key === key && (page.incomplete || merged.length > limit),
     loading,

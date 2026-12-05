@@ -1,8 +1,9 @@
-import type { BabyRecord, Bootstrap, MedicineCheck } from "./models";
-import { newestFirst } from "./feed-reducer";
+import type { BabyRecord, Bootstrap, DeviceState, MedicineCheck } from "./models";
+import { instant, newestFirst } from "./feed-reducer";
 import { loggedByName } from "./logged-by";
 import { friendlyTime } from "./care-format";
-import { recordDay } from "./tracker";
+import { pendingRecords } from "./outbox";
+import { addDays, recordDay, zonedInstant } from "./tracker";
 
 /** How far back Today looks for a medicine to show. A daily check shows whatever its last time. */
 export const recentMedicineDays = 3;
@@ -11,6 +12,11 @@ export const reminderDaysAhead = 5;
 /** iOS holds 64 scheduled notifications between all of an app's kinds, and routines and offline copies come first. */
 const remindersHeld = 15;
 const day = 24 * 60 * 60_000;
+/**
+ * Screens pass a clock that ticks every 30 seconds, and the dose she just logged is newer than its last tick. Only a time
+ * further ahead than that is a typo or a future entry, which can't be the last time anything was given. As `dayTotals` does.
+ */
+const ahead = (iso: string, now: Date) => new Date(iso).getTime() > now.getTime() + 60_000;
 
 /** One medicine however its name was typed: "Vitamin D" and "vitamin d " are the same drops. */
 export const medicineKey = (name: string) => name.trim().toLowerCase();
@@ -37,14 +43,14 @@ export function medicineLines(rows: readonly BabyRecord[], childId: string, chec
   const today = recordDay(now.toISOString(), timeZone), lines = new Map<string, MedicineLine>();
   for (const row of rows.filter((one) => one.kind === "medicine" && one.child_id === childId).sort(newestFirst)) {
     const at = new Date(row.occurred_at).getTime(), name = medicineName(row), key = medicineKey(name);
-    // A time ahead of the clock can't be the last time it was given.
-    if (!name || !Number.isFinite(at) || at > now.getTime() || lines.has(key)) continue;
+    if (!name || !Number.isFinite(at) || ahead(row.occurred_at, now) || lines.has(key)) continue;
     const check = checkFor(checks, childId, name);
     if (!check && now.getTime() - at > recentMedicineDays * day) continue;
     lines.set(key, { name, last: row, today: recordDay(row.occurred_at, timeZone) === today, check });
   }
   for (const check of checks ?? []) if (check.child_id === childId && !lines.has(medicineKey(check.name))) lines.set(medicineKey(check.name), { name: check.name, today: false, check });
-  return [...lines.values()].sort((a, b) => Number(!!b.check) - Number(!!a.check) || (b.last?.occurred_at ?? "").localeCompare(a.last?.occurred_at ?? ""));
+  const given = (line: MedicineLine) => (line.last ? instant(line.last.occurred_at) : Number.NEGATIVE_INFINITY);
+  return [...lines.values()].sort((a, b) => Number(!!b.check) - Number(!!a.check) || given(b) - given(a));
 }
 
 /** "Last given 7:40 AM by Kami · 1 dropper". The dose is only ever the words she typed. */
@@ -69,30 +75,30 @@ export function withCheck(checks: readonly MedicineCheck[] | undefined, childId:
   return next ? [...others, { child_id: childId, name: name.trim(), remind_at: next.remind_at ?? null }] : others;
 }
 
-export interface MedicineReminder { identity: string; fire_at: string }
-
-const atClock = (date: Date, clock: string) => {
-  const at = new Date(date);
-  at.setHours(Number(clock.slice(0, 2)), Number(clock.slice(3, 5)), 0, 0);
-  return at;
-};
-const phoneDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+export interface MedicineReminder { identity: string; fire_at: string; child_id: string }
 
 /**
- * The reminders this phone should hold, on its own clock, for the next few days. Today's is skipped once that medicine has
- * been logged today on this phone's calendar. Another phone's log only counts once this one has heard about it.
+ * The reminders this phone should hold for the next few days, at the chosen time on the family's clock, the same calendar
+ * Today's "Logged today" reads. Today's is skipped once that medicine has been logged today. Another phone's log only counts
+ * once this one has heard about it.
  */
-export function medicineReminders(checks: readonly MedicineCheck[] | undefined, rows: readonly BabyRecord[], childIds: readonly string[], now = new Date()): MedicineReminder[] {
-  const today = phoneDay(now), wanted: MedicineReminder[] = [];
+export function medicineReminders(checks: readonly MedicineCheck[] | undefined, rows: readonly BabyRecord[], childIds: readonly string[], now = new Date(), timeZone?: string | null): MedicineReminder[] {
+  const today = recordDay(now.toISOString(), timeZone), wanted: MedicineReminder[] = [];
   for (const check of checks ?? []) {
     if (!check.remind_at || !/^([01]\d|2[0-3]):[0-5]\d$/.test(check.remind_at) || !childIds.includes(check.child_id)) continue;
     const givenToday = rows.some((row) => row.kind === "medicine" && row.child_id === check.child_id && medicineKey(medicineName(row)) === medicineKey(check.name) &&
-      phoneDay(new Date(row.occurred_at)) === today && new Date(row.occurred_at).getTime() <= now.getTime());
-    for (let ahead = 0; ahead < reminderDaysAhead; ahead++) {
-      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ahead), at = atClock(date, check.remind_at);
-      if (at.getTime() <= now.getTime() || (ahead === 0 && givenToday)) continue;
-      wanted.push({ identity: `medicine:${check.child_id}:${medicineKey(check.name)}:${phoneDay(date)}`, fire_at: at.toISOString() });
+      recordDay(row.occurred_at, timeZone) === today && !ahead(row.occurred_at, now));
+    for (let days = 0; days < reminderDaysAhead; days++) {
+      const date = addDays(today, days), at = zonedInstant(date, Number(check.remind_at.slice(0, 2)), Number(check.remind_at.slice(3, 5)), timeZone);
+      if (at.getTime() <= now.getTime() || (days === 0 && givenToday)) continue;
+      wanted.push({ identity: `medicine:${check.child_id}:${medicineKey(check.name)}:${date}`, fire_at: at.toISOString(), child_id: check.child_id });
     }
   }
-  return wanted.sort((a, b) => a.fire_at.localeCompare(b.fire_at)).slice(0, remindersHeld);
+  return wanted.sort((a, b) => new Date(a.fire_at).getTime() - new Date(b.fire_at).getTime()).slice(0, remindersHeld);
+}
+
+/** What this person's phone should hold right now, from everything it knows, including what's still queued. */
+export function medicineRemindersFor(state: DeviceState, now = new Date()) {
+  const children = !state.bootstrap || state.bootstrap.active === false ? [] : state.bootstrap.children.map((child) => child.id);
+  return medicineReminders(state.medicineChecks, pendingRecords(state), children, now, state.bootstrap?.profile.timezone);
 }

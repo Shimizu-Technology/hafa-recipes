@@ -7,7 +7,8 @@ import { withPendingBirths } from "./outbox";
 
 const scope = vi.hoisted(() => ({
   careError: "",
-  careKinds: undefined as string[] | undefined,
+  reads: [] as { kinds?: string[]; child?: string | null }[],
+  medicine: [] as unknown[],
   account: null as unknown,
   care: [] as unknown[],
   tint: "#59453B",
@@ -40,7 +41,11 @@ vi.mock("@/lib/quick-care", () => import("./quick-care"));
 vi.mock("@/lib/feed-timer", () => import("./feed-timer"));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/today-care", () => ({
-  useTodayCare: (options?: { kinds?: string[] }) => { scope.careKinds = options?.kinds; return { rows: scope.care.slice(0, 3), all: scope.care, loading: false, error: scope.careError, readAt: 0, refresh: vi.fn() }; },
+  useTodayCare: (options: { kinds?: string[]; child?: string | null } = {}) => {
+    scope.reads.push(options);
+    const all = options.kinds?.includes("medicine") ? scope.medicine : scope.care;
+    return { rows: all.slice(0, 3), all, loading: false, error: scope.careError, answer: null, refresh: vi.fn() };
+  },
 }));
 const ui = await vi.hoisted(async () => {
   const { createElement } = await import("react");
@@ -134,7 +139,7 @@ const clock = () => find("Text", () => true).map((node) => node.props.children).
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.clearAllMocks();
-  scope.alerts = []; scope.care = []; scope.fontScale = 1;
+  scope.alerts = []; scope.care = []; scope.fontScale = 1; scope.reads = []; scope.medicine = [];
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     if (!String(args[0]).includes("react-test-renderer is deprecated")) throw Error(String(args[0]));
@@ -580,11 +585,16 @@ describe("Today follows the trackers", () => {
   });
 });
 
-it("after the birth, Today reads medicine with the care and shows the away summary and medicine rows", async () => {
+it("reads this baby's medicine on its own, so days of feeds and diapers can't push the last dose off Today", async () => {
   const account = setup();
   account.state.bootstrap!.children[0].birth_date = "2026-10-01";
+  // A full care page with no medicine in it, and the medicine read's own answer.
+  scope.care = Array.from({ length: 100 }, (_, i) => ({ id: `feed-${i}`, kind: "feeding", child_id: "baby", occurred_at: start.toISOString(), data: { method: "bottle" } }));
+  scope.medicine = [{ id: "vitamin-d", kind: "medicine", child_id: "baby", occurred_at: "2026-10-17T21:00:00.000Z", data: { name: "Vitamin D", dose: "1 dropper" } }];
   await render();
-  expect(scope.careKinds).toEqual(["feeding", "sleep", "diaper", "medicine"]);
-  expect(find("WhileYouSlept", (p) => p.childId === "baby")).toHaveLength(1);
-  expect(find("MedicineToday", (p) => (p.child as { id: string }).id === "baby")).toHaveLength(1);
+  expect(scope.reads.slice(0, 2)).toEqual([{}, { kinds: ["medicine"], child: "baby" }]);
+  expect(find("MedicineToday", (p) => (p.child as { id: string }).id === "baby")[0].props.rows).toBe(scope.medicine);
+  const away = find("WhileYouSlept", (p) => p.childId === "baby")[0];
+  expect((away.props.rows as unknown[]).length).toBe(101);
+  expect(away.props.answers).toEqual([null, null]);
 });

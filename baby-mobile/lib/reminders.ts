@@ -159,7 +159,7 @@ async function reconcileOwnedMedicine(owner: string, wanted: MedicineReminder[])
       if (kept.has(one.identity)) continue;
       await Notifications.scheduleNotificationAsync({
         identifier: one.identity,
-        content: { title: "Daily check", body: "Open Håfa Baby to see your daily check.", sound: "default", data: { medicineOwner: owner, fireAt: one.fire_at } },
+        content: { title: "Daily check", body: "Open Håfa Baby to see your daily check.", sound: "default", data: { medicineOwner: owner, fireAt: one.fire_at, child_id: one.child_id } },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(one.fire_at) },
       }).catch(() => undefined);
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { againData, checkWords, medicineDetail, medicineLines, medicineReminders, reminderDaysAhead, withCheck } from "./medicine-checks";
-import { optimisticRecord, type BabyRecord, type Bootstrap, type MedicineCheck } from "./models";
+import { againData, checkWords, medicineDetail, medicineLines, medicineReminders, medicineRemindersFor, reminderDaysAhead, withCheck } from "./medicine-checks";
+import { emptyState, optimisticRecord, type BabyRecord, type Bootstrap, type DeviceState, type MedicineCheck } from "./models";
 
 const family = "f";
 const boot = (): Bootstrap => ({ generation: 1, ai_available: false, children: [], profile: { display_name: "", timezone: "UTC", ai_consent: false }, personal_space_id: "p", people: { me: "Kami", them: "Leon" },
@@ -26,6 +26,17 @@ describe("medicine on Today", () => {
     expect(medicineLines([dose("a", "2026-12-16T07:40:00.000Z")], "baby", [], now, "UTC")).toEqual([]);
     expect(medicineLines([dose("a", "2026-12-20T07:40:00.000Z", "Vitamin D", { child_id: "other" })], "baby", [], now, "UTC")).toEqual([]);
     expect(medicineLines([dose("a", "2026-12-20T19:00:00.000Z")], "baby", [], now, "UTC")).toEqual([]);
+  });
+  it("shows a dose logged seconds after the screen's clock last ticked, at once, as logged today", () => {
+    // Today's clock ticks every 30 seconds: it still says 6:00:00 when "Log again" saves at 6:00:04.
+    const checks: MedicineCheck[] = [{ child_id: "baby", name: "Vitamin D" }];
+    const [line] = medicineLines([dose("old", "2026-12-19T07:40:00.000Z"), dose("just", "2026-12-20T18:00:04.000Z", "Vitamin D", { created_by: undefined })], "baby", checks, now, "UTC");
+    expect(line.last?.id).toBe("just");
+    expect(checkWords(line)).toBe("Logged today");
+  });
+  it("orders by when each was given, to the microsecond", () => {
+    const lines = medicineLines([dose("a", "2026-12-20T07:40:00.000001Z", "Iron"), dose("b", "2026-12-20T07:40:00Z", "Vitamin D")], "baby", [], now, "UTC");
+    expect(lines.map((line) => line.name)).toEqual(["Iron", "Vitamin D"]);
   });
   it("keeps a daily check on Today whatever its last time, first, and even with nothing logged", () => {
     const checks: MedicineCheck[] = [{ child_id: "baby", name: "Iron" }, { child_id: "baby", name: "Vitamin D" }];
@@ -80,6 +91,24 @@ describe("daily check reminders", () => {
     expect(medicineReminders([{ child_id: "baby", name: "Vitamin D" }], [], ["baby"], morning)).toEqual([]);
     expect(medicineReminders(checks, [], ["other"], morning)).toEqual([]);
     expect(medicineReminders([{ child_id: "baby", name: "Vitamin D", remind_at: "9am" }], [], ["baby"], morning)).toEqual([]);
+  });
+  it("use the family's clock and calendar, the same as Today's \"Logged today\"", () => {
+    // 8 AM on December 20 in Guam is 22:00 UTC on the 19th.
+    const guamMorning = new Date("2026-12-19T22:00:00.000Z");
+    expect(medicineReminders(checks, [], ["baby"], guamMorning, "Pacific/Guam").slice(0, 2)).toEqual([
+      { identity: "medicine:baby:vitamin d:2026-12-20", fire_at: "2026-12-19T23:00:00.000Z", child_id: "baby" },
+      { identity: "medicine:baby:vitamin d:2026-12-21", fire_at: "2026-12-20T23:00:00.000Z", child_id: "baby" },
+    ]);
+    // Given at 7 AM Guam time, which is still the 19th in UTC: today's is skipped all the same.
+    const given = dose("a", "2026-12-19T21:00:00.000Z");
+    expect(medicineReminders(checks, [given], ["baby"], guamMorning, "Pacific/Guam")[0].fire_at).toBe("2026-12-20T23:00:00.000Z");
+  });
+  it("count a dose still queued on this phone, on the profile's clock", () => {
+    const queued = { ...dose("q", "2026-12-19T21:00:00.000Z"), created_by: undefined };
+    const state = { ...emptyState(), medicineChecks: checks, bootstrap: { ...boot(), children: [{ id: "baby" }], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } },
+      outbox: [{ id: "m", generation: 1, type: "save", record: queued, files: [] }] } as unknown as DeviceState;
+    expect(medicineRemindersFor(state, new Date("2026-12-19T22:00:00.000Z"))[0].fire_at).toBe("2026-12-20T23:00:00.000Z");
+    expect(medicineRemindersFor({ ...state, bootstrap: { ...state.bootstrap!, active: false } }, new Date("2026-12-19T22:00:00.000Z"))).toEqual([]);
   });
   it("leave room for routines and offline copies", () => {
     const many = ["A", "B", "C", "D", "E"].map((name) => ({ child_id: "baby", name, remind_at: "09:00" }));

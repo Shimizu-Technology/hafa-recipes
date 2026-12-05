@@ -26,6 +26,14 @@ describe("Baby wire boundaries", () => {
     await expect(api.save({ id: "e", kind: "event", title: "Class", body: "", child_id: null, occurred_at: "2026-11-02T00:00:00Z", data: {} }, 1))
       .rejects.toThrow("You can keep up to 200 repeating events. Delete one you no longer need, or save this one without repeating.");
   });
+  it("carries the server's own clock from a records answer's Date header, and nothing when there isn't one", async () => {
+    const transport = vi.fn<typeof fetch>()
+        .mockImplementationOnce(async () => Response.json({ items: [], total: 0, has_more: false }, { headers: { Date: "Sun, 20 Dec 2026 14:00:07 GMT" } }))
+        .mockImplementationOnce(async () => Response.json({ items: [], total: 0, has_more: false })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    expect((await api.records({ kinds: ["feeding"] })).server_at).toBe("2026-12-20T14:00:07.000Z");
+    expect((await api.records({ kinds: ["feeding"] })).server_at).toBeUndefined();
+  });
   it("reads occurrences by calendar day, for one baby or everyone", async () => {
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ items: [], complete: true })),
       api = createBabyApi("https://service.example", async () => "token", () => true, transport);

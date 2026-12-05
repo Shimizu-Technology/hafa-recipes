@@ -136,6 +136,11 @@ export function createBabyApi(
   const check = () => {
     if (!current()) throw new ApiError("Your account changed. This request was stopped.", 409);
   };
+  /** An HTTP Date header as ISO, or nothing when there isn't one a web build may read. Whole seconds, rounded down. */
+  const serverDate = (header: string | null | undefined) => {
+    const at = header ? new Date(header).getTime() : Number.NaN;
+    return Number.isFinite(at) ? new Date(at).toISOString() : undefined;
+  };
   async function request<T>(
     path: string,
     method = "GET",
@@ -285,6 +290,11 @@ export function createBabyApi(
       check();
       assertLease(captured);
       onSignInRequired(false);
+      // The server's own clock, for "what's new since I looked" marks that a phone's clock mustn't move.
+      if (path.startsWith("/records?") && value && typeof value === "object") {
+        const served = serverDate(response.headers?.get?.("date"));
+        if (served) (value as unknown as RecordPage).server_at = served;
+      }
       if (path === "/bootstrap" || path === "/enroll") {
         const answer = value as Bootstrap, generation = answer.generation, stale = new ApiError("An older account response was stopped.", 410, true);
         if (knownGeneration !== undefined && generation < knownGeneration) throw stale;

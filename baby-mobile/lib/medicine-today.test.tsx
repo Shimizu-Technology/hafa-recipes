@@ -57,3 +57,11 @@ it("a daily check shows whether it was logged today, and its button opens the ch
   await act(async () => { daily.props.onPress(); });
   expect(scope.push).toHaveBeenCalledWith({ pathname: "/medicine-check", params: { child: "baby", name: "Vitamin D" } });
 });
+
+it("a dose just logged shows straight away, before the screen's 30-second clock ticks", async () => {
+  setup({ medicineChecks: [{ child_id: "baby", name: "Vitamin D", remind_at: null }] });
+  const yesterday = given({ id: "y", occurred_at: "2026-12-19T17:00:00.000Z" }), just = given({ id: "just", occurred_at: "2026-12-20T18:00:04.000Z", created_by: undefined });
+  await act(async () => { view = create(<MedicineToday child={child} rows={[yesterday, just]} now={now} />); });
+  expect(words()).toContain("Logged today");
+  expect(words().find((text) => String(text).startsWith("Last given"))).toMatch(/by you · 1 dropper$/);
+});

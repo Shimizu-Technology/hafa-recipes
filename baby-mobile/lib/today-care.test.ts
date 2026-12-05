@@ -406,3 +406,22 @@ describe("once the app fetches changes", () => {
     expect(transport).toHaveBeenCalledTimes(2);
   });
 });
+
+it("numbers each answer and gives the server's time for it, from its Date header or else the newest entry the server sent", async () => {
+  const logged = { ...care("logged"), created_at: "2026-12-20T13:59:00.123456Z" }, older = { ...care("older"), created_at: "2026-12-20T09:00:00Z" };
+  const transport = vi.fn()
+    .mockImplementationOnce(async () => Response.json({ items: [older, logged], total: 2, has_more: false }, { headers: { Date: "Sun, 20 Dec 2026 14:00:07 GMT" } }))
+    .mockImplementationOnce(async () => Response.json({ items: [older, logged], total: 2, has_more: false }));
+  setup(transport);
+  await mount();
+  const first = result.answer!;
+  expect(first.serverAt).toBe("2026-12-20T14:00:07.000Z");
+  await act(async () => { await result.refresh({ quiet: true }); });
+  expect(result.answer!.seq).toBeGreaterThan(first.seq);
+  expect(result.answer!.serverAt).toBe("2026-12-20T13:59:00.123456Z");
+});
+it("has no answer before the API has spoken for this view", async () => {
+  setup(async () => { throw Error("offline"); });
+  await mount();
+  expect(result.answer).toBeNull();
+});

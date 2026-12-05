@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { awayLast, awaySince, awaySummary, awayWords } from "./while-you-slept";
+import { awayLast, awaySince, awaySummary, awayWindow, awayWords } from "./while-you-slept";
 import { optimisticRecord, type BabyRecord, type Bootstrap, type Kind, type RecordData } from "./models";
 
 const family = "f";
@@ -25,7 +25,7 @@ describe("while you were away", () => {
   it("sums up the other parent's feeds, diapers, sleep and medicine, with who and when", () => {
     const [kami, ...rest] = awaySummary(night, "baby", since, until, boot(), "me");
     expect(rest).toEqual([]);
-    expect(kami.name).toBe("Kami");
+    expect(kami).toMatchObject({ id: "them", name: "Kami" });
     expect(awayWords(kami)).toBe("2 feeds, 3 diapers (2 poos), 1 sleep (1 h 50 min), Vitamin D");
     expect(awayLast(kami, new Date(until), "UTC")).toMatch(/^Last at 12:10\sPM$/);
     expect(awaySince(since, new Date(until), "UTC")).toMatch(/^Since 7:40\sAM$/);
@@ -56,5 +56,34 @@ describe("while you were away", () => {
   it("names a medicine once however often it was given, as it was last typed, and a running sleep without a length", () => {
     const rows = [log("medicine", "2026-12-20T08:00:00.000Z", { name: "Vitamin D" } as never), log("medicine", "2026-12-20T09:00:00.000Z", { name: "vitamin d" } as never), log("sleep", "2026-12-20T12:00:00.000Z")];
     expect(awayWords(awaySummary(rows, "baby", since, until, boot(), "me")[0])).toBe("1 sleep, vitamin d");
+  });
+});
+
+describe("each look's window, on the server's clock", () => {
+  it("runs from the saved mark to when the server answered, the earliest of the reads", () => {
+    expect(awayWindow(since, ["2026-12-20T14:00:07.000Z", "2026-12-20T14:00:05.000Z"])).toEqual({ since, until: "2026-12-20T14:00:05.000Z" });
+  });
+  it("leans on a read that has nothing to go on only when no read has", () => {
+    expect(awayWindow(since, [null, "2026-12-20T14:00:05.000Z"])).toEqual({ since, until: "2026-12-20T14:00:05.000Z" });
+    expect(awayWindow(since, [null, null])).toBeNull();
+  });
+  it("has no start on the first look", () => expect(awayWindow(undefined, [until])).toEqual({ since: null, until }));
+  it("pulls a mark stuck in the future back to the server's time, so it recovers on the next look", () => {
+    const first = awayWindow("2027-06-01T00:00:00.000Z", [until])!;
+    expect(first).toEqual({ since: until, until });
+    expect(awaySummary([log("feeding", "2026-12-20T13:00:00.000Z")], "baby", first.since, first.until, boot(), "me")).toEqual([]);
+    const next = awayWindow(first.until, ["2026-12-20T15:00:00.000Z"])!;
+    expect(awayWords(awaySummary([log("feeding", "2026-12-20T14:30:00.000Z")], "baby", next.since, next.until, boot(), "me")[0])).toBe("1 feed");
+  });
+  it("compares at the API's microseconds, not as text or milliseconds", () => {
+    const edge = log("feeding", "2026-12-20T09:00:00Z", {}, { created_at: "2026-12-20T09:00:00.000001Z" });
+    expect(awaySummary([edge], "baby", "2026-12-20T09:00:00Z", until, boot(), "me")).toHaveLength(1);
+    expect(awaySummary([edge], "baby", "2026-12-20T09:00:00.000001Z", until, boot(), "me")).toEqual([]);
+  });
+  it("two looks in a row share no entry and miss none", () => {
+    const rows = ["08:00", "10:00", "12:00", "14:00", "15:30"].map((clock) => log("feeding", `2026-12-20T${clock}:00.000Z`));
+    const first = awayWindow(since, ["2026-12-20T12:00:00.000Z"])!, second = awayWindow(first.until, ["2026-12-20T16:00:00.000Z"])!;
+    const feeds = (window: { since: string | null; until: string }) => awaySummary(rows, "baby", window.since, window.until, boot(), "me")[0]?.feeds ?? 0;
+    expect([feeds(first), feeds(second)]).toEqual([3, 2]);
   });
 });

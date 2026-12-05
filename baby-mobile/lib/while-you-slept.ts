@@ -1,12 +1,14 @@
 import type { BabyRecord, Bootstrap, Kind } from "./models";
 import { duration, friendlyTime } from "./care-format";
-import { newestFirst } from "./feed-reducer";
+import { instant, newestFirst } from "./feed-reducer";
 import { loggedByName } from "./logged-by";
 
 /** What the parent who was away asks about first. Everything else stays in Care history and Tracker. */
 export const awayKinds: readonly Kind[] = ["feeding", "diaper", "sleep", "medicine"];
 
 export interface AwayPerson {
+  /** Who logged it, by app user id. Two people can share a name. */
+  id: string;
   name: string;
   feeds: number;
   diapers: number;
@@ -19,21 +21,38 @@ export interface AwayPerson {
   last: string;
 }
 
+const readable = (iso: string | null | undefined): iso is string => !!iso && Number.isFinite(new Date(iso).getTime());
+
 /**
- * What someone else in the family logged for this baby after `since` (when this person last saw Today) and up to `until`
- * (when this look began), by who logged it. Their own entries, and anything still queued on this phone, are theirs and left out.
- * It only reads: nothing is hidden or changed anywhere.
+ * One look's window, all on the server's clock: from the mark the last look saved to when the server answered this one.
+ * `served` is each read's answer time; the earliest is the one every read has covered. A mark ahead of that (a server clock
+ * that went back, or a mark from an older build) is pulled back to it, so it can never stick in the future. Nothing to go on
+ * yet is null. The caller saves exactly `until`, so one look's end is the next one's start.
+ */
+export function awayWindow(saved: string | null | undefined, served: readonly (string | null | undefined)[]) {
+  const times = served.filter(readable);
+  if (!times.length) return null;
+  const until = times.reduce((first, one) => (instant(one) < instant(first) ? one : first));
+  return { since: readable(saved) ? (instant(saved) > instant(until) ? until : saved) : null, until };
+}
+
+/**
+ * What someone else in the family logged for this baby after `since` and up to `until`, both from `awayWindow`, by who logged
+ * it. Their own entries, and anything still queued on this phone, are theirs and left out. Only the server's times are
+ * compared. It only reads: nothing is hidden or changed anywhere.
  */
 export function awaySummary(rows: readonly BabyRecord[], childId: string, since: string | null | undefined, until: string, bootstrap: Bootstrap | undefined, owner: string): AwayPerson[] {
-  if (!since) return [];
-  const from = new Date(since).getTime(), to = new Date(until).getTime(), people = new Map<string, AwayPerson>();
-  if (!Number.isFinite(from) || !Number.isFinite(to)) return [];
+  if (!readable(since) || !readable(until)) return [];
+  const from = instant(since), to = instant(until), people = new Map<string, AwayPerson>(), counted = new Set<string>();
   for (const row of [...rows].sort(newestFirst)) {
-    const logged = new Date(row.created_at).getTime();
+    if (counted.has(row.id) || !readable(row.created_at)) continue;
+    const logged = instant(row.created_at);
     if (!awayKinds.includes(row.kind) || row.child_id !== childId || !row.created_by || row.created_by === owner || !(logged > from && logged <= to)) continue;
     const name = loggedByName(row, bootstrap, owner);
     if (!name || name === "you") continue;
-    const person = people.get(row.created_by) ?? { name, feeds: 0, diapers: 0, poos: 0, sleeps: 0, sleptMinutes: 0, medicines: [], last: row.occurred_at };
+    counted.add(row.id);
+    // Newest first, so the first of theirs is when they last logged something.
+    const person = people.get(row.created_by) ?? { id: row.created_by, name, feeds: 0, diapers: 0, poos: 0, sleeps: 0, sleptMinutes: 0, medicines: [], last: row.occurred_at };
     if (row.kind === "feeding") person.feeds++;
     if (row.kind === "diaper") { person.diapers++; if (row.data.type === "dirty" || row.data.type === "both") person.poos++; }
     if (row.kind === "sleep") {
@@ -45,7 +64,6 @@ export function awaySummary(rows: readonly BabyRecord[], childId: string, since:
       const medicine = ((row.data as { name?: string }).name ?? row.title).trim();
       if (medicine && !person.medicines.some((one) => one.toLowerCase() === medicine.toLowerCase())) person.medicines.push(medicine);
     }
-    if (row.occurred_at > person.last) person.last = row.occurred_at;
     people.set(row.created_by, person);
   }
   return [...people.values()];
