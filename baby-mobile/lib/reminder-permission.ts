@@ -15,13 +15,16 @@ const reasons: Partial<Record<ReminderKind, string>> = {
   family_news: "So your family can tell you the moment labor starts or the baby is here, even with the app closed.",
 };
 
-export async function askToNotify(kind: ReminderKind, reason?: string): Promise<PermissionAnswer> {
+/** A medicine's daily check is this phone's own, not one of the API's kinds. */
+export const medicineReason = "So Håfa Baby can remind you about the daily check you chose, even with the app closed. It never suggests a dose or a time.";
+
+export async function askToNotify(kind: ReminderKind | "medicine_check", reason?: string): Promise<PermissionAnswer> {
   if (Platform.OS === "web") return "denied";
   const now = await Notifications.getPermissionsAsync();
   if (now.granted) return "granted";
   if (!now.canAskAgain) return "denied";
   const go = await new Promise<boolean>((answer) =>
-    Alert.alert("Turn on notifications?", reason ?? reasons[kind] ?? "So Håfa Baby can remind you, even with the app closed.", [
+    Alert.alert("Turn on notifications?", reason ?? reasons[kind as ReminderKind] ?? "So Håfa Baby can remind you, even with the app closed.", [
       { text: "Not now", style: "cancel", onPress: () => answer(false) },
       { text: "Continue", onPress: () => answer(true) },
     ], { cancelable: true, onDismiss: () => answer(false) })

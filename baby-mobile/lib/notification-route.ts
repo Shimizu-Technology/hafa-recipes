@@ -65,7 +65,8 @@ export type ReminderTapDecision =
   | { kind: "ignore" }
   | { kind: "fallback" }
   | { kind: "routine"; id: string }
-  | { kind: "reminder"; id: string };
+  | { kind: "reminder"; id: string }
+  | { kind: "medicine"; child: string };
 export function reminderTapDecision(
   response: unknown,
   session: ReminderTapSession | null,
@@ -82,6 +83,11 @@ export function reminderTapDecision(
   if ("notification_id" in data) {
     if (value.actionIdentifier !== defaultAction || !session.active || typeof data.notification_id !== "string" || !uuid.test(data.notification_id)) return { kind: "ignore" };
     return session.navigationReady ? { kind: "reminder", id: data.notification_id.toLowerCase() } : { kind: "defer" };
+  }
+  // A medicine's daily check, scheduled on this phone. It names only whose Today to open.
+  if ("medicineOwner" in data) {
+    if (value.actionIdentifier !== defaultAction || !session.active || data.medicineOwner !== session.owner || typeof data.child_id !== "string" || !data.child_id || data.child_id.length > 64) return { kind: "ignore" };
+    return session.navigationReady ? { kind: "medicine", child: data.child_id } : { kind: "defer" };
   }
   if (
     value.actionIdentifier !== defaultAction ||
@@ -114,6 +120,8 @@ export function reminderDestination(item: Pick<TappedReminder, "kind" | "data">)
   if (kind === "well_visit") return { path: "/well-visits", pathname: "/well-visits" };
   return null;
 }
+/** A daily check opens that baby's Today, where the medicine row says what's been logged. */
+export const medicinePlace = (child: string): ReminderPlace => ({ path: "/", pathname: "/(tabs)/(today)", child });
 /** The root index and Today both have pathname "/"; segments distinguish them. */
 export function reminderNavigationReady(ready: boolean, pathname: string, segments: readonly string[]) {
   return ready && pathname !== "/sign-in" && !(pathname === "/" && segments.length === 0);
@@ -307,6 +315,24 @@ export function createReminderTapController(
           }
           env.today(message);
           if (await confirmed("/", session, token)) {
+            if (current(session, token)) finish(key);
+            else retain();
+            return;
+          }
+          retain();
+          if (current(session, token)) env.retry?.();
+          return;
+        }
+        if (decision.kind === "medicine") {
+          const place = medicinePlace(decision.child);
+          // A baby no longer on this phone still lands on Today, on whichever baby is there.
+          await env.place({ id: "", kind: "medicine_check", data: {} }, place).catch(() => false);
+          if (!current(session, token)) {
+            retain();
+            return;
+          }
+          env.openReminder(place);
+          if (await confirmed(place.path, session, token)) {
             if (current(session, token)) finish(key);
             else retain();
             return;

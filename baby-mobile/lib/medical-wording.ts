@@ -38,6 +38,33 @@ export const pretermSourceUrl = "https://www.acog.org/womens-health/faqs/preterm
 export const medlinePretermSourceUrl = "https://medlineplus.gov/ency/patientinstructions/000486.htm";
 export const babyFeverUrl = "https://www.healthychildren.org/English/health-issues/conditions/fever/Pages/Fever-and-Your-Baby.aspx";
 export const babyFeverLine = "For a baby 3 months or younger, call the doctor immediately at 100.4°F (38°C) or higher, even without other symptoms. AAP uses this fever cutoff for rectal, mouth, ear and forehead readings; underarm fever may have a lower cutoff.";
+/**
+ * The line after a logged fever in a baby under 12 weeks (#880). Family-only, and not clinician-reviewed: a clinician
+ * review is required before any public release (docs/hafa-baby/DELIBERATE-EXCLUSIONS.md, "Safety lines").
+ * AAP, "Fever: When to Call the Pediatrician", checked live 2026-12-06: "Call your child's doctor right away if your
+ * child has a fever and: Is younger than 3 months (12 weeks) and has a temperature of 100.4°F (38.0°C) or higher".
+ */
+export const babyFeverCallUrl = "https://www.healthychildren.org/English/health-issues/conditions/fever/Pages/When-to-Call-the-Pediatrician.aspx";
+export const babyFeverCallSource = "AAP, when to call the pediatrician";
+export const babyFeverCallTitle = "Call your pediatrician now";
+export const babyFeverCallLine = "AAP says to call your child’s doctor right away if your child is younger than 3 months (12 weeks) and has a temperature of 100.4°F (38.0°C) or higher.";
+/** At or over these, in the scale the parent logged. Nothing is converted, so a reading is only ever compared in its own unit. */
+export const babyFeverCutoff = { f: 100.4, c: 38 } as const;
+/** Under 12 weeks: day 0 is the birth date, so day 84 is the first day it no longer applies. */
+export const babyFeverDays = 84;
+
+/**
+ * A neutral reference line for the doctor summary (#881). It never compares the baby to it. Family-only; a clinician
+ * review is required before any public release. CDC pages read 2026-12-06:
+ * - "Newborn Breastfeeding Basics" (https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html):
+ *   "Your baby is breastfeeding often, 8-12 times per day (24 hours)", and its table's minimum of 6 wet diapers a day
+ *   on day 4 and on days 5 to 7.
+ * - "How Much and How Often to Feed Infant Formula" (https://www.cdc.gov/infant-toddler-nutrition/formula-feeding/how-much-and-how-often.html):
+ *   "Most infant formula-fed newborns will feed 8 to 12 times in 24 hours."
+ */
+export const newbornReferenceUrl = "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html";
+export const newbornReferenceSource = "CDC, Newborn Breastfeeding Basics";
+export const newbornReferenceLine = "CDC reference for newborns: 8–12 feeds a day, and 6 or more wet diapers a day from day 5.";
 
 
 export const babyIllnessUrl = "https://www.healthychildren.org/English/tips-tools/symptom-checker/Pages/symptomviewer.aspx?symptom=Newborn+Illness+-+How+to+Recognize";

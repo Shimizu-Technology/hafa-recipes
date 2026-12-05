@@ -1,6 +1,6 @@
-"""Optional Baby-only native intake authority and durable capture receipts."""
+"""Optional Baby-only native capabilities (share intake, widget care) and durable capture receipts."""
 
-from sqlalchemy import BigInteger, Column, DateTime, Integer, String, UniqueConstraint
+from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.domains.baby.models import Base, identifier, owner, space_column
@@ -37,3 +37,24 @@ class BabyShareCapture(Base):
     status = Column(String(16), nullable=False)
     last_attempt_at = Column(DateTime(timezone=True))
     created_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class BabyCareCredential(Base):
+    """A widget's care token (migration 068). No change_seq: it never syncs to clients."""
+    __tablename__ = "baby_care_credentials"
+    id = identifier()
+    app_user_id = owner()
+    space_id = space_column()
+    space_id.nullable = False
+    child_id = Column(UUID(as_uuid=True), ForeignKey("baby_children.id", ondelete="CASCADE"), nullable=False)
+    generation = Column(Integer, nullable=False)
+    installation_hash = Column(String(64), nullable=False)
+    token_hash = Column(String(64), nullable=False, unique=True)
+    scope = Column(String(160), nullable=False)
+    issued_at = Column(DateTime(timezone=True), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    last_used_at = Column(DateTime(timezone=True))
+    revoked_at = Column(DateTime(timezone=True))
+    __table_args__ = (
+        UniqueConstraint("app_user_id", "installation_hash", name="uq_baby_care_credential_installation"),
+    )

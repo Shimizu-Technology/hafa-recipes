@@ -9,7 +9,7 @@ const native = vi.hoisted(() => ({
 }));
 vi.mock("expo-notifications", () => native);
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
-import { reconcileReminders } from "./reminders";
+import { clearReminders, reconcileMedicineReminders, reconcileReminders } from "./reminders";
 import { reminderNotificationData } from "./notification-route";
 const row = (id: string, enabled = true) =>
   optimisticRecord({
@@ -122,5 +122,41 @@ describe("a routine schedule from an earlier build", () => {
   });
   it("a build 35 payload's fields haven't changed", () => {
     expect(Object.keys(reminderNotificationData("owner", 1, row("a"))).sort()).toEqual(["babyOwner", "generation", "recordId", "signature"]);
+  });
+});
+
+describe("medicine daily checks", () => {
+  const wanted = [{ identity: "medicine:baby:vitamin d:2027-01-02", fire_at: "2027-01-02T19:00:00.000Z", child_id: "baby" }];
+  it("are scheduled with words that say nothing on the lock screen, marked as this person's and naming only whose Today to open", async () => {
+    await reconcileMedicineReminders("owner", wanted);
+    expect(native.scheduleNotificationAsync).toHaveBeenCalledWith(expect.objectContaining({
+      identifier: wanted[0].identity,
+      content: expect.objectContaining({ title: "Daily check", body: "Open Håfa Baby to see your daily check.", data: { medicineOwner: "owner", fireAt: wanted[0].fire_at, child_id: "baby" } }),
+    }));
+    expect(JSON.stringify(native.scheduleNotificationAsync.mock.calls)).not.toMatch(/vitamin d"|dose/i);
+  });
+  it("keep one already held, and cancel one no longer wanted", async () => {
+    native.getAllScheduledNotificationsAsync.mockResolvedValue([
+      { identifier: wanted[0].identity, content: { data: { medicineOwner: "owner", fireAt: wanted[0].fire_at } } },
+      { identifier: "medicine:baby:iron:2027-01-02", content: { data: { medicineOwner: "owner", fireAt: "2027-01-02T19:00:00.000Z" } } },
+    ]);
+    await reconcileMedicineReminders("owner", wanted);
+    expect(native.cancelScheduledNotificationAsync.mock.calls).toEqual([["medicine:baby:iron:2027-01-02"]]);
+    expect(native.scheduleNotificationAsync).not.toHaveBeenCalled();
+  });
+  it("respect the phone's permission: none held while notifications are off", async () => {
+    native.getPermissionsAsync.mockResolvedValue({ granted: false });
+    native.getAllScheduledNotificationsAsync.mockResolvedValue([{ identifier: wanted[0].identity, content: { data: { medicineOwner: "owner", fireAt: wanted[0].fire_at } } }]);
+    await reconcileMedicineReminders("owner", wanted);
+    expect(native.cancelScheduledNotificationAsync.mock.calls).toEqual([[wanted[0].identity]]);
+    expect(native.scheduleNotificationAsync).not.toHaveBeenCalled();
+  });
+  it("are left alone by the routine reminders, and go with the rest at sign-out", async () => {
+    const held = { identifier: wanted[0].identity, content: { data: { medicineOwner: "owner", fireAt: wanted[0].fire_at } } };
+    native.getAllScheduledNotificationsAsync.mockResolvedValue([held]);
+    await reconcileReminders("owner", 1, [], { authoritative: true, managedIds: [] });
+    expect(native.cancelScheduledNotificationAsync).not.toHaveBeenCalled();
+    await clearReminders("owner");
+    expect(native.cancelScheduledNotificationAsync.mock.calls).toEqual([[wanted[0].identity]]);
   });
 });

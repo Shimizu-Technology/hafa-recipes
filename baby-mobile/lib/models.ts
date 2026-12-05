@@ -323,6 +323,8 @@ export interface RecordPage {
   items: BabyRecord[];
   total: number;
   has_more: boolean;
+  /** When the server answered, by the database clock that stamps `created_at`. An older API doesn't send it. */
+  server_now?: string;
   timing?: { mode: "now" | "upcoming"; stage: "pregnancy" | "baby"; pregnancy_week?: number; pregnancy_day?: number;
     baby_age_weeks?: number; child_id?: string; basis: "child" | "query"; today?: string };
 }
@@ -635,6 +637,13 @@ export interface UpcomingReminder {
   time_sensitive: boolean;
   data: Record<string, unknown>;
 }
+/** A daily check for one medicine, kept on this phone. It never holds a dose: only the name she logged and, if she chose one, when to remind her. */
+export interface MedicineCheck {
+  child_id: string;
+  name: string;
+  /** "HH:MM" on the family's clock (the profile's time zone), or none for no reminder. */
+  remind_at?: string | null;
+}
 export interface DeviceState {
   visitDefaults?: Record<string, { doctor: string | null; location: string | null } | null>;
   feedTimer?: FeedTimer;
@@ -656,6 +665,10 @@ export interface DeviceState {
   newsAskSeen?: boolean;
   /** Today's cards she chose to hide on this phone: "this_week", "day_of_life". */
   hiddenToday?: string[];
+  /** Where each baby's last "While you were away" look ended, by the server's `server_now`, on this phone, by child id. The next look starts there. */
+  todaySeen?: Record<string, string>;
+  /** Medicines this person chose to check off each day on this phone, each with an optional reminder. Off unless she turns one on. */
+  medicineChecks?: MedicineCheck[];
   routine_sync?: { owner: string; generation: number; complete: boolean; managed_ids: string[] };
   fileUploads: Record<string, string>;
   fileReleases?: string[];

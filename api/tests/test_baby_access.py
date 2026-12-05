@@ -15,6 +15,11 @@ baby_api = shared.baby_api
 pytestmark = pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
 
 
+def without_clock(page):
+    """A records page without `server_now`, which changes on every answer."""
+    return {key: value for key, value in page.items() if key != "server_now"}
+
+
 @pytest.fixture
 async def family(baby_api, monkeypatch):
     monkeypatch.setattr("app.domains.baby.access.get_settings", lambda: baby_api.settings)
@@ -151,7 +156,7 @@ async def test_disabled_flag_matches_fixed_record_responses(baby_api, monkeypatc
         headers = {"X-Baby-Space": str(uuid4()), **({"X-Baby-Client": client} if client else {})}
         assert (await c.get(f"/api/v1/baby/records/{identifier}", headers=headers)).json() == expected
         for path in ("/records", "/search?q=Notes"):
-            assert (await c.get("/api/v1/baby" + path, headers=headers)).json() == {
+            assert without_clock((await c.get("/api/v1/baby" + path, headers=headers)).json()) == {
                 "items": [expected], "total": 1, "has_more": False}
 
 

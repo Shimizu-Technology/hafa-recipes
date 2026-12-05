@@ -16,6 +16,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def without_clock(page):
+    """A records page without `server_now`, which changes on every answer."""
+    return {key: value for key, value in page.items() if key != "server_now"}
+
+
 def source(index, **kwargs):
     row = fixture_record("source", index, **kwargs)
     row.body = "Hospital packing detail"
@@ -184,7 +189,7 @@ async def test_collection_visibility_and_kind_filters_are_strict(baby_api, path)
         "/api/v1/baby" + path,
         params={"q": "packing", "collection_id": str(empty.id), "kinds": "source"},
     )
-    assert result.json() == {"items": [], "total": 0, "has_more": False}
+    assert without_clock(result.json()) == {"items": [], "total": 0, "has_more": False}
     for topic in ("", "x" * 81):
         assert (
             await c.get("/api/v1/baby" + path, params={"q": "packing", "topic": topic})
@@ -221,7 +226,7 @@ async def test_old_generation_collection_and_members_cannot_return_after_new_gen
             "/api/v1/baby" + path,
             params={"q": "packing", "collection_id": str(current_collection.id)},
         )
-        assert fresh.status_code == 200 and fresh.json() == {
+        assert fresh.status_code == 200 and without_clock(fresh.json()) == {
             "items": [],
             "total": 0,
             "has_more": False,
@@ -326,4 +331,4 @@ async def test_collection_bulk_patch_is_atomic_revision_checked_and_updates_inbo
     assert failed.status_code == 404
     assert (await c.get(url)).json() == saved.json()
     inbox = await c.get("/api/v1/baby/records", params={"uncategorized": True})
-    assert inbox.json() == {"items": [], "total": 0, "has_more": False}
+    assert without_clock(inbox.json()) == {"items": [], "total": 0, "has_more": False}

@@ -308,6 +308,55 @@ it("reads every page with the real hook, so an old shot behind a hundred newer c
   expect(result.all.find((row) => row.id === "old-shot")).toMatchObject({ title: "Hep B" });
 });
 
+describe("knowing whether the pages read were all there is", () => {
+  const contraction = (i: number) => ({ ...care(`c-${i}`, "baby", new Date(Date.UTC(2026, 11, 6, 12) - i * 60_000).toISOString()), kind: "contraction" as const, data: {} });
+  /** Pages of 100 from a list of `total`, with the API's own `has_more`. `shift` re-reads page 2 one row early, as when another phone adds one. */
+  const paged = (total: number, shift = false) => vi.fn(async (url: string) => {
+    const offset = Number(new URL(url).searchParams.get("offset") ?? 0), from = shift && offset === 100 ? 99 : offset;
+    const items = Array.from({ length: Math.max(0, Math.min(100, total - from)) }, (_, i) => contraction(from + i));
+    return Response.json({ items, total, has_more: from + items.length < total });
+  });
+  function Paged() { result = useTodayCare({ kinds: ["contraction"], pages: 5, limit: 500, child: "baby" }); return null; }
+  const read = (total: number, shift = false) => { const transport = paged(total, shift); setup(transport); return transport; };
+  it("is complete at exactly 500 when the API says there's no more", async () => {
+    const transport = read(500);
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
+    expect(transport).toHaveBeenCalledTimes(5);
+    expect(result.all).toHaveLength(500);
+    expect(result.incomplete).toBe(false);
+  });
+  it("is incomplete at 501, from the API's has_more after the last page read", async () => {
+    const transport = read(501);
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
+    expect(transport).toHaveBeenCalledTimes(5);
+    expect(result.all).toHaveLength(500);
+    expect(result.incomplete).toBe(true);
+  });
+  it("keeps one copy of a row two pages both return, and says the pages can't be trusted to be whole", async () => {
+    const transport = read(150, true);
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
+    expect(new URL(transport.mock.calls[1][0]).searchParams.get("offset")).toBe("100");
+    expect(result.all.map((row) => row.id).filter((id) => id === "c-99")).toHaveLength(1);
+    expect(new Set(result.all.map((row) => row.id)).size).toBe(result.all.length);
+    expect(result.incomplete).toBe(true);
+  });
+  it("is incomplete when this phone's unsent contraction pushes the session's first read row past 500", async () => {
+    const transport = paged(500); const account = setup(transport);
+    const mine = { ...contraction(-1), id: "mine" };
+    account.state = { ...account.state, records: [mine], outbox: [{ id: "save-mine", generation: 1, type: "save" as const, record: mine, files: [] }] };
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
+    expect(result.all).toHaveLength(500);
+    expect(result.all[0].id).toBe("mine");
+    expect(result.all.some((row) => row.id === "c-499")).toBe(false);
+    expect(result.incomplete).toBe(true);
+  });
+  it("is complete with a single short page", async () => {
+    read(12);
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
+    expect(result.incomplete).toBe(false);
+  });
+});
+
 it("doesn't carry a failed look's staleness to another baby's view", async () => {
   vi.useFakeTimers();
   try {
@@ -356,4 +405,31 @@ describe("once the app fetches changes", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(carePollMs); });
     expect(transport).toHaveBeenCalledTimes(2);
   });
+});
+
+it("numbers each answer and gives the server's server_now for it, and nothing else in its place", async () => {
+  const logged = { ...care("logged"), created_at: "2026-12-20T13:59:00.123456Z" };
+  const transport = vi.fn()
+    .mockImplementationOnce(async () => Response.json({ items: [logged], total: 1, has_more: false, server_now: "2026-12-20T14:00:07.5+00:00" }))
+    // An older API, as a web build sees it: a Date header it can't read, and no server_now. The newest entry doesn't stand in.
+    .mockImplementationOnce(async () => Response.json({ items: [logged], total: 1, has_more: false }, { headers: { Date: "Sun, 20 Dec 2026 14:00:07 GMT" } }))
+    .mockImplementationOnce(async () => Response.json({ items: [logged], total: 1, has_more: false, server_now: "garbled" }))
+    .mockImplementationOnce(async () => Response.json({ items: [], total: 0, has_more: false, server_now: "2026-12-20T14:01:00+00:00" }));
+  setup(transport);
+  await mount();
+  const first = result.answer!;
+  expect(first.serverAt).toBe("2026-12-20T14:00:07.5+00:00");
+  await act(async () => { await result.refresh({ quiet: true }); });
+  expect(result.answer!.seq).toBeGreaterThan(first.seq);
+  expect(result.answer!.serverAt).toBeNull();
+  await act(async () => { await result.refresh({ quiet: true }); });
+  expect(result.answer!.serverAt).toBeNull();
+  // An empty page still says when.
+  await act(async () => { await result.refresh({ quiet: true }); });
+  expect(result.answer!.serverAt).toBe("2026-12-20T14:01:00+00:00");
+});
+it("has no answer before the API has spoken for this view", async () => {
+  setup(async () => { throw Error("offline"); });
+  await mount();
+  expect(result.answer).toBeNull();
 });
