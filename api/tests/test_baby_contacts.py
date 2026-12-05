@@ -1,4 +1,5 @@
 """Her doctor, the baby's doctor and where she plans to deliver: what keeps them, who reads them, and what never sends them to a model."""
+import asyncio
 import importlib
 import json
 import re
@@ -13,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, text
 
 from app.domains.baby.chat import context_pack
+from app.domains.baby.contacts import FAMILY
 from app.domains.baby.models import BabyChild, BabyMembership, BabySpaceMember
 from app.domains.baby.router import child_details
 from app.domains.baby.runtime import BabyWorker
@@ -287,11 +289,16 @@ async def state(baby_api, owner="owner", client="3"):
     return (await baby_api.client.get("/api/v1/baby/bootstrap", headers=headers)).json()
 
 
-async def change(baby_api, headers, revision, space=None, seed=None, **contacts):
-    """At revision 0 the seed this phone was shown goes too: what bootstrap shows it now, unless the test says."""
+SHOWN = object()
+
+
+async def change(baby_api, headers, revision, space=None, seed=None, epoch=SHOWN, **contacts):
+    """With the epoch, and at revision 0 the seed, this phone was shown: what bootstrap shows it now, unless the test says."""
+    shown = (await state(baby_api, headers.get("X-Test-Owner", "owner")))["care_contacts"]
     if revision == 0 and seed is None:
-        seed = (await state(baby_api, headers.get("X-Test-Owner", "owner")))["care_contacts"].get("seed")
-    body = {"space_id": str(space) if space else None, "expected_revision": revision, **contacts, **({"seed": seed} if seed else {})}
+        seed = shown.get("seed")
+    body = {"space_id": str(space) if space else None, "expected_epoch": shown.get("epoch") if epoch is SHOWN else epoch,
+            "expected_revision": revision, **contacts, **({"seed": seed} if seed else {})}
     return await baby_api.client.patch(CHANGE, headers=headers, json=body)
 
 
@@ -310,7 +317,8 @@ async def profiles(baby_api):
 
 async def family_row(baby_api, family):
     async with baby_api.engine.connect() as connection:
-        return (await connection.execute(text("SELECT contacts, contacts_revision FROM baby_spaces WHERE id = :id"), {"id": family})).one()
+        return (await connection.execute(text("SELECT contacts, contacts_revision, contacts_epoch FROM baby_spaces WHERE id = :id"),
+                                         {"id": family})).one()
 
 
 @needs_database
@@ -319,9 +327,10 @@ async def test_a_number_kami_saves_is_on_leons_phone_and_in_nobodys_profile(baby
     kami, _ = await both_parents(baby_api, family)
     saved = await change(baby_api, kami, 0, family, doctor=SHEIH, delivery=DELIVERY)
     assert saved.status_code == 200, saved.text
-    assert saved.json() == {"space_id": str(family), "revision": 1, "shared": True, "contacts": {"doctor": SHEIH, "delivery": DELIVERY}}
+    epoch = str((await family_row(baby_api, family)).contacts_epoch)
+    assert saved.json() == {"space_id": str(family), "epoch": epoch, "revision": 1, "shared": True, "contacts": {"doctor": SHEIH, "delivery": DELIVERY}}
     leon = await state(baby_api)
-    assert leon["care_contacts"] == {"space_id": str(family), "revision": 1, "shared": True, "contacts": {"doctor": SHEIH, "delivery": DELIVERY}}
+    assert leon["care_contacts"] == saved.json()
     for client in ("3", "2", None):
         assert (await state(baby_api, client=client))["contacts"] == {}, "builds 47 and 49 show his own copy, which is what they send back"
     assert not any("contacts" in profile for profile in (await profiles(baby_api)).values())
@@ -337,7 +346,8 @@ async def test_two_phones_saving_from_the_same_read_lose_nothing(baby_api, famil
     assert (await change(baby_api, kami, 1, family, doctor={"phone": "671-555-0111"})).json()["revision"] == 2
     stale = await change(baby_api, leon, 1, family, doctor={"after_hours_phone": "671-555-0199"})
     assert stale.status_code == 409
-    assert stale.json()["detail"] == {"code": "contacts_changed", "space_id": str(family), "revision": 2, "shared": True,
+    assert stale.json()["detail"] == {"code": "contacts_changed", "space_id": str(family), "epoch": str((await family_row(baby_api, family)).contacts_epoch),
+                                      "revision": 2, "shared": True,
                                       "contacts": {"doctor": {"name": "Dr. Sheih", "phone": "671-555-0111"}}}
     assert (await family_row(baby_api, family)).contacts_revision == 2, "nothing of his was applied"
     again = await change(baby_api, leon, 2, family, doctor={"after_hours_phone": "671-555-0199"})
@@ -578,13 +588,104 @@ async def test_rolled_back_past_069_everyone_has_their_own_again(baby_api, famil
     assert (await state(baby_api, "other"))["care_contacts"]["shared"] is True
 
 
+def migration_069():
+    return importlib.import_module("migrations.069_add_baby_family_contacts")
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_a_family_record_gets_its_epoch_from_its_first_write_and_keeps_it(baby_api, family):
+    kami, leon = await both_parents(baby_api, family)
+    assert (await state(baby_api))["care_contacts"]["epoch"] is None and (await family_row(baby_api, family)).contacts_epoch is None
+    # The first write is a build before #875's here, which never names an epoch.
+    assert (await older(baby_api, leon, doctor={"name": "Dr. Sheih", "phone": "671-555-0100"})).status_code == 200
+    epoch = (await family_row(baby_api, family)).contacts_epoch
+    assert epoch is not None and (await state(baby_api, "other"))["care_contacts"]["epoch"] == str(epoch)
+    assert (await change(baby_api, kami, 1, family, doctor={"after_hours_phone": "671-555-0199"})).json()["epoch"] == str(epoch)
+    await older(baby_api, leon, doctor={"name": "Dr. Sheih MD", "phone": "671-555-0100"})
+    assert (await family_row(baby_api, family)).contacts_epoch == epoch
+    # A newer save naming no epoch, or another one, is turned down with what's there now.
+    for wrong in (None, str(uuid4())):
+        refused = await change(baby_api, kami, 3, family, epoch=wrong, doctor={"name": "x"})
+        assert refused.status_code == 409 and refused.json()["detail"]["epoch"] == str(epoch), wrong
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_a_draft_from_before_a_069_revert_cant_match_the_revision_it_had_once_069_runs_again(baby_api, family):
+    """Sol's case: a newer build's draft at revision 2; 069 reverted and run again; a build before #875 saves (revision 1)
+    and a newer one saves (revision 2). The old draft names revision 2, and is turned down with what's there now."""
+    kami, leon = await both_parents(baby_api, family)
+    await change(baby_api, kami, 0, family, doctor={"name": "Dr. Sheih", "phone": "671-555-0100"})
+    await change(baby_api, kami, 1, family, doctor={"phone": "671-555-0111"})
+    draft = (await state(baby_api))["care_contacts"]
+    assert draft["revision"] == 2 and draft["epoch"]
+    await migration_069().revert_migration(migration_engine=baby_api.engine)
+    await migration_069().run_migration(configured=baby_api.settings, migration_engine=baby_api.engine)
+    assert (await older(baby_api, kami, doctor={"name": "Clinic", "phone": "671-555-0122"})).status_code == 200
+    assert (await family_row(baby_api, family)).contacts_revision == 1
+    assert (await change(baby_api, kami, 1, family, delivery={"name": "GMH", "phone": "671-555-0103"})).json()["revision"] == 2
+    row = await family_row(baby_api, family)
+    assert row.contacts_revision == 2 and str(row.contacts_epoch) != draft["epoch"]
+    stale = await change(baby_api, leon, 2, family, epoch=draft["epoch"], doctor={"after_hours_phone": "671-555-0199"})
+    assert stale.status_code == 409
+    assert stale.json()["detail"] == {"code": "contacts_changed", "space_id": str(family), "epoch": str(row.contacts_epoch), "revision": 2,
+                                      "shared": True, "contacts": row.contacts}
+    assert await family_row(baby_api, family) == row, "nothing of the old draft was applied"
+
+
+@needs_database
+@FAMILY_RECORD
+@pytest.mark.parametrize("ended", ["caregiver", "left", "removed", "erased", "family deleted"])
+async def test_the_statement_that_reads_a_familys_contacts_returns_nothing_to_anyone_but_an_active_parent(baby_api, family, ended):
+    """Who may read them is checked in the read itself, so nothing can change between a check and the read."""
+    kami, _ = await both_parents(baby_api, family)
+    await change(baby_api, kami, 0, family, doctor=SHEIH)
+    async with baby_api.sessions() as db:
+        for lock in ("", " FOR UPDATE OF s"):
+            assert (await db.execute(text(FAMILY + lock), {"user": "owner"})).one().contacts == {"doctor": SHEIH}
+        member = await db.get(BabySpaceMember, (family, "owner"))
+        if ended == "caregiver":
+            member.role = "caregiver"
+        elif ended in ("left", "removed"):
+            member.status = ended
+        elif ended == "erased":
+            (await db.get(BabyMembership, "owner")).status = "deleted"
+        else:
+            await db.execute(text("UPDATE baby_spaces SET status = 'deleted' WHERE id = :id"), {"id": family})
+        await db.flush()
+        for lock in ("", " FOR UPDATE OF s"):
+            assert (await db.execute(text(FAMILY + lock), {"user": "owner"})).first() is None, (ended, lock)
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_a_leave_that_lands_while_a_save_waits_saves_nothing_to_the_family(baby_api, family):
+    """A leave holds his lock and commits while his phone's save waits for it. The save then finds him gone."""
+    kami, leon = await both_parents(baby_api, family)
+    await change(baby_api, kami, 0, family, doctor=SHEIH)
+    shown = (await state(baby_api))["care_contacts"]
+    body = {"space_id": str(family), "expected_epoch": shown["epoch"], "expected_revision": shown["revision"], "doctor": {"phone": "671-555-0000"}}
+    async with baby_api.engine.connect() as leaving:
+        await leaving.begin()
+        await leaving.execute(text("SELECT id FROM app_users WHERE id = 'owner' FOR UPDATE"))
+        await leaving.execute(text("UPDATE baby_space_members SET status = 'left' WHERE space_id = :id AND app_user_id = 'owner'"), {"id": family})
+        saving = asyncio.create_task(baby_api.client.patch(CHANGE, headers=leon, json=body))
+        await asyncio.sleep(0.5)
+        assert not saving.done(), "the save waits for the leave"
+        await leaving.commit()
+    assert (await saving).status_code in (403, 409)
+    assert (await family_row(baby_api, family)).contacts == {"doctor": SHEIH}
+    assert "Sheih" not in json.dumps(await state(baby_api))
+
+
 @needs_database
 async def test_her_own_contacts_save_field_by_field_against_a_revision(baby_api):
     """No family, or 069 not run: her own, in her profile, with the same save."""
     c = baby_api.client
     first = (await c.post("/api/v1/baby/bootstrap", headers=shared.GEN)).json()
     assert care(first) == NOBODYS
-    assert (await change(baby_api, shared.GEN, 0, doctor=SHEIH)).json() == {"space_id": None, "revision": 1, "shared": False, "contacts": {"doctor": SHEIH}}
+    assert (await change(baby_api, shared.GEN, 0, doctor=SHEIH)).json() == {"space_id": None, "epoch": None, "revision": 1, "shared": False, "contacts": {"doctor": SHEIH}}
     assert (await change(baby_api, shared.GEN, 0, doctor={"name": "x"})).status_code == 409
     # The older save keeps the after-hours number and moves the revision on; a profile save keeps both.
     assert (await c.patch(CONTACTS, headers=shared.GEN, json={"doctor": {"name": "Dr. S", "phone": "671-555-0100"}})).json() == {"doctor": {**SHEIH, "name": "Dr. S"}}

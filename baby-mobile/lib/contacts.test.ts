@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { summaryHtml, withDoctor } from "./doctor-summary";
-import { afterHoursLabel, afterHoursOn, callLabel, callLines, contactChanges, contactFrom, contactPatch, contactProblem, contactsOn, contactsShared, deliveryLine, withContactDraft, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
+import { afterHoursLabel, afterHoursOn, callLabel, callLines, contactChanges, contactDestination, contactFrom, contactRoute, draftDestination, contactPatch, contactProblem, contactsOn, contactsShared, deliveryLine, withContactDraft, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
 
 const today = new Date(2026, 10, 6);
 const expecting = { id: "e", name: "Noa", birth_date: null, due_date: "2026-12-10", revision: 1 };
@@ -164,4 +164,33 @@ it("hides retained baby contacts against a rollback API", () => {
 it("uses her doctor until a future birth date actually arrives", () => {
  const child = { ...born, birth_date: "2099-01-01", details: { doctor: { name: "Baby doctor" } } };
  expect(summaryDoctor(child, account({ contacts: { doctor: { name: "Her doctor" } } }))).toEqual({ name: "Her doctor" });
+});
+
+describe("where a draft is saved", () => {
+  const family = { kind: "family", space_id: "f", epoch: "e1", revision: 4 } as const, own = { kind: "personal", space_id: null, epoch: null, revision: 2 } as const;
+  const older = { kind: "personal", space_id: null, epoch: null, revision: null } as const;
+  it("is decided from what bootstrap says, the same way for every save", () => {
+    expect(contactDestination({})).toBeNull();
+    expect(contactDestination({ contacts: {} })).toEqual(older);
+    expect(contactDestination({ contacts: {}, care_contacts: { space_id: "f", epoch: "e1", revision: 4, shared: true } })).toEqual(family);
+    expect(contactDestination({ contacts: {}, care_contacts: { space_id: null, revision: 0, shared: false, seed: "s" } })).toEqual({ ...own, revision: 0, seed: "s" });
+  });
+  it("only ever goes to the record it was typed for", () => {
+    expect(contactRoute(family, family)).toEqual({ via: "care", to: family });
+    expect(contactRoute(family, { ...family, epoch: "e2", revision: 2 })).toEqual({ via: "care", to: family });
+    expect(contactRoute(family, own).via).toBe("stranded");
+    expect(contactRoute(family, { ...family, space_id: "g" }).via).toBe("stranded");
+    expect(contactRoute(family, older).via).toBe("stranded");
+    expect(contactRoute(family, null).via).toBe("stranded");
+    expect(contactRoute(older, family).via).toBe("stranded");
+    expect(contactRoute(own, family).via).toBe("stranded");
+    expect(contactRoute(own, older).via).toBe("stranded");
+    expect(contactRoute(older, older)).toEqual({ via: "older" });
+    expect(contactRoute(older, own)).toEqual({ via: "stale", now: own });
+  });
+  it("is known for a draft kept before it was recorded", () => {
+    expect(draftDestination({ generation: 1, edits: {} })).toEqual(older);
+    expect(draftDestination({ generation: 1, space_id: "f", revision: 4, edits: {} } as never)).toEqual({ ...family, epoch: null });
+    expect(draftDestination({ generation: 1, to: family, edits: {} })).toBe(family);
+  });
 });

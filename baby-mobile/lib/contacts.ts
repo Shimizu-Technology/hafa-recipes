@@ -72,10 +72,42 @@ export function contactPatch(saved: CareContacts | undefined, edits: ContactEdit
   }));
 }
 /**
- * What she typed, kept on this phone until it's saved, with the record, revision and seed it was typed against. One with a
- * revision was typed against /care-contacts and is only ever saved there.
+ * Where a save goes: the family's record or her own, by /care-contacts with the epoch and revision this phone read (and
+ * before a first save, the seed it was shown), or, at an API without /care-contacts, her own the older way (`revision` null).
  */
-export interface ContactDraft { generation: number; space_id?: string | null; revision?: number; seed?: string; edits: ContactEdits }
+export interface ContactDestination { kind: "family" | "personal"; space_id: string | null; epoch: string | null; revision: number | null; seed?: string }
+/** The one place that says where a save from this phone goes now. Null while the API doesn't keep contacts. */
+export function contactDestination(bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined): ContactDestination | null {
+  if (!contactsOn(bootstrap)) return null;
+  const care = bootstrap!.care_contacts;
+  if (!care) return { kind: "personal", space_id: null, epoch: null, revision: null };
+  return { kind: care.space_id ? "family" : "personal", space_id: care.space_id ?? null, epoch: care.epoch ?? null, revision: care.revision, ...(care.seed ? { seed: care.seed } : {}) };
+}
+/**
+ * What she typed, kept on this phone until it's saved, with where it was typed for (`to`), fixed by the first box she
+ * typed in. It's only ever saved there.
+ */
+export interface ContactDraft { generation: number; to?: ContactDestination; edits: ContactEdits }
+/** Where a draft was typed for. One kept before `to` was recorded has its record and revision, or none if typed for the older way. */
+export function draftDestination(draft: ContactDraft & { space_id?: string | null; revision?: number; seed?: string }): ContactDestination {
+  if (draft.to) return draft.to;
+  if (draft.revision === undefined) return { kind: "personal", space_id: null, epoch: null, revision: null };
+  return { kind: draft.space_id ? "family" : "personal", space_id: draft.space_id ?? null, epoch: null, revision: draft.revision, ...(draft.seed ? { seed: draft.seed } : {}) };
+}
+/**
+ * How Save sends a draft, from where it was typed for and where a save goes now, for every save path:
+ * - `care`: to that record by /care-contacts, against the epoch and revision it was typed on (a 409 if those moved on).
+ * - `older`: her own, the older way, which is how it was typed.
+ * - `stale`: her own record, typed for the older way, now at /care-contacts. Nothing's sent; it moves onto `now` to look at.
+ * - `stranded`: that record isn't where a save goes now (a family gone, a different one, or one that appeared since), or
+ *   it was typed for /care-contacts and the API has rolled back. Nothing's sent and the draft waits.
+ */
+export type ContactRoute = { via: "care"; to: ContactDestination } | { via: "older" } | { via: "stale"; now: ContactDestination } | { via: "stranded" };
+export function contactRoute(typedFor: ContactDestination, now: ContactDestination | null): ContactRoute {
+  if (!now || now.kind !== typedFor.kind || now.space_id !== typedFor.space_id) return { via: "stranded" };
+  if (typedFor.revision === null) return now.revision === null ? { via: "older" } : { via: "stale", now };
+  return now.revision === null ? { via: "stranded" } : { via: "care", to: typedFor };
+}
 /** Only into the account generation that typed it, so a late write can't bring it back after her data was cleared. */
 export function withContactDraft(state: DeviceState, draft: ContactDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;

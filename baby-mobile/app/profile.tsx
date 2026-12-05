@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactChanges, contactPatch, contactProblem, contactsOn, contactsShared, deliveryMatters, herDoctorHeading, herDoctorMatters, savedContacts, shownContact, withContactDraft, type ContactDraft, type ContactEdits } from "../lib/contacts";
+import { contactChanges, contactDestination, contactPatch, contactProblem, contactRoute, contactsOn, contactsShared, deliveryMatters, draftDestination, herDoctorHeading, herDoctorMatters, savedContacts, shownContact, withContactDraft, type ContactDestination, type ContactDraft, type ContactEdits } from "../lib/contacts";
 import { ContactsChanged } from "../lib/api";
-import { messageFor, type Bootstrap } from "@/lib/models";
+import { messageFor, type Bootstrap, type CareContactsState } from "@/lib/models";
 import { profileToday } from "@/lib/timing";
 import { Button, Copy, Field, Notice, Screen, useToast } from "@/components/ui";
 import { Disclosure } from "@/components/disclosure";
@@ -18,7 +18,7 @@ export default function ProfileDetails() {
     saved = savedContacts(b.state.bootstrap), care = b.state.bootstrap!.care_contacts,
     // Nothing until she edits it, so what shows is the latest, and a save can't send an older value back.
     [edited, setEdited] = useState<string | null>(null),
-    // Numbers she typed and hasn't saved are kept on this phone, with the revision she typed them against.
+    // Numbers she typed and hasn't saved are kept on this phone, with the record she typed them for.
     [draft, setDraft] = useState<ContactDraft>(() => b.state.contactDraft?.generation === generation ? b.state.contactDraft : { generation, edits: {} }),
     edits = draft.edits,
     [busy, setBusy] = useState(false),
@@ -33,8 +33,8 @@ export default function ProfileDetails() {
     type = (key: keyof ContactEdits, field: "name" | "phone" | "after_hours_phone") => (value: string) => {
       setError("");
       setDraft((current) => ({
-        // The first box she types in fixes what the save is made against.
-        ...(Object.keys(current.edits).length ? current : { generation, space_id: care?.space_id ?? null, revision: care?.revision, seed: care?.seed }),
+        // The first box she types in fixes where the save goes.
+        ...(Object.keys(current.edits).length ? current : { generation, to: contactDestination(b.state.bootstrap) ?? undefined }),
         edits: { ...current.edits, [key]: { ...current.edits[key], [field]: value } },
       }));
     };
@@ -52,6 +52,12 @@ export default function ProfileDetails() {
     await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, ...next } }, null, generation));
     setDraft({ generation, edits: {} });
   };
+  /** What she typed stays, under the newest numbers, and moves onto `now` so her next Save sends just her fields. */
+  const rebase = async (now: ContactDestination, current?: CareContactsState) => {
+    const moved = { generation, to: now, edits: latestDraft.current.edits };
+    await b.commit((s) => withContactDraft(current ? { ...s, bootstrap: { ...s.bootstrap!, care_contacts: current } } : s, moved, generation)).catch(() => undefined);
+    setDraft(moved);
+  };
   async function save() {
     if (working.current) return;
     if (problem) return setError(problem);
@@ -59,42 +65,42 @@ export default function ProfileDetails() {
     setBusy(true);
     setError("");
     let unsaved = on && Object.keys(edits).length > 0;
-    // Typed against /care-contacts, so it's only ever saved there, and only to the record it was typed for: never the
-    // older way, which can't hold an after-hours number, and never a family's numbers into her own. An API rolled back,
-    // or one whose family record is gone (069 reverted), keeps it waiting.
-    const typedForCare = draft.revision !== undefined, record = typedForCare ? draft.space_id ?? null : care?.space_id ?? null,
-      stranded = unsaved && typedForCare && (!care || care.space_id !== record),
+    // Only ever to the record it was typed for, by the way it was typed for (contactRoute): never a personal draft into a
+    // family's record or a family's into hers or another family's, and never an after-hours number the older way.
+    const typedFor = draftDestination(draft), route = unsaved ? contactRoute(typedFor, contactDestination(b.state.bootstrap)) : null,
       strandedMessage = () => `Can’t save ${Object.values(edits).some((typed) => typed?.after_hours_phone !== undefined) ? "the after-hours number" : "these numbers"} right now. What you typed is kept on this phone, so you can try Save again later.`;
     try {
       // Before the profile save, which can change which parent's numbers a family's first save is made against.
-      if (unsaved && care && !stranded) {
-        const change = contactPatch(latestContacts.current, edits), base = typedForCare ? draft : care;
-        await settle(Object.keys(change).length ? { care_contacts: await b.api.careContacts({ space_id: base.space_id ?? null,
-          expected_revision: base.revision!, ...(base.seed ? { seed: base.seed } : {}), ...change }, generation) } : {});
+      if (route?.via === "care") {
+        const change = contactPatch(latestContacts.current, edits), { space_id, epoch, revision, seed } = route.to;
+        await settle(Object.keys(change).length ? { care_contacts: await b.api.careContacts({ space_id, expected_epoch: epoch,
+          expected_revision: revision!, ...(seed ? { seed } : {}), ...change }, generation) } : {});
         unsaved = false;
       }
+      if (route?.via === "stale") await rebase(route.now);
       const result = await b.api.profile(
         { ...(edited !== null ? { display_name: edited.trim() } : {}), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
         generation
       );
       await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
-      if (stranded) return setError(strandedMessage());
-      if (unsaved) await settle({ contacts: await b.api.contacts(contactChanges(latestContacts.current, edits), generation) });
+      if (route?.via === "stranded") return setError(strandedMessage());
+      if (route?.via === "stale") return setError("These numbers changed since you started typing. The newest are showing, with what you typed kept. Check them, then save again.");
+      if (route?.via === "older") await settle({ contacts: await b.api.contacts(contactChanges(latestContacts.current, edits), generation) });
       finished.current = true;
       toast("Your details are saved.");
       router.back();
     } catch (e) {
-      if (e instanceof ContactsChanged && e.current.space_id !== record) {
-        // Her numbers are on another record now (the family's is gone): show it, and keep what she typed for the right one.
-        await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } })).catch(() => undefined);
-        setError(strandedMessage());
-      } else if (e instanceof ContactsChanged) {
-        // A 409 never throws away what she typed, even when the revision went back (069 reverted and run again): the
-        // newest numbers show under it, and the draft moves onto their revision so Save sends just her fields.
-        const rebased = { ...latestDraft.current, space_id: e.current.space_id ?? null, revision: e.current.revision, seed: e.current.seed };
-        await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } }, rebased, generation)).catch(() => undefined);
-        setDraft(rebased);
-        setError(e.message);
+      if (e instanceof ContactsChanged) {
+        // What's saved now shows. If it's still the record she typed for, the draft moves onto it, even when the epoch or
+        // revision went back (069 reverted and run again), and keeps every typed value; if not, it waits for that record.
+        const now = contactDestination({ ...b.state.bootstrap!, care_contacts: e.current });
+        if (contactRoute(typedFor, now).via === "stranded") {
+          await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } })).catch(() => undefined);
+          setError(strandedMessage());
+        } else {
+          await rebase(now!, e.current);
+          setError(e.message);
+        }
       } else setError(unsaved ? "Your numbers aren’t saved yet. What you typed is kept on this phone, so you can try Save again." : messageFor(e));
     } finally {
       working.current = false;

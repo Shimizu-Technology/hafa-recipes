@@ -1,4 +1,4 @@
-"""Migration 069: two columns on baby_spaces, in one transaction, that nothing running needs, and a way back."""
+"""Migration 069: three columns on baby_spaces, in one transaction, that nothing running needs, and a way back."""
 import importlib
 import os
 
@@ -40,7 +40,7 @@ async def test_it_adds_the_columns_once_and_reverts_cleanly(baby_api):
     assert not await present(baby_api) and await schema_ok(baby_api) is True
     await run(baby_api)
     await run(baby_api)
-    assert await present(baby_api) == {"contacts", "contacts_revision"} and await schema_ok(baby_api) is True
+    assert await present(baby_api) == {"contacts", "contacts_revision", "contacts_epoch"} and await schema_ok(baby_api) is True
     async with baby_api.engine.connect() as connection:
         assert await connection.scalar(text("SELECT count(*) FROM schema_migrations WHERE version = 69")) == 1
     await migration().revert_migration(migration_engine=baby_api.engine)
@@ -50,7 +50,7 @@ async def test_it_adds_the_columns_once_and_reverts_cleanly(baby_api):
 
 
 def test_no_model_maps_them_so_the_running_code_cannot_require_them():
-    assert not {"contacts", "contacts_revision"} & set(BabySpace.__table__.columns.keys())
+    assert not {"contacts", "contacts_revision", "contacts_epoch"} & set(BabySpace.__table__.columns.keys())
 
 
 @pytest.mark.parametrize("baby_api", [61], indirect=True)

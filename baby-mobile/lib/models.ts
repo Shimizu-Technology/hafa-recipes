@@ -123,9 +123,11 @@ export interface Bootstrap {
   /** What a save goes against: an API that sends it keeps an after-hours number, and saves only at /care-contacts. Until then this phone offers neither. */
   care_contacts?: CareContactsState;
 }
-/** Whose record the contacts are (a family's, or null for her own), the revision this phone read, and what's on it. */
+/** Whose record the contacts are (a family's, or null for her own), its epoch and the revision this phone read, and what's on it. */
 export interface CareContactsState {
   space_id: string | null;
+  /** A family record's, set by its first save. Revisions start over if 069 is reverted and run again; this doesn't come back. */
+  epoch?: string | null;
   revision: number;
   shared: boolean;
   contacts?: CareContacts;
@@ -136,6 +138,7 @@ export interface CareContactsState {
 export type CareLineChange = Partial<Record<keyof CareLine, string | null>>;
 export interface CareContactsChange {
   space_id: string | null;
+  expected_epoch: string | null;
   expected_revision: number;
   seed?: string;
   doctor?: CareLineChange | null;
@@ -692,7 +695,7 @@ export interface DeviceState {
   heldDrafts?: HeldDraft[];
   /** By child id, or `new` for a profile not saved yet. Not in `drafts`: those are all records. */
   childDrafts?: Record<string, ChildDraft>;
-  /** Doctor and delivery numbers typed and not saved yet, with the revision they were typed against. */
+  /** Doctor and delivery numbers typed and not saved yet, with the record they were typed for. */
   contactDraft?: import("./contacts").ContactDraft;
   imports: ImportJob[];
   /** "Organize everything waiting", while it runs and until she dismisses what it did. */

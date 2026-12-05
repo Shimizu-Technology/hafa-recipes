@@ -129,10 +129,11 @@ class CareLineChange(CareLine):
 
 
 class CareContactsChange(DomainModel):
-    """A save from PATCH /care-contacts, made against the revision the phone last read, and at revision 0 the seed it
-    was shown (contacts.py). A contact sent as null is cleared."""
+    """A save from PATCH /care-contacts, made against the epoch and revision the phone last read, and at revision 0 the
+    seed it was shown (contacts.py). A contact sent as null is cleared."""
 
     space_id: UUID | None = None
+    expected_epoch: UUID | None = None
     expected_revision: Annotated[int, Field(strict=True, ge=0, le=2_147_483_647)]
     seed: str | None = Field(default=None, max_length=64)
     doctor: CareLineChange | None = None
