@@ -15,7 +15,7 @@ from app.ai_governance import ai_request_context
 from app.domains.baby.access import access_for, touch
 from app.domains.baby.ask_dates import date_window, without_dates
 from app.domains.baby.ask_gate import ask_v2_allowed, ask_v2_flag_on
-from app.domains.baby.ask_research import strings_in
+from app.domains.baby.ask_research import settled_links, settled_proposal, strings_in
 from app.domains.baby.ask_safety import (
     CANT_ANSWER,
     CANT_ANSWER_LINE,
@@ -616,7 +616,13 @@ def reviewed_proposal(raw, *, events=False):
 
 def legacy_proposal(raw):
     try:
-        return reviewed_proposal(raw)
+        proposal = reviewed_proposal(raw)
+        if proposal is None:
+            return None
+        settled = settled_proposal(proposal)
+        if settled is None:
+            return None
+        return reviewed_proposal(settled) if settled != proposal else proposal
     except NotOffered:
         return None
 
@@ -1152,9 +1158,14 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             for identifier in dict.fromkeys(result.citation_ids)
         ]
         proposal = offered_proposal(result.proposal) if use_v2 else legacy_proposal(result.proposal)
-        payload = {"message": clean_assistant_message(result.message), "citations": citations, "proposal": proposal}
+        payload = {
+            "message": clean_assistant_message(result.message) if use_v2 else settled_links(result.message, ()),
+            "citations": citations,
+            "proposal": proposal,
+        }
         if published:
-            payload.update(message=clean_assistant_message(published["message"]), sources=published["sources"], help=published["help"])
+            message = clean_assistant_message(published["message"]) if use_v2 else settled_links(published["message"], ())
+            payload.update(message=message, sources=published["sources"], help=published["help"])
         access = await access_for(db, user.id, client=client,
                                   space_id=personal_space_id if access.enabled else None,
                                   generation=generation, write=True)
