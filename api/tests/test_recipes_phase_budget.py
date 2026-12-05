@@ -1429,7 +1429,8 @@ def test_dated_snapshot_pricing_applied_in_both_reservation_and_settlement(tmp_p
         max_output_tokens=1_000,
         pricing=custom_pricing,
     )
-    assert snapshot_worst > family_worst * 5
+    # A family reservation must cover any configured dated snapshot it could be served by.
+    assert family_worst >= snapshot_worst
 
     ledger = _init_ledger(tmp_path / "snapshot-pricing.json")
     spec = CallBudgetSpec(
@@ -1604,3 +1605,16 @@ def test_post_replace_control_dir_fsync_failure_blocks_second_process_dispatch(
     assert second_process.snapshot().halted is True
     with pytest.raises(BudgetHaltedError):
         second_process.reserve_call(spec, run_id="r2", entry_point="recipe_golden_eval")
+
+
+def test_family_reservation_covers_higher_priced_dated_snapshot():
+    from evals.phase_budget import resolve_model_pricing
+
+    table = {
+        "gpt-5.6-luna": {"input_per_million": 1.0, "output_per_million": 4.0},
+        "gpt-5.6-luna-2026-01-15": {"input_per_million": 2.0, "output_per_million": 9.0},
+    }
+    family = resolve_model_pricing("gpt-5.6-luna", kind="model", pricing=table)
+    snapshot = resolve_model_pricing("gpt-5.6-luna-2026-01-15", kind="model", pricing=table)
+    assert family["input_per_million"] >= snapshot["input_per_million"]
+    assert family["output_per_million"] >= snapshot["output_per_million"]

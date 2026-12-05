@@ -512,6 +512,14 @@ def _resolve_single_model_pricing(
         raise BudgetPricingError(f"Model {normalized!r} has no configured pricing")
 
     configured_entries = [entry for entry in (exact_configured, family_configured) if entry is not None]
+    if stripped == normalized:
+        # A family-model request can be served by any dated snapshot of that family, and
+        # settlement prices the served snapshot, so reserve against the highest of them.
+        configured_entries.extend(
+            entry
+            for key, entry in source_table.items()
+            if key != normalized and _strip_snapshot(key) == normalized and isinstance(entry, Mapping)
+        )
     floor = floor_match[1] if floor_match is not None else {}
 
     for entry in configured_entries:
