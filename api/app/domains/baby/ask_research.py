@@ -117,10 +117,38 @@ def is_trusted(url):
     return bool(host) and listed(host) and not carries_an_address(without_cdc_referrer(url))
 
 
+# The app makes an address tappable up to ) ] > " ' or JavaScript whitespace, and a whole segment tappable when it
+# starts with one. So any http(s) run up to JavaScript whitespace, in any case, counts as tappable here.
+JS_SPACE = "\t\n\x0b\x0c\r \u00a0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(map(chr, range(0x2000, 0x200B)))
+TAPPABLE = re.compile("https?://[^" + re.escape(JS_SPACE) + "]*", re.I)
+TAP_STOPS = {")": "%29", "]": "%5D", ">": "%3E", '"': "%22", "'": "%27"}
+# What may follow an offered link: sentence punctuation and the characters that end a link in the app.
+AFTER_LINK = ".,;:!?" + "".join(TAP_STOPS)
+
+
 def clean_url(url):
     parts = urlsplit(without_cdc_referrer(url))
     query = [(key, value) for key, value in parse_qsl(parts.query) if key != "utm_source"]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
+    cleaned = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
+    # Encoded so the app can never cut an offered link short.
+    return "".join(TAP_STOPS.get(character, character) for character in cleaned)
+
+
+def only_offered_links(message, allowed):
+    """Drop anything the app would make tappable unless it is an offered link, followed by nothing but AFTER_LINK.
+
+    Repeats until nothing changes, because removing one address can join the text around it into another.
+    """
+    def keep(match):
+        token = match.group(0)
+        offered = any(token.startswith(url) and not token[len(url):].strip(AFTER_LINK) for url in allowed)
+        return token if offered else ""
+
+    while True:
+        kept = TAPPABLE.sub(keep, message)
+        if kept == message:
+            return message
+        message = kept
 
 
 def name_tokens(names):
@@ -298,4 +326,5 @@ def checked_answer(message, offered):
 
     message = LINK.sub(link, message)
     message = re.sub(r"\[(S\d+)\]", lambda match: match.group(0) if match.group(1) in refs else "", message)
+    message = only_offered_links(message, {source["url"] for source in chosen})
     return re.sub(r"[ \t]{2,}", " ", message).strip(), chosen

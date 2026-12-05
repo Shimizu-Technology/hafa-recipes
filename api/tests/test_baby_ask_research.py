@@ -669,3 +669,59 @@ def test_an_uppercase_bare_link_is_judged_like_any_other():
     offered = [{"url": "https://www.cdc.gov/mental-health/living-with/", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
     message, _ = checked_answer("Breaks help [S1]. HTTPS://EVIL.EXAMPLE/x", offered)
     assert "evil" not in message.lower()
+
+
+JS_SPACE_CLASS = re.escape("\t\n\x0b\x0c\r \u00a0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(map(chr, range(0x2000, 0x200B))))
+
+
+def tappable_in_app(message):
+    """baby-mobile/lib/ask-sources.ts answerParts + openableUrl, with JavaScript's \\s."""
+    pieces = re.split("(\\[S\\d+\\]|https?://[^" + JS_SPACE_CLASS + ")\\]>\"']+)", message)
+    return [piece for piece in pieces if piece and re.fullmatch("https?://[^" + JS_SPACE_CLASS + "\\\\\\x00-\\x1f\\x7f]+", piece, re.I)]
+
+
+def offered_only(message, offered):
+    urls = [source["url"] for source in offered]
+    after = ".,;:!?)]>\"'"
+    return all(any(piece.startswith(url) and not piece[len(url):].strip(after) for url in urls) for piece in tappable_in_app(message))
+
+
+OK_SOURCE = [{"url": "https://www.cdc.gov/ok", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
+
+
+@pytest.mark.parametrize("draft", [
+    "See ht[ ](https://off-list.example/drop)tps://off-list.example/page [S1].",
+    "See [S1] https://www.cdc.gov/ok\u0085@off-list.example/page",
+    "See [S1] https://www.cdc.gov/ok\ufeff@off-list.example/page",
+    "HTTPS://off-list.example/x [S1]",
+    "See [S1] https://www.cdc.gov/okhttps://off-list.example",
+])
+def test_no_unoffered_address_is_tappable_in_the_app(draft):
+    message, _ = checked_answer(draft, OK_SOURCE)
+    assert offered_only(message, OK_SOURCE), message
+
+
+def test_an_offered_link_is_encoded_so_the_app_cannot_cut_it_short():
+    result, sources = checked_result("x", [{"url": "https://www.cdc.gov/a]b", "title": None}])
+    assert sources[0]["url"] == "https://www.cdc.gov/a%5Db"
+    offered = [{**sources[0], "ref": "S1"}]
+    message, _ = checked_answer("See [S1] [CDC](https://www.cdc.gov/a]b).", offered)
+    assert tappable_in_app(message) == ["https://www.cdc.gov/a%5Db"], message
+
+
+def test_a_segment_starting_with_an_address_cannot_smuggle_a_host():
+    for draft in ("[S1]https://)@off-list.example", "https://)@off-list.example", "[S1] HTTPS://]@off-list.example/x"):
+        message, _ = checked_answer(draft, OK_SOURCE)
+        assert offered_only(message, OK_SOURCE) and "off-list" not in message, (draft, message)
+
+
+def test_random_link_soup_never_leaves_an_unoffered_tap():
+    import random
+
+    rng = random.Random(865)
+    parts = ["ht", "tps://", "https://", "HTTPS://", "off-list.example/x", "www.cdc.gov/ok", "[", "]", "(", ")", "](",
+             "[S1]", " ", "\u0085", "\ufeff", "@", ".", "`", "\n", "%3A", "/", "http:/\\"]
+    for _ in range(3000):
+        draft = "".join(rng.choice(parts) for _ in range(rng.randint(1, 14)))
+        message, _ = checked_answer(draft, OK_SOURCE)
+        assert offered_only(message, OK_SOURCE), (draft, message)
