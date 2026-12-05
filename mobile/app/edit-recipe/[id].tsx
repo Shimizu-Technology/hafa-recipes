@@ -734,6 +734,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
   };
 
   const confirmNoIngredientAmount = (id: string) => {
+    if (capture) return;
     setIngredients(current => current.map(ingredient => {
       if (ingredient.id !== id) return ingredient;
       return {
@@ -1167,18 +1168,20 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                         >
                           <Text style={{ color: colors.actionText, fontSize: fontSize.sm, fontWeight: '600' }}>Use suggestion</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={() => confirmNoIngredientAmount(ingredient.id)}
-                          style={[styles.useEstimateButton, { borderColor: colors.border, backgroundColor: colors.background }]}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Confirm this recipe doesn't give an amount for ${ingredient.name || `ingredient ${index + 1}`}`}
-                        >
-                          <Text style={{ color: colors.textSecondary, fontSize: fontSize.sm, fontWeight: '500' }}>This recipe doesn’t give an amount</Text>
-                        </TouchableOpacity>
+                        {!capture && (
+                          <TouchableOpacity
+                            onPress={() => confirmNoIngredientAmount(ingredient.id)}
+                            style={[styles.useEstimateButton, { borderColor: colors.border, backgroundColor: colors.background }]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Confirm this recipe doesn't give an amount for ${ingredient.name || `ingredient ${index + 1}`}`}
+                          >
+                            <Text style={{ color: colors.textSecondary, fontSize: fontSize.sm, fontWeight: '500' }}>This recipe doesn’t give an amount</Text>
+                          </TouchableOpacity>
+                        )}
                       </RNView>
                     </RNView>
                   )}
-                  {!ingredient.quantity.trim() && !ingredient.quantityEstimate && ingredient.confirmedNoAmount && (
+                  {!capture && !ingredient.quantity.trim() && !ingredient.quantityEstimate && ingredient.confirmedNoAmount && (
                     <Text style={{ color: colors.textMuted, fontSize: fontSize.sm }}>
                       Confirmed: this recipe doesn’t give an amount.
                     </Text>

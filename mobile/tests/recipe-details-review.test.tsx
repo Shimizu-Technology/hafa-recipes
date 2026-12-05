@@ -661,4 +661,31 @@ describe('optional AI estimate suggestion beside blank amount', () => {
       await act(async () => tree.unmount());
     }
   });
+
+  it('hides the confirm-blank action in capture mode while keeping Use suggestion available', async () => {
+    const captured = { ...makeEstimatedRecipe(), is_public: false };
+    let tree!: ReactTestRenderer;
+    await act(async () => {
+      tree = create(
+        <EditRecipeForm
+          owner="subject-a"
+          capture={{ id: 'capture-id', ownerId: 'stable-a', recipe: captured, guard: vi.fn() }}
+        />,
+      );
+    });
+    try {
+      const useSuggestion = () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Use AI estimate for Water');
+      const confirmNoAmount = () => host(
+        tree,
+        'TouchableOpacity',
+        props => props.accessibilityLabel === "Confirm this recipe doesn't give an amount for Water",
+      );
+
+      expect(useSuggestion()).toHaveLength(1);
+      expect(confirmNoAmount()).toHaveLength(0);
+      expect(JSON.stringify(tree.toJSON())).not.toContain('This recipe doesn’t give an amount');
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
 });

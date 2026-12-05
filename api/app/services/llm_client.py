@@ -1438,7 +1438,13 @@ class LLMService:
     
     def _sanitize_text(self, text: str) -> str:
         """Clean text for the API while preserving caption line breaks."""
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = (
+            text.replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace("\u0085", "\n")
+            .replace("\u2028", "\n")
+            .replace("\u2029", "\n")
+        )
         # Remove emojis and high Unicode characters
         text = re.sub(
             r'[\U0001F600-\U0001F64F]|[\U0001F300-\U0001F5FF]|'

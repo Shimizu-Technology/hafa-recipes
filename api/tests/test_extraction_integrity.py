@@ -2583,3 +2583,226 @@ async def test_caption_typo_onoin_does_not_add_duplicate_beside_onion(monkeypatc
         issue["code"] == "source_warning" and "1 cup onoin" in issue["message"].lower()
         for issue in review.evidence["assessment"]["issues"]
     )
+
+
+@pytest.mark.asyncio
+async def test_evidence_gate_frame_recovery_checks_caption_ingredients(monkeypatch):
+    """Frame recovery triggered by the evidence gate must still pass caption_description to post-check."""
+
+    from types import SimpleNamespace
+
+    caption = "2 cups rice\n1 tsp salt"
+    for channel in ("get_video_metadata_ytdlp", "fetch_oembed"):
+        monkeypatch.setattr(
+            f"app.services.extractor.video_service.{channel}",
+            AsyncMock(return_value=VideoMetadata(title="Rice", description=caption)),
+        )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=False, error="No audio")),
+    )
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", True)
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.extract_video_frames",
+        AsyncMock(return_value=SimpleNamespace(
+            success=True,
+            frames=[SimpleNamespace(timestamp_seconds=2.0, image_base64="/9j/synthetic")],
+            error_code=None,
+        )),
+    )
+    frame_draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "1", "unit": "cup", "name": "rice", "notes": None, "estimatedCost": 1.0},
+            {"quantity": "1", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1},
+        ],
+        steps=["Simmer rice and salt until tender."],
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_from_video_frames",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=frame_draft)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/4201")
+
+    assert result.success is True
+    assert result.extraction_method.endswith("+video-frames")
+    assert any("rice" in warning.lower() and "2 cups" in warning.lower() for warning in result.caption_warnings)
+
+
+def test_caption_postcheck_chunks_long_mismatch_lists_without_truncation():
+    """Long mismatch lists split into bounded warnings so every mismatched ingredient is named."""
+
+    from app.services.extractor import _check_caption_ingredients
+
+    names = [
+        "basil", "oregano", "thyme", "rosemary", "sage",
+        "parsley", "dill", "chives", "tarragon", "mint",
+        "paprika", "cumin", "turmeric",
+    ]
+    caption = "Ingredients:\n" + "\n".join(f"2 tsp {name}" for name in names)
+    draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "1", "unit": "tsp", "name": name, "notes": None, "estimatedCost": 0.25}
+            for name in names
+        ]
+    )
+
+    warnings = _check_caption_ingredients(draft, caption)
+
+    for name in names:
+        assert any(name in warning.lower() for warning in warnings), f"Missing warning for {name}"
+    assert all(" more" not in warning.lower() for warning in warnings)
+    grouped = [w for w in warnings if w.startswith("Additional caption amounts differ")]
+    assert len(grouped) == 2
+
+
+def test_caption_parser_allows_abbreviated_unit_periods_without_prose_break():
+    """Unit abbreviations ending in a period (e.g. tbsp.) do not break ingredient parsing."""
+
+    from app.services.extractor import _check_caption_ingredients, _parse_caption_ingredients
+
+    caption = "Ingredients:\n1 tbsp. olive oil\nfresh basil"
+    parsed = _parse_caption_ingredients(caption)
+    assert [(item.quantity, item.unit, item.name) for item in parsed] == [
+        ("1", "tbsp", "olive oil"),
+        (None, None, "fresh basil"),
+    ]
+
+    draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "tbsp", "name": "olive oil", "notes": None, "estimatedCost": 0.5},
+            {"quantity": None, "unit": None, "name": "fresh basil", "notes": None, "estimatedCost": 0.5},
+        ]
+    )
+    warnings = _check_caption_ingredients(draft, caption)
+    assert any("1 tbsp olive oil" in warning.lower() for warning in warnings)
+
+    # Real sentence breaks after an ingredient must still be rejected as prose.
+    assert _parse_caption_ingredients("Ingredients:\n1 tbsp. olive oil. Stir well.\nfresh basil") == []
+
+
+def test_unstated_caption_ingredient_scoped_to_uniquely_mapped_component():
+    """Unstated direct and compound coverage stays inside its uniquely mapped component."""
+
+    from app.services.extractor import _check_caption_ingredients
+
+    caption = (
+        "Ingredients:\n"
+        "Sauce:\n"
+        "1 cup broth\n"
+        "cilantro\n"
+        "Garnish:\n"
+        "2 tbsp cilantro\n"
+    )
+    sauce_and_garnish = [
+        {
+            "name": "Sauce",
+            "ingredients": [
+                {"quantity": "1", "unit": "cup", "name": "broth", "notes": None, "estimatedCost": 1.0},
+            ],
+            "steps": ["Simmer broth."],
+            "notes": None,
+        },
+        {
+            "name": "Garnish",
+            "ingredients": [
+                {"quantity": "2", "unit": "tbsp", "name": "cilantro", "notes": None, "estimatedCost": 0.5},
+            ],
+            "steps": ["Top with cilantro."],
+            "notes": None,
+        },
+    ]
+    assembly = {
+        "name": "Assembly",
+        "ingredients": [],
+        "steps": ["Pour sauce over the dish and add garnish."],
+        "notes": None,
+    }
+
+    two_comp_draft = _complete_recipe()
+    two_comp_draft["components"] = sauce_and_garnish
+    three_comp_draft = _complete_recipe()
+    three_comp_draft["components"] = [*sauce_and_garnish, assembly]
+
+    for draft in (two_comp_draft, three_comp_draft):
+        warnings = _check_caption_ingredients(draft, caption)
+        assert any("sauce: cilantro" in warning.lower() for warning in warnings)
+
+    # Compound unstated ingredient ("salt and pepper") must also be satisfied within Sauce, not Garnish.
+    compound_caption = (
+        "Ingredients:\n"
+        "Sauce:\n"
+        "1 cup broth\n"
+        "salt and pepper\n"
+        "Garnish:\n"
+        "2 tbsp cilantro\n"
+    )
+    split_compound_draft = _complete_recipe()
+    split_compound_draft["components"] = [
+        {
+            "name": "Sauce",
+            "ingredients": [
+                {"quantity": "1", "unit": "cup", "name": "broth", "notes": None, "estimatedCost": 1.0},
+                {"quantity": None, "unit": None, "name": "salt", "notes": None, "estimatedCost": 0.1},
+            ],
+            "steps": ["Simmer broth with salt."],
+            "notes": None,
+        },
+        {
+            "name": "Garnish",
+            "ingredients": [
+                {"quantity": "2", "unit": "tbsp", "name": "cilantro", "notes": None, "estimatedCost": 0.5},
+                {"quantity": None, "unit": None, "name": "pepper", "notes": None, "estimatedCost": 0.1},
+            ],
+            "steps": ["Top with cilantro and pepper."],
+            "notes": None,
+        },
+        assembly,
+    ]
+    split_warnings = _check_caption_ingredients(split_compound_draft, compound_caption)
+    assert any("sauce: salt and pepper" in warning.lower() for warning in split_warnings)
+
+    covered_compound_draft = _complete_recipe()
+    covered_compound_draft["components"] = [
+        {
+            "name": "Sauce",
+            "ingredients": [
+                {"quantity": "1", "unit": "cup", "name": "broth", "notes": None, "estimatedCost": 1.0},
+                {"quantity": None, "unit": None, "name": "salt", "notes": None, "estimatedCost": 0.1},
+                {"quantity": None, "unit": None, "name": "pepper", "notes": None, "estimatedCost": 0.1},
+            ],
+            "steps": ["Simmer broth with salt and pepper."],
+            "notes": None,
+        },
+        sauce_and_garnish[1],
+        assembly,
+    ]
+    assert _check_caption_ingredients(covered_compound_draft, compound_caption) == []
+
+
+def test_sanitizer_normalizes_unicode_line_separators_to_newlines():
+    """Unicode line/paragraph separators (U+2028, U+2029, U+0085) must stay line breaks."""
+
+    raw = "2 cups rice\u20281 tsp salt\u20291 tbsp oil\u0085fresh basil"
+    sanitized = LLMService()._sanitize_text(raw)
+    assert sanitized == "2 cups rice\n1 tsp salt\n1 tbsp oil\nfresh basil"
+
+
+def test_video_prompt_allows_user_notes_as_amount_source():
+    """Video prompt's unstated-amount null rule must allow amounts stated in user notes."""
+
+    prompt = get_recipe_extraction_prompt("https://example.test/v", "caption text")
+    assert "caption, spoken audio, or user notes into quantityEstimate or drop it to null" in prompt
+    assert "if none of the caption, spoken audio, or user notes states an amount" in prompt
+
+
+def test_slideshow_prompt_allows_unambiguous_direct_visual_counts():
+    """Slideshow prompt's null rule must explicitly preserve unambiguous direct visual counts."""
+
+    prompt = get_tiktok_slideshow_prompt(
+        2,
+        source_url="https://www.tiktok.com/@cook/photo/123",
+        source_context="caption text",
+    )
+    assert "direct visual counts of whole, discrete items shown unambiguously" in prompt
+    assert "never estimated measures" in prompt
