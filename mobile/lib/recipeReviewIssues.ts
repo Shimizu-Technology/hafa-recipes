@@ -51,6 +51,7 @@ export function buildRecipeIssueEdit(
   acceptedMissing: ReadonlySet<string>,
   resolvedIssues: ReadonlySet<string> = new Set(),
   units: Readonly<Record<string, string>> = {},
+  dismissedEstimates: ReadonlySet<string> = new Set(),
 ): Parameters<typeof api.editRecipe>[1] {
   if (!Number.isInteger(recipe.content_revision) || Number(recipe.content_revision) < 1) {
     throw new Error('Reload this recipe before saving changes.');
@@ -79,6 +80,14 @@ export function buildRecipeIssueEdit(
           ...ingredient,
           quantity,
           unit,
+          quantityEstimate: null,
+        };
+      }
+      if (dismissedEstimates.has(path)) {
+        verifiedPaths.push(path);
+        return {
+          ...ingredient,
+          quantity: null,
           quantityEstimate: null,
         };
       }

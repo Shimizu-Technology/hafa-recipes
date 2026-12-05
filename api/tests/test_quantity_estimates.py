@@ -527,3 +527,50 @@ def test_notes_cleanup_preserves_cooking_clause_after_comma():
     normalized = normalize_recipe_estimates(value, clean_import_notes=True)
     assert normalized["notes"] == "chill the dough overnight."
     assert normalized["components"][0]["ingredients"][1]["notes"] == "use softened butter."
+
+
+def test_recipes_3_0_0_whole_recipe_verification_fallback_preserves_honest_amounts():
+    """Recipes 3.0.0 clients omit verified_paths/review_content_revision and still verify cleanly."""
+
+    from app.routers.recipes import _review_paths_for_edit
+
+    value = recipe()
+    model = SimpleNamespace(
+        source_type="tiktok",
+        extraction_method="caption+whisper",
+        content_revision=1,
+        is_public=False,
+        extracted=deepcopy(value),
+        extraction_evidence=None,
+    )
+    initial = apply_recipe_review(model, value)
+    assert initial.state == "needs_review"
+
+    legacy_components = deepcopy(value["components"])
+    legacy_components[0]["ingredients"][1].pop("quantityEstimate")
+    legacy_edit = RecipeEdit.model_validate(
+        {
+            "title": "Rice with sauce (verified on 3.0.0)",
+            "servings": value["servings"],
+            "components": legacy_components,
+            "notes": value["notes"],
+        }
+    )
+    verified_paths = _review_paths_for_edit(legacy_edit, model)
+    assert verified_paths is None
+
+    updated = _build_edited_extracted(
+        model.extracted, legacy_edit, extraction_method=model.extraction_method
+    )
+    reviewed = apply_recipe_review(
+        model,
+        updated,
+        user_reviewed=verified_paths is None,
+        increment_revision=True,
+        previous_extracted=None,
+        verified_paths=verified_paths,
+    )
+    assert reviewed.state == "ready"
+    assert reviewed.evidence["assessment"]["userReviewed"] is True
+    assert model.extracted["components"][0]["ingredients"][1]["quantity"] is None
+    assert model.extracted["components"][0]["ingredients"][1]["quantityEstimate"] == ESTIMATE

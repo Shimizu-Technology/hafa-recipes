@@ -549,6 +549,16 @@ def test_real_import_estimate_covers_35_slide_default_caption_fallback_and_pinne
         > no_frames.estimated_worst_case_microusd
     )
 
+    # Single-pass video extraction budgets one text LLM pass per video (same as website_text).
+    video_only = {**manifest, "cases": [manifest["cases"][0]]}
+    website_only = {
+        **manifest,
+        "cases": [{**manifest["cases"][0], "id": "website-01", "category": "website_text"}],
+    }
+    est_video = estimate_real_import_run(video_only, config=slideshow_cfg)
+    est_website = estimate_real_import_run(website_only, config=slideshow_cfg)
+    assert est_video.breakdown_microusd["model_microusd"] == est_website.breakdown_microusd["model_microusd"]
+
 
 @pytest.mark.asyncio
 async def test_manifest_fingerprint_verified_at_comparison_and_before_run(
