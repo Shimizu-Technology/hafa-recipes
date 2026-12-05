@@ -59,6 +59,7 @@ class WorldTools:
     def __init__(self, actor: dict[str, Any], provider=None, *, question="", research_model=None, research_effort=None,
                  history=(), inject_findings=None):
         self.actor, self.provider, self.question = actor, provider, question
+        self.child_names = tuple(child["name"] for child in actor.get("children", ()) if child.get("name"))
         self.history, self.inject_findings = list(history), inject_findings
         self.searched, self.web_sources = None, []
         self.research_model, self.research_effort = research_model, research_effort

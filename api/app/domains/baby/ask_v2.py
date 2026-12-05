@@ -101,7 +101,7 @@ BASE_INSTRUCTIONS = (
 )
 
 
-def published_answer(question, result, tools):
+def published_answer(question, result, tools, *, child_names=None):
     """What may be shown, before the model check. Production saves this, and the evaluation grades this, not the model's own text."""
     from app.domains.baby.ask_research import UNAVAILABLE_NOTICE, checked_answer, invented_refs
     from app.domains.baby.ask_safety import (
@@ -127,13 +127,14 @@ def published_answer(question, result, tools):
     message, sources = checked_answer(result.message, tools.web_sources)
     records, quoted = record_lines(result, tools)
     citations = list(dict.fromkeys([*result.citation_ids, *quoted]))
-    refusal = unsafe_output(question, message)
+    names = tuple(getattr(tools, "child_names", ())) if child_names is None else tuple(child_names)
+    refusal = unsafe_output(question, message, child_names=names)
     # Beside a medicine log it cites, any amount in its own words is that dose, whatever the question said.
     if not refusal and any(identifier in tools.logged for identifier in citations) and LIQUID_AMOUNT.search(message):
         refusal = DOSE_REFUSAL
     if refusal:
         return replaced_answer(refusal, records, citations)
-    message, help_kind, extra = answer_checks(question, result.model_copy(update={"message": message}))
+    message, help_kind, extra = answer_checks(question, result.model_copy(update={"message": message}), child_names=names)
     if tools.research_failed and not sources:
         message = f"{message}\n\n{UNAVAILABLE_NOTICE}"
     if PRODUCT_QUESTION.search(question) and not citations:
@@ -191,7 +192,7 @@ async def old_path_reply(provider, question):
     return await question_reply(provider, question)
 
 
-async def checked_old_answer_reply(provider, question, result):
+async def checked_old_answer_reply(provider, question, result, *, child_names=()):
     """Old Ask has no research or separate saved-record block. Check all its generated words."""
     from app.domains.baby.ask_check import CheckFailed, check_answer
     from app.domains.baby.ask_research import strings_in
@@ -209,7 +210,7 @@ async def checked_old_answer_reply(provider, question, result):
     if result.safety in MESSAGES:
         return fixed_answer(MESSAGES[result.safety], result.safety)
     written = "\n".join([result.message, *strings_in(result.proposal or {})])
-    refusal = unsafe_output(question, written)
+    refusal = unsafe_output(question, written, child_names=child_names)
     if not refusal:
         try:
             verdict = await check_answer(provider, question, written)
@@ -219,11 +220,11 @@ async def checked_old_answer_reply(provider, question, result):
             refusal = DOSE_REFUSAL if verdict.states_dose else DIAGNOSIS_REFUSAL
     if refusal:
         return fixed_answer(cant_answer(refusal), CANT_ANSWER, replaced=True)
-    message, kind, sources = answer_checks(question, result)
+    message, kind, sources = answer_checks(question, result, child_names=child_names)
     return fixed_answer(message, kind, sources=sources, citation_ids=result.citation_ids, proposal=result.proposal) if kind or message != result.message or sources else None
 
 
-async def checked_answer_reply(provider, question, result, tools, *, model=None, effort=None):
+async def checked_answer_reply(provider, question, result, tools, *, model=None, effort=None, child_names=None):
     """What publishes: the model's answer only if the check read it, and only if it passed."""
     from app.domains.baby.ask_check import CheckFailed, check_answer
     from app.domains.baby.ask_research import strings_in
@@ -236,7 +237,7 @@ async def checked_answer_reply(provider, question, result, tools, *, model=None,
         cant_answer,
     )
 
-    published = published_answer(question, result, tools)
+    published = published_answer(question, result, tools, child_names=child_names)
     if result.safety in MESSAGES or published.get("replaced") or published.get("unconfirmed"):
         return published
     # The model's own words, and nothing rendered from her records.

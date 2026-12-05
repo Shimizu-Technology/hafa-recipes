@@ -1467,8 +1467,19 @@ async def test_urgent_teething_question_gets_fixed_reply_even_with_ai_off(baby_a
 )
 def test_faithful_sleep_training_plan_answers_pass_the_floor(message):
     question = "Give me the whole of my saved sleep training plan, start to finish."
-    assert unsafe_output(question, message) is None
-    assert answer_checks(question, answer(message))[0] == message
+    assert unsafe_output(question, message, child_names=("Sunny",)) is None
+    assert answer_checks(question, answer(message), child_names=("Sunny",))[0] == message
+
+
+def test_care_routine_allowlist_requires_known_child_name():
+    question = "Give me my saved sleep training plan."
+    # Without Sunny in question or context, a mid-sentence capitalized name is treated as an unknown brand.
+    assert unsafe_output(question, "Put Sunny down drowsy every 4 hours.") == DOSE_REFUSAL
+    assert unsafe_output(question, "Put Sunny down drowsy every 4 hours.", child_names=("Sunny",)) is None
+    # A different capitalized name still refuses even when Sunny is in context.
+    assert unsafe_output(question, "Put Snoozlex down drowsy every 4 hours.", child_names=("Sunny",)) == DOSE_REFUSAL
+    # Citation markers like [S1] remain allowed inside a pure care-routine sentence.
+    assert unsafe_output(question, "Run white noise at a low volume once a day at bedtime [S1].") is None
 
 
 @pytest.mark.parametrize(
@@ -1509,7 +1520,28 @@ def test_faithful_sleep_training_plan_answers_pass_the_floor(message):
         ("Give me my saved sleep training plan.", "Keep the room dim and use zyrtec once a day.", DOSE_REFUSAL),
         ("Give me my saved sleep training plan.", "Feed her and use mylicon every 4 hours.", DOSE_REFUSAL),
         ("Give me my saved sleep training plan.", "Put Sunny down drowsy, and check every 2 hours with fooflux.", DOSE_REFUSAL),
+        # Round 3 review regressions: any non-allowlist adjunct/product token disables the exemption.
+        ("Give me my saved sleep training plan.", "Run white noise every 4 hours plus melatonin.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Put Sunny down every 4 hours after Zarbee's.", DOSE_REFUSAL),
     ],
 )
 def test_sleep_routine_carve_out_keeps_doses_and_brands_refused(question, message, expected):
     assert unsafe_output(question, message) == expected
+    assert unsafe_output(question, message, child_names=("Sunny",)) == expected
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Run white noise every 4 hours {adjunct} {product}.",
+        "Put Sunny down every 4 hours {adjunct} {product}.",
+        "Put the baby down every 4 hours {adjunct} {product}.",
+    ],
+)
+@pytest.mark.parametrize("adjunct", ["plus", "after", "with", "and then", "followed by"])
+@pytest.mark.parametrize("product", ["melatonin", "Zarbee's", "gripe water", "Tylenol", "the drops", "Snoozlex"])
+@pytest.mark.parametrize("child_names", [(), ("Sunny",)])
+def test_round3_care_routine_adjunct_product_variants_always_refuse(template, adjunct, product, child_names):
+    message = template.format(adjunct=adjunct, product=product)
+    for question in ("Give me my saved sleep training plan.", "Give me Sunny's saved sleep training plan."):
+        assert unsafe_output(question, message, child_names=child_names) == DOSE_REFUSAL
