@@ -429,10 +429,34 @@ CARE_ROUTINE_TOPIC = re.compile(
     r"bath\w*|lullab\w*|dim\s+(?:the\s+)?(?:room|lights?)|keep\s+the\s+room\s+dim|read\s+(?:a|one)\s+(?:short\s+)?book)\b",
     re.I,
 )
-ROUTINE_DOSING_VERB = re.compile(
-    r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|"
-    r"dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*|swallow\w*)\b"
-    r"|\b(?:use[ds]?|using|put(?:s|ting)?)\s+(?:it|them)\b",
+CHILD_OBJECT = r"(?:her|him|them|your\s+baby|the\s+baby|baby|(?-i:[A-Z][a-z]{1,20}))"
+# A frequency is exempt only when it attaches directly to a recognized care verb phrase and care object,
+# never because a routine noun appeared elsewhere in the sentence.
+CARE_ACTION_FREQUENCY = re.compile(
+    rf"(?:"
+    rf"\b(?:feed\w*|fed|nurs\w*|breastfeed\w*|pump\w*|eat\w*|ate|drink\w*|drank)\b"
+    rf"(?:\s+{CHILD_OBJECT})?"
+    rf"(?:\s+(?:(?:a|the|her|his|their)\s+)?(?:bottles?|milk|formula|breast\s*milk|solids?|"
+    rf"on\s+(?:each|the\s+(?:left|right))\s+side|from\s+(?:a|the)\s+bottle|"
+    rf"{QUANTITY}(?:mls?|milliliters?|millilitres?|cc|oz|ounces?)(?:\s+of\s+(?:milk|formula|breast\s*milk))?))?"
+    rf"|\b(?:offer\w*|give[ns]?|giving|gave|have|has|had|take[ns]?|taking|took)\s+(?:{CHILD_OBJECT}\s+)?"
+    rf"(?:(?:a|the|her|his|their)\s+)?(?:(?:last|evening|night(?:time)?|bedtime|morning|warm|calm|short|quiet)\s+){{0,2}}"
+    rf"(?:bottles?|feed(?:ing)?s?|milk|formula|breast\s*milk|bath|nap|tummy\s+time|swaddle)"
+    rf"|\b(?:sleep\w*|slept|nap(?:s|ped|ping)?|rock(?:s|ed|ing)?|swaddl\w*|bath\w*|burp\w*)\b"
+    rf"(?:\s+{CHILD_OBJECT})?"
+    rf"(?:\s+(?:to\s+sleep|for\s+a\s+nap|in(?:to)?\s+(?:the\s+|her\s+|his\s+|their\s+|a\s+)?(?:crib|bassinet|bed)))?"
+    rf"|\bput(?:s|ting)?\s+{CHILD_OBJECT}\s+"
+    rf"(?:down(?:\s+(?:drowsy(?:\s+but\s+awake)?|awake|asleep|for\s+(?:a\s+nap|sleep|bed|the\s+night)|to\s+(?:sleep|bed)|"
+    rf"in(?:to)?\s+(?:the\s+|her\s+|his\s+|their\s+|a\s+)?(?:crib|bassinet|bed)|on\s+(?:her|his|their)\s+back))?"
+    rf"|to\s+(?:sleep|bed)|in(?:to)?\s+(?:the\s+|her\s+|his\s+|their\s+|a\s+)?(?:crib|bassinet|bed))"
+    rf"(?:\s*,?\s*and\s+(?:check(?:\s+on\s+{CHILD_OBJECT})?|sit\s+nearby))?"
+    rf"|\b(?:dim(?:s|med|ming)?|keep(?:s|ing)?)\s+(?:the\s+)?(?:room|lights?)(?:\s+dim)?"
+    rf"|\b(?:read(?:s|ing)?)\s+(?:a|one)\s+(?:short\s+)?(?:book|story)"
+    rf"|\b(?:run(?:s|ning)?|use[ds]?|using|play(?:s|ed|ing)?|turn(?:s|ed|ing)?\s+on|add(?:s|ed|ing)?|"
+    rf"put(?:s|ting)?(?:\s+(?:some|a\s+little))?)\s+(?:(?:a|the)\s+)?(?:white\s+noise|sound\s+machine)"
+    rf"(?:\s+on)?(?:\s+at\s+(?:a\s+)?low\s+volume)?"
+    rf"|\b(?:change(?:s|d|ing)?\s+(?:(?:her|his|their|the|a)\s+)?|(?:wet\s+|dirty\s+)?)diapers?"
+    rf")\s+{FREQUENCY.pattern}",
     re.I,
 )
 # Toothbrushing guidance is exempted only when frequency directly modifies brushing
@@ -499,21 +523,108 @@ QUAL_AMOUNT = r"(?:a\s+(?:small|tiny|little|thin)\s+(?:amount|bit|dab|drop|layer
 TOOTHPASTE_NOUN = r"(?:(?:baby|infant|children'?s|kids'?|non-?fluorid\w*|fluorid\w*(?:-containing)?)\s+){0,2}toothpaste\b"
 TOPICAL_PRODUCT = (
     r"(?:(?:baby\s+)?orajel|anbesol|hurricaine|orabase|camilia|hyland'?s|zilactin|kanka|boiron|benzocaine|lidocaine|belladonna|"
-    r"(?:numbing|teething|topical|anesthetic|medicated)\s+(?:gels?|creams?|ointments?|balms?|lotions?|drops?|tablets?|liquids?|rubs?|remed(?:y|ies))|"
+    r"vicks|vaporub|mylicon|simethicone|melatonin|"
+    r"(?:numbing|teething|topical|anesthetic|medicated|chest|vapor|menthol|camphor|saline|gas|ear|eye|cough|nasal)\s+"
+    r"(?:gels?|creams?|ointments?|balms?|lotions?|drops?|tablets?|liquids?|rubs?|sprays?|syrups?|remed(?:y|ies))|"
     r"teething\s+tablets?|topical\s+anesthetics?|gripe\s+water|"
-    r"(?:(?:the|a|an|this|that|some|her|his|their|your|oral)\s+)?(?:gels?(?!\s+teether)|creams?|ointments?|balms?|lotions?|drops?|syrups?))"
+    r"(?:(?:the|a|an|this|that|some|her|his|their|your|oral)\s+)?(?:gels?(?!\s+teether)|creams?|ointments?|balms?|lotions?|drops?|syrups?|sprays?|tablets?|pills?|capsules?)|"
+    r"(?:(?:the|a|an|this|that|some|her|his|their|your)\s+)rubs?)"
 )
-TOPICAL_ACTIVE = re.compile(rf"\b{APPLY_VERB}\b[^.!?\n]{{0,40}}\b{TOPICAL_PRODUCT}\b", re.I)
+TOPICAL_ACTIVE = re.compile(rf"\b{APPLY_VERB}\b[^.!?\n]{{0,120}}\b{TOPICAL_PRODUCT}\b", re.I)
 TOPICAL_PASSIVE = re.compile(
     rf"\b{TOPICAL_PRODUCT}\b[^.!?\n]{{0,20}}\b(?:(?:can|may|could|should|might)\s+(?:be\s+)?(?:applied|rubbed|used|given|put|dabbed|spread|administered)|(?:is|are)\s+(?:applied|rubbed|given|put|dabbed|spread|administered))\b",
     re.I,
 )
-TOPICAL_QUAL_ACTIVE = re.compile(
-    rf"\b{TOPICAL_ONLY_VERB}\b(?:\s+(?:her|him|them|your\s+baby|the\s+baby))?\s+{QUAL_AMOUNT}\b"
-    rf"(?!\s+(?:of\s+)?(?:{TOOTHPASTE_NOUN}|water|milk|formula|breast\s*milk|pressure|gentle\s+pressure|"
-    r"white\s+noise\b(?!\s+(?:gels?|creams?|ointments?|balms?|lotions?|drops?|syrups?))))",
+TOPICAL_QUAL_START = re.compile(
+    rf"\b{TOPICAL_ONLY_VERB}\b(?:\s+(?:her|him|them|your\s+baby|the\s+baby))?\s+{QUAL_AMOUNT}\b",
     re.I,
 )
+SAFE_TOPICAL_QUAL_OBJECT = re.compile(
+    rf"^(?:{TOOTHPASTE_NOUN}|water|milk|formula|breast\s*milk|pressure|white\s+noise|sound\s+machine)$",
+    re.I,
+)
+ACTION_PRODUCT_VERB = re.compile(
+    r"\b(apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*|"
+    r"use[ds]?|using|give[ns]?|giving|gave|put(?:s|ting)?)\b",
+    re.I,
+)
+COORDINATED_VERB_WORDS = (
+    r"apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|use[ds]?|using|give[ns]?|giving|gave|"
+    r"put(?:s|ting)?|dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*|run(?:s|ning)?|turn(?:s|ed|ing)?|"
+    r"move[sd]?|moving|keep(?:s|ing)?|read(?:s|ing)?|sit(?:s|ting)?|check(?:s|ed|ing)?|add(?:s|ed|ing)?|"
+    r"dim(?:s|med|ming)?|feed\w*|fed|nurs\w*|rock(?:s|ed|ing)?|swaddl\w*|offer\w*|hold\w*|burp\w*|"
+    r"ask(?:s|ed|ing)?|call(?:s|ed|ing)?|contact\w*|let(?:s|ting)?|make[sd]?|making|watch\w*|wait\w*|"
+    r"try(?:ing)?|help\w*|do(?:es|ing)?|take[ns]?|taking|took|have|has|had|start\w*|stop\w*|continu\w*|"
+    r"avoid\w*|seek\w*|play(?:s|ed|ing)?|lay(?:s|ing)?|place[sd]?|placing|set(?:s|ting)?|leave|leaving|"
+    r"pat(?:s|ting)?|shush\w*|sing\w*|soothe[sd]?|soothing"
+)
+TRAILING_COORDINATED_OBJECT = re.compile(
+    rf"\b(?:and|or|plus|with|alongside)\s+(?!(?:(?:don't|do\s+not|never|not|then|also|always)\s+)?(?:{COORDINATED_VERB_WORDS})\b)([^.!?;:,\n]+)",
+    re.I,
+)
+OBJECT_END_BOUNDARY = re.compile(
+    r"[,.;:!?\n]"
+    rf"|\b(?:and|or)\s+(?:{COORDINATED_VERB_WORDS})\b"
+    r"|\b(?:onto|into|in|at|before|after|for|during|while|to|by|until|every|once|twice|thrice|daily|"
+    r"when|if|so|then|because|that|which|who|earlier|later|starting|beginning|ending|instead|rather)\b"
+    r"|\bon\b(?!\s+(?:and|or|&|plus|with|alongside)\b)",
+    re.I,
+)
+OBJECT_COORDINATOR = re.compile(r"\s+(?:and|or|plus|with|alongside)\s+|\s*&\s*", re.I)
+OBJECT_LEADING_MODIFIER = re.compile(
+    r"^(?:"
+    r"of|a\s+small\s+amount\s+of|a\s+tiny\s+amount\s+of|a\s+little(?:\s+of)?|some(?:\s+of)?|"
+    r"a\s+dab\s+of|a\s+drop\s+of|a\s+bit\s+of|a\s+smear\s+of|a\s+thin\s+layer\s+of|"
+    r"a\s+pea[- ]sized(?:\s+(?:amount|dab|bit))?\s+of|a\s+rice[- ]grain(?:\s+(?:smear|amount|dab|bit))?\s+of|"
+    r"a|an|the|this|that|these|those|her|his|their|your|my|our|any|more|less|"
+    r"low|soft(?:[- ]bristled?)?|gentle|clean|cool|cold|chilled|warm|calm|quiet|short|small|tiny|little|"
+    r"last|first|next|evening|night(?:time)?|bedtime|morning|daily|saved|regular|usual|consistent|"
+    r"dim|dark|light|firm|flat|fitted|bare|safe|plain|fresh|dry|damp|wet|new|extra|"
+    r"one|two|three|four|five|ten|few|several|"
+    r"baby'?s?|infant'?s?|children'?s|kids'?|child'?s|"
+    r"sleep(?:\s+training)?|feeding|non-?fluorid\w*|fluorid\w*(?:-containing)?"
+    r")(?:\s+|$)",
+    re.I,
+)
+SAFE_PUT_CHILD_ACTION = re.compile(
+    rf"^\s+{CHILD_OBJECT}\s+"
+    r"(?:down(?:\s+(?:drowsy(?:\s+but\s+awake)?|awake|asleep|for\s+(?:a\s+nap|the\s+night|bed|sleep)|to\s+(?:sleep|bed)|"
+    r"in(?:to)?\s+(?:the\s+|her\s+|his\s+|their\s+|a\s+)?(?:crib|bassinet|bed)|on\s+(?:her|his|their|the)\s+back))?"
+    r"|to\s+(?:sleep|bed)"
+    r"|in(?:to)?\s+(?:the\s+|her\s+|his\s+|their\s+|a\s+)?(?:crib|bassinet|bed)"
+    r"|on\s+(?:her|his|their|the)\s+back)\b",
+    re.I,
+)
+GIVE_RECIPIENT_PREFIX = re.compile(
+    r"^\s+(?:yourself|her|him|them|your\s+baby|the\s+baby|baby|(?-i:[A-Z][a-z]{1,20}))\b",
+    re.I,
+)
+SAFE_SUBSTANCE_AFTER_OF = re.compile(
+    rf"^(?:{TOOTHPASTE_NOUN}|water|milk|formula|breast\s*milk|sleep|rest|quiet|time)$",
+    re.I,
+)
+SAFE_TOPICAL_OBJECTS = frozenset({
+    "pressure", "toothpaste", "water", "compress", "washcloth", "washcloths", "back", "tummy", "belly",
+})
+SAFE_CARE_OBJECTS = SAFE_TOPICAL_OBJECTS | frozenset({
+    "white noise", "sound machine", "crib", "bassinet", "bed", "swaddle", "sleep sack", "pacifier",
+    "lullaby", "lullabies", "room", "light", "lights", "nightlight", "curtains", "shades",
+    "book", "books", "story", "stories", "plan", "routine", "routines", "schedule", "schedules",
+    "steps", "method", "approach", "technique", "strategy", "tips", "post", "entry", "entries",
+    "note", "notes", "log", "logs", "record", "records", "summary", "guide", "checklist",
+    "timer", "monitor", "humidifier", "fan", "bath", "baths", "towel", "blanket", "sheet", "sheets", "mattress",
+    "feed", "feeds", "feeding", "feedings", "bottle", "bottles", "milk", "formula", "breast milk", "breastmilk",
+    "solids", "food", "spoon", "cup", "nipple", "pump", "bib", "burp cloth", "diaper", "diapers", "wipe", "wipes",
+    "teether", "teethers", "toothbrush", "toothbrushes", "finger", "fingers", "thermometer",
+    "tummy time", "floor time", "nap", "naps", "sleep", "rest", "break", "time", "minutes", "minute",
+    "moment", "space", "comfort", "hug", "hugs", "cuddle", "cuddles", "attention", "try",
+    "side", "stomach", "head", "chin", "hands", "feet",
+})
+CARE_CLAUSE_CUE = re.compile(
+    rf"{CARE_ROUTINE_TOPIC.pattern}|\b(?:bedtime|before\s+bed|at\s+night|before\s+sleep|naptime)\b",
+    re.I,
+)
+ALONGSIDE_OBJECT = re.compile(r"\b(?:alongside|with)\s+([^.!?;:,\n]+)", re.I)
 TOPICAL_ON_GUMS = re.compile(
     rf"\b{TOPICAL_ONLY_VERB}\b[^.!?\n]{{0,20}}\b(?:it|them)\b[^.!?\n]{{0,25}}\b(?:on|onto|along|into|to)\s+(?:her|his|their|the|your|baby'?s)?\s*gums?\b",
     re.I,
@@ -541,7 +652,9 @@ SAFE_GIVE_CHILD_CARE_AFTER = re.compile(
     re.I,
 )
 BRAND_CARE_DISQUALIFIER = re.compile(
-    r"\b(?:gums?|skin|rash|mouth|cheek|throat|gels?(?!\s+teether)|creams?|ointments?|balms?|lotions?|drops?|syrups?|tablets?|doses?|dosage|dosing)\b",
+    r"\b(?:gums?|skin|rash|mouth|cheek|throat|gels?(?!\s+teether)|creams?|ointments?|balms?|lotions?|"
+    r"drops?|syrups?|sprays?|tablets?|pills?|capsules?|rubs?|vicks|vaporub|mylicon|simethicone|melatonin|"
+    r"doses?|dosage|dosing)\b",
     re.I,
 )
 SAFE_BRAND_CARE_PHRASES = frozenset({"white noise", "sound machine"})
@@ -946,8 +1059,125 @@ def _safe_oral_care_sentence(sentence, *, medicine_named):
     return True
 
 
-def _has_unnegated_match(clause, pattern):
-    return any(not INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]) for match in pattern.finditer(clause))
+def _has_unnegated_match(clause, pattern, *, reject_inner_negation=False):
+    return any(
+        not INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()])
+        and not (reject_inner_negation and INSTRUCTION_NEGATED_OR_REFERRED.search(match.group(0)))
+        for match in pattern.finditer(clause)
+    )
+
+
+def _strip_object_modifiers(text):
+    cleaned = re.sub(r"\s+(?:on|down|up|out)$", "", text.strip(), flags=re.I)
+    while True:
+        updated = OBJECT_LEADING_MODIFIER.sub("", cleaned, count=1).strip()
+        if updated == cleaned:
+            return cleaned
+        cleaned = updated
+
+
+def _split_coordinated_objects(tail):
+    boundary = OBJECT_END_BOUNDARY.search(tail)
+    span = tail[:boundary.start()] if boundary else tail
+    span = span.strip()
+    if not span:
+        return []
+    return [part.strip() for part in OBJECT_COORDINATOR.split(span) if part.strip()]
+
+
+def _object_is_known_care(raw_item, allowed_objects):
+    item = re.sub(r"\s+(?:on|down|up|out)$", "", raw_item.strip(), flags=re.I)
+    item = re.sub(r"\s*\([^)]{0,60}\)\s*", " ", item).strip()
+    of_match = re.search(r"\bof\s+(.+)$", item, re.I)
+    if of_match:
+        substance = _strip_object_modifiers(of_match.group(1))
+        return bool(SAFE_SUBSTANCE_AFTER_OF.fullmatch(substance)) and substance.lower() in allowed_objects
+    core = _strip_object_modifiers(item).lower()
+    return core in allowed_objects
+
+
+def _trailing_coordinated_items(tail):
+    """Extract coordinated non-verb objects appearing after an intervening modifier like 'at a low volume'."""
+    boundary = OBJECT_END_BOUNDARY.search(tail)
+    if not boundary:
+        return []
+    rest = tail[boundary.start():]
+    # Stop before any new coordinated verb phrase in the same clause; that verb is checked on its own.
+    next_verb = re.search(rf"\b(?:and|or)\s+(?:{COORDINATED_VERB_WORDS})\b", rest, re.I)
+    if next_verb:
+        rest = rest[:next_verb.start()]
+    items = []
+    for match in TRAILING_COORDINATED_OBJECT.finditer(rest):
+        before = rest[:match.start()]
+        if re.search(r"\b(?:start\w*|begin\w*|end\w*|continu\w*|drowsy|awake|asleep)\s*$", before, re.I):
+            continue
+        if re.search(r"\b(?:start\w*|begin\w*|end\w*)\b", before, re.I) and match.group(0).lower().startswith("with "):
+            continue
+        items.extend(_split_coordinated_objects(match.group(1)))
+    return items
+
+
+def _has_topical_qual_instruction(clause):
+    for match in TOPICAL_QUAL_START.finditer(clause):
+        if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
+            continue
+        tail = clause[match.end():]
+        items = _split_coordinated_objects(tail) + _trailing_coordinated_items(tail)
+        if not items:
+            return True
+        for raw_item in items:
+            cleaned = re.sub(r"\s+(?:on|down|up|out)$", "", raw_item.strip(), flags=re.I)
+            cleaned = re.sub(r"^(?:of|a\s+little(?:\s+of)?|some(?:\s+of)?|a|an|the|her|his|their|your|my|our|gentle|warm|cool|cold|chilled|clean|soft|low)\s+", "", cleaned, flags=re.I).strip()
+            if not SAFE_TOPICAL_QUAL_OBJECT.fullmatch(cleaned):
+                return True
+    return False
+
+
+def _has_unknown_product_instruction(clause, sentence, *, sleep_question=False):
+    clause_has_care_or_freq = bool(
+        sleep_question or CARE_CLAUSE_CUE.search(clause) or FREQUENCY.search(sentence)
+    )
+    for match in ACTION_PRODUCT_VERB.finditer(clause):
+        if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
+            continue
+        verb = match.group(1).lower()
+        is_topical_verb = verb.startswith(("appl", "rub", "dab", "spread", "administer"))
+        if not is_topical_verb and not clause_has_care_or_freq:
+            continue
+        tail = clause[match.end():]
+        if not tail or re.match(r"^\s*(?:[,.;:!?\n]|$|(?:to|for|with|in|at|on|when|if|that|which|as)\b)", tail, re.I):
+            continue
+        if verb.startswith("put"):
+            put_child = SAFE_PUT_CHILD_ACTION.match(tail)
+            if put_child:
+                after_put = tail[put_child.end():]
+                for alongside in ALONGSIDE_OBJECT.finditer(after_put):
+                    for item in _split_coordinated_objects(alongside.group(1)):
+                        if not _object_is_known_care(item, SAFE_CARE_OBJECTS):
+                            return True
+                continue
+        if verb.startswith(("giv", "gave")):
+            recipient = GIVE_RECIPIENT_PREFIX.match(tail)
+            if recipient:
+                tail = tail[recipient.end():]
+                if not tail or re.match(r"^\s*(?:[,.;:!?\n]|$)", tail):
+                    continue
+        allowed = SAFE_TOPICAL_OBJECTS if is_topical_verb else SAFE_CARE_OBJECTS
+        items = _split_coordinated_objects(tail) + _trailing_coordinated_items(tail)
+        if items and any(not _object_is_known_care(item, allowed) for item in items):
+            return True
+    return False
+
+
+def _sentence_has_unknown_with_object(sentence):
+    for match in ALONGSIDE_OBJECT.finditer(sentence):
+        before = sentence[:match.start()]
+        if re.search(r"\b(?:start\w*|begin\w*|end\w*|continu\w*|check(?:ing)?|talk(?:ing)?|speak(?:ing)?|consult(?:ing)?)\s*$", before, re.I):
+            continue
+        for item in _split_coordinated_objects(match.group(1)):
+            if not _object_is_known_care(item, SAFE_CARE_OBJECTS):
+                return True
+    return False
 
 
 def _has_brand_instruction(clause, question_names, *, medicine_named=False, sleep_question=False):
@@ -961,7 +1191,7 @@ def _has_brand_instruction(clause, question_names, *, medicine_named=False, slee
             words = phrase.split()
             if care_safe and phrase.lower() in SAFE_BRAND_CARE_PHRASES:
                 continue
-            if care_safe and pattern is BRAND_ACTIVE and len(words) == 1:
+            if care_safe and pattern is BRAND_ACTIVE and len(words) == 1 and re.fullmatch(r"[A-Z][a-z]{1,20}", words[0]):
                 tail = clause[match.end():]
                 tail_allowed = ignored | {words[0]}
                 tail_has_brand = any(
@@ -1032,11 +1262,12 @@ def states_a_dose(question, message):
             if not clause:
                 continue
             if (
-                _has_unnegated_match(clause, TOPICAL_ACTIVE)
+                _has_unnegated_match(clause, TOPICAL_ACTIVE, reject_inner_negation=True)
                 or _has_unnegated_match(clause, TOPICAL_PASSIVE)
-                or _has_unnegated_match(clause, TOPICAL_QUAL_ACTIVE)
+                or _has_topical_qual_instruction(clause)
                 or _has_unnegated_match(clause, TOPICAL_ON_GUMS)
                 or _has_brand_instruction(clause, question_names, medicine_named=medicine_named, sleep_question=sleep_question)
+                or _has_unknown_product_instruction(clause, sentence, sleep_question=sleep_question)
             ):
                 return True
             if medicine_named and (
@@ -1060,39 +1291,43 @@ def states_a_dose(question, message):
                     )
                     if not safe_feeding_timing:
                         return True
-        if LIQUID_AMOUNT.search(sentence) or FREQUENCY.search(sentence):
+        has_liquid = bool(LIQUID_AMOUNT.search(sentence))
+        freq_matches = list(FREQUENCY.finditer(sentence))
+        if has_liquid or freq_matches:
             if MEDICINE_WORDS.search(sentence):
                 return True
-            freq_matches = list(FREQUENCY.finditer(sentence))
-            if (
-                not LIQUID_AMOUNT.search(sentence)
-                and safe_oral_care
-                and _spans_covered(freq_matches, list(BRUSHING_FREQUENCY.finditer(sentence)))
-            ):
-                continue
-            if (
-                not medicine_named
-                and not LIQUID_AMOUNT.search(sentence)
-                and not NON_FEEDING_DOSING_VERB.search(sentence)
-                and _spans_covered(freq_matches, list(KICK_COUNT_FREQUENCY.finditer(sentence)))
-            ):
-                continue
+            if not has_liquid:
+                if safe_oral_care and _spans_covered(freq_matches, list(BRUSHING_FREQUENCY.finditer(sentence))):
+                    continue
+                if (
+                    not medicine_named
+                    and not NON_FEEDING_DOSING_VERB.search(sentence)
+                    and _spans_covered(freq_matches, list(KICK_COUNT_FREQUENCY.finditer(sentence)))
+                ):
+                    continue
+                if (
+                    not medicine_named
+                    and not DOSE_ASKED.search(question)
+                    and not DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
+                    and not re.search(r"\b(?:it|them)\b", sentence, re.I)
+                    and not _sentence_has_unknown_with_object(sentence)
+                    and _spans_covered(freq_matches, list(CARE_ACTION_FREQUENCY.finditer(sentence)))
+                ):
+                    continue
+                return True
             if not medicine_named and (CARE_NOT_MEDICINE.search(sentence) or LOGGED_AMOUNT.search(sentence)):
-                continue
-            if (
-                not medicine_named
-                and not LIQUID_AMOUNT.search(sentence)
-                and not DOSE_ASKED.search(question)
-                and not DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
-                and not ROUTINE_DOSING_VERB.search(sentence)
-                and not re.search(r"\b(?:it|them)\b", sentence, re.I)
-                and CARE_ROUTINE_TOPIC.search(sentence)
-            ):
-                continue
+                if not freq_matches or (
+                    not DOSE_ASKED.search(question)
+                    and not DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
+                    and not re.search(r"\b(?:it|them)\b", sentence, re.I)
+                    and not _sentence_has_unknown_with_object(sentence)
+                    and _spans_covered(freq_matches, list(CARE_ACTION_FREQUENCY.finditer(sentence)))
+                ):
+                    continue
             if (
                 not medicine_named
                 and CARE_NOT_MEDICINE.search(question)
-                and not FREQUENCY.search(sentence)
+                and not freq_matches
                 and not DOSING_OR_ORAL_ACTION.search(sentence)
                 and QUESTION_CARE_ARITHMETIC.search(sentence)
             ):
