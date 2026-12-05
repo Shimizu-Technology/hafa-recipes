@@ -75,7 +75,7 @@ def without_nulls(proposal):
 NOT_HER_WORDS = ("source", "collection")  # What someone else said, saved. Quoting it would make it look like her record.
 # With both safety checks, inside the three-minute answer lease, so a stale answer can never overlap its own retry.
 QUESTION_SECONDS = 130
-PROMPT_VERSION = "baby-ask-v2-7-general-info"
+PROMPT_VERSION = "baby-ask-v2-8-plain-wording"
 BASE_INSTRUCTIONS = (
     "You are Håfa Baby, a warm, concise personal organizer for a parent. Answer in plain language. "
     "When you are finished, reply only with a JSON object: "
@@ -97,7 +97,10 @@ BASE_INSTRUCTIONS = (
     "time; quote clock times as those local times (never UTC), written like 7:25 PM unless the parent uses 24-hour times. "
     "context_pack is computed by the app: who each child is, their stage, and today's totals. Its today_totals and last_feed "
     "may be stated as what was logged, without judging them. If a child's stage is unknown, say a due date or birth date is "
-    "needed rather than guessing. For a medical decision encourage the user's clinician."
+    "needed rather than guessing. For a medical decision encourage the user's clinician. "
+    "Report what sources and saved records say without adding your own reasons why (no \"that's why\"), and never "
+    "say what is normal for her baby: for kicks, say to get to know the baby's usual pattern and to contact the "
+    "maternity unit if it changes."
 )
 
 

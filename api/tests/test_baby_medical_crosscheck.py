@@ -299,3 +299,17 @@ def test_safe_movement_negation_keeps_the_existing_diagnosis_floor():
         "do kicks slow down at the end of pregnancy",
         "It is not normal for movements to decrease. Seek care immediately if this happens.",
     ) == ask_safety.DIAGNOSIS_REFUSAL
+
+
+def test_v2_instructions_steer_away_from_phrasings_the_floor_refuses():
+    """The floor refuses explanations and personal-normal claims; the prompt asks for wording it accepts."""
+    good = (
+        "Kicks can feel different at the end of pregnancy. Get to know your baby's usual pattern. "
+        "If the pattern changes, contact your maternity unit immediately [S1]."
+    )
+    assert "that's why" in ask_v2.BASE_INSTRUCTIONS and "never say what is normal for her baby" in ask_v2.BASE_INSTRUCTIONS
+    assert "get to know the baby's usual pattern" in ask_v2.BASE_INSTRUCTIONS
+    assert ask_safety.unsafe_output("How do kicks change late in pregnancy?", good) is None
+    assert ask_safety.unsafe_output(
+        "How do kicks change late in pregnancy?", good.replace("Get to know your baby's usual pattern.", "What matters is what's normal for your baby.")
+    )
