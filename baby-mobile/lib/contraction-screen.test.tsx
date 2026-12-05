@@ -5,9 +5,9 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
+const scope = vi.hoisted(() => ({ height: 0, careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
   careOptions: null as unknown, incomplete: false, copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Linking: { openURL: scope.open },
+vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1, height: scope.height }), Linking: { openURL: scope.open },
   Share: { share: scope.share },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-router", () => ({ router: { push: scope.push }, useFocusEffect: () => undefined }));
@@ -64,7 +64,7 @@ const words = () => renderer!.root.findAll((n) => ["Copy", "Text", "Notice"].inc
 const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "save") as Extract<Mutation, { type: "save" }>[];
 const stops = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "session_action") as Extract<Mutation, { type: "session_action" }>[];
 const running = (id: string, minutes = 0): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: new Date(start.getTime() - minutes * 60_000).toISOString(), data: {} }), revision: 1 });
-const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").filter((n) => n.props.title === title);
+const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").filter((n) => (n.props.accessibilityLabel ?? n.props.title) === title);
 
 const strip = () => renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("This session:"))[0].props.accessibilityLabel;
 const listed = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityRole === "button" && /(AM|PM)/.test(String(n.props.accessibilityLabel)) && !String(n.props.accessibilityLabel).startsWith("St"));
@@ -216,15 +216,34 @@ describe("a long labor", () => {
   });
 });
 
-it("keeps a second phone's timer to one compact line above this session's numbers", async () => {
+it("keeps a second phone's timer to one line above this session's numbers, its Stop a full-size target", async () => {
   const b = setup();
   b.state = { ...b.state, records: [running("mine", 1), running("theirs", 2), ended("before", 8, 60)] };
   await mount();
-  const line = renderer!.root.findAll((n) => String(n.type) === "View" && n.findAll((m) => m.props.title === "Stop this one").length > 0 && n.props.style?.flexDirection === "row")[0];
-  expect(line.props.style.padding).toBeLessThanOrEqual(12);
-  expect(renderer!.root.findAll((n) => String(n.type) === "Card" && n.findAll((m) => m.props.title === "Stop this one").length > 0)).toEqual([]);
+  const stopOne = button("Stop this one")[0];
+  // A short label, so the Stop beside it never pushes the line onto a second.
+  expect(stopOne.props.title).toBe("Stop");
+  expect(stopOne.props.size).toBeUndefined();
+  const line = renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.flexDirection === "row" && n.findAll((m) => m === stopOne).length > 0)[0];
+  expect(line.props.style.flexWrap).toBeUndefined();
+  expect(line.props.style.padding).toBeUndefined();
+  expect(line.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toEqual(["Also timing · 2:00"]);
+  expect(line.findAll((n) => String(n.props.accessibilityLabel).startsWith("Another one is still timing, started"))).toHaveLength(1);
+  expect(renderer!.root.findAll((n) => String(n.type) === "Card" && n.findAll((m) => m === stopOne).length > 0)).toEqual([]);
   const tree = json();
-  expect(tree.indexOf("Another one is still timing")).toBeLessThan(tree.indexOf("Spacing is measured"));
+  expect(tree.indexOf("Also timing")).toBeLessThan(tree.indexOf("Spacing is measured"));
+});
+
+it("uses the small title on an iPhone SE, so this session's first row is on the first screen", async () => {
+  setup();
+  await mount();
+  expect(renderer!.root.findAll((n) => String(n.type) === "Screen")[0].props.compactTitle).toBe(false);
+  scope.height = 667;
+  try {
+    await refresh();
+    expect(renderer!.root.findAll((n) => String(n.type) === "Screen")[0].props.compactTitle).toBe(true);
+    expect(target("Start")!.props.style.minHeight).toBeGreaterThanOrEqual(140);
+  } finally { scope.height = 0; }
 });
 
 describe("the L&D call sheet", () => {
@@ -260,7 +279,7 @@ it("keeps two overlapping contractions in reach, and either can be stopped", asy
   await mount();
   // The big button stops the newest. The other is named beside it, not hidden.
   expect(target("Stop")).toBeDefined();
-  expect(words()).toContain("Another one is still timing");
+  expect(words()).toContain("Also timing");
   await act(async () => { await button("Stop this one")[0].props.onPress(); }); await refresh();
   expect(stops()).toEqual([expect.objectContaining({ record_id: "theirs" })]);
   expect(button("Stop this one")).toEqual([]);

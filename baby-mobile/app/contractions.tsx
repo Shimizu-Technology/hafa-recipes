@@ -88,7 +88,7 @@ export default function Contractions() {
   let room = 30 - Math.min(session.length, 30);
   const older = earlier.flatMap((one) => { const shown = one.slice(0, Math.max(0, room)); room -= shown.length; return shown.length ? [shown] : []; });
   const listed = (gap: ReturnType<typeof withGaps>[number]) => <SessionRow key={gap.record.id} gap={gap} at={friendlyTime(gap.record.occurred_at, minute, timeZone)} now={now} />;
-  return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back
+  return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back compactTitle={small}
     action={<HeaderAction title="Help" onPress={() => router.push("/help")} />}>
     {/* The timer, what to do before any math, and this session's numbers, together on the first screen. */}
     <View style={{ gap: small ? 8 : 12 }}>
@@ -102,13 +102,15 @@ export default function Contractions() {
       {!!guidance && <Notice>{guidance}</Notice>}
       <SyncStatus />
       {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}
-      {others.map((row) => <View key={row.id} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, padding: 10, borderRadius: radii.card, backgroundColor: c.tile }}>
-        <View style={{ flex: 1, minWidth: 140 }}>
-          <Copy kind="label">Another one is still timing</Copy>
-          <Copy numeric kind="small" tone="muted">{`Started ${friendlyTime(row.occurred_at, minute, timeZone)} · ${secondsWords((now.getTime() - new Date(row.occurred_at).getTime()) / 1000)}`}</Copy>
-        </View>
-        <Button secondary title="Stop this one" onPress={() => void stop(row)} />
-      </View>)}
+      {others.map((row) => {
+        const seconds = (now.getTime() - new Date(row.occurred_at).getTime()) / 1000;
+        return <View key={row.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 16, borderRadius: radii.card, backgroundColor: c.tile }}>
+          <View accessible accessibilityLabel={`Another one is still timing, started ${friendlyTime(row.occurred_at, minute, timeZone)}, ${secondsWords(seconds)}`} style={{ flex: 1 }}>
+            <Copy numeric kind="label">{`Also timing · ${clockWords(seconds)}`}</Copy>
+          </View>
+          <Button secondary title="Stop" accessibilityLabel="Stop this one" maxFontSizeMultiplier={1.3} onPress={() => void stop(row)} />
+        </View>;
+      })}
       <StatStrip stats={sessionStats(session)} />
       {/* Being offline already has its one calm line, up top. */}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}

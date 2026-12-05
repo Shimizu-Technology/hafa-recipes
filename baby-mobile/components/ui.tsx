@@ -316,6 +316,7 @@ export function Screen({
   numericSubtitle = false,
   titleKind = "title",
   wrapTitle = false,
+  compactTitle = false,
   nativeHeader: nativeHeaderOverride,
   back = false,
   close = false,
@@ -336,6 +337,8 @@ export function Screen({
   titleKind?: "title" | "heading";
   /** Long screen titles wrap in the scrolling content instead of the native large-title label. */
   wrapTitle?: boolean;
+  /** The bar's small title instead of the large one, for a screen whose first view has no room to spare. */
+  compactTitle?: boolean;
   /** Independent RN modals must keep their own title and top safe area. */
   nativeHeader?: boolean;
   /** Show the Håfa Baby mark above the title (welcome and first-run screens). */
@@ -421,7 +424,7 @@ export function Screen({
     <SafeAreaView collapsable={false} edges={nativeHeader ? ["left", "right"] : ["top", "left", "right"]} style={{ flex: 1, backgroundColor: grouped ? c.groupedBackground : c.background }}>
       {nativeHeader && <Stack.Screen options={{ title: titleKind === "heading" ? "Entry" : title, headerShown: true,
         // An empty title is a bare bar (a page whose content leads with its own heading).
-        headerLargeTitle: titleKind !== "heading" && !wrapTitle && !!title,
+        headerLargeTitle: titleKind !== "heading" && !wrapTitle && !compactTitle && !!title,
         ...(grouped && action ? { headerRight: () => action } : {}),
         headerLeft: close || (back && !router.canGoBack())
           ? () => <HeaderAction title={close ? "Close" : "Back"}
