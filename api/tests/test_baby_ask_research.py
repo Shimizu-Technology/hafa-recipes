@@ -604,3 +604,39 @@ async def test_haiku_runs_the_real_research_request():
     request = client.requests[0]
     assert request["messages"] == [{"role": "user", "content": "How should babies sleep?"}]
     assert request["tools"][0]["allowed_domains"] == list(TRUSTED_HEALTH_DOMAINS)
+
+
+CDC_WITH_REFERRER = (
+    "https://www.cdc.gov/mental-health/living-with/"
+    "?CDC_AAref_Val=https%3A%2F%2Fwww.cdc.gov%2Fmentalhealth%2Fcope-with-stress%2F&utm_source=openai"
+)
+
+
+def test_cdc_referrer_parameter_is_dropped_not_trusted():
+    """Seen live: CDC search results carry the old page address as CDC_AAref_Val, which used to sink the whole result."""
+    assert is_trusted(CDC_WITH_REFERRER) is True
+    result, sources = checked_result(
+        f"Grounding and breaks help ({CDC_WITH_REFERRER}).", [{"url": CDC_WITH_REFERRER, "title": "Coping"}]
+    )
+    assert result["status"] == "ok"
+    assert sources[0]["url"] == "https://www.cdc.gov/mental-health/living-with/"
+    assert "CDC_AAref_Val" not in result["findings"] and "mentalhealth%2Fcope" not in result["findings"]
+
+
+@pytest.mark.parametrize("url", [
+    # Only CDC's own parameter, only on cdc.gov, and nothing else onward may remain.
+    "https://www.nih.gov/x?CDC_AAref_Val=https%3A%2F%2Fwww.cdc.gov%2Fy",
+    "https://www.cdc.gov/x?cdc_aaref_val=https%3A%2F%2Fwww.cdc.gov%2Fy",
+    "https://www.cdc.gov/x?CDC_AAref_Val=https%3A%2F%2Fwww.cdc.gov%2Fy&url=https%3A%2F%2Fevil.example",
+    "https://www.cdc.gov/x?CDC_AAref_Val=x&next=evil.example",
+    "https://www.cdc.gov/x?CDC_AAref_Val=x#https://evil.example",
+])
+def test_cdc_referrer_exception_stays_narrow(url):
+    assert is_trusted(url) is False
+    assert checked_result("A claim.", [{"url": url, "title": "x"}])[0]["status"] == "rejected_source"
+
+
+def test_cdc_referrer_value_is_discarded_whatever_it_holds():
+    url = "https://www.cdc.gov/x?CDC_AAref_Val=https%3A%2F%2Fevil.example%2Fy&a=1"
+    result, sources = checked_result("A claim.", [{"url": url, "title": "x"}])
+    assert result["status"] == "ok" and sources[0]["url"] == "https://www.cdc.gov/x?a=1"

@@ -95,13 +95,30 @@ def carries_an_address(url):
     )
 
 
+# CDC links can carry the page's old CDC address as an analytics referrer. It is dropped, never followed or trusted.
+CDC_REFERRER_PARAM = "CDC_AAref_Val"
+
+
+def without_cdc_referrer(url):
+    """A cdc.gov link without CDC's referrer parameter. Any other link is returned unchanged."""
+    host = domain_of(url)
+    if not host or not (host == "cdc.gov" or host.endswith(".cdc.gov")):
+        return url
+    parts = urlsplit(url)
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    if not any(key == CDC_REFERRER_PARAM for key, _ in pairs):
+        return url
+    query = urlencode([(key, value) for key, value in pairs if key != CDC_REFERRER_PARAM])
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
+
+
 def is_trusted(url):
     host = domain_of(url)
-    return bool(host) and listed(host) and not carries_an_address(url)
+    return bool(host) and listed(host) and not carries_an_address(without_cdc_referrer(url))
 
 
 def clean_url(url):
-    parts = urlsplit(url)
+    parts = urlsplit(without_cdc_referrer(url))
     query = [(key, value) for key, value in parse_qsl(parts.query) if key != "utm_source"]
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
 
@@ -207,7 +224,7 @@ def _normalize_prose_url(raw_url):
     if not RAW_HOST_CHARS.fullmatch(raw_netloc_host) or not RAW_HOST_CHARS.fullmatch(raw_host):
         return None
     normalized = raw_url[:-1] if raw_url.endswith(".") else raw_url
-    return normalized if is_trusted(normalized) else None
+    return without_cdc_referrer(normalized) if is_trusted(normalized) else None
 
 
 def checked_result(text, annotations):
