@@ -115,7 +115,7 @@ describe("Håfa Baby care widget target", () => {
         return project;
       };
       const versions = (project) => Object.values(project.pbxXCBuildConfigurationSection())
-        .map((entry) => entry?.buildSettings).filter((settings) => settings?.PRODUCT_NAME === `"${TARGET_NAME}"`)
+        .map((entry) => entry?.buildSettings).filter((settings) => settings?.PRODUCT_NAME?.replaceAll('"', "") === TARGET_NAME)
         .map(({ MARKETING_VERSION, CURRENT_PROJECT_VERSION }) => [MARKETING_VERSION, CURRENT_PROJECT_VERSION]);
       const targetNames = (project) => Object.values(project.pbxNativeTargetSection()).filter((target) => target?.isa)
         .map((target) => target.name.replaceAll('"', ""));
@@ -124,6 +124,13 @@ describe("Håfa Baby care widget target", () => {
       const refreshed = prebuild({ buildNumber: "8", version: "1.3.0" });
       expect(targetNames(refreshed)).toEqual(["App", TARGET_NAME]);
       expect(versions(refreshed)).toEqual([['"1.3.0"', '"8"'], ['"1.3.0"', '"8"']]);
+
+      // pod install rewrites the project the way Xcode does, with no quotes around plain names and values.
+      writeFileSync(projectFile, readFileSync(projectFile, "utf8").replace(/"(HafaBabyCareWidget|1\.3\.0|8)"/g, "$1"));
+      expect(readFileSync(projectFile, "utf8")).toMatch(/PRODUCT_NAME = HafaBabyCareWidget;/);
+      const afterPods = prebuild({ buildNumber: "9", version: "1.4.0" });
+      expect(targetNames(afterPods)).toEqual(["App", TARGET_NAME]);
+      expect(versions(afterPods)).toEqual([['"1.4.0"', '"9"'], ['"1.4.0"', '"9"']]);
       expect(readFileSync(join(platformProjectRoot, TARGET_NAME, "HafaBabyCareBundle.swift")).length).toBeGreaterThan(0);
     } finally {
       rmSync(directory, { recursive: true, force: true });

@@ -110,7 +110,8 @@ function applyTargetBuildSettings(project, { bundleIdentifier, buildNumber, vers
   const developmentTeam = findDevelopmentTeam(project);
   for (const entry of Object.values(project.pbxXCBuildConfigurationSection())) {
     const settings = entry?.buildSettings;
-    if (settings?.PRODUCT_NAME !== `"${TARGET_NAME}"`) continue;
+    // node-xcode writes the name in quotes and CocoaPods rewrites it without them.
+    if (settings?.PRODUCT_NAME?.replaceAll('"', "") !== TARGET_NAME) continue;
     settings.APPLICATION_EXTENSION_API_ONLY = "YES";
     settings.CLANG_ENABLE_MODULES = "YES";
     settings.CODE_SIGN_ENTITLEMENTS = `"${TARGET_NAME}/${ENTITLEMENTS_FILE}"`;
