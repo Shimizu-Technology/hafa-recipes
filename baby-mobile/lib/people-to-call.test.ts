@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_PEOPLE, addPerson, callLines, callSheetLines, changePerson, contactRoute, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination,
+  MAX_PEOPLE, addPerson, callLines, callSheetLines, canAddPerson, changePerson, contactRoute, draftHere, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination,
   peopleOn, peopleProblem, peopleToSend, removePerson, samePeople, savedPeople, toggleOnSheet, withPeopleDraft,
 } from "./contacts";
 import type { Bootstrap, DeviceState, People, Person } from "./models";
@@ -37,6 +37,10 @@ describe("Help and the call sheet", () => {
     expect(callSheetLines(withList(list([clinic, sheih, hospital], ["s", "c"])), today).map((line) => line.heading)).toEqual(["Dr. Sheih", "Dr. Sheih’s clinic"]);
     expect(callSheetLines(withList(list([clinic, sheih, hospital])), today)).toEqual([]);
   });
+  it("shows a name with no number as text, and a call button only with a number", () => {
+    const lines = callLines(withList(list([{ id: "d", name: "Dr. Sheih", call: true, role: "doctor" }, { id: "e", note: "Clinic", call: true, role: "doctor_after_hours" }])), today);
+    expect(lines.map((line) => [line.heading, line.note, line.contact.phone])).toEqual([["Dr. Sheih", undefined, undefined], ["", "Clinic", undefined]]);
+  });
   it("asks for people to call only while the list is empty", () => {
     expect(nextContactPrompt(withList(list([])), today, () => true)).toEqual({ title: "Add people to call", open: "people" });
     expect(nextContactPrompt(withList(list([hospital])), today, () => true)).toBeNull();
@@ -45,11 +49,15 @@ describe("Help and the call sheet", () => {
 
 describe("changing the list", () => {
   const three = list([clinic, sheih, hospital], ["c"]);
-  it("adds up to eight, each with a call button, and edits only the one she's in", () => {
+  it("adds up to eight of her own besides the doctor and delivery entries, and edits only the one she's in", () => {
     const added = addPerson(three, "n");
     expect(added.entries.at(-1)).toEqual({ id: "n", name: "", phone: "", note: "", call: true });
-    const full = list(Array.from({ length: MAX_PEOPLE }, (_, i) => ({ id: `p${i}`, name: `P${i}`, call: false })));
+    const mine = Array.from({ length: MAX_PEOPLE }, (_, i): Person => ({ id: `p${i}`, name: `P${i}`, call: false })), full = list([...mine, clinic, sheih, hospital]);
+    expect(canAddPerson(list([...mine.slice(1), clinic, sheih, hospital]))).toBe(true);
+    expect(canAddPerson(full)).toBe(false);
     expect(addPerson(full, "x")).toBe(full);
+    expect(peopleProblem(full, full)).toBe("");
+    expect(peopleProblem(list([...mine, { id: "p9", name: "P9", call: false }]), full)).toMatch(/Up to 8 people/);
     expect(changePerson(three, "s", { note: "Labor at night" }).entries.map((one) => one.note)).toEqual([clinic.note, "Labor at night", hospital.note]);
   });
   it("moves up and down, and not past either end", () => {
@@ -67,12 +75,18 @@ describe("changing the list", () => {
   it("removing someone takes them off the call sheet too", () => {
     expect(removePerson(three, "c")).toEqual(list([sheih, hospital], []));
   });
-  it("says what stops a save, by name", () => {
-    expect(peopleProblem(three)).toBe("");
-    expect(peopleProblem(list([{ id: "a", name: " ", phone: "", call: false }]))).toMatch(/name or a number/);
-    expect(peopleProblem(list([{ ...sheih, phone: "soon" }]))).toMatch(/^Dr. Sheih: That number doesn’t look right/);
-    expect(peopleProblem(list([{ ...hospital, phone: "", call: true }]))).toMatch(/^Guam Memorial: add a number for the call button/);
-    expect(peopleProblem(list([{ ...hospital, call: false, phone: "" }]))).toBe("");
+  it("says what stops a save, by name, only about someone she changed", () => {
+    const none = list([]);
+    expect(peopleProblem(three, three)).toBe("");
+    expect(peopleProblem(list([{ id: "a", name: " ", phone: "", call: false }]), none)).toMatch(/name or a number/);
+    expect(peopleProblem(list([{ ...sheih, phone: "soon" }]), none)).toMatch(/^Dr. Sheih: That number doesn’t look right/);
+    // With no number, a call button just doesn't show.
+    expect(peopleProblem(list([{ ...hospital, phone: "", call: true }]), none)).toBe("");
+    // An entry an older build emptied, or a name with no number, doesn't stop her saving anything else.
+    const emptied: Person = { id: "doctor", note: "Clinic", call: true, role: "doctor" }, saved = list([emptied, { ...sheih, phone: "soon" }]);
+    expect(peopleProblem(changePerson(saved, "doctor", { call: false }), saved)).toBe("Each person needs a name or a number. Remove any you don’t need.");
+    expect(peopleProblem(addPerson(saved, "n"), saved)).toMatch(/name or a number/);
+    expect(peopleProblem(changePerson(addPerson(saved, "n"), "n", { name: "Mom" }), saved)).toBe("");
   });
   it("sends what she typed cleaned up like any number, and never a role", () => {
     expect(peopleToSend(list([{ id: "a", name: " Mom ", phone: "671‑555‑0150", note: " ", call: true, role: "doctor" }], ["a", "gone"]))).toEqual(
@@ -87,6 +101,14 @@ describe("when someone else saved first", () => {
     const mine = changePerson(addPerson(base, "mom"), "mom", { name: "Mom", phone: "671-555-0150" });
     const theirs = list([{ ...clinic, phone: "671-555-0111" }, sheih], ["c", "s"]);
     expect(mergedPeople(base, mine, theirs)).toEqual(list([{ ...clinic, phone: "671-555-0111" }, sheih, { id: "mom", name: "Mom", phone: "671-555-0150", note: "", call: true }], ["c", "s"]));
+  });
+  it("for someone they both changed, only the fields she changed are hers, so the other phone's new number stays", () => {
+    const mine = changePerson(base, "c", { note: "Before 5 only" });
+    const merged = mergedPeople(base, mine, list([{ ...clinic, phone: "671-555-0111" }, sheih, hospital], ["c"]));
+    expect(merged.entries[0]).toEqual({ ...clinic, phone: "671-555-0111", note: "Before 5 only" });
+    // And the other way round: her number over their note.
+    const other = mergedPeople(base, changePerson(base, "c", { phone: "671-555-0122" }), list([{ ...clinic, note: "Weekdays" }, sheih, hospital], ["c"]));
+    expect(other.entries[0]).toEqual({ ...clinic, phone: "671-555-0122", note: "Weekdays" });
   });
   it("her own edit wins for that person, and her order and call sheet win when she changed them", () => {
     const mine = moveOnSheet(toggleOnSheet(movePerson(changePerson(base, "s", { note: "Nights" }), "g", -1), "g"), "g", -1);
@@ -108,9 +130,18 @@ describe("where a list is saved", () => {
     expect(contactRoute(started, peopleDestination(withList(list([clinic]))))).toEqual({ via: "care", to: started });
     expect(contactRoute(started, peopleDestination(withList(list([clinic]), { space_id: null, epoch: null, shared: false })))).toEqual({ via: "stranded" });
     expect(contactRoute(started, peopleDestination(account({ care_contacts: { space_id: "f", revision: 3, shared: true } })))).toEqual({ via: "stranded" });
-    const state = { bootstrap: { generation: 2 } } as DeviceState, draft = { generation: 2, to: started, base: list([clinic]), people: list([clinic, sheih]) };
+    const state = { bootstrap: { ...withList(list([clinic])), generation: 2 } } as DeviceState, draft = { generation: 2, to: started, base: list([clinic]), people: list([clinic, sheih]) };
     expect(withPeopleDraft(state, draft, 2).peopleDraft).toEqual(draft);
     expect(withPeopleDraft({ ...state, peopleDraft: draft }, { ...draft, people: list([clinic]) }, 2).peopleDraft).toBeUndefined();
     expect(withPeopleDraft(state, draft, 3)).toBe(state);
+  });
+  it("never shows or keeps a draft once she saves somewhere else, such as after leaving the family", () => {
+    const family = { ...withList(list([clinic])), generation: 2 }, started = peopleDestination(family)!, draft = { generation: 2, to: started, base: list([clinic]), people: list([{ ...clinic, note: "Secret" }]) };
+    expect(draftHere(draft, family)).toBe(true);
+    expect(draftHere({ ...draft, to: { ...started, revision: 9 } }, family)).toBe(true);
+    const left = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), generation: 2 };
+    expect(draftHere(draft, left)).toBe(false);
+    expect(draftHere(draft, { ...family, generation: 3 })).toBe(false);
+    expect(withPeopleDraft({ bootstrap: left, peopleDraft: draft } as DeviceState, draft, 2).peopleDraft).toBeUndefined();
   });
 });

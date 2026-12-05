@@ -1,6 +1,6 @@
 import * as Crypto from "expo-crypto";
 import { View } from "react-native";
-import { MAX_PEOPLE, addPerson, changePerson, moveOnSheet, movePerson, removePerson, toggleOnSheet } from "../lib/contacts";
+import { MAX_PEOPLE, addPerson, canAddPerson, changePerson, moveOnSheet, movePerson, removePerson, toggleOnSheet } from "../lib/contacts";
 import type { People, Person, PersonRole } from "../lib/models";
 import { Button, Card, Choice, Copy, Field } from "@/components/ui";
 
@@ -32,9 +32,9 @@ export function PeopleToCall({ people, roles, change, whoSees }: { people: Peopl
         <Button variant="destructive" title="Remove" accessibilityLabel={`Remove ${named(one, index)}`} onPress={() => change((list) => removePerson(list, one.id))} />
       </View>
     </Card>)}
-    {people.entries.length < MAX_PEOPLE
+    {canAddPerson(people)
       ? <Button secondary size="lg" icon="add" title="Add someone to call" onPress={() => { const id = Crypto.randomUUID(); change((list) => addPerson(list, id)); }} />
-      : <Copy kind="small" tone="muted">{`Up to ${MAX_PEOPLE} people fit here.`}</Copy>}
+      : <Copy kind="small" tone="muted">{`Up to ${MAX_PEOPLE} people fit here, besides the doctor and delivery numbers.`}</Copy>}
     {sheet.length > 1 && <View style={{ gap: 8 }}>
       <Copy kind="label">Contraction call sheet order</Copy>
       {sheet.map((one, index) => <View key={one.id} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>

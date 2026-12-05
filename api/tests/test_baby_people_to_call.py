@@ -58,6 +58,10 @@ def test_the_made_list_has_every_number_and_starts_the_contraction_timer_with_th
     assert made({"delivery": GMH})["call_sheet"] == ["delivery"], "with no doctor, the delivery place, as before #905"
 
 
+def test_a_name_without_a_number_is_listed_without_a_call_button():
+    assert made({"doctor": {"name": "Dr. Sheih"}})["entries"] == [{"id": "doctor", "name": "Dr. Sheih", "note": "Office hours", "call": False, "role": "doctor"}]
+
+
 def test_roles_stay_with_their_entries_and_the_doctor_and_delivery_follow_them():
     saved = relisted({"doctor": SHEIH, "delivery": GMH}, [HOSPITAL, SHEIH_CELL, CLINIC, {"id": "mom", "name": "Mom", "phone": "671-555-0150", "call": True}],
                      ["doctor", "doctor-after-hours"])
@@ -76,13 +80,26 @@ def test_an_older_builds_change_lands_in_the_entry_it_means():
     assert renamed["doctor"] == {"name": "Sheih OB", "phone": "671-555-0100", "after_hours_phone": "671-555-0199"}
     late = patched(saved, {"doctor": {"after_hours_phone": "671-555-0222"}})["people"]["entries"][1]
     assert late == {**SHEIH_CELL, "phone": "671-555-0222", "role": "doctor_after_hours"}
+    # Clearing a contact clears its fields; the entry, its note and its place stay, and it comes back into the same one.
     cleared = patched(saved, {"delivery": None})
-    assert [one["id"] for one in cleared["people"]["entries"]] == ["doctor", "doctor-after-hours"] and "delivery" not in cleared
+    assert cleared["people"]["entries"][2] == {"id": "delivery", "note": HOSPITAL["note"], "call": False, "role": "delivery"} and "delivery" not in cleared
+    again = patched(cleared, {"delivery": {"name": "GMH", "phone": "671-555-0103"}})
+    assert again["people"]["entries"][2] == {**HOSPITAL, "name": "GMH", "role": "delivery"}
     # A contact nobody holds the role for comes back as a new entry, at the end, off the call sheet.
-    added = patched(cleared, {"delivery": {"name": "GMH", "phone": "671-555-0103"}})
+    unheld = relisted(saved, [CLINIC, SHEIH_CELL], ["doctor"])
+    added = patched(unheld, {"delivery": {"name": "GMH", "phone": "671-555-0103"}})
     assert added["people"]["entries"][-1] == {"id": "delivery", "name": "GMH", "phone": "671-555-0103", "note": "Where you plan to deliver",
                                               "call": True, "role": "delivery"}
-    assert added["people"]["call_sheet"] == ["doctor", "doctor-after-hours"]
+    assert added["people"]["call_sheet"] == ["doctor"]
+
+
+def test_an_older_build_clearing_a_number_keeps_the_entry_its_note_and_its_place():
+    """A tagged doctor entry with a number and a note and no name: an older build clears the number."""
+    listed = {"doctor": {"phone": "671-555-0100"}, "people": people({"id": "doctor", "phone": "671-555-0100", "note": "Clinic, office hours", "call": True, "role": "doctor"},
+                                                                   sheet=["doctor"])}
+    cleared = patched(listed, {"doctor": {"phone": None}})
+    assert cleared["people"] == people({"id": "doctor", "note": "Clinic, office hours", "call": True, "role": "doctor"}, sheet=["doctor"])
+    assert "doctor" not in cleared, "an older build sees no doctor"
 
 
 def test_same_named_entries_both_follow_an_older_rename():
@@ -92,11 +109,10 @@ def test_same_named_entries_both_follow_an_older_rename():
 
 
 @pytest.mark.parametrize(("listed", "why"), [
-    (people(*({"id": f"p{n}", "name": f"P{n}", "call": False} for n in range(9))), "more than 8"),
+    (people(*({"id": f"p{n}", "name": f"P{n}", "call": False} for n in range(13))), "more than 12"),
     (people({"id": "a", "name": "A"}, {"id": "a", "name": "B"}), "the same id twice"),
     (people({"id": "a", "name": "A"}, sheet=["b"]), "someone not on the list"),
     (people({"id": "a", "name": "A"}, sheet=["a", "a"]), "someone twice on the sheet"),
-    (people({"id": "a", "note": "Emergencies"}), "no name or number"),
     (people({"id": "a", "phone": "soon"}), "a number that can't be dialled"),
     (people({"id": "a", "name": "A", "note": "line\nbreak"}), "a note with a line break"),
     (people({"id": "a b", "name": "A"}), "an id with a space"),
@@ -188,7 +204,35 @@ async def test_older_builds_keep_working_against_a_saved_list(baby_api, family):
         ("Sheih OB", "671-555-0111", CLINIC["note"]), ("Dr. Sheih", "671-555-0222", "Emergencies"), ("Guam Memorial", "671-555-0103", HOSPITAL["note"])]
     assert listed["people"]["call_sheet"] == ["doctor", "doctor-after-hours"] and listed["revision"] == 4
     cleared = await change(baby_api, kami, 4, family, delivery=None)
-    assert [one["id"] for one in cleared.json()["people"]["entries"]] == ["doctor", "doctor-after-hours"] and "delivery" not in cleared.json()["contacts"]
+    assert cleared.json()["people"]["entries"][2] == {"id": "delivery", "note": HOSPITAL["note"], "call": False, "role": "delivery"}
+    assert "delivery" not in cleared.json()["contacts"]
+    # A newer build sends that emptied entry back as it is, and that's fine; someone new with nothing isn't.
+    back = await change(baby_api, leon, 5, family, people=cleared.json()["people"])
+    assert back.status_code == 200, back.text
+    empty = await change(baby_api, leon, 6, family, people=people(*back.json()["people"]["entries"], {"id": "new", "note": "Spare"}))
+    assert empty.status_code == 422 and (await family_row(baby_api, family)).contacts_revision == 6
+
+
+CUSTOM = [{"id": f"p{n}", "name": f"Person {n}", "phone": f"671-555-02{n:02}", "call": True} for n in range(8)]
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_eight_people_she_added_plus_the_four_role_entries_and_no_more(baby_api, family):
+    kami, leon = await both_parents(baby_api, family)
+    full = await change(baby_api, kami, 0, family, people=people(*CUSTOM))
+    assert full.status_code == 200, full.text
+    ninth = await change(baby_api, kami, 1, family, people=people(*CUSTOM, {"id": "p8", "name": "Person 8", "call": False}))
+    assert ninth.status_code == 422 and (await family_row(baby_api, family)).contacts_revision == 1
+    # An older build adds a doctor: that's a role entry, so it's allowed beyond the eight.
+    assert (await older(baby_api, leon, doctor={"name": "Dr. Sheih", "phone": "671-555-0100"})).status_code == 200
+    listed = (await state(baby_api, "other"))["care_contacts"]
+    assert len(listed["people"]["entries"]) == 9 and listed["people"]["entries"][-1]["role"] == "doctor"
+    # Which a newer build can send back as it is, but not with a ninth of hers beside it.
+    again = await change(baby_api, kami, 2, family, people=listed["people"])
+    assert again.status_code == 200, again.text
+    more = await change(baby_api, kami, 3, family, people=people(*again.json()["people"]["entries"], {"id": "p8", "name": "Person 8", "call": False}))
+    assert more.status_code == 422
 
 
 @needs_database
@@ -206,6 +250,21 @@ async def test_a_parents_own_list_seeds_the_family_with_the_others_numbers_added
     assert [one["id"] for one in shown["people"]["entries"]] == ["doctor", "mom", "delivery"], "her list, and the delivery place it didn't have"
     assert shown["contacts"] == {"doctor": own_list["doctor"], "delivery": GMH}, "the list has the say on the doctor it holds"
     assert shown["revision"] == 0 and shown["seed"]
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_a_full_own_list_seeded_with_the_partners_doctor_stays_within_the_cap(baby_api, family):
+    kami, _ = await both_parents(baby_api, family)
+    async with baby_api.sessions() as db:
+        for owner, contacts in (("owner", {"people": people(*CUSTOM, sheet=["p0"])}), ("other", {"doctor": SHEIH})):
+            member = await db.get(BabyMembership, owner)
+            member.profile = {**member.profile, "contacts": contacts}
+        await db.commit()
+    shown = (await state(baby_api, "other"))["care_contacts"]
+    assert [one.get("role") for one in shown["people"]["entries"]] == [None] * 8 + ["doctor", "doctor_after_hours"]
+    saved = await change(baby_api, kami, 0, family, people=shown["people"])
+    assert saved.status_code == 200, saved.text
 
 
 @needs_database

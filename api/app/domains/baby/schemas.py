@@ -129,12 +129,14 @@ class CareLineChange(CareLine):
 
 
 PERSON_ID = r"^[A-Za-z0-9_-]{1,40}$"
+# People she added; the doctor's and delivery's office and after-hours entries (contacts.py) don't count.
 MAX_PEOPLE = 8
+MAX_ENTRIES = MAX_PEOPLE + 4
 
 
 class Person(CareContact):
-    """One of the people to call: a name, a number, when to call them, and whether Help shows a call button. Either
-    the name or the number may be missing, not both. `role` is the API's, so it's read back and never taken."""
+    """One of the people to call: a name, a number, when to call them, and whether Help shows a call button. Someone
+    new needs a name or a number (contacts.py). `role` is the API's, so it's read back and never taken."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     id: str = Field(pattern=PERSON_ID)
@@ -147,18 +149,12 @@ class Person(CareContact):
     def plain_note(cls, value):
         return (no_control_characters(value.strip()) or None) if isinstance(value, str) else value
 
-    @model_validator(mode="after")
-    def something_to_call(self):
-        if not self.name and not self.phone:
-            raise ValueError("Each person needs a name or a number")
-        return self
-
 
 class PeopleToCall(DomainModel):
     """The whole list, in order, and which of them the contraction timer shows, in its order."""
 
-    entries: list[Person] = Field(max_length=MAX_PEOPLE)
-    call_sheet: list[Annotated[str, Field(pattern=PERSON_ID)]] = Field(default_factory=list, max_length=MAX_PEOPLE)
+    entries: list[Person] = Field(max_length=MAX_ENTRIES)
+    call_sheet: list[Annotated[str, Field(pattern=PERSON_ID)]] = Field(default_factory=list, max_length=MAX_ENTRIES)
 
     @model_validator(mode="after")
     def ids_line_up(self):

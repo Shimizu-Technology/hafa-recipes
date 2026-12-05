@@ -118,6 +118,17 @@ describe("leaving a family, or being removed", () => {
     expect(pendingRecords(edited).map((r) => r.id)).toContain("new-care");
     expect(pendingRecords(withoutFamily(edited, family, uuid)).map((r) => r.id)).not.toContain("new-care");
   });
+  it("drops numbers typed for the family's contacts and the family's list a draft holds, and keeps her own", () => {
+    const to = (space_id: string | null) => ({ kind: space_id ? "family" as const : "personal" as const, space_id, epoch: null, revision: 2 });
+    const people = { entries: [{ id: "c", name: "Clinic", phone: "671-555-0100", note: "Secret", call: true }], call_sheet: [] };
+    const familyDrafts = { ...before(), peopleDraft: { generation: 1, to: to(family), base: people, people }, contactDraft: { generation: 1, to: to(family), edits: { doctor: { phone: "671-555-0111" } } } };
+    const next = withoutFamily(familyDrafts, family, uuid);
+    expect(next.peopleDraft).toBeUndefined();
+    expect(next.contactDraft).toBeUndefined();
+    expect(JSON.stringify(next)).not.toContain("Secret");
+    const own = { ...before(), peopleDraft: { generation: 1, to: to(null), base: people, people }, contactDraft: { generation: 1, to: to(null), edits: { doctor: { phone: "671-555-0111" } } } };
+    expect(withoutFamily(own, family, uuid)).toMatchObject({ peopleDraft: own.peopleDraft, contactDraft: own.contactDraft });
+  });
   it("tells her, and doesn't call it a tap", () => {
     const notice = withoutFamily(before(), family, uuid).feedNotices![0];
     expect(notice).toMatch(/no longer in this family/i);

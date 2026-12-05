@@ -17,6 +17,7 @@ vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Notice: "Notice",
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer], useToast: () => f.toast }));
 import ProfileDetails from "../app/profile";
+import { withoutFamily } from "./outbox";
 
 // Leon's list as the API made it from his old doctor and delivery, before anyone changed it.
 const clinic = { id: "doctor", name: "Dr. Sheih", phone: "671-555-0100", note: "Office hours", call: true, role: "doctor" };
@@ -106,6 +107,47 @@ it("on a 409 keeps every change, shows theirs too, and saves against what's ther
   expect(again.expected_revision).toBe(4);
   expect(again.people.entries.map((one: any) => [one.id, one.note])).toEqual([["doctor", "Office hours"], ["doctor-after-hours", "Emergencies"], ["delivery", "Where you plan to deliver"], ["tita", null]]);
   expect(again.people.call_sheet).toEqual(["doctor"]);
+});
+
+const values = () => view.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.value);
+const personal = (people: object) => ({ ...f.boot, spaces: [], care_contacts: { space_id: null, epoch: null, revision: 0, shared: false, contacts: {}, people } });
+
+it("after leaving the family, none of its numbers or notes show, and the draft is gone from this phone", async () => {
+  await type("When to call", 1, "Only if bleeding");
+  await act(async () => view.unmount());
+  expect(f.people.people.entries[1].note).toBe("Only if bleeding");
+  // The phone sees she's left: the family's rows go, and so does every draft for its contacts.
+  const left = withoutFamily({ version: 1, bootstrap: f.boot, drafts: {}, records: [], imports: [], outbox: [], peopleDraft: f.people } as any, "f", () => "u");
+  expect(left.peopleDraft).toBeUndefined();
+  f.boot = personal({ entries: [], call_sheet: [] }); f.people = left.peopleDraft;
+  await act(async () => { view = create(<ProfileDetails />); });
+  const shown = JSON.stringify(values());
+  for (const secret of ["671-555-0100", "671-555-0199", "671-555-0103", "Only if bleeding", "Office hours"]) expect(shown).not.toContain(secret);
+  expect(f.people).toBeUndefined();
+});
+
+it("doesn't show or keep a family draft still on the phone once she saves somewhere else", async () => {
+  await type("When to call", 1, "Only if bleeding");
+  await act(async () => view.unmount());
+  f.boot = personal({ entries: [], call_sheet: [] });
+  await act(async () => { view = create(<ProfileDetails />); });
+  expect(JSON.stringify(values())).not.toContain("Only if bleeding");
+  await act(async () => view.unmount());
+  expect(f.people).toBeUndefined();
+  await act(async () => { view = create(<ProfileDetails />); });
+});
+
+it("saves her name and an unrelated change with someone on the list an older build emptied", async () => {
+  f.boot = { ...f.boot, care_contacts: care(3, { entries: [{ id: "doctor", note: "Clinic", call: true, role: "doctor" }, hospital], call_sheet: ["doctor"] }) };
+  await act(async () => view.unmount());
+  await act(async () => { view = create(<ProfileDetails />); });
+  await type("Your name", 0, "Leon S");
+  await type("When to call", 1, "Where we’re delivering");
+  f.careContacts.mockImplementation(async (body: any) => care(4, body.people));
+  await press("Save");
+  expect(notice()).toEqual([]);
+  expect(f.careContacts.mock.calls[0][0].people.entries[0]).toEqual({ id: "doctor", name: null, phone: null, note: "Clinic", call: true });
+  expect(f.profile).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Leon S" }), 2);
 });
 
 it("keeps the changes on this phone and sends nothing once the API no longer keeps a list or the record moved", async () => {

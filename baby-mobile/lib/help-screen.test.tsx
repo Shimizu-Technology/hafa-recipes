@@ -82,6 +82,12 @@ it("with the people to call, keeps 911 first and shows everyone in their order, 
   await press("Call Dr. Sheih\n671-555-0199");
   expect(mock.open).toHaveBeenLastCalledWith("tel:6715550199");
 });
+it("shows a name with no number as text, with no call button, wherever its call button was left", async () => {
+  await signedIn({ contacts: { doctor: { name: "Dr. Sheih" } }, care_contacts: { space_id: null, revision: 2, shared: false,
+    people: { entries: [{ id: "doctor", name: "Dr. Sheih", note: "Office hours", call: true, role: "doctor" }], call_sheet: ["doctor"] } }, children: [expecting] });
+  expect(copy()).toEqual(expect.arrayContaining(["Dr. Sheih", "Office hours"]));
+  expect(buttons().some((n) => n.props.title.includes("Sheih"))).toBe(false);
+});
 it("asks for people to call, not a doctor, once the API keeps a list and it's empty", async () => {
   await signedIn({ contacts: {}, care_contacts: { space_id: null, revision: 0, shared: false, people: { entries: [], call_sheet: [] } }, children: [expecting] });
   expect(quiet()).toEqual(["Add people to call"]);

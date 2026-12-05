@@ -24,6 +24,7 @@ from app.domains.baby.attachments import router as attachments_router
 from app.domains.baby.chat import router as chat_router
 from app.domains.baby.contacts import KEYS as CONTACT_KEYS
 from app.domains.baby.contacts import (
+    Refused,
     contacts_for,
     kept,
     legacy_changes,
@@ -575,7 +576,11 @@ async def change_contacts(body: CareContactsChange, user: User, db: Database, ge
         raise HTTPException(409, {"code": "contacts_changed", **current.body()})
     if body.people is not None:
         people = body.people.model_dump(mode="json")
-        saved = await save(db, member, current, relisted(current.contacts, people["entries"], people["call_sheet"]))
+        try:
+            listed = relisted(current.contacts, people["entries"], people["call_sheet"])
+        except Refused as refused:
+            raise HTTPException(422, str(refused)) from None
+        saved = await save(db, member, current, listed)
     else:
         changes = {key: None if (contact := getattr(body, key)) is None else contact.model_dump(mode="json", exclude_unset=True)
                    for key in body.model_fields_set & set(CONTACT_KEYS)}

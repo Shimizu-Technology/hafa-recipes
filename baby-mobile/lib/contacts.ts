@@ -142,27 +142,34 @@ export function withContactDraft(state: DeviceState, draft: ContactDraft | null,
   return draft && Object.keys(draft.edits).length ? { ...rest, contactDraft: draft } : rest;
 }
 
+/** People she added. The entries standing for the doctor's and delivery's numbers (`role`) don't count. */
 export const MAX_PEOPLE = 8;
-/** What stops one person saving, said about them by name. */
-export function personProblem({ name, phone, note, call }: Person) {
+const added = (people: People) => people.entries.filter((one) => !one.role).length;
+/** What stops one person saving, said about them by name. With no number, a call button just doesn't show. */
+export function personProblem({ name, phone, note }: Person) {
   const who = name?.trim() || "Someone", typed = phone?.trim() ?? "";
   if (!name?.trim() && !typed) return "Each person needs a name or a number. Remove any you don’t need.";
   if (typed && phoneProblem(typed)) return `${who}: ${phoneProblem(typed)}`;
-  if (call && !typed) return `${who}: add a number for the call button, or turn the call button off.`;
   return control.test(name?.trim() ?? "") || control.test(note?.trim() ?? "") ? `${who}: that has a line break or hidden character in it. Try typing it again.` : "";
 }
-export const peopleProblem = (people: People) =>
-  people.entries.length > MAX_PEOPLE ? `Up to ${MAX_PEOPLE} people fit here. Remove one to save.` : people.entries.map(personProblem).find(Boolean) ?? "";
+/** What stops this save, looking only at the people she changed or added since `base`, so nobody else's entry can block it. */
+export function peopleProblem(people: People, base: People) {
+  if (added(people) > MAX_PEOPLE) return `Up to ${MAX_PEOPLE} people fit here. Remove one to save.`;
+  const before = new Map(base.entries.map((one) => [one.id, one]));
+  return people.entries.filter((one) => !samePerson(one, before.get(one.id))).map(personProblem).find(Boolean) ?? "";
+}
 /** One person as it's sent: cleaned up like any number, blanks as nothing. The role is the API's, so it isn't sent. */
 const personToSend = ({ id, name, phone, note, call }: Person): Person =>
   ({ id, name: name?.trim() || null, phone: phone ? plainPhone(phone) || null : null, note: note?.trim() || null, call });
 export const peopleToSend = (people: People): People =>
   ({ entries: people.entries.map(personToSend), call_sheet: people.call_sheet.filter((id) => people.entries.some((one) => one.id === id)) });
 export const samePeople = (a: People, b: People) => JSON.stringify(peopleToSend(a)) === JSON.stringify(peopleToSend(b));
+const samePerson = (a?: Person, b?: Person) => JSON.stringify(a && personToSend(a)) === JSON.stringify(b && personToSend(b));
 
 /* Her edits, each a whole new list. */
 export const newPerson = (id: string): Person => ({ id, name: "", phone: "", note: "", call: true });
-export const addPerson = (people: People, id: string): People => people.entries.length >= MAX_PEOPLE ? people : { ...people, entries: [...people.entries, newPerson(id)] };
+export const canAddPerson = (people: People) => added(people) < MAX_PEOPLE;
+export const addPerson = (people: People, id: string): People => canAddPerson(people) ? { ...people, entries: [...people.entries, newPerson(id)] } : people;
 export const changePerson = (people: People, id: string, change: Partial<Person>): People =>
   ({ ...people, entries: people.entries.map((one) => one.id === id ? { ...one, ...change } : one) });
 export const removePerson = (people: People, id: string): People =>
@@ -179,15 +186,26 @@ export const moveOnSheet = (people: People, id: string, by: -1 | 1): People => (
 export const toggleOnSheet = (people: People, id: string): People =>
   ({ ...people, call_sheet: people.call_sheet.includes(id) ? people.call_sheet.filter((one) => one !== id) : [...people.call_sheet, id] });
 
+const personFields = ["name", "phone", "note", "call"] as const;
+/** Someone she edited, over their newer entry: only the fields she changed are hers, so the other phone's other edits stay. */
+function editedOver(base: Person, mine: Person, theirs: Person): Person {
+  const was = personToSend(base), have = personToSend(mine);
+  return { ...theirs, ...Object.fromEntries(personFields.filter((field) => have[field] !== was[field]).map((field) => [field, mine[field]])) };
+}
 /**
- * Her changes over someone else's newer list (`theirs`), both made from `base`: a person she changed, added or removed is
- * as she left them and anyone else as they are now, and one she removed that they've changed since comes back, so nobody's
- * typing is lost. The order and the call sheet are hers if she changed them, otherwise theirs.
+ * Her changes over someone else's newer list (`theirs`), both made from `base`: someone she added is hers, someone she
+ * edited has her changed fields over their newest, someone she removed is gone unless they've changed them since, and
+ * anyone else is as they are now, so nobody's typing is lost and no number goes back to an older one. The order and the
+ * call sheet are hers if she changed them, otherwise theirs.
  */
 export function mergedPeople(base: People, mine: People, theirs: People): People {
   const index = (people: People) => new Map(people.entries.map((one) => [one.id, one])), was = index(base), have = index(mine), now = index(theirs),
-    same = (a?: Person, b?: Person) => JSON.stringify(a && personToSend(a)) === JSON.stringify(b && personToSend(b)),
-    pick = (id: string) => same(have.get(id), was.get(id)) ? now.get(id) : have.get(id) ?? (same(now.get(id), was.get(id)) ? undefined : now.get(id)),
+    pick = (id: string) => {
+      const b = was.get(id), m = have.get(id), t = now.get(id);
+      if (samePerson(m, b)) return t;
+      if (!m) return samePerson(t, b) ? undefined : t;
+      return b && t ? editedOver(b, m, t) : m;
+    },
     order = (people: People, kept: Map<string, Person>) => JSON.stringify(people.entries.map((one) => one.id).filter((id) => kept.has(id))),
     ids = order(mine, was) !== order(base, have) ? [...have.keys(), ...now.keys()] : [...now.keys(), ...have.keys()],
     entries = [...new Set(ids)].map(pick).filter((one): one is Person => !!one),
@@ -200,11 +218,19 @@ export function mergedPeople(base: People, mine: People, theirs: People): People
  */
 export interface PeopleDraft { generation: number; to: ContactDestination; base: People; people: People }
 export const peopleDestination = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => peopleOn(bootstrap) ? contactDestination(bootstrap) : null;
-/** Only into the account generation that started it, and only while it differs from where it started. */
+/**
+ * A draft is only ever shown on the record it was started for: once that isn't where she saves (she left the family, or
+ * a different one), what it holds is someone else's, so it's neither shown nor saved, and the next change starts again.
+ */
+export const draftHere = (draft: PeopleDraft | null | undefined, bootstrap: Pick<Bootstrap, "contacts" | "care_contacts" | "generation"> | null | undefined): draft is PeopleDraft => {
+  const now = contactDestination(bootstrap);
+  return !!draft && draft.generation === bootstrap?.generation && !!now && now.kind === draft.to.kind && now.space_id === draft.to.space_id;
+};
+/** Only into the account generation that started it, only while it's for the record she saves to (`draftHere`), and only while it differs from where it started. */
 export function withPeopleDraft(state: DeviceState, draft: PeopleDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;
   const { peopleDraft: _, ...rest } = state;
-  return draft && !samePeople(draft.base, draft.people) ? { ...rest, peopleDraft: draft } : rest;
+  return draftHere(draft, state.bootstrap) && !samePeople(draft.base, draft.people) ? { ...rest, peopleDraft: draft } : rest;
 }
 
 /** Anyone not known to be born, since a profile with no dates yet may well be a pregnancy. */

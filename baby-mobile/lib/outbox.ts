@@ -4,6 +4,7 @@ import { withSessionAction } from "./session-actions";
 import { deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
+import { draftDestination } from "./contacts";
 import type { BabyRecord, Bootstrap, Child, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordWrite, SaveBase, SettledChange } from "./models";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
@@ -329,8 +330,12 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
       heldDrafts.push({ id: uuid(), slot, draft: { ...draft, generation: generationOf(state.bootstrap, space) ?? draft.generation } });
     } else drafts[slot] = draft.child_id && lost.has(draft.child_id) ? { ...draft, child_id: null } : draft;
   }
-  const { [space]: _, ...cursor } = state.changes?.cursor ?? {}, { [space]: __, ...access } = state.changes?.access ?? {};
-  return withNotice({ ...state, version: deviceVersion, drafts, heldDrafts,
+  const { [space]: _, ...cursor } = state.changes?.cursor ?? {}, { [space]: __, ...access } = state.changes?.access ?? {},
+    // Numbers typed for the family's contacts, and the family's list a draft carries, aren't hers to keep once she's left.
+    { peopleDraft, contactDraft, ...rest } = state;
+  return withNotice({ ...rest, version: deviceVersion, drafts, heldDrafts,
+    ...(peopleDraft && peopleDraft.to.space_id !== space ? { peopleDraft } : {}),
+    ...(contactDraft && draftDestination(contactDraft).space_id !== space ? { contactDraft } : {}),
     ...(state.bootstrap ? { bootstrap: { ...state.bootstrap, children: state.bootstrap.children.filter((child) => child.space_id !== space) } } : {}),
     records: state.records.filter((row) => row.space_id !== space),
     imports: state.imports.filter((job) => job.space_id !== space),

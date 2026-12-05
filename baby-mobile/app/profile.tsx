@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactChanges, contactDestination, contactPatch, contactProblem, contactRoute, contactsOn, contactsShared, deliveryMatters, movedUnder, destinationHeader, draftDestination, herDoctorHeading, herDoctorMatters, mergedPeople, peopleDestination, peopleProblem, peopleToSend, samePeople, savedContacts, savedPeople, shownContact, typedSince, withContactDraft, withPeopleDraft, withTypedSince, type ContactDestination, type ContactDraft, type ContactEdits, type PeopleDraft } from "../lib/contacts";
+import { contactChanges, contactDestination, contactPatch, contactProblem, contactRoute, contactsOn, contactsShared, deliveryMatters, movedUnder, destinationHeader, draftDestination, draftHere, herDoctorHeading, herDoctorMatters, mergedPeople, peopleDestination, peopleProblem, peopleToSend, samePeople, savedContacts, savedPeople, shownContact, typedSince, withContactDraft, withPeopleDraft, withTypedSince, type ContactDestination, type ContactDraft, type ContactEdits, type PeopleDraft } from "../lib/contacts";
 import { ContactsChanged } from "../lib/api";
 import { messageFor, type Bootstrap, type CareContacts, type CareContactsState, type People, type PersonRole } from "@/lib/models";
 import { profileToday } from "@/lib/timing";
@@ -22,9 +22,11 @@ export default function ProfileDetails() {
     // Numbers she typed and hasn't saved are kept on this phone, with the record she typed them for.
     [draft, setDraft] = useState<ContactDraft>(() => b.state.contactDraft?.generation === generation ? b.state.contactDraft : { generation, edits: {} }),
     edits = draft.edits,
-    // The people to call as she's changing them, with the record and list she started from (lib/contacts.ts).
+    // The people to call as she's changing them, with the record and list she started from (lib/contacts.ts). One started
+    // for a record she no longer saves to holds someone else's list: it isn't shown, and the next write drops it.
     people = savedPeople(b.state.bootstrap),
-    [peopleDraft, setPeopleDraft] = useState<PeopleDraft | null>(() => b.state.peopleDraft?.generation === generation ? b.state.peopleDraft : null),
+    [peopleDraft, setPeopleDraft] = useState<PeopleDraft | null>(() => draftHere(b.state.peopleDraft, b.state.bootstrap) ? b.state.peopleDraft! : null),
+    livePeople = draftHere(peopleDraft, b.state.bootstrap) ? peopleDraft : null,
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     working = useRef(false),
@@ -32,8 +34,8 @@ export default function ProfileDetails() {
   const on = contactsOn(b.state.bootstrap), shared = contactsShared(b.state.bootstrap), afterHours = !!care, today = profileToday(new Date(), profile.timezone),
     doctor = shownContact(saved?.doctor, edits.doctor), delivery = shownContact(saved?.delivery, edits.delivery),
     problem = (edits.doctor && contactProblem(doctor.name, doctor.phone, doctor.after_hours_phone)) || (edits.delivery && contactProblem(delivery.name, delivery.phone, delivery.after_hours_phone))
-      || (peopleDraft && peopleProblem(peopleDraft.people)) || "",
-    shownPeople = peopleDraft?.people ?? people,
+      || (livePeople && peopleProblem(livePeople.people, livePeople.base)) || "",
+    shownPeople = livePeople?.people ?? people,
     roles = Object.fromEntries((people?.entries ?? []).flatMap((one) => one.role ? [[one.id, one.role]] : [])) as Record<string, PersonRole>,
     // Who else sees these, said the way this API keeps them.
     whoSees = shared ? "The other parents in your family see it too. Caregivers don’t, and it isn’t sent to AI." : "It stays yours, and isn’t shared with family or sent to AI.",
@@ -70,7 +72,8 @@ export default function ProfileDetails() {
   const changePeople = (edit: (list: People) => People) => {
     setError("");
     setPeopleDraft((current) => {
-      const from = current ?? { generation, to: peopleDestination(b.state.bootstrap)!, base: people!, people: people! };
+      const live = b.latest().bootstrap, saved = savedPeople(live) ?? people!,
+        from = draftHere(current, live) ? current : { generation, to: peopleDestination(live)!, base: saved, people: saved };
       return { ...from, people: edit(from.people) };
     });
   };
@@ -87,7 +90,7 @@ export default function ProfileDetails() {
    */
   async function savePeople() {
     const started = latestPeople.current;
-    if (!started || samePeople(started.base, started.people)) return "";
+    if (!draftHere(started, b.latest().bootstrap) || samePeople(started.base, started.people)) return "";
     const route = contactRoute(started.to, peopleDestination(b.latest().bootstrap)), sent = started.people;
     const stranded = "Can’t save the people to call right now. Your changes are kept on this phone, so you can try Save again later.";
     if (route.via !== "care") return stranded;
@@ -100,7 +103,12 @@ export default function ProfileDetails() {
       return latestPeople.current && !samePeople(latestPeople.current.base, latestPeople.current.people) ? "Saved. What you changed while it was saving is kept here. Tap Save again to save it too." : "";
     } catch (e) {
       if (!(e instanceof ContactsChanged)) return "The people to call aren’t saved yet. Your changes are kept on this phone, so you can try Save again.";
-      const now = peopleDestination({ ...b.latest().bootstrap!, care_contacts: e.current }), theirs = e.current.people;
+      const after = { ...b.latest().bootstrap!, care_contacts: e.current }, now = peopleDestination(after), theirs = e.current.people;
+      // Saved somewhere else now, such as after leaving the family: that list isn't hers to keep, so the draft goes.
+      if (!draftHere(started, after)) {
+        await movePeople(() => null, e.current);
+        return "Where these numbers are saved has changed, so your changes to the list weren’t kept. This is the list as it is now.";
+      }
       if (!theirs || contactRoute(started.to, now).via === "stranded") {
         await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } })).catch(() => undefined);
         return stranded;

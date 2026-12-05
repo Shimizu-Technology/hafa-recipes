@@ -4,11 +4,11 @@ import { Button, Copy, useToast } from "@/components/ui";
 
 /**
  * Phone links labelled with what she typed: the office, then after hours when there's one. The only word on when to call
- * is her own (`note`). Someone she listed without a call button shows their number as text.
+ * is her own (`note`). Someone listed without a call button, or with nothing to dial, shows as text.
  */
 export function CallContact({ line }: { line: CallLine }) {
-  const { phone, after_hours_phone: afterHours } = line.contact, office = dialUrl(phone), late = dialUrl(afterHours), dial = line.dial !== false;
-  if (dial ? !office && !late : !line.heading && !phone) return null;
+  const { phone, after_hours_phone: afterHours } = line.contact, office = dialUrl(phone), late = dialUrl(afterHours), dial = line.dial !== false && (!!office || !!late);
+  if (!dial && !line.heading && !phone && !line.note) return null;
   return <View style={{ gap: 8 }}>
     {!!line.heading && <Copy kind="label">{line.heading}</Copy>}
     {!!line.note && <Copy kind="small" tone="muted">{line.note}</Copy>}

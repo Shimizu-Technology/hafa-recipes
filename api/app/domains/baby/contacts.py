@@ -22,7 +22,10 @@ contraction timer shows, in its order), kept under `contacts` beside the doctor 
 record nobody has saved a list to shows one made from its doctor and delivery (`made`), and is stored as it was until a
 newer build saves the list. Four entries can stand for those (`role`): the doctor's office and after-hours numbers, and
 the delivery place's. Every build before #905 reads only the doctor and delivery, so a save of the list writes them from
-the entries holding those roles, and one of theirs changes those entries (`placed`).
+the entries holding those roles, and one of theirs changes those entries (`placed`), never removing one.
+
+A list holds at most 8 entries a person added (`MAX_PEOPLE`) and the 4 role entries: every write keeps to that, since a
+newer build's save is checked (`relisted`) and an older build's, or a seed, can only add a role nobody holds.
 """
 import hashlib
 import json
@@ -36,7 +39,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from app.domains.baby.access import family_enabled
 from app.domains.baby.lifecycle import now
 from app.domains.baby.models import BabyMembership
-from app.domains.baby.schemas import contact_fields
+from app.domains.baby.schemas import MAX_PEOPLE, contact_fields
 
 KEYS = ("doctor", "delivery")
 FIELDS = ("name", "phone", "after_hours_phone")
@@ -101,8 +104,9 @@ def made(contacts):
 
 
 def entry_for(entries, role, **fields):
+    """A role entry, with a call button only if it has a number to call."""
     return {"id": free_id(entries, role), **{key: value for key, value in fields.items() if value},
-            "note": WHEN[role], "call": True, "role": role}
+            "note": WHEN[role], "call": bool(fields.get("phone")), "role": role}
 
 
 def people_of(contacts):
@@ -120,9 +124,19 @@ def older_fields(people):
     return result
 
 
+class Refused(ValueError):
+    """A newer build's list that can't be saved as it is."""
+
+
 def relisted(contacts, entries, call_sheet):
-    """A newer build's list, sent whole. Roles stay with the entries that had them, so nobody sets one."""
-    roles = {entry["id"]: entry["role"] for entry in people_of(contacts)["entries"] if entry.get("role")}
+    """A newer build's list, sent whole. Roles stay with the entries that had them, so nobody sets one. Someone new
+    needs a name or a number; one already there may have been emptied by an older build, and comes back as it is."""
+    current = people_of(contacts)["entries"]
+    roles = {entry["id"]: entry["role"] for entry in current if entry.get("role")}
+    if sum(entry["id"] not in roles for entry in entries) > MAX_PEOPLE:
+        raise Refused(f"Up to {MAX_PEOPLE} people fit, besides the doctor and delivery numbers")
+    if any(entry["id"] not in {one["id"] for one in current} and not (entry.get("name") or entry.get("phone")) for entry in entries):
+        raise Refused("Each person needs a name or a number")
     people = {"entries": [{**{key: value for key, value in entry.items() if value not in (None, "")}, "call": entry["call"],
                            **({"role": roles[entry["id"]]} if entry["id"] in roles else {})} for entry in entries],
               "call_sheet": list(call_sheet)}
@@ -132,7 +146,9 @@ def relisted(contacts, entries, call_sheet):
 def placed(people, before, after):
     """What an older build changed in the doctor or delivery (`before` to `after`), made in the entries holding those
     roles: a number in its own entry, and the name in the office one, or the after-hours one if there's no office entry,
-    and in the after-hours one too while it had the same name. An entry left with no name or number goes."""
+    and in the after-hours one too while it had the same name. It only ever sets or clears those fields: an entry it
+    empties keeps its id, note and place on the call sheet, and shows as text until it has a number again. It adds an
+    entry only for a role nobody holds, so the list stays within its cap."""
     entries, sheet = [dict(entry) for entry in people["entries"]], list(people["call_sheet"])
     for key, office, late in ROLES:
         was, now = before.get(key, {}), after.get(key, {})
@@ -149,9 +165,7 @@ def placed(people, before, after):
             for entry in (first or other, other if first and other and other.get("name") == was.get("name") else None):
                 if entry is not None:
                     entry["name"] = now.get("name")
-    entries = [{key: value for key, value in entry.items() if value is not None} for entry in entries if entry.get("name") or entry.get("phone")]
-    ids = {entry["id"] for entry in entries}
-    return {"entries": entries, "call_sheet": [one for one in sheet if one in ids]}
+    return {"entries": [{key: value for key, value in entry.items() if value is not None} for entry in entries], "call_sheet": sheet}
 
 
 @dataclass
