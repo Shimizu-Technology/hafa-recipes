@@ -14,10 +14,14 @@ export interface CareContact {
   name?: string | null;
   phone?: string | null;
 }
-/** Her own, and never anyone else's to read. The baby's doctor is in `ChildDetails`, so it goes with the baby. */
+/** Her doctor or where she plans to deliver: `phone` is the office number, and an API with `care_contacts` also keeps one for after hours or an emergency. */
+export interface CareLine extends CareContact {
+  after_hours_phone?: string | null;
+}
+/** The family's, read and saved by its parents, once `care_contacts.shared` says so; otherwise hers alone. Caregivers never read them. The baby's doctor is in `ChildDetails`, so it goes with the baby. */
 export interface CareContacts {
-  doctor?: CareContact | null;
-  delivery?: CareContact | null;
+  doctor?: CareLine | null;
+  delivery?: CareLine | null;
 }
 /** Optional setup answers. Any of them may be missing, and an older API sends none. */
 export interface ChildDetails {
@@ -114,8 +118,31 @@ export interface Bootstrap {
   reminders?: { push?: boolean; routines?: boolean; family_news?: boolean };
   /** Set only while the new Ask is on: the disclosure version to show and acknowledge. */
   ask_consent_version?: number | null;
-  /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. */
+  /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. With `care_contacts`, this is her own profile copy, which builds before #875 show; this one shows `care_contacts.contacts`. */
   contacts?: CareContacts;
+  /** What a save goes against: an API that sends it keeps an after-hours number, and saves only at /care-contacts. Until then this phone offers neither. */
+  care_contacts?: CareContactsState;
+}
+/** Whose record the contacts are (a family's, or null for her own), its epoch and the revision this phone read, and what's on it. */
+export interface CareContactsState {
+  space_id: string | null;
+  /** A family record's, set by its first save. Revisions start over if 069 is reverted and run again; this doesn't come back. */
+  epoch?: string | null;
+  revision: number;
+  shared: boolean;
+  contacts?: CareContacts;
+  /** Before the first save (revision 0): which of the parents' own saves this phone was shown, sent back with that save. */
+  seed?: string;
+}
+/** Only the fields that changed. A field sent as null is cleared, and a contact sent as null is cleared whole. */
+export type CareLineChange = Partial<Record<keyof CareLine, string | null>>;
+export interface CareContactsChange {
+  space_id: string | null;
+  expected_epoch: string | null;
+  expected_revision: number;
+  seed?: string;
+  doctor?: CareLineChange | null;
+  delivery?: CareLineChange | null;
 }
 export interface Attachment {
   id: string;
@@ -681,6 +708,8 @@ export interface DeviceState {
   heldDrafts?: HeldDraft[];
   /** By child id, or `new` for a profile not saved yet. Not in `drafts`: those are all records. */
   childDrafts?: Record<string, ChildDraft>;
+  /** Doctor and delivery numbers typed and not saved yet, with the record they were typed for. */
+  contactDraft?: import("./contacts").ContactDraft;
   imports: ImportJob[];
   /** "Organize everything waiting", while it runs and until she dismisses what it did. */
   organizeRun?: import("./organize-waiting").OrganizeRun;

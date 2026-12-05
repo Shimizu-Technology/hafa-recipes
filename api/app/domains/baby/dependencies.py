@@ -14,6 +14,8 @@ Database = Annotated[AsyncSession, Depends(get_db)]
 # Client 2 understands current kinds; client 3 also understands member spaces.
 Client = Annotated[str | None, Header(alias="X-Baby-Client")]
 Generation = Annotated[int, Header(alias="X-Baby-Generation", ge=1, le=2_147_483_647)]
+# The record a newer build's draft was typed for, sent with PATCH /profile/contacts: `personal` or a family's id.
+ContactsDestination = Annotated[str | None, Header(alias="X-Baby-Contacts-Destination", max_length=64)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=1000000)]
 

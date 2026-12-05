@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactChanges, contactProblem, contactsOn, deliveryMatters, herDoctorMatters, shownContact, type ContactEdits } from "../lib/contacts";
-import { messageFor } from "@/lib/models";
+import { contactChanges, contactDestination, contactPatch, contactProblem, contactRoute, contactsOn, contactsShared, deliveryMatters, movedUnder, destinationHeader, draftDestination, herDoctorHeading, herDoctorMatters, savedContacts, shownContact, typedSince, withContactDraft, withTypedSince, type ContactDestination, type ContactDraft, type ContactEdits } from "../lib/contacts";
+import { ContactsChanged } from "../lib/api";
+import { messageFor, type Bootstrap, type CareContacts, type CareContactsState } from "@/lib/models";
 import { profileToday } from "@/lib/timing";
 import { Button, Copy, Field, Notice, Screen, useToast } from "@/components/ui";
 import { Disclosure } from "@/components/disclosure";
@@ -11,45 +12,133 @@ import { familyOpen } from "../lib/spaces";
 
 /** Who she is to the app, opened from the row at the top of Settings. */
 export default function ProfileDetails() {
-  const b = useBaby(), toast = useToast(), profile = b.state.bootstrap!.profile,
+  const b = useBaby(), toast = useToast(), profile = b.state.bootstrap!.profile, generation = b.state.bootstrap!.generation,
     // Help's quiet line opens the part it's talking about.
     { open } = useLocalSearchParams<{ open?: string }>(),
-    saved = b.state.bootstrap!.contacts,
+    saved = savedContacts(b.state.bootstrap), care = b.state.bootstrap!.care_contacts,
     // Nothing until she edits it, so what shows is the latest, and a save can't send an older value back.
     [edited, setEdited] = useState<string | null>(null),
-    [edits, setEdits] = useState<ContactEdits>({}),
+    // Numbers she typed and hasn't saved are kept on this phone, with the record she typed them for.
+    [draft, setDraft] = useState<ContactDraft>(() => b.state.contactDraft?.generation === generation ? b.state.contactDraft : { generation, edits: {} }),
+    edits = draft.edits,
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    working = useRef(false);
-  const on = contactsOn(b.state.bootstrap), today = profileToday(new Date(), profile.timezone),
+    working = useRef(false),
+    finished = useRef(false);
+  const on = contactsOn(b.state.bootstrap), shared = contactsShared(b.state.bootstrap), afterHours = !!care, today = profileToday(new Date(), profile.timezone),
     doctor = shownContact(saved?.doctor, edits.doctor), delivery = shownContact(saved?.delivery, edits.delivery),
-    problem = (edits.doctor && contactProblem(doctor.name, doctor.phone)) || (edits.delivery && contactProblem(delivery.name, delivery.phone)) || "",
-    type = (key: keyof ContactEdits, field: "name" | "phone") => (value: string) => {
+    problem = (edits.doctor && contactProblem(doctor.name, doctor.phone, doctor.after_hours_phone)) || (edits.delivery && contactProblem(delivery.name, delivery.phone, delivery.after_hours_phone)) || "",
+    // Who else sees these, said the way this API keeps them.
+    whoSees = shared ? "The other parents in your family see it too. Caregivers don’t, and it isn’t sent to AI." : "It stays yours, and isn’t shared with family or sent to AI.",
+    type = (key: keyof ContactEdits, field: "name" | "phone" | "after_hours_phone") => (value: string) => {
       setError("");
-      setEdits((current) => ({ ...current, [key]: { ...current[key], [field]: value } }));
+      setDraft((current) => ({
+        // The first box she types in fixes where the save goes, and the numbers she's typing over, as they showed.
+        ...(Object.keys(current.edits).length ? current : { generation, to: contactDestination(b.state.bootstrap) ?? undefined, base: saved ?? {} }),
+        edits: { ...current.edits, [key]: { ...current.edits[key], [field]: value } },
+      }));
     };
-  const latestContacts = useRef(saved);
-  latestContacts.current = saved;
+  const latestDraft = useRef(draft), flush = useRef(false);
+  latestDraft.current = draft;
+  const keep = () => finished.current ? undefined : void b.commit((s) => withContactDraft(s, latestDraft.current, generation)).catch(() => undefined);
+  useEffect(() => {
+    // A draft a save or a 409 just moved is kept at once; typing waits a moment.
+    if (flush.current) {
+      flush.current = false;
+      return keep();
+    }
+    const timer = setTimeout(keep, 400);
+    return () => clearTimeout(timer);
+  }, [draft]);
+  useEffect(() => () => keep(), []);
+  /**
+   * The draft, on `to` over `against`, is `base` with every box she typed in since `snapshot` laid over it. The write it
+   * waited on can take a while, and what she typed meanwhile stays, on screen and on this phone. Always by a functional
+   * update, so a keystroke not rendered yet is kept too.
+   */
+  const advance = (to: ContactDestination | undefined, against: CareContacts | undefined, base: ContactEdits, snapshot: ContactEdits) => {
+    const next = (latest: ContactDraft): ContactDraft => {
+      const edits = withTypedSince(base, snapshot, latest.edits);
+      return { generation, ...(to && Object.keys(edits).length ? { to, base: against ?? {} } : {}), edits };
+    };
+    latestDraft.current = next(latestDraft.current);
+    flush.current = true;
+    setDraft(next);
+  };
+  /** What's saved now replaces what this phone had, and what she sent (`sent`) is done with. Anything typed since stays, on the record a save goes to now. */
+  const settle = async (next: Pick<Bootstrap, "contacts" | "care_contacts">, sent: ContactEdits) => {
+    const after = { ...b.latest().bootstrap!, ...next }, to = contactDestination(after) ?? undefined, base = savedContacts(after) ?? {},
+      left = (): ContactDraft => ({ generation, to, base, edits: typedSince(sent, latestDraft.current.edits) });
+    // Set before the write, so a draft kept while it's under way can't bring back what was just saved.
+    latestDraft.current = left();
+    await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, ...next } }, left(), generation));
+    advance(to, base, {}, sent);
+  };
+  /** What she typed stays, over `base`, the newest numbers there, and moves onto `now` so her next Save sends just her fields. */
+  const rebase = async (now: ContactDestination, base: CareContacts | undefined, current?: CareContactsState) => {
+    const snapshot = latestDraft.current.edits;
+    await b.commit((s) => withContactDraft(current ? { ...s, bootstrap: { ...s.bootstrap!, care_contacts: current } } : s, { generation, to: now, base: base ?? {}, edits: snapshot }, generation)).catch(() => undefined);
+    advance(now, base, snapshot, snapshot);
+  };
   async function save() {
     if (working.current) return;
     if (problem) return setError(problem);
     working.current = true;
     setBusy(true);
     setError("");
+    let unsaved = on && Object.keys(edits).length > 0;
+    // Only ever to the record it was typed for, by the way it was typed for (contactRoute): never a personal draft into a
+    // family's record or a family's into hers or another family's, and never an after-hours number the older way. Where a
+    // save goes is read from what this phone holds right then, and what's sent is built only from the draft's own base.
+    const typedFor = draftDestination(draft), base = draft.base,
+      check = () => {
+        const live = b.latest().bootstrap, now = contactDestination(live), route = contactRoute(typedFor, now);
+        // Kept by an older build, with no base: it shows over the newest numbers to look at before it's sent.
+        return { now, against: savedContacts(live), route: !base && (route.via === "care" || route.via === "older") ? { via: "stale" as const, now: now! } : route };
+      };
+    let { now, against, route } = unsaved ? check() : { now: null, against: undefined, route: null };
+    const strandedMessage = () => `Can’t save ${Object.values(edits).some((typed) => typed?.after_hours_phone !== undefined) ? "the after-hours number" : "these numbers"} right now. What you typed is kept on this phone, so you can try Save again later.`;
     try {
+      // Before the profile save, which can change which parent's numbers a family's first save is made against.
+      if (route?.via === "care") {
+        const change = contactPatch(base, edits), { space_id, epoch, revision, seed } = route.to;
+        await settle(Object.keys(change).length ? { care_contacts: await b.api.careContacts({ space_id, expected_epoch: epoch,
+          expected_revision: revision!, ...(seed ? { seed } : {}), ...change }, generation) } : {}, edits);
+        unsaved = false;
+      }
+      if (route?.via === "stale") await rebase(route.now, against);
       const result = await b.api.profile(
         { ...(edited !== null ? { display_name: edited.trim() } : {}), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
-        b.state.bootstrap!.generation
+        generation
       );
       await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
-      if (on && Object.keys(edits).length) {
-        const contacts = await b.api.contacts(contactChanges(latestContacts.current, edits), b.state.bootstrap!.generation);
-        await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, contacts } }));
+      // A refresh while her name saved can move where a save goes, or the numbers under what she typed. Then it isn't sent.
+      if (route?.via === "older") {
+        ({ now, against, route } = check());
+        if (route.via === "older" && movedUnder(base, against, edits)) route = { via: "stale", now: now! };
+        if (route.via === "stale") await rebase(route.now, against);
       }
+      if (route?.via === "stranded") return setError(strandedMessage());
+      if (route?.via === "stale") return setError("These numbers changed since you started typing. The newest are showing, with what you typed kept. Check them, then save again.");
+      // Named, so an API that has rolled forward since saves it only to the record it was typed for, or turns it down.
+      if (route?.via === "older") await settle({ contacts: await b.api.contacts(contactChanges(base, edits), generation, destinationHeader(typedFor)) }, edits);
+      if (Object.keys(typedSince(edits, latestDraft.current.edits)).length) return setError("Saved. What you typed while it was saving is kept here. Tap Save again to save it too.");
+      finished.current = true;
       toast("Your details are saved.");
       router.back();
     } catch (e) {
-      setError(messageFor(e));
+      if (e instanceof ContactsChanged) {
+        // What's saved now shows. If it's still the record she typed for, the draft moves onto it, even when the epoch or
+        // revision went back (069 reverted and run again), and keeps every typed value; if not, it waits for that record.
+        const after = { ...b.latest().bootstrap!, care_contacts: e.current }, now = contactDestination(after);
+        if (contactRoute(typedFor, now).via === "stranded") {
+          await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } })).catch(() => undefined);
+          setError(strandedMessage());
+        } else {
+          await rebase(now!, savedContacts(after), e.current);
+          setError(e.message);
+        }
+      } else setError(unsaved ? "Your numbers aren’t saved yet. What you typed is kept on this phone, so you can try Save again." : messageFor(e));
     } finally {
       working.current = false;
       setBusy(false);
@@ -64,15 +153,17 @@ export default function ProfileDetails() {
     <Field label="Your name" capitalize="words" value={edited ?? profile.display_name} onChange={setEdited} maxLength={120} autoFocus={!profile.display_name && !open}
       returnKeyType="done" onSubmit={() => void save()} />
     {familyOpen(b.state.bootstrap) && <Copy kind="small" tone="muted">Your family sees this on what you log.</Copy>}
-    {on && (herDoctorMatters(b.state.bootstrap) || !!saved?.doctor) && <Disclosure title="Your doctor" detail="Adds a call button on Help" startOpen={open === "doctor" || !!saved?.doctor}>
-      <Copy kind="small" tone="muted">Adds a call button on Help. It stays yours, and isn’t shared with family or sent to AI.</Copy>
+    {on && (herDoctorMatters(b.state.bootstrap) || !!saved?.doctor) && <Disclosure title={herDoctorHeading(b.state.bootstrap)} detail="Adds a call button on Help" startOpen={open === "doctor" || !!saved?.doctor}>
+      <Copy kind="small" tone="muted">{`Adds a call button on Help. ${whoSees}`}</Copy>
       <Field label="Doctor’s name" value={doctor.name} maxLength={120} onChange={type("doctor", "name")} />
-      <Field label="Doctor’s phone" purpose="phone" value={doctor.phone} maxLength={40} onChange={type("doctor", "phone")} />
+      <Field label={afterHours ? "Office phone" : "Doctor’s phone"} purpose="phone" value={doctor.phone} maxLength={40} onChange={type("doctor", "phone")} />
+      {afterHours && <Field label="After-hours or emergency phone (optional)" purpose="phone" value={doctor.after_hours_phone} maxLength={40} onChange={type("doctor", "after_hours_phone")} />}
     </Disclosure>}
     {on && (deliveryMatters(b.state.bootstrap, today) || !!saved?.delivery) && <Disclosure title="Where you plan to deliver" detail="Adds a call button on Help and the contraction timer" startOpen={open === "delivery" || !!saved?.delivery}>
-      <Copy kind="small" tone="muted">Adds a call button on Help and the contraction timer. It stays yours, and isn’t shared with family or sent to AI.</Copy>
+      <Copy kind="small" tone="muted">{`Adds a call button on Help and the contraction timer. ${whoSees}`}</Copy>
       <Field label="Place’s name" value={delivery.name} maxLength={120} onChange={type("delivery", "name")} />
-      <Field label="Place’s phone" purpose="phone" value={delivery.phone} maxLength={40} onChange={type("delivery", "phone")} />
+      <Field label={afterHours ? "Main phone" : "Place’s phone"} purpose="phone" value={delivery.phone} maxLength={40} onChange={type("delivery", "phone")} />
+      {afterHours && <Field label="After-hours or emergency phone (optional)" purpose="phone" value={delivery.after_hours_phone} maxLength={40} onChange={type("delivery", "after_hours_phone")} />}
     </Disclosure>}
     <Copy kind="small" tone="muted">
       Time zone: {profile.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone}

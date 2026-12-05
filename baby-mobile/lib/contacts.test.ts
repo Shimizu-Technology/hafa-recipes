@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { summaryHtml, withDoctor } from "./doctor-summary";
-import { callLabel, callLines, contactChanges, contactFrom, contactProblem, contactsOn, deliveryLine, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
+import { afterHoursLabel, afterHoursOn, callLabel, callLines, contactChanges, contactDestination, contactFrom, contactRoute, draftDestination, contactPatch, contactProblem, contactsOn, contactsShared, deliveryLine, destinationHeader, movedUnder, typedSince, withContactDraft, withTypedSince, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
 
 const today = new Date(2026, 10, 6);
 const expecting = { id: "e", name: "Noa", birth_date: null, due_date: "2026-12-10", revision: 1 };
@@ -47,10 +47,61 @@ describe("phone numbers", () => {
   });
   it("mixes what she typed with the latest of what she didn't", () => {
     const saved = { doctor: { name: "Dr. B", phone: "671-555-0199" }, delivery: { name: "GMH" } };
-    expect(shownContact(saved.doctor, { name: "Dr. Bea" })).toEqual({ name: "Dr. Bea", phone: "671-555-0199" });
+    expect(shownContact(saved.doctor, { name: "Dr. Bea" })).toEqual({ name: "Dr. Bea", phone: "671-555-0199", after_hours_phone: "" });
     expect(contactChanges(saved, { doctor: { name: "Dr. Bea" } })).toEqual({ doctor: { name: "Dr. Bea", phone: "671-555-0199" } });
     expect(contactChanges(saved, { doctor: { name: "", phone: "" } })).toEqual({ doctor: null });
     expect(contactChanges(saved, {})).toEqual({});
+  });
+});
+
+describe("an after-hours number", () => {
+  const sheih = { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0199" };
+  it("says which button is the office and which is after hours", () => {
+    expect(callLabel(sheih, true)).toBe("Call Dr. Sheih, office\n671-555-0100");
+    expect(callLabel({ phone: "671-555-0100" }, true)).toBe("Call the office\n671-555-0100");
+    expect(afterHoursLabel("671-555-0199")).toBe("Call after hours or emergency\n671-555-0199");
+  });
+  it("is sent only as the fields that changed, null where she emptied one", () => {
+    expect(contactPatch({ doctor: sheih }, { doctor: { after_hours_phone: "671\u2011555\u20110188" } })).toEqual({ doctor: { after_hours_phone: "671-555-0188" } });
+    expect(contactPatch({ doctor: sheih }, { doctor: { name: " Dr. Sheih ", phone: "671-555-0111" } })).toEqual({ doctor: { phone: "671-555-0111" } });
+    expect(contactPatch({ doctor: sheih }, { doctor: { after_hours_phone: "" } })).toEqual({ doctor: { after_hours_phone: null } });
+    expect(contactPatch({ doctor: sheih }, { doctor: { name: "Dr. Sheih" } })).toEqual({});
+    expect(contactPatch({}, { delivery: { name: "GMH" } })).toEqual({ delivery: { name: "GMH" } });
+  });
+  it("is never sent to an older API", () => {
+    expect(contactChanges({ doctor: sheih }, { doctor: { name: "Dr. Sheih MD", after_hours_phone: "671-555-0188" } })).toEqual({ doctor: { name: "Dr. Sheih MD", phone: "671-555-0100" } });
+    expect(afterHoursOn(account())).toBe(false);
+    expect(afterHoursOn(account({ care_contacts: { space_id: null, revision: 0, shared: false } }))).toBe(true);
+  });
+  it("is kept on this phone until it's saved, and only in the account generation that typed it", () => {
+    const state = { bootstrap: { generation: 2 }, records: [] } as never, draft = { generation: 2, revision: 3, space_id: "f", edits: { doctor: { phone: "671" } } };
+    expect(withContactDraft(state, draft, 2).contactDraft).toEqual(draft);
+    expect(withContactDraft(state, draft, 1)).toBe(state);
+    expect(withContactDraft(withContactDraft(state, draft, 2), null, 2).contactDraft).toBeUndefined();
+    expect(withContactDraft(state, { ...draft, edits: {} }, 2).contactDraft).toBeUndefined();
+  });
+  it("is checked like the office number", () => {
+    expect(contactProblem("Dr. Sheih", "671-555-0100", "call her cell")).toMatch(/after-hours number/);
+    expect(contactProblem("Dr. Sheih", "671-555-0100", "")).toBe("");
+  });
+  it("is a call on its own, and the doctor is the pregnancy doctor once it's on both parents' phones", () => {
+    const family = { spaces: [{ id: "f", kind: "family", role: "parent" }] };
+    expect(callLines(account({ contacts: { doctor: { after_hours_phone: "671-555-0199" } } }), today).map((line) => line.key)).toEqual(["doctor"]);
+    expect(callLines(account({ contacts: { doctor: sheih }, ...family }), today)[0].heading).toBe("Your doctor");
+    const familys = { care_contacts: { space_id: "f", revision: 1, shared: true } }, hers = { care_contacts: { space_id: null, revision: 1, shared: false } };
+    expect(contactsShared(account(familys))).toBe(true);
+    expect(contactsShared({ ...familys } as never)).toBe(false);
+    expect(callLines(account({ contacts: { doctor: sheih }, ...familys, ...family }), today)[0].heading).toBe("Pregnancy doctor");
+    expect(callLines(account({ contacts: { doctor: sheih }, ...hers, ...family }), today)[0].heading).toBe("Your doctor");
+    expect(nextContactPrompt(account({ ...familys, children: [expecting], ...family }), today, change)?.title).toBe("Add the pregnancy doctor’s number");
+  });
+  it("shows the family's from care_contacts, not the profile copy builds before #875 show", () => {
+    const own = { doctor: { name: "Leon's own", phone: "671-555-0122" } }, theirs = { doctor: sheih, delivery: { name: "GMH", phone: "671-555-0103" } };
+    const both = account({ contacts: own, care_contacts: { space_id: "f", revision: 2, shared: true, contacts: theirs } });
+    expect(callLines(both, today).map((line) => line.contact)).toEqual([theirs.doctor, theirs.delivery]);
+    expect(deliveryLine(both)?.contact).toEqual(theirs.delivery);
+    expect(summaryDoctor(null, both, today)).toEqual(sheih);
+    expect(callLines(account({ contacts: own }), today).map((line) => line.contact)).toEqual([own.doctor]);
   });
 });
 
@@ -113,4 +164,56 @@ it("hides retained baby contacts against a rollback API", () => {
 it("uses her doctor until a future birth date actually arrives", () => {
  const child = { ...born, birth_date: "2099-01-01", details: { doctor: { name: "Baby doctor" } } };
  expect(summaryDoctor(child, account({ contacts: { doctor: { name: "Her doctor" } } }))).toEqual({ name: "Her doctor" });
+});
+
+describe("what she typed while a write was under way", () => {
+  const snapshot = { doctor: { phone: "671-555-0111" } };
+  it("is every box that differs from the snapshot now", () => {
+    expect(typedSince(snapshot, { doctor: { phone: "671-555-0111", name: "Dr. A" }, delivery: { name: "GMH" } })).toEqual({ doctor: { name: "Dr. A" }, delivery: { name: "GMH" } });
+    expect(typedSince(snapshot, { doctor: { phone: "671-555-0122" } })).toEqual({ doctor: { phone: "671-555-0122" } });
+    expect(typedSince(snapshot, snapshot)).toEqual({});
+  });
+  it("is laid over what the draft moved to", () => {
+    expect(withTypedSince(snapshot, snapshot, { doctor: { phone: "671-555-0111", name: "Dr. A" } })).toEqual({ doctor: { phone: "671-555-0111", name: "Dr. A" } });
+    expect(withTypedSince({}, snapshot, snapshot)).toEqual({});
+  });
+});
+it("says the numbers under a contact she touched moved on, and ignores one she didn't", () => {
+  const base = { doctor: { name: "Dr. A", phone: "671-555-0101" }, delivery: { name: "GMH" } };
+  expect(movedUnder(base, base, { doctor: { name: "Dr. B" } })).toBe(false);
+  expect(movedUnder(base, { ...base, delivery: { name: "Naval" } }, { doctor: { name: "Dr. B" } })).toBe(false);
+  expect(movedUnder(base, { ...base, doctor: { name: "Dr. A", phone: "671-555-0100" } }, { doctor: { name: "Dr. B" } })).toBe(true);
+  expect(movedUnder(base, { delivery: { name: "GMH" } }, { doctor: { name: "Dr. B" } })).toBe(true);
+});
+describe("where a draft is saved", () => {
+  it("names it to the older save as a family's id or personal", () => {
+    expect(destinationHeader({ kind: "family", space_id: "f", epoch: "e1", revision: 4 })).toBe("f");
+    expect(destinationHeader({ kind: "personal", space_id: null, epoch: null, revision: null })).toBe("personal");
+  });
+  const family = { kind: "family", space_id: "f", epoch: "e1", revision: 4 } as const, own = { kind: "personal", space_id: null, epoch: null, revision: 2 } as const;
+  const older = { kind: "personal", space_id: null, epoch: null, revision: null } as const;
+  it("is decided from what bootstrap says, the same way for every save", () => {
+    expect(contactDestination({})).toBeNull();
+    expect(contactDestination({ contacts: {} })).toEqual(older);
+    expect(contactDestination({ contacts: {}, care_contacts: { space_id: "f", epoch: "e1", revision: 4, shared: true } })).toEqual(family);
+    expect(contactDestination({ contacts: {}, care_contacts: { space_id: null, revision: 0, shared: false, seed: "s" } })).toEqual({ ...own, revision: 0, seed: "s" });
+  });
+  it("only ever goes to the record it was typed for", () => {
+    expect(contactRoute(family, family)).toEqual({ via: "care", to: family });
+    expect(contactRoute(family, { ...family, epoch: "e2", revision: 2 })).toEqual({ via: "care", to: family });
+    expect(contactRoute(family, own).via).toBe("stranded");
+    expect(contactRoute(family, { ...family, space_id: "g" }).via).toBe("stranded");
+    expect(contactRoute(family, older).via).toBe("stranded");
+    expect(contactRoute(family, null).via).toBe("stranded");
+    expect(contactRoute(older, family).via).toBe("stranded");
+    expect(contactRoute(own, family).via).toBe("stranded");
+    expect(contactRoute(own, older).via).toBe("stranded");
+    expect(contactRoute(older, older)).toEqual({ via: "older" });
+    expect(contactRoute(older, own)).toEqual({ via: "stale", now: own });
+  });
+  it("is known for a draft kept before it was recorded", () => {
+    expect(draftDestination({ generation: 1, edits: {} })).toEqual(older);
+    expect(draftDestination({ generation: 1, space_id: "f", revision: 4, edits: {} } as never)).toEqual({ ...family, epoch: null });
+    expect(draftDestination({ generation: 1, to: family, edits: {} })).toBe(family);
+  });
 });
