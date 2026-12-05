@@ -34,6 +34,7 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [units, setUnits] = useState<Record<string, string>>({});
   const [accepted, setAccepted] = useState<Set<string>>(new Set());
+  const [dismissedEstimates, setDismissedEstimates] = useState<Set<string>>(new Set());
   const [resolvedIssues, setResolvedIssues] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -43,7 +44,25 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
     return () => { mountedRef.current = false; };
   }, []);
   const issues = getRecipeReviewIssues(snapshot);
-  const hasChanges = Object.values(quantities).some(value => value.trim()) || accepted.size > 0 || resolvedIssues.size > 0;
+  const hasChanges = Object.values(quantities).some(value => value.trim())
+    || accepted.size > 0
+    || dismissedEstimates.size > 0
+    || resolvedIssues.size > 0;
+
+  const clearTypedAmount = (path: string) => {
+    setQuantities(current => {
+      if (!(path in current)) return current;
+      const next = { ...current };
+      delete next[path];
+      return next;
+    });
+    setUnits(current => {
+      if (!(path in current)) return current;
+      const next = { ...current };
+      delete next[path];
+      return next;
+    });
+  };
 
   const close = () => { if (!savingRef.current) onClose(); };
   const save = async () => {
@@ -52,7 +71,7 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
     savingRef.current = true;
     setSaving(true);
     try {
-      const edit = buildRecipeIssueEdit(snapshot, quantities, accepted, resolvedIssues, units);
+      const edit = buildRecipeIssueEdit(snapshot, quantities, accepted, resolvedIssues, units, dismissedEstimates);
       if (!edit.verified_paths?.length && !edit.resolved_issue_ids?.length) { onClose(); return; }
       const updated = await editRecipe(snapshot.id, edit);
       if (!mountedRef.current) return;
@@ -92,17 +111,31 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
             return (
               <View key={issue.path ?? `source-${index}`} style={[styles.issue, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
                 <Text style={[styles.issueTitle, { color: colors.text }]}>{ingredient?.name ?? 'Source details'}</Text>
-                <Text accessibilityLabel={amount?.isEstimate ? spokenQuantity(`${formatIngredientAmount(amount.quantity, amount.unit)} · AI estimate${amount.reason ? ` ${amount.reason}` : ''}`) : undefined} style={[styles.message, { color: colors.textSecondary }]}>
-                  {amount?.isEstimate
-                    ? `${formatIngredientAmount(amount.quantity, amount.unit)} · AI estimate${amount.reason ? `\n${amount.reason}` : ''}`
-                    : issue.message}
+                <Text style={[styles.message, { color: colors.textSecondary }]}>
+                  {amount?.isEstimate ? 'Amount wasn’t stated in the source.' : issue.message}
                 </Text>
                 {ingredient && issue.path && (
                   <>
                     <TextInput
                       style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
                       value={quantities[issue.path] ?? ''}
-                      onChangeText={value => setQuantities(current => ({ ...current, [issue.path!]: value }))}
+                      onChangeText={value => {
+                        setQuantities(current => ({ ...current, [issue.path!]: value }));
+                        if (value.trim()) {
+                          setAccepted(current => {
+                            if (!current.has(issue.path!)) return current;
+                            const next = new Set(current);
+                            next.delete(issue.path!);
+                            return next;
+                          });
+                          setDismissedEstimates(current => {
+                            if (!current.has(issue.path!)) return current;
+                            const next = new Set(current);
+                            next.delete(issue.path!);
+                            return next;
+                          });
+                        }
+                      }}
                       placeholder="Amount from the source"
                       placeholderTextColor={colors.textMuted}
                       accessibilityLabel={`Amount for ${ingredient.name}`}
@@ -110,7 +143,7 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
                     />
                     {!!quantities[issue.path]?.trim() && (
                       <View style={styles.unitCorrection}>
-                        <Text accessibilityLabel={amount?.isEstimate ? spokenQuantity(`${formatIngredientAmount(amount.quantity, amount.unit)} · AI estimate${amount.reason ? ` ${amount.reason}` : ''}`) : undefined} style={[styles.message, { color: colors.textSecondary }]}>Unit from the source</Text>
+                        <Text style={[styles.message, { color: colors.textSecondary }]}>Unit from the source</Text>
                         <View style={styles.unitRow}>
                           <TextInput
                             style={[styles.input, styles.unitInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
@@ -135,18 +168,82 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
                         </View>
                       </View>
                     )}
+                    {amount?.isEstimate && (
+                      <View style={[styles.suggestionBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                        <Text
+                          accessibilityLabel={spokenQuantity(`Optional suggestion: ${formatIngredientAmount(amount.quantity, amount.unit)} · AI estimate${amount.reason ? ` ${amount.reason}` : ''}`)}
+                          style={[styles.message, { color: colors.textSecondary }]}
+                        >
+                          {`Optional suggestion · ${formatIngredientAmount(amount.quantity, amount.unit)} · AI estimate${amount.reason ? `\n${amount.reason}` : ''}`}
+                        </Text>
+                        <TouchableOpacity
+                          style={styles.accept} disabled={saving}
+                          onPress={() => {
+                            const selecting = !accepted.has(issue.path!);
+                            if (selecting) {
+                              clearTypedAmount(issue.path!);
+                              setDismissedEstimates(current => {
+                                if (!current.has(issue.path!)) return current;
+                                const next = new Set(current);
+                                next.delete(issue.path!);
+                                return next;
+                              });
+                            }
+                            setAccepted(current => {
+                              const next = new Set(current);
+                              if (next.has(issue.path!)) next.delete(issue.path!); else next.add(issue.path!);
+                              return next;
+                            });
+                          }}
+                          accessibilityRole="checkbox" accessibilityState={{ checked: accepted.has(issue.path) }}
+                          accessibilityLabel={`Keep AI estimate for ${ingredient.name}`}
+                        >
+                          <Ionicons name={accepted.has(issue.path) ? 'checkbox' : 'square-outline'} size={22} color={colors.actionText} />
+                          <Text style={[styles.acceptText, { color: colors.text }]}>Keep AI estimate</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
                     <TouchableOpacity
                       style={styles.accept} disabled={saving}
-                      onPress={() => setAccepted(current => {
-                        const next = new Set(current);
-                        if (next.has(issue.path!)) next.delete(issue.path!); else next.add(issue.path!);
-                        return next;
-                      })}
-                      accessibilityRole="checkbox" accessibilityState={{ checked: accepted.has(issue.path) }}
-                      accessibilityLabel={amount?.isEstimate ? `Keep AI estimate for ${ingredient.name}` : `Confirm the source gives no amount for ${ingredient.name}`}
+                      onPress={() => {
+                        if (amount?.isEstimate) {
+                          const dismissing = !dismissedEstimates.has(issue.path!);
+                          if (dismissing) {
+                            clearTypedAmount(issue.path!);
+                            setAccepted(current => {
+                              if (!current.has(issue.path!)) return current;
+                              const next = new Set(current);
+                              next.delete(issue.path!);
+                              return next;
+                            });
+                          }
+                          setDismissedEstimates(current => {
+                            const next = new Set(current);
+                            if (next.has(issue.path!)) next.delete(issue.path!); else next.add(issue.path!);
+                            return next;
+                          });
+                        } else {
+                          const accepting = !accepted.has(issue.path!);
+                          if (accepting) clearTypedAmount(issue.path!);
+                          setAccepted(current => {
+                            const next = new Set(current);
+                            if (next.has(issue.path!)) next.delete(issue.path!); else next.add(issue.path!);
+                            return next;
+                          });
+                        }
+                      }}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: amount?.isEstimate ? dismissedEstimates.has(issue.path) : accepted.has(issue.path) }}
+                      accessibilityLabel={`Confirm the source gives no amount for ${ingredient.name}`}
                     >
-                      <Ionicons name={accepted.has(issue.path) ? 'checkbox' : 'square-outline'} size={22} color={colors.actionText} />
-                      <Text style={[styles.acceptText, { color: colors.text }]}>{amount?.isEstimate ? 'Keep AI estimate' : 'The source doesn’t give an amount'}</Text>
+                      <Ionicons
+                        name={(amount?.isEstimate ? dismissedEstimates.has(issue.path) : accepted.has(issue.path)) ? 'checkbox' : 'square-outline'}
+                        size={22}
+                        color={colors.actionText}
+                      />
+                      <Text style={[styles.acceptText, { color: colors.text }]}>
+                        {amount?.isEstimate ? 'Leave blank (the source doesn’t give an amount)' : 'The source doesn’t give an amount'}
+                      </Text>
                     </TouchableOpacity>
                   </>
                 )}
@@ -195,6 +292,7 @@ const styles = StyleSheet.create({
   unitRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   unitInput: { flex: 1 },
   noUnit: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  suggestionBox: { padding: 12, borderRadius: 10, borderWidth: 1, gap: 8 },
   accept: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   acceptText: { flex: 1, fontSize: 14, lineHeight: 20 },
   edit: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },

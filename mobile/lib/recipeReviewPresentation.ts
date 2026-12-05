@@ -9,6 +9,7 @@ type ReviewEvidence = {
   assessment?: {
     missingQuantityCount?: unknown;
     unresolvedMissingQuantityCount?: unknown;
+    issues?: unknown;
   };
 };
 
@@ -59,10 +60,17 @@ export function getRecipeReviewDetails(
   const missingQuantityCount = typeof rawMissing === 'number' && rawMissing > 0
     ? Math.floor(rawMissing)
     : 0;
+  const issues = Array.isArray(envelope.assessment?.issues) ? envelope.assessment.issues : [];
+  const hasUnresolvedEstimated = issues.some(
+    issue => Boolean(
+      issue && typeof issue === 'object'
+      && (issue as { code?: unknown }).code === 'estimated_quantity',
+    ),
+  );
   const actionLabel = state === 'source_incomplete' ? 'Add missing details' : 'Check details';
   const heading = state === 'source_incomplete'
     ? 'Saved as a draft'
-    : missingQuantityCount > 0
+    : missingQuantityCount > 0 || hasUnresolvedEstimated
       ? 'Some amounts need a check'
       : 'Some details may need a check';
   const message = state === 'source_incomplete'

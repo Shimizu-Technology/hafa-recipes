@@ -1,6 +1,7 @@
 """Main recipe extraction orchestrator service."""
 
 import re
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Optional
 
@@ -8,6 +9,7 @@ import httpx
 import sentry_sdk
 
 from app.config import get_settings
+from app.recipe_estimates import has_source_quantity, normalize_recipe_estimates
 from app.recipe_review import is_missing_quantity
 from app.services.llm_client import llm_service
 from app.services.openai_client import openai_service  # Used for transcription
@@ -146,7 +148,9 @@ def _check_extraction_confidence(
     # Check 2: Very short content
     word_count = len(raw_text.split()) if raw_text else 0
     if word_count < 50 and not is_visual_source:
-        warnings.append("very little content was found")
+        ing_count, step_count, missing_count = _recipe_critical_counts(recipe)
+        if not (recipe and ing_count >= 3 and step_count >= 1 and missing_count == 0):
+            warnings.append("very little content was found")
     
     # Check 3: Detect if transcript is mostly music/non-recipe content
     # But SKIP this warning if the metadata contains detailed recipe info
@@ -311,7 +315,7 @@ def _recipe_critical_counts(recipe: dict | None) -> tuple[int, int, int]:
             if not isinstance(ingredient, dict) or not str(ingredient.get("name") or "").strip():
                 continue
             ingredient_count += 1
-            if is_missing_quantity(ingredient.get("quantity")):
+            if not has_source_quantity(ingredient):
                 missing_quantity_count += 1
         step_count += sum(
             1
@@ -319,6 +323,252 @@ def _recipe_critical_counts(recipe: dict | None) -> tuple[int, int, int]:
             if isinstance(step, str) and step.strip()
         )
     return ingredient_count, step_count, missing_quantity_count
+
+
+_CAPTION_DEFERS_TO_VIDEO = re.compile(
+    r"\b(?:full recipe|ingredients?|amounts?|measurements?|directions?|steps?)"
+    r"\s+(?:are\s+)?(?:in|on)\s+(?:the\s+)?(?:video|audio|reel|clip|slides?)\b"
+    r"|\bwatch\s+(?:the\s+video\s+)?for\s+(?:the\s+)?(?:amounts?|measurements?|ingredients?|steps?|recipe)\b",
+    re.IGNORECASE,
+)
+
+_INGREDIENT_PREP_TOKENS = frozenset({
+    "chopped", "minced", "diced", "sliced", "crushed", "grated", "shredded",
+    "fresh", "freshly", "melted", "softened", "unsalted", "salted", "cooked",
+    "uncooked", "raw", "peeled", "deveined", "trimmed", "rinsed", "drained",
+    "divided", "packed", "sifted", "finely", "coarsely", "roughly", "thinly",
+    "large", "medium", "small", "whole", "warm", "cold", "hot", "chilled",
+    "room", "temperature",
+})
+
+
+def _build_caption_content(
+    *,
+    title: str | None = None,
+    description: str | None = None,
+    notes: str = "",
+) -> str:
+    """Build line-preserving primary caption context before audio is considered."""
+
+    parts: list[str] = []
+    if title and title.strip():
+        parts.append(f"VIDEO TITLE: {title.strip()}")
+    if description and description.strip():
+        parts.append(f"VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\n{description.strip()}")
+    if notes and notes.strip():
+        parts.append(f"ADDITIONAL NOTES FROM USER:\n{notes.strip()}")
+    return "\n\n".join(parts)
+
+
+def _build_combined_source_content(
+    *,
+    title: str | None = None,
+    description: str | None = None,
+    transcript: str | None = None,
+    notes: str = "",
+) -> str:
+    """Place caption ahead of spoken audio so speech fills only caption gaps."""
+
+    parts: list[str] = []
+    if title and title.strip():
+        parts.append(f"VIDEO TITLE: {title.strip()}")
+    if description and description.strip():
+        parts.append(f"VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\n{description.strip()}")
+    if transcript and transcript.strip():
+        parts.append(
+            "SPOKEN CONTENT (from audio — fill only gaps left by the caption):\n"
+            f"{transcript.strip()}"
+        )
+    if notes and notes.strip():
+        parts.append(f"ADDITIONAL NOTES FROM USER:\n{notes.strip()}")
+    return "\n\n".join(parts)
+
+
+def _transcript_has_useful_speech(transcript: str | None) -> bool:
+    """Skip a second gap-fill pass when Whisper returned only music or silence."""
+
+    cleaned = (transcript or "").strip()
+    if not cleaned:
+        return False
+    music_indicators = cleaned.count("🎵") + cleaned.count("♪") + cleaned.count("Ž")
+    has_recipe_signal = bool(
+        _COOKING_ACTION_PATTERN.search(cleaned)
+        or _MEASUREMENT_PATTERN.search(cleaned)
+        or _COOKING_DETAIL_PATTERN.search(cleaned)
+        or re.search(r"\b\d+\b", cleaned)
+    )
+    if music_indicators >= 3 and not has_recipe_signal:
+        return False
+    words = re.findall(r"[A-Za-z0-9]+", cleaned)
+    return len(words) >= 3 or has_recipe_signal
+
+
+def _caption_recipe_has_gaps(recipe: dict | None, caption_content: str) -> bool:
+    """Return whether a caption-first draft still needs spoken audio to fill gaps."""
+
+    if not isinstance(recipe, dict):
+        return True
+    if recipe.get("sourceIncomplete") is True:
+        return True
+    if _CAPTION_DEFERS_TO_VIDEO.search(caption_content or ""):
+        return True
+    ingredient_count, step_count, missing_source_count = _recipe_critical_counts(recipe)
+    if ingredient_count < 3 or step_count == 0 or missing_source_count > 0:
+        return True
+    if recipe.get("lowConfidence") is True:
+        return True
+    if _missing_source_cooking_details(recipe, caption_content):
+        return True
+    title = str(recipe.get("title") or "").strip().lower()
+    if title in {"recipe", "dish", "food", "meal", "untitled", "unknown"} or len(title) < 3:
+        return True
+    return False
+
+
+def _normalize_ingredient_key(name: str, *, strip_prep: bool = False) -> str:
+    cleaned = re.sub(r"\([^)]*\)", " ", (name or "").lower())
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", cleaned)
+    tokens = [token for token in cleaned.split() if token]
+    if strip_prep:
+        stripped = [token for token in tokens if token not in _INGREDIENT_PREP_TOKENS]
+        if stripped:
+            tokens = stripped
+    normalized: list[str] = []
+    for token in tokens:
+        if len(token) > 4 and token.endswith("ies"):
+            normalized.append(token[:-3] + "y")
+        elif len(token) > 4 and token.endswith("es") and token[-3] in "sxz":
+            normalized.append(token[:-2])
+        elif len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+            normalized.append(token[:-1])
+        else:
+            normalized.append(token)
+    return " ".join(normalized)
+
+
+def _sync_flat_recipe_lists(recipe: dict) -> dict:
+    components = [c for c in (recipe.get("components") or []) if isinstance(c, dict)]
+    all_ingredients: list[dict] = []
+    all_steps: list[str] = []
+    for component in components:
+        all_ingredients.extend(
+            item for item in (component.get("ingredients") or []) if isinstance(item, dict)
+        )
+        steps = [step for step in (component.get("steps") or []) if isinstance(step, str)]
+        if len(components) > 1:
+            comp_name = component.get("name", "Step")
+            all_steps.extend(f"{comp_name}: {step}" for step in steps)
+        else:
+            all_steps.extend(steps)
+    recipe["ingredients"] = all_ingredients
+    recipe["steps"] = all_steps
+    return recipe
+
+
+def _merge_caption_and_supplement_recipe(primary_recipe: dict, supplement_recipe: dict) -> dict:
+    """Keep caption-stated ingredients and amounts while letting audio/slides fill gaps."""
+
+    merged = deepcopy(supplement_recipe)
+    primary_entries: list[tuple[str, str, str, dict]] = []
+    for component in primary_recipe.get("components") or []:
+        if not isinstance(component, dict):
+            continue
+        comp_name = str(component.get("name") or "").strip().lower()
+        for ingredient in component.get("ingredients") or []:
+            if not isinstance(ingredient, dict) or not str(ingredient.get("name") or "").strip():
+                continue
+            exact = _normalize_ingredient_key(str(ingredient.get("name") or ""), strip_prep=False)
+            core = _normalize_ingredient_key(str(ingredient.get("name") or ""), strip_prep=True)
+            primary_entries.append((comp_name, exact, core, ingredient))
+
+    core_counts: dict[str, int] = {}
+    for _, _, core, _ in primary_entries:
+        if core:
+            core_counts[core] = core_counts.get(core, 0) + 1
+
+    consumed: set[int] = set()
+
+    def _find_primary_match(name: str) -> int | None:
+        exact = _normalize_ingredient_key(name, strip_prep=False)
+        for idx, (_, p_exact, _, _) in enumerate(primary_entries):
+            if idx not in consumed and exact and p_exact == exact:
+                return idx
+        core = _normalize_ingredient_key(name, strip_prep=True)
+        if core and core_counts.get(core) == 1:
+            for idx, (_, _, p_core, _) in enumerate(primary_entries):
+                if idx not in consumed and p_core == core:
+                    return idx
+        return None
+
+    for component in merged.get("components") or []:
+        if not isinstance(component, dict):
+            continue
+        for ingredient in component.get("ingredients") or []:
+            if not isinstance(ingredient, dict) or not str(ingredient.get("name") or "").strip():
+                continue
+            match_idx = _find_primary_match(str(ingredient.get("name") or ""))
+            if match_idx is None:
+                continue
+            consumed.add(match_idx)
+            primary_ing = primary_entries[match_idx][3]
+            if has_source_quantity(primary_ing):
+                ingredient["quantity"] = primary_ing.get("quantity")
+                ingredient["unit"] = primary_ing.get("unit")
+                ingredient.pop("quantityEstimate", None)
+            if not ingredient.get("notes") and primary_ing.get("notes"):
+                ingredient["notes"] = primary_ing.get("notes")
+
+    # Carry through any caption ingredient with a stated amount that the supplement omitted.
+    merged_components = [
+        component for component in (merged.get("components") or []) if isinstance(component, dict)
+    ]
+    if merged_components:
+        for idx, (comp_name, _, _, primary_ing) in enumerate(primary_entries):
+            if idx in consumed or not has_source_quantity(primary_ing):
+                continue
+            target = next(
+                (
+                    component
+                    for component in merged_components
+                    if str(component.get("name") or "").strip().lower() == comp_name
+                ),
+                merged_components[0],
+            )
+            target.setdefault("ingredients", []).append(deepcopy(primary_ing))
+
+    _sync_flat_recipe_lists(merged)
+    return normalize_recipe_estimates(merged)
+
+
+def _supplement_improves_caption_recipe(
+    caption_recipe: dict,
+    candidate_recipe: dict | None,
+) -> bool:
+    """Adopt a spoken/slide supplement only when it preserves caption coverage and fills gaps."""
+
+    if not isinstance(candidate_recipe, dict):
+        return False
+    cand_ing, cand_steps, cand_missing = _recipe_critical_counts(candidate_recipe)
+    if cand_ing == 0 or cand_steps == 0:
+        return False
+    cap_ing, cap_steps, cap_missing = _recipe_critical_counts(caption_recipe)
+    caption_incomplete = caption_recipe.get("sourceIncomplete") is True
+    candidate_incomplete = candidate_recipe.get("sourceIncomplete") is True
+    if not caption_incomplete and (cand_ing < cap_ing or cand_steps < cap_steps):
+        return False
+    fills_missing_amount = cand_missing < cap_missing
+    adds_supported_detail = cand_ing > cap_ing or cand_steps > cap_steps
+    resolves_incompleteness = caption_incomplete and not candidate_incomplete
+    resolves_low_confidence = (
+        caption_recipe.get("lowConfidence") is True
+        and candidate_recipe.get("lowConfidence") is not True
+    )
+    return (
+        fills_missing_amount
+        or adds_supported_detail
+        or resolves_incompleteness
+        or resolves_low_confidence
+    )
 
 
 def _visual_recovery_improves(
@@ -439,14 +689,62 @@ class RecipeExtractor:
         
         # Keep the existing fallback flow on the merged source evidence.
         ytdlp_metadata = metadata
-        
-        # Step 3: Try to download audio and transcribe with Whisper
-        # Skip audio download in fast_mode (used for re-extraction)
+
+        # Step 2.5: Read the caption BEFORE downloading or transcribing audio.
+        caption_content = _build_caption_content(
+            title=metadata.title,
+            description=metadata.description,
+            notes=notes,
+        )
+        caption_result = None
+        caption_recipe: dict | None = None
+        if caption_content and _has_actionable_recipe_evidence(caption_content):
+            if progress_callback:
+                await progress_callback(ExtractionProgress(
+                    step="extracting_caption",
+                    progress=30,
+                    message="Reading recipe caption...",
+                ))
+            caption_result = await llm_service.extract_recipe(
+                source_url=url,
+                content=caption_content,
+                location=location,
+            )
+            if caption_result.success and caption_result.recipe:
+                caption_recipe = caption_result.recipe
+                if not _caption_recipe_has_gaps(caption_recipe, caption_content):
+                    caption_recipe["media"] = {"thumbnail": thumbnail_url}
+                    low_confidence, confidence_warning = _check_extraction_confidence(
+                        recipe=caption_recipe,
+                        raw_text=caption_content,
+                        extraction_quality="high",
+                        has_audio_transcript=False,
+                    )
+                    if not low_confidence:
+                        return FullExtractionResult(
+                            success=True,
+                            recipe=caption_recipe,
+                            raw_text=caption_content,
+                            thumbnail_url=thumbnail_url,
+                            extraction_method="caption",
+                            extraction_quality="high",
+                            has_audio_transcript=False,
+                            low_confidence=False,
+                            confidence_warning=None,
+                            source_evidence={
+                                "modalities": ["metadata"],
+                                "sourceArtifactsRetained": False,
+                            },
+                        )
+
+        # Step 3: Try to download audio and transcribe with Whisper to fill any gaps
+        # left by the caption (skipped in fast_mode).
         combined_content = ""
         audio_file_path = None
         audio_error_code = None  # Track audio error for better error messages
         audio_friendly_error = None
-        
+        has_useful_spoken_audio = False
+
         if fast_mode:
             print("⚡ Fast mode: skipping audio download, using metadata only")
             if progress_callback:
@@ -459,41 +757,38 @@ class RecipeExtractor:
             if progress_callback:
                 await progress_callback(ExtractionProgress(
                     step="downloading",
-                    progress=30,
+                    progress=40,
                     message="Downloading audio..."
                 ))
-            
+
             # Download audio
             audio_result = await video_service.download_audio(url)
-            
+
             if audio_result.success and audio_result.file_path:
                 audio_file_path = audio_result.file_path
                 try:
                     if progress_callback:
                         await progress_callback(ExtractionProgress(
                             step="transcribing",
-                            progress=50,
+                            progress=55,
                             message="Transcribing audio with Whisper..."
                         ))
-                    
+
                     # Transcribe with Whisper
                     transcription = await openai_service.transcribe_audio(audio_file_path)
-                    
+
                     if transcription.success and transcription.text:
                         print(f"✅ Whisper transcription: {len(transcription.text)} chars")
-
-                        # Build combined content
-                        content_parts = []
-                        if metadata.title:
-                            content_parts.append(f"VIDEO TITLE: {metadata.title}")
-                        if metadata.description:
-                            content_parts.append(f"VIDEO DESCRIPTION: {metadata.description}")
-                        content_parts.append(f"SPOKEN CONTENT (from audio):\n{transcription.text}")
-
-                        combined_content = "\n\n".join(content_parts)
-                        extraction_method = "whisper"
-                        extraction_quality = "high"
                         has_audio_transcript = True
+                        has_useful_spoken_audio = _transcript_has_useful_speech(transcription.text)
+                        combined_content = _build_combined_source_content(
+                            title=metadata.title,
+                            description=metadata.description,
+                            transcript=transcription.text,
+                            notes=notes,
+                        )
+                        extraction_method = "caption+whisper" if caption_recipe else "whisper"
+                        extraction_quality = "high"
                     else:
                         print(f"⚠️ Whisper failed: {transcription.error}")
                 finally:
@@ -501,59 +796,54 @@ class RecipeExtractor:
                     audio_file_path = None
             else:
                 print(f"⚠️ Audio download failed: {audio_result.error}")
-                
+
                 # Store error info for later use if metadata also fails
                 audio_error_code = audio_result.error_code
                 audio_friendly_error = audio_result.friendly_error
                 if audio_error_code:
                     acquired.failures.append(AcquisitionFailure("audio", audio_error_code))
-                
+
                 # Check for Instagram-specific auth error
                 if audio_result.error_code == "INSTAGRAM_AUTH_REQUIRED":
                     # Don't give up yet - try metadata-only, but flag it
                     print("📝 Instagram requires login - trying metadata-only extraction")
-        
-        # Fallback: Use metadata-only if Whisper failed
+
+        # Fallback: Use metadata-only if Whisper failed or was skipped
         if not combined_content:
             print("📝 Falling back to metadata-only extraction")
-            
+
             if progress_callback:
                 await progress_callback(ExtractionProgress(
                     step="metadata_fallback",
-                    progress=40,
+                    progress=45,
                     message="Using video metadata..."
                 ))
-            
+
             # Use ytdlp_metadata if we already fetched it, otherwise fetch now
             if not ytdlp_metadata:
                 ytdlp_metadata = await video_service.get_video_metadata_ytdlp(url)
-            
+
             # Prefer yt-dlp data over oEmbed for fallback
             title = ytdlp_metadata.title if ytdlp_metadata.title else metadata.title
             description = ytdlp_metadata.description if ytdlp_metadata.description else metadata.description
-            
+
             if title or description:
-                content_parts = []
-                if title:
-                    content_parts.append(f"VIDEO TITLE: {title}")
-                if description:
-                    content_parts.append(f"VIDEO DESCRIPTION: {description}")
-                combined_content = "\n\n".join(content_parts)
-                extraction_method = "basic"
+                combined_content = _build_caption_content(
+                    title=title,
+                    description=description,
+                    notes=notes,
+                )
+                extraction_method = "caption" if caption_recipe else "basic"
                 extraction_quality = "medium" if description else "low"
-                
+
                 # Update thumbnail if we got one from yt-dlp
                 if ytdlp_metadata.thumbnail and not thumbnail_url:
                     thumbnail_url = ytdlp_metadata.thumbnail
             else:
                 # Last resort: use oEmbed title
-                combined_content = f"VIDEO TITLE: {metadata.title}" if metadata.title else ""
+                combined_content = _build_caption_content(title=metadata.title, notes=notes)
                 extraction_method = "oembed"
                 extraction_quality = "low"
-        
-        # Add user notes if provided
-        if notes:
-            combined_content = f"{combined_content}\n\nADDITIONAL NOTES FROM USER:\n{notes}"
 
         # Step 4: Extract the recipe with the configured OpenAI model chain.
         if not combined_content.strip():
@@ -641,48 +931,78 @@ class RecipeExtractor:
                 low_confidence=True,
                 confidence_warning="The source did not include enough recipe details.",
             )
-        
-        if progress_callback:
-            await progress_callback(ExtractionProgress(
-                step="extracting",
-                progress=70,
-                message="Extracting recipe with AI..."
-            ))
-        
-        extraction_result = await llm_service.extract_recipe(
-            source_url=url,
-            content=combined_content,
-            location=location
-        )
-        
-        if not extraction_result.success:
-            visual_result = await self._attempt_video_frame_recovery(
-                url=url,
-                platform=platform,
-                location=location,
-                source_context=combined_content,
-                initial_recipe=None,
-                base_method=extraction_method,
-                thumbnail_url=thumbnail_url,
-                has_audio_transcript=has_audio_transcript,
-                progress_callback=progress_callback,
-                enabled=not fast_mode,
-                acquisition_failures=acquired.failures,
-            )
-            if visual_result and visual_result.success:
-                return visual_result
-            return FullExtractionResult(
-                success=False,
-                error=extraction_result.error,
-                error_code="LLM_EXTRACTION_FAILED",
-                friendly_error="We could not finish extracting the recipe. Retry, or add recipe text or screenshots."
-            )
-        
+
+        recipe: dict | None = None
+        if caption_recipe is not None and not has_useful_spoken_audio:
+            # Caption already produced a draft and audio either failed or carried no usable speech.
+            recipe = caption_recipe
+            combined_content = caption_content
+            extraction_method = "caption"
+        else:
+            if (
+                caption_result is not None
+                and not has_useful_spoken_audio
+                and combined_content == caption_content
+            ):
+                # Do not retry the exact same caption text when audio added no spoken speech.
+                extraction_result = caption_result
+            else:
+                if progress_callback:
+                    await progress_callback(ExtractionProgress(
+                        step="extracting",
+                        progress=70,
+                        message="Extracting recipe with AI..."
+                    ))
+
+                extraction_result = await llm_service.extract_recipe(
+                    source_url=url,
+                    content=combined_content,
+                    location=location
+                )
+
+            if extraction_result.success and extraction_result.recipe:
+                if caption_recipe is not None:
+                    merged_recipe = _merge_caption_and_supplement_recipe(
+                        caption_recipe,
+                        extraction_result.recipe,
+                    )
+                    if _supplement_improves_caption_recipe(caption_recipe, merged_recipe):
+                        recipe = merged_recipe
+                    else:
+                        recipe = caption_recipe
+                else:
+                    recipe = extraction_result.recipe
+            elif caption_recipe is not None:
+                recipe = caption_recipe
+                combined_content = caption_content
+                extraction_method = "caption"
+            else:
+                visual_result = await self._attempt_video_frame_recovery(
+                    url=url,
+                    platform=platform,
+                    location=location,
+                    source_context=combined_content,
+                    initial_recipe=None,
+                    base_method=extraction_method,
+                    thumbnail_url=thumbnail_url,
+                    has_audio_transcript=has_audio_transcript,
+                    progress_callback=progress_callback,
+                    enabled=not fast_mode,
+                    acquisition_failures=acquired.failures,
+                )
+                if visual_result and visual_result.success:
+                    return visual_result
+                return FullExtractionResult(
+                    success=False,
+                    error=extraction_result.error,
+                    error_code="LLM_EXTRACTION_FAILED",
+                    friendly_error="We could not finish extracting the recipe. Retry, or add recipe text or screenshots."
+                )
+
         # Add thumbnail to recipe
-        recipe = extraction_result.recipe
         if recipe:
             recipe["media"] = {"thumbnail": thumbnail_url}
-        
+
         # Check extraction confidence
         low_confidence, confidence_warning = _check_extraction_confidence(
             recipe=recipe,
@@ -690,7 +1010,7 @@ class RecipeExtractor:
             extraction_quality=extraction_quality,
             has_audio_transcript=has_audio_transcript
         )
-        
+
         if low_confidence:
             print(f"⚠️ Low confidence extraction: {confidence_warning}")
             visual_result = await self._attempt_video_frame_recovery(
@@ -708,10 +1028,21 @@ class RecipeExtractor:
             )
             if visual_result:
                 return visual_result
-        
+
+        modalities: list[str] = []
+        if metadata.title or metadata.description:
+            modalities.append("metadata")
+        if has_audio_transcript:
+            modalities.append("audio_transcript")
+        source_evidence = (
+            {"modalities": modalities, "sourceArtifactsRetained": False}
+            if modalities
+            else None
+        )
+
         # Note: Don't send "complete" here - let the router handle that
         # after S3 upload is done to avoid progress going backwards
-        
+
         return FullExtractionResult(
             success=True,
             recipe=recipe,
@@ -721,7 +1052,8 @@ class RecipeExtractor:
             extraction_quality=extraction_quality,
             has_audio_transcript=has_audio_transcript,
             low_confidence=low_confidence,
-            confidence_warning=confidence_warning
+            confidence_warning=confidence_warning,
+            source_evidence=source_evidence,
         )
 
     async def _attempt_video_frame_recovery(
@@ -875,9 +1207,25 @@ class RecipeExtractor:
                 ))
             
             post = post or await video_service.fetch_photo_post(url)
+            description = post.get("description") or ""
             image_urls = [mirrors[0] for mirrors in post["slides"] if mirrors]
-            
+
             if not image_urls:
+                if _has_actionable_recipe_evidence(description):
+                    caption_result = await llm_service.extract_recipe(
+                        source_url=url, content=description, location=location,
+                    )
+                    if caption_result.success and caption_result.recipe:
+                        warning = "Source images could not be read; this draft uses only the caption."
+                        caption_result.recipe["lowConfidence"] = True
+                        caption_result.recipe["confidenceWarning"] = warning
+                        return FullExtractionResult(
+                            success=True, recipe=caption_result.recipe, raw_text=description,
+                            thumbnail_url=thumbnail_url, extraction_method="photo_caption",
+                            extraction_quality="medium", low_confidence=True, confidence_warning=warning,
+                            source_evidence={"modalities": ["metadata"], "coverageNotes": [warning],
+                                             "sourceArtifactsRetained": False},
+                        )
                 print("❌ No images found in TikTok photo post")
                 return FullExtractionResult(
                     success=False,
@@ -885,11 +1233,11 @@ class RecipeExtractor:
                     error_code="NO_IMAGES_FOUND",
                     friendly_error="We couldn't find any images in this TikTok post. Please try a different post."
                 )
-            
+
             # Use first image as thumbnail
             thumbnail_url = image_urls[0] if image_urls else None
             print(f"Found {len(image_urls)} source images")
-            
+
             # Step 2: Download images as base64
             if progress_callback:
                 await progress_callback(ExtractionProgress(
@@ -897,7 +1245,7 @@ class RecipeExtractor:
                     progress=35,
                     message=f"Downloading {len(image_urls)} images..."
                 ))
-            
+
             from app.services.photo_posts import download_photo_images
 
             media_busy = False
@@ -911,17 +1259,17 @@ class RecipeExtractor:
                 media_busy = True
                 downloaded, coverage_notes = [], ["Image reading is busy; available caption text was kept. Try again later for the images."]
             base64_images = [data for _, data in downloaded]
-            
-            if not base64_images and _has_actionable_recipe_evidence(post["description"]):
+
+            if not base64_images and _has_actionable_recipe_evidence(description):
                 caption_result = await llm_service.extract_recipe(
-                    source_url=url, content=post["description"], location=location,
+                    source_url=url, content=description, location=location,
                 )
                 if caption_result.success and caption_result.recipe:
                     warning = "Source images could not be read; this draft uses only the caption."
                     caption_result.recipe["lowConfidence"] = True
                     caption_result.recipe["confidenceWarning"] = warning
                     return FullExtractionResult(
-                        success=True, recipe=caption_result.recipe, raw_text=post["description"],
+                        success=True, recipe=caption_result.recipe, raw_text=description,
                         thumbnail_url=thumbnail_url, extraction_method="photo_caption",
                         extraction_quality="medium", low_confidence=True, confidence_warning=warning,
                         source_evidence={"modalities": ["metadata"], "coverageNotes": [warning, *coverage_notes],
@@ -933,16 +1281,36 @@ class RecipeExtractor:
                     success=False,
                     error="Could not download images from this TikTok post.",
                     error_code="MEDIA_BUSY" if media_busy else "IMAGE_DOWNLOAD_FAILED",
-                    raw_text=post["description"],
+                    raw_text=description,
                     source_evidence={"modalities": ["metadata"], "coverageNotes": coverage_notes,
                                      "sourceArtifactsRetained": False},
                     friendly_error="We couldn't download the images from this post. Please try again later."
                 )
-            
+
             print(f"✅ Downloaded {len(base64_images)} images as base64")
 
+            caption_recipe: dict | None = None
+            if _has_actionable_recipe_evidence(description):
+                caption_content = _build_caption_content(
+                    title=post.get("title"),
+                    description=description,
+                    notes=notes,
+                )
+                caption_result = await llm_service.extract_recipe(
+                    source_url=url,
+                    content=caption_content,
+                    location=location,
+                )
+                if caption_result.success and caption_result.recipe:
+                    caption_recipe = caption_result.recipe
+
             source_context_parts = [
-                f"VIDEO TITLE: {post['title']}", f"VIDEO DESCRIPTION: {post['description']}",
+                f"VIDEO TITLE: {post['title']}",
+                (
+                    f"VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\n{description}"
+                    if description.strip()
+                    else f"VIDEO DESCRIPTION: {description}"
+                ),
                 f"CREATOR: {post['uploader']}",
                 "Supplied image order corresponds to original slides: "
                 + ", ".join(str(index + 1) for index, _ in downloaded),
@@ -951,7 +1319,7 @@ class RecipeExtractor:
             if notes:
                 source_context_parts.append(f"ADDITIONAL NOTES FROM USER: {notes}")
             source_context = "\n\n".join(source_context_parts)
-            
+
             # Step 3: Use vision AI to extract recipe from images
             if progress_callback:
                 await progress_callback(ExtractionProgress(
@@ -959,18 +1327,38 @@ class RecipeExtractor:
                     progress=50,
                     message="Analyzing images with AI..."
                 ))
-            
-            # Use TikTok slideshow extraction (visual analysis prompt)
-            # TikTok slideshows show recipes visually with minimal text,
-            # so we use a specialized prompt that emphasizes visual analysis
+
+            # Use TikTok slideshow extraction (caption-first + slide image details)
             result = await llm_service.extract_from_tiktok_slideshow(
                 images_base64=base64_images,
                 source_url=url,
                 source_context=source_context,
                 location=location,
             )
-            
+
             if not result.success:
+                if caption_recipe is not None:
+                    warning = "Slide images could not be analyzed; this draft uses only the caption."
+                    caption_recipe["sourceUrl"] = url
+                    caption_recipe["lowConfidence"] = True
+                    caption_recipe["confidenceWarning"] = warning
+                    return FullExtractionResult(
+                        success=True,
+                        recipe=caption_recipe,
+                        raw_text=source_context,
+                        thumbnail_url=thumbnail_url,
+                        extraction_method="photo_caption",
+                        extraction_quality="medium",
+                        has_audio_transcript=False,
+                        low_confidence=True,
+                        confidence_warning=warning,
+                        cover_images=base64_images,
+                        source_evidence={
+                            "modalities": ["metadata"],
+                            "coverageNotes": [warning, *coverage_notes],
+                            "sourceArtifactsRetained": False,
+                        },
+                    )
                 print(f"❌ Vision extraction failed: {result.error}")
                 return FullExtractionResult(
                     success=False,
@@ -978,7 +1366,7 @@ class RecipeExtractor:
                     error_code="VISION_EXTRACTION_FAILED",
                     friendly_error="We couldn't find a recipe in these images. Make sure the post contains recipe information."
                 )
-            
+
             # Step 4: Parse the extracted recipe
             if progress_callback:
                 await progress_callback(ExtractionProgress(
@@ -986,8 +1374,21 @@ class RecipeExtractor:
                     progress=80,
                     message="Extracting recipe details..."
                 ))
-            
-            recipe = result.recipe
+
+            if caption_recipe is not None and result.recipe:
+                merged = _merge_caption_and_supplement_recipe(caption_recipe, result.recipe)
+                cap_ing, cap_steps, cap_missing = _recipe_critical_counts(caption_recipe)
+                merged_ing, merged_steps, merged_missing = _recipe_critical_counts(merged)
+                if (
+                    caption_recipe.get("sourceIncomplete") is not True
+                    and (merged_ing < cap_ing or merged_steps < cap_steps)
+                    and merged_missing >= cap_missing
+                ):
+                    recipe = caption_recipe
+                else:
+                    recipe = merged
+            else:
+                recipe = result.recipe
             
             # Add source URL to the recipe
             if recipe:

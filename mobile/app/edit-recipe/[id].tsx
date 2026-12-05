@@ -710,6 +710,26 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
     setNutritionRecalculated(false);
   };
 
+  const useIngredientEstimate = (id: string) => {
+    setIngredients(current => current.map(ingredient => {
+      if (ingredient.id !== id || !ingredient.quantityEstimate) return ingredient;
+      const suggestedUnit = ingredient.quantityEstimate.unit?.trim() || '';
+      return {
+        ...ingredient,
+        quantity: ingredient.quantityEstimate.quantity,
+        unit: suggestedUnit || ingredient.unit,
+        quantityEstimate: null,
+        reviewedFields: {
+          ...ingredient.reviewedFields,
+          quantity: true,
+          ...(suggestedUnit ? { unit: true } : {}),
+        },
+      };
+    }));
+    setEstimateInputsChanged(true);
+    setNutritionRecalculated(false);
+  };
+
   const removeIngredient = (id: string) => {
     setIngredients(ingredients.filter(ing => ing.id !== id));
     setEstimateInputsChanged(true);
@@ -1115,9 +1135,19 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                   </RNView>
                   
                   {!ingredient.quantity.trim() && ingredient.quantityEstimate && (
-                    <Text accessibilityLabel={spokenQuantity(`AI estimate: ${formatIngredientAmount(ingredient.quantityEstimate.quantity, ingredient.quantityEstimate.unit)}. Enter an amount above only if you can confirm it.`)} style={{ color: colors.textMuted, fontSize: fontSize.sm }}>
-                      {`AI estimate: ${formatIngredientAmount(ingredient.quantityEstimate.quantity, ingredient.quantityEstimate.unit)}. Enter an amount above only if you can confirm it.`}
-                    </Text>
+                    <RNView style={styles.estimateSuggestionRow}>
+                      <Text accessibilityLabel={spokenQuantity(`Optional AI estimate: ${formatIngredientAmount(ingredient.quantityEstimate.quantity, ingredient.quantityEstimate.unit)}. Leave blank, type your own amount, or use this suggestion.`)} style={{ color: colors.textMuted, fontSize: fontSize.sm, flex: 1 }}>
+                        {`AI estimate: ${formatIngredientAmount(ingredient.quantityEstimate.quantity, ingredient.quantityEstimate.unit)} (optional suggestion)`}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => useIngredientEstimate(ingredient.id)}
+                        style={[styles.useEstimateButton, { borderColor: colors.border, backgroundColor: colors.background }]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Use AI estimate for ${ingredient.name || `ingredient ${index + 1}`}`}
+                      >
+                        <Text style={{ color: colors.actionText, fontSize: fontSize.sm, fontWeight: '600' }}>Use suggestion</Text>
+                      </TouchableOpacity>
+                    </RNView>
                   )}
                   {/* Notes */}
                   <TextInput
@@ -1786,6 +1816,21 @@ const styles = StyleSheet.create({
   nutritionPlaceholderText: {
     flex: 1,
     fontSize: fontSize.sm,
+  },
+  estimateSuggestionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexWrap: 'wrap',
+  },
+  useEstimateButton: {
+    minHeight: 36,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   restoreButton: {
     flexDirection: 'row',

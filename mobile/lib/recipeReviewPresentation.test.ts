@@ -113,6 +113,25 @@ describe('recipe review presentation', () => {
     });
   });
 
+  it('flags amounts for review when unstated amounts carry optional AI estimates', () => {
+    expect(getRecipeReviewDetails('needs_review', 1, {
+      assessment: {
+        missingQuantityCount: 0,
+        unresolvedMissingQuantityCount: 0,
+        issues: [
+          {
+            code: 'estimated_quantity',
+            path: 'components.0.ingredients.1.quantity',
+            message: 'AI estimated this amount from the recipe context.',
+          },
+        ],
+      },
+    })).toMatchObject({
+      actionLabel: 'Check details',
+      heading: 'Some amounts need a check',
+    });
+  });
+
   it('makes an incomplete source an add-details task without invented evidence', () => {
     expect(getRecipeReviewDetails('source_incomplete', 1, null)).toMatchObject({
       actionLabel: 'Add missing details',

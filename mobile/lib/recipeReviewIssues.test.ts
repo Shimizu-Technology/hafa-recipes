@@ -100,3 +100,19 @@ it('does not apply orphaned unit edits or accept injected unit paths', () => {
   expect(edit.verified_paths).toEqual([]);
   expect(edit.components?.[0].ingredients[1]).toEqual(recipe.extracted.components[0].ingredients[1]);
 });
+
+it('can dismiss an optional AI estimate to leave the blank amount verified without an estimate', () => {
+  const recipe = recipeWithOneIssue();
+  const path = 'components.0.ingredients.1.quantity';
+  const estimate = { quantity: '3', unit: 'cups', reason: 'For the stated rice amount.' };
+  recipe.extracted.components[0].ingredients[1].quantityEstimate = estimate;
+  recipe.extraction_evidence = { assessment: { issues: [{ code: 'estimated_quantity', path, message: 'AI estimated this amount from the recipe context.' }] } };
+  // Leaving it untouched never auto-fills or verifies the amount.
+  const untouched = buildRecipeIssueEdit(recipe, {}, new Set());
+  expect(untouched.verified_paths).toEqual([]);
+  expect(untouched.components?.[0].ingredients[1]).toMatchObject({ quantity: null, quantityEstimate: estimate });
+  // Explicitly leaving blank removes the suggestion and verifies the field.
+  const dismissed = buildRecipeIssueEdit(recipe, {}, new Set(), new Set(), {}, new Set([path]));
+  expect(dismissed.verified_paths).toEqual([path]);
+  expect(dismissed.components?.[0].ingredients[1]).toMatchObject({ quantity: null, quantityEstimate: null });
+});
