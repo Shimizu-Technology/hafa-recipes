@@ -54,3 +54,18 @@ Verified signed IPA (`39,637,895` bytes, SHA-256 `e192360910300e865ee7b65be70e7c
 2. **Upload path:** `eas submit --what-to-test` rejected `changelog` as Enterprise-only, and plain `eas submit` sat queued for 10 minutes waiting for an available EAS submitter. Uploaded directly via `xcrun altool --upload-app` with the EAS-managed ASC API key (ephemeral `0600` key file deleted immediately in `finally`), then set `whatsNew` via the App Store Connect API (`PATCH /v1/betaBuildLocalizations`).
 3. **Apple SDK reminder warning (code `90725`):** `altool` reported 0 errors and 1 informational warning that starting April 2027 apps must be built with the iOS 27 SDK (this build used Xcode's iOS 26.5 SDK).
 4. **EAS production variables unchanged:** No EAS environment variables were created or modified; `EXPO_PUBLIC_POSTHOG_KEY` remains absent.
+
+## Submission
+
+- **Version:** `3.1.0` (`appStoreVersion` ID: `96c3b2e9-b57c-4305-ac49-6559d9a8145f`)
+- **Build:** `128` (`611384dd-6210-4ac7-99a2-692444801c87`, `VALID`)
+- **Review Submission ID:** `56ab2ab2-0ec5-4d02-97e7-2df3b1a96506`
+- **Submitted at:** `2026-12-05T04:59:19Z` (UTC) / `2026-12-05T14:59:19+10:00` (ChST)
+- **State:** `WAITING_FOR_REVIEW` (`appStoreState: WAITING_FOR_REVIEW`, `appVersionState: WAITING_FOR_REVIEW`, `reviewSubmission.state: WAITING_FOR_REVIEW`)
+- **Release type:** `AFTER_APPROVAL` (automatic release after App Review approval)
+- **What's New (`en-US`):**
+  - Copy a recipe's ingredients in one tap, or long-press any step to copy it.
+  - Surprise me can now pick from your own recipes.
+  - See an estimated cost for your recipes, updated as you change ingredients.
+  - Fixes and improvements.
+- **Metadata & Review details:** Localized listing fields (`en-US`) and App Review details carried over from `3.0.0`; screenshots, pricing, availability, and App Privacy unchanged (App Privacy updated and published prior to submission).
