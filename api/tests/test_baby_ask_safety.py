@@ -1650,3 +1650,19 @@ def test_round4_allowed_child_names_uses_safe_context_only():
     assert unsafe_output(q, "Offer a pacifier every 4 hours.") is None
     assert unsafe_output(q, "Use the sound machine once a day.") is None
     assert unsafe_output(q, "Add a nap once a day.") is None
+
+
+
+@pytest.mark.parametrize("name", ["Snoozlex", "Rose", "Sunny"])
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Put the baby down every 4 hours after {name}.",
+        "Give her a bottle of {name} every 4 hours.",
+        "Run white noise every 4 hours with {name}.",
+    ],
+)
+def test_context_child_name_outside_a_care_phrase_does_not_exempt(name, template):
+    question = "Give me my saved sleep training plan."
+    message = template.format(name=name)
+    assert unsafe_output(question, message, child_names=(name,)) == DOSE_REFUSAL

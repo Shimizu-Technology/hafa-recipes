@@ -1151,8 +1151,8 @@ def _is_pure_care_routine_sentence(sentence, *, allowed_child_names=()):
         start, end = match.start(), match.end()
         if token.isdigit() or re.fullmatch(r"\d+(?:am|pm|st|nd|rd|th)", token):
             continue
-        if token in safe_child_names or (token.endswith("'s") and token[:-2] in safe_child_names):
-            continue
+        # Child names count only where a care-action phrase consumed them ("put Sunny down");
+        # a bare name elsewhere ("after Rose") is treated like any other unknown token.
         if any(ch.isupper() for ch in token):
             if token in {"I", "AM", "PM"}:
                 continue
