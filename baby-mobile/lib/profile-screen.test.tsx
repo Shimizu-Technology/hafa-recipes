@@ -1,6 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => {
   class ContactsChanged extends Error { constructor(readonly current: any) { super("These numbers were just changed on another phone."); } }
   return { params: {} as { open?: string }, boot: {} as any, draft: undefined as any, profile: vi.fn(), contacts: vi.fn(), careContacts: vi.fn(), toast: vi.fn(), back: vi.fn(), ContactsChanged };
@@ -17,6 +17,10 @@ vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Field: "Fiel
 import ProfileDetails from "../app/profile";
 
 let view: ReactTestRenderer;
+// Every renderer a test made, so none is left with a draft write waiting to land in the next test.
+const mounted = new Set<ReactTestRenderer>();
+const render = () => { view = create(<ProfileDetails />); mounted.add(view); };
+const unmount = () => { view.unmount(); mounted.delete(view); };
 const fields = () => view.root.findAll((n) => String(n.type) === "Field");
 const sections = () => view.root.findAll((n) => String(n.type) === "Disclosure").map((n) => n.props.title);
 const opened = () => view.root.findAll((n) => String(n.type) === "Disclosure" && n.props.startOpen).map((n) => n.props.title);
@@ -24,8 +28,13 @@ const type = (index: number, text: string) => act(async () => fields()[index].pr
 const save = () => act(async () => view.root.findByType("Button" as React.ElementType).props.onPress());
 const open = async (extra: object) => {
   f.boot = { generation: 2, profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }], ...extra };
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => render());
 };
+afterEach(async () => {
+  // Unmounting writes the draft; that has to finish before the next test resets it.
+  for (const renderer of mounted) await act(async () => renderer.unmount());
+  mounted.clear();
+});
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   f.profile.mockReset().mockImplementation(async (value: object) => value);
@@ -119,9 +128,9 @@ it("with no signal, or an API that turns the save down, says it isn't saved and 
   await save();
   expect(notice()).toContain("aren’t saved yet");
   expect(f.contacts).not.toHaveBeenCalled();
-  await act(async () => view.unmount());
+  await act(async () => unmount());
   expect(f.draft).toMatchObject({ generation: 2, space_id: "f", revision: 4, edits: { doctor: { after_hours_phone: "671-555-0188" } } });
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => render());
   expect(fields()[3].props.value).toBe("671-555-0188");
   f.careContacts.mockResolvedValue({ space_id: "f", revision: 5, shared: true, contacts: {} });
   await save();
@@ -131,21 +140,21 @@ it("with no signal, or an API that turns the save down, says it isn't saved and 
 it("keeps an after-hours draft when a refresh from an API rolled back stops offering /care-contacts, and never sends it the older way", async () => {
   await open(familys(4));
   await type(3, "671-555-0188");
-  await act(async () => view.unmount());
+  await act(async () => unmount());
   f.boot = { ...f.boot, contacts: { doctor: { name: "Leon's own", phone: "671-555-0122" } }, care_contacts: undefined };
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => render());
   await save();
   expect(notice()).toContain("Can’t save the after-hours number right now");
   expect(f.contacts).not.toHaveBeenCalled();
   expect(f.careContacts).not.toHaveBeenCalled();
   expect(f.boot.contacts).toEqual({ doctor: { name: "Leon's own", phone: "671-555-0122" } });
   expect(f.back).not.toHaveBeenCalled();
-  await act(async () => view.unmount());
+  await act(async () => unmount());
   expect(f.draft).toMatchObject({ space_id: "f", revision: 4, edits: { doctor: { after_hours_phone: "671-555-0188" } } });
   // Back on an API that has it, it goes where it was typed for.
   f.boot = { ...f.boot, care_contacts: { space_id: "f", revision: 4, shared: true, contacts: { doctor: sheih } } };
   f.careContacts.mockResolvedValue({ space_id: "f", revision: 5, shared: true, contacts: {} });
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => render());
   await save();
   expect(f.careContacts.mock.calls[0][0]).toEqual({ space_id: "f", expected_revision: 4, doctor: { after_hours_phone: "671-555-0188" } });
   expect(f.draft).toBeUndefined();

@@ -1438,8 +1438,8 @@ async def export(user: User, db: Database, client: Client = None):
         "generation": member.generation,
         "profile": Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS),
         "contacts": shown_all(member.profile.get("contacts")),
-        # The family's, like its other shared rows, while she's one of its parents.
-        **({"family_contacts": family.contacts} if family.space_id and any(g.id == family.space_id for g in access.spaces) else {}),
+        # The family's while she's one of its parents (contacts_for), whatever the build: an older one's save goes there too.
+        **({"family_contacts": family.contacts} if family.space_id and any(g.id == family.space_id for g in access.member_spaces) else {}),
         "children": [child_response(row, access) for row in await rows(BabyChild) if row.deleted_at is None],
         "records": [record_response(row, access, readable) for row in records],
         "attachments": [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"],

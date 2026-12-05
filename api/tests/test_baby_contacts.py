@@ -417,6 +417,20 @@ async def test_an_older_build_saving_nothing_new_writes_nothing(baby_api, family
 
 @needs_database
 @FAMILY_RECORD
+@pytest.mark.parametrize("client", ["2", None], ids=["client 2", "no client header"])
+async def test_what_an_older_build_saves_to_the_family_is_in_its_export(baby_api, family, client):
+    c = baby_api.client
+    kami, _ = await both_parents(baby_api, family)
+    await change(baby_api, kami, 0, family, doctor=SHEIH)
+    headers = {"X-Test-Owner": "owner", "X-Baby-Generation": "1", **({"X-Baby-Client": client} if client else {})}
+    assert (await c.patch(CONTACTS, headers=headers, json={"doctor": {"name": "Dr. Sheih MD", "phone": "671-555-0122"}})).status_code == 200
+    exported = (await c.get("/api/v1/baby/export", headers={k: v for k, v in headers.items() if k != "X-Baby-Generation"})).json()
+    assert exported["family_contacts"] == {"doctor": {**SHEIH, "name": "Dr. Sheih MD", "phone": "671-555-0122"}}
+    assert exported["contacts"] == {"doctor": {"name": "Dr. Sheih MD", "phone": "671-555-0122"}}
+
+
+@needs_database
+@FAMILY_RECORD
 async def test_a_caregiver_and_a_parent_who_left_have_nothing_of_the_familys(baby_api, family):
     c = baby_api.client
     kami, leon = await both_parents(baby_api, family)
@@ -430,8 +444,9 @@ async def test_a_caregiver_and_a_parent_who_left_have_nothing_of_the_familys(bab
         seen = await state(baby_api)
         assert seen["contacts"] == {} and care(seen) == NOBODYS, (role, status)
         assert "Sheih" not in json.dumps(await state(baby_api, client=None))
-        exported = await c.get("/api/v1/baby/export", headers={"X-Baby-Client": "3"})
-        assert "Sheih" not in exported.text and "family_contacts" not in exported.json()
+        for client in ("3", "2", None):
+            exported = await c.get("/api/v1/baby/export", headers={"X-Baby-Client": client} if client else {})
+            assert "Sheih" not in exported.text and "family_contacts" not in exported.json(), (role, status, client)
         # Nothing they save reaches the family's record.
         assert (await change(baby_api, leon, 1, family, doctor={"phone": "671-555-0000"})).status_code in (403, 409)
     await c.patch(CONTACTS, headers={"X-Baby-Generation": "1"}, json={"doctor": {"phone": "671-555-0000"}})
