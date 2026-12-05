@@ -19,9 +19,13 @@ export function rebase(row: Mutation, saved: BabyRecord): Mutation {
   const revision = saved.revision;
   if (row.type !== "save" && row.type !== "delete") return row;
   if (row.type === "delete") return { ...retryMutation(row), record: { ...row.record, revision } };
-  // A contraction the timer touched keeps the saved start: a replayed start could move its end (startLocked).
-  const occurred_at = row.record.kind === "contraction" && startLocked(saved) ? saved.occurred_at : row.record.occurred_at;
-  return { ...retryMutation(row), record: { ...row.record, revision, occurred_at } };
+  // A contraction the timer touched keeps the saved start, stops and end: a replayed start could move its end, and the
+  // queued copy is what the editor reads next, so it must show the times locked too (startLocked).
+  if (row.record.kind === "contraction" && startLocked(saved)) {
+    const { session_actions, end_at } = saved.data;
+    return { ...retryMutation(row), record: { ...row.record, revision, occurred_at: saved.occurred_at, data: { ...row.record.data, session_actions, end_at } } };
+  }
+  return { ...retryMutation(row), record: { ...row.record, revision } };
 }
 export default function Sync() {
   const b = useBaby(),
