@@ -396,7 +396,7 @@ async def run_baby(args: argparse.Namespace, dataset: dict[str, Any]) -> Path | 
         research_model=args.research_model, check_model=args.check_model,
     )
     report = {
-        "report_version": "hafa-baby-ask-comparison-v1",
+        "report_version": "hafa-baby-ask-comparison-v2",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "dataset_version": dataset["dataset_version"],
         "privacy": dataset["privacy"],
