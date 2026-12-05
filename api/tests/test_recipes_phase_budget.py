@@ -1,4 +1,4 @@
-"""Zero-provider-call tests for the $10 phase-wide Recipes evaluation budget cap."""
+"""Zero-provider-call tests for the $20 phase-wide Recipes evaluation budget cap."""
 
 from __future__ import annotations
 
@@ -1645,3 +1645,341 @@ def test_family_reservation_settles_higher_priced_snapshot_within_reservation(tm
     assert actual == 10_500
     assert actual <= res.reserved_microusd
     assert ledger.snapshot().halted is False
+
+
+def test_phase_hard_cap_constant_is_twenty_dollars(tmp_path: Path):
+    assert PHASE_HARD_CAP_MICROUSD == 20_000_000
+    ledger = _init_ledger(tmp_path / "twenty.json", hard_cap_microusd=20_000_000)
+    assert ledger.snapshot().hard_cap_microusd == 20_000_000
+    with pytest.raises(ValueError, match="hard_cap_microusd"):
+        PhaseBudgetLedger(
+            hard_cap_microusd=20_000_001,
+            _test_ledger_path=tmp_path / "over-twenty.json",
+        )
+
+
+def test_raise_cap_preserves_charges_hash_chain_and_legacy_provisioned_ledger(tmp_path: Path):
+    import hashlib
+
+    ledger_path = tmp_path / "legacy-p2-budget.json"
+    ledger = _init_ledger(ledger_path, hard_cap_microusd=10_000_000)
+    spec = CallBudgetSpec(
+        kind="model",
+        model="gpt-5.6-terra",
+        text_input_bytes=10_000,
+        max_output_tokens=16_000,
+    )
+    ledger.record_pre_run_estimate(
+        RunEstimate(
+            entry_point="recipe_real_import_eval",
+            cases_count=4,
+            models=("gpt-5.6-luna",),
+            estimated_typical_microusd=100_000,
+            estimated_worst_case_microusd=500_000,
+        ),
+        run_id="prior-run",
+    )
+    r1 = ledger.reserve_call(spec, run_id="prior-run", entry_point="recipe_real_import_eval")
+    ledger.settle_call(r1, actual_microusd=110_000)
+    r2 = ledger.reserve_call(spec, run_id="prior-run", entry_point="recipe_real_import_eval")
+    ledger.settle_call(r2, actual_microusd=100_000)
+
+    # Simulate exact pre-PR live ledger state: no cap_adjustments key in ledger, no provision_sha256 in control.
+    legacy_data = json.loads(ledger_path.read_text(encoding="utf-8"))
+    legacy_data.pop("cap_adjustments", None)
+    legacy_payload = json.dumps(legacy_data, indent=2, sort_keys=True) + "\n"
+    ledger_path.write_text(legacy_payload, encoding="utf-8")
+    pre_raise_sha = hashlib.sha256(legacy_payload.encode("utf-8")).hexdigest()
+
+    legacy_control = json.loads(ledger._control_path.read_text(encoding="utf-8"))
+    legacy_control.pop("provision_sha256", None)
+    legacy_control["ledger_sha256"] = pre_raise_sha
+    ledger._control_path.write_text(
+        json.dumps(legacy_control, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    prov_bytes_before = ledger._provision_path.read_bytes()
+    pre_seq = legacy_data["sequence"]
+    pre_charges = list(legacy_data["charges"])
+    pre_runs = list(legacy_data["runs"])
+
+    # Before raising, a $15 worst-case estimate does not fit $9.79 headroom.
+    before_snap = PhaseBudgetLedger(_test_ledger_path=ledger_path).snapshot()
+    assert before_snap.hard_cap_microusd == 10_000_000
+    assert before_snap.settled_microusd == 210_000
+    assert before_snap.remaining_microusd == 9_790_000
+
+    # Apply the audited cap raise.
+    raised_snap = ledger.raise_cap(20_000_000, reason="Leon round-2 Q2, Dec 5 2026")
+    assert raised_snap.hard_cap_microusd == 20_000_000
+    assert raised_snap.settled_microusd == 210_000
+    assert raised_snap.reserved_microusd == 0
+    assert raised_snap.effective_committed_microusd == 210_000
+    assert raised_snap.remaining_microusd == 19_790_000
+    assert raised_snap.settled_charges == 2
+    assert raised_snap.cap_adjustments_count == 1
+    assert raised_snap.halted is False
+
+    # Write-once provisioning record is completely untouched.
+    assert ledger._provision_path.read_bytes() == prov_bytes_before
+    assert json.loads(prov_bytes_before.decode("utf-8"))["hard_cap_microusd"] == 10_000_000
+
+    # Ledger preserves all prior charges/runs and records the audited cap adjustment.
+    post_bytes = ledger_path.read_bytes()
+    post_data = json.loads(post_bytes.decode("utf-8"))
+    assert post_data["hard_cap_microusd"] == 20_000_000
+    assert post_data["sequence"] == pre_seq + 1
+    assert post_data["settled_microusd"] == 210_000
+    assert post_data["effective_committed_microusd"] == 210_000
+    assert post_data["remaining_microusd"] == 19_790_000
+    assert post_data["charges"] == pre_charges
+    assert post_data["runs"] == pre_runs
+    assert len(post_data["cap_adjustments"]) == 1
+    adj = post_data["cap_adjustments"][0]
+    assert adj["old_cap_microusd"] == 10_000_000
+    assert adj["new_cap_microusd"] == 20_000_000
+    assert adj["reason"] == "Leon round-2 Q2, Dec 5 2026"
+    assert adj["sequence"] == pre_seq + 1
+    assert isinstance(adj["raised_at"], str) and adj["raised_at"].strip()
+
+    # Control hash chain advances cleanly and pins provision_sha256.
+    post_control = json.loads(ledger._control_path.read_text(encoding="utf-8"))
+    assert post_control["prev_ledger_sha256"] == pre_raise_sha
+    assert post_control["ledger_sha256"] == hashlib.sha256(post_bytes).hexdigest()
+    assert post_control["sequence"] == pre_seq + 1
+    assert post_control["charge_count"] == 2
+    assert post_control["provision_sha256"] == hashlib.sha256(prov_bytes_before).hexdigest()
+
+    # Fresh reader accepts the raised ledger, allows a $15 estimate, and records new spend cumulatively.
+    fresh = PhaseBudgetLedger(_test_ledger_path=ledger_path)
+    est = fresh.record_pre_run_estimate(
+        RunEstimate(
+            entry_point="recipe_real_import_eval",
+            cases_count=12,
+            models=("gpt-5.6-terra",),
+            estimated_typical_microusd=4_000_000,
+            estimated_worst_case_microusd=15_000_000,
+        ),
+        run_id="ticket-803-run",
+    )
+    assert est["fits_headroom"] is True
+    fresh.require_estimate_fits_headroom(est)
+
+    r3 = fresh.reserve_call(spec, run_id="ticket-803-run", entry_point="recipe_real_import_eval")
+    final_snap = fresh.settle_call(r3, actual_microusd=50_000)
+    assert final_snap.settled_microusd == 260_000
+    assert final_snap.remaining_microusd == 20_000_000 - 260_000
+    assert final_snap.settled_charges == 3
+    assert final_snap.halted is False
+
+
+def test_raise_cap_cli_subcommand_and_stepwise_raises(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+):
+    ledger_path = tmp_path / "cli-raise.json"
+    ledger = _init_ledger(ledger_path, hard_cap_microusd=10_000_000)
+    spec = CallBudgetSpec(
+        kind="model",
+        model="gpt-5.6-luna",
+        text_input_bytes=1_000,
+        max_output_tokens=1_000,
+    )
+    res = ledger.reserve_call(spec, run_id="r1", entry_point="recipe_golden_eval")
+    ledger.settle_call(res, actual_microusd=1_000)
+
+    phase_budget._cli(
+        ["raise-cap", "--new-cap-microusd", "15000000", "--reason", "Interim bump"],
+        _test_ledger_path=ledger_path,
+    )
+    out1 = capsys.readouterr().out
+    assert "$15.000000" in out1
+    assert "Interim bump" in out1
+
+    phase_budget._cli(
+        [
+            "raise-cap",
+            "--new-cap-microusd",
+            "20000000",
+            "--reason",
+            "Leon round-2 Q2, Dec 5 2026",
+        ],
+        _test_ledger_path=ledger_path,
+    )
+    out2 = capsys.readouterr().out
+    assert "$20.000000" in out2
+    assert "adjustments=2" in out2
+
+    snap = PhaseBudgetLedger(_test_ledger_path=ledger_path).snapshot()
+    assert snap.hard_cap_microusd == 20_000_000
+    assert snap.settled_microusd == 1_000
+    assert snap.remaining_microusd == 20_000_000 - 1_000
+    assert snap.cap_adjustments_count == 2
+
+    # CLI rejects mixing raise-cap with top-level --init-ledger, --status, or --hard-cap-microusd.
+    with pytest.raises(SystemExit):
+        phase_budget._cli(
+            [
+                "--init-ledger",
+                "raise-cap",
+                "--new-cap-microusd",
+                "20000000",
+                "--reason",
+                "invalid mix",
+            ],
+            _test_ledger_path=ledger_path,
+        )
+    with pytest.raises(SystemExit):
+        phase_budget._cli(
+            [
+                "--hard-cap-microusd",
+                "10000000",
+                "raise-cap",
+                "--new-cap-microusd",
+                "20000000",
+                "--reason",
+                "invalid mix",
+            ],
+            _test_ledger_path=ledger_path,
+        )
+
+
+def test_raise_cap_refuses_invalid_amounts_reasons_halted_and_inflight(tmp_path: Path):
+    # Uninitialized ledger is refused.
+    missing = PhaseBudgetLedger(_test_ledger_path=tmp_path / "missing.json")
+    with pytest.raises(BudgetRecordError, match="missing"):
+        missing.raise_cap(20_000_000, reason="Leon round-2 Q2, Dec 5 2026")
+
+    ledger_path = tmp_path / "validation.json"
+    ledger = _init_ledger(ledger_path, hard_cap_microusd=10_000_000)
+
+    # Above code constant is refused.
+    with pytest.raises(ValueError, match="new_cap_microusd"):
+        ledger.raise_cap(PHASE_HARD_CAP_MICROUSD + 1, reason="too high")
+    # Zero, negative, and bool are refused.
+    for bad_cap in (0, -100, True):
+        with pytest.raises(ValueError, match="new_cap_microusd"):
+            ledger.raise_cap(bad_cap, reason="bad cap")  # type: ignore[arg-type]
+    # Equal (no-op) and lower caps are refused.
+    with pytest.raises(ValueError, match="strictly greater"):
+        ledger.raise_cap(10_000_000, reason="no-op")
+    with pytest.raises(ValueError, match="strictly greater"):
+        ledger.raise_cap(9_000_000, reason="lowering")
+    # Empty, whitespace, and oversized reasons are refused.
+    with pytest.raises(ValueError, match="reason"):
+        ledger.raise_cap(20_000_000, reason="")
+    with pytest.raises(ValueError, match="reason"):
+        ledger.raise_cap(20_000_000, reason="   ")
+    with pytest.raises(ValueError, match="500"):
+        ledger.raise_cap(20_000_000, reason="x" * 501)
+
+    # Ledger state remained completely unchanged after all rejected attempts.
+    assert ledger.snapshot().hard_cap_microusd == 10_000_000
+    assert ledger.snapshot().cap_adjustments_count == 0
+
+    # Refused while an in-flight reservation exists.
+    inflight_path = tmp_path / "inflight.json"
+    inflight_ledger = _init_ledger(inflight_path, hard_cap_microusd=10_000_000)
+    spec = CallBudgetSpec(
+        kind="model",
+        model="gpt-5.6-luna",
+        text_input_bytes=1_000,
+        max_output_tokens=1_000,
+    )
+    inflight_ledger.reserve_call(spec, run_id="r-inflight", entry_point="recipe_golden_eval")
+    with pytest.raises(BudgetReconciliationError, match="in-flight"):
+        inflight_ledger.raise_cap(20_000_000, reason="Leon round-2 Q2, Dec 5 2026")
+
+    # Refused on a halted ledger.
+    halted_path = tmp_path / "halted.json"
+    halted_ledger = _init_ledger(halted_path, hard_cap_microusd=10_000_000)
+    halted_ledger.halt_phase("manual stop")
+    with pytest.raises(BudgetHaltedError, match="halted"):
+        halted_ledger.raise_cap(20_000_000, reason="Leon round-2 Q2, Dec 5 2026")
+
+
+def test_tampered_provisioned_file_is_detected_before_and_after_cap_raise(tmp_path: Path):
+    import hashlib
+
+    def _tamper_json(path: Path, mutator) -> None:
+        os.chmod(path, 0o600)
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        mutator(obj)
+        path.write_text(json.dumps(obj, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.chmod(path, 0o444)
+
+    # 1. Pre-PR ledger (without provision_sha256 in control): editing provisioned hard_cap_microusd is detected.
+    legacy_path = tmp_path / "tamper-legacy.json"
+    legacy_ledger = _init_ledger(legacy_path, hard_cap_microusd=10_000_000)
+    legacy_control = json.loads(legacy_ledger._control_path.read_text(encoding="utf-8"))
+    legacy_control.pop("provision_sha256", None)
+    legacy_ledger._control_path.write_text(
+        json.dumps(legacy_control, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    _tamper_json(legacy_ledger._provision_path, lambda p: p.__setitem__("hard_cap_microusd", 20_000_000))
+    with pytest.raises(BudgetReconciliationError, match="integrity mismatch"):
+        legacy_ledger.snapshot()
+    assert json.loads(legacy_ledger._control_path.read_text(encoding="utf-8"))["halted"] is True
+
+    # 2. Raised ledger: editing provisioned hard_cap_microusd after raise is detected and halts control.
+    raised_path = tmp_path / "tamper-after-raise.json"
+    raised_ledger = _init_ledger(raised_path, hard_cap_microusd=10_000_000)
+    raised_ledger.raise_cap(20_000_000, reason="Leon round-2 Q2, Dec 5 2026")
+    _tamper_json(raised_ledger._provision_path, lambda p: p.__setitem__("hard_cap_microusd", 20_000_000))
+    with pytest.raises(BudgetReconciliationError):
+        PhaseBudgetLedger(_test_ledger_path=raised_path).snapshot()
+    assert json.loads(raised_ledger._control_path.read_text(encoding="utf-8"))["halted"] is True
+
+    # 3. Raised ledger: editing a non-cap field in provisioned file is detected via provision_sha256.
+    meta_path = tmp_path / "tamper-meta.json"
+    meta_ledger = _init_ledger(meta_path, hard_cap_microusd=10_000_000)
+    meta_ledger.raise_cap(20_000_000, reason="Leon round-2 Q2, Dec 5 2026")
+    _tamper_json(meta_ledger._provision_path, lambda p: p.__setitem__("initial_ledger_sha256", "0" * 64))
+    with pytest.raises(BudgetReconciliationError, match="checksum mismatch"):
+        PhaseBudgetLedger(_test_ledger_path=meta_path).snapshot()
+    assert json.loads(meta_ledger._control_path.read_text(encoding="utf-8"))["halted"] is True
+
+    # 4. Provisioned hard_cap_microusd above PHASE_HARD_CAP_MICROUSD is detected and halts control.
+    over_path = tmp_path / "tamper-over-cap.json"
+    over_ledger = _init_ledger(over_path, hard_cap_microusd=10_000_000)
+    _tamper_json(
+        over_ledger._provision_path,
+        lambda p: p.__setitem__("hard_cap_microusd", PHASE_HARD_CAP_MICROUSD + 1),
+    )
+    with pytest.raises(BudgetReconciliationError, match="hard_cap_microusd"):
+        PhaseBudgetLedger(_test_ledger_path=over_path).raise_cap(20_000_000, reason="should fail")
+    assert json.loads(over_ledger._control_path.read_text(encoding="utf-8"))["halted"] is True
+
+    # 5. Hand-editing ledger hard_cap_microusd + forging control ledger_sha256 without valid cap_adjustments is detected.
+    forged_path = tmp_path / "hand-edited.json"
+    forged_ledger = _init_ledger(forged_path, hard_cap_microusd=10_000_000)
+    forged_data = json.loads(forged_path.read_text(encoding="utf-8"))
+    forged_data["hard_cap_microusd"] = 20_000_000
+    forged_data["remaining_microusd"] = 20_000_000
+    forged_data["sequence"] += 1
+    forged_payload = json.dumps(forged_data, indent=2, sort_keys=True) + "\n"
+    forged_path.write_text(forged_payload, encoding="utf-8")
+    forged_ctrl = json.loads(forged_ledger._control_path.read_text(encoding="utf-8"))
+    forged_ctrl["sequence"] = forged_data["sequence"]
+    forged_ctrl["ledger_sha256"] = hashlib.sha256(forged_payload.encode("utf-8")).hexdigest()
+    forged_ledger._control_path.write_text(
+        json.dumps(forged_ctrl, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(BudgetReconciliationError, match="integrity mismatch"):
+        PhaseBudgetLedger(_test_ledger_path=forged_path).snapshot()
+    assert json.loads(forged_ledger._control_path.read_text(encoding="utf-8"))["halted"] is True
+
+    # 6. Replacing provisioned file with a symlink is detected and halts control.
+    sym_path = tmp_path / "tamper-symlink.json"
+    sym_ledger = _init_ledger(sym_path, hard_cap_microusd=10_000_000)
+    decoy_path = tmp_path / "decoy.provisioned.json"
+    decoy_path.write_bytes(sym_ledger._provision_path.read_bytes())
+    os.chmod(sym_ledger._provision_path, 0o600)
+    sym_ledger._provision_path.unlink()
+    sym_ledger._provision_path.symlink_to(decoy_path)
+    with pytest.raises(BudgetReconciliationError, match="symlink"):
+        PhaseBudgetLedger(_test_ledger_path=sym_path).snapshot()
+    assert json.loads(sym_ledger._control_path.read_text(encoding="utf-8"))["halted"] is True

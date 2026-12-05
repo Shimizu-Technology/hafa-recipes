@@ -1479,7 +1479,7 @@ async def run(
     *,
     _test_ledger: PhaseBudgetLedger | None = None,
 ) -> Path | None:
-    """Validate the dataset, provision ledger once, print/record pre-run estimate, or execute under the $10 cap."""
+    """Validate the dataset, provision ledger once, print/record pre-run estimate, or execute under the $20 cap."""
 
     ledger = (
         _test_ledger
