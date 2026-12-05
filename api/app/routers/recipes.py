@@ -3007,7 +3007,6 @@ async def re_extract_recipe(
             source_type=recipe.source_type,
             extraction_method=extraction_result.extraction_method,
             content_revision=(recipe.content_revision or 1) + 1,
-            extra_source_warnings=getattr(extraction_result, "caption_warnings", None),
         )
         if candidate_review.state == "source_incomplete":
             raise HTTPException(
@@ -3060,12 +3059,7 @@ async def re_extract_recipe(
         recipe.extraction_method = extraction_result.extraction_method
         recipe.extraction_quality = extraction_result.extraction_quality
         recipe.has_audio_transcript = extraction_result.has_audio_transcript
-        apply_recipe_review(
-            recipe,
-            new_extracted,
-            increment_revision=True,
-            extra_source_warnings=getattr(extraction_result, "caption_warnings", None),
-        )
+        apply_recipe_review(recipe, new_extracted, increment_revision=True)
 
         # Decide from the refreshed, locked row: photo selection or a manual
         # replacement may have finished while extraction/upload was running.

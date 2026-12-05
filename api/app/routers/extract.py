@@ -706,7 +706,6 @@ async def extract_recipe(
         new_recipe,
         extracted_recipe,
         source_evidence=extraction_result.source_evidence,
-        extra_source_warnings=getattr(extraction_result, "caption_warnings", None),
     )
     if new_recipe.is_public:
         require_recipe_publishable(new_recipe)
@@ -1100,7 +1099,6 @@ async def run_extraction_job(
                     new_recipe,
                     extracted_data,
                     source_evidence=getattr(result, "source_evidence", None),
-                    extra_source_warnings=getattr(result, "caption_warnings", None),
                 )
                 if new_recipe.is_public:
                     require_recipe_publishable(new_recipe)
@@ -1897,7 +1895,6 @@ async def run_re_extraction_job(
                     extraction_method=result.extraction_method,
                     content_revision=starting_content_revision + 1,
                     source_evidence=getattr(result, "source_evidence", None),
-                    extra_source_warnings=getattr(result, "caption_warnings", None),
                 )
                 review_failure = _reextraction_review_failure(candidate_review)
                 if review_failure:
@@ -2016,7 +2013,6 @@ async def run_re_extraction_job(
                     final_extracted,
                     increment_revision=True,
                     source_evidence=getattr(result, "source_evidence", None),
-                    extra_source_warnings=getattr(result, "caption_warnings", None),
                 )
                 final_extracted = recipe.extracted
                 if recipe.is_public:

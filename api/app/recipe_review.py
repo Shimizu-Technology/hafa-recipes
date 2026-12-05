@@ -271,8 +271,6 @@ _RECOMPUTED_STRUCTURE_WARNINGS = {
     "no cooking steps could be identified",
 }
 _EXTRACTOR_WARNING_PREFIX = "This recipe may need review: "
-MAX_SOURCE_WARNINGS = 10
-MAX_SOURCE_WARNING_CHARS = 500
 
 
 def _without_recomputed_warning(message: str) -> str | None:
@@ -301,12 +299,7 @@ def _without_recomputed_warning(message: str) -> str | None:
     return _EXTRACTOR_WARNING_PREFIX + ", and ".join(remaining).rstrip(".") + "."
 
 
-def _source_warnings(
-    extracted: dict,
-    previous_evidence: dict | None,
-    *,
-    extra_source_warnings: Collection[str] | None = None,
-) -> list[str]:
+def _source_warnings(extracted: dict, previous_evidence: dict | None) -> list[str]:
     """Keep model warnings separate from generated old-client warning summaries.
 
     Matching prior evidence is supplied for edits/restores only. A fresh
@@ -324,23 +317,18 @@ def _source_warnings(
         ]
     elif previous_evidence:
         candidates = list(assessment.get("reasons") or [])
+    elif extracted.get("lowConfidence") is True:
+        candidates = [extracted.get("confidenceWarning") or "Check the original source for unclear cooking details."]
     else:
         candidates = []
-        if extracted.get("lowConfidence") is True:
-            candidates.append(
-                extracted.get("confidenceWarning")
-                or "Check the original source for unclear cooking details."
-            )
-        if extra_source_warnings:
-            candidates.extend(extra_source_warnings)
     warnings = []
     for candidate in candidates:
         if not isinstance(candidate, str) or not candidate.strip():
             continue
         message = _without_recomputed_warning(candidate.strip())
         if message:
-            warnings.append(message[:MAX_SOURCE_WARNING_CHARS])
-    return list(dict.fromkeys(warnings))[:MAX_SOURCE_WARNINGS]
+            warnings.append(message[:500])
+    return list(dict.fromkeys(warnings))[:10]
 
 
 def source_warning_issue(message: str) -> dict:
@@ -388,7 +376,6 @@ def assess_recipe_review(
     previous_evidence: dict | None = None,
     verified_paths: Collection[str] | None = None,
     resolved_issue_ids: Collection[str] | None = None,
-    extra_source_warnings: Collection[str] | None = None,
 ) -> ReviewAssessment:
     """Assess cooking readiness without pretending that absence is evidence.
 
@@ -496,7 +483,6 @@ def assess_recipe_review(
     source_warnings = _source_warnings(
         extracted,
         previous_evidence if previous_extracted is not None else None,
-        extra_source_warnings=extra_source_warnings if previous_extracted is None else None,
     )
     if resolved_issue_ids and previous_extracted is None:
         raise HTTPException(status_code=422, detail={
@@ -630,7 +616,6 @@ def apply_recipe_review(
     previous_evidence: dict | None | object = _PREVIOUS_EVIDENCE_UNSET,
     verified_paths: Collection[str] | None = None,
     resolved_issue_ids: Collection[str] | None = None,
-    extra_source_warnings: Collection[str] | None = None,
 ) -> ReviewAssessment:
     """Persist a new deterministic assessment and old-client warning fields."""
 
@@ -659,7 +644,6 @@ def apply_recipe_review(
         previous_evidence=previous_evidence,
         verified_paths=verified_paths,
         resolved_issue_ids=resolved_issue_ids,
-        extra_source_warnings=extra_source_warnings,
     )
     updated = dict(extracted)
     if assessment.state == "ready":
