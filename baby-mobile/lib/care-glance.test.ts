@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import { nextSide, babyAge, sleepGlanceDetail, careGlance, glanceChild, nextFeed } from "./care-glance";
+import { runningFeed } from "./feed-reducer";
+import fixture from "./fixtures/care-glance.json";
 import type { BabyRecord } from "./models";
+import { dayRange, recordDay } from "./tracker";
 
 const now = new Date(2026, 9, 20, 18, 30);
 const at = (date: number, hour: number) => new Date(2026, 9, date, hour).toISOString();
@@ -114,4 +117,21 @@ it("does not guess past an unordered Both even when an older start is known", ()
     breastfeed("both", "2026-11-04T04:00:00Z", { method: "breast", side: "both" }),
     breastfeed("left", "2026-11-04T03:00:00Z", { method: "breast", side: "left" }),
   ], "baby")).toBeUndefined();
+});
+
+// The API's widget snapshot (api/app/domains/baby/care_glance.py) runs these same cases, so the two can't drift.
+it.each(fixture.cases)("reads the glance as the API's widget snapshot does: $name", (fixed) => {
+  const now = new Date(fixed.now), rows = fixed.records.map((record) => ({ ...record, title: "", body: "", revision: 1,
+    created_at: record.occurred_at, updated_at: record.occurred_at }) as BabyRecord);
+  const glance = careGlance(rows, fixed.child_id, now, fixed.time_zone), feed = runningFeed(rows, fixed.child_id, now);
+  expect(dayRange(recordDay(now.toISOString(), fixed.time_zone), fixed.time_zone))
+    .toEqual({ from: fixed.expected.today_start, to: fixed.expected.next_midnight });
+  expect(glance.lastFeed?.id ?? null).toBe(fixed.expected.last_feed_id);
+  expect(nextSide(rows, fixed.child_id) ?? null).toBe(fixed.expected.next_side);
+  expect(glance.feeds).toBe(fixed.expected.feeds);
+  expect(glance.diapers).toEqual(fixed.expected.diapers);
+  expect(glance.openSleeps.map((row) => row.id)).toEqual(fixed.expected.open_sleep_ids);
+  expect(feed ? { id: feed.record.id, started_at: feed.started_at,
+    segments: feed.segments.map((segment) => ({ ...segment, ended_at: segment.ended_at ?? null })) } : null)
+    .toEqual(fixed.expected.running_feed);
 });
