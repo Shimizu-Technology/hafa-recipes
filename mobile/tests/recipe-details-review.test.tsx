@@ -624,4 +624,41 @@ describe('optional AI estimate suggestion beside blank amount', () => {
       await act(async () => tree.unmount());
     }
   });
+
+  it('lets the cook confirm no amount on an estimated blank in EditRecipeScreen, matching review semantics', async () => {
+    mocks.editorRecipe = { ...makeEstimatedRecipe(), is_public: false };
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(<EditRecipeScreen />); });
+    try {
+      const amountInput = () => host(tree, 'TextInput', props => props.accessibilityLabel === 'Ingredient 2 amount')[0];
+      const useSuggestion = () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Use AI estimate for Water');
+      const confirmNoAmount = () => host(
+        tree,
+        'TouchableOpacity',
+        props => props.accessibilityLabel === "Confirm this recipe doesn't give an amount for Water",
+      );
+
+      expect(amountInput().props.value).toBe('');
+      expect(useSuggestion()).toHaveLength(1);
+      expect(confirmNoAmount()).toHaveLength(1);
+
+      await act(async () => confirmNoAmount()[0].props.onPress());
+      expect(amountInput().props.value).toBe('');
+      expect(useSuggestion()).toHaveLength(0);
+      expect(confirmNoAmount()).toHaveLength(0);
+      expect(JSON.stringify(tree.toJSON())).toContain('Confirmed: this recipe doesn’t give an amount.');
+
+      await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
+      const confirmed = mocks.editorSubmit.mock.calls.at(-1)![0].data;
+      expect(confirmed.components[0].ingredients[1]).toMatchObject({
+        name: 'Water',
+        quantity: null,
+        unit: null,
+        quantityEstimate: null,
+      });
+      expect(confirmed.verified_paths).toContain('components.0.ingredients.1.quantity');
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
 });

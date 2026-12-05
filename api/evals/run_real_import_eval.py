@@ -748,35 +748,27 @@ def estimate_real_import_run(
                 pricing=pricing,
             )
 
-        # Video imports can run a caption-first pass plus an optional spoken-audio gap-fill pass.
-        text_passes = 2 if category != "website_text" else 1
-        model_worst += (
-            text_passes
-            * CallBudgetSpec(
+        model_worst += CallBudgetSpec(
+            kind="model",
+            model=cfg.primary_model,
+            text_input_bytes=TEXT_EXTRACTION_WORST_CASE_BYTES,
+            schema_input_bytes=schema_bytes,
+            max_output_tokens=TEXT_EXTRACTION_MAX_OUTPUT_TOKENS,
+            billing_tier=cfg.billing_tier,
+            retries=cfg.primary_retries,
+            case_id=case_id,
+        ).worst_case_microusd(pricing=pricing)
+        if cfg.effective_fallback_model:
+            model_worst += CallBudgetSpec(
                 kind="model",
-                model=cfg.primary_model,
+                model=cfg.effective_fallback_model,
                 text_input_bytes=TEXT_EXTRACTION_WORST_CASE_BYTES,
                 schema_input_bytes=schema_bytes,
                 max_output_tokens=TEXT_EXTRACTION_MAX_OUTPUT_TOKENS,
                 billing_tier=cfg.billing_tier,
-                retries=cfg.primary_retries,
+                retries=cfg.fallback_retries,
                 case_id=case_id,
             ).worst_case_microusd(pricing=pricing)
-        )
-        if cfg.effective_fallback_model:
-            model_worst += (
-                text_passes
-                * CallBudgetSpec(
-                    kind="model",
-                    model=cfg.effective_fallback_model,
-                    text_input_bytes=TEXT_EXTRACTION_WORST_CASE_BYTES,
-                    schema_input_bytes=schema_bytes,
-                    max_output_tokens=TEXT_EXTRACTION_MAX_OUTPUT_TOKENS,
-                    billing_tier=cfg.billing_tier,
-                    retries=cfg.fallback_retries,
-                    case_id=case_id,
-                ).worst_case_microusd(pricing=pricing)
-            )
         typical_total += actual_model_call_microusd(
             cfg.primary_model,
             input_tokens=TEXT_EXTRACTION_TYPICAL_INPUT_TOKENS + schema_bytes // 4,

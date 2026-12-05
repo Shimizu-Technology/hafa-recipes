@@ -3,13 +3,18 @@
 import re
 from copy import deepcopy
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Optional
 
 import httpx
 import sentry_sdk
 
 from app.config import get_settings
-from app.recipe_estimates import has_source_quantity, normalize_recipe_estimates
+from app.recipe_estimates import (
+    ESTIMATE_ONLY_WARNING,
+    has_source_quantity,
+    normalize_recipe_estimates,
+)
 from app.recipe_review import is_missing_quantity
 from app.services.llm_client import llm_service
 from app.services.openai_client import openai_service  # Used for transcription
@@ -164,11 +169,14 @@ def _check_extraction_confidence(
         if "SPOKEN CONTENT" in raw_text:
             spoken_content = raw_text.split("SPOKEN CONTENT")[-1].lower()
         
-        # Also check the metadata section (VIDEO TITLE, description, etc.)
+        # Also check the metadata section (VIDEO TITLE, VIDEO DESCRIPTION, etc.)
         metadata_content = ""
-        if "VIDEO TITLE" in raw_text:
-            # Get everything from VIDEO TITLE to SPOKEN CONTENT (if present)
-            metadata_start = raw_text.find("VIDEO TITLE")
+        metadata_starts = [
+            pos for marker in ("VIDEO TITLE", "VIDEO DESCRIPTION")
+            if (pos := raw_text.find(marker)) != -1
+        ]
+        if metadata_starts:
+            metadata_start = min(metadata_starts)
             if "SPOKEN CONTENT" in raw_text:
                 metadata_end = raw_text.find("SPOKEN CONTENT")
                 metadata_content = raw_text[metadata_start:metadata_end].lower()
@@ -325,13 +333,6 @@ def _recipe_critical_counts(recipe: dict | None) -> tuple[int, int, int]:
     return ingredient_count, step_count, missing_quantity_count
 
 
-_CAPTION_DEFERS_TO_VIDEO = re.compile(
-    r"\b(?:full recipe|ingredients?|amounts?|measurements?|directions?|steps?)"
-    r"\s+(?:are\s+)?(?:in|on)\s+(?:the\s+)?(?:video|audio|reel|clip|slides?)\b"
-    r"|\bwatch\s+(?:the\s+video\s+)?for\s+(?:the\s+)?(?:amounts?|measurements?|ingredients?|steps?|recipe)\b",
-    re.IGNORECASE,
-)
-
 _INGREDIENT_PREP_TOKENS = frozenset({
     "chopped", "minced", "diced", "sliced", "crushed", "grated", "shredded",
     "fresh", "freshly", "melted", "softened", "unsalted", "salted", "cooked",
@@ -341,6 +342,169 @@ _INGREDIENT_PREP_TOKENS = frozenset({
     "room", "temperature",
 })
 
+_CAPTION_VULGAR_FRACTIONS = {
+    "¼": "1/4",
+    "½": "1/2",
+    "¾": "3/4",
+    "⅓": "1/3",
+    "⅔": "2/3",
+    "⅛": "1/8",
+    "⅜": "3/8",
+    "⅝": "5/8",
+    "⅞": "7/8",
+}
+
+_UNIT_ALIASES: dict[str, str] = {
+    "c": "cup", "cup": "cup", "cups": "cup",
+    "tbsp": "tbsp", "tbs": "tbsp", "tablespoon": "tbsp", "tablespoons": "tbsp",
+    "tsp": "tsp", "teaspoon": "tsp", "teaspoons": "tsp",
+    "fl oz": "fl oz", "fluid ounce": "fl oz", "fluid ounces": "fl oz",
+    "oz": "oz", "ounce": "oz", "ounces": "oz",
+    "lb": "lb", "lbs": "lb", "pound": "lb", "pounds": "lb",
+    "g": "g", "gram": "g", "grams": "g",
+    "kg": "kg", "kilogram": "kg", "kilograms": "kg",
+    "mg": "mg",
+    "ml": "ml", "milliliter": "ml", "milliliters": "ml",
+    "l": "l", "liter": "l", "liters": "l",
+    "dl": "dl",
+    "pt": "pint", "pint": "pint", "pints": "pint",
+    "qt": "quart", "quart": "quart", "quarts": "quart",
+    "gal": "gallon", "gallon": "gallon", "gallons": "gallon",
+    "clove": "clove", "cloves": "clove",
+    "can": "can", "cans": "can",
+    "pkg": "package", "package": "package", "packages": "package",
+    "packet": "packet", "packets": "packet",
+    "bunch": "bunch", "bunches": "bunch",
+    "sprig": "sprig", "sprigs": "sprig",
+    "stalk": "stalk", "stalks": "stalk",
+    "stick": "stick", "sticks": "stick",
+    "slice": "slice", "slices": "slice",
+    "piece": "piece", "pieces": "piece",
+    "head": "head", "heads": "head",
+    "bulb": "bulb", "bulbs": "bulb",
+    "ear": "ear", "ears": "ear",
+    "fillet": "fillet", "fillets": "fillet",
+    "breast": "breast", "breasts": "breast",
+    "thigh": "thigh", "thighs": "thigh",
+    "leaf": "leaf", "leaves": "leaf",
+    "strip": "strip", "strips": "strip",
+    "sheet": "sheet", "sheets": "sheet",
+    "scoop": "scoop", "scoops": "scoop",
+    "bag": "bag", "bags": "bag",
+    "box": "box", "boxes": "box",
+    "jar": "jar", "jars": "jar",
+    "bottle": "bottle", "bottles": "bottle",
+    "block": "block", "blocks": "block",
+    "inch": "inch", "inches": "inch",
+    "pinch": "pinch", "pinches": "pinch",
+    "dash": "dash", "dashes": "dash",
+    "drop": "drop", "drops": "drop",
+    "handful": "handful", "handfuls": "handful",
+}
+
+_COUNT_LIKE_UNITS = frozenset({
+    "piece", "whole", "large", "medium", "small", "item", "clove", "breast", "thigh",
+})
+
+_NON_INGREDIENT_UNITS = frozenset({
+    "second", "seconds", "sec", "secs", "minute", "minutes", "min", "mins",
+    "hour", "hours", "hr", "hrs", "degree", "degrees", "f", "c",
+    "serving", "servings", "portion", "portions", "cal", "kcal", "calories",
+    "step", "steps", "part", "parts", "day", "days",
+})
+
+_FLEXIBLE_PHRASES = (
+    "to taste", "as needed", "as desired", "for garnish", "optional",
+)
+
+_CAPTION_STOP_HEADER = re.compile(
+    r"^(?:instructions?|directions?|method|steps?|preparation|"
+    r"how\s+to\s+(?:make|cook|prepare)|notes?|tips?|"
+    r"serving(?:\s+suggestions?)?|storage|nutrition(?:al\s+info)?|"
+    r"macros?|equipment|tools?)\s*:?$",
+    re.IGNORECASE,
+)
+
+_CAPTION_INGREDIENTS_HEADER = re.compile(
+    r"^(?:ingredients?(?:\s+list)?|what\s+you(?:'ll|\s+will)?\s+need|"
+    r"you(?:'ll|\s+will)?\s+need|shopping\s+list)\s*:?$",
+    re.IGNORECASE,
+)
+
+_CAPTION_INGREDIENTS_FOR_HEADER = re.compile(
+    r"^ingredients?\s+for\s+(?:the\s+)?([A-Za-z][A-Za-z0-9 &/'-]{0,40}?)\s*:?$",
+    re.IGNORECASE,
+)
+
+_CAPTION_FOR_COMPONENT_HEADER = re.compile(
+    r"^for\s+(?:the\s+)?([A-Za-z][A-Za-z0-9 &/'-]{0,36}?)\s*:?$",
+    re.IGNORECASE,
+)
+
+_CAPTION_METADATA_LINE = re.compile(
+    r"^(?:serves?|servings?|yields?|prep(?:\s+time)?|cook(?:\s+time)?|"
+    r"total(?:\s+time)?|calories|protein|carbs|fat|macros|time|"
+    r"difficulty|course|cuisine|tags)\s*(?:[:\-]|\s+\d)",
+    re.IGNORECASE,
+)
+
+_CAPTION_CTA_LINE = re.compile(
+    r"\b(?:follow\s+(?:me\s+)?for\s+more|link\s+in\s+bio|"
+    r"comment\s+.{0,30}\s+for\s+(?:the\s+)?recipe|save\s+this\s+recipe|"
+    r"like\s+and\s+(?:follow|subscribe)|full\s+recipe\s+(?:is\s+)?(?:in|on))\b",
+    re.IGNORECASE,
+)
+
+_IMPERATIVE_COOKING_VERB = re.compile(
+    r"^(?:add|arrange|bake|beat|blend|boil|braise|bring|broil|brown|brush|"
+    r"chill|coat|combine|cook|cool|cover|cut|dip|divide|drain|drizzle|enjoy|"
+    r"flip|fold|fry|garnish|grill|heat|knead|layer|let|line|marinate|melt|"
+    r"microwave|mix|pat|place|pour|preheat|press|put|reduce|refrigerate|"
+    r"remove|repeat|rest|rinse|roast|roll|saute|sauté|scoop|sear|season|"
+    r"serve|set|shake|shape|simmer|spoon|spread|sprinkle|steam|stir|taste|"
+    r"toast|top|toss|transfer|turn|warm|whisk|wrap)\b",
+    re.IGNORECASE,
+)
+
+_CAPTION_QTY_ATOM = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
+_CAPTION_LEADING_QTY = re.compile(
+    rf"^(?P<qty>{_CAPTION_QTY_ATOM}(?:\s*(?:-|to)\s*{_CAPTION_QTY_ATOM})?)"
+    r"(?:\s*(?:\((?P<paren>[^)]{1,24})\))?\s*(?P<rest>.+))$",
+    re.IGNORECASE,
+)
+_CAPTION_TRAILING_QTY = re.compile(
+    rf"^(?P<name>[A-Za-z][A-Za-z0-9 ,/'()-]{{1,45}}?)\s*(?::|-)\s*"
+    rf"(?P<qty>{_CAPTION_QTY_ATOM}(?:\s*(?:-|to)\s*{_CAPTION_QTY_ATOM})?)"
+    r"(?:\s*(?P<unit_and_more>.+))?$",
+    re.IGNORECASE,
+)
+_CAPTION_UNIT_REGEX = re.compile(
+    r"^(?P<unit>"
+    + "|".join(
+        re.escape(alias)
+        for alias in sorted(_UNIT_ALIASES, key=len, reverse=True)
+    )
+    + r")\.?(?:\s+(?:of\s+)?(?P<rest>.+)|$)",
+    re.IGNORECASE,
+)
+_EMOJI_STRIP_RE = re.compile(
+    r"[\U0001F300-\U0001F64F\U0001F680-\U0001F6FF\U0001F900-\U0001F9FF"
+    r"\U0001FA70-\U0001FAFF\u2600-\u27BF\uFE0F]+"
+)
+_LEADING_BULLET_RE = re.compile(r"^(?:[•·▪▫▸▹◦⁃\-*+☐☑✅✔]|\[[ xX]?\])+\s*")
+
+
+@dataclass(frozen=True)
+class CaptionIngredient:
+    """One ingredient line parsed deterministically from a video or slideshow caption."""
+
+    component: str | None
+    quantity: str | None
+    unit: str | None
+    name: str
+    notes: str | None = None
+    flexible: bool = False
+
 
 def _build_caption_content(
     *,
@@ -348,7 +512,7 @@ def _build_caption_content(
     description: str | None = None,
     notes: str = "",
 ) -> str:
-    """Build line-preserving primary caption context before audio is considered."""
+    """Build line-preserving caption context."""
 
     parts: list[str] = []
     if title and title.strip():
@@ -384,47 +548,6 @@ def _build_combined_source_content(
     return "\n\n".join(parts)
 
 
-def _transcript_has_useful_speech(transcript: str | None) -> bool:
-    """Skip a second gap-fill pass when Whisper returned only music or silence."""
-
-    cleaned = (transcript or "").strip()
-    if not cleaned:
-        return False
-    music_indicators = cleaned.count("🎵") + cleaned.count("♪") + cleaned.count("Ž")
-    has_recipe_signal = bool(
-        _COOKING_ACTION_PATTERN.search(cleaned)
-        or _MEASUREMENT_PATTERN.search(cleaned)
-        or _COOKING_DETAIL_PATTERN.search(cleaned)
-        or re.search(r"\b\d+\b", cleaned)
-    )
-    if music_indicators >= 3 and not has_recipe_signal:
-        return False
-    words = re.findall(r"[A-Za-z0-9]+", cleaned)
-    return len(words) >= 3 or has_recipe_signal
-
-
-def _caption_recipe_has_gaps(recipe: dict | None, caption_content: str) -> bool:
-    """Return whether a caption-first draft still needs spoken audio to fill gaps."""
-
-    if not isinstance(recipe, dict):
-        return True
-    if recipe.get("sourceIncomplete") is True:
-        return True
-    if _CAPTION_DEFERS_TO_VIDEO.search(caption_content or ""):
-        return True
-    ingredient_count, step_count, missing_source_count = _recipe_critical_counts(recipe)
-    if ingredient_count < 3 or step_count == 0 or missing_source_count > 0:
-        return True
-    if recipe.get("lowConfidence") is True:
-        return True
-    if _missing_source_cooking_details(recipe, caption_content):
-        return True
-    title = str(recipe.get("title") or "").strip().lower()
-    if title in {"recipe", "dish", "food", "meal", "untitled", "unknown"} or len(title) < 3:
-        return True
-    return False
-
-
 def _normalize_ingredient_key(name: str, *, strip_prep: bool = False) -> str:
     cleaned = re.sub(r"\([^)]*\)", " ", (name or "").lower())
     cleaned = re.sub(r"[^a-z0-9\s]", " ", cleaned)
@@ -446,6 +569,332 @@ def _normalize_ingredient_key(name: str, *, strip_prep: bool = False) -> str:
     return " ".join(normalized)
 
 
+def _normalize_component_key(name: str | None) -> str:
+    cleaned = (name or "").strip().lower()
+    cleaned = re.sub(r"^(?:ingredients?\s+)?(?:for\s+)?(?:the\s+)?", "", cleaned)
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", cleaned)
+    return " ".join(cleaned.split())
+
+
+def _canonical_unit(unit: str | None) -> str | None:
+    if not unit:
+        return None
+    cleaned = re.sub(r"\s+", " ", unit.strip().lower()).rstrip(".")
+    if not cleaned:
+        return None
+    if cleaned in _UNIT_ALIASES:
+        return _UNIT_ALIASES[cleaned]
+    if len(cleaned) > 3 and cleaned.endswith("s") and not cleaned.endswith("ss"):
+        singular = cleaned[:-1]
+        return _UNIT_ALIASES.get(singular, singular)
+    return cleaned
+
+
+def _normalize_caption_typography(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.replace("⁄", "/").replace("–", "-").replace("—", "-")
+    for glyph, fraction in _CAPTION_VULGAR_FRACTIONS.items():
+        text = re.sub(rf"(\d)\s*{re.escape(glyph)}", rf"\1 {fraction}", text)
+        text = text.replace(glyph, fraction)
+    return text
+
+
+def _parse_numeric_quantity(value: str | None) -> tuple[Fraction, Fraction] | None:
+    if value is None:
+        return None
+    normalized = _normalize_caption_typography(str(value)).strip().lower()
+    if not normalized:
+        return None
+    parts = re.split(r"\s*(?:-|to)\s*", normalized)
+    if len(parts) not in (1, 2):
+        return None
+
+    def _parse_atom(atom: str) -> Fraction | None:
+        atom = atom.strip()
+        if not re.fullmatch(r"(?:\d+(?:\.\d+)?|\d+/\d+|\d+\s+\d+/\d+)", atom):
+            return None
+        try:
+            return sum((Fraction(piece) for piece in atom.split()), Fraction(0))
+        except (ValueError, ZeroDivisionError):
+            return None
+
+    first = _parse_atom(parts[0])
+    if first is None:
+        return None
+    if len(parts) == 1:
+        return first, first
+    second = _parse_atom(parts[1])
+    if second is None:
+        return None
+    return (first, second) if first <= second else (second, first)
+
+
+def _split_ingredient_name_and_notes(raw_name: str) -> tuple[str, str | None]:
+    cleaned = raw_name.strip().rstrip(",;:")
+    if "," in cleaned:
+        head, tail = cleaned.split(",", 1)
+        head = head.strip()
+        tail = tail.strip()
+        if head and tail:
+            return head, tail
+    return cleaned, None
+
+
+def _is_instruction_or_prose_line(line: str) -> bool:
+    if re.match(r"^(?:\d+[.)]\s+[A-Za-z]|step\s+\d+\b)", line, re.IGNORECASE):
+        return True
+    if re.search(r"[.!?]\s+[A-Za-z]", line):
+        return True
+    if _COOKING_DETAIL_PATTERN.search(line):
+        return True
+    if _IMPERATIVE_COOKING_VERB.match(line):
+        return True
+    words = re.findall(r"[A-Za-z0-9']+", line)
+    if line.endswith((".", "!")) and len(words) >= 4:
+        return True
+    return False
+
+
+def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
+    """Deterministically parse stated ingredient lines and components from a caption."""
+
+    if not caption or not caption.strip():
+        return []
+
+    normalized = _normalize_caption_typography(caption)
+    items: list[CaptionIngredient] = []
+    in_ingredients = False
+    current_component: str | None = None
+    pending_component: str | None = None
+
+    for raw_line in normalized.splitlines():
+        line = _EMOJI_STRIP_RE.sub(" ", raw_line).strip()
+        line = _LEADING_BULLET_RE.sub("", line).strip()
+        line = line.strip("*_").strip()
+        if not line:
+            continue
+        if line.startswith(("http://", "https://", "www.")):
+            continue
+        if all(token.startswith(("#", "@")) for token in line.split()):
+            continue
+        if _CAPTION_CTA_LINE.search(line):
+            pending_component = None
+            continue
+        if _CAPTION_METADATA_LINE.match(line):
+            pending_component = None
+            continue
+        if _CAPTION_STOP_HEADER.match(line):
+            in_ingredients = False
+            current_component = None
+            pending_component = None
+            continue
+        if _CAPTION_INGREDIENTS_HEADER.match(line):
+            in_ingredients = True
+            current_component = None
+            pending_component = None
+            continue
+
+        ing_for_match = _CAPTION_INGREDIENTS_FOR_HEADER.match(line)
+        if ing_for_match:
+            in_ingredients = True
+            current_component = ing_for_match.group(1).strip()
+            pending_component = None
+            continue
+
+        for_comp_match = _CAPTION_FOR_COMPONENT_HEADER.match(line)
+        if for_comp_match and not _is_instruction_or_prose_line(line):
+            comp_label = for_comp_match.group(1).strip()
+            if len(comp_label.split()) <= 4 and (line.endswith(":") or in_ingredients):
+                in_ingredients = True
+                current_component = comp_label
+                pending_component = None
+                continue
+
+        if (
+            line.endswith(":")
+            and not re.match(r"^\d", line)
+            and not _is_instruction_or_prose_line(line[:-1].strip())
+        ):
+            header_label = line[:-1].strip()
+            if header_label and len(header_label.split()) <= 5 and not re.search(r"[.!?]", header_label):
+                if in_ingredients:
+                    current_component = header_label
+                else:
+                    pending_component = header_label
+                continue
+
+        if _is_instruction_or_prose_line(line):
+            in_ingredients = False
+            pending_component = None
+            continue
+
+        # Pattern 1: leading numeric quantity (e.g. "2 cups flour", "1/2 tsp salt", "200g pasta", "2 eggs").
+        qty_match = _CAPTION_LEADING_QTY.match(line)
+        if qty_match:
+            qty_str = re.sub(r"\s+", " ", qty_match.group("qty").strip())
+            paren = (qty_match.group("paren") or "").strip() or None
+            rest = qty_match.group("rest").strip()
+            # Reject time/temperature/serving values such as "20 minutes" or "4 servings".
+            first_word = re.match(r"^([A-Za-z]+)", rest)
+            if first_word and first_word.group(1).lower() in _NON_INGREDIENT_UNITS:
+                pending_component = None
+                continue
+            unit_str: str | None = None
+            name_raw = rest
+            unit_match = _CAPTION_UNIT_REGEX.match(rest)
+            if unit_match and unit_match.group("rest"):
+                candidate_unit = unit_match.group("unit").strip()
+                candidate_rest = unit_match.group("rest").strip()
+                if candidate_rest:
+                    unit_str = candidate_unit
+                    name_raw = candidate_rest
+
+            # Reject prose clauses with embedded measurements outside parentheses
+            # (e.g. "1 cup rice and 2 cups water"), while keeping metric conversions like "(120g)".
+            if _MEASUREMENT_PATTERN.search(re.sub(r"\([^)]*\)", "", name_raw)):
+                pending_component = None
+                continue
+
+            name, notes = _split_ingredient_name_and_notes(name_raw)
+            if paren:
+                notes = f"{paren}, {notes}" if notes else paren
+            if not name or not re.search(r"[A-Za-z]", name) or len(name) > 80:
+                pending_component = None
+                continue
+
+            # Require a known unit to implicitly start an ingredient block; unitless
+            # counted items (like "2 eggs") are accepted once inside an ingredient block.
+            if unit_str is not None:
+                if not in_ingredients:
+                    in_ingredients = True
+                    if pending_component:
+                        current_component = pending_component
+                pending_component = None
+                items.append(
+                    CaptionIngredient(
+                        component=current_component,
+                        quantity=qty_str,
+                        unit=unit_str,
+                        name=name,
+                        notes=notes,
+                    )
+                )
+                continue
+            if in_ingredients or pending_component:
+                if len(name.split()) <= 6:
+                    if not in_ingredients and pending_component:
+                        in_ingredients = True
+                        current_component = pending_component
+                    pending_component = None
+                    items.append(
+                        CaptionIngredient(
+                            component=current_component,
+                            quantity=qty_str,
+                            unit=None,
+                            name=name,
+                            notes=notes,
+                        )
+                    )
+                    continue
+
+        if not in_ingredients:
+            pending_component = None
+            continue
+
+        # Pattern 2: trailing quantity inside an ingredient section (e.g. "salt: 1 tsp", "flour - 2 cups").
+        trailing = _CAPTION_TRAILING_QTY.match(line)
+        if trailing:
+            qty_str = re.sub(r"\s+", " ", trailing.group("qty").strip())
+            unit_tail = (trailing.group("unit_and_more") or "").strip()
+            unit_str = None
+            if unit_tail:
+                unit_match = _CAPTION_UNIT_REGEX.match(unit_tail)
+                if unit_match:
+                    unit_str = unit_match.group("unit").strip()
+                elif unit_tail.lower() in _NON_INGREDIENT_UNITS:
+                    continue
+                else:
+                    unit_str = unit_tail
+            name, notes = _split_ingredient_name_and_notes(trailing.group("name"))
+            if name and re.search(r"[A-Za-z]", name):
+                items.append(
+                    CaptionIngredient(
+                        component=current_component,
+                        quantity=qty_str,
+                        unit=unit_str,
+                        name=name,
+                        notes=notes,
+                    )
+                )
+                continue
+
+        # Unstated ingredient line inside an explicit or active ingredient block (e.g. "cilantro", "water").
+        words = re.findall(r"[A-Za-z0-9']+", line)
+        if not words or len(words) > 6 or len(line) > 60 or not re.search(r"[A-Za-z]", line):
+            continue
+        if re.search(r"[!?]", line):
+            continue
+        lower_line = line.lower()
+        flexible_phrase = next((phrase for phrase in _FLEXIBLE_PHRASES if phrase in lower_line), None)
+        name, notes = _split_ingredient_name_and_notes(line)
+        if flexible_phrase and flexible_phrase in name.lower():
+            stripped_name = re.sub(
+                rf"\b{re.escape(flexible_phrase)}\b", "", name, flags=re.IGNORECASE
+            ).strip(" ,;:-()")
+            if stripped_name:
+                name = stripped_name
+                notes = f"{flexible_phrase}, {notes}" if notes and flexible_phrase not in notes.lower() else (notes or flexible_phrase)
+        items.append(
+            CaptionIngredient(
+                component=current_component,
+                quantity=None,
+                unit=None,
+                name=name,
+                notes=notes,
+                flexible=flexible_phrase is not None,
+            )
+        )
+
+    return items
+
+
+def _caption_amount_matches(cap_ing: CaptionIngredient, ext_ing: dict) -> bool:
+    """Return whether an extracted ingredient preserves the caption's stated amount and unit."""
+
+    if cap_ing.quantity is None:
+        return True
+    ext_qty_raw = ext_ing.get("quantity")
+    if is_missing_quantity(ext_qty_raw):
+        return False
+
+    cap_num = _parse_numeric_quantity(cap_ing.quantity)
+    ext_num = _parse_numeric_quantity(str(ext_qty_raw))
+    if cap_num is not None and ext_num is not None:
+        if abs(cap_num[0] - ext_num[0]) > Fraction(1, 1000) or abs(cap_num[1] - ext_num[1]) > Fraction(1, 1000):
+            return False
+    else:
+        if str(cap_ing.quantity).strip().lower() != str(ext_qty_raw).strip().lower():
+            return False
+
+    cap_unit = _canonical_unit(cap_ing.unit)
+    ext_unit = _canonical_unit(
+        str(ext_ing.get("unit")) if ext_ing.get("unit") is not None else None
+    )
+    if cap_unit == ext_unit:
+        return True
+    if cap_unit is not None and ext_unit is None:
+        ext_name_tokens = set(_normalize_ingredient_key(str(ext_ing.get("name") or "")).split())
+        if cap_unit in ext_name_tokens:
+            return True
+        return False
+    if cap_unit is None and ext_unit is not None:
+        cap_name_tokens = set(_normalize_ingredient_key(cap_ing.name).split())
+        if ext_unit in _COUNT_LIKE_UNITS or ext_unit in cap_name_tokens:
+            return True
+        return False
+    return False
+
+
 def _sync_flat_recipe_lists(recipe: dict) -> dict:
     components = [c for c in (recipe.get("components") or []) if isinstance(c, dict)]
     all_ingredients: list[dict] = []
@@ -465,110 +914,204 @@ def _sync_flat_recipe_lists(recipe: dict) -> dict:
     return recipe
 
 
-def _merge_caption_and_supplement_recipe(primary_recipe: dict, supplement_recipe: dict) -> dict:
-    """Keep caption-stated ingredients and amounts while letting audio/slides fill gaps."""
+def _verify_caption_ingredients(recipe: dict | None, caption: str | None) -> dict | None:
+    """Deterministic post-check ensuring caption ingredients and stated amounts survive intact.
 
-    merged = deepcopy(supplement_recipe)
-    primary_entries: list[tuple[str, str, str, dict]] = []
-    for component in primary_recipe.get("components") or []:
-        if not isinstance(component, dict):
-            continue
-        comp_name = str(component.get("name") or "").strip().lower()
-        for ingredient in component.get("ingredients") or []:
-            if not isinstance(ingredient, dict) or not str(ingredient.get("name") or "").strip():
-                continue
-            exact = _normalize_ingredient_key(str(ingredient.get("name") or ""), strip_prep=False)
-            core = _normalize_ingredient_key(str(ingredient.get("name") or ""), strip_prep=True)
-            primary_entries.append((comp_name, exact, core, ingredient))
+    - Matches within the same component when the caption names components.
+    - Restores any missing or altered caption-stated amount and flags a review issue.
+    - Restores any dropped caption ingredient whose amount was unstated, leaving it null
+      so review flags it as missing_quantity.
+    - Never touches or discards cooking steps.
+    """
 
-    core_counts: dict[str, int] = {}
-    for _, _, core, _ in primary_entries:
-        if core:
-            core_counts[core] = core_counts.get(core, 0) + 1
+    if not isinstance(recipe, dict) or not caption:
+        return recipe
+    caption_ingredients = _parse_caption_ingredients(caption)
+    if not caption_ingredients:
+        return recipe
 
-    consumed: set[int] = set()
+    result = deepcopy(recipe)
+    raw_components = result.get("components")
+    if not isinstance(raw_components, list) or not raw_components:
+        return recipe
+    components = [c for c in raw_components if isinstance(c, dict)]
+    if not components:
+        return recipe
+    result["components"] = components
 
-    def _find_primary_match(name: str) -> int | None:
-        exact = _normalize_ingredient_key(name, strip_prep=False)
-        for idx, (_, p_exact, _, _) in enumerate(primary_entries):
-            if idx not in consumed and exact and p_exact == exact:
+    consumed: set[tuple[int, int]] = set()
+    restored_names: list[str] = []
+
+    def _find_component_index(comp_name: str) -> int | None:
+        target_key = _normalize_component_key(comp_name)
+        if not target_key:
+            return None
+        for idx, component in enumerate(components):
+            if _normalize_component_key(str(component.get("name") or "")) == target_key:
                 return idx
-        core = _normalize_ingredient_key(name, strip_prep=True)
-        if core and core_counts.get(core) == 1:
-            for idx, (_, _, p_core, _) in enumerate(primary_entries):
-                if idx not in consumed and p_core == core:
-                    return idx
+        # Unique substring/token match (e.g. "Topping" -> "Cinnamon Topping").
+        target_tokens = set(target_key.split())
+        partial_matches: list[int] = []
+        for idx, component in enumerate(components):
+            comp_key = _normalize_component_key(str(component.get("name") or ""))
+            comp_tokens = set(comp_key.split())
+            if comp_key and (
+                target_tokens.issubset(comp_tokens) or comp_tokens.issubset(target_tokens)
+            ):
+                partial_matches.append(idx)
+        if len(partial_matches) == 1:
+            return partial_matches[0]
         return None
 
-    for component in merged.get("components") or []:
-        if not isinstance(component, dict):
+    def _find_ingredient_match(
+        cap_ing: CaptionIngredient,
+        allowed_comp_indices: list[int],
+    ) -> tuple[int, int] | None:
+        cap_exact = _normalize_ingredient_key(cap_ing.name, strip_prep=False)
+        cap_core = _normalize_ingredient_key(cap_ing.name, strip_prep=True)
+        cap_unit_canon = _canonical_unit(cap_ing.unit)
+        cap_with_unit = (
+            _normalize_ingredient_key(f"{cap_ing.name} {cap_unit_canon}", strip_prep=True)
+            if cap_unit_canon
+            else ""
+        )
+
+        # Pass 1: exact normalized name match.
+        for ci in allowed_comp_indices:
+            for ii, ext in enumerate(components[ci].get("ingredients") or []):
+                if (ci, ii) in consumed or not isinstance(ext, dict):
+                    continue
+                ext_exact = _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=False)
+                if cap_exact and ext_exact == cap_exact:
+                    return ci, ii
+
+        # Pass 2: core name match (prep adjectives stripped).
+        for ci in allowed_comp_indices:
+            for ii, ext in enumerate(components[ci].get("ingredients") or []):
+                if (ci, ii) in consumed or not isinstance(ext, dict):
+                    continue
+                ext_core = _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True)
+                if cap_core and ext_core == cap_core:
+                    return ci, ii
+
+        # Pass 3: unit-folded name match (e.g. "4 cloves garlic" <-> "garlic cloves").
+        if cap_with_unit:
+            for ci in allowed_comp_indices:
+                for ii, ext in enumerate(components[ci].get("ingredients") or []):
+                    if (ci, ii) in consumed or not isinstance(ext, dict):
+                        continue
+                    ext_core = _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True)
+                    if ext_core == cap_with_unit:
+                        return ci, ii
+
+        # Pass 4: unique token-subset match within the allowed component(s)
+        # (e.g. caption "chicken" <-> transcript-enriched "chicken thighs",
+        # or caption "oil" <-> "olive oil").
+        cap_tokens = set(cap_core.split())
+        if cap_tokens:
+            other_caption_cores = {
+                _normalize_ingredient_key(other.name, strip_prep=True)
+                for other in caption_ingredients
+                if other is not cap_ing
+            }
+            subset_matches: list[tuple[int, int]] = []
+            for ci in allowed_comp_indices:
+                for ii, ext in enumerate(components[ci].get("ingredients") or []):
+                    if (ci, ii) in consumed or not isinstance(ext, dict):
+                        continue
+                    ext_core = _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True)
+                    if ext_core in other_caption_cores:
+                        continue
+                    ext_tokens = set(ext_core.split())
+                    if ext_tokens and (
+                        cap_tokens.issubset(ext_tokens) or ext_tokens.issubset(cap_tokens)
+                    ):
+                        subset_matches.append((ci, ii))
+            if len(subset_matches) == 1:
+                return subset_matches[0]
+        return None
+
+    def _unstated_compound_covered(name: str, allowed_comp_indices: list[int]) -> bool:
+        parts = [part.strip() for part in re.split(r"\s+(?:and|&)\s+", name, flags=re.IGNORECASE) if part.strip()]
+        if len(parts) < 2:
+            return False
+        existing_cores = {
+            _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True)
+            for ci in allowed_comp_indices
+            for ext in (components[ci].get("ingredients") or [])
+            if isinstance(ext, dict)
+        }
+        return all(_normalize_ingredient_key(part, strip_prep=True) in existing_cores for part in parts)
+
+    for cap_ing in caption_ingredients:
+        if cap_ing.component:
+            matched_comp = _find_component_index(cap_ing.component)
+            if matched_comp is not None:
+                allowed_comp_indices = [matched_comp]
+                insert_comp_idx = matched_comp
+            elif len(components) == 1:
+                allowed_comp_indices = [0]
+                insert_comp_idx = 0
+            else:
+                new_component = {
+                    "name": cap_ing.component,
+                    "ingredients": [],
+                    "steps": [],
+                    "notes": None,
+                }
+                components.append(new_component)
+                insert_comp_idx = len(components) - 1
+                allowed_comp_indices = [insert_comp_idx]
+        else:
+            allowed_comp_indices = list(range(len(components)))
+            insert_comp_idx = 0
+
+        match = _find_ingredient_match(cap_ing, allowed_comp_indices)
+        if match is not None:
+            ci, ii = match
+            consumed.add((ci, ii))
+            ext_ing = components[ci]["ingredients"][ii]
+            if cap_ing.quantity is not None and not _caption_amount_matches(cap_ing, ext_ing):
+                ext_ing["quantity"] = cap_ing.quantity
+                ext_ing["unit"] = cap_ing.unit
+                ext_ing.pop("quantityEstimate", None)
+                restored_names.append(cap_ing.name)
             continue
-        for ingredient in component.get("ingredients") or []:
-            if not isinstance(ingredient, dict) or not str(ingredient.get("name") or "").strip():
-                continue
-            match_idx = _find_primary_match(str(ingredient.get("name") or ""))
-            if match_idx is None:
-                continue
-            consumed.add(match_idx)
-            primary_ing = primary_entries[match_idx][3]
-            if has_source_quantity(primary_ing):
-                ingredient["quantity"] = primary_ing.get("quantity")
-                ingredient["unit"] = primary_ing.get("unit")
-                ingredient.pop("quantityEstimate", None)
-            if not ingredient.get("notes") and primary_ing.get("notes"):
-                ingredient["notes"] = primary_ing.get("notes")
 
-    # Carry through any caption ingredient with a stated amount that the supplement omitted.
-    merged_components = [
-        component for component in (merged.get("components") or []) if isinstance(component, dict)
-    ]
-    if merged_components:
-        for idx, (comp_name, _, _, primary_ing) in enumerate(primary_entries):
-            if idx in consumed or not has_source_quantity(primary_ing):
-                continue
-            target = next(
-                (
-                    component
-                    for component in merged_components
-                    if str(component.get("name") or "").strip().lower() == comp_name
-                ),
-                merged_components[0],
-            )
-            target.setdefault("ingredients", []).append(deepcopy(primary_ing))
+        if cap_ing.quantity is None and _unstated_compound_covered(cap_ing.name, allowed_comp_indices):
+            continue
 
-    _sync_flat_recipe_lists(merged)
-    return normalize_recipe_estimates(merged)
+        target_ingredients = components[insert_comp_idx].setdefault("ingredients", [])
+        target_ingredients.append(
+            {
+                "quantity": cap_ing.quantity,
+                "unit": cap_ing.unit,
+                "name": cap_ing.name,
+                "notes": cap_ing.notes,
+                "estimatedCost": None,
+            }
+        )
+        consumed.add((insert_comp_idx, len(target_ingredients) - 1))
+        if cap_ing.quantity is not None:
+            restored_names.append(cap_ing.name)
 
+    if restored_names:
+        unique_restored = list(dict.fromkeys(restored_names))
+        listed = ", ".join(unique_restored[:4])
+        if len(unique_restored) > 4:
+            listed = f"{listed}, and {len(unique_restored) - 4} more"
+        caption_warning = (
+            f"Caption amounts were restored for {listed}; compare with the original before cooking."
+        )
+        result["lowConfidence"] = True
+        existing_warning = str(result.get("confidenceWarning") or "").strip()
+        if not existing_warning or existing_warning == ESTIMATE_ONLY_WARNING:
+            result["confidenceWarning"] = caption_warning
+        elif caption_warning not in existing_warning:
+            result["confidenceWarning"] = f"{existing_warning.rstrip('.')}. {caption_warning}"
 
-def _supplement_improves_caption_recipe(
-    caption_recipe: dict,
-    candidate_recipe: dict | None,
-) -> bool:
-    """Adopt a spoken/slide supplement only when it preserves caption coverage and fills gaps."""
-
-    if not isinstance(candidate_recipe, dict):
-        return False
-    cand_ing, cand_steps, cand_missing = _recipe_critical_counts(candidate_recipe)
-    if cand_ing == 0 or cand_steps == 0:
-        return False
-    cap_ing, cap_steps, cap_missing = _recipe_critical_counts(caption_recipe)
-    caption_incomplete = caption_recipe.get("sourceIncomplete") is True
-    candidate_incomplete = candidate_recipe.get("sourceIncomplete") is True
-    if not caption_incomplete and (cand_ing < cap_ing or cand_steps < cap_steps):
-        return False
-    fills_missing_amount = cand_missing < cap_missing
-    adds_supported_detail = cand_ing > cap_ing or cand_steps > cap_steps
-    resolves_incompleteness = caption_incomplete and not candidate_incomplete
-    resolves_low_confidence = (
-        caption_recipe.get("lowConfidence") is True
-        and candidate_recipe.get("lowConfidence") is not True
-    )
-    return (
-        fills_missing_amount
-        or adds_supported_detail
-        or resolves_incompleteness
-        or resolves_low_confidence
-    )
+    _sync_flat_recipe_lists(result)
+    return normalize_recipe_estimates(result)
 
 
 def _visual_recovery_improves(
@@ -690,60 +1233,12 @@ class RecipeExtractor:
         # Keep the existing fallback flow on the merged source evidence.
         ytdlp_metadata = metadata
 
-        # Step 2.5: Read the caption BEFORE downloading or transcribing audio.
-        caption_content = _build_caption_content(
-            title=metadata.title,
-            description=metadata.description,
-            notes=notes,
-        )
-        caption_result = None
-        caption_recipe: dict | None = None
-        if caption_content and _has_actionable_recipe_evidence(caption_content):
-            if progress_callback:
-                await progress_callback(ExtractionProgress(
-                    step="extracting_caption",
-                    progress=30,
-                    message="Reading recipe caption...",
-                ))
-            caption_result = await llm_service.extract_recipe(
-                source_url=url,
-                content=caption_content,
-                location=location,
-            )
-            if caption_result.success and caption_result.recipe:
-                caption_recipe = caption_result.recipe
-                if not _caption_recipe_has_gaps(caption_recipe, caption_content):
-                    caption_recipe["media"] = {"thumbnail": thumbnail_url}
-                    low_confidence, confidence_warning = _check_extraction_confidence(
-                        recipe=caption_recipe,
-                        raw_text=caption_content,
-                        extraction_quality="high",
-                        has_audio_transcript=False,
-                    )
-                    if not low_confidence:
-                        return FullExtractionResult(
-                            success=True,
-                            recipe=caption_recipe,
-                            raw_text=caption_content,
-                            thumbnail_url=thumbnail_url,
-                            extraction_method="caption",
-                            extraction_quality="high",
-                            has_audio_transcript=False,
-                            low_confidence=False,
-                            confidence_warning=None,
-                            source_evidence={
-                                "modalities": ["metadata"],
-                                "sourceArtifactsRetained": False,
-                            },
-                        )
-
-        # Step 3: Try to download audio and transcribe with Whisper to fill any gaps
-        # left by the caption (skipped in fast_mode).
+        # Step 3: Always transcribe audio when available (skipped in fast_mode),
+        # then run a single caption-first extraction pass with both caption and transcript.
         combined_content = ""
         audio_file_path = None
         audio_error_code = None  # Track audio error for better error messages
         audio_friendly_error = None
-        has_useful_spoken_audio = False
 
         if fast_mode:
             print("⚡ Fast mode: skipping audio download, using metadata only")
@@ -757,7 +1252,7 @@ class RecipeExtractor:
             if progress_callback:
                 await progress_callback(ExtractionProgress(
                     step="downloading",
-                    progress=40,
+                    progress=30,
                     message="Downloading audio..."
                 ))
 
@@ -770,7 +1265,7 @@ class RecipeExtractor:
                     if progress_callback:
                         await progress_callback(ExtractionProgress(
                             step="transcribing",
-                            progress=55,
+                            progress=50,
                             message="Transcribing audio with Whisper..."
                         ))
 
@@ -780,14 +1275,13 @@ class RecipeExtractor:
                     if transcription.success and transcription.text:
                         print(f"✅ Whisper transcription: {len(transcription.text)} chars")
                         has_audio_transcript = True
-                        has_useful_spoken_audio = _transcript_has_useful_speech(transcription.text)
                         combined_content = _build_combined_source_content(
                             title=metadata.title,
                             description=metadata.description,
                             transcript=transcription.text,
                             notes=notes,
                         )
-                        extraction_method = "caption+whisper" if caption_recipe else "whisper"
+                        extraction_method = "whisper"
                         extraction_quality = "high"
                     else:
                         print(f"⚠️ Whisper failed: {transcription.error}")
@@ -809,13 +1303,14 @@ class RecipeExtractor:
                     print("📝 Instagram requires login - trying metadata-only extraction")
 
         # Fallback: Use metadata-only if Whisper failed or was skipped
+        caption_description = metadata.description or ""
         if not combined_content:
             print("📝 Falling back to metadata-only extraction")
 
             if progress_callback:
                 await progress_callback(ExtractionProgress(
                     step="metadata_fallback",
-                    progress=45,
+                    progress=40,
                     message="Using video metadata..."
                 ))
 
@@ -826,6 +1321,7 @@ class RecipeExtractor:
             # Prefer yt-dlp data over oEmbed for fallback
             title = ytdlp_metadata.title if ytdlp_metadata.title else metadata.title
             description = ytdlp_metadata.description if ytdlp_metadata.description else metadata.description
+            caption_description = description or ""
 
             if title or description:
                 combined_content = _build_caption_content(
@@ -833,7 +1329,7 @@ class RecipeExtractor:
                     description=description,
                     notes=notes,
                 )
-                extraction_method = "caption" if caption_recipe else "basic"
+                extraction_method = "basic"
                 extraction_quality = "medium" if description else "low"
 
                 # Update thumbnail if we got one from yt-dlp
@@ -932,72 +1428,45 @@ class RecipeExtractor:
                 confidence_warning="The source did not include enough recipe details.",
             )
 
-        recipe: dict | None = None
-        if caption_recipe is not None and not has_useful_spoken_audio:
-            # Caption already produced a draft and audio either failed or carried no usable speech.
-            recipe = caption_recipe
-            combined_content = caption_content
-            extraction_method = "caption"
-        else:
-            if (
-                caption_result is not None
-                and not has_useful_spoken_audio
-                and combined_content == caption_content
-            ):
-                # Do not retry the exact same caption text when audio added no spoken speech.
-                extraction_result = caption_result
-            else:
-                if progress_callback:
-                    await progress_callback(ExtractionProgress(
-                        step="extracting",
-                        progress=70,
-                        message="Extracting recipe with AI..."
-                    ))
+        if progress_callback:
+            await progress_callback(ExtractionProgress(
+                step="extracting",
+                progress=70,
+                message="Extracting recipe with AI..."
+            ))
 
-                extraction_result = await llm_service.extract_recipe(
-                    source_url=url,
-                    content=combined_content,
-                    location=location
-                )
+        extraction_result = await llm_service.extract_recipe(
+            source_url=url,
+            content=combined_content,
+            location=location
+        )
 
-            if extraction_result.success and extraction_result.recipe:
-                if caption_recipe is not None:
-                    merged_recipe = _merge_caption_and_supplement_recipe(
-                        caption_recipe,
-                        extraction_result.recipe,
-                    )
-                    if _supplement_improves_caption_recipe(caption_recipe, merged_recipe):
-                        recipe = merged_recipe
-                    else:
-                        recipe = caption_recipe
-                else:
-                    recipe = extraction_result.recipe
-            elif caption_recipe is not None:
-                recipe = caption_recipe
-                combined_content = caption_content
-                extraction_method = "caption"
-            else:
-                visual_result = await self._attempt_video_frame_recovery(
-                    url=url,
-                    platform=platform,
-                    location=location,
-                    source_context=combined_content,
-                    initial_recipe=None,
-                    base_method=extraction_method,
-                    thumbnail_url=thumbnail_url,
-                    has_audio_transcript=has_audio_transcript,
-                    progress_callback=progress_callback,
-                    enabled=not fast_mode,
-                    acquisition_failures=acquired.failures,
-                )
-                if visual_result and visual_result.success:
-                    return visual_result
-                return FullExtractionResult(
-                    success=False,
-                    error=extraction_result.error,
-                    error_code="LLM_EXTRACTION_FAILED",
-                    friendly_error="We could not finish extracting the recipe. Retry, or add recipe text or screenshots."
-                )
+        if not extraction_result.success:
+            visual_result = await self._attempt_video_frame_recovery(
+                url=url,
+                platform=platform,
+                location=location,
+                source_context=combined_content,
+                initial_recipe=None,
+                base_method=extraction_method,
+                thumbnail_url=thumbnail_url,
+                has_audio_transcript=has_audio_transcript,
+                progress_callback=progress_callback,
+                enabled=not fast_mode,
+                acquisition_failures=acquired.failures,
+                caption_description=caption_description,
+            )
+            if visual_result and visual_result.success:
+                return visual_result
+            return FullExtractionResult(
+                success=False,
+                error=extraction_result.error,
+                error_code="LLM_EXTRACTION_FAILED",
+                friendly_error="We could not finish extracting the recipe. Retry, or add recipe text or screenshots."
+            )
+
+        # Deterministic post-check: keep caption ingredients and stated amounts intact.
+        recipe = _verify_caption_ingredients(extraction_result.recipe, caption_description)
 
         # Add thumbnail to recipe
         if recipe:
@@ -1025,6 +1494,7 @@ class RecipeExtractor:
                 progress_callback=progress_callback,
                 enabled=not fast_mode,
                 acquisition_failures=acquired.failures,
+                caption_description=caption_description,
             )
             if visual_result:
                 return visual_result
@@ -1070,6 +1540,7 @@ class RecipeExtractor:
         progress_callback,
         enabled: bool,
         acquisition_failures: list[AcquisitionFailure] | None = None,
+        caption_description: str | None = None,
     ) -> FullExtractionResult | None:
         """Recover uncertain normal-video recipes with bounded visual evidence."""
 
@@ -1144,7 +1615,7 @@ class RecipeExtractor:
             print("⚠️ Video frame reconciliation did not improve the draft")
             return None
 
-        recipe = visual_result.recipe
+        recipe = _verify_caption_ingredients(visual_result.recipe, caption_description)
         recipe["media"] = {"thumbnail": thumbnail_url}
         low_confidence, confidence_warning = _check_extraction_confidence(
             recipe=recipe,
@@ -1216,13 +1687,20 @@ class RecipeExtractor:
                         source_url=url, content=description, location=location,
                     )
                     if caption_result.success and caption_result.recipe:
+                        caption_recipe = _verify_caption_ingredients(caption_result.recipe, description)
                         warning = "Source images could not be read; this draft uses only the caption."
-                        caption_result.recipe["lowConfidence"] = True
-                        caption_result.recipe["confidenceWarning"] = warning
+                        caption_recipe["lowConfidence"] = True
+                        existing_warning = str(caption_recipe.get("confidenceWarning") or "").strip()
+                        caption_recipe["confidenceWarning"] = (
+                            f"{warning} {existing_warning}"
+                            if existing_warning and warning not in existing_warning
+                            else warning
+                        )
                         return FullExtractionResult(
-                            success=True, recipe=caption_result.recipe, raw_text=description,
+                            success=True, recipe=caption_recipe, raw_text=description,
                             thumbnail_url=thumbnail_url, extraction_method="photo_caption",
-                            extraction_quality="medium", low_confidence=True, confidence_warning=warning,
+                            extraction_quality="medium", low_confidence=True,
+                            confidence_warning=caption_recipe["confidenceWarning"],
                             source_evidence={"modalities": ["metadata"], "coverageNotes": [warning],
                                              "sourceArtifactsRetained": False},
                         )
@@ -1265,13 +1743,20 @@ class RecipeExtractor:
                     source_url=url, content=description, location=location,
                 )
                 if caption_result.success and caption_result.recipe:
+                    caption_recipe = _verify_caption_ingredients(caption_result.recipe, description)
                     warning = "Source images could not be read; this draft uses only the caption."
-                    caption_result.recipe["lowConfidence"] = True
-                    caption_result.recipe["confidenceWarning"] = warning
+                    caption_recipe["lowConfidence"] = True
+                    existing_warning = str(caption_recipe.get("confidenceWarning") or "").strip()
+                    caption_recipe["confidenceWarning"] = (
+                        f"{warning} {existing_warning}"
+                        if existing_warning and warning not in existing_warning
+                        else warning
+                    )
                     return FullExtractionResult(
-                        success=True, recipe=caption_result.recipe, raw_text=description,
+                        success=True, recipe=caption_recipe, raw_text=description,
                         thumbnail_url=thumbnail_url, extraction_method="photo_caption",
-                        extraction_quality="medium", low_confidence=True, confidence_warning=warning,
+                        extraction_quality="medium", low_confidence=True,
+                        confidence_warning=caption_recipe["confidenceWarning"],
                         source_evidence={"modalities": ["metadata"], "coverageNotes": [warning, *coverage_notes],
                                          "sourceArtifactsRetained": False},
                     )
@@ -1289,21 +1774,6 @@ class RecipeExtractor:
 
             print(f"✅ Downloaded {len(base64_images)} images as base64")
 
-            caption_recipe: dict | None = None
-            if _has_actionable_recipe_evidence(description):
-                caption_content = _build_caption_content(
-                    title=post.get("title"),
-                    description=description,
-                    notes=notes,
-                )
-                caption_result = await llm_service.extract_recipe(
-                    source_url=url,
-                    content=caption_content,
-                    location=location,
-                )
-                if caption_result.success and caption_result.recipe:
-                    caption_recipe = caption_result.recipe
-
             source_context_parts = [
                 f"VIDEO TITLE: {post['title']}",
                 (
@@ -1320,7 +1790,7 @@ class RecipeExtractor:
                 source_context_parts.append(f"ADDITIONAL NOTES FROM USER: {notes}")
             source_context = "\n\n".join(source_context_parts)
 
-            # Step 3: Use vision AI to extract recipe from images
+            # Step 3: Single vision call with the caption and all readable slides.
             if progress_callback:
                 await progress_callback(ExtractionProgress(
                     step="analyzing",
@@ -1328,7 +1798,6 @@ class RecipeExtractor:
                     message="Analyzing images with AI..."
                 ))
 
-            # Use TikTok slideshow extraction (caption-first + slide image details)
             result = await llm_service.extract_from_tiktok_slideshow(
                 images_base64=base64_images,
                 source_url=url,
@@ -1337,28 +1806,6 @@ class RecipeExtractor:
             )
 
             if not result.success:
-                if caption_recipe is not None:
-                    warning = "Slide images could not be analyzed; this draft uses only the caption."
-                    caption_recipe["sourceUrl"] = url
-                    caption_recipe["lowConfidence"] = True
-                    caption_recipe["confidenceWarning"] = warning
-                    return FullExtractionResult(
-                        success=True,
-                        recipe=caption_recipe,
-                        raw_text=source_context,
-                        thumbnail_url=thumbnail_url,
-                        extraction_method="photo_caption",
-                        extraction_quality="medium",
-                        has_audio_transcript=False,
-                        low_confidence=True,
-                        confidence_warning=warning,
-                        cover_images=base64_images,
-                        source_evidence={
-                            "modalities": ["metadata"],
-                            "coverageNotes": [warning, *coverage_notes],
-                            "sourceArtifactsRetained": False,
-                        },
-                    )
                 print(f"❌ Vision extraction failed: {result.error}")
                 return FullExtractionResult(
                     success=False,
@@ -1367,7 +1814,7 @@ class RecipeExtractor:
                     friendly_error="We couldn't find a recipe in these images. Make sure the post contains recipe information."
                 )
 
-            # Step 4: Parse the extracted recipe
+            # Step 4: Deterministic caption post-check without count-based acceptance.
             if progress_callback:
                 await progress_callback(ExtractionProgress(
                     step="extracting",
@@ -1375,20 +1822,7 @@ class RecipeExtractor:
                     message="Extracting recipe details..."
                 ))
 
-            if caption_recipe is not None and result.recipe:
-                merged = _merge_caption_and_supplement_recipe(caption_recipe, result.recipe)
-                cap_ing, cap_steps, cap_missing = _recipe_critical_counts(caption_recipe)
-                merged_ing, merged_steps, merged_missing = _recipe_critical_counts(merged)
-                if (
-                    caption_recipe.get("sourceIncomplete") is not True
-                    and (merged_ing < cap_ing or merged_steps < cap_steps)
-                    and merged_missing >= cap_missing
-                ):
-                    recipe = caption_recipe
-                else:
-                    recipe = merged
-            else:
-                recipe = result.recipe
+            recipe = _verify_caption_ingredients(result.recipe, description)
             
             # Add source URL to the recipe
             if recipe:
