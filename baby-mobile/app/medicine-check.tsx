@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocalSearchParams } from "expo-router";
-import { AppState, Linking, Platform, Switch, Text, View, useWindowDimensions } from "react-native";
-import * as Notifications from "expo-notifications";
+import { Linking, Switch, Text, View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { checkFor, medicineRemindersFor, withCheck } from "@/lib/medicine-checks";
 import { reconcileMedicineReminders } from "@/lib/reminders";
-import { askToNotify, medicineReason } from "@/lib/reminder-permission";
+import { askToNotify, medicineReason, useNotifyStatus } from "@/lib/reminder-permission";
 import { Button, Copy, Grouped, Notice, Row, Screen, Section, fonts, typeScale, useColors } from "@/components/ui";
 import { TimeField } from "@/components/time-field";
 
@@ -15,20 +14,14 @@ export default function MedicineCheck() {
     params = useLocalSearchParams<{ child?: string; name?: string }>(), childId = params.child ?? "", name = (params.name ?? "").trim(),
     child = b.state.bootstrap!.children.find((one) => one.id === childId),
     check = checkFor(b.state.medicineChecks, childId, name),
-    [denied, setDenied] = useState(false), [opening, setOpening] = useState("");
+    [opening, setOpening] = useState("");
   const reminding = !!check?.remind_at, latest = useRef(b);
   latest.current = b;
+  /** What the phone allows now, read again on coming back from Settings. Allowed there, the reminder is held at once. */
+  const [status, look] = useNotifyStatus(reminding), denied = !!status && status !== "granted";
   useEffect(() => {
-    if (Platform.OS === "web" || !reminding) return;
-    /** What the phone allows now, read again on coming back from Settings. Allowed there, the reminder is held at once. */
-    const look = () => void Notifications.getPermissionsAsync().then((now) => {
-      setDenied(!now.granted);
-      if (now.granted) void reconcileMedicineReminders(latest.current.owner, medicineRemindersFor(latest.current.state));
-    }).catch(() => undefined);
-    look();
-    const app = AppState.addEventListener("change", (status) => { if (status === "active") look(); });
-    return () => app.remove();
-  }, [reminding]);
+    if (reminding && status === "granted") void reconcileMedicineReminders(latest.current.owner, medicineRemindersFor(latest.current.state));
+  }, [reminding, status]);
   if (!child || !name) return <Screen title="Daily check" back><Notice>This medicine isn’t on this phone anymore.</Notice></Screen>;
   const save = (next: { remind_at?: string | null } | null) => b.commit((state) => ({ ...state, medicineChecks: withCheck(state.medicineChecks, childId, name, next) }));
   const remindAt = async (clock: string) => {
@@ -36,7 +29,7 @@ export default function MedicineCheck() {
     const answer = await askToNotify("medicine_check", medicineReason);
     if (answer === "later") return;
     await save({ remind_at: clock });
-    setDenied(answer === "denied");
+    void look();
   };
   const stacked = fontScale >= 2;
   return <Screen title={name} back>

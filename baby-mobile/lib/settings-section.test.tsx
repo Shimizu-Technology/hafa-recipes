@@ -15,6 +15,7 @@ vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", useColors: () => ({}), useToast: () => () => {},
 }));
 vi.mock("@/components/settings-group", () => ({ SettingsGroup: "SettingsGroup" }));
+vi.mock("@/components/notifications-row", () => ({ NotificationsRow: () => React.createElement("Row", { title: "Notifications", onPress() {} }) }));
 vi.mock("@/components/tab-stack", () => ({ initials: (name: string) => name.slice(0, 1) }));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/models", () => import("./models"));

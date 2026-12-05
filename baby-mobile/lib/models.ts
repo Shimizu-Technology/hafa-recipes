@@ -690,6 +690,8 @@ export interface DeviceState {
   askNoticeSeen?: boolean;
   /** She's answered "so Kami can tell you the moment labor starts", either way: it's only asked once. */
   newsAskSeen?: boolean;
+  /** She's answered Today's one-time "Turn on notifications", either way, on this phone. */
+  notifyAskSeen?: boolean;
   /** Today's cards she chose to hide on this phone: "this_week", "day_of_life". */
   hiddenToday?: string[];
   /** Where each baby's last "While you were away" look ended, by the server's `server_now`, on this phone, by child id. The next look starts there. */

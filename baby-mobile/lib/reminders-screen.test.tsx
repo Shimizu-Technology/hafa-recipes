@@ -104,6 +104,7 @@ describe("Reminders", () => {
     expect(row()!.props.detail).toBe("So family news reaches this phone, not just the app");
     await act(async () => { row()!.props.onPress(); });
     expect(scope.alerts[0][1]).toMatch(/moment labor starts/);
+    scope.permissions = { granted: true, canAskAgain: true };
     await act(async () => { await scope.alerts[0][2][1].onPress(); });
     expect(b.registerPush).toHaveBeenCalled();
     expect(row()).toBeUndefined();

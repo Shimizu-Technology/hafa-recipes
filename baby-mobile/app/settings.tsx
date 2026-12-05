@@ -1,12 +1,13 @@
 import { deviceWorkCount, recoverySummary } from "@/lib/outbox";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Linking, ScrollView, View } from "react-native";
+import { Alert, ScrollView, View } from "react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import Constants from "expo-constants";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
 import { Button, Copy, Grouped, Notice, Row, Screen, useColors } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings-group";
+import { NotificationsRow } from "@/components/notifications-row";
 import { initials } from "@/components/tab-stack";
 import { removedWarning, waitingShareCount, useWaitingShareCount } from "@/lib/waiting-shares";
 import { contactsOn, herDoctorMatters } from "../lib/contacts";
@@ -75,16 +76,7 @@ export default function Settings() {
       <Grouped>
         {familyOpen(b.state.bootstrap) && <Row title="Family" detail={familySpaces(b.state.bootstrap)[0]?.role === "caregiver" ? "You’re helping as a caregiver" : familySpaces(b.state.bootstrap).length ? "Who’s here, and invites" : "Share with another parent or caregiver"} icon="people-outline" onPress={() => router.push("/family")} />}
         {remindersOn(b.state.bootstrap) && <Row title="Reminders" detail="Feed, calendar and timers, and quiet hours" icon="alarm-outline" onPress={() => router.push("/reminders")} />}
-        <Row
-          title="Notifications"
-          detail="Opens your phone’s Settings"
-          icon="notifications-outline"
-          onPress={() =>
-            void Linking.openSettings().catch(() =>
-              setError("Open your phone’s Settings to change notification permissions.")
-            )
-          }
-        />
+        <NotificationsRow onError={setError} />
         {/* Waiting changes shouldn't need finding. Otherwise this lives on Privacy & data. */}
         {(b.needsSignIn || deviceWorkCount(b.state) > 0 || waiting > 0) && <Row
           title="Saved changes & recovery"

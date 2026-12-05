@@ -15,7 +15,7 @@ vi.mock("@/components/time-field", () => ({ TimeField: "TimeField" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/medicine-checks", () => import("./medicine-checks"));
 vi.mock("@/lib/reminders", () => ({ reconcileMedicineReminders: scope.reconcile }));
-vi.mock("@/lib/reminder-permission", () => ({ medicineReason: "reason", askToNotify: scope.ask }));
+vi.mock("@/lib/reminder-permission", async () => ({ ...(await vi.importActual<object>("./reminder-permission")), medicineReason: "reason", askToNotify: scope.ask }));
 import MedicineCheckScreen from "../app/medicine-check";
 
 let view: ReactTestRenderer;
