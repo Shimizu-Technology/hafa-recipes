@@ -2248,6 +2248,65 @@ async def test_frame_recovery_confidence_reads_main_layout(monkeypatch, tmp_path
 
 
 @pytest.mark.asyncio
+async def test_whitespace_notes_follow_main_fallback_path(monkeypatch):
+    """Main treats a whitespace-only notes block as content, so this is not NO_CONTENT."""
+
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.get_video_metadata_ytdlp",
+        AsyncMock(return_value=VideoMetadata()),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_oembed",
+        AsyncMock(return_value=VideoMetadata()),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=False, error="No audio")),
+    )
+    recovery = AsyncMock(return_value=None)
+    monkeypatch.setattr(RecipeExtractor, "_attempt_video_frame_recovery", recovery)
+
+    result = await RecipeExtractor().extract(
+        "https://www.tiktok.com/@chef/video/4104", notes=" ", fast_mode=True,
+    )
+
+    assert result.error_code == "INSUFFICIENT_SOURCE_EVIDENCE"
+    assert recovery.await_args.kwargs["confidence_context"] == "\n\nADDITIONAL NOTES FROM USER:\n "
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("description", [None, "Mix 1 cup rice."])
+async def test_slideshow_model_text_and_raw_text_keep_caption_layout(monkeypatch, description):
+    """Only slideshow confidence reads main's layout; the vision prompt and raw_text keep the PR layout."""
+
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_photo_post",
+        AsyncMock(return_value={"title": "Rice", "description": description, "uploader": "Chef",
+                                "slides": [["https://cdn.example.test/slide.png"]]}),
+    )
+    monkeypatch.setattr(
+        "app.services.photo_posts.download_photo_images",
+        AsyncMock(return_value=([(0, "iVBORsynthetic")], [])),
+    )
+    vision_call = AsyncMock(return_value=ExtractionResult(success=True, recipe=_complete_recipe()))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_from_tiktok_slideshow", vision_call)
+    seen = _spy_confidence_inputs(monkeypatch)
+
+    result = await RecipeExtractor()._extract_from_tiktok_photo("https://www.tiktok.com/@cook/photo/124")
+
+    sent = vision_call.await_args.kwargs["source_context"]
+    assert result.success is True
+    assert "None" not in sent
+    if description:
+        assert f"VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\n{description}" in sent
+        assert f"VIDEO DESCRIPTION: {description}" in seen[0]
+    else:
+        assert "VIDEO DESCRIPTION: \n" in sent
+        assert "VIDEO DESCRIPTION: None" in seen[0]
+    assert result.raw_text.startswith(sent)
+
+
+@pytest.mark.asyncio
 async def test_no_caption_check_persisted_or_serialized_in_extract_response(monkeypatch, tmp_path):
     """R4 B4: saved Recipe.extracted and ExtractResponse never contain captionCheck."""
 

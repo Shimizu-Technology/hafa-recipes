@@ -1553,7 +1553,8 @@ class RecipeExtractor:
                 extraction_quality = "low"
 
         # Step 4: Extract the recipe with the configured OpenAI model chain.
-        if not combined_content.strip():
+        # Emptiness follows main's layout: whitespace-only notes still count as content there.
+        if not confidence_content.strip():
             # If we had an audio error with a specific cause, use that
             if audio_error_code and audio_friendly_error:
                 # For certain error codes, the video is definitively unavailable
@@ -2002,7 +2003,7 @@ class RecipeExtractor:
             caption_description_part = (
                 f"VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\n{description}"
                 if description.strip()
-                else legacy_description_part
+                else f"VIDEO DESCRIPTION: {description}"
             )
             shared_parts = [
                 f"CREATOR: {post['uploader']}",
@@ -2057,10 +2058,11 @@ class RecipeExtractor:
             print("Social photo extraction complete")
             
             # Check confidence
-            raw_text = confidence_context + f"\n[TikTok Photo Post - {len(base64_images)} images analyzed]"
+            photo_marker = f"\n[TikTok Photo Post - {len(base64_images)} images analyzed]"
+            raw_text = source_context + photo_marker
             low_confidence, confidence_warning = _check_extraction_confidence(
                 recipe=recipe,
-                raw_text=raw_text,
+                raw_text=confidence_context + photo_marker,
                 extraction_quality="good",  # Vision extraction is typically good
                 has_audio_transcript=False,
                 is_visual_source=True,
