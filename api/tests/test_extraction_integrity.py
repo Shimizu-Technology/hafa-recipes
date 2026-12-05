@@ -749,6 +749,14 @@ def test_prompts_prioritize_caption_before_audio_and_slides():
     assert "caption-stated ingredients and amounts take precedence" in slideshow_prompt
 
 
+# Neutral narration that keeps short fixtures above the <50-word confidence threshold
+# in the layout the confidence heuristics read, without adding recipe facts.
+_SIGN_OFF = (
+    "Thanks so much for watching today, and follow along for more easy weeknight "
+    "favorites from my kitchen every single week."
+)
+
+
 @pytest.mark.asyncio
 async def test_single_pass_transcribes_narration_and_keeps_425f_25min_step(monkeypatch, tmp_path):
     """B1: a seemingly complete caption must still transcribe audio so spoken temp/time survive."""
@@ -763,7 +771,10 @@ async def test_single_pass_transcribes_narration_and_keeps_425f_25min_step(monke
         "1 tsp salt\n"
         "Bake until done."
     )
-    spoken = "Preheat your oven to 425 degrees Fahrenheit and bake the seasoned chicken for 25 minutes until crispy."
+    spoken = (
+        "Preheat your oven to 425 degrees Fahrenheit and bake the seasoned chicken for 25 minutes until crispy."
+        f" {_SIGN_OFF}"
+    )
     extracted = _multi_ingredient_recipe(
         [
             {"quantity": "2", "unit": "lbs", "name": "chicken", "notes": None, "estimatedCost": 7.0},
@@ -891,7 +902,7 @@ async def test_reversed_components_keep_salt_amounts_per_component(monkeypatch, 
         )
         monkeypatch.setattr(
             "app.services.extractor.openai_service.transcribe_audio",
-            AsyncMock(return_value=TranscriptionResult(success=True, text="Bake at 350F for 20 minutes.")),
+            AsyncMock(return_value=TranscriptionResult(success=True, text=f"Bake at 350F for 20 minutes. {_SIGN_OFF}")),
         )
         llm_call = AsyncMock(return_value=ExtractionResult(success=True, recipe=draft))
         monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", llm_call)
@@ -994,7 +1005,10 @@ async def test_unstated_caption_cilantro_is_flagged_when_dropped_and_kept_null_w
             AsyncMock(
                 return_value=TranscriptionResult(
                     success=True,
-                    text="Cook two cups of rice in three cups of water with one teaspoon of salt for twenty minutes.",
+                    text=(
+                        "Cook two cups of rice in three cups of water with one teaspoon of salt for twenty minutes."
+                        f" {_SIGN_OFF}"
+                    ),
                 )
             ),
         )
@@ -2078,6 +2092,159 @@ async def test_short_caption_confidence_matches_main_and_postcheck_runs_after_fr
     extract_frames.assert_awaited_once()
     by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
     assert by_name["soy sauce"]["quantity"] is None
+
+
+def _spy_confidence_inputs(monkeypatch) -> list[str]:
+    import app.services.extractor as extractor_module
+
+    seen: list[str] = []
+    original = extractor_module._check_extraction_confidence
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs["raw_text"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(extractor_module, "_check_extraction_confidence", spy)
+    return seen
+
+
+def _patch_whisper_source(monkeypatch, tmp_path, *, title, description, transcript):
+    audio_path = tmp_path / "confidence_parity.mp3"
+    audio_path.write_bytes(b"synthetic")
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.get_video_metadata_ytdlp",
+        AsyncMock(return_value=VideoMetadata(title=title, description=description)),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_oembed",
+        AsyncMock(return_value=VideoMetadata(title=title)),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=True, file_path=str(audio_path))),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.openai_service.transcribe_audio",
+        AsyncMock(return_value=TranscriptionResult(success=True, text=transcript)),
+    )
+
+
+_RICE_RECIPE_INGREDIENTS = [
+    {"quantity": "1", "unit": "cup", "name": "rice", "notes": None, "estimatedCost": 1.0},
+    {"quantity": "1", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1},
+    {"quantity": "2", "unit": "cups", "name": "water", "notes": None, "estimatedCost": 0.0},
+]
+
+
+@pytest.mark.asyncio
+async def test_untitled_caption_with_music_transcript_stays_low_confidence_like_main(
+    monkeypatch, tmp_path
+):
+    """Without a VIDEO TITLE, main never read the caption as rich metadata for the music check."""
+
+    caption = "Mix 1 cup rice, 1 tsp salt, and 2 cups water in a bowl."
+    _patch_whisper_source(
+        monkeypatch, tmp_path, title=None, description=caption,
+        transcript="🎵🎵🎵 " + " ".join(["la"] * 55),
+    )
+    model = AsyncMock(return_value=ExtractionResult(
+        success=True,
+        recipe=_multi_ingredient_recipe(_RICE_RECIPE_INGREDIENTS, steps=["Mix rice, salt, and water in a bowl."]),
+    ))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", model)
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", False)
+    seen = _spy_confidence_inputs(monkeypatch)
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/4101")
+
+    assert result.success is True
+    assert result.low_confidence is True
+    assert "mostly music" in (result.confidence_warning or "")
+    assert "VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE)" in model.await_args.kwargs["content"]
+    assert seen and all("PRIMARY CAPTION SOURCE" not in text for text in seen)
+    assert seen[0].startswith(f"VIDEO DESCRIPTION: {caption}\n\nSPOKEN CONTENT (from audio):\n")
+
+
+@pytest.mark.asyncio
+async def test_model_facing_headers_do_not_lift_short_source_past_word_threshold(
+    monkeypatch, tmp_path
+):
+    """A 48-word source on main stays "very little content" even though the model sees longer headers."""
+
+    title = "Rice"
+    caption = "Rinse 1 cup rice. Add 1 tsp salt and 2 cups water. Simmer covered for 20 minutes."
+    transcript = "Rinse the rice, add the salt and water, then simmer it covered for twenty minutes until fluffy."
+    main_text = (
+        f"VIDEO TITLE: {title}\n\nVIDEO DESCRIPTION: {caption}\n\n"
+        f"SPOKEN CONTENT (from audio):\n{transcript}"
+    )
+    padding = 48 - len(main_text.split())
+    assert padding >= 0
+    transcript = f"{transcript} {' '.join(['really'] * padding)}".strip()
+    main_text = (
+        f"VIDEO TITLE: {title}\n\nVIDEO DESCRIPTION: {caption}\n\n"
+        f"SPOKEN CONTENT (from audio):\n{transcript}"
+    )
+    assert len(main_text.split()) == 48
+
+    _patch_whisper_source(monkeypatch, tmp_path, title=title, description=caption, transcript=transcript)
+    model = AsyncMock(return_value=ExtractionResult(
+        success=True,
+        recipe=_multi_ingredient_recipe(
+            _RICE_RECIPE_INGREDIENTS,
+            steps=["Rinse rice, add salt and water, and simmer covered for 20 minutes."],
+        ),
+    ))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", model)
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", False)
+    seen = _spy_confidence_inputs(monkeypatch)
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/4102")
+
+    assert len(model.await_args.kwargs["content"].split()) >= 50
+    assert seen[0] == main_text
+    assert result.low_confidence is True
+    assert "very little content was found" in (result.confidence_warning or "")
+
+
+@pytest.mark.asyncio
+async def test_frame_recovery_confidence_reads_main_layout(monkeypatch, tmp_path):
+    """The post-recovery confidence check gets main's layout while vision gets the caption-priority one."""
+
+    from types import SimpleNamespace
+
+    caption = "Mix 1 cup rice, 1 tsp salt, and 2 cups water in a bowl."
+    _patch_whisper_source(
+        monkeypatch, tmp_path, title=None, description=caption,
+        transcript="🎵🎵🎵 " + " ".join(["la"] * 55),
+    )
+    draft = _multi_ingredient_recipe(_RICE_RECIPE_INGREDIENTS[:2], steps=["Mix in a bowl."])
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=draft)),
+    )
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", True)
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.extract_video_frames",
+        AsyncMock(return_value=SimpleNamespace(
+            success=True, frames=[SimpleNamespace(timestamp_seconds=2.5, image_base64="/9j/synthetic")],
+            error_code=None,
+        )),
+    )
+    vision = AsyncMock(return_value=ExtractionResult(
+        success=True,
+        recipe=_multi_ingredient_recipe(_RICE_RECIPE_INGREDIENTS, steps=["Mix rice, salt, and water in a bowl."]),
+    ))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_from_video_frames", vision)
+    seen = _spy_confidence_inputs(monkeypatch)
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/4103")
+
+    assert result.success is True
+    assert result.extraction_method.endswith("+video-frames")
+    assert len(seen) == 2
+    assert all("PRIMARY CAPTION SOURCE" not in text and "fill only gaps" not in text for text in seen)
+    assert "PRIMARY CAPTION SOURCE" in str(vision.await_args)
 
 
 @pytest.mark.asyncio

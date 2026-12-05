@@ -164,12 +164,8 @@ def _check_extraction_confidence(
         
         # Also check the metadata section (VIDEO TITLE, VIDEO DESCRIPTION, etc.)
         metadata_content = ""
-        metadata_starts = [
-            pos for marker in ("VIDEO TITLE", "VIDEO DESCRIPTION")
-            if (pos := raw_text.find(marker)) != -1
-        ]
-        if metadata_starts:
-            metadata_start = min(metadata_starts)
+        if "VIDEO TITLE" in raw_text:
+            metadata_start = raw_text.find("VIDEO TITLE")
             if "SPOKEN CONTENT" in raw_text:
                 metadata_end = raw_text.find("SPOKEN CONTENT")
                 metadata_content = raw_text[metadata_start:metadata_end].lower()
@@ -599,6 +595,32 @@ def _build_combined_source_content(
     if notes and notes.strip():
         parts.append(f"ADDITIONAL NOTES FROM USER:\n{notes.strip()}")
     return "\n\n".join(parts)
+
+
+def _build_confidence_content(
+    *,
+    title: str | None = None,
+    description: str | None = None,
+    transcript: str | None = None,
+    notes: str = "",
+) -> str:
+    """Build the pre-caption-priority layout the confidence heuristics are tuned on.
+
+    The model reads the caption-priority layout; the word-count and metadata
+    checks keep their original inputs so header wording cannot move a threshold.
+    """
+
+    parts: list[str] = []
+    if title:
+        parts.append(f"VIDEO TITLE: {title}")
+    if description:
+        parts.append(f"VIDEO DESCRIPTION: {description}")
+    if transcript is not None:
+        parts.append(f"SPOKEN CONTENT (from audio):\n{transcript}")
+    content = "\n\n".join(parts)
+    if notes:
+        content = f"{content}\n\nADDITIONAL NOTES FROM USER:\n{notes}"
+    return content
 
 
 def _strip_trailing_hashtags_and_emojis(text: str) -> str:
@@ -1412,6 +1434,7 @@ class RecipeExtractor:
         # Step 3: Always transcribe audio when available (skipped in fast_mode),
         # then run a single caption-first extraction pass with both caption and transcript.
         combined_content = ""
+        confidence_content = ""
         audio_file_path = None
         audio_error_code = None  # Track audio error for better error messages
         audio_friendly_error = None
@@ -1452,6 +1475,12 @@ class RecipeExtractor:
                         print(f"✅ Whisper transcription: {len(transcription.text)} chars")
                         has_audio_transcript = True
                         combined_content = _build_combined_source_content(
+                            title=metadata.title,
+                            description=metadata.description,
+                            transcript=transcription.text,
+                            notes=notes,
+                        )
+                        confidence_content = _build_confidence_content(
                             title=metadata.title,
                             description=metadata.description,
                             transcript=transcription.text,
@@ -1505,6 +1534,11 @@ class RecipeExtractor:
                     description=description,
                     notes=notes,
                 )
+                confidence_content = _build_confidence_content(
+                    title=title,
+                    description=description,
+                    notes=notes,
+                )
                 extraction_method = "basic"
                 extraction_quality = "medium" if description else "low"
 
@@ -1514,6 +1548,7 @@ class RecipeExtractor:
             else:
                 # Last resort: use oEmbed title
                 combined_content = _build_caption_content(title=metadata.title, notes=notes)
+                confidence_content = _build_confidence_content(title=metadata.title, notes=notes)
                 extraction_method = "oembed"
                 extraction_quality = "low"
 
@@ -1565,12 +1600,13 @@ class RecipeExtractor:
                 success=False, error=message, error_code=code, friendly_error=message,
             )
 
-        if not _has_actionable_recipe_evidence(combined_content):
+        if not _has_actionable_recipe_evidence(confidence_content):
             visual_result = await self._attempt_video_frame_recovery(
                 url=url,
                 platform=platform,
                 location=location,
                 source_context=combined_content,
+                confidence_context=confidence_content,
                 initial_recipe=None,
                 base_method=extraction_method,
                 thumbnail_url=thumbnail_url,
@@ -1623,6 +1659,7 @@ class RecipeExtractor:
                 platform=platform,
                 location=location,
                 source_context=combined_content,
+                confidence_context=confidence_content,
                 initial_recipe=None,
                 base_method=extraction_method,
                 thumbnail_url=thumbnail_url,
@@ -1649,7 +1686,7 @@ class RecipeExtractor:
         # Check extraction confidence
         low_confidence, confidence_warning = _check_extraction_confidence(
             recipe=recipe,
-            raw_text=combined_content,
+            raw_text=confidence_content,
             extraction_quality=extraction_quality,
             has_audio_transcript=has_audio_transcript
         )
@@ -1661,6 +1698,7 @@ class RecipeExtractor:
                 platform=platform,
                 location=location,
                 source_context=combined_content,
+                confidence_context=confidence_content,
                 initial_recipe=recipe,
                 base_method=extraction_method,
                 thumbnail_url=thumbnail_url,
@@ -1719,6 +1757,7 @@ class RecipeExtractor:
         enabled: bool,
         acquisition_failures: list[AcquisitionFailure] | None = None,
         caption_description: str | None = None,
+        confidence_context: str | None = None,
     ) -> FullExtractionResult | None:
         """Recover uncertain normal-video recipes with bounded visual evidence."""
 
@@ -1797,7 +1836,7 @@ class RecipeExtractor:
         recipe["media"] = {"thumbnail": thumbnail_url}
         low_confidence, confidence_warning = _check_extraction_confidence(
             recipe=recipe,
-            raw_text=source_context,
+            raw_text=source_context if confidence_context is None else confidence_context,
             extraction_quality="high" if has_audio_transcript else "good",
             has_audio_transcript=has_audio_transcript,
             is_visual_source=True,
@@ -1958,21 +1997,24 @@ class RecipeExtractor:
 
             print(f"✅ Downloaded {len(base64_images)} images as base64")
 
-            source_context_parts = [
-                f"VIDEO TITLE: {post['title']}",
-                (
-                    f"VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\n{description}"
-                    if description.strip()
-                    else f"VIDEO DESCRIPTION: {description}"
-                ),
+            # The model reads the caption-priority header; confidence keeps the original one.
+            legacy_description_part = f"VIDEO DESCRIPTION: {post.get('description')}"
+            caption_description_part = (
+                f"VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\n{description}"
+                if description.strip()
+                else legacy_description_part
+            )
+            shared_parts = [
                 f"CREATOR: {post['uploader']}",
                 "Supplied image order corresponds to original slides: "
                 + ", ".join(str(index + 1) for index, _ in downloaded),
                 *coverage_notes,
             ]
             if notes:
-                source_context_parts.append(f"ADDITIONAL NOTES FROM USER: {notes}")
-            source_context = "\n\n".join(source_context_parts)
+                shared_parts.append(f"ADDITIONAL NOTES FROM USER: {notes}")
+            title_part = f"VIDEO TITLE: {post['title']}"
+            source_context = "\n\n".join([title_part, caption_description_part, *shared_parts])
+            confidence_context = "\n\n".join([title_part, legacy_description_part, *shared_parts])
 
             # Step 3: Single vision call with the caption and all readable slides.
             if progress_callback:
@@ -2015,7 +2057,7 @@ class RecipeExtractor:
             print("Social photo extraction complete")
             
             # Check confidence
-            raw_text = source_context + f"\n[TikTok Photo Post - {len(base64_images)} images analyzed]"
+            raw_text = confidence_context + f"\n[TikTok Photo Post - {len(base64_images)} images analyzed]"
             low_confidence, confidence_warning = _check_extraction_confidence(
                 recipe=recipe,
                 raw_text=raw_text,
