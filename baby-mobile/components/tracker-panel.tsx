@@ -1,6 +1,8 @@
 import { router } from "expo-router";
 import { babyFeverLine, babyFeverUrl, babyTemperatureNote, babyIllnessUrl, cdcWarningSignsUrl, postpartumBloodPressureLine, postpartumBloodPressureRoute, postpartumBloodPressureUrl } from "../lib/medical-wording";
 import { MedicalSource } from "./medical-source";
+import { FeverCall } from "./fever-call";
+import { readingFever } from "../lib/fever-call";
 import { bodyLimit, overBy } from "../lib/text-limits";
 import { useEffect, useRef, useState } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
@@ -27,13 +29,22 @@ const notAhead = (iso: string | null) => (iso && new Date(iso).getTime() > Date.
 
 /** What just saved, with Undo, wherever the panel was opened from. */
 export function SavedLog({ flow, now, day, timeZone }: { flow: Flow; now: Date; day?: PastDay; timeZone?: string | null }) {
-  const { saved, setSaved, panel, amend, undo } = flow;
-  usePlaceBackOnLeaving(setSaved);
-  return saved ? <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={day} timeZone={timeZone} onUndo={() => void undo()}
-    // The tiles sit right under this one.
-    onGone={() => setSaved(keepPlace(saved))}
-    onMove={(iso) => { const moved = notAhead(iso) ?? new Date().toISOString(); setSaved({ ...saved, at: moved }); amend(() => ({ occurred_at: moved })); }}
-    onColor={() => undefined} onNote={(body) => amend((row) => (row.body === body ? {} : { body }))} /> : null;
+  const { saved, setSaved, notice, setNotice, panel, amend, undo } = flow, b = useBaby();
+  // Leaving ends the fever line, so a row that fades while she's away can't bring it back when she returns.
+  usePlaceBackOnLeaving(setSaved, () => setNotice(null));
+  const fever = !!notice && readingFever(notice, b.state);
+  return <>
+    {saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={day} timeZone={timeZone} onUndo={() => void undo()}
+      // The tiles sit right under this one.
+      onGone={() => setSaved(keepPlace(saved))}
+      onMove={(iso) => {
+        const moved = notAhead(iso) ?? new Date().toISOString();
+        setSaved({ ...saved, at: moved }); setNotice((shown) => (shown?.key === saved.key ? { ...shown, at: moved } : shown));
+        amend(() => ({ occurred_at: moved }));
+      }}
+      onColor={() => undefined} onNote={(body) => amend((row) => (row.body === body ? {} : { body }))} />}
+    {fever && <FeverCall childId={notice.temperature!.childId} />}
+  </>;
 }
 
 /** Fields and a Save, for what can't be one tap. A wrong entry is said here and nothing is queued. */
@@ -133,8 +144,10 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
   function log(data: RecordData, title: string, label: string, body = "") {
     const time = flow.when();
     if (!time) return;
-    const record = { ...careWrite(tracker.kind, childId, data, time), title, body };
-    return flow.save(baby ? `${label}, for ${baby}` : label, () => logCare(b, record), { recordId: record.id, at: record.occurred_at, ...(body ? {} : { follow: "note" as const }) });
+    const record = { ...careWrite(tracker.kind, childId, data, time), title, body },
+      reading = data as { value?: unknown; unit?: unknown },
+      temperature = id === "temperature" && childId ? { childId, value: reading.value, unit: reading.unit } : undefined;
+    return flow.save(baby ? `${label}, for ${baby}` : label, () => logCare(b, record), { recordId: record.id, at: record.occurred_at, ...(body ? {} : { follow: "note" as const }), ...(temperature ? { temperature } : {}) });
   }
   const saveForm = (form: LogForm, label: (data: Record<string, any>) => string) => {
     const data = dataFrom(id, form);

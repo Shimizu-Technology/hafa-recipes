@@ -1,20 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Switch, View, useWindowDimensions } from "react-native";
+import { Linking, Switch, View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
-import { atBirthWords, checkupTotals, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange, withDoctor } from "@/lib/doctor-summary";
+import { atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange, withDoctor } from "@/lib/doctor-summary";
 import { exportOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
 import { addDays, dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { useCareStats } from "@/lib/use-care-stats";
-import { Button, Card, Chips, Choice, Copy, Grouped, Notice, Row, Screen, Section, useColors } from "@/components/ui";
+import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, Row, Screen, Section, useColors } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { babyLabel } from "../lib/spaces";
 import { contactWords, summaryDoctor } from "../lib/contacts";
+import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
 
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 type Entries = ReturnType<typeof localEntries>;
@@ -179,6 +180,14 @@ export default function DoctorSummary() {
         {stats.kicks.sessions > 0 && <Copy numeric>{`Kick counts: ${stats.kicks.sessions} sessions · ${stats.kicks.movements} movements`}</Copy>}
         {checkupTotals(stats).map(({ label, value }) => <Copy numeric key={label}>{`${label}: ${value}`}</Copy>)}
       </Card>
+      {/* The same line as the page: CDC's figures beside, never against, this baby's. Its source is plain text too, with no accent or icon, and still opens the page. */}
+      {newbornReferenceShown(child, stats) && <>
+        <Copy numeric kind="small">{newbornReferenceLine}</Copy>
+        <PressTarget accessibilityRole="link" accessibilityLabel={`Source: ${newbornReferenceSource}`} accessibilityHint="Opens the original page" style={{ minHeight: 44, justifyContent: "center" }}
+          onPress={() => void Linking.openURL(newbornReferenceUrl).catch(() => undefined)}>
+          <Copy kind="small" tone="muted">{`Source: ${newbornReferenceSource}`}</Copy>
+        </PressTarget>
+      </>}
     </Section> : !problem && !why && <Copy kind="small" tone="muted">Checking synced records…</Copy>}
     {!!rows && <>
       <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this series" : "Questions for this visit" : "Questions for the doctor"}>

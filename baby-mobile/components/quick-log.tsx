@@ -29,13 +29,15 @@ export type Saved = { key: number; label: string; undo?: () => Promise<unknown>;
   /** A held tap: Undo goes at this moment, whatever else happens on screen, so it never outlasts the hold. */
   until?: number;
   /** Faded out, but still holding its place, so the tiles under it don't jump. See `keepPlace`. */
-  faded?: boolean };
+  faded?: boolean;
+  /** A baby's temperature, as typed. Whether it's a fever under 12 weeks is worked out from the reading as it is now (`readingFever`). */
+  temperature?: { childId: string; value: unknown; unit: unknown } };
 /** The row's time is up, where tiles sit right under it: it fades and they stay put, in case a thumb is on its way to one. */
 export const keepPlace = (saved: Saved) => (current: Saved | null) => (current?.key === saved.key ? { ...current, faded: true } : current);
 const placeBack = (current: Saved | null) => (current?.faded ? null : current);
-/** She's gone, so it can give its place back without moving anything under her. */
-export function usePlaceBackOnLeaving(setSaved: (change: typeof placeBack) => void) {
-  useFocusEffect(useCallback(() => () => setSaved(placeBack), []));
+/** She's gone, so it can give its place back without moving anything under her. `leaveBehind` is anything else that ends when she leaves. */
+export function usePlaceBackOnLeaving(setSaved: (change: typeof placeBack) => void, leaveBehind?: () => void) {
+  useFocusEffect(useCallback(() => () => { setSaved(placeBack); leaveBehind?.(); }, []));
 }
 type Texture = NonNullable<BabyRecord["data"]["texture"]>;
 type TextureFollow = {
@@ -318,6 +320,11 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     [panel, setPanel] = useState<P | null>(null),
     [at, setAt] = useState<string | null>(null),
     [saved, setSaved] = useState<Saved | null>(null),
+    /**
+     * The temperature whose fever line is showing. It's kept apart from `saved`, so tidying away a faded row never takes
+     * the line with it: only Undo, leaving the screen, or the baby changing (`setNotice(null)`) does.
+     */
+    [notice, setNotice] = useState<Saved | null>(null),
     [needTime, setNeedTime] = useState(false),
     // A ref, not state, so two taps in the same frame cannot both start a write.
     writing = useRef(false),
@@ -333,7 +340,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
       return null;
     },
     change = (iso: string | null) => { setAt(iso); setNeedTime(false); };
-  async function save(label: string, action: () => Promise<() => Promise<unknown>>, details: Pick<Saved, "recordId" | "at" | "follow" | "until"> = {}) {
+  async function save(label: string, action: () => Promise<() => Promise<unknown>>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature"> = {}) {
     if (writing.current) return;
     writing.current = true;
     const view = views.current;
@@ -346,6 +353,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
         setNeedTime(false);
       }
       const done = { key: ++keys.current, label, undo, ...details };
+      if (current && done.temperature) setNotice(done);
       if (afterSave) afterSave(done, current); else setSaved(done);
     } catch (e) { toast(messageFor(e)); }
     finally { writing.current = false; }
@@ -356,8 +364,9 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
   }
   async function undo() {
     if (!saved?.undo) return;
-    const action = saved.undo;
+    const action = saved.undo, key = saved.key;
     setSaved(null);
+    setNotice((shown) => (shown?.key === key ? null : shown));
     tap();
     try { await action(); } catch (e) { toast(messageFor(e)); }
   }
@@ -377,7 +386,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     setNeedTime(false);
     setSaved(placeBack);
   }
-  return { panel, at, saved, setSaved, needTime, when, change, save, amend, undo, toggle, close };
+  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close };
 }
 
 type QuickProps = {

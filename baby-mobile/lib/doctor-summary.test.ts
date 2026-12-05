@@ -1,13 +1,48 @@
 import { describe, expect, it, vi } from "vitest";
 import { answer, day } from "./care-stats-fixtures";
 import { emptyState, optimisticRecord, type BabyRecord, type Mutation } from "./models";
-import { visitSummaryRange, atBirthWords, lastSummaryLevel, localEntries, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryWords, type SummaryPage } from "./doctor-summary";
+import { visitSummaryRange, atBirthWords, newbornReferenceShown, lastSummaryLevel, localEntries, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryWords, type SummaryPage } from "./doctor-summary";
 
 const row = (id: string, kind: BabyRecord["kind"], occurred_at: string, body = "", changes: Partial<BabyRecord> = {}) =>
   ({ ...optimisticRecord({ id, kind, title: kind === "journal" ? `Entry ${id}` : "", body, child_id: "baby", occurred_at, data: {} }), revision: 1, ...changes });
 const page = (changes: Partial<SummaryPage> = {}): SummaryPage => ({
   stats: answer([day("2026-11-03", false, { feeding: { ...day("x").feeding, count: 9, left: 4, right: 3, both: 1, bottle_oz: 4, breast_minutes: 95 }, diapers: { count: 6, pee: 5, poo: 2, dry: 0 }, sleep: { total_minutes: 480, longest_minutes: 180 } }), day("2026-11-04"), day("2026-11-05", true)]),
   child: { name: "Mia", birth_date: "2026-10-10" }, timezone: "Pacific/Guam", prepared: new Date("2026-11-05T00:00:00Z"), questions: [], notes: [], ...changes,
+});
+
+describe("the newborn reference line", () => {
+  const line = "CDC reference for newborns: 8–12 feeds a day, and 6 or more wet diapers a day from day 5. Source: CDC, Newborn Breastfeeding Basics, www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html.";
+  it("is one plain line under a baby's totals, with CDC's figures and where they're from", () => {
+    const html = summaryHtml(page());
+    expect(html).toContain(`<p class="small">${line}</p>`);
+    expect(html.split("CDC reference").length - 1).toBe(1);
+    expect(html.indexOf(line)).toBeGreaterThan(html.indexOf("<h2>Totals</h2>"));
+    expect(html.indexOf(line)).toBeLessThan(html.indexOf("<h2>Day by day</h2>"));
+  });
+  it("never sets the baby beside the figures, whatever was logged", () => {
+    const few = answer([day("2026-11-03", false, { feeding: { ...day("x").feeding, count: 3 }, diapers: { count: 1, pee: 1, poo: 0, dry: 0 } })]),
+      html = summaryHtml(page({ stats: few })), around = html.slice(html.indexOf("<h2>Totals</h2>"), html.indexOf("<h2>Day by day</h2>"));
+    expect(around).toContain(line);
+    expect(around).not.toMatch(/below|above|fewer|more than|low|high|normal|within|range|concern|warning|✓|✗|class="(?!small)/i);
+  });
+  it("is only for a newborn: under 28 days old on the summary's last day", () => {
+    // Born October 10, so November 6 is day 27 and November 7 is day 28.
+    const ending = (date: string) => answer([day("2026-11-01"), day(date)]);
+    expect(summaryHtml(page({ stats: ending("2026-11-06") }))).toContain(line);
+    expect(summaryHtml(page({ stats: ending("2026-11-07") }))).not.toContain("CDC reference");
+    expect(summaryHtml(page({ stats: ending("2026-12-20") }))).not.toContain("CDC reference");
+    expect(newbornReferenceShown({ birth_date: "2026-10-10" }, answer([day("2026-10-10")]))).toBe(true);
+    expect(newbornReferenceShown({ birth_date: "2026-10-10" }, answer([day("2026-10-09")]))).toBe(false);
+  });
+  it("is left off without a birth date", () => {
+    expect(summaryHtml(page({ child: { name: "Mia", birth_date: null } }))).not.toContain("CDC reference");
+    expect(newbornReferenceShown({ birth_date: undefined }, page().stats)).toBe(false);
+  });
+  it("stays off a page with no baby born yet, and off a page with no totals", () => {
+    expect(summaryHtml(page({ child: { name: "Noa", due_date: "2026-12-10" } }))).not.toContain("CDC reference");
+    expect(summaryHtml(page({ child: null }))).not.toContain("CDC reference");
+    expect(summaryHtml(page({ stats: null }))).not.toContain("CDC reference");
+  });
 });
 
 describe("the page", () => {

@@ -37,6 +37,8 @@ export function MoreLogs({ child, now, pastDay, shown, title = "More to log", bi
   useEffect(() => {
     if (shownFor.current === child.id) return;
     shownFor.current = child.id;
+    // The fever line was for the other baby.
+    flow.setNotice(null);
     if (open?.about !== "her") flow.close();
   }, [child.id]);
   if (!shown.length && !flow.saved) return null;
