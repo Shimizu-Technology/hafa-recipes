@@ -145,7 +145,8 @@ def only_offered_links(message, allowed):
             rest = token[len(url):]
             if token.startswith(url) and not rest.strip(AFTER_LINK):
                 # The tap must open exactly the offered link, so anything the app would read as part of it stands apart.
-                return url + (" " if rest and rest[0] not in TAP_STOPS else "") + rest
+                # A no-break space: the app ends a link there, and reply cleanup (which joins " ." to ".") keeps it.
+                return url + ("\u00a0" if rest and rest[0] not in TAP_STOPS else "") + rest
         return ""
 
     while True:
@@ -315,6 +316,10 @@ def checked_answer(message, offered):
 
     The refs in its text choose them, so the model never retypes a link, and what it doesn't cite doesn't attach.
     """
+    from app.domains.baby.chat import clean_assistant_message
+
+    # Reply cleanup runs again on the way out. Running it first means it can't join text into a new link afterward.
+    message = clean_assistant_message(message)
     used = set(re.findall(REF, message))
     chosen = [source for source in offered if source["ref"] in used]
     refs = {source["ref"] for source in chosen}
@@ -341,5 +346,9 @@ def checked_answer(message, offered):
 
     message = LINK.sub(link, message)
     message = re.sub(r"\[(S\d+)\]", lambda match: match.group(0) if match.group(1) in refs else "", message)
-    message = only_offered_links(message, {source["url"] for source in chosen})
-    return re.sub(r"[ \t]{2,}", " ", message).strip(), chosen
+    # Cleanup can join a kept link to punctuation a removal left beside it, so filter and clean until both rest.
+    while True:
+        settled = clean_assistant_message(only_offered_links(message, offered_urls))
+        if settled == message:
+            return message, chosen
+        message = settled

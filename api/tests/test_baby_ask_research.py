@@ -717,13 +717,17 @@ def test_a_segment_starting_with_an_address_cannot_smuggle_a_host():
 def test_random_link_soup_never_leaves_an_unoffered_tap():
     import random
 
+    from app.domains.baby.chat import clean_assistant_message
+
     rng = random.Random(865)
-    parts = ["ht", "tps://", "https://", "HTTPS://", "off-list.example/x", "www.cdc.gov/ok", "[", "]", "(", ")", "](",
-             "[S1]", " ", "\u0085", "\ufeff", "@", ".", "`", "\n", "%3A", "/", "http:/\\"]
+    parts = ["ht", "tps://", "https://", "HTTPS://", "off-list.example/x", "www.cdc.gov/ok", "https://www.cdc.gov/ok", "[",
+             "]", "(", ")", "](", "[S1]", " ", "\t", "\u00a0", "\u0085", "\ufeff", "@", ".", "..", ",", "`", "\n", "%2e",
+             "%3A", "/", "http:/\\", "\ue200cite\ue202x\ue201", "\ue200"]
     for _ in range(3000):
-        draft = "".join(rng.choice(parts) for _ in range(rng.randint(1, 14)))
+        draft = "".join(rng.choice(parts) for _ in range(rng.randint(1, 16)))
         message, _ = checked_answer(draft, OK_SOURCE)
-        assert offered_only(message, OK_SOURCE), (draft, message)
+        # What the app shows is this after reply cleanup, which must have nothing left to change.
+        assert clean_assistant_message(message) == message and offered_only(message, OK_SOURCE), (draft, message)
 
 
 def test_dot_steps_after_an_offered_slash_cannot_move_the_destination():
@@ -735,7 +739,7 @@ def test_dot_steps_after_an_offered_slash_cannot_move_the_destination():
 
 def test_a_bare_offered_link_ending_a_sentence_stays_tappable_and_exact():
     message, _ = checked_answer("Read [S1] https://www.cdc.gov/ok.", OK_SOURCE)
-    assert message == "Read [S1] https://www.cdc.gov/ok ." and tappable_in_app(message) == ["https://www.cdc.gov/ok"]
+    assert message == "Read [S1] https://www.cdc.gov/ok\u00a0." and tappable_in_app(message) == ["https://www.cdc.gov/ok"]
 
 
 @pytest.mark.parametrize("url", ["https://www.nih.gov", "https://www.cdc.gov/guide/%2e", "https://www.cdc.gov/guide/?q=end."])
@@ -743,3 +747,19 @@ def test_sentence_punctuation_never_changes_what_an_offered_link_opens(url):
     offered = [{"url": url, "ref": "S1", "title": "x", "domain": domain_of(url)}]
     message, _ = checked_answer(f"Read [S1] {url}.", offered)
     assert tappable_in_app(message) == [url], message
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.cdc.gov/ok", "https://www.nih.gov", "https://www.cdc.gov/guide/%2e",
+    "https://www.cdc.gov/guide/?q=end.", "https://www.cdc.gov/guide/",
+])
+def test_reply_cleanup_keeps_taps_exact(url):
+    """What the app receives is checked_answer and then chat's reply cleanup, which joins " ." to "."."""
+    from app.domains.baby.chat import clean_assistant_message
+
+    offered = [{"url": url, "ref": "S1", "title": "x", "domain": domain_of(url)}]
+    for draft in (f"Read [S1] {url}.", f"Read [S1] {url}..", f"See {url}, then rest [S1]", f"[S1] [x]({url})."):
+        message, _ = checked_answer(draft, offered)
+        shown = clean_assistant_message(message)
+        assert tappable_in_app(shown) and offered_only(shown, offered), (draft, shown)
+        assert clean_assistant_message(shown) == shown
