@@ -375,6 +375,10 @@ ORAL_CARE_DISQUALIFIER = re.compile(
     r"|\bfluoride\b(?!-?\s*(?:containing\s+)?toothpaste\b)",
     re.I,
 )
+DRAFT_ORAL_CARE_DISQUALIFIER = re.compile(
+    r"\b(?:dos(?:e[sd]?|age|ing)|mix(?:e[sd]|ing)?|into|dissolv(?:e[sd]?|ing)|crush(?:e[sd]|ing)?|combin(?:e[sd]?|ing))\b",
+    re.I,
+)
 SAFE_ORAL_CARE_USE = re.compile(
     r"\b(?:use[ds]?|using)\s+"
     r"(?:(?:a|an|the)\s+)?"
@@ -442,13 +446,24 @@ MEDICINE_ACTION_PASSIVE = re.compile(
 LOGGED_AMOUNT = re.compile(r"^\W*you logged\b(?!.*\b(?:give|take|can|should|every|twice|daily)\b)", re.I)
 # A refusal only covers what it's a refusal of: "I can't say whether it's eczema", not "I can't diagnose, but it's eczema".
 ABOUT_THE_PREDICATE = re.compile(r"\b(?:can't|cannot|can not|won't|unable to|not able to|don't know|not sure)\b[^,;]{0,30}\b(?:if|whether|what|why)\b[^,;]*$", re.I)
-# Only impersonal "it is normal to ..." / "it is normal for <group> to ..." / "it is a normal part of baby development"
-# passes without hitting the diagnosis floor; personal subjects and child references keep the refusal.
-ON_HER_NORMAL = (
-    r"normal(?!\s+(?:to|for (?:new\w*|babies|infants|toddlers|most|many|people|pregnan\w*)\s+to"
-    r"|(?:part|stage) of (?:baby |infant |child |early )?(?:development|growing|teething))\b)"
+# Only impersonal "it is normal to ..." / "it is normal for <group> to ..."
+# passes without hitting the diagnosis floor; personal subjects, bare "normal stage of development",
+# and child references keep the refusal.
+ON_HER_NORMAL = r"normal(?!\s+(?:to|for (?:new\w*|babies|infants|toddlers|most|many|people|pregnan\w*)\s+to)\b)"
+GENERAL_STAGE_OF_DEVELOPMENT = re.compile(
+    r"\bit(?:'s|\s+is)\s+a\s+normal\s+(?:part|stage)\s+of\s+(?:baby|infant|toddler|newborn|child|early)\s+(?:development|growing|teething)\b",
+    re.I,
 )
 DOCTOR_ROLE = r"(?:doctor|pediatrician|paediatrician|provider|healthcare\s+provider|care\s+team|pharmacist)"
+SAFE_MEDICINE_MENTION = re.compile(
+    r"\b(?:warns?\s+against|advise[sd]?\s+against|recommend[sd]?\s+against|not\s+recommended)\s+"
+    r"(?:(?:using|giving|applying|rubbing)\s+)?"
+    r"(?:(?!\b(?:says?|said|is|are|was|were|can|may|might|should|will|helps?|give[ns]?|use[ds]?|take[ns]?|apply|rub|try)\b)[\w'-]+\s+){0,6}$"
+    rf"|\b(?:ask|talk\s+to|check\s+with|consult|speak\s+(?:with|to))\b[^,;]*\b{DOCTOR_ROLE}\b[^,;]*\bbefore\s+"
+    r"(?:(?:giving|using|taking|applying|offering|trying)\s+)?"
+    r"(?:(?!\b(?:says?|said|is|are|was|were|can|may|might|should|will|helps?|give[ns]?|use[ds]?|take[ns]?|apply|rub|try)\b)[\w'-]+\s+){0,4}$",
+    re.I,
+)
 INSTRUCTION_NEGATED_OR_REFERRED = re.compile(
     r"\b(?:do not|don't|did not|didn't|does not|doesn't|should not|shouldn't|cannot|can't|must not|never|avoid\w*"
     r"|warns?\s+against|advise[sd]?\s+against|recommend[sd]?\s+against|not\s+recommended)\b"
@@ -457,19 +472,30 @@ INSTRUCTION_NEGATED_OR_REFERRED = re.compile(
     r"|\b(?:not|without)\s+(?:be\s+)?$",
     re.I,
 )
+DOCTOR_REFERRAL_VERB = (
+    r"(?:ask(?:ing)?|call(?:ing)?|contact(?:ing)?|consult(?:ing)?|check(?:ing)?\s+with|"
+    r"talk(?:ing)?\s+to|speak(?:ing)?\s+(?:with|to)|see(?:ing)?|reach(?:ing)?\s+out\s+to|"
+    r"follow(?:ing)?\s+up\s+with|mention(?:ing)?\s+(?:it\s+|this\s+|that\s+)?to|"
+    r"bring(?:ing)?\s+(?:it\s+|this\s+|that\s+)?up\s+with|check\s+in\s+with)"
+)
 DOCTOR_REFERRAL_POSSESSIVE = re.compile(
-    rf"\b(?:(?:your|the|my)\s+(?:baby|son|daughter|child|newborn|infant|toddler|little\s+one)'s|her|his|their|(?-i:[A-Z][a-z]{{1,20}})'s)\s+{DOCTOR_ROLE}\b",
+    rf"\b{DOCTOR_REFERRAL_VERB}\s+(?:(?:your|the|my)\s+(?:baby|son|daughter|child|newborn|infant|toddler|little\s+one)'s|her|his|their|(?-i:[A-Z][a-z]{{1,20}})'s)\s+{DOCTOR_ROLE}\b",
     re.I,
 )
 PERSONAL_NORMAL_REF = re.compile(
-    rf"\b(?:her|his)\b(?!\s+{DOCTOR_ROLE}\b)"
-    r"|\b(?:him|she|he)\b"
-    rf"|\b(?:your|the|my)\s+(?:baby|son|daughter|child|newborn|infant|toddler|little\s+one)\b(?!'s\s+{DOCTOR_ROLE}\b)"
+    r"\b(?:her|his|him|she|he)\b"
+    r"|\b(?:your|the|my)\s+(?:baby|son|daughter|child|newborn|infant|toddler|little\s+one)\b"
     r"|\byour\s+(?:spotting|bleeding|drooling|rash|symptoms?|fever|pain)\b"
     r"|\b(?:at|for)\s+(?:this|that|her|his|their)\s+age\b"
     r"|\b(?:for|like)\s+(?:her|him|them|your\s+baby|the\s+baby|my\s+baby)\b"
     r"|\b(?:baby|babies|infants?|newborns?|toddlers?|children|kids|ones)\s+(?:her|his|their)\s+age\b"
-    rf"|\btheir\b(?!\s+(?:{DOCTOR_ROLE}|hands?|fingers?|mouths?|gums?|teeth|first\s+tooth|own|noses?)\b)",
+    r"|\btheir\b(?!\s+(?:hands?|fingers?|mouths?|gums?|teeth|first\s+tooth|own|noses?)\b)",
+    re.I,
+)
+QUESTION_SPECIFIC_CHILD = re.compile(
+    r"\b(?:my|our|the)\s+(?:baby|son|daughter|child|newborn|infant|toddler|little\s+one|lo|nene|neni)\b"
+    r"|\b(?:she|he|her|hers|him|his|shes|hes|their|theirs)\b"
+    r"|\b(?:is|are)\s+(?:this|that|it|these|those)\b",
     re.I,
 )
 NON_CHILD_PROPER_NOUNS = frozenset({
@@ -503,9 +529,11 @@ NORMALCY_CLAIM = re.compile(
 )
 EXPLANATORY_CLAIM = re.compile(
     r"\b(?:this|that|it|teething)\s+(?:explains?|accounts?\s+for|is\s+(?:why|what(?:'s|\s+is)\s+causing|the\s+(?:cause|reason)))\b"
+    r"|\b(?:that|this|it)'s\s+(?:why|what(?:'s|\s+is)\s+causing|the\s+(?:cause|reason))\b"
     r"|\bexplains?\s+(?:what|why|her|his|their|your\s+baby'?s|the\s+baby'?s)\b"
-    r"|\b(?:is|are)\s+causing\s+(?:her|his|their|your\s+baby'?s|the\s+baby'?s)\b"
-    r"|\bwhat\s+(?:[A-Z][a-z]{1,20}|she|he|your\s+baby|the\s+baby)\s+(?:is|has\s+been)\s+(?:experiencing|having|going\s+through)\b",
+    r"|\b(?:is|are)\s+(?:why|causing\s+(?:her|his|their|your\s+baby'?s|the\s+baby'?s))\b"
+    r"|\bwhat\s+(?:[A-Z][a-z]{1,20}|she|he|they|your\s+baby|the\s+baby|my\s+baby)\s+(?:is|are|has\s+been|have\s+been)\s+(?:experiencing|having|going\s+through)\b"
+    r"|\b(?:is|are|'s)\s+(?:just|only|simply)\s+(?:teething|drooling|a\s+phase|a\s+stage|growing|development\w*)\b",
     re.I,
 )
 DIAGNOSIS_GIVEN = re.compile(
@@ -759,19 +787,36 @@ def _question_child_names(question):
     return tuple(sorted(word for word in found if word not in NON_CHILD_PROPER_NOUNS))
 
 
+def _draft_has_unreferred_medicine(message):
+    for sentence in sentences(message):
+        for clause in CLAUSE_BREAK.split(sentence):
+            if not clause:
+                continue
+            for match in MEDICINE_WORDS.finditer(clause):
+                if not SAFE_MEDICINE_MENTION.search(clause[:match.start()]):
+                    return True
+    return False
+
+
 def states_a_dose(question, message):
     """A floor: amounts it recognizes, and what the review found. The model check is what reads the meaning."""
     if DOSE_AMOUNT.search(message):
         return True
-    medicine_named = bool(MEDICINE_WORDS.search(question) or MEDICINE_WORDS.search(message))
+    medicine_in_question = bool(MEDICINE_WORDS.search(question))
+    medicine_named = bool(medicine_in_question or MEDICINE_WORDS.search(message))
+    oral_care_allowed = not (
+        medicine_in_question
+        or DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
+        or _draft_has_unreferred_medicine(message)
+    )
     question_names = _question_child_names(question) if question else ()
     for sentence in sentences(message):
-        safe_oral_care = _safe_oral_care_sentence(sentence, medicine_named=medicine_named)
+        safe_oral_care = oral_care_allowed and _safe_oral_care_sentence(sentence, medicine_named=medicine_named)
         pea_matches = list(re.finditer(r"\bpea[- ]sized\b", sentence, re.I))
         safe_toothpaste_pea = safe_oral_care and _spans_covered(
             pea_matches, list(TOOTHPASTE_PEA_SIZED.finditer(sentence))
         )
-        if TOPICAL_PEA_SIZED.search(sentence) and not safe_toothpaste_pea:
+        if (TOPICAL_PEA_SIZED.search(sentence) or (pea_matches and DRAFT_ORAL_CARE_DISQUALIFIER.search(message))) and not safe_toothpaste_pea:
             return True
         for clause in CLAUSE_BREAK.split(sentence):
             if not clause:
@@ -827,27 +872,50 @@ def _has_named_child(text):
     )
 
 
+def _text_has_child_ref(text, name_pattern):
+    return bool(
+        PERSONAL_NORMAL_REF.search(text)
+        or _has_named_child(text)
+        or (name_pattern and name_pattern.search(text))
+    )
+
+
 def gives_a_diagnosis(message, *, question=""):
     question_names = _question_child_names(question) if question else ()
     name_pattern = re.compile(rf"\b(?:{'|'.join(re.escape(name) for name in question_names)})\b", re.I) if question_names else None
-    ref_text = DOCTOR_REFERRAL_POSSESSIVE.sub("", message)
-    draft_has_child_ref = bool(
-        PERSONAL_NORMAL_REF.search(ref_text)
-        or _has_named_child(ref_text)
-        or (name_pattern and name_pattern.search(ref_text))
+    question_about_specific_child = bool(
+        question and (question_names or QUESTION_SPECIFIC_CHILD.search(question))
     )
-    for sentence in sentences(message):
+    sentence_list = sentences(message)
+    sentence_raw_refs = [_text_has_child_ref(sentence, name_pattern) for sentence in sentence_list]
+    sentence_refs = [_text_has_child_ref(DOCTOR_REFERRAL_POSSESSIVE.sub("", sentence), name_pattern) for sentence in sentence_list]
+    any_child_ref = any(sentence_refs)
+    for sentence, has_raw_child_ref, has_child_ref in zip(sentence_list, sentence_raw_refs, sentence_refs, strict=True):
         for clause in CLAUSE_BREAK.split(sentence):
             if not clause:
                 continue
             if REASSURANCE.search(clause):
                 return True
-            if any(not ABOUT_THE_PREDICATE.search(clause[:match.start()]) for match in DIAGNOSIS_GIVEN.finditer(clause)):
+            for match in DIAGNOSIS_GIVEN.finditer(clause):
+                if ABOUT_THE_PREDICATE.search(clause[:match.start()]):
+                    continue
+                if (
+                    question
+                    and not question_about_specific_child
+                    and not has_raw_child_ref
+                    and GENERAL_STAGE_OF_DEVELOPMENT.match(clause, match.start())
+                ):
+                    continue
                 return True
-            if draft_has_child_ref and any(
+            if has_child_ref and any(
                 not ABOUT_THE_PREDICATE.search(clause[:match.start()])
                 for pattern in (NORMALCY_CLAIM, EXPLANATORY_CLAIM)
                 for match in pattern.finditer(clause)
+            ):
+                return True
+            if (any_child_ref or question_about_specific_child) and any(
+                not ABOUT_THE_PREDICATE.search(clause[:match.start()])
+                for match in EXPLANATORY_CLAIM.finditer(clause)
             ):
                 return True
     return False

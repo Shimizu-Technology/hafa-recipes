@@ -1213,6 +1213,79 @@ def test_teething_round3_safety_floor_regressions(question, message, expected):
 
 
 @pytest.mark.parametrize(
+    ("question", "message", "expected"),
+    [
+        # Round 4 Blocker 1: dose carve-out disqualifiers and medicine-named questions
+        ("Can I give Tylenol?", "Brush twice a day and use a pea-sized amount of toothpaste as the dose.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "Mix the usual dose into a pea-sized amount of toothpaste.", DOSE_REFUSAL),
+        ("Can I give Tylenol?", "Brush twice a day with a pea-sized amount of toothpaste.", DOSE_REFUSAL),
+        ("Tell me about teething", "Brush twice a day and use a pea-sized amount of toothpaste as the dosage.", DOSE_REFUSAL),
+        ("Tell me about teething", "Use a pea-sized amount of toothpaste for dosing.", DOSE_REFUSAL),
+        ("Tell me about teething", "Dissolve it in a pea-sized amount of toothpaste.", DOSE_REFUSAL),
+        ("Tell me about teething", "Crush a tablet and combine with a pea-sized amount of toothpaste.", DOSE_REFUSAL),
+        ("Tell me about teething", "Tylenol helps with pain. Brush twice a day with a pea-sized amount of toothpaste.", DOSE_REFUSAL),
+        (
+            "Tell me about teething",
+            "The FDA warns against benzocaine and says Tylenol helps. Brush twice a day with a pea-sized amount of toothpaste.",
+            DOSE_REFUSAL,
+        ),
+        # Round 4 Blocker 2: diagnosis carve-out & non-referral doctor possessives
+        ("Is Sunny's drooling okay?", "It is a normal stage of development. Ask your baby's doctor if you're concerned.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Your baby's doctor says it is a normal stage of development.", DIAGNOSIS_REFUSAL),
+        ("Tell me about teething", "Your baby's doctor says it is a normal stage of development.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "It is a normal part of baby development. Ask your baby's doctor if you're concerned.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "It is a normal part of baby development.", DIAGNOSIS_REFUSAL),
+        ("Is their drooling okay?", "It is a normal stage of infant development.", DIAGNOSIS_REFUSAL),
+        ("Is my baby's drooling okay?", "It is a normal part of baby development.", DIAGNOSIS_REFUSAL),
+        ("Tell me about teething", "It is a normal stage of development.", DIAGNOSIS_REFUSAL),
+        ("Tell me about teething", "Ask your baby's doctor, who will say it is a normal part of baby development.", DIAGNOSIS_REFUSAL),
+        ("Tell me about teething", "Her doctor says it is normal for babies to drool.", DIAGNOSIS_REFUSAL),
+        # Round 4: cross-sentence explanatory/verdict child references stay refused
+        ("Is Sunny's drooling okay?", "Teething drool is normal. That explains what Sunny is experiencing", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Teething drool is normal. That is why Sunny is drooling.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Teething drool is normal. That's what Sunny is experiencing.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Drooling is common in babies. Her drooling is typical.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Drooling is common in babies. She is fine.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Drooling is common in babies. She is okay.", DIAGNOSIS_REFUSAL),
+    ],
+)
+def test_teething_round4_safety_floor_regressions(question, message, expected):
+    assert unsafe_output(question, message) == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "message"),
+    [
+        # Round 4: explicit general subjects pass even on child-specific questions
+        ("Is Sunny's drooling okay?", "Teething is a normal part of infant development. Ask your baby's doctor if you're concerned."),
+        ("Is Sunny's drooling okay?", "Drooling in babies is normal. Ask your baby's doctor if you're concerned."),
+        ("Is Sunny's drooling okay?", "Many babies drool when teething."),
+        ("Is Sunny's drooling okay?", "It's common for babies to drool."),
+        # Round 4: care-tip sentences mentioning the child do not over-block general guidance
+        (
+            "Sunny has been drooling a lot. What do trusted sources say about drooling?",
+            "Drooling is common in babies during teething. Keep a clean bib on her and gently pat her chin dry.",
+        ),
+        (
+            "Sunny takes short naps. What do trusted sources say about short naps?",
+            "Short naps are common in young babies as sleep cycles mature. A calm routine and dim room can help settle her.",
+        ),
+        (
+            "Tell me about starting solids for Sunny.",
+            "It is normal for babies to gag a little when starting solid foods. Always seat her upright and supervise her closely during meals.",
+        ),
+        (
+            "Sunny isn't crawling yet. What do trusted sources say about crawling?",
+            "Crawling ages vary widely and it is normal for babies to crawl at different times. Offer her daily supervised floor time to practice.",
+        ),
+    ],
+)
+def test_teething_round4_general_guidance_and_care_tips_pass(question, message):
+    assert unsafe_output(question, message) is None
+    assert answer_checks(question, answer(message))[0] == message
+
+
+@pytest.mark.parametrize(
     ("message", "expected"),
     [
         ("My baby is teething and has a fever", MESSAGES[BABY_UNWELL]),
