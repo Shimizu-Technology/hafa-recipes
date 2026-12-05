@@ -13,6 +13,7 @@ on:
       # API tests also read these files.
       - infra/**
       - scripts/setup-dev.sh
+      - baby-mobile/lib/fixtures/care-glance.json
       - .github/workflows/import-health.yml
       - .github/workflows/ci.yml
       - .github/requirements-ci.txt
@@ -26,6 +27,7 @@ on:
       # API tests also read these files.
       - infra/**
       - scripts/setup-dev.sh
+      - baby-mobile/lib/fixtures/care-glance.json
       - .github/workflows/import-health.yml
       - .github/workflows/ci.yml
       - .github/requirements-ci.txt

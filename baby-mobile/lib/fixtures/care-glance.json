@@ -1,0 +1,135 @@
+{
+  "about": "Cases the app's careGlance, nextSide and runningFeed and the API's care_glance.py (the widget snapshot) both run. care-glance.test.ts and api/tests/test_baby_care_glance.py read this file.",
+  "cases": [
+    {
+      "name": "today on the family's clock, half-open, a running feed and every open sleep",
+      "now": "2026-11-04T03:00:00.000Z",
+      "time_zone": "Asia/Tokyo",
+      "child_id": "a",
+      "records": [
+        { "id": "00000000-0000-4000-8000-000000000001", "kind": "diaper", "child_id": "a", "occurred_at": "2026-11-03T14:59:59.999Z", "data": { "type": "wet" } },
+        { "id": "00000000-0000-4000-8000-000000000002", "kind": "diaper", "child_id": "a", "occurred_at": "2026-11-03T15:00:00.000Z", "data": { "type": "wet" } },
+        { "id": "00000000-0000-4000-8000-000000000003", "kind": "diaper", "child_id": "a", "occurred_at": "2026-11-04T10:00:00+09:00", "data": { "type": "both" } },
+        { "id": "00000000-0000-4000-8000-000000000004", "kind": "diaper", "child_id": "a", "occurred_at": "2026-11-04T15:00:00.000Z", "data": { "type": "dirty" } },
+        { "id": "00000000-0000-4000-8000-000000000005", "kind": "diaper", "child_id": "b", "occurred_at": "2026-11-04T01:00:00.000Z", "data": { "type": "dirty" } },
+        { "id": "00000000-0000-4000-8000-000000000006", "kind": "feeding", "child_id": "a", "occurred_at": "2026-11-03T20:00:00.000Z", "data": {
+          "method": "breast", "side": "both", "state": "finished", "end_at": "2026-11-03T20:25:00.000Z", "duration_minutes": 25,
+          "actions": [
+            { "id": "10000000-0000-4000-8000-000000000001", "action": "start", "at": "2026-11-03T20:00:00.000Z", "side": "left" },
+            { "id": "10000000-0000-4000-8000-000000000002", "action": "switch", "at": "2026-11-03T20:10:00.000Z", "side": "right" },
+            { "id": "10000000-0000-4000-8000-000000000003", "action": "finish", "at": "2026-11-03T20:25:00.000Z" }
+          ] } },
+        { "id": "00000000-0000-4000-8000-000000000007", "kind": "feeding", "child_id": "a", "occurred_at": "2026-11-04T02:40:00.000Z", "data": {
+          "method": "breast", "side": "left", "state": "running",
+          "actions": [
+            { "id": "10000000-0000-4000-8000-000000000004", "action": "start", "at": "2026-11-04T02:40:00.000Z", "side": "right" },
+            { "id": "10000000-0000-4000-8000-000000000005", "action": "switch", "at": "2026-11-04T02:52:00.000Z", "side": "left" }
+          ] } },
+        { "id": "00000000-0000-4000-8000-000000000008", "kind": "feeding", "child_id": "b", "occurred_at": "2026-11-04T02:50:00.000Z", "data": { "method": "bottle", "amount": 3, "unit": "oz" } },
+        { "id": "00000000-0000-4000-8000-000000000009", "kind": "sleep", "child_id": "a", "occurred_at": "2026-11-04T01:30:00.000Z", "data": {} },
+        { "id": "00000000-0000-4000-8000-00000000000a", "kind": "sleep", "child_id": "a", "occurred_at": "2026-11-03T03:00:00.001Z", "data": { "end_at": null } },
+        { "id": "00000000-0000-4000-8000-00000000000b", "kind": "sleep", "child_id": "a", "occurred_at": "2026-11-03T03:00:00.000Z", "data": {} },
+        { "id": "00000000-0000-4000-8000-00000000000c", "kind": "sleep", "child_id": "a", "occurred_at": "2026-11-03T22:00:00.000Z", "data": { "end_at": "2026-11-03T23:00:00.000Z" } }
+      ],
+      "expected": {
+        "today_start": "2026-11-03T15:00:00.000Z",
+        "next_midnight": "2026-11-04T15:00:00.000Z",
+        "last_feed_id": "00000000-0000-4000-8000-000000000007",
+        "next_side": "left",
+        "feeds": 2,
+        "diapers": { "total": 2, "wet": 2, "dirty": 1 },
+        "open_sleep_ids": ["00000000-0000-4000-8000-000000000009", "00000000-0000-4000-8000-00000000000a"],
+        "running_feed": {
+          "id": "00000000-0000-4000-8000-000000000007",
+          "started_at": "2026-11-04T02:40:00.000Z",
+          "segments": [
+            { "side": "right", "started_at": "2026-11-04T02:40:00.000Z", "ended_at": "2026-11-04T02:52:00.000Z" },
+            { "side": "left", "started_at": "2026-11-04T02:52:00.000Z", "ended_at": null }
+          ]
+        }
+      }
+    },
+    {
+      "name": "the same instant in two offsets goes to the higher record id, and a feed with no taps uses its side",
+      "now": "2026-11-04T13:00:00.000Z",
+      "time_zone": "America/Los_Angeles",
+      "child_id": "a",
+      "records": [
+        { "id": "00000000-0000-4000-8000-0000000000b1", "kind": "feeding", "child_id": "a", "occurred_at": "2026-11-04T22:00:00+10:00", "data": { "method": "breast", "side": "left" } },
+        { "id": "00000000-0000-4000-8000-0000000000a1", "kind": "feeding", "child_id": "a", "occurred_at": "2026-11-04T12:00:00.000Z", "data": { "method": "breast", "side": "right" } },
+        { "id": "00000000-0000-4000-8000-0000000000a2", "kind": "diaper", "child_id": "a", "occurred_at": "2026-11-04T06:59:59.999Z", "data": { "type": "dirty" } },
+        { "id": "00000000-0000-4000-8000-0000000000a3", "kind": "diaper", "child_id": "a", "occurred_at": "2026-11-04T07:00:00.000Z", "data": { "type": "dry" } }
+      ],
+      "expected": {
+        "today_start": "2026-11-04T08:00:00.000Z",
+        "next_midnight": "2026-11-05T08:00:00.000Z",
+        "last_feed_id": "00000000-0000-4000-8000-0000000000b1",
+        "next_side": "right",
+        "feeds": 2,
+        "diapers": { "total": 0, "wet": 0, "dirty": 0 },
+        "open_sleep_ids": [],
+        "running_feed": null
+      }
+    },
+    {
+      "name": "a bottle last offers no side, and only the newest breastfeed not dated ahead can run",
+      "now": "2026-11-04T12:00:00.000Z",
+      "time_zone": "Pacific/Guam",
+      "child_id": "a",
+      "records": [
+        { "id": "00000000-0000-4000-8000-0000000000c1", "kind": "feeding", "child_id": "a", "occurred_at": "2026-11-04T11:30:00.000Z", "data": {
+          "method": "breast", "side": "left", "state": "unknown_end",
+          "actions": [{ "id": "20000000-0000-4000-8000-000000000001", "action": "start", "at": "2026-11-04T11:30:00.000Z", "side": "left" }] } },
+        { "id": "00000000-0000-4000-8000-0000000000c2", "kind": "feeding", "child_id": "a", "occurred_at": "2026-11-04T12:05:00.000Z", "data": {
+          "method": "breast", "side": "right", "state": "finished", "end_at": "2026-11-04T12:20:00.000Z", "duration_minutes": 15,
+          "actions": [
+            { "id": "20000000-0000-4000-8000-000000000002", "action": "start", "at": "2026-11-04T12:05:00.000Z", "side": "right" },
+            { "id": "20000000-0000-4000-8000-000000000003", "action": "finish", "at": "2026-11-04T12:20:00.000Z" }
+          ] } },
+        { "id": "00000000-0000-4000-8000-0000000000c3", "kind": "feeding", "child_id": "a", "occurred_at": "2026-11-04T12:05:00.001Z", "data": {
+          "method": "breast", "side": "left", "state": "running",
+          "actions": [{ "id": "20000000-0000-4000-8000-000000000004", "action": "start", "at": "2026-11-04T12:05:00.001Z", "side": "left" }] } },
+        { "id": "00000000-0000-4000-8000-0000000000c4", "kind": "feeding", "child_id": "a", "occurred_at": "2026-11-04T12:30:00.000Z", "data": { "method": "bottle", "amount": 90, "unit": "ml" } }
+      ],
+      "expected": {
+        "today_start": "2026-11-03T14:00:00.000Z",
+        "next_midnight": "2026-11-04T14:00:00.000Z",
+        "last_feed_id": "00000000-0000-4000-8000-0000000000c4",
+        "next_side": null,
+        "feeds": 4,
+        "diapers": { "total": 0, "wet": 0, "dirty": 0 },
+        "open_sleep_ids": [],
+        "running_feed": null
+      }
+    },
+    {
+      "name": "the day clocks go back is 25 hours long",
+      "now": "2026-11-01T12:00:00.000Z",
+      "time_zone": "America/Los_Angeles",
+      "child_id": "a",
+      "records": [
+        { "id": "00000000-0000-4000-8000-0000000000d1", "kind": "diaper", "child_id": "a", "occurred_at": "2026-11-01T06:59:59.000Z", "data": { "type": "wet" } },
+        { "id": "00000000-0000-4000-8000-0000000000d2", "kind": "diaper", "child_id": "a", "occurred_at": "2026-11-01T07:00:00.000Z", "data": { "type": "dirty" } },
+        { "id": "00000000-0000-4000-8000-0000000000d3", "kind": "diaper", "child_id": "a", "occurred_at": "2026-11-01T23:30:00-08:00", "data": { "type": "wet" } },
+        { "id": "00000000-0000-4000-8000-0000000000d4", "kind": "diaper", "child_id": "a", "occurred_at": "2026-11-02T08:00:00.000Z", "data": { "type": "wet" } },
+        { "id": "00000000-0000-4000-8000-0000000000d5", "kind": "feeding", "child_id": "a", "occurred_at": "2026-11-01T11:45:00.000Z", "data": {
+          "method": "breast", "side": "right", "state": "running",
+          "actions": [{ "id": "30000000-0000-4000-8000-000000000001", "action": "start", "at": "2026-11-01T03:45:00-08:00", "side": "right" }] } }
+      ],
+      "expected": {
+        "today_start": "2026-11-01T07:00:00.000Z",
+        "next_midnight": "2026-11-02T08:00:00.000Z",
+        "last_feed_id": "00000000-0000-4000-8000-0000000000d5",
+        "next_side": "left",
+        "feeds": 1,
+        "diapers": { "total": 2, "wet": 1, "dirty": 1 },
+        "open_sleep_ids": [],
+        "running_feed": {
+          "id": "00000000-0000-4000-8000-0000000000d5",
+          "started_at": "2026-11-01T03:45:00-08:00",
+          "segments": [{ "side": "right", "started_at": "2026-11-01T03:45:00-08:00", "ended_at": null }]
+        }
+      }
+    }
+  ]
+}

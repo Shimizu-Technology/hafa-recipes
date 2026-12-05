@@ -1117,6 +1117,15 @@ async def create_record(
     client: Client = None,
     access: Access = None,
 ):
+    return await save_record(db, body, user.id, generation, client, access)
+
+
+async def save_record(db, body, actor, generation, client, access, bound_child=None):
+    """A new record, idempotent by its ID. The care token's log route saves through this too.
+
+    A care token passes its child: a retry then returns the row only while it is still that child's and the token
+    person's, so a moved entry or another person's identical save is the conflict, not their row.
+    """
     can_create(body.kind, client)
     no_event_link_from_legacy(client, body.data)
     if access.enabled and access.target.role == "caregiver" and body.kind not in CAREGIVER_KINDS:
@@ -1132,8 +1141,10 @@ async def create_record(
         if access.enabled:
             access.grant(prior)
         if (
-            not access.enabled and (prior.app_user_id != user.id or prior.generation != generation)
-        ) or (prior.creation_hash not in source_creation_hashes(body) and not pasted_replay(prior, body)):
+            (not access.enabled and (prior.app_user_id != actor or prior.generation != generation))
+            or (bound_child is not None and (prior.child_id != bound_child or prior.app_user_id != actor))
+            or (prior.creation_hash not in source_creation_hashes(body) and not pasted_replay(prior, body))
+        ):
             raise HTTPException(409, "This save identity was already used with different content")
         if prior.deleted_at:
             raise HTTPException(410, "This entry was removed; create a new entry")
@@ -1151,7 +1162,7 @@ async def create_record(
         stamp_provider_default(saved["data"])
     row = BabyRecord(
         **{**saved, "child_id": child_id},
-        app_user_id=user.id,
+        app_user_id=actor,
         space_id=access.target.id if access.enabled else member.personal_space_id,
         generation=generation,
         revision=1,
@@ -1263,7 +1274,10 @@ async def feed_action(
 ):
     """A running feed's tap. Idempotent by its ID, and needs no revision: taps never conflict."""
     access.check_generation(generation)
-    row = await tapped_row(db, access, generation, identifier)
+    return await add_feed_action(db, access, generation, await tapped_row(db, access, generation, identifier), body)
+
+
+async def add_feed_action(db, access, generation, row, body):
     stored = row.data.get("actions", [])
     if (
         row.kind != "feeding"
@@ -1303,7 +1317,10 @@ async def session_action(
 ):
     """A kick session's tap or a contraction's stop. Idempotent by its ID, and needs no revision."""
     access.check_generation(generation)
-    row = visible_to(await tapped_row(db, access, generation, identifier), client)
+    return await add_session_action(db, access, visible_to(await tapped_row(db, access, generation, identifier), client), body)
+
+
+async def add_session_action(db, access, row, body):
     stored = row.data.get("session_actions", [])
     # A count from before taps had identities has nothing an action could add to.
     if row.kind not in SESSION_KINDS or (row.data.get("count") and not stored):
