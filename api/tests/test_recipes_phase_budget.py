@@ -1618,3 +1618,30 @@ def test_family_reservation_covers_higher_priced_dated_snapshot():
     snapshot = resolve_model_pricing("gpt-5.6-luna-2026-01-15", kind="model", pricing=table)
     assert family["input_per_million"] >= snapshot["input_per_million"]
     assert family["output_per_million"] >= snapshot["output_per_million"]
+
+
+def test_family_reservation_settles_higher_priced_snapshot_within_reservation(tmp_path: Path):
+    snapshot_model = "gpt-5.6-luna-2026-01-15"
+    custom_pricing = {
+        "gpt-5.6-luna": {"input_per_million": 0.20, "cached_input_per_million": 0.02, "output_per_million": 1.20},
+        snapshot_model: {"input_per_million": 1.50, "cached_input_per_million": 0.15, "output_per_million": 9.00},
+    }
+    ledger = _init_ledger(tmp_path / "family-snapshot.json")
+    res = ledger.reserve_call(
+        CallBudgetSpec(kind="model", model="gpt-5.6-luna", text_input_bytes=1_000, max_output_tokens=1_000),
+        run_id="r-family",
+        entry_point="recipe_golden_eval",
+        pricing=custom_pricing,
+    )
+    actual = ledger.settle_model_call(
+        res,
+        reported_model=snapshot_model,
+        input_tokens=1_000,
+        cached_input_tokens=0,
+        output_tokens=1_000,
+        reported_tier="default",
+        pricing=custom_pricing,
+    )
+    assert actual == 10_500
+    assert actual <= res.reserved_microusd
+    assert ledger.snapshot().halted is False
