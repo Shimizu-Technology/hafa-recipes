@@ -1075,7 +1075,7 @@ def test_linked_site_provenance_is_allowlisted_sanitized_private_and_restorable(
     assessment = assess_recipe_review(
         _recipe_data(),
         source_type="tiktok",
-        extraction_method="whisper+linked-site",
+        extraction_method="whisper",
         content_revision=1,
         source_evidence={
             "modalities": ["metadata", "audio_transcript", "linked_site", "untrusted"],
@@ -1086,7 +1086,7 @@ def test_linked_site_provenance_is_allowlisted_sanitized_private_and_restorable(
 
     assert assessment.evidence["source"] == {
         "type": "tiktok",
-        "method": "whisper+linked-site",
+        "method": "whisper",
         "modalities": ["metadata", "audio_transcript", "linked_site"],
         "linkedSite": {"domain": "budgetbytes.com"},
         "sourceArtifactsRetained": False,
@@ -1100,7 +1100,7 @@ def test_linked_site_provenance_is_allowlisted_sanitized_private_and_restorable(
     # Owner gets linkedSite provenance; public/non-owner viewers never receive extraction_evidence.
     recipe = SimpleNamespace(
         source_type="tiktok",
-        extraction_method="whisper+linked-site",
+        extraction_method="whisper",
         extracted=_recipe_data(),
         review_state=assessment.state,
         extraction_evidence=assessment.evidence,

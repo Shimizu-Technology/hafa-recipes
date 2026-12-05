@@ -1703,7 +1703,7 @@ async def test_music_only_video_with_linked_recipe_site_recovers_amounts_before_
 
     assert result.success is True
     assert result.low_confidence is False
-    assert result.extraction_method == "whisper+linked-site"
+    assert result.extraction_method == "whisper"
     assert result.source_evidence == {
         "modalities": ["metadata", "audio_transcript", "linked_site"],
         "linkedSite": {"domain": "mykitchen.example"},
@@ -1806,7 +1806,7 @@ async def test_linked_site_precedence_caption_beats_audio_beats_site_and_fills_o
 
     assert result.success is True
     assert result.low_confidence is False
-    assert result.extraction_method == "whisper+linked-site"
+    assert result.extraction_method == "whisper"
     assert result.source_evidence == {
         "modalities": ["metadata", "audio_transcript", "linked_site"],
         "linkedSite": {"domain": "recipes.example"},

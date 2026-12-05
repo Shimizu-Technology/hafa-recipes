@@ -842,6 +842,8 @@ class WebsiteService:
         location: str = "",
         notes: str = "",
         ingredient_groups: list = None,
+        *,
+        preserve_state_parentheticals: bool = False,
     ) -> dict:
         """Convert JSON-LD Recipe schema to our recipe format."""
         # Parse ingredients from JSON-LD (defensive against null / non-list values)
@@ -853,7 +855,10 @@ class WebsiteService:
             raw_ingredients = []
         for ing in raw_ingredients:
             if isinstance(ing, str) and ing.strip():
-                parsed = cls._parse_ingredient_string(ing)
+                parsed = cls._parse_ingredient_string(
+                    ing,
+                    preserve_state_parentheticals=preserve_state_parentheticals,
+                )
                 ingredients.append(parsed)
         
         # Parse instructions/steps - normalize to plain strings (defensive against null / odd types)
@@ -1046,7 +1051,10 @@ class WebsiteService:
             for group in ingredient_groups:
                 group_ingredients = []
                 for ing_text in group.get("ingredients", []):
-                    parsed = cls._parse_ingredient_string(ing_text)
+                    parsed = cls._parse_ingredient_string(
+                        ing_text,
+                        preserve_state_parentheticals=preserve_state_parentheticals,
+                    )
                     group_ingredients.append(parsed)
                 
                 components.append({
@@ -1121,8 +1129,14 @@ class WebsiteService:
         
         return recipe
     
+    _MEASUREMENT_STATE_WORDS = frozenset({"cooked", "uncooked", "raw", "dry", "dried"})
+
     @staticmethod
-    def _parse_ingredient_string(ing_str: str) -> dict:
+    def _parse_ingredient_string(
+        ing_str: str,
+        *,
+        preserve_state_parentheticals: bool = False,
+    ) -> dict:
         """Parse an ingredient string into structured format."""
         # Simple parsing - AI extraction does better for complex cases
         # Format: "2 cups all-purpose flour, sifted"
@@ -1166,8 +1180,22 @@ class WebsiteService:
                 name = remaining
         
         # Clean up name - remove trailing commas and notes in parentheses for name
+        stripped_parens = re.findall(r'\(([^)]*)\)', name)
         name_clean = re.sub(r'\s*\([^)]*\)\s*$', '', name)
         name_clean = name_clean.rstrip(',').strip()
+        if preserve_state_parentheticals and stripped_parens and name_clean:
+            existing_words = set(re.findall(r'[a-z]+', name_clean.lower()))
+            preserved_states: list[str] = []
+            for group in stripped_parens:
+                for word in re.findall(r'[a-z]+', group.lower()):
+                    if (
+                        word in WebsiteService._MEASUREMENT_STATE_WORDS
+                        and word not in existing_words
+                        and word not in preserved_states
+                    ):
+                        preserved_states.append(word)
+            if preserved_states:
+                name_clean = f"{name_clean} ({' '.join(preserved_states)})"
         
         return {
             "name": name_clean or ing_str,

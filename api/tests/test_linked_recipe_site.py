@@ -929,9 +929,10 @@ def _late_fill_shrimp_setup(monkeypatch, tmp_path):
         "Ingredients:\n"
         "1 lb shrimp\n"
         "4 cloves garlic\n"
+        "2 tbsp lemon juice\n"
         "butter\n"
         "parsley\n"
-        "Cook shrimp in butter and garlic and top with parsley for 3 minutes. "
+        "Cook shrimp in butter, garlic, and lemon juice and top with parsley for 3 minutes. "
         "Full recipe: https://recipes.example/garlic-butter-shrimp"
     )
     _patch_whisper_source(
@@ -939,7 +940,7 @@ def _late_fill_shrimp_setup(monkeypatch, tmp_path):
         tmp_path,
         title="Garlic Butter Shrimp",
         description=caption,
-        transcript=f"Sear shrimp in butter and garlic and finish with parsley. {_SIGN_OFF}",
+        transcript=f"Sear shrimp in butter, garlic, and lemon juice and finish with parsley. {_SIGN_OFF}",
     )
     draft = {
         "title": "Garlic Butter Shrimp",
@@ -950,10 +951,11 @@ def _late_fill_shrimp_setup(monkeypatch, tmp_path):
                 "ingredients": [
                     {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
                     {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                    {"quantity": "2", "unit": "tbsp", "name": "lemon juice", "notes": None, "estimatedCost": 0.25},
                     {"quantity": None, "unit": None, "name": "butter", "notes": None, "estimatedCost": 0.5},
                     {"quantity": None, "unit": None, "name": "parsley", "notes": None, "estimatedCost": 0.5},
                 ],
-                "steps": ["Sear shrimp in butter and garlic for 3 minutes and finish with parsley."],
+                "steps": ["Sear shrimp in butter, garlic, and lemon juice for 3 minutes and finish with parsley."],
             }
         ],
         "lowConfidence": True,
@@ -970,8 +972,9 @@ def _late_fill_shrimp_setup(monkeypatch, tmp_path):
             "2 lbs peeled shrimp",
             "3 tbsp unsalted butter",
             "4 cloves garlic, minced",
+            "2 tbsp lemon juice",
         ],
-        steps=["Melt butter, cook garlic, and sear shrimp for 3 minutes."],
+        steps=["Melt butter, cook garlic, add lemon juice, and sear shrimp for 3 minutes."],
     )
     monkeypatch.setattr(
         WebsiteService,
@@ -1007,6 +1010,7 @@ async def test_r3_1_frame_candidate_dropping_site_filled_amount_is_rejected_and_
                 "ingredients": [
                     {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
                     {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                    {"quantity": "2", "unit": "tbsp", "name": "lemon juice", "notes": None, "estimatedCost": 0.25},
                     {"quantity": None, "unit": None, "name": "butter", "notes": None, "estimatedCost": 0.5},
                     {"quantity": None, "unit": None, "name": "parsley", "notes": None, "estimatedCost": 0.5},
                 ],
@@ -1048,6 +1052,7 @@ async def test_r3_1_frame_candidate_overwriting_site_filled_amount_is_rejected_a
                 "ingredients": [
                     {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
                     {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                    {"quantity": "2", "unit": "tbsp", "name": "lemon juice", "notes": None, "estimatedCost": 0.25},
                     {"quantity": "2", "unit": "tbsp", "name": "butter", "notes": None, "estimatedCost": 0.5},
                     {"quantity": "2", "unit": "tbsp", "name": "parsley", "notes": None, "estimatedCost": 0.5},
                 ],
@@ -1089,6 +1094,7 @@ async def test_r3_1_frame_candidate_preserving_site_filled_amount_is_adopted_wit
                 "ingredients": [
                     {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
                     {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                    {"quantity": "2", "unit": "tbsp", "name": "lemon juice", "notes": None, "estimatedCost": 0.25},
                     {"quantity": "3", "unit": "tbsp", "name": "butter", "notes": None, "estimatedCost": 0.5},
                     {"quantity": "2", "unit": "tbsp", "name": "parsley", "notes": None, "estimatedCost": 0.5},
                 ],
@@ -1110,7 +1116,7 @@ async def test_r3_1_frame_candidate_preserving_site_filled_amount_is_adopted_wit
     assert "video_frames" in result.source_evidence["modalities"]
     assert "linked_site" in result.source_evidence["modalities"]
     assert result.source_evidence["linkedSite"] == {"domain": "recipes.example"}
-    assert result.extraction_method.endswith("+site+frames")
+    assert result.extraction_method == "whisper+video-frames"
     assert "LINKED RECIPE SITE (recipes.example)" in vision.await_args.kwargs["source_context"]
 
 
@@ -1174,7 +1180,7 @@ async def test_r3_1_final_recipe_without_site_amount_drops_attribution_and_non_l
         location="Guam",
         source_context="VIDEO TITLE: Garlic Butter Shrimp",
         initial_recipe=non_linked_initial,
-        base_method="whisper+linked-site",
+        base_method="whisper",
         thumbnail_url=None,
         has_audio_transcript=True,
         progress_callback=None,
@@ -1411,3 +1417,658 @@ def test_r3_4_prompt_supported_source_rule_allows_matched_site_for_missing_facts
     assert "Never let a linked recipe site overwrite a quantity, unit, or ingredient stated in the caption or spoken audio." in prompt
 
 
+# ---------------------------------------------------------------------------
+# R4 Item A: Strict precision-first adoption rule (dish type, protein, >=70% coverage)
+# ---------------------------------------------------------------------------
+
+
+def test_r4_a_strict_adoption_rejects_same_title_different_protein_skewers():
+    """Honey Garlic Skewers with chicken breast in the post must reject a salmon page with the same title."""
+
+    salmon_skewers = _candidate(
+        title="Honey Garlic Skewers",
+        ingredients=[
+            ("1", "lb", "salmon"),
+            ("3", "tbsp", "honey"),
+            ("4", "cloves", "garlic"),
+            ("2", "tbsp", "soy sauce"),
+            ("1", "tbsp", "olive oil"),
+        ],
+    )
+    chicken_skewers_draft = {
+        "title": "Honey Garlic Skewers",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": "1", "unit": "lb"},
+                    {"name": "honey", "quantity": None, "unit": None},
+                    {"name": "garlic", "quantity": None, "unit": None},
+                    {"name": "soy sauce", "quantity": None, "unit": None},
+                ],
+                "steps": ["Thread chicken onto skewers and glaze with honey garlic sauce."],
+            }
+        ],
+    }
+
+    assert (
+        linked_site_matches_post(
+            salmon_skewers,
+            post_title="Honey Garlic Skewers",
+            post_description="Honey Garlic Skewers! https://recipes.example/honey-garlic-skewers",
+            draft_recipe=chicken_skewers_draft,
+        )
+        is False
+    )
+    # Also rejected when no draft exists yet and protein is only in caption.
+    assert (
+        linked_site_matches_post(
+            salmon_skewers,
+            post_title="Honey Garlic Skewers",
+            post_description="Honey Garlic Skewers\n1 lb chicken breast\nhoney\ngarlic\nsoy sauce",
+            draft_recipe=None,
+        )
+        is False
+    )
+
+
+def test_r4_a_strict_adoption_rejects_different_dish_type_soup_vs_pasta():
+    """Lemon Chicken Soup must reject a Lemon Chicken Pasta page even with shared chicken and ingredients."""
+
+    pasta_page = _candidate(
+        title="Lemon Chicken Pasta",
+        ingredients=[
+            ("1", "lb", "chicken breast"),
+            ("12", "oz", "spaghetti pasta"),
+            ("3", "tbsp", "lemon juice"),
+            ("4", "cloves", "garlic"),
+            ("2", "cups", "chicken broth"),
+            ("2", "tbsp", "olive oil"),
+        ],
+    )
+    soup_draft = {
+        "title": "Lemon Chicken Soup",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": "1", "unit": "lb"},
+                    {"name": "lemon juice", "quantity": None, "unit": None},
+                    {"name": "garlic", "quantity": None, "unit": None},
+                    {"name": "chicken broth", "quantity": "4", "unit": "cups"},
+                ],
+                "steps": ["Simmer chicken breast in chicken broth with lemon juice and garlic."],
+            }
+        ],
+    }
+
+    assert (
+        linked_site_matches_post(
+            pasta_page,
+            post_title="Lemon Chicken Soup",
+            post_description="Cozy Lemon Chicken Soup! https://recipes.example/lemon-chicken-pasta",
+            draft_recipe=soup_draft,
+        )
+        is False
+    )
+
+
+def test_r4_a_strict_adoption_rejects_garlic_butter_shrimp_vs_chicken_and_weak_coverage():
+    """Garlic Butter Shrimp vs Chicken, staple-only overlap, and <70% non-staple coverage are rejected."""
+
+    chicken_page = _candidate(
+        title="Garlic Butter Chicken",
+        ingredients=[
+            ("1", "lb", "chicken breast"),
+            ("3", "tbsp", "butter"),
+            ("4", "cloves", "garlic"),
+            ("2", "tbsp", "parsley"),
+        ],
+    )
+    shrimp_draft = {
+        "title": "Garlic Butter Shrimp",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "shrimp", "quantity": "1", "unit": "lb"},
+                    {"name": "butter", "quantity": None, "unit": None},
+                    {"name": "garlic", "quantity": None, "unit": None},
+                    {"name": "parsley", "quantity": None, "unit": None},
+                ],
+                "steps": ["Sear shrimp with butter, garlic, and parsley."],
+            }
+        ],
+    }
+    assert (
+        linked_site_matches_post(
+            chicken_page,
+            post_title="Garlic Butter Shrimp",
+            post_description="Garlic Butter Shrimp with butter, garlic, and parsley.",
+            draft_recipe=shrimp_draft,
+        )
+        is False
+    )
+
+    # Weak non-staple coverage: only 2 of 4 draft non-staples (50% < 70%) appear on the page.
+    partial_chicken_page = _candidate(
+        title="Lemon Chicken Soup",
+        ingredients=[
+            ("1", "lb", "chicken breast"),
+            ("3", "tbsp", "lemon juice"),
+            ("2", "tbsp", "olive oil"),
+            ("1", "tsp", "salt"),
+            ("1/2", "tsp", "black pepper"),
+        ],
+    )
+    rich_soup_draft = {
+        "title": "Lemon Chicken Soup",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": "1", "unit": "lb"},
+                    {"name": "lemon juice", "quantity": None, "unit": None},
+                    {"name": "carrots", "quantity": None, "unit": None},
+                    {"name": "celery", "quantity": None, "unit": None},
+                    {"name": "salt", "quantity": "1", "unit": "tsp"},
+                    {"name": "black pepper", "quantity": "1/2", "unit": "tsp"},
+                    {"name": "olive oil", "quantity": "2", "unit": "tbsp"},
+                ],
+                "steps": ["Simmer chicken, carrots, celery, and lemon juice."],
+            }
+        ],
+    }
+    assert (
+        linked_site_matches_post(
+            partial_chicken_page,
+            post_title="Lemon Chicken Soup",
+            post_description="Lemon Chicken Soup with carrots and celery",
+            draft_recipe=rich_soup_draft,
+        )
+        is False
+    )
+
+    # Staple-only overlap on a meatless dish (no protein gate involved) is rejected.
+    staple_only_pasta = _candidate(
+        title="Weeknight Garlic Pasta",
+        ingredients=[
+            ("1", "tsp", "salt"),
+            ("1/2", "tsp", "black pepper"),
+            ("2", "tbsp", "olive oil"),
+            ("1", "cup", "water"),
+            ("1", "tsp", "sugar"),
+        ],
+    )
+    pasta_draft = {
+        "title": "Weeknight Garlic Pasta",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "spaghetti", "quantity": "1", "unit": "lb"},
+                    {"name": "garlic", "quantity": None, "unit": None},
+                    {"name": "parmesan", "quantity": None, "unit": None},
+                    {"name": "salt", "quantity": "1", "unit": "tsp"},
+                    {"name": "black pepper", "quantity": None, "unit": None},
+                    {"name": "olive oil", "quantity": None, "unit": None},
+                ],
+                "steps": ["Toss spaghetti with garlic, parmesan, and olive oil."],
+            }
+        ],
+    }
+    assert (
+        linked_site_matches_post(
+            staple_only_pasta,
+            post_title="Weeknight Garlic Pasta",
+            post_description="Weeknight Garlic Pasta",
+            draft_recipe=pasta_draft,
+        )
+        is False
+    )
+
+
+def test_r4_a_strict_adoption_accepts_exact_same_recipe_page():
+    """An exact same-recipe page with matching dish type, protein, and >=70% non-staple coverage is accepted."""
+
+    exact_soup_page = _candidate(
+        title="Homemade Lemon Chicken Soup",
+        ingredients=[
+            ("1", "lb", "chicken breast"),
+            ("3", "tbsp", "fresh lemon juice"),
+            ("2", "medium", "carrots"),
+            ("2", "stalks", "celery"),
+            ("4", "cups", "chicken broth"),
+            ("2", "tbsp", "olive oil"),
+            ("1", "tsp", "salt"),
+        ],
+    )
+    soup_draft = {
+        "title": "Lemon Chicken Soup",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": "1", "unit": "lb"},
+                    {"name": "lemon juice", "quantity": None, "unit": None},
+                    {"name": "carrots", "quantity": None, "unit": None},
+                    {"name": "celery", "quantity": None, "unit": None},
+                    {"name": "chicken broth", "quantity": "4", "unit": "cups"},
+                    {"name": "salt", "quantity": "1", "unit": "tsp"},
+                ],
+                "steps": ["Simmer chicken, carrots, celery, broth, and lemon juice."],
+            }
+        ],
+    }
+
+    assert (
+        linked_site_matches_post(
+            exact_soup_page,
+            post_title="Lemon Chicken Soup",
+            post_description="Cozy Lemon Chicken Soup! https://recipes.example/lemon-chicken-soup",
+            draft_recipe=soup_draft,
+        )
+        is True
+    )
+
+
+# ---------------------------------------------------------------------------
+# R4 Item B: Parenthesized state forms preserved for linked-site matching
+# ---------------------------------------------------------------------------
+
+
+def test_r4_b_parenthesized_state_forms_never_fill_mismatched_rice_and_keep_direct_import_unchanged():
+    """'2 cups rice (cooked)' keeps '(cooked)' for linked-site identity without altering direct website imports."""
+
+    # Direct website import rendering stays unchanged.
+    direct = WebsiteService._parse_ingredient_string("2 cups rice (cooked)")
+    assert direct["name"] == "rice"
+    assert direct["quantity"] == "2"
+
+    # Linked-site parsing keeps state words in parentheses as part of ingredient identity.
+    site_html = _recipe_jsonld_html(
+        title="Garlic Fried Rice",
+        ingredients=[
+            "2 cups rice (cooked)",
+            "1 tbsp basil (dried)",
+            "3 cloves garlic, minced",
+            "2 tbsp soy sauce",
+        ],
+        steps=["Stir-fry cooked rice with garlic, soy sauce, and dried basil."],
+    )
+    parsed = parse_linked_site_html(
+        site_html,
+        url="https://recipes.example/garlic-fried-rice",
+        final_url="https://recipes.example/garlic-fried-rice",
+        has_actionable_evidence=lambda _t: True,
+    )
+    assert parsed is not None
+    rice_entry = next(ing for ing in parsed.ingredients if "rice" in ing["name"].lower())
+    assert "cooked" in rice_entry["name"].lower()
+
+    # "rice (cooked)" must NEVER fill uncooked rice, dry rice, raw rice, or plain rice.
+    uncooked_draft = {
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "uncooked rice", "quantity": None, "unit": None},
+                    {"name": "dry rice", "quantity": None, "unit": None},
+                    {"name": "rice", "quantity": None, "unit": None},
+                    {"name": "fresh basil", "quantity": None, "unit": None},
+                    {"name": "garlic", "quantity": None, "unit": None},
+                ],
+                "steps": ["Cook rice with garlic and basil."],
+            }
+        ]
+    }
+    filled_uncooked = fill_missing_amounts_from_site(uncooked_draft, parsed.ingredients)
+    assert filled_uncooked == 1
+    by_name = {ing["name"]: ing for ing in uncooked_draft["components"][0]["ingredients"]}
+    assert by_name["uncooked rice"]["quantity"] is None
+    assert by_name["dry rice"]["quantity"] is None
+    assert by_name["rice"]["quantity"] is None
+    assert by_name["fresh basil"]["quantity"] is None
+    assert by_name["garlic"]["quantity"] == "3"
+
+    # Positive check: "rice (cooked)" DOES fill "cooked rice", and "basil (dried)" fills "dried basil".
+    cooked_draft = {
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "cooked rice", "quantity": None, "unit": None},
+                    {"name": "dried basil", "quantity": None, "unit": None},
+                ],
+                "steps": ["Stir-fry cooked rice with dried basil."],
+            }
+        ]
+    }
+    filled_cooked = fill_missing_amounts_from_site(cooked_draft, parsed.ingredients)
+    assert filled_cooked == 2
+    by_name_cooked = {ing["name"]: ing for ing in cooked_draft["components"][0]["ingredients"]}
+    assert by_name_cooked["cooked rice"]["quantity"] == "2" and by_name_cooked["cooked rice"]["unit"] == "cup"
+    assert by_name_cooked["dried basil"]["quantity"] == "1" and by_name_cooked["dried basil"]["unit"] == "tbsp"
+
+
+# ---------------------------------------------------------------------------
+# R4 Item C: Component-scoped preservation and attribution
+# ---------------------------------------------------------------------------
+
+
+def test_r4_c_frame_guard_and_attribution_reject_swapped_or_moved_component_amounts():
+    """Swapping or moving site-filled amounts across Marinade and Glaze components is rejected and unattributed."""
+
+    initial_recipe = {
+        "title": "Honey Garlic Chicken",
+        "components": [
+            {
+                "name": "Marinade",
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": "1", "unit": "lb"},
+                    {"name": "honey", "quantity": None, "unit": None},
+                    {"name": "soy sauce", "quantity": "2", "unit": "tbsp"},
+                ],
+                "steps": ["Marinate chicken in honey and soy sauce."],
+            },
+            {
+                "name": "Glaze",
+                "ingredients": [
+                    {"name": "honey", "quantity": None, "unit": None},
+                    {"name": "garlic", "quantity": "3", "unit": "cloves"},
+                    {"name": "sesame seeds", "quantity": None, "unit": None},
+                ],
+                "steps": ["Simmer honey and garlic glaze, top with sesame seeds."],
+            },
+        ],
+        "lowConfidence": True,
+    }
+    site_ingredients = [
+        {"name": "honey", "quantity": "2", "unit": "tbsp", "component": "Marinade"},
+        {"name": "honey", "quantity": "3", "unit": "tbsp", "component": "Glaze"},
+    ]
+    filled_records: list[linked_module.SiteFilledAmount] = []
+    filled_count = fill_missing_amounts_from_site(
+        initial_recipe, site_ingredients, filled_out=filled_records
+    )
+    assert filled_count == 2
+    assert len(filled_records) == 2
+
+    # Swapped candidate: Marinade gets 3 tbsp and Glaze gets 2 tbsp while filling sesame seeds.
+    swapped_candidate = {
+        "title": "Honey Garlic Chicken",
+        "components": [
+            {
+                "name": "Marinade",
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": "1", "unit": "lb"},
+                    {"name": "honey", "quantity": "3", "unit": "tbsp"},
+                    {"name": "soy sauce", "quantity": "2", "unit": "tbsp"},
+                ],
+                "steps": ["Marinate chicken in honey and soy sauce."],
+            },
+            {
+                "name": "Glaze",
+                "ingredients": [
+                    {"name": "honey", "quantity": "2", "unit": "tbsp"},
+                    {"name": "garlic", "quantity": "3", "unit": "cloves"},
+                    {"name": "sesame seeds", "quantity": "1", "unit": "tbsp"},
+                ],
+                "steps": ["Simmer honey and garlic glaze, top with sesame seeds."],
+            },
+        ],
+        "lowConfidence": False,
+    }
+    assert (
+        _visual_recovery_improves(
+            initial_recipe, swapped_candidate, site_filled_amounts=filled_records
+        )
+        is False
+    )
+    assert (
+        linked_module.recipe_has_any_site_filled_amount(swapped_candidate, filled_records)
+        is False
+    )
+
+    # Moved candidate: Marinade honey 2 tbsp moved into Glaze only.
+    single_filled = [filled_records[0]]
+    moved_candidate = {
+        "title": "Honey Garlic Chicken",
+        "components": [
+            {
+                "name": "Marinade",
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": "1", "unit": "lb"},
+                    {"name": "honey", "quantity": "1", "unit": "tbsp"},
+                    {"name": "soy sauce", "quantity": "2", "unit": "tbsp"},
+                ],
+                "steps": ["Marinate chicken."],
+            },
+            {
+                "name": "Glaze",
+                "ingredients": [
+                    {"name": "honey", "quantity": "2", "unit": "tbsp"},
+                    {"name": "garlic", "quantity": "3", "unit": "cloves"},
+                    {"name": "sesame seeds", "quantity": "1", "unit": "tbsp"},
+                ],
+                "steps": ["Simmer glaze."],
+            },
+        ],
+        "lowConfidence": False,
+    }
+    assert (
+        _visual_recovery_improves(
+            initial_recipe, moved_candidate, site_filled_amounts=single_filled
+        )
+        is False
+    )
+    assert (
+        linked_module.recipe_has_any_site_filled_amount(moved_candidate, single_filled)
+        is False
+    )
+
+    # Preserved candidate: keeps Marinade 2 tbsp and Glaze 3 tbsp and fills sesame seeds -> adopted.
+    preserved_candidate = {
+        "title": "Honey Garlic Chicken",
+        "components": [
+            {
+                "name": "Marinade",
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": "1", "unit": "lb"},
+                    {"name": "honey", "quantity": "2", "unit": "tbsp"},
+                    {"name": "soy sauce", "quantity": "2", "unit": "tbsp"},
+                ],
+                "steps": ["Marinate chicken in honey and soy sauce."],
+            },
+            {
+                "name": "Glaze",
+                "ingredients": [
+                    {"name": "honey", "quantity": "3", "unit": "tbsp"},
+                    {"name": "garlic", "quantity": "3", "unit": "cloves"},
+                    {"name": "sesame seeds", "quantity": "1", "unit": "tbsp"},
+                ],
+                "steps": ["Simmer honey and garlic glaze, top with sesame seeds."],
+            },
+        ],
+        "lowConfidence": False,
+    }
+    assert (
+        _visual_recovery_improves(
+            initial_recipe, preserved_candidate, site_filled_amounts=filled_records
+        )
+        is True
+    )
+    assert (
+        linked_module.recipe_has_any_site_filled_amount(preserved_candidate, filled_records)
+        is True
+    )
+
+
+# ---------------------------------------------------------------------------
+# R4 Item D: Attribution only for real pre-site gaps
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_r4_d_no_attribution_for_caption_each_of_butter_and_olive_oil_when_page_supplies_only_steps(
+    monkeypatch, tmp_path
+):
+    """Caption '2 tbsp each of butter and olive oil' with matching page amounts and page steps emits NO attribution."""
+
+    caption = (
+        "Garlic Butter Shrimp\n"
+        "1 lb shrimp\n"
+        "2 tbsp each of butter and olive oil\n"
+        "4 cloves garlic\n"
+        "2 tbsp parsley\n"
+        "Steps on my blog: https://mykitchen.example/garlic-butter-shrimp"
+    )
+    _patch_whisper_source(
+        monkeypatch,
+        tmp_path,
+        title="Garlic Butter Shrimp",
+        description=caption,
+        transcript="🎵 🎵 🎵 ♪",
+    )
+    site_html = _recipe_jsonld_html(
+        title="Garlic Butter Shrimp",
+        ingredients=[
+            "1 lb peeled shrimp",
+            "2 tbsp unsalted butter",
+            "2 tbsp olive oil",
+            "4 cloves garlic, minced",
+            "2 tbsp fresh parsley",
+        ],
+        steps=[
+            "Heat butter and olive oil in a skillet over medium heat.",
+            "Add garlic and cook 30 seconds, then sear shrimp for 3 minutes and top with parsley.",
+        ],
+    )
+    monkeypatch.setattr(
+        WebsiteService,
+        "fetch_public_html",
+        AsyncMock(return_value=(site_html, "https://mykitchen.example/garlic-butter-shrimp", None)),
+    )
+    extracted = {
+        "title": "Garlic Butter Shrimp",
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                    {"quantity": "2", "unit": "tbsp", "name": "butter", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "2", "unit": "tbsp", "name": "olive oil", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "2", "unit": "tbsp", "name": "parsley", "notes": None, "estimatedCost": 0.5},
+                ],
+                "steps": [
+                    "Heat butter and olive oil in a skillet over medium heat.",
+                    "Add garlic and cook 30 seconds, then sear shrimp for 3 minutes and top with parsley.",
+                ],
+            }
+        ],
+        "lowConfidence": False,
+        "confidenceWarning": None,
+    }
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=extracted)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/867r4d")
+
+    assert result.success is True
+    assert "linked_site" not in (result.source_evidence or {}).get("modalities", [])
+    assert "linkedSite" not in (result.source_evidence or {})
+
+
+def test_r4_d_collect_site_derived_amounts_credits_only_real_pre_site_gaps():
+    """Amounts present in the pre-site draft that merely equal the page's values are never credited."""
+
+    pre_site_draft = {
+        "title": "Garlic Butter Shrimp",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "butter", "quantity": "2", "unit": "tbsp"},
+                    {"name": "olive oil", "quantity": "2", "unit": "tbsp"},
+                    {"name": "parsley", "quantity": None, "unit": None},
+                ],
+                "steps": ["Cook shrimp."],
+            }
+        ],
+    }
+    post_site_recipe = {
+        "title": "Garlic Butter Shrimp",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "butter", "quantity": "2", "unit": "tbsp"},
+                    {"name": "olive oil", "quantity": "2", "unit": "tbsp"},
+                    {"name": "parsley", "quantity": "2", "unit": "tbsp"},
+                ],
+                "steps": ["Cook shrimp and finish with parsley."],
+            }
+        ],
+    }
+    site_ingredients = [
+        {"name": "butter", "quantity": "2", "unit": "tbsp"},
+        {"name": "olive oil", "quantity": "2", "unit": "tbsp"},
+        {"name": "parsley", "quantity": "2", "unit": "tbsp"},
+    ]
+
+    derived = linked_module.collect_site_derived_amounts(
+        post_site_recipe,
+        site_ingredients,
+        pre_site_draft=pre_site_draft,
+    )
+    assert [(item.component, item.name, item.quantity, item.unit) for item in derived] == [
+        ("Main", "parsley", "2", "tbsp")
+    ]
+
+
+# ---------------------------------------------------------------------------
+# R4 Item E: extraction_method never signals linked recovery publicly
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_r4_e_extraction_method_does_not_signal_linked_site_recovery(monkeypatch, tmp_path):
+    """Linked-site recovery stays private in source_evidence/extraction_evidence, never in extraction_method."""
+
+    _late_fill_shrimp_setup(monkeypatch, tmp_path)
+    preserved_candidate = {
+        "title": "Garlic Butter Shrimp",
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                    {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                    {"quantity": "2", "unit": "tbsp", "name": "lemon juice", "notes": None, "estimatedCost": 0.25},
+                    {"quantity": "3", "unit": "tbsp", "name": "butter", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "2", "unit": "tbsp", "name": "parsley", "notes": None, "estimatedCost": 0.5},
+                ],
+                "steps": ["Sear shrimp in butter, garlic, and lemon juice for 3 minutes and finish with parsley."],
+            }
+        ],
+        "lowConfidence": False,
+        "confidenceWarning": None,
+    }
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_from_video_frames",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=preserved_candidate)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/867r4e")
+
+    assert result.success is True
+    assert result.extraction_method == "whisper+video-frames"
+    assert "site" not in result.extraction_method
+    assert "linked" not in result.extraction_method
+    assert result.source_evidence["linkedSite"] == {"domain": "recipes.example"}
+    assert "linked_site" in result.source_evidence["modalities"]

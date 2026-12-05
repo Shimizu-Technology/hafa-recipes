@@ -356,14 +356,22 @@ _PANTRY_STAPLE_INGREDIENTS = frozenset(
         "water",
         "pepper",
         "black pepper",
+        "white pepper",
         "oil",
         "olive oil",
         "vegetable oil",
         "canola oil",
         "cooking oil",
         "neutral oil",
+        "avocado oil",
+        "sunflower oil",
+        "grapeseed oil",
         "butter",
         "sugar",
+        "brown sugar",
+        "white sugar",
+        "powdered sugar",
+        "confectioners sugar",
         "ice",
     }
 )
@@ -632,7 +640,29 @@ _FISH_PROTEINS = frozenset(
     }
 )
 
-_MAIN_BASE_CANONICAL: dict[str, str] = {
+_DISH_TYPE_PHRASES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("stir", "fry"), "stir-fry"),
+    (("ice", "cream"), "ice-cream"),
+    (("mac", "and", "cheese"), "pasta"),
+    (("mac", "cheese"), "pasta"),
+    (("rice", "noodle"), "noodle"),
+    (("lo", "mein"), "noodle"),
+    (("chow", "mein"), "noodle"),
+    (("pad", "thai"), "noodle"),
+    (("french", "toast"), "toast"),
+    (("grilled", "cheese"), "sandwich"),
+)
+
+_DISH_TYPE_CANONICAL: dict[str, str] = {
+    "soup": "soup",
+    "chowder": "soup",
+    "bisque": "soup",
+    "gumbo": "soup",
+    "pho": "soup",
+    "stew": "stew",
+    "chili": "stew",
+    "goulash": "stew",
+    "tagine": "stew",
     "pasta": "pasta",
     "spaghetti": "pasta",
     "penne": "pasta",
@@ -647,46 +677,118 @@ _MAIN_BASE_CANONICAL: dict[str, str] = {
     "tortellini": "pasta",
     "tagliatelle": "pasta",
     "pappardelle": "pasta",
-    "udon": "pasta",
-    "ramen": "pasta",
-    "soba": "pasta",
-    "vermicelli": "pasta",
-    "noodle": "pasta",
+    "ziti": "pasta",
+    "noodle": "noodle",
+    "ramen": "noodle",
+    "udon": "noodle",
+    "soba": "noodle",
+    "vermicelli": "noodle",
+    "salad": "salad",
+    "slaw": "salad",
+    "coleslaw": "salad",
+    "skewer": "skewer",
+    "kabob": "skewer",
+    "kebab": "skewer",
+    "satay": "skewer",
+    "taco": "taco",
+    "burrito": "burrito",
+    "enchilada": "enchilada",
+    "quesadilla": "quesadilla",
+    "fajita": "fajita",
+    "tostada": "tostada",
+    "nacho": "nacho",
+    "curry": "curry",
+    "stirfry": "stir-fry",
+    "bowl": "bowl",
+    "sandwich": "sandwich",
+    "panini": "sandwich",
+    "burger": "burger",
+    "slider": "burger",
+    "wrap": "wrap",
+    "pizza": "pizza",
+    "flatbread": "flatbread",
+    "calzone": "calzone",
+    "cake": "cake",
+    "cupcake": "cupcake",
+    "cheesecake": "cheesecake",
+    "brownie": "brownie",
+    "blondie": "blondie",
+    "muffin": "muffin",
+    "scone": "scone",
+    "donut": "donut",
+    "doughnut": "donut",
+    "pancake": "pancake",
+    "waffle": "waffle",
+    "crepe": "crepe",
+    "cookie": "cookie",
+    "biscuit": "biscuit",
+    "bread": "bread",
+    "focaccia": "bread",
+    "brioche": "bread",
+    "bagel": "bagel",
+    "pie": "pie",
+    "tart": "tart",
+    "galette": "tart",
+    "cobbler": "cobbler",
+    "crumble": "crumble",
+    "quiche": "quiche",
     "rice": "rice",
     "risotto": "rice",
     "pilaf": "rice",
     "biryani": "rice",
     "paella": "rice",
     "congee": "rice",
-    "potato": "potato",
-    "quinoa": "quinoa",
-    "couscous": "couscous",
-    "oat": "oat",
-    "oatmeal": "oat",
-    "cauliflower": "cauliflower",
-    "mushroom": "mushroom",
-    "eggplant": "eggplant",
-    "aubergine": "eggplant",
-    "zucchini": "zucchini",
-    "courgette": "zucchini",
-    "broccoli": "broccoli",
-    "cabbage": "cabbage",
-    "squash": "squash",
-    "pumpkin": "squash",
-    "avocado": "avocado",
-    "banana": "banana",
-    "apple": "apple",
-    "blueberry": "blueberry",
-    "strawberry": "strawberry",
-    "peach": "peach",
-    "mango": "mango",
+    "casserole": "casserole",
+    "gratin": "casserole",
+    "frittata": "frittata",
+    "omelette": "omelette",
+    "omelet": "omelette",
+    "dip": "dip",
+    "hummus": "dip",
+    "guacamole": "dip",
+    "salsa": "salsa",
+    "smoothie": "smoothie",
+    "oatmeal": "oatmeal",
+    "dumpling": "dumpling",
+    "gyoza": "dumpling",
+    "meatball": "meatball",
+    "wing": "wing",
+    "nugget": "nugget",
+    "tender": "tender",
+    "patty": "patty",
+    "fritter": "fritter",
+    "toast": "toast",
 }
+
+_NON_DISH_TYPE_FOLLOWERS = frozenset(
+    {
+        "vinegar",
+        "wine",
+        "flour",
+        "crumb",
+        "powder",
+        "paste",
+        "seasoning",
+        "oil",
+        "sauce",
+        "dressing",
+        "crisp",
+        "flake",
+        "mix",
+        "base",
+        "paper",
+        "water",
+        "broth",
+        "stock",
+    }
+)
 
 _NON_MAIN_INGREDIENT_QUALIFIERS = frozenset(
     {
         "broth",
         "stock",
         "bouillon",
+        "bullion",
         "sauce",
         "paste",
         "oil",
@@ -696,6 +798,10 @@ _NON_MAIN_INGREDIENT_QUALIFIERS = frozenset(
         "glaze",
         "dressing",
         "marinade",
+        "fat",
+        "grease",
+        "dripping",
+        "flavor",
     }
 )
 
@@ -764,6 +870,7 @@ class SiteFilledAmount:
     name: str
     quantity: str
     unit: str | None = None
+    component: str | None = None
 
 
 @dataclass(frozen=True)
@@ -956,6 +1063,38 @@ def _is_pantry_staple(name: str) -> bool:
     return core in _PANTRY_STAPLE_INGREDIENTS
 
 
+def _ingredient_identity_name(ing: dict[str, Any]) -> str:
+    """Return ingredient name preserving measurement-state words from parentheses."""
+
+    name = str(ing.get("name") or "").strip()
+    if not name:
+        return ""
+    existing = set(_ingredient_tokens(name))
+    preserved: list[str] = []
+    for field in ("original", "notes"):
+        raw = str(ing.get(field) or "")
+        if not raw or "(" not in raw:
+            continue
+        for group in re.findall(r"\(([^)]*)\)", raw):
+            for word in _normalize_text(group).split():
+                if (
+                    word in _MEASUREMENT_FORM_TOKENS
+                    and word not in existing
+                    and word not in preserved
+                ):
+                    preserved.append(word)
+    if preserved:
+        return f"{name} ({' '.join(preserved)})"
+    return name
+
+
+def _split_core_and_forms(name: str) -> tuple[frozenset[str], tuple[str, ...]]:
+    core = _core_ingredient_tokens(name)
+    forms = frozenset(tok for tok in core if tok in _MEASUREMENT_FORM_TOKENS)
+    base = tuple(tok for tok in core if tok not in _MEASUREMENT_FORM_TOKENS)
+    return forms, base
+
+
 def ingredients_match(left: str, right: str) -> bool:
     """Match two ingredient names conservatively without confusing distinct items."""
 
@@ -982,11 +1121,11 @@ def ingredients_match(left: str, right: str) -> bool:
                 if all(tok in _INGREDIENT_MODIFIER_TOKENS for tok in extra):
                     return True
 
-    # Also match when both have identical non-modifier core tokens
-    # (e.g. "fresh minced garlic" vs "garlic, peeled").
-    left_core = _core_ingredient_tokens(left)
-    right_core = _core_ingredient_tokens(right)
-    return bool(left_core and left_core == right_core)
+    # Match when non-modifier base tokens AND measurement-altering form tokens agree
+    # (e.g. "rice (cooked)" == "cooked rice", never "uncooked rice" or plain "rice").
+    left_forms, left_base = _split_core_and_forms(left)
+    right_forms, right_base = _split_core_and_forms(right)
+    return bool(left_base and left_base == right_base and left_forms == right_forms)
 
 
 def _has_non_recipe_jsonld_type(html: str) -> bool:
@@ -1094,7 +1233,9 @@ def _extract_html_ingredients(html: str, main_content: str) -> list[dict[str, An
         cleaned = re.sub(r"^[-*•▪▢□]\s*", "", line).strip()
         if not cleaned or len(cleaned) > 200:
             continue
-        item = WebsiteService._parse_ingredient_string(cleaned)
+        item = WebsiteService._parse_ingredient_string(
+            cleaned, preserve_state_parentheticals=True
+        )
         if str(item.get("name") or "").strip():
             parsed.append(item)
     return parsed
@@ -1175,18 +1316,26 @@ def parse_linked_site_html(
         if isinstance(jsonld, dict):
             ingredient_groups = WebsiteService._extract_ingredient_groups_from_html(html)
             site_recipe = WebsiteService._convert_jsonld_to_recipe(
-                jsonld, final_url, "", "", ingredient_groups
+                jsonld,
+                final_url,
+                "",
+                "",
+                ingredient_groups,
+                preserve_state_parentheticals=True,
             )
             title = str(site_recipe.get("title") or "").strip()
             ingredients: list[dict[str, Any]] = []
             for component in site_recipe.get("components") or []:
                 if not isinstance(component, dict):
                     continue
-                ingredients.extend(
-                    ing
-                    for ing in (component.get("ingredients") or [])
-                    if isinstance(ing, dict) and str(ing.get("name") or "").strip()
-                )
+                comp_name = str(component.get("name") or "").strip()
+                for ing in component.get("ingredients") or []:
+                    if not isinstance(ing, dict) or not str(ing.get("name") or "").strip():
+                        continue
+                    ing_copy = dict(ing)
+                    if comp_name:
+                        ing_copy["component"] = comp_name
+                    ingredients.append(ing_copy)
             if not ingredients:
                 ingredients = [
                     ing
@@ -1259,39 +1408,72 @@ def _draft_ingredient_names(draft_recipe: dict[str, Any] | None) -> list[str]:
             continue
         for ing in component.get("ingredients") or []:
             if isinstance(ing, dict):
-                name = str(ing.get("name") or "").strip()
+                name = _ingredient_identity_name(ing)
                 if name:
                     names.append(name)
     return names
 
 
-def _extract_proteins_and_bases(
-    text: str | None,
-    *,
-    is_ingredient: bool = False,
-) -> tuple[set[str], set[str]]:
-    """Extract canonical main proteins and dish bases while ignoring sauces/broths."""
+def _extract_dish_types(text: str | None) -> set[str]:
+    """Extract canonical dish-type words from a closed list while ignoring ingredient compounds."""
 
     cleaned = _normalize_text(_strip_urls_and_mentions(text))
     if not cleaned:
-        return set(), set()
+        return set()
+    tokens = [_singularize_token(tok) for tok in cleaned.split() if tok]
+    dish_types: set[str] = set()
+    consumed: set[int] = set()
+
+    for idx in range(len(tokens)):
+        if idx in consumed:
+            continue
+        matched_phrase = False
+        for phrase, canonical in _DISH_TYPE_PHRASES:
+            width = len(phrase)
+            if tokens[idx : idx + width] == list(phrase):
+                next_tok = tokens[idx + width] if idx + width < len(tokens) else ""
+                if next_tok not in _NON_DISH_TYPE_FOLLOWERS:
+                    dish_types.add(canonical)
+                consumed.update(range(idx, idx + width))
+                matched_phrase = True
+                break
+        if matched_phrase:
+            continue
+        tok = tokens[idx]
+        if tok in _DISH_TYPE_CANONICAL:
+            next_tok = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+            if next_tok in _NON_DISH_TYPE_FOLLOWERS:
+                continue
+            dish_types.add(_DISH_TYPE_CANONICAL[tok])
+    return dish_types
+
+
+def _extract_proteins(
+    text: str | None,
+    *,
+    is_ingredient: bool = False,
+    allow_title_egg: bool = False,
+) -> set[str]:
+    """Extract canonical main proteins while ignoring broths, sauces, and non-main binders."""
+
+    cleaned = _normalize_text(_strip_urls_and_mentions(text))
+    if not cleaned:
+        return set()
     tokens = [_singularize_token(tok) for tok in cleaned.split() if tok]
     if is_ingredient and any(tok in _NON_MAIN_INGREDIENT_QUALIFIERS for tok in tokens):
-        return set(), set()
+        return set()
 
     proteins: set[str] = set()
-    bases: set[str] = set()
     for idx, tok in enumerate(tokens):
         next_tok = tokens[idx + 1] if idx + 1 < len(tokens) else ""
         if tok in _PROTEIN_CANONICAL:
-            if tok == "egg" and next_tok in _EGG_NON_PROTEIN_FOLLOWERS:
-                continue
+            if tok == "egg":
+                if not allow_title_egg or next_tok in _EGG_NON_PROTEIN_FOLLOWERS:
+                    continue
             if next_tok in _NON_MAIN_INGREDIENT_QUALIFIERS:
                 continue
             proteins.add(_PROTEIN_CANONICAL[tok])
-        if tok in _MAIN_BASE_CANONICAL:
-            bases.add(_MAIN_BASE_CANONICAL[tok])
-    return proteins, bases
+    return proteins
 
 
 def _anchor_sets_agree(left: set[str], right: set[str]) -> bool:
@@ -1306,13 +1488,25 @@ def _anchor_sets_agree(left: set[str], right: set[str]) -> bool:
     return False
 
 
+def _protein_sets_agree(left: set[str], right: set[str]) -> bool:
+    """Return True iff both sides agree symmetrically on main proteins."""
+
+    if not left and not right:
+        return True
+    if not left or not right:
+        return False
+    return all(_anchor_sets_agree({p}, right) for p in left) and all(
+        _anchor_sets_agree({p}, left) for p in right
+    )
+
+
 def _ingredients_overlap_for_matching(left: str, right: str) -> bool:
     """Match two ingredients for page-level dish agreement (never loosening amount transfer)."""
 
     if ingredients_match(left, right):
         return True
-    left_proteins, _ = _extract_proteins_and_bases(left, is_ingredient=True)
-    right_proteins, _ = _extract_proteins_and_bases(right, is_ingredient=True)
+    left_proteins = _extract_proteins(left, is_ingredient=True)
+    right_proteins = _extract_proteins(right, is_ingredient=True)
     return bool(left_proteins and right_proteins and _anchor_sets_agree(left_proteins, right_proteins))
 
 
@@ -1324,7 +1518,14 @@ def linked_site_matches_post(
     post_transcript: str | None = None,
     draft_recipe: dict[str, Any] | None = None,
 ) -> bool:
-    """Precision-first verification that a linked page describes this exact dish."""
+    """Strict, precision-first verification that a linked page describes this exact dish.
+
+    Adopt a page ONLY if ALL of these hold:
+    1. Dish type agrees when both post (title/caption) and page title name a dish type.
+    2. Main protein agrees across titles and ingredient lists/drafts.
+    3. Strong non-staple ingredient coverage (>=70% of draft non-staples on the page;
+       or strong title + non-staple overlap when no draft exists yet).
+    """
 
     if candidate.title.strip().lower() in _PLACEHOLDER_TITLES:
         return False
@@ -1336,12 +1537,92 @@ def linked_site_matches_post(
         "",
     )
 
+    site_ingredient_names = [
+        _ingredient_identity_name(ing)
+        for ing in candidate.ingredients
+        if isinstance(ing, dict) and _ingredient_identity_name(ing)
+    ]
+    if not site_ingredient_names:
+        return False
+
+    # Rule 1: Dish type agrees (closed list).
+    post_dish_types: set[str] = set()
+    for part in (post_title, draft_title, first_desc_line):
+        post_dish_types |= _extract_dish_types(part)
+    if not post_dish_types:
+        post_dish_types = _extract_dish_types(description_clean)
+    site_dish_types = _extract_dish_types(candidate.title)
+    if post_dish_types and site_dish_types and post_dish_types != site_dish_types:
+        return False
+
+    # Rule 2: Main protein agrees across titles AND ingredient lists / draft.
+    draft_names = _draft_ingredient_names(draft_recipe)
+    post_proteins: set[str] = set()
+    for part in (post_title, draft_title, first_desc_line):
+        post_proteins |= _extract_proteins(part, allow_title_egg=True)
+    for name in draft_names:
+        post_proteins |= _extract_proteins(name, is_ingredient=True)
+    for line in description_clean.splitlines():
+        post_proteins |= _extract_proteins(line, is_ingredient=False)
+    if not post_proteins and post_transcript:
+        post_proteins |= _extract_proteins(post_transcript, is_ingredient=False)
+
+    site_proteins: set[str] = _extract_proteins(candidate.title, allow_title_egg=True)
+    for name in site_ingredient_names:
+        site_proteins |= _extract_proteins(name, is_ingredient=True)
+
+    if not _protein_sets_agree(post_proteins, site_proteins):
+        return False
+
+    # Rule 3: Strong non-staple ingredient coverage.
+    if draft_names:
+        unique_draft_non_staples: list[str] = []
+        seen_cores: set[tuple[str, ...]] = set()
+        for name in draft_names:
+            if _is_pantry_staple(name):
+                continue
+            core = _core_ingredient_tokens(name)
+            if core in seen_cores:
+                continue
+            seen_cores.add(core)
+            unique_draft_non_staples.append(name)
+
+        if not unique_draft_non_staples:
+            return False
+
+        matched_non_staple = sum(
+            1
+            for draft_name in unique_draft_non_staples
+            if any(
+                _ingredients_overlap_for_matching(draft_name, site_name)
+                for site_name in site_ingredient_names
+            )
+        )
+        return matched_non_staple > 0 and (
+            matched_non_staple * 10 >= 7 * len(unique_draft_non_staples)
+        )
+
+    # No draft recipe yet (e.g. music-only post): require strong title match AND
+    # meaningful non-staple ingredient overlap with post text.
     post_title_tokens = (
         _dish_tokens(post_title) | _dish_tokens(draft_title) | _dish_tokens(first_desc_line)
     )
     post_text_tokens = (
         post_title_tokens | _dish_tokens(description_clean) | _dish_tokens(post_transcript)
     )
+    site_title_tokens = _dish_tokens(candidate.title)
+    title_match = False
+    if len(site_title_tokens) >= 2:
+        shared_title = site_title_tokens & post_text_tokens
+        if len(shared_title) >= 2 and (len(shared_title) * 10 >= 7 * len(site_title_tokens)):
+            title_match = True
+    elif len(site_title_tokens) == 1:
+        sole = next(iter(site_title_tokens))
+        if len(sole) >= 5 and sole not in _BROAD_SINGLE_FOOD_WORDS and sole in post_text_tokens:
+            title_match = True
+    if not title_match:
+        return False
+
     post_all_words = {
         _singularize_token(tok)
         for tok in _normalize_text(
@@ -1357,134 +1638,21 @@ def linked_site_matches_post(
             )
         ).split()
     }
-
-    site_title_tokens = _dish_tokens(candidate.title)
-    site_ingredient_names = [
-        str(ing.get("name") or "").strip()
-        for ing in candidate.ingredients
-        if isinstance(ing, dict) and str(ing.get("name") or "").strip()
-    ]
-    if not site_ingredient_names:
-        return False
-
-    # Hard gate: main protein / dish base must agree whenever named.
-    post_title_proteins: set[str] = set()
-    post_title_bases: set[str] = set()
-    for part in (post_title, draft_title, first_desc_line):
-        prots, bases = _extract_proteins_and_bases(part)
-        post_title_proteins |= prots
-        post_title_bases |= bases
-
-    site_title_proteins, site_title_bases = _extract_proteins_and_bases(candidate.title)
-
-    draft_names = _draft_ingredient_names(draft_recipe)
-    post_content_proteins: set[str] = set()
-    if draft_names:
-        for name in draft_names:
-            prots, _ = _extract_proteins_and_bases(name, is_ingredient=True)
-            post_content_proteins |= prots
-    else:
-        for part in (description_clean, post_transcript):
-            prots, _ = _extract_proteins_and_bases(part)
-            post_content_proteins |= prots
-
-    site_content_proteins: set[str] = set()
-    for name in site_ingredient_names:
-        prots, _ = _extract_proteins_and_bases(name, is_ingredient=True)
-        site_content_proteins |= prots
-
-    # 1. If both titles name a main protein, they must agree and the site must not introduce
-    #    an unrelated primary protein absent from the post.
-    if post_title_proteins and site_title_proteins:
-        if not _anchor_sets_agree(post_title_proteins, site_title_proteins):
-            return False
-        post_known_proteins = post_title_proteins | post_content_proteins
-        if any(not _anchor_sets_agree({p}, post_known_proteins) for p in site_title_proteins):
-            return False
-
-    # 2. If both titles name a main protein or dish base (e.g., chicken vs salmon, pasta vs potato),
-    #    they must agree on at least one main anchor.
-    post_title_anchors = post_title_proteins | post_title_bases
-    site_title_anchors = site_title_proteins | site_title_bases
-    if post_title_anchors and site_title_anchors:
-        if not _anchor_sets_agree(post_title_anchors, site_title_anchors):
-            return False
-
-    # 3. If either title names a main protein, that protein must also appear in the other side's
-    #    dish or ingredients (blocks e.g. "Lemon Dill Chicken" vs "Lemon Dill Sauce").
-    if post_title_proteins and not _anchor_sets_agree(
-        post_title_proteins, site_title_proteins | site_content_proteins
-    ):
-        return False
-    if site_title_proteins and not _anchor_sets_agree(
-        site_title_proteins, post_title_proteins | post_content_proteins
-    ):
-        return False
-
-    # Check A: Strong title overlap (never sufficient on its own without non-staple ingredient overlap).
-    title_match = False
-    if len(site_title_tokens) >= 2:
-        shared_title = site_title_tokens & post_text_tokens
-        if len(shared_title) >= 2 and (len(shared_title) / len(site_title_tokens)) >= 0.5:
-            title_match = True
-    elif len(site_title_tokens) == 1:
-        sole = next(iter(site_title_tokens))
-        if len(sole) >= 5 and sole not in _BROAD_SINGLE_FOOD_WORDS and sole in post_text_tokens:
-            title_match = True
-
-    # Check B: Meaningful non-staple ingredient overlap is always required.
-    if draft_names:
-        draft_non_staples = [name for name in draft_names if not _is_pantry_staple(name)]
-        matched_total = 0
-        matched_non_staple = 0
-        for draft_name in draft_names:
-            if any(
-                _ingredients_overlap_for_matching(draft_name, site_name)
-                for site_name in site_ingredient_names
-            ):
-                matched_total += 1
-                if not _is_pantry_staple(draft_name):
-                    matched_non_staple += 1
-        if matched_non_staple == 0:
-            return False
-        if title_match and (
-            matched_non_staple >= 2
-            or (len(draft_non_staples) == 1 and matched_non_staple == 1)
-        ):
-            return True
-        if matched_non_staple >= 2 and (
-            matched_total >= 3 or (matched_total / len(draft_names)) >= 0.5
-        ):
-            return True
-        return False
-
-    # No draft recipe yet (e.g. music-only post): require non-staple ingredient overlap with post text.
     non_staple_site_names = [name for name in site_ingredient_names if not _is_pantry_staple(name)]
     if not non_staple_site_names or not post_all_words:
         return False
-    post_known_proteins = post_title_proteins | post_content_proteins
+
     matched_in_post = 0
     for name in non_staple_site_names:
-        core = tuple(
-            tok for tok in _core_ingredient_tokens(name) if tok not in _MEASUREMENT_FORM_TOKENS
-        ) or _core_ingredient_tokens(name)
+        _, base = _split_core_and_forms(name)
+        core = base or _core_ingredient_tokens(name)
         if core and all(tok in post_all_words for tok in core):
             matched_in_post += 1
             continue
-        ing_proteins, _ = _extract_proteins_and_bases(name, is_ingredient=True)
-        if ing_proteins and _anchor_sets_agree(ing_proteins, post_known_proteins):
+        ing_proteins = _extract_proteins(name, is_ingredient=True)
+        if ing_proteins and _anchor_sets_agree(ing_proteins, post_proteins):
             matched_in_post += 1
-    if matched_in_post == 0:
-        return False
-    if title_match and (
-        matched_in_post >= 2
-        or (len(non_staple_site_names) == 1 and matched_in_post == 1)
-    ):
-        return True
-    if matched_in_post >= 3 and (matched_in_post / len(non_staple_site_names)) >= 0.4:
-        return True
-
-    return False
+    return matched_in_post >= 2 or (len(non_staple_site_names) == 1 and matched_in_post == 1)
 
 
 def fill_missing_amounts_from_site(
@@ -1503,23 +1671,38 @@ def fill_missing_amounts_from_site(
         ing
         for ing in site_ingredients
         if isinstance(ing, dict)
-        and str(ing.get("name") or "").strip()
+        and _ingredient_identity_name(ing)
         and has_source_quantity(ing)
     ]
     if not usable_site or not isinstance(recipe, dict):
         return 0
 
-    def _find_unique_site_amount(target_name: str) -> tuple[str, str | None] | None:
+    def _find_unique_site_amount(
+        target_name: str,
+        *,
+        component_name: str = "",
+    ) -> tuple[str, str | None] | None:
+        pool = usable_site
+        comp_norm = _normalize_text(component_name)
+        if comp_norm:
+            comp_pool = [
+                ing
+                for ing in usable_site
+                if _normalize_text(str(ing.get("component") or "")) == comp_norm
+            ]
+            if comp_pool:
+                pool = comp_pool
+
         target_norm = _normalize_text(target_name)
         exact = [
             ing
-            for ing in usable_site
-            if _normalize_text(str(ing.get("name") or "")) == target_norm
+            for ing in pool
+            if _normalize_text(_ingredient_identity_name(ing)) == target_norm
         ]
         matches = exact or [
             ing
-            for ing in usable_site
-            if ingredients_match(target_name, str(ing.get("name") or ""))
+            for ing in pool
+            if ingredients_match(target_name, _ingredient_identity_name(ing))
         ]
         if not matches:
             return None
@@ -1554,13 +1737,14 @@ def fill_missing_amounts_from_site(
     for component in recipe.get("components") or []:
         if not isinstance(component, dict):
             continue
+        comp_name = str(component.get("name") or "").strip()
         for ing in component.get("ingredients") or []:
             if not isinstance(ing, dict):
                 continue
-            name = str(ing.get("name") or "").strip()
+            name = _ingredient_identity_name(ing)
             if not name or has_source_quantity(ing):
                 continue
-            site_amount = _find_unique_site_amount(name)
+            site_amount = _find_unique_site_amount(name, component_name=comp_name)
             if site_amount is None:
                 continue
             qty, unit = site_amount
@@ -1569,7 +1753,14 @@ def fill_missing_amounts_from_site(
             if "quantityEstimate" in ing:
                 ing["quantityEstimate"] = None
             if filled_out is not None:
-                filled_out.append(SiteFilledAmount(name=name, quantity=qty, unit=unit))
+                filled_out.append(
+                    SiteFilledAmount(
+                        name=str(ing.get("name") or "").strip(),
+                        quantity=qty,
+                        unit=unit,
+                        component=comp_name,
+                    )
+                )
             filled += 1
 
     # Keep legacy flat ingredients list aligned when present.
@@ -1577,7 +1768,7 @@ def fill_missing_amounts_from_site(
         for ing in recipe["ingredients"]:
             if not isinstance(ing, dict):
                 continue
-            name = str(ing.get("name") or "").strip()
+            name = _ingredient_identity_name(ing)
             if not name or has_source_quantity(ing):
                 continue
             site_amount = _find_unique_site_amount(name)
@@ -1632,6 +1823,63 @@ def _parse_numeric_values(text: str) -> list[float]:
     return values
 
 
+def _extract_amount_unit_pairs(text: str) -> list[tuple[float, str]]:
+    """Extract (numeric_value, normalized_unit) pairs from primary text."""
+
+    cleaned = _DURATION_OR_TEMP_RE.sub(" ", text)
+    for char, ascii_frac in _UNICODE_FRACTIONS.items():
+        cleaned = re.sub(rf"(?<=\d){re.escape(char)}", f" {ascii_frac}", cleaned)
+        cleaned = cleaned.replace(char, f" {ascii_frac} ")
+
+    pairs: list[tuple[float, str]] = []
+    known_units = set(_UNIT_CANONICAL.values())
+
+    def _unit_after(tail: str) -> str:
+        tail_words = _normalize_text(tail).split()
+        if len(tail_words) >= 2:
+            two_word = _normalize_unit(" ".join(tail_words[:2]))
+            if two_word in known_units:
+                return two_word
+        if tail_words:
+            one_word = _normalize_unit(tail_words[0])
+            if one_word in known_units:
+                return one_word
+        return ""
+
+    for match in _AMOUNT_TOKEN_RE.finditer(cleaned):
+        nums = _parse_numeric_values(match.group(0))
+        if not nums:
+            continue
+        unit = _unit_after(cleaned[match.end() : match.end() + 32])
+        pairs.append((nums[0], unit))
+
+    words = _normalize_text(cleaned).split()
+    idx = 0
+    while idx < len(words):
+        word = words[idx]
+        if word in _NUMBER_WORDS:
+            val = _NUMBER_WORDS[word]
+            step = 1
+            if word == "one" and idx + 1 < len(words) and words[idx + 1] in {"half", "quarter", "third"}:
+                val = _NUMBER_WORDS[words[idx + 1]]
+                step = 2
+            unit = ""
+            next_idx = idx + step
+            if next_idx + 1 < len(words):
+                two_word = _normalize_unit(f"{words[next_idx]} {words[next_idx + 1]}")
+                if two_word in known_units:
+                    unit = two_word
+            if not unit and next_idx < len(words):
+                one_word = _normalize_unit(words[next_idx])
+                if one_word in known_units:
+                    unit = one_word
+            pairs.append((val, unit))
+            idx += step
+            continue
+        idx += 1
+    return pairs
+
+
 def _amount_stated_in_primary_text(
     ingredient: dict[str, Any],
     primary_clauses: list[str],
@@ -1660,7 +1908,9 @@ def _amount_stated_in_primary_text(
             if all(tok in line_tokens for tok in core) and flexible_match in line.lower():
                 return True
 
+    normalized_amount = _normalize_ingredient_amount(ingredient)
     target_numbers = _parse_numeric_values(qty_text) if qty_text else []
+    target_unit = normalized_amount[1] if normalized_amount else _normalize_unit(ingredient.get("unit"))
 
     for clause in primary_clauses:
         clause_tokens = {
@@ -1680,6 +1930,27 @@ def _amount_stated_in_primary_text(
                 return True
         elif qty_text and qty_text in clause_lower:
             return True
+
+    if target_numbers:
+        for line in primary_lines:
+            line_tokens = {
+                _singularize_token(tok) for tok in _normalize_text(line).split() if tok
+            }
+            if not all(tok in line_tokens for tok in core):
+                continue
+            has_each = bool(re.search(r"\beach\b", line, re.IGNORECASE))
+            has_conjunction = bool(re.search(r"(?:\band\b|&)", line, re.IGNORECASE))
+            if not (has_each or (has_conjunction and target_unit)):
+                continue
+            pairs = _extract_amount_unit_pairs(line)
+            for observed_val, observed_unit in pairs:
+                if not any(abs(target - observed_val) <= 1e-4 for target in target_numbers):
+                    continue
+                if target_unit:
+                    if observed_unit == target_unit:
+                        return True
+                elif has_each and not observed_unit:
+                    return True
     return False
 
 
@@ -1729,21 +2000,48 @@ def _normalize_ingredient_amount(ing: dict[str, Any]) -> tuple[Any, str] | None:
     return (_normalize_text(qty_raw), unit_norm)
 
 
+def _is_single_generic_component(recipe: dict[str, Any] | None) -> bool:
+    if not isinstance(recipe, dict):
+        return False
+    components = [c for c in (recipe.get("components") or []) if isinstance(c, dict)]
+    if len(components) != 1:
+        return False
+    return _normalize_text(str(components[0].get("name") or "")) in {"", "main"}
+
+
+def _components_match(
+    observed_component: str,
+    expected_component: str | None,
+    *,
+    allow_generic_single: bool = False,
+) -> bool:
+    if expected_component is None:
+        return True
+    obs_norm = _normalize_text(observed_component)
+    exp_norm = _normalize_text(expected_component)
+    if obs_norm == exp_norm:
+        return True
+    if allow_generic_single and obs_norm in {"", "main"} and exp_norm in {"", "main"}:
+        return True
+    return False
+
+
 def _extract_component_ingredient_amounts(
     recipe: dict[str, Any] | None,
-) -> list[tuple[str, tuple[Any, str] | None]]:
+) -> list[tuple[str, str, tuple[Any, str] | None]]:
     if not isinstance(recipe, dict):
         return []
-    out: list[tuple[str, tuple[Any, str] | None]] = []
+    out: list[tuple[str, str, tuple[Any, str] | None]] = []
     for component in recipe.get("components") or []:
         if not isinstance(component, dict):
             continue
+        comp_name = str(component.get("name") or "").strip()
         for ing in component.get("ingredients") or []:
             if not isinstance(ing, dict):
                 continue
-            name = str(ing.get("name") or "").strip()
+            name = _ingredient_identity_name(ing)
             if name:
-                out.append((name, _normalize_ingredient_amount(ing)))
+                out.append((comp_name, name, _normalize_ingredient_amount(ing)))
     return out
 
 
@@ -1756,8 +2054,9 @@ def collect_site_derived_amounts(
     post_transcript: str | None = None,
     post_notes: str | None = None,
     deterministic_filled: Sequence[SiteFilledAmount] | None = None,
+    pre_site_draft: dict[str, Any] | None = None,
 ) -> list[SiteFilledAmount]:
-    """Return the ingredient amounts on ``recipe`` that originated from the linked site."""
+    """Return only ingredient amounts on ``recipe`` that filled real pre-site gaps."""
 
     collected: list[SiteFilledAmount] = list(deterministic_filled or [])
     if not isinstance(recipe, dict) or not site_ingredients:
@@ -1767,11 +2066,19 @@ def collect_site_derived_amounts(
         ing
         for ing in site_ingredients
         if isinstance(ing, dict)
-        and str(ing.get("name") or "").strip()
+        and _ingredient_identity_name(ing)
         and has_source_quantity(ing)
     ]
     if not usable_site:
         return collected
+
+    # If a draft existed before the site step, only ingredients that lacked an amount
+    # on that pre-site draft are eligible — never credit pre-existing amounts that
+    # merely equal the page's value.
+    pre_site_items = _extract_component_ingredient_amounts(pre_site_draft)
+    allow_generic_pre = _is_single_generic_component(pre_site_draft) and _is_single_generic_component(
+        recipe
+    )
 
     primary_raw = "\n".join(
         part
@@ -1785,17 +2092,18 @@ def collect_site_derived_amounts(
     )
     primary_lines = [
         segment.strip()
-        for segment in re.split(r"(?:\n|[;•▪]|,(?!\d)|\.(?!\d))", primary_raw)
+        for segment in re.split(r"(?:\n|[;•▪]|\.(?!\d))", primary_raw)
         if segment.strip()
     ]
     primary_clauses = [
         segment.strip()
-        for segment in re.split(r"(?:\n|[;•▪]|,(?!\d)|\.(?!\d)|\band\b)", primary_raw, flags=re.I)
+        for segment in re.split(r"(?:\n|[;•▪]|,(?!\d)|\.(?!\d)|\band\b|&)", primary_raw, flags=re.I)
         if segment.strip()
     ]
 
     recorded_keys = {
         (
+            _normalize_text(item.component or ""),
             _normalize_text(item.name),
             _normalize_ingredient_amount(
                 {"name": item.name, "quantity": item.quantity, "unit": item.unit}
@@ -1807,24 +2115,39 @@ def collect_site_derived_amounts(
     for component in recipe.get("components") or []:
         if not isinstance(component, dict):
             continue
+        comp_name = str(component.get("name") or "").strip()
         for ing in component.get("ingredients") or []:
             if not isinstance(ing, dict):
                 continue
-            name = str(ing.get("name") or "").strip()
+            name = _ingredient_identity_name(ing)
             if not name or not has_source_quantity(ing):
                 continue
             ing_amount = _normalize_ingredient_amount(ing)
             if ing_amount is None:
                 continue
+            if pre_site_draft is not None:
+                # Must correspond to a real missing-amount gap on the pre-site draft.
+                had_gap_in_draft = any(
+                    _components_match(
+                        comp_name,
+                        draft_comp,
+                        allow_generic_single=allow_generic_pre,
+                    )
+                    and ingredients_match(name, draft_name)
+                    and draft_amount is None
+                    for draft_comp, draft_name, draft_amount in pre_site_items
+                )
+                if not had_gap_in_draft:
+                    continue
             if not any(
-                ingredients_match(name, str(site_ing.get("name") or ""))
+                ingredients_match(name, _ingredient_identity_name(site_ing))
                 and _normalize_ingredient_amount(site_ing) == ing_amount
                 for site_ing in usable_site
             ):
                 continue
             if _amount_stated_in_primary_text(ing, primary_clauses, primary_lines):
                 continue
-            key = (_normalize_text(name), ing_amount)
+            key = (_normalize_text(comp_name), _normalize_text(name), ing_amount)
             if key in recorded_keys:
                 continue
             recorded_keys.add(key)
@@ -1832,7 +2155,14 @@ def collect_site_derived_amounts(
             unit_raw = str(ing.get("unit") or "").strip()
             if not qty and isinstance(ing_amount[0], str):
                 qty = ing_amount[0]
-            collected.append(SiteFilledAmount(name=name, quantity=qty, unit=unit_raw or None))
+            collected.append(
+                SiteFilledAmount(
+                    name=str(ing.get("name") or "").strip(),
+                    quantity=qty,
+                    unit=unit_raw or None,
+                    component=comp_name,
+                )
+            )
     return collected
 
 
@@ -1841,7 +2171,7 @@ def recipe_preserves_site_filled_amounts(
     candidate_recipe: dict[str, Any] | None,
     site_filled_amounts: Sequence[SiteFilledAmount] | None,
 ) -> bool:
-    """Return True iff ``candidate_recipe`` keeps every site-filled amount unchanged."""
+    """Return True iff ``candidate_recipe`` keeps every site-filled amount in its component."""
 
     if not site_filled_amounts:
         return True
@@ -1853,6 +2183,9 @@ def recipe_preserves_site_filled_amounts(
         return False
 
     initial_items = _extract_component_ingredient_amounts(initial_recipe)
+    allow_generic = _is_single_generic_component(initial_recipe) and _is_single_generic_component(
+        candidate_recipe
+    )
 
     for filled in site_filled_amounts:
         expected_amount = _normalize_ingredient_amount(
@@ -1862,13 +2195,20 @@ def recipe_preserves_site_filled_amounts(
             continue
         initial_count = sum(
             1
-            for init_name, init_amount in initial_items
-            if init_amount == expected_amount and ingredients_match(init_name, filled.name)
+            for init_comp, init_name, init_amount in initial_items
+            if _components_match(init_comp, filled.component, allow_generic_single=allow_generic)
+            and init_amount == expected_amount
+            and ingredients_match(init_name, filled.name)
         )
         filled_count = sum(
             1
             for other in site_filled_amounts
-            if _normalize_ingredient_amount(
+            if _components_match(
+                other.component or "",
+                filled.component,
+                allow_generic_single=allow_generic,
+            )
+            and _normalize_ingredient_amount(
                 {"name": other.name, "quantity": other.quantity, "unit": other.unit}
             )
             == expected_amount
@@ -1877,8 +2217,10 @@ def recipe_preserves_site_filled_amounts(
         required_count = max(initial_count, filled_count)
         candidate_count = sum(
             1
-            for cand_name, cand_amount in candidate_items
-            if cand_amount == expected_amount and ingredients_match(cand_name, filled.name)
+            for cand_comp, cand_name, cand_amount in candidate_items
+            if _components_match(cand_comp, filled.component, allow_generic_single=allow_generic)
+            and cand_amount == expected_amount
+            and ingredients_match(cand_name, filled.name)
         )
         if candidate_count < required_count:
             return False
@@ -1889,13 +2231,14 @@ def recipe_has_any_site_filled_amount(
     recipe: dict[str, Any] | None,
     site_filled_amounts: Sequence[SiteFilledAmount] | None,
 ) -> bool:
-    """Return True iff at least one site-derived amount is still present on ``recipe``."""
+    """Return True iff at least one site-derived amount remains in its component on ``recipe``."""
 
     if not site_filled_amounts or not isinstance(recipe, dict):
         return False
     recipe_items = _extract_component_ingredient_amounts(recipe)
     if not recipe_items:
         return False
+    allow_generic = _is_single_generic_component(recipe)
     for filled in site_filled_amounts:
         expected_amount = _normalize_ingredient_amount(
             {"name": filled.name, "quantity": filled.quantity, "unit": filled.unit}
@@ -1903,8 +2246,10 @@ def recipe_has_any_site_filled_amount(
         if expected_amount is None:
             continue
         if any(
-            cand_amount == expected_amount and ingredients_match(cand_name, filled.name)
-            for cand_name, cand_amount in recipe_items
+            _components_match(cand_comp, filled.component, allow_generic_single=allow_generic)
+            and cand_amount == expected_amount
+            and ingredients_match(cand_name, filled.name)
+            for cand_comp, cand_name, cand_amount in recipe_items
         ):
             return True
     return False
@@ -1919,6 +2264,7 @@ def site_supplied_any_amount(
     post_transcript: str | None = None,
     post_notes: str | None = None,
     deterministic_filled_count: int = 0,
+    pre_site_draft: dict[str, Any] | None = None,
 ) -> bool:
     """Return True ONLY when at least one ingredient amount on ``recipe`` came from the site.
 
@@ -1935,6 +2281,7 @@ def site_supplied_any_amount(
             post_description=post_description,
             post_transcript=post_transcript,
             post_notes=post_notes,
+            pre_site_draft=pre_site_draft,
         )
     )
 

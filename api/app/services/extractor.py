@@ -416,15 +416,6 @@ def _has_any_quantity_estimate(recipe: dict | None) -> bool:
     return False
 
 
-def _append_linked_site_method(base_method: str) -> str:
-    """Keep extraction_method informative while staying inside the 32-char column."""
-
-    if base_method.endswith("+linked-site"):
-        return base_method
-    candidate = f"{base_method}+linked-site"
-    return candidate if len(candidate) <= 32 else f"{base_method}+site"[:32]
-
-
 def _build_confidence_content(
     *,
     title: str | None = None,
@@ -861,11 +852,6 @@ class RecipeExtractor:
                             )
                             else None
                         )
-                        final_extraction_method = (
-                            _append_linked_site_method(extraction_method)
-                            if final_linked_site_domain
-                            else extraction_method
-                        )
                         modalities: list[str] = []
                         if effective_title or effective_description:
                             modalities.append("metadata")
@@ -891,7 +877,7 @@ class RecipeExtractor:
                             recipe=recipe,
                             raw_text=combined_content,
                             thumbnail_url=thumbnail_url,
-                            extraction_method=final_extraction_method,
+                            extraction_method=extraction_method,
                             extraction_quality=extraction_quality,
                             has_audio_transcript=has_audio_transcript,
                             low_confidence=low_confidence,
@@ -1136,11 +1122,6 @@ class RecipeExtractor:
             )
             else None
         )
-        final_extraction_method = (
-            _append_linked_site_method(extraction_method)
-            if final_linked_site_domain
-            else extraction_method
-        )
         modalities = []
         if metadata.title or metadata.description:
             modalities.append("metadata")
@@ -1170,7 +1151,7 @@ class RecipeExtractor:
             recipe=recipe,
             raw_text=combined_content,
             thumbnail_url=thumbnail_url,
-            extraction_method=final_extraction_method,
+            extraction_method=extraction_method,
             extraction_quality=extraction_quality,
             has_audio_transcript=has_audio_transcript,
             low_confidence=low_confidence,
@@ -1299,18 +1280,12 @@ class RecipeExtractor:
             modalities.insert(0, "metadata")
         if has_audio_transcript:
             modalities.insert(0, "audio_transcript")
-        clean_base_method = base_method.removesuffix("+linked-site")
-        method = (
-            f"{clean_base_method}+site+frames"
-            if effective_linked_site_domain
-            else f"{clean_base_method}+video-frames"
-        )
         return FullExtractionResult(
             success=True,
             recipe=recipe,
             raw_text=source_context,
             thumbnail_url=thumbnail_url,
-            extraction_method=method,
+            extraction_method=f"{base_method}+video-frames",
             extraction_quality="high" if has_audio_transcript else "good",
             has_audio_transcript=has_audio_transcript,
             low_confidence=low_confidence,

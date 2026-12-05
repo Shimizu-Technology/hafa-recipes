@@ -300,4 +300,3 @@ async def test_browser_retry_preserves_final_url_after_redirect(monkeypatch, htt
     assert error is None
     assert html == "<html>recipe</html>"
     assert final_url == "https://finalblog.example/recipes/shrimp"
-
