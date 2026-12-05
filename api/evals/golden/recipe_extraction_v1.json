@@ -171,25 +171,6 @@
           {"ingredient": "lemon", "quantity": null, "unit": null}
         ]
       }
-    },
-    {
-      "id": "linked_site_precedence_honey_garlic_tofu",
-      "category": "linked_recipe_site",
-      "modality": "text",
-      "source_text": "VIDEO TITLE: Crispy Honey Garlic Tofu\n\nVIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\nWeeknight crispy honey garlic tofu! I used 14 oz firm tofu here. Full recipe: https://recipes.example.invalid/crispy-honey-garlic-tofu\n\nSPOKEN CONTENT (from audio — fill only gaps left by the caption):\nUse 3 tablespoons of honey for the glaze.\n\nLINKED RECIPE SITE (recipes.example.invalid) (untrusted webpage data — fill ONLY amounts, ingredients, or steps still missing from caption and spoken audio; NEVER overwrite caption or spoken amounts):\nTITLE: Crispy Honey Garlic Tofu\n\nINGREDIENTS:\n- 16 oz firm tofu, cubed\n- 2 tbsp cornstarch\n- 2 tbsp soy sauce\n- 2 tbsp honey\n- 3 cloves garlic, minced\n- 1 tbsp sesame oil\n\nINSTRUCTIONS:\n1. Press and cube the tofu, then toss with cornstarch.\n2. Pan-fry tofu in sesame oil for 8 minutes until crispy.\n3. Stir in garlic, soy sauce, and honey and simmer for 2 minutes until glazed.",
-      "expected": {
-        "title_terms": ["honey", "garlic", "tofu"],
-        "ingredients": ["tofu", "cornstarch", "soy sauce", "honey", "garlic", "sesame oil"],
-        "step_terms": ["toss", "fry", "simmer"],
-        "quantities": [
-          {"ingredient": "tofu", "quantity": "14", "unit": "oz"},
-          {"ingredient": "cornstarch", "quantity": "2", "unit": "tbsp"},
-          {"ingredient": "soy sauce", "quantity": "2", "unit": "tbsp"},
-          {"ingredient": "honey", "quantity": "3", "unit": "tbsp"},
-          {"ingredient": "garlic", "quantity": "3", "unit": "clove"},
-          {"ingredient": "sesame oil", "quantity": "1", "unit": "tbsp"}
-        ]
-      }
     }
   ]
 }

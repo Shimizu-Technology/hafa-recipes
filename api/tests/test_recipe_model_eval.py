@@ -76,52 +76,9 @@ def test_golden_dataset_is_synthetic_and_has_expected_quantities():
     serialized = json.dumps(dataset).lower()
     for forbidden in ("tiktok.com", "instagram.com", "youtube.com", "youtu.be"):
         assert forbidden not in serialized
-    assert len(dataset["cases"]) == 9
+    assert len(dataset["cases"]) == 8
     for case in dataset["cases"]:
         assert case["expected"]["quantities"]
-
-
-def test_linked_site_golden_case_enforces_caption_audio_site_precedence():
-    dataset = json.loads(DEFAULT_DATASET.read_text(encoding="utf-8"))
-    linked_case = next(
-        c for c in dataset["cases"] if c["id"] == "linked_site_precedence_honey_garlic_tofu"
-    )
-    assert linked_case["category"] == "linked_recipe_site"
-
-    # Caption (14 oz tofu) > Audio (3 tbsp honey) > Linked site (remaining amounts).
-    precedence_ok = {
-        "title": "Crispy Honey Garlic Tofu",
-        "components": [
-            {
-                "name": "Main",
-                "ingredients": [
-                    {"name": "firm tofu", "quantity": "14", "unit": "oz"},
-                    {"name": "cornstarch", "quantity": "2", "unit": "tbsp"},
-                    {"name": "soy sauce", "quantity": "2", "unit": "tbsp"},
-                    {"name": "honey", "quantity": "3", "unit": "tbsp"},
-                    {"name": "garlic", "quantity": "3", "unit": "cloves"},
-                    {"name": "sesame oil", "quantity": "1", "unit": "tbsp"},
-                ],
-                "steps": [
-                    "Press and cube the tofu, then toss with cornstarch.",
-                    "Pan-fry tofu in sesame oil for 8 minutes until crispy.",
-                    "Stir in garlic, soy sauce, and honey and simmer for 2 minutes until glazed.",
-                ],
-            }
-        ],
-    }
-    scored_ok = score_recipe(linked_case, precedence_ok)
-    assert scored_ok["task_success"] is True
-    assert scored_ok["quantity_match_rate"] == 1.0
-    assert scored_ok["wrong_quantity_count"] == 0
-
-    # If the linked site overwrites caption (16 oz instead of 14 oz) or audio (2 tbsp instead of 3 tbsp), scoring fails.
-    site_overwrote = json.loads(json.dumps(precedence_ok))
-    site_overwrote["components"][0]["ingredients"][0]["quantity"] = "16"
-    site_overwrote["components"][0]["ingredients"][3]["quantity"] = "2"
-    scored_bad = score_recipe(linked_case, site_overwrote)
-    assert scored_bad["task_success"] is False
-    assert scored_bad["wrong_quantity_count"] == 2
 
 
 def test_golden_budget_spec_includes_response_format_schema_and_pinned_image_detail():

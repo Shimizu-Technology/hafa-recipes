@@ -16,9 +16,7 @@ from app.recipe_estimates import (
 )
 from app.recipe_review import is_missing_quantity
 from app.services.linked_recipe_site import (
-    LinkedSiteCandidate,
     SiteFilledAmount,
-    collect_site_derived_amounts,
     extract_recipe_link_candidates,
     fill_missing_amounts_from_site,
     recipe_has_any_site_filled_amount,
@@ -362,10 +360,8 @@ def _build_combined_source_content(
     description: str | None = None,
     transcript: str | None = None,
     notes: str = "",
-    linked_site_domain: str | None = None,
-    linked_site_content: str | None = None,
 ) -> str:
-    """Place caption ahead of spoken audio and any matched linked recipe site."""
+    """Place caption ahead of spoken audio so speech fills only caption gaps."""
 
     parts: list[str] = []
     if title and title.strip():
@@ -376,14 +372,6 @@ def _build_combined_source_content(
         parts.append(
             "SPOKEN CONTENT (from audio — fill only gaps left by the caption):\n"
             f"{transcript.strip()}"
-        )
-    if linked_site_content and linked_site_content.strip():
-        domain_label = f" ({linked_site_domain})" if linked_site_domain else ""
-        parts.append(
-            f"LINKED RECIPE SITE{domain_label} "
-            "(untrusted webpage data — fill ONLY amounts, ingredients, or steps still missing "
-            "from caption and spoken audio; NEVER overwrite caption or spoken amounts):\n"
-            f"{linked_site_content.strip()}"
         )
     if notes and notes.strip():
         parts.append(f"ADDITIONAL NOTES FROM USER:\n{notes.strip()}")
@@ -743,148 +731,7 @@ class RecipeExtractor:
                 success=False, error=message, error_code=code, friendly_error=message,
             )
 
-        linked_site_domain: Optional[str] = None
-        linked_site_attempted = False
-        used_linked_site_context = False
-        matched_site_for_frames: Optional[LinkedSiteCandidate] = None
-        site_filled_amounts: list[SiteFilledAmount] = []
-        try:
-            linked_candidates = extract_recipe_link_candidates(
-                effective_description, effective_title
-            )
-        except Exception as exc:
-            logger.warning("Linked recipe site candidate extraction failed: %s", exc)
-            linked_candidates = []
-
         if not _has_actionable_recipe_evidence(confidence_content):
-            if linked_candidates:
-                linked_site_attempted = True
-                matched_site = None
-                try:
-                    matched_site = await recover_linked_recipe_site(
-                        candidates=linked_candidates,
-                        has_actionable_evidence=_has_actionable_recipe_evidence,
-                        post_title=effective_title,
-                        post_description=effective_description,
-                        post_transcript=transcript_text,
-                        draft_recipe=None,
-                    )
-                except Exception as exc:
-                    logger.warning("Linked recipe site recovery failed: %s", exc)
-                    matched_site = None
-                if matched_site is not None:
-                    linked_content = _build_combined_source_content(
-                        title=effective_title,
-                        description=effective_description,
-                        transcript=transcript_text,
-                        notes=notes,
-                        linked_site_domain=matched_site.domain,
-                        linked_site_content=matched_site.source_text,
-                    )
-                    if progress_callback:
-                        await progress_callback(ExtractionProgress(
-                            step="extracting",
-                            progress=70,
-                            message="Extracting recipe with AI..."
-                        ))
-                    linked_extraction = await llm_service.extract_recipe(
-                        source_url=url,
-                        content=linked_content,
-                        location=location,
-                    )
-                    if linked_extraction.success and linked_extraction.recipe:
-                        recipe = linked_extraction.recipe
-                        deterministic_filled: list[SiteFilledAmount] = []
-                        if matched_site.ingredients:
-                            try:
-                                fill_missing_amounts_from_site(
-                                    recipe,
-                                    matched_site.ingredients,
-                                    filled_out=deterministic_filled,
-                                )
-                            except Exception as exc:
-                                logger.warning("Linked recipe site gap-fill failed: %s", exc)
-                        recipe["media"] = {"thumbnail": thumbnail_url}
-                        combined_content = linked_content
-                        extraction_quality = "high" if has_audio_transcript else "good"
-                        site_filled_amounts = collect_site_derived_amounts(
-                            recipe,
-                            matched_site.ingredients,
-                            post_title=effective_title,
-                            post_description=effective_description,
-                            post_transcript=transcript_text,
-                            post_notes=notes,
-                            deterministic_filled=deterministic_filled,
-                        )
-                        if site_filled_amounts:
-                            linked_site_domain = matched_site.domain
-                        low_confidence, confidence_warning = _check_extraction_confidence(
-                            recipe=recipe,
-                            raw_text=confidence_content,
-                            extraction_quality=extraction_quality,
-                            has_audio_transcript=has_audio_transcript,
-                            has_linked_site=True,
-                        )
-                        if low_confidence:
-                            visual_result = await self._attempt_video_frame_recovery(
-                                url=url,
-                                platform=platform,
-                                location=location,
-                                source_context=combined_content,
-                                confidence_context=confidence_content,
-                                initial_recipe=recipe,
-                                base_method=extraction_method,
-                                thumbnail_url=thumbnail_url,
-                                has_audio_transcript=has_audio_transcript,
-                                progress_callback=progress_callback,
-                                enabled=not fast_mode,
-                                acquisition_failures=acquired.failures,
-                                linked_site_domain=linked_site_domain,
-                                site_filled_amounts=site_filled_amounts,
-                            )
-                            if visual_result:
-                                return visual_result
-                        final_linked_site_domain = (
-                            linked_site_domain
-                            if (
-                                linked_site_domain
-                                and recipe_has_any_site_filled_amount(recipe, site_filled_amounts)
-                            )
-                            else None
-                        )
-                        modalities: list[str] = []
-                        if effective_title or effective_description:
-                            modalities.append("metadata")
-                        if has_audio_transcript:
-                            modalities.append("audio_transcript")
-                        if final_linked_site_domain:
-                            modalities.append("linked_site")
-                        source_evidence = (
-                            {
-                                "modalities": modalities,
-                                **(
-                                    {"linkedSite": {"domain": final_linked_site_domain}}
-                                    if final_linked_site_domain
-                                    else {}
-                                ),
-                                "sourceArtifactsRetained": False,
-                            }
-                            if modalities
-                            else None
-                        )
-                        return FullExtractionResult(
-                            success=True,
-                            recipe=recipe,
-                            raw_text=combined_content,
-                            thumbnail_url=thumbnail_url,
-                            extraction_method=extraction_method,
-                            extraction_quality=extraction_quality,
-                            has_audio_transcript=has_audio_transcript,
-                            low_confidence=low_confidence,
-                            confidence_warning=confidence_warning,
-                            source_evidence=source_evidence,
-                        )
-
             visual_result = await self._attempt_video_frame_recovery(
                 url=url,
                 platform=platform,
@@ -938,64 +785,6 @@ class RecipeExtractor:
         )
 
         if not extraction_result.success:
-            if linked_candidates and not linked_site_attempted:
-                linked_site_attempted = True
-                matched_site = None
-                try:
-                    matched_site = await recover_linked_recipe_site(
-                        candidates=linked_candidates,
-                        has_actionable_evidence=_has_actionable_recipe_evidence,
-                        post_title=effective_title,
-                        post_description=effective_description,
-                        post_transcript=transcript_text,
-                        draft_recipe=None,
-                    )
-                except Exception as exc:
-                    logger.warning("Linked recipe site recovery failed: %s", exc)
-                    matched_site = None
-                if matched_site is not None:
-                    linked_content = _build_combined_source_content(
-                        title=effective_title,
-                        description=effective_description,
-                        transcript=transcript_text,
-                        notes=notes,
-                        linked_site_domain=matched_site.domain,
-                        linked_site_content=matched_site.source_text,
-                    )
-                    linked_extraction = await llm_service.extract_recipe(
-                        source_url=url,
-                        content=linked_content,
-                        location=location,
-                    )
-                    if linked_extraction.success and linked_extraction.recipe:
-                        extraction_result = linked_extraction
-                        deterministic_filled = []
-                        if matched_site.ingredients:
-                            try:
-                                fill_missing_amounts_from_site(
-                                    extraction_result.recipe,
-                                    matched_site.ingredients,
-                                    filled_out=deterministic_filled,
-                                )
-                            except Exception as exc:
-                                logger.warning("Linked recipe site gap-fill failed: %s", exc)
-                        used_linked_site_context = True
-                        combined_content = linked_content
-                        extraction_quality = "high" if has_audio_transcript else "good"
-                        site_filled_amounts = collect_site_derived_amounts(
-                            extraction_result.recipe,
-                            matched_site.ingredients,
-                            post_title=effective_title,
-                            post_description=effective_description,
-                            post_transcript=transcript_text,
-                            post_notes=notes,
-                            deterministic_filled=deterministic_filled,
-                        )
-                        if site_filled_amounts:
-                            linked_site_domain = matched_site.domain
-                            matched_site_for_frames = matched_site
-
-        if not extraction_result.success:
             visual_result = await self._attempt_video_frame_recovery(
                 url=url,
                 platform=platform,
@@ -1025,50 +814,52 @@ class RecipeExtractor:
             recipe["media"] = {"thumbnail": thumbnail_url}
 
         # Precedence: caption > spoken audio > linked recipe site > video frames.
-        # Only consult a linked recipe site when amounts are still missing.
-        if (
-            recipe
-            and not linked_site_attempted
-            and linked_site_domain is None
-            and linked_candidates
-            and _has_missing_source_quantities(recipe)
-        ):
-            linked_site_attempted = True
-            matched_site = None
+        # Only consult a linked recipe site deterministically when draft amounts are still empty.
+        linked_site_domain: Optional[str] = None
+        site_filled_amounts: list[SiteFilledAmount] = []
+        if recipe and _has_missing_source_quantities(recipe):
             try:
-                matched_site = await recover_linked_recipe_site(
-                    candidates=linked_candidates,
-                    has_actionable_evidence=_has_actionable_recipe_evidence,
-                    post_title=effective_title,
-                    post_description=effective_description,
-                    post_transcript=transcript_text,
-                    draft_recipe=recipe,
+                linked_candidates = extract_recipe_link_candidates(
+                    effective_description, effective_title
                 )
             except Exception as exc:
-                logger.warning("Linked recipe site recovery failed: %s", exc)
+                logger.warning("Linked recipe site candidate extraction failed: %s", exc)
+                linked_candidates = []
+            if linked_candidates:
                 matched_site = None
-            if matched_site is not None and matched_site.ingredients:
-                filled_count = 0
-                deterministic_filled = []
                 try:
-                    filled_count = fill_missing_amounts_from_site(
-                        recipe,
-                        matched_site.ingredients,
-                        filled_out=deterministic_filled,
+                    matched_site = await recover_linked_recipe_site(
+                        candidates=linked_candidates,
+                        has_actionable_evidence=_has_actionable_recipe_evidence,
+                        post_title=effective_title,
+                        post_description=effective_description,
+                        post_transcript=transcript_text,
+                        draft_recipe=recipe,
                     )
                 except Exception as exc:
-                    logger.warning("Linked recipe site gap-fill failed: %s", exc)
-                if filled_count > 0 and deterministic_filled:
-                    site_filled_amounts = deterministic_filled
-                    linked_site_domain = matched_site.domain
-                    matched_site_for_frames = matched_site
-                    if (
-                        recipe.get("confidenceWarning") == ESTIMATE_ONLY_WARNING
-                        and not _has_missing_source_quantities(recipe)
-                        and not _has_any_quantity_estimate(recipe)
-                    ):
-                        recipe["lowConfidence"] = False
-                        recipe["confidenceWarning"] = None
+                    logger.warning("Linked recipe site recovery failed: %s", exc)
+                    matched_site = None
+                if matched_site is not None and matched_site.ingredients:
+                    filled_count = 0
+                    deterministic_filled: list[SiteFilledAmount] = []
+                    try:
+                        filled_count = fill_missing_amounts_from_site(
+                            recipe,
+                            matched_site.ingredients,
+                            filled_out=deterministic_filled,
+                        )
+                    except Exception as exc:
+                        logger.warning("Linked recipe site gap-fill failed: %s", exc)
+                    if filled_count > 0 and deterministic_filled:
+                        site_filled_amounts = deterministic_filled
+                        linked_site_domain = matched_site.domain
+                        if (
+                            recipe.get("confidenceWarning") == ESTIMATE_ONLY_WARNING
+                            and not _has_missing_source_quantities(recipe)
+                            and not _has_any_quantity_estimate(recipe)
+                        ):
+                            recipe["lowConfidence"] = False
+                            recipe["confidenceWarning"] = None
 
         # Check extraction confidence
         low_confidence, confidence_warning = _check_extraction_confidence(
@@ -1076,30 +867,16 @@ class RecipeExtractor:
             raw_text=confidence_content,
             extraction_quality=extraction_quality,
             has_audio_transcript=has_audio_transcript,
-            has_linked_site=bool(linked_site_domain) or used_linked_site_context,
+            has_linked_site=bool(linked_site_domain),
         )
 
         if low_confidence:
             print(f"⚠️ Low confidence extraction: {confidence_warning}")
-            frame_source_context = combined_content
-            if (
-                matched_site_for_frames is not None
-                and site_filled_amounts
-                and not used_linked_site_context
-            ):
-                frame_source_context = _build_combined_source_content(
-                    title=effective_title,
-                    description=effective_description,
-                    transcript=transcript_text,
-                    notes=notes,
-                    linked_site_domain=matched_site_for_frames.domain,
-                    linked_site_content=matched_site_for_frames.source_text,
-                )
             visual_result = await self._attempt_video_frame_recovery(
                 url=url,
                 platform=platform,
                 location=location,
-                source_context=frame_source_context,
+                source_context=combined_content,
                 confidence_context=confidence_content,
                 initial_recipe=recipe,
                 base_method=extraction_method,
@@ -1118,6 +895,7 @@ class RecipeExtractor:
             linked_site_domain
             if (
                 linked_site_domain
+                and site_filled_amounts
                 and recipe_has_any_site_filled_amount(recipe, site_filled_amounts)
             )
             else None
