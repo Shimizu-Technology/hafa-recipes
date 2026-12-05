@@ -181,6 +181,50 @@ def settled_links(message, allowed):
         message = settled
 
 
+def settled_proposal(proposal):
+    """Proposal text as shown on the phone, with no tappable address in any text field."""
+    if not isinstance(proposal, dict):
+        return proposal
+
+    def clean_value(value):
+        if isinstance(value, str):
+            return settled_links(value, ())
+        if isinstance(value, list):
+            return [clean_value(item) for item in value]
+        if isinstance(value, dict):
+            return {key: clean_value(item) for key, item in value.items()}
+        return value
+
+    settled = dict(proposal)
+    for key in ("title", "body"):
+        if isinstance(settled.get(key), str):
+            settled[key] = settled_links(settled[key], ())
+    if isinstance(settled.get("data"), dict):
+        data = {
+            key: value if key in ("provenance", "timezone", "end") else clean_value(value)
+            for key, value in settled["data"].items()
+        }
+        raw_origin = settled["data"].get("paste_origin")
+        origin = data.get("paste_origin")
+        if (
+            isinstance(raw_origin, dict)
+            and isinstance(origin, dict)
+            and isinstance(origin.get("text"), str)
+            and origin["text"] != raw_origin.get("text")
+            and isinstance(origin.get("start"), int)
+            and not isinstance(origin.get("start"), bool)
+        ):
+            data["paste_origin"] = {
+                **origin,
+                "end": origin["start"] + len(origin["text"].encode("utf-16-le")) // 2,
+            }
+        settled["data"] = data
+    # A proposal whose entire title was a link cannot pass RecordCreate; drop it instead of failing the answer.
+    if isinstance(proposal.get("title"), str) and proposal["title"].strip() and not settled["title"]:
+        return None
+    return settled
+
+
 def name_tokens(names):
     """Every word of every name, so "Mina Reyes" can't go out as "Reyes"."""
     return {word for name in names for word in re.findall(r"[\w'-]{2,}", name or "")}

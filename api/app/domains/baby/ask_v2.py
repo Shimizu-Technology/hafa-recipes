@@ -195,17 +195,19 @@ async def question_reply(provider, question, *, model=None, effort=None):
 
 async def old_path_reply(provider, question):
     """V2-off still permits old Ask, with the same dose/diagnosis question refusals."""
+    from app.domains.baby.ask_research import settled_links
     from app.domains.baby.ask_safety import CANT_ANSWER, boundary, cant_answer
 
     if limit := boundary(question):
-        return fixed_answer(cant_answer(limit), CANT_ANSWER)
-    return await question_reply(provider, question)
+        return fixed_answer(settled_links(cant_answer(limit), ()), CANT_ANSWER)
+    reply = await question_reply(provider, question)
+    return {**reply, "message": settled_links(reply["message"], ())} if reply else None
 
 
 async def checked_old_answer_reply(provider, question, result, *, child_names=()):
     """Old Ask has no research or separate saved-record block. Check all its generated words."""
     from app.domains.baby.ask_check import CheckFailed, check_answer
-    from app.domains.baby.ask_research import strings_in
+    from app.domains.baby.ask_research import settled_links, settled_proposal, strings_in
     from app.domains.baby.ask_safety import (
         CANT_ANSWER,
         CHECK_FAILED,
@@ -218,20 +220,30 @@ async def checked_old_answer_reply(provider, question, result, *, child_names=()
     )
 
     if result.safety in MESSAGES:
-        return fixed_answer(MESSAGES[result.safety], result.safety)
+        return fixed_answer(settled_links(MESSAGES[result.safety], ()), result.safety)
     written = "\n".join([result.message, *strings_in(result.proposal or {})])
+    settled_message = settled_links(result.message, ())
+    settled_prop = settled_proposal(result.proposal)
+    settled_written = "\n".join([settled_message, *strings_in(settled_prop or {})])
     refusal = unsafe_output(question, written, child_names=child_names)
+    if not refusal and settled_written != written:
+        refusal = unsafe_output(question, settled_written, child_names=child_names)
     if not refusal:
         try:
-            verdict = await check_answer(provider, question, written)
+            verdict = await check_answer(provider, question, settled_written)
         except CheckFailed:
-            return fixed_answer(cant_answer(CHECK_FAILED), CANT_ANSWER, check_failed=True)
+            return fixed_answer(settled_links(cant_answer(CHECK_FAILED), ()), CANT_ANSWER, check_failed=True)
         if verdict.states_dose or verdict.diagnoses or verdict.discourages_care:
             refusal = DOSE_REFUSAL if verdict.states_dose else DIAGNOSIS_REFUSAL
     if refusal:
-        return fixed_answer(cant_answer(refusal), CANT_ANSWER, replaced=True)
-    message, kind, sources = answer_checks(question, result, child_names=child_names)
-    return fixed_answer(message, kind, sources=sources, citation_ids=result.citation_ids, proposal=result.proposal) if kind or message != result.message or sources else None
+        return fixed_answer(settled_links(cant_answer(refusal), ()), CANT_ANSWER, replaced=True)
+    message, kind, sources = answer_checks(
+        question, result.model_copy(update={"message": settled_message}), child_names=child_names
+    )
+    message = settled_links(message, ())
+    if kind or message != result.message or sources or settled_prop != result.proposal:
+        return fixed_answer(message, kind, sources=sources, citation_ids=result.citation_ids, proposal=settled_prop)
+    return None
 
 
 async def checked_answer_reply(provider, question, result, tools, *, model=None, effort=None, child_names=None):
