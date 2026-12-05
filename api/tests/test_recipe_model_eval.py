@@ -15,8 +15,8 @@ import httpx
 import pytest
 
 from evals.phase_budget import (
-    LEDGER_ENV_VAR,
     BudgetCapExceededError,
+    BudgetModelMismatchError,
     BudgetRecordError,
     PhaseBudgetLedger,
 )
@@ -47,7 +47,10 @@ from evals.run_recipe_model_eval import run as run_golden_eval
 
 
 def _init_ledger(path: Path, *, hard_cap_microusd: int = 10_000_000) -> PhaseBudgetLedger:
-    ledger = PhaseBudgetLedger(path, hard_cap_microusd=hard_cap_microusd)
+    ledger = PhaseBudgetLedger(
+        hard_cap_microusd=hard_cap_microusd,
+        _test_ledger_path=path,
+    )
     ledger.init_ledger()
     return ledger
 
@@ -292,11 +295,10 @@ def test_summarize_uses_weighted_ingredient_totals_across_different_recipe_sizes
 @pytest.mark.asyncio
 async def test_golden_eval_init_ledger_dry_run_and_budgeted_execution_with_fake_client(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ):
     dataset = json.loads(DEFAULT_DATASET.read_text(encoding="utf-8"))
     budget_path = tmp_path / "phase-budget.json"
-    monkeypatch.setenv(LEDGER_ENV_VAR, str(budget_path))
+    test_ledger = PhaseBudgetLedger(_test_ledger_path=budget_path)
 
     base_args = dict(
         dataset=DEFAULT_DATASET,
@@ -315,16 +317,32 @@ async def test_golden_eval_init_ledger_dry_run_and_budgeted_execution_with_fake_
 
     # Missing ledger refuses dry-run before initialization.
     with pytest.raises(BudgetRecordError, match="missing"):
-        await run_golden_eval(argparse.Namespace(**base_args))
+        await run_golden_eval(argparse.Namespace(**base_args), _test_ledger=test_ledger)
 
     # One-time --init-ledger creates it; second --init-ledger refuses.
-    assert await run_golden_eval(argparse.Namespace(**{**base_args, "init_ledger": True})) is None
+    assert (
+        await run_golden_eval(
+            argparse.Namespace(**{**base_args, "init_ledger": True}),
+            _test_ledger=test_ledger,
+        )
+        is None
+    )
     with pytest.raises(BudgetRecordError, match="already exists"):
-        await run_golden_eval(argparse.Namespace(**{**base_args, "init_ledger": True}))
+        await run_golden_eval(
+            argparse.Namespace(**{**base_args, "init_ledger": True}),
+            _test_ledger=test_ledger,
+        )
+
+    # Report output path targeting ledger or control files is refused immediately.
+    with pytest.raises(BudgetRecordError, match="Refusing to write report"):
+        await run_golden_eval(
+            argparse.Namespace(**{**base_args, "output": budget_path}),
+            _test_ledger=test_ledger,
+        )
 
     # Dry run validates and prints/records estimate with zero provider calls.
-    assert await run_golden_eval(argparse.Namespace(**base_args)) is None
-    assert PhaseBudgetLedger(budget_path).snapshot().runs_recorded == 1
+    assert await run_golden_eval(argparse.Namespace(**base_args), _test_ledger=test_ledger) is None
+    assert PhaseBudgetLedger(_test_ledger_path=budget_path).snapshot().runs_recorded == 1
 
     # Fake client execution under tight cap: settles 1st case, blocks 2nd case before call.
     kelaguen = dataset["cases"][0]
@@ -588,10 +606,9 @@ async def test_manifest_fingerprint_verified_at_comparison_and_before_run(
             {**candidate_report, "manifest_fingerprint": fp_drifted},
         )
 
-    # Verify CLI run() checks baseline fingerprint BEFORE starting even a dry run.
+    # Verify CLI run() checks baseline fingerprint and report path safety BEFORE starting.
     ledger_path = tmp_path / "fp-budget.json"
-    _init_ledger(ledger_path)
-    monkeypatch.setenv(LEDGER_ENV_VAR, str(ledger_path))
+    fp_ledger = _init_ledger(ledger_path)
 
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps(manifest_drifted), encoding="utf-8")
@@ -622,7 +639,17 @@ async def test_manifest_fingerprint_verified_at_comparison_and_before_run(
         dry_run=True,
     )
     with pytest.raises(ValueError, match="Manifest fingerprint mismatch"):
-        await run_real_import_eval(args)
+        await run_real_import_eval(args, _test_ledger=fp_ledger)
+
+    # Output or save_baseline targeting ledger/control files is refused immediately.
+    bad_out_args = argparse.Namespace(**{**vars(args), "compare_baseline": None, "output": ledger_path})
+    with pytest.raises(BudgetRecordError, match="Refusing to write report"):
+        await run_real_import_eval(bad_out_args, _test_ledger=fp_ledger)
+    bad_base_args = argparse.Namespace(
+        **{**vars(args), "compare_baseline": None, "save_baseline": fp_ledger._control_path}
+    )
+    with pytest.raises(BudgetRecordError, match="Refusing to write report"):
+        await run_real_import_eval(bad_base_args, _test_ledger=fp_ledger)
 
 
 @pytest.mark.asyncio
@@ -825,3 +852,211 @@ def test_score_quantities_handles_non_dict_recipe_cleanly():
     assert scored["missed_expected_quantity_count"] == 2
     assert scored["quantity_match_rate"] == 0.0
     assert scored["expected_missing_amount_rate"] == 1.0
+
+
+@pytest.mark.asyncio
+async def test_golden_eval_served_model_mismatch_settles_worst_case_and_halts(tmp_path: Path):
+    dataset = json.loads(DEFAULT_DATASET.read_text(encoding="utf-8"))
+    kelaguen = dataset["cases"][0]
+    _, spec = build_case_budget_spec("gpt-5.6-terra", kelaguen)
+    expected_worst = spec.worst_case_microusd()
+
+    # Fake client reports Luna on a Terra request -> must settle at Terra worst-case and halt.
+    fake_response = SimpleNamespace(
+        model="gpt-5.6-luna",
+        service_tier="default",
+        choices=[SimpleNamespace(message=SimpleNamespace(content="{}", refusal=None))],
+        usage=SimpleNamespace(
+            prompt_tokens=100,
+            completion_tokens=20,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=0),
+            completion_tokens_details=SimpleNamespace(reasoning_tokens=0),
+        ),
+    )
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(return_value=fake_response)))
+    )
+    ledger_path = tmp_path / "golden-mismatch.json"
+    ledger = _init_ledger(ledger_path)
+
+    with pytest.raises(BudgetModelMismatchError, match="does not match reserved route"):
+        await evaluate_case(
+            fake_client,
+            "gpt-5.6-terra",
+            kelaguen,
+            "none",
+            ledger=ledger,
+            run_id="r-golden-mismatch",
+        )
+
+    snap = PhaseBudgetLedger(_test_ledger_path=ledger_path).snapshot()
+    assert snap.halted is True
+    assert snap.settled_microusd == expected_worst
+
+
+@pytest.mark.asyncio
+async def test_recovered_video_frame_failure_surfaces_sanitized_error_code(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """When video frame recovery fails and caption draft succeeds, surface a sanitized error_code."""
+
+    from app.services import extractor as extractor_mod
+    from app.services import llm_client
+    from app.services import video as video_mod
+
+    url_sentinel = "https://www.tiktok.com/@secret/video/999888777"
+    secret_detail = "SECRET_FRAME_ERR_4123"
+    case = {
+        "id": "real_frame_recovery_01",
+        "category": "on_screen_text",
+        "permissioned": True,
+        "permission_source": "synthetic_unit_test_fixture",
+        "source_url": url_sentinel,
+        "location": "Guam",
+        "fast_mode": False,
+        "expected": {
+            "title_terms": ["garlic", "shrimp"],
+            "ingredients": ["shrimp", "olive oil"],
+            "step_terms": ["sear"],
+            "quantities": [
+                {"ingredient": "shrimp", "quantity": "1", "unit": "lb"},
+                {"ingredient": "olive oil", "quantity": "2", "unit": "tbsp"},
+            ],
+        },
+    }
+
+    fake_metadata = SimpleNamespace(
+        title="Garlic Shrimp",
+        description="Ingredients: 1 lb shrimp, 2 tbsp olive oil. Toss and cook in a hot skillet for 3 minutes.",
+        thumbnail=None,
+        photo_slides=[],
+    )
+    # Return a recipe missing quantities so _check_extraction_confidence marks low_confidence=True,
+    # triggering _attempt_video_frame_recovery on the caption draft.
+    caption_draft_recipe = {
+        "title": "Garlic Shrimp",
+        "sourceUrl": url_sentinel,
+        "servings": 2,
+        "times": {"prep": "5 min", "cook": "5 min", "total": "10 min"},
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "shrimp", "quantity": None, "unit": None, "notes": None, "estimatedCost": 6.0, "quantityEstimate": None},
+                    {"name": "olive oil", "quantity": None, "unit": None, "notes": None, "estimatedCost": 0.5, "quantityEstimate": None},
+                ],
+                "steps": ["Sear shrimp in olive oil."],
+                "notes": None,
+            }
+        ],
+        "equipment": ["skillet"],
+        "notes": None,
+        "mealTypes": ["dinner"],
+        "tags": ["shrimp", "quick", "garlic", "dinner", "seafood"],
+        "totalEstimatedCost": 6.5,
+        "costLocation": "Guam",
+        "sourceIncomplete": True,
+        "lowConfidence": True,
+        "confidenceWarning": "Missing quantities",
+        "nutrition": {
+            "perServing": {"calories": 250, "protein": 24, "carbs": 2, "fat": 14, "fiber": 0, "sugar": 0, "sodium": 400},
+            "total": {"calories": 500, "protein": 48, "carbs": 4, "fat": 28, "fiber": 0, "sugar": 0, "sodium": 800},
+        },
+    }
+
+    async def fake_acquire(_svc, _url, _platform):
+        return SimpleNamespace(metadata=fake_metadata, failures=[])
+
+    async def fake_httpx_post(self, url, *args, **kwargs):
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-5.6-luna",
+                "service_tier": "default",
+                "choices": [{"message": {"content": json.dumps(caption_draft_recipe)}}],
+                "usage": {"prompt_tokens": 500, "completion_tokens": 200},
+            },
+            request=httpx.Request("POST", str(url)),
+        )
+
+    async def fake_extract_frames(_url: str):
+        return SimpleNamespace(
+            success=False,
+            frames=[],
+            error=f"ffmpeg failed on {url_sentinel} ({secret_detail})",
+            error_code="NO_VIDEO_FRAMES",
+        )
+
+    async def fake_download_audio(_url: str):
+        return SimpleNamespace(
+            success=False,
+            file_path=None,
+            error="audio unavailable",
+            error_code="NO_AUDIO",
+            friendly_error="audio unavailable",
+        )
+
+    async def fake_ytdlp_metadata(_url: str):
+        return fake_metadata
+
+    monkeypatch.setattr(extractor_mod, "acquire_video_metadata", fake_acquire)
+    monkeypatch.setattr(video_mod.video_service, "download_audio", fake_download_audio)
+    monkeypatch.setattr(video_mod.video_service, "get_video_metadata_ytdlp", fake_ytdlp_metadata)
+    monkeypatch.setattr(llm_client.httpx.AsyncClient, "post", fake_httpx_post)
+    monkeypatch.setattr(llm_client.llm_service, "openai_api_key", "test-only-never-dispatched")
+    monkeypatch.setattr(
+        extractor_mod,
+        "settings",
+        SimpleNamespace(video_frame_extraction_enabled=True),
+    )
+    monkeypatch.setattr(video_mod.video_service, "extract_video_frames", fake_extract_frames)
+
+    ledger = _init_ledger(tmp_path / "frame-recovery.json")
+    runtime_config = RealImportRuntimeConfig(
+        primary_model="gpt-5.6-luna",
+        fallback_model="gpt-5.6-terra",
+        allow_fallback=False,
+        video_frame_extraction_enabled=True,
+        max_frame_count=8,
+    )
+    guard = BudgetedExtractorGuard(ledger, run_id="r-frame-rec", runtime_config=runtime_config)
+    real_extractor = extractor_mod.RecipeExtractor()
+
+    capsys.readouterr()
+    with guard.patch_services():
+        row = await evaluate_real_import_case(real_extractor, case, guard=guard)
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err + json.dumps(row)
+
+    # Caption draft still succeeds, AND the recovered frame failure surfaces a sanitized error_code.
+    assert row["extraction_success"] is True
+    assert row["error_code"] == "NO_VIDEO_FRAMES"
+    assert any(
+        ev["stage"] == "video_frame_extraction"
+        and ev["status"] == "failed"
+        and ev["error_code"] == "NO_VIDEO_FRAMES"
+        for ev in row["stage_events"]
+    )
+    assert url_sentinel not in combined
+    assert secret_detail not in combined
+
+    # Unsafe/leaky raw error_code is sanitized to a safe fallback token.
+    async def fake_leaky_frame_code(_url: str):
+        return SimpleNamespace(
+            success=False,
+            frames=[],
+            error=f"boom {url_sentinel}",
+            error_code=f"FAIL:{url_sentinel}",
+        )
+
+    monkeypatch.setattr(video_mod.video_service, "extract_video_frames", fake_leaky_frame_code)
+    capsys.readouterr()
+    with guard.patch_services():
+        row_sanitized = await evaluate_real_import_case(real_extractor, case, guard=guard)
+    captured2 = capsys.readouterr()
+    combined2 = captured2.out + captured2.err + json.dumps(row_sanitized)
+    assert row_sanitized["extraction_success"] is True
+    assert row_sanitized["error_code"] == "stage_failed"
+    assert url_sentinel not in combined2

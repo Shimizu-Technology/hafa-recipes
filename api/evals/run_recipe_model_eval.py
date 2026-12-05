@@ -30,6 +30,7 @@ from evals.phase_budget import (
     PhaseBudgetLedger,
     RunEstimate,
     actual_model_call_microusd,
+    assert_safe_report_output_path,
     estimate_chat_request_budget_inputs,
     format_usd,
 )
@@ -869,7 +870,7 @@ async def evaluate_case(
             )
             latency_ms = round((time.perf_counter() - started) * 1000)
             usage = extract_token_usage(response)
-            reported_model = getattr(response, "model", None) or model
+            reported_model = getattr(response, "model", None)
             reported_tier = getattr(response, "service_tier", None)
             cost = lease.settle_model_usage(
                 reported_model,
@@ -1055,17 +1056,28 @@ def print_estimate(estimate: RunEstimate, remaining_microusd: int) -> None:
     )
 
 
-async def run(args: argparse.Namespace) -> Path | None:
+async def run(
+    args: argparse.Namespace,
+    *,
+    _test_ledger: PhaseBudgetLedger | None = None,
+) -> Path | None:
     """Validate the dataset, provision ledger once, print/record pre-run estimate, or execute under the $10 cap."""
 
-    ledger = PhaseBudgetLedger(hard_cap_microusd=args.hard_cap_microusd)
+    ledger = (
+        _test_ledger
+        if _test_ledger is not None
+        else PhaseBudgetLedger(hard_cap_microusd=args.hard_cap_microusd)
+    )
     if getattr(args, "init_ledger", False):
         snap = ledger.init_ledger()
         print(
             f"Initialized canonical phase budget ledger at {snap.ledger_path} "
-            f"(hard_cap={format_usd(snap.hard_cap_microusd)})"
+            f"(phase_id={snap.phase_id}, hard_cap={format_usd(snap.hard_cap_microusd)})"
         )
         return None
+
+    if args.output is not None:
+        assert_safe_report_output_path(args.output, ledger)
 
     dataset = json.loads(args.dataset.read_text(encoding="utf-8"))
     validate_dataset(dataset)
@@ -1167,6 +1179,7 @@ async def run(args: argparse.Namespace) -> Path | None:
         args.output
         or REPORTS / f"recipe-model-comparison-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.json"
     )
+    assert_safe_report_output_path(output, ledger)
     output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(f"Wrote privacy-bounded comparison report: {output}")
     for model_report in reports:

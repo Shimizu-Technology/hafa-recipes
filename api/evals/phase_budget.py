@@ -1,16 +1,28 @@
 """Cumulative $10 phase-wide hard cap and reservation ledger for Recipes Phase 2 evals.
 
-Every phase-2 evaluation entry point shares one canonical, lock-protected, atomically
-persisted ledger file (defaulting to ~/.local/state/hafa-recipes/recipes-p2-eval-budget.json).
-The ledger must be explicitly provisioned once via ``--init-ledger``; missing, corrupt,
-or integrity-mismatched ledgers fail closed before any paid call is dispatched.
+Every phase-2 evaluation entry point shares one hard-coded canonical, lock-protected,
+atomically persisted ledger under ``~/.local/state/hafa-recipes/`` (never overridable
+through environment variables or CLI flags for paid runs; tests inject a path strictly
+via the test-only ``_test_ledger_path`` constructor argument).
 
-Before any paid provider call, its worst-case cost (including full prompt, structured
-output schema, actual image dimensions and detail, cache-write ceiling, retries,
-transcription duration, and max configured frames/slides) is durably reserved and
-fsynced (file and parent directory). Any accounting surprise—including settling above a
-reservation—persists the observed cost plus a phase-wide halt flag and raises a terminal
-error.
+Three durable files live side-by-side in the state directory:
+1. ``recipes-p2-eval-budget.json`` — the cumulative ledger of runs and charges.
+2. ``recipes-p2-eval-budget.json.provisioned.json`` — a write-once provisioning record
+   (phase id, created_at, initial checksum) created with ``O_CREAT | O_EXCL``. Once it
+   exists, ``--init-ledger`` refuses to run again even if the ledger is missing or renamed.
+3. ``recipes-p2-eval-budget.json.control.json`` — a durable checksum chain, halt flag,
+   and cross-process in-flight barrier. Every reservation writes an in-flight entry before
+   provider dispatch and clears it only on durable settlement/unresolved completion.
+
+Manual reconciliation (never automatic reset):
+If the ledger is missing/replaced while a provisioning record exists, if a checksum/phase
+mismatch is detected, if a leftover in-flight entry remains after a crash or failed write,
+or if the phase is halted, all paid dispatches fail closed. To reconcile manually:
+1. Inspect ``recipes-p2-eval-budget.json.provisioned.json``, ``*.control.json``, and any
+   remaining ledger copy alongside the provider billing dashboard for the same time window.
+2. Account for all billed and unresolved spend against the $10 phase cap.
+3. Archive the reconciled state files out of ``~/.local/state/hafa-recipes/`` only after
+   verifying remaining phase headroom, and never auto-reset a live phase.
 """
 
 from __future__ import annotations
@@ -19,6 +31,7 @@ import argparse
 import base64
 import binascii
 import fcntl
+import hashlib
 import io
 import json
 import math
@@ -36,12 +49,35 @@ from uuid import uuid4
 from PIL import Image, UnidentifiedImageError
 
 PHASE_NAME = "recipes-p2"
-LEDGER_SCHEMA_VERSION = 2
+LEDGER_SCHEMA_VERSION = 3
+PROVISION_SCHEMA_VERSION = 1
+CONTROL_SCHEMA_VERSION = 1
 PHASE_HARD_CAP_MICROUSD = 10_000_000  # $10.00 hard cap across all phase-2 eval runs
-DEFAULT_LEDGER_PATH = (
-    Path.home() / ".local" / "state" / "hafa-recipes" / "recipes-p2-eval-budget.json"
-)
+LEDGER_FILENAME = "recipes-p2-eval-budget.json"
 LEDGER_ENV_VAR = "RECIPES_PHASE2_BUDGET_PATH"
+
+
+def _os_home_dir() -> Path:
+    """Resolve the OS user home directory without honoring HOME overrides on POSIX."""
+
+    try:
+        import pwd
+
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except Exception:
+        return Path.home()
+
+
+def default_ledger_path() -> Path:
+    """Return the single hard-coded canonical phase-2 ledger path across all worktrees."""
+
+    return (_os_home_dir() / ".local" / "state" / "hafa-recipes" / LEDGER_FILENAME).resolve(
+        strict=False
+    )
+
+
+DEFAULT_LEDGER_PATH = default_ledger_path()
+DEFAULT_STATE_DIR = DEFAULT_LEDGER_PATH.parent
 
 FRAMING_TOKENS = 2_000
 DEFAULT_VISION_PATCH_MULTIPLIER = Decimal("2.5")
@@ -117,8 +153,13 @@ DEFAULT_MODEL_PRICING: dict[str, dict[str, Any]] = {
     },
 }
 
+# Explicit map of documented model aliases -> canonical destination model IDs.
+# Dated snapshots (`<canonical>-YYYY-MM-DD`) also normalize explicitly to `<canonical>`.
+DOCUMENTED_MODEL_ALIASES: dict[str, tuple[str, ...]] = {}
+
 _DATE_SNAPSHOT_SUFFIX = re.compile(r"-[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _DATA_IMAGE_URL_PATTERN = re.compile(r"^data:image/[a-zA-Z0-9.+-]+;base64,(.+)$", re.DOTALL)
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _ALLOWED_KINDS = frozenset({"model", "vision", "transcription"})
 _ALLOWED_STATUSES = frozenset({"reserved", "settled", "unresolved"})
 
@@ -147,6 +188,14 @@ class BudgetRecordError(PhaseBudgetError):
     """Raised when the cumulative spend/reservation ledger is missing, corrupt, or unwritable."""
 
 
+class BudgetReconciliationError(BudgetHaltedError, BudgetRecordError):
+    """Raised when durable budget state is missing, replaced, tampered, or still in-flight."""
+
+
+class BudgetModelMismatchError(BudgetHaltedError, BudgetPricingError):
+    """Raised when the provider's served model or billing tier does not match the reserved route."""
+
+
 def format_usd(microusd: int) -> str:
     """Format integer microUSD with six decimal places for exact reporting."""
 
@@ -163,13 +212,44 @@ def _resolve_absolute_ledger_path(raw: str | Path, *, source: str) -> Path:
     return candidate.resolve(strict=False)
 
 
-def default_ledger_path() -> Path:
-    """Resolve the single canonical phase-2 ledger path across worktrees and entry points."""
+def assert_safe_report_output_path(
+    output_path: Path,
+    ledger: PhaseBudgetLedger | None = None,
+) -> Path:
+    """Refuse CLI report paths that target the canonical state directory or ledger/control files."""
 
-    override = os.environ.get(LEDGER_ENV_VAR, "").strip()
-    if override:
-        return _resolve_absolute_ledger_path(override, source=LEDGER_ENV_VAR)
-    return DEFAULT_LEDGER_PATH.resolve(strict=False)
+    resolved = Path(output_path).expanduser().resolve(strict=False)
+    canonical_dir = default_ledger_path().parent.resolve(strict=False)
+    if resolved == canonical_dir or canonical_dir in resolved.parents:
+        raise BudgetRecordError(
+            f"Refusing to write report inside protected phase budget state directory ({canonical_dir})"
+        )
+    protected: list[Path] = []
+    if ledger is not None:
+        protected.extend(ledger.protected_paths())
+    else:
+        canon = default_ledger_path()
+        protected.extend(
+            (
+                canon,
+                canon.with_name(f"{canon.name}.lock"),
+                canon.with_name(f"{canon.name}.provisioned.json"),
+                canon.with_name(f"{canon.name}.control.json"),
+            )
+        )
+    for target in protected:
+        resolved_target = target.resolve(strict=False)
+        if resolved == resolved_target:
+            raise BudgetRecordError(
+                f"Refusing to write report over protected budget path ({resolved_target})"
+            )
+    if ledger is not None:
+        ledger_parent = ledger.path.parent.resolve(strict=False)
+        if resolved.parent == ledger_parent and resolved.name.startswith(f"{ledger.path.name}"):
+            raise BudgetRecordError(
+                f"Refusing to write report to budget control namespace ({resolved})"
+            )
+    return resolved
 
 
 def _utc_now() -> str:
@@ -244,6 +324,103 @@ def _configured_model_pricing() -> Mapping[str, Mapping[str, Any]]:
         return {}
 
 
+def alias_destinations(
+    model: str,
+    *,
+    aliases: Mapping[str, tuple[str, ...] | str] | None = None,
+) -> tuple[str, ...]:
+    """Resolve a model or documented alias to its canonical destination model IDs."""
+
+    if type(model) is not str or not model.strip():
+        raise BudgetPricingError("Model name must be a non-empty string")
+    cleaned = model.strip()
+    alias_table = DOCUMENTED_MODEL_ALIASES if aliases is None else aliases
+    if cleaned in alias_table:
+        raw_targets = alias_table[cleaned]
+        targets = (raw_targets,) if isinstance(raw_targets, str) else tuple(raw_targets)
+        normalized_targets: list[str] = []
+        for target in targets:
+            if type(target) is not str or not target.strip():
+                raise BudgetPricingError(f"Invalid alias destination for {cleaned!r}")
+            normalized_targets.append(_DATE_SNAPSHOT_SUFFIX.sub("", target.strip()))
+        if not normalized_targets:
+            raise BudgetPricingError(f"Alias {cleaned!r} has no destinations")
+        return tuple(dict.fromkeys(normalized_targets))
+    stripped = _DATE_SNAPSHOT_SUFFIX.sub("", cleaned)
+    if not stripped:
+        raise BudgetPricingError(f"Invalid model identifier: {model!r}")
+    if stripped in alias_table:
+        return alias_destinations(stripped, aliases=alias_table)
+    return (stripped,)
+
+
+def normalize_model_identity(
+    model: object,
+    *,
+    aliases: Mapping[str, tuple[str, ...] | str] | None = None,
+) -> str:
+    """Normalize a concrete or dated-snapshot served model ID to a single canonical identity."""
+
+    if type(model) is not str or not model.strip():
+        raise BudgetPricingError("Served model name must be a non-empty string")
+    destinations = alias_destinations(model, aliases=aliases)
+    if len(destinations) != 1:
+        raise BudgetPricingError(
+            f"Served model {model!r} maps to multiple ambiguous destinations: {destinations}"
+        )
+    return destinations[0]
+
+
+def verify_served_route(
+    reserved_model: str,
+    reserved_tier: str | None,
+    *,
+    reported_model: object,
+    reported_tier: object,
+    aliases: Mapping[str, tuple[str, ...] | str] | None = None,
+) -> tuple[str, str]:
+    """Verify the provider's returned model and billing tier match the reserved route."""
+
+    expected_tier = _validate_billing_tier(reserved_tier)
+    try:
+        served_tier = _validate_billing_tier(reported_tier)
+    except BudgetPricingError as exc:
+        raise BudgetModelMismatchError(
+            f"Served billing tier {reported_tier!r} does not match reserved tier {expected_tier!r}"
+        ) from exc
+    if served_tier != expected_tier:
+        raise BudgetModelMismatchError(
+            f"Served billing tier {served_tier!r} does not match reserved tier {expected_tier!r}"
+        )
+
+    if type(reported_model) is not str or not reported_model.strip():
+        raise BudgetModelMismatchError(
+            f"Provider response omitted served model for reserved route {reserved_model!r}"
+        )
+
+    reserved_clean = reserved_model.strip()
+    reported_clean = reported_model.strip()
+    alias_table = DOCUMENTED_MODEL_ALIASES if aliases is None else aliases
+
+    # If the caller explicitly pinned a dated snapshot, require that exact snapshot back.
+    if _DATE_SNAPSHOT_SUFFIX.search(reserved_clean) and reserved_clean not in alias_table:
+        if reported_clean != reserved_clean:
+            raise BudgetModelMismatchError(
+                f"Served model {reported_clean!r} does not match pinned snapshot {reserved_clean!r}"
+            )
+        return _DATE_SNAPSHOT_SUFFIX.sub("", reported_clean), served_tier
+
+    allowed_destinations = set(alias_destinations(reserved_clean, aliases=alias_table))
+    served_destinations = set(alias_destinations(reported_clean, aliases=alias_table))
+    if len(served_destinations) != 1 or not served_destinations.issubset(allowed_destinations):
+        raise BudgetModelMismatchError(
+            f"Served model {reported_clean!r} does not match reserved route {reserved_clean!r} "
+            f"(allowed: {sorted(allowed_destinations)})"
+        )
+    served_canonical = next(iter(served_destinations))
+    return served_canonical, served_tier
+
+
 def _lookup_pricing_entry(
     model: str,
     table: Mapping[str, Mapping[str, Any]],
@@ -256,22 +433,12 @@ def _lookup_pricing_entry(
     return None
 
 
-def resolve_model_pricing(
-    model: str,
+def _resolve_single_model_pricing(
+    normalized: str,
     *,
     kind: Literal["model", "vision", "transcription"],
-    billing_tier: str | None = "standard",
     pricing: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Decimal]:
-    """Resolve and validate pricing rates for one supported model; unknown models/tiers fail closed."""
-
-    if type(model) is not str or not model.strip():
-        raise BudgetPricingError("Model name must be a non-empty string")
-    if kind not in _ALLOWED_KINDS:
-        raise BudgetPricingError(f"Unsupported budget call kind: {kind!r}")
-    _validate_billing_tier(billing_tier)
-
-    normalized = model.strip()
     source_table = pricing if pricing is not None else _configured_model_pricing()
     configured_match = _lookup_pricing_entry(normalized, source_table)
     floor_match = _lookup_pricing_entry(normalized, DEFAULT_MODEL_PRICING)
@@ -356,6 +523,38 @@ def resolve_model_pricing(
         "cache_write_per_million": max(cache_write_rate, input_rate),
         "output_per_million": output_rate,
         "vision_patch_multiplier": vision_multiplier,
+    }
+
+
+def resolve_model_pricing(
+    model: str,
+    *,
+    kind: Literal["model", "vision", "transcription"],
+    billing_tier: str | None = "standard",
+    pricing: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Decimal]:
+    """Resolve pricing rates for a model or documented alias (max across alias destinations)."""
+
+    if type(model) is not str or not model.strip():
+        raise BudgetPricingError("Model name must be a non-empty string")
+    if kind not in _ALLOWED_KINDS:
+        raise BudgetPricingError(f"Unsupported budget call kind: {kind!r}")
+    _validate_billing_tier(billing_tier)
+
+    destinations = alias_destinations(model)
+    resolved_list = [
+        _resolve_single_model_pricing(dest, kind=kind, pricing=pricing) for dest in destinations
+    ]
+    if len(resolved_list) == 1:
+        return resolved_list[0]
+    if kind == "transcription":
+        return {"audio_per_minute": max(r["audio_per_minute"] for r in resolved_list)}
+    return {
+        "input_per_million": max(r["input_per_million"] for r in resolved_list),
+        "cached_input_per_million": max(r["cached_input_per_million"] for r in resolved_list),
+        "cache_write_per_million": max(r["cache_write_per_million"] for r in resolved_list),
+        "output_per_million": max(r["output_per_million"] for r in resolved_list),
+        "vision_patch_multiplier": max(r["vision_patch_multiplier"] for r in resolved_list),
     }
 
 
@@ -879,7 +1078,7 @@ class ChargeReservation:
 
 @dataclass(frozen=True)
 class BudgetSnapshot:
-    """Current cumulative phase spend, halt state, and remaining headroom."""
+    """Current cumulative phase spend, halt state, in-flight barrier, and remaining headroom."""
 
     ledger_path: str
     hard_cap_microusd: int
@@ -893,6 +1092,9 @@ class BudgetSnapshot:
     runs_recorded: int
     halted: bool = False
     halt_reason: str | None = None
+    in_flight_reservations: int = 0
+    reconciliation_required: bool = False
+    phase_id: str | None = None
 
 
 class _CallLease:
@@ -925,64 +1127,115 @@ class _CallLease:
 
     def settle_model_usage(
         self,
-        model: str,
+        model: object,
         *,
         input_tokens: int | None,
         cached_input_tokens: int | None,
         output_tokens: int | None,
         cache_write_input_tokens: int | None = None,
-        billing_tier: str | None = "standard",
+        billing_tier: object = None,
     ) -> int:
-        cost = actual_model_call_microusd(
-            model,
-            input_tokens=input_tokens,
-            cached_input_tokens=cached_input_tokens,
-            output_tokens=output_tokens,
-            cache_write_input_tokens=cache_write_input_tokens,
-            billing_tier=billing_tier,
-            pricing=self._pricing,
-        )
-        return self.settle_actual(cost)
+        if self.settled:
+            raise BudgetRecordError("Charge was already settled")
+        try:
+            cost = self._ledger.settle_model_call(
+                self.reservation,
+                reported_model=model,
+                input_tokens=input_tokens,
+                cached_input_tokens=cached_input_tokens,
+                output_tokens=output_tokens,
+                cache_write_input_tokens=cache_write_input_tokens,
+                reported_tier=billing_tier,
+                pricing=self._pricing,
+            )
+        except BudgetModelMismatchError:
+            self.settled = True
+            self.actual_microusd = self.reservation.reserved_microusd
+            raise
+        except BudgetOverrunError:
+            self.settled = True
+            raise
+        except BudgetPricingError:
+            self.settled = True
+            raise
+        self.settled = True
+        self.actual_microusd = cost
+        return cost
 
     def settle_transcription_usage(
         self,
-        model: str,
+        model: object,
         *,
         audio_seconds: float | None,
-        billing_tier: str | None = "standard",
+        billing_tier: object = None,
     ) -> int:
-        cost = actual_transcription_call_microusd(
-            model,
-            audio_seconds=audio_seconds,
-            billing_tier=billing_tier,
-            pricing=self._pricing,
-        )
-        return self.settle_actual(cost)
+        if self.settled:
+            raise BudgetRecordError("Charge was already settled")
+        try:
+            cost = self._ledger.settle_transcription_call(
+                self.reservation,
+                reported_model=model,
+                audio_seconds=audio_seconds,
+                reported_tier=billing_tier,
+                pricing=self._pricing,
+            )
+        except BudgetModelMismatchError:
+            self.settled = True
+            self.actual_microusd = self.reservation.reserved_microusd
+            raise
+        except BudgetOverrunError:
+            self.settled = True
+            raise
+        except BudgetPricingError:
+            self.settled = True
+            raise
+        self.settled = True
+        self.actual_microusd = cost
+        return cost
 
 
 class PhaseBudgetLedger:
-    """Lock-protected cumulative spend and reservation ledger shared by all phase-2 evals."""
+    """Lock-protected cumulative spend, provisioning record, and cross-process barrier."""
 
     def __init__(
         self,
-        path: Path | None = None,
         *,
         hard_cap_microusd: int = PHASE_HARD_CAP_MICROUSD,
+        _test_ledger_path: Path | None = None,
     ) -> None:
         if type(hard_cap_microusd) is not int or not 1 <= hard_cap_microusd <= PHASE_HARD_CAP_MICROUSD:
             raise ValueError(
                 f"hard_cap_microusd must be an integer in [1, {PHASE_HARD_CAP_MICROUSD}]"
             )
-        self.path = (
-            _resolve_absolute_ledger_path(path, source="budget ledger path")
-            if path is not None
-            else default_ledger_path()
-        )
+        if _test_ledger_path is not None:
+            self.path = _resolve_absolute_ledger_path(
+                _test_ledger_path, source="_test_ledger_path"
+            )
+        else:
+            if os.environ.get(LEDGER_ENV_VAR, "").strip():
+                raise BudgetRecordError(
+                    f"{LEDGER_ENV_VAR} is not allowed; paid evals always use the single canonical "
+                    f"phase ledger at {default_ledger_path()}"
+                )
+            self.path = default_ledger_path()
         self.hard_cap_microusd = hard_cap_microusd
 
     @property
     def _lock_path(self) -> Path:
         return self.path.with_name(f"{self.path.name}.lock")
+
+    @property
+    def _provision_path(self) -> Path:
+        return self.path.with_name(f"{self.path.name}.provisioned.json")
+
+    @property
+    def _control_path(self) -> Path:
+        return self.path.with_name(f"{self.path.name}.control.json")
+
+    def protected_paths(self) -> tuple[Path, ...]:
+        """Return every ledger and control path that reports must never target."""
+
+        return (self.path, self._lock_path, self._provision_path, self._control_path)
 
     @contextmanager
     def _locked(self, *, create_parent: bool = False) -> Iterator[None]:
@@ -1011,10 +1264,62 @@ class PhaseBudgetLedger:
             finally:
                 os.close(lock_fd)
 
-    def _empty_ledger(self) -> dict[str, Any]:
+    def _atomic_write_text(self, target: Path, payload: str) -> None:
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp:
+                tmp_path = Path(tmp.name)
+                tmp.write(payload)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp_path, target)
+            tmp_path = None
+            _fsync_directory(target.parent)
+        except OSError as exc:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise BudgetRecordError(f"Could not persist budget file {target.name}: {exc}") from exc
+
+    def _write_once_json(self, target: Path, obj: dict[str, Any]) -> None:
+        payload = (json.dumps(obj, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        try:
+            fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o444)
+        except FileExistsError as exc:
+            raise BudgetRecordError(
+                f"Durable provisioning record already exists at {target}; refusing to reinitialize. "
+                "Perform explicit manual reconciliation before starting a new phase."
+            ) from exc
+        except OSError as exc:
+            raise BudgetRecordError(f"Could not create provisioning record: {exc}") from exc
+        try:
+            os.write(fd, payload)
+            os.fsync(fd)
+        except OSError as exc:
+            raise BudgetRecordError(f"Could not write provisioning record: {exc}") from exc
+        finally:
+            os.close(fd)
+        try:
+            _fsync_directory(target.parent)
+        except OSError as exc:
+            raise BudgetRecordError(f"Could not fsync provisioning directory: {exc}") from exc
+
+    def _empty_ledger(self, *, phase_id: str, created_at: str) -> dict[str, Any]:
         return {
             "schema_version": LEDGER_SCHEMA_VERSION,
             "phase": PHASE_NAME,
+            "phase_id": phase_id,
+            "created_at": created_at,
+            "sequence": 0,
             "hard_cap_microusd": self.hard_cap_microusd,
             "halted": False,
             "halt_reason": None,
@@ -1029,15 +1334,111 @@ class PhaseBudgetLedger:
         }
 
     def init_ledger(self) -> BudgetSnapshot:
-        """Explicit one-time provisioning for the canonical phase ledger; refuses if one exists."""
+        """Explicit one-time provisioning for the canonical phase ledger; refuses once provisioned."""
 
         with self._locked(create_parent=True):
-            if self.path.exists():
-                raise BudgetRecordError(
-                    f"Budget ledger already exists at {self.path}; refusing to reinitialize"
+            for existing in (self._provision_path, self.path, self._control_path):
+                if existing.exists():
+                    raise BudgetRecordError(
+                        f"Budget state already exists at {existing}; refusing to reinitialize. "
+                        "If the ledger was renamed or removed, perform explicit manual "
+                        "reconciliation against provider billing."
+                    )
+            phase_id = uuid4().hex
+            created_at = _utc_now()
+            data = self._empty_ledger(phase_id=phase_id, created_at=created_at)
+            ledger_payload = json.dumps(data, indent=2, sort_keys=True) + "\n"
+            ledger_sha256 = hashlib.sha256(ledger_payload.encode("utf-8")).hexdigest()
+
+            provision_record = {
+                "schema_version": PROVISION_SCHEMA_VERSION,
+                "phase": PHASE_NAME,
+                "phase_id": phase_id,
+                "ledger_path": str(self.path),
+                "hard_cap_microusd": self.hard_cap_microusd,
+                "created_at": created_at,
+                "initial_ledger_sha256": ledger_sha256,
+            }
+            self._write_once_json(self._provision_path, provision_record)
+            self._atomic_write_text(self.path, ledger_payload)
+            control = {
+                "schema_version": CONTROL_SCHEMA_VERSION,
+                "phase": PHASE_NAME,
+                "phase_id": phase_id,
+                "created_at": created_at,
+                "sequence": 0,
+                "charge_count": 0,
+                "ledger_sha256": ledger_sha256,
+                "prev_ledger_sha256": None,
+                "halted": False,
+                "halt_reason": None,
+                "halted_at": None,
+                "in_flight": {},
+            }
+            self._atomic_write_text(
+                self._control_path,
+                json.dumps(control, indent=2, sort_keys=True) + "\n",
+            )
+            return self._compute_snapshot(data, control)
+
+    def _validate_provision(self, prov: object) -> dict[str, Any]:
+        if not isinstance(prov, dict):
+            raise BudgetReconciliationError("Provisioning record root must be a JSON object")
+        if prov.get("schema_version") != PROVISION_SCHEMA_VERSION:
+            raise BudgetReconciliationError("Unsupported provisioning record schema_version")
+        if prov.get("phase") != PHASE_NAME:
+            raise BudgetReconciliationError("Provisioning record phase mismatch")
+        phase_id = prov.get("phase_id")
+        if not isinstance(phase_id, str) or not phase_id.strip():
+            raise BudgetReconciliationError("Provisioning record missing phase_id")
+        stored_cap = prov.get("hard_cap_microusd")
+        if type(stored_cap) is not int or not 1 <= stored_cap <= PHASE_HARD_CAP_MICROUSD:
+            raise BudgetReconciliationError("Provisioning record hard_cap_microusd is invalid")
+        created_at = prov.get("created_at")
+        if not isinstance(created_at, str) or not created_at.strip():
+            raise BudgetReconciliationError("Provisioning record missing created_at")
+        return prov
+
+    def _validate_control(self, control: object, *, expected_phase_id: str) -> dict[str, Any]:
+        if not isinstance(control, dict):
+            raise BudgetReconciliationError("Budget control record root must be a JSON object")
+        if control.get("schema_version") != CONTROL_SCHEMA_VERSION:
+            raise BudgetReconciliationError("Unsupported budget control schema_version")
+        if control.get("phase") != PHASE_NAME:
+            raise BudgetReconciliationError("Budget control record phase mismatch")
+        if control.get("phase_id") != expected_phase_id:
+            raise BudgetReconciliationError(
+                "Budget control record phase_id mismatch; explicit manual reconciliation required"
+            )
+        for field_name in ("sequence", "charge_count"):
+            val = control.get(field_name)
+            if type(val) is not int or val < 0:
+                raise BudgetReconciliationError(
+                    f"Budget control {field_name} must be a non-negative integer"
                 )
-            data = self._empty_ledger()
-            return self._save_locked(data)
+        ledger_sha = control.get("ledger_sha256")
+        if not isinstance(ledger_sha, str) or not _SHA256_HEX_RE.fullmatch(ledger_sha):
+            raise BudgetReconciliationError("Budget control ledger_sha256 is invalid")
+        halted = control.get("halted")
+        if type(halted) is not bool:
+            raise BudgetReconciliationError("Budget control halted flag must be a boolean")
+        in_flight = control.get("in_flight")
+        if not isinstance(in_flight, dict):
+            raise BudgetReconciliationError("Budget control in_flight must be a JSON object")
+        return control
+
+    def _persist_control_halt_locked(self, control: dict[str, Any] | None, reason: str) -> None:
+        if control is None or not self._control_path.exists():
+            return
+        now = _utc_now()
+        updated = dict(control)
+        updated["halted"] = True
+        updated["halt_reason"] = (reason or "reconciliation_halt")[:500]
+        updated["halted_at"] = updated.get("halted_at") or now
+        self._atomic_write_text(
+            self._control_path,
+            json.dumps(updated, indent=2, sort_keys=True) + "\n",
+        )
 
     def _validate_ledger(self, data: object) -> dict[str, Any]:
         if not isinstance(data, dict):
@@ -1046,6 +1447,12 @@ class PhaseBudgetLedger:
             raise BudgetRecordError("Unsupported budget ledger schema_version")
         if data.get("phase") != PHASE_NAME:
             raise BudgetRecordError("Budget ledger phase mismatch")
+        phase_id = data.get("phase_id")
+        if not isinstance(phase_id, str) or not phase_id.strip():
+            raise BudgetRecordError("Budget ledger missing phase_id")
+        seq = data.get("sequence")
+        if type(seq) is not int or seq < 0:
+            raise BudgetRecordError("Budget ledger sequence must be a non-negative integer")
         stored_cap = data.get("hard_cap_microusd")
         if type(stored_cap) is not int or not 1 <= stored_cap <= PHASE_HARD_CAP_MICROUSD:
             raise BudgetRecordError("Budget ledger hard_cap_microusd is invalid")
@@ -1140,20 +1547,99 @@ class PhaseBudgetLedger:
             )
         return data
 
-    def _load_locked(self) -> dict[str, Any]:
-        if not self.path.exists():
+    def _load_locked(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        ledger_exists = self.path.exists()
+        prov_exists = self._provision_path.exists()
+        control_exists = self._control_path.exists()
+
+        if not ledger_exists and not prov_exists and not control_exists:
             raise BudgetRecordError(
                 f"Budget ledger missing at {self.path}; initialize it once with --init-ledger "
                 "before running evals"
             )
-        try:
-            raw = self.path.read_text(encoding="utf-8")
-            parsed = json.loads(raw)
-        except (OSError, json.JSONDecodeError) as exc:
-            raise BudgetRecordError(f"Could not read budget ledger: {exc}") from exc
-        return self._validate_ledger(parsed)
 
-    def _compute_snapshot(self, data: dict[str, Any]) -> BudgetSnapshot:
+        if not prov_exists:
+            raise BudgetRecordError(
+                f"Durable provisioning record missing at {self._provision_path} for existing "
+                "budget state; explicit manual reconciliation required"
+            )
+
+        try:
+            prov = self._validate_provision(
+                json.loads(self._provision_path.read_text(encoding="utf-8"))
+            )
+        except BudgetReconciliationError:
+            raise
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BudgetReconciliationError(f"Could not read provisioning record: {exc}") from exc
+
+        control: dict[str, Any] | None = None
+        if control_exists:
+            try:
+                control = self._validate_control(
+                    json.loads(self._control_path.read_text(encoding="utf-8")),
+                    expected_phase_id=prov["phase_id"],
+                )
+            except BudgetReconciliationError:
+                raise
+            except (OSError, json.JSONDecodeError) as exc:
+                raise BudgetReconciliationError(
+                    f"Could not read budget control record: {exc}"
+                ) from exc
+
+        if not ledger_exists:
+            reason = (
+                f"Budget ledger missing at {self.path} while provisioning record exists "
+                f"(phase_id={prov['phase_id']}); phase halted pending explicit manual reconciliation"
+            )
+            self._persist_control_halt_locked(control, reason)
+            raise BudgetReconciliationError(reason)
+
+        if control is None:
+            raise BudgetReconciliationError(
+                f"Budget control record missing at {self._control_path} while provisioning record "
+                "exists; phase halted pending explicit manual reconciliation"
+            )
+
+        try:
+            raw_bytes = self.path.read_bytes()
+            actual_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+            data = self._validate_ledger(parsed)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, BudgetRecordError) as exc:
+            reason = (
+                f"Budget ledger integrity mismatch or unreadable state ({exc}); "
+                "phase halted pending explicit manual reconciliation"
+            )
+            self._persist_control_halt_locked(control, reason)
+            raise BudgetReconciliationError(reason) from exc
+
+        if (
+            data["phase_id"] != prov["phase_id"]
+            or data["sequence"] != control["sequence"]
+            or data["charge_count"] != control["charge_count"]
+            or actual_sha256 != control["ledger_sha256"]
+        ):
+            reason = (
+                "Budget ledger integrity mismatch against durable provisioning/control record "
+                "(ledger replaced, rolled back, or modified out-of-band); "
+                "phase halted pending explicit manual reconciliation"
+            )
+            self._persist_control_halt_locked(control, reason)
+            raise BudgetReconciliationError(reason)
+
+        if control["halted"] and not data["halted"]:
+            data["halted"] = True
+            data["halt_reason"] = control.get("halt_reason") or "control_halt"
+            data["halted_at"] = control.get("halted_at") or _utc_now()
+
+        return data, control
+
+    def _compute_snapshot(
+        self,
+        data: dict[str, Any],
+        control: dict[str, Any] | None = None,
+    ) -> BudgetSnapshot:
         effective_cap = min(data["hard_cap_microusd"], self.hard_cap_microusd)
         settled = 0
         reserved = 0
@@ -1173,6 +1659,9 @@ class PhaseBudgetLedger:
                 active_count += 1
         effective_committed = settled + reserved
         remaining = max(0, effective_cap - effective_committed)
+        in_flight_count = len((control or {}).get("in_flight") or {})
+        halted = bool(data.get("halted", False) or (control or {}).get("halted", False))
+        halt_reason = (control or {}).get("halt_reason") or data.get("halt_reason")
         return BudgetSnapshot(
             ledger_path=str(self.path),
             hard_cap_microusd=effective_cap,
@@ -1184,12 +1673,15 @@ class PhaseBudgetLedger:
             unresolved_charges=unresolved_count,
             active_reservations=active_count,
             runs_recorded=len(data["runs"]),
-            halted=bool(data.get("halted", False)),
-            halt_reason=data.get("halt_reason"),
+            halted=halted,
+            halt_reason=halt_reason,
+            in_flight_reservations=in_flight_count,
+            reconciliation_required=halted or in_flight_count > 0,
+            phase_id=data.get("phase_id"),
         )
 
-    def _save_locked(self, data: dict[str, Any]) -> BudgetSnapshot:
-        snap = self._compute_snapshot(data)
+    def _save_locked(self, data: dict[str, Any], control: dict[str, Any]) -> BudgetSnapshot:
+        snap = self._compute_snapshot(data, control)
         data["hard_cap_microusd"] = snap.hard_cap_microusd
         data["charge_count"] = len(data["charges"])
         data["settled_microusd"] = snap.settled_microusd
@@ -1197,49 +1689,63 @@ class PhaseBudgetLedger:
         data["effective_committed_microusd"] = snap.effective_committed_microusd
         data["remaining_microusd"] = snap.remaining_microusd
         payload = json.dumps(data, indent=2, sort_keys=True) + "\n"
-        tmp_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.path.parent,
-                prefix=f".{self.path.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as tmp:
-                tmp_path = Path(tmp.name)
-                tmp.write(payload)
-                tmp.flush()
-                os.fsync(tmp.fileno())
-            os.replace(tmp_path, self.path)
-            tmp_path = None
-            _fsync_directory(self.path.parent)
-        except OSError as exc:
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            raise BudgetRecordError(f"Could not persist budget ledger: {exc}") from exc
-        return snap
+        new_sha256 = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+        self._atomic_write_text(self.path, payload)
+
+        updated_control = dict(control)
+        updated_control["prev_ledger_sha256"] = control.get("ledger_sha256")
+        updated_control["ledger_sha256"] = new_sha256
+        updated_control["sequence"] = data["sequence"]
+        updated_control["charge_count"] = data["charge_count"]
+        updated_control["halted"] = bool(data["halted"] or control.get("halted", False))
+        updated_control["halt_reason"] = data.get("halt_reason") or control.get("halt_reason")
+        updated_control["halted_at"] = data.get("halted_at") or control.get("halted_at")
+        self._atomic_write_text(
+            self._control_path,
+            json.dumps(updated_control, indent=2, sort_keys=True) + "\n",
+        )
+        control.clear()
+        control.update(updated_control)
+        return self._compute_snapshot(data, control)
+
+    def _persist_halt_if_initialized(self, reason: str) -> None:
+        """Persist a phase halt when budget state is already provisioned and writable."""
+
+        if not self._provision_path.exists() and not self._control_path.exists():
+            return
+        self.halt_phase(reason)
 
     def snapshot(self) -> BudgetSnapshot:
-        """Read current cumulative spend, active/unresolved reservations, halt state, and headroom."""
+        """Read current cumulative spend, reservations, in-flight barrier, halt state, and headroom."""
 
         with self._locked():
-            data = self._load_locked()
-            return self._compute_snapshot(data)
+            data, control = self._load_locked()
+            return self._compute_snapshot(data, control)
 
     def halt_phase(self, reason: str) -> BudgetSnapshot:
-        """Durably halt the entire phase budget ledger after an accounting surprise."""
+        """Durably halt the entire phase budget ledger and control record."""
 
+        cleaned_reason = (reason or "accounting_halt")[:500]
         with self._locked():
-            data = self._load_locked()
+            try:
+                data, control = self._load_locked()
+            except BudgetReconciliationError:
+                # If control exists while ledger is missing/tampered, still persist halt in control.
+                if self._control_path.exists():
+                    raw_control = json.loads(self._control_path.read_text(encoding="utf-8"))
+                    if isinstance(raw_control, dict):
+                        self._persist_control_halt_locked(raw_control, cleaned_reason)
+                raise
             now = _utc_now()
+            data["sequence"] += 1
             data["halted"] = True
-            data["halt_reason"] = (reason or "accounting_halt")[:500]
+            data["halt_reason"] = cleaned_reason
             data["halted_at"] = data.get("halted_at") or now
-            return self._save_locked(data)
+            control["halted"] = True
+            control["halt_reason"] = cleaned_reason
+            control["halted_at"] = control.get("halted_at") or now
+            return self._save_locked(data, control)
 
     def record_pre_run_estimate(
         self,
@@ -1257,20 +1763,28 @@ class PhaseBudgetLedger:
 
         resolved_run_id = run_id or uuid4().hex
         with self._locked():
-            data = self._load_locked()
-            if not dry_run and data["halted"]:
-                raise BudgetHaltedError(
-                    f"Phase budget ledger is halted ({data['halt_reason']}); refusing to start paid run."
+            data, control = self._load_locked()
+            if not dry_run and control["in_flight"]:
+                pending = ", ".join(sorted(control["in_flight"]))
+                raise BudgetReconciliationError(
+                    f"Previous reservation(s) still in-flight ({pending}); refusing to start paid run "
+                    "until explicit manual reconciliation."
                 )
-            snap = self._compute_snapshot(data)
+            if not dry_run and (data["halted"] or control["halted"]):
+                reason = control.get("halt_reason") or data.get("halt_reason")
+                raise BudgetHaltedError(
+                    f"Phase budget ledger is halted ({reason}); refusing to start paid run."
+                )
+            snap = self._compute_snapshot(data, control)
             record = estimate.to_record(
                 run_id=resolved_run_id,
                 remaining_before_microusd=snap.remaining_microusd,
-                halted=snap.halted,
+                halted=snap.halted or snap.in_flight_reservations > 0,
                 dry_run=dry_run,
             )
             data["runs"].append(record)
-            self._save_locked(data)
+            data["sequence"] += 1
+            self._save_locked(data, control)
             return record
 
     def require_estimate_fits_headroom(self, estimate_record: dict[str, Any]) -> None:
@@ -1296,17 +1810,29 @@ class PhaseBudgetLedger:
         entry_point: str,
         pricing: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> ChargeReservation:
-        """Durably reserve worst-case cost before a provider call or fail closed."""
+        """Durably write a reservation and in-flight barrier before provider dispatch."""
 
-        reserved_microusd = spec.worst_case_microusd(pricing=pricing)
+        try:
+            reserved_microusd = spec.worst_case_microusd(pricing=pricing)
+        except BudgetPricingError as exc:
+            self._persist_halt_if_initialized(f"Pricing failure before dispatch: {exc}")
+            raise
+
         with self._locked():
-            data = self._load_locked()
-            if data["halted"]:
+            data, control = self._load_locked()
+            if control["in_flight"]:
+                pending = ", ".join(sorted(control["in_flight"]))
+                raise BudgetReconciliationError(
+                    f"Refusing {spec.kind} call ({spec.model}): previous reservation(s) still "
+                    f"in-flight ({pending}); explicit manual reconciliation required."
+                )
+            if data["halted"] or control["halted"]:
+                reason = control.get("halt_reason") or data.get("halt_reason")
                 raise BudgetHaltedError(
                     f"Refusing {spec.kind} call ({spec.model}): phase budget ledger is halted "
-                    f"({data['halt_reason']})."
+                    f"({reason})."
                 )
-            snap = self._compute_snapshot(data)
+            snap = self._compute_snapshot(data, control)
             if snap.effective_committed_microusd + reserved_microusd > snap.hard_cap_microusd:
                 raise BudgetCapExceededError(
                     f"Refusing {spec.kind} call ({spec.model}): worst-case reservation "
@@ -1340,7 +1866,21 @@ class PhaseBudgetLedger:
                     "error_code": None,
                 }
             )
-            self._save_locked(data)
+            data["sequence"] += 1
+            control["in_flight"] = {
+                **control["in_flight"],
+                charge_id: {
+                    "charge_id": charge_id,
+                    "run_id": run_id,
+                    "entry_point": entry_point,
+                    "kind": spec.kind,
+                    "model": spec.model,
+                    "reserved_microusd": reserved_microusd,
+                    "pid": os.getpid(),
+                    "created_at": now,
+                },
+            }
+            self._save_locked(data, control)
             return ChargeReservation(
                 charge_id=charge_id,
                 run_id=run_id,
@@ -1353,7 +1893,7 @@ class PhaseBudgetLedger:
         """Replace a pre-call reservation with exact observed billable cost; halt on any overrun."""
 
         with self._locked():
-            data = self._load_locked()
+            data, control = self._load_locked()
             target = next(
                 (item for item in data["charges"] if item.get("charge_id") == reservation.charge_id),
                 None,
@@ -1362,23 +1902,31 @@ class PhaseBudgetLedger:
                 raise BudgetRecordError(
                     f"Cannot settle unknown or already-finalized charge {reservation.charge_id}"
                 )
+            if reservation.charge_id not in control["in_flight"]:
+                raise BudgetReconciliationError(
+                    f"Missing in-flight barrier entry for charge {reservation.charge_id}; "
+                    "explicit manual reconciliation required"
+                )
 
             now = _utc_now()
             if type(actual_microusd) is not int or actual_microusd < 0:
                 target["status"] = "unresolved"
                 target["error_code"] = "invalid_actual_cost"
                 target["updated_at"] = now
+                data["sequence"] += 1
                 data["halted"] = True
                 data["halt_reason"] = f"Invalid actual cost for charge {reservation.charge_id}"
                 data["halted_at"] = data.get("halted_at") or now
-                self._save_locked(data)
+                control["in_flight"].pop(reservation.charge_id, None)
+                self._save_locked(data, control)
                 raise BudgetPricingError("actual_microusd must be a non-negative integer")
 
             reserved_microusd = target["reserved_microusd"]
             target["status"] = "settled"
             target["actual_microusd"] = actual_microusd
             target["updated_at"] = now
-            snap_after = self._compute_snapshot(data)
+            data["sequence"] += 1
+            snap_after = self._compute_snapshot(data, control)
 
             over_reservation = actual_microusd > reserved_microusd
             over_cap = snap_after.effective_committed_microusd > snap_after.hard_cap_microusd
@@ -1393,16 +1941,165 @@ class PhaseBudgetLedger:
                 data["halted"] = True
                 data["halt_reason"] = reason
                 data["halted_at"] = data.get("halted_at") or now
-                self._save_locked(data)
+                control["in_flight"].pop(reservation.charge_id, None)
+                self._save_locked(data, control)
                 raise BudgetOverrunError(reason)
 
             target["error_code"] = None
-            snap_saved = self._save_locked(data)
-            if data["halted"]:
-                raise BudgetHaltedError(
-                    f"Phase budget ledger is halted ({data['halt_reason']})"
-                )
+            control["in_flight"].pop(reservation.charge_id, None)
+            snap_saved = self._save_locked(data, control)
+            if data["halted"] or control["halted"]:
+                reason = control.get("halt_reason") or data.get("halt_reason")
+                raise BudgetHaltedError(f"Phase budget ledger is halted ({reason})")
             return snap_saved
+
+    def _settle_mismatch_at_worst_case(
+        self,
+        reservation: ChargeReservation,
+        *,
+        reason: str,
+        error_code: str = "served_route_mismatch",
+    ) -> None:
+        """Settle a mismatched route at its reserved worst case, persist halt, and clear barrier."""
+
+        with self._locked():
+            data, control = self._load_locked()
+            target = next(
+                (item for item in data["charges"] if item.get("charge_id") == reservation.charge_id),
+                None,
+            )
+            if target is None or target.get("status") != "reserved":
+                raise BudgetRecordError(
+                    f"Cannot finalize mismatched charge {reservation.charge_id}"
+                )
+            if reservation.charge_id not in control["in_flight"]:
+                raise BudgetReconciliationError(
+                    f"Missing in-flight barrier entry for charge {reservation.charge_id}; "
+                    "explicit manual reconciliation required"
+                )
+            now = _utc_now()
+            target["status"] = "settled"
+            target["actual_microusd"] = target["reserved_microusd"]
+            target["error_code"] = error_code[:64]
+            target["updated_at"] = now
+            data["sequence"] += 1
+            data["halted"] = True
+            data["halt_reason"] = reason[:500]
+            data["halted_at"] = data.get("halted_at") or now
+            control["halted"] = True
+            control["halt_reason"] = reason[:500]
+            control["halted_at"] = control.get("halted_at") or now
+            control["in_flight"].pop(reservation.charge_id, None)
+            self._save_locked(data, control)
+
+    def settle_model_call(
+        self,
+        reservation: ChargeReservation,
+        *,
+        reported_model: object,
+        input_tokens: int | None,
+        cached_input_tokens: int | None,
+        output_tokens: int | None,
+        cache_write_input_tokens: int | None = None,
+        reported_tier: object = None,
+        pricing: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> int:
+        """Verify served model/tier identity against the reserved route, then settle exact usage."""
+
+        try:
+            served_model, served_tier = verify_served_route(
+                reservation.spec.model,
+                reservation.spec.billing_tier,
+                reported_model=reported_model,
+                reported_tier=reported_tier,
+            )
+        except BudgetModelMismatchError as exc:
+            try:
+                self._settle_mismatch_at_worst_case(reservation, reason=str(exc))
+            except PhaseBudgetError as write_exc:
+                raise BudgetRecordError(
+                    f"{exc}; failed to persist mismatch settlement/halt: {write_exc}"
+                ) from exc
+            raise
+
+        try:
+            actual = actual_model_call_microusd(
+                served_model,
+                input_tokens=input_tokens,
+                cached_input_tokens=cached_input_tokens,
+                output_tokens=output_tokens,
+                cache_write_input_tokens=cache_write_input_tokens,
+                billing_tier=served_tier,
+                pricing=pricing,
+            )
+        except BudgetPricingError as exc:
+            try:
+                self.mark_unresolved(
+                    reservation,
+                    error_code=type(exc).__name__,
+                    halt_reason=str(exc),
+                )
+            except PhaseBudgetError as write_exc:
+                raise BudgetRecordError(
+                    f"{exc}; failed to persist pricing halt: {write_exc}"
+                ) from exc
+            raise
+
+        self.settle_call(reservation, actual_microusd=actual)
+        return actual
+
+    def settle_transcription_call(
+        self,
+        reservation: ChargeReservation,
+        *,
+        audio_seconds: float | None,
+        reported_model: object = None,
+        reported_tier: object = None,
+        pricing: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> int:
+        """Verify served transcription model/tier (when reported) and settle billed-second cost."""
+
+        effective_reported = (
+            reservation.spec.model if reported_model is None else reported_model
+        )
+        try:
+            served_model, served_tier = verify_served_route(
+                reservation.spec.model,
+                reservation.spec.billing_tier,
+                reported_model=effective_reported,
+                reported_tier=reported_tier,
+            )
+        except BudgetModelMismatchError as exc:
+            try:
+                self._settle_mismatch_at_worst_case(reservation, reason=str(exc))
+            except PhaseBudgetError as write_exc:
+                raise BudgetRecordError(
+                    f"{exc}; failed to persist mismatch settlement/halt: {write_exc}"
+                ) from exc
+            raise
+
+        try:
+            actual = actual_transcription_call_microusd(
+                served_model,
+                audio_seconds=audio_seconds,
+                billing_tier=served_tier,
+                pricing=pricing,
+            )
+        except BudgetPricingError as exc:
+            try:
+                self.mark_unresolved(
+                    reservation,
+                    error_code=type(exc).__name__,
+                    halt_reason=str(exc),
+                )
+            except PhaseBudgetError as write_exc:
+                raise BudgetRecordError(
+                    f"{exc}; failed to persist pricing halt: {write_exc}"
+                ) from exc
+            raise
+
+        self.settle_call(reservation, actual_microusd=actual)
+        return actual
 
     def mark_unresolved(
         self,
@@ -1414,7 +2111,7 @@ class PhaseBudgetLedger:
         """Keep a failed or unpriceable call's worst-case reservation permanently committed."""
 
         with self._locked():
-            data = self._load_locked()
+            data, control = self._load_locked()
             target = next(
                 (item for item in data["charges"] if item.get("charge_id") == reservation.charge_id),
                 None,
@@ -1432,7 +2129,12 @@ class PhaseBudgetLedger:
                 data["halted"] = True
                 data["halt_reason"] = halt_reason[:500]
                 data["halted_at"] = data.get("halted_at") or now
-            return self._save_locked(data)
+                control["halted"] = True
+                control["halt_reason"] = halt_reason[:500]
+                control["halted_at"] = control.get("halted_at") or now
+            data["sequence"] += 1
+            control["in_flight"].pop(reservation.charge_id, None)
+            return self._save_locked(data, control)
 
     @asynccontextmanager
     async def guarded_call(
@@ -1458,7 +2160,7 @@ class PhaseBudgetLedger:
             if not lease.settled:
                 halt_reason = (
                     str(exc)
-                    if isinstance(exc, (BudgetPricingError, BudgetHaltedError))
+                    if isinstance(exc, (BudgetPricingError, BudgetHaltedError, BudgetRecordError))
                     else None
                 )
                 try:
@@ -1467,9 +2169,11 @@ class PhaseBudgetLedger:
                         error_code=type(exc).__name__,
                         halt_reason=halt_reason,
                     )
-                except BudgetRecordError:
-                    if not isinstance(exc, BudgetRecordError):
-                        raise
+                except BaseException as record_exc:
+                    raise BudgetRecordError(
+                        f"Failed to record charge {reservation.charge_id} after "
+                        f"{type(exc).__name__}: {record_exc}"
+                    ) from exc
             raise
         if not lease.settled:
             reason = f"Provider call {reservation.charge_id} exited without settling actual cost"
@@ -1486,12 +2190,12 @@ def _cli() -> None:
     parser.add_argument(
         "--init-ledger",
         action="store_true",
-        help="Initialize the canonical phase budget ledger once (refuses if it already exists).",
+        help="Initialize the canonical phase budget ledger once (refuses if already provisioned).",
     )
     parser.add_argument(
         "--status",
         action="store_true",
-        help="Print current cumulative spend, reservations, halt state, and remaining headroom.",
+        help="Print current cumulative spend, reservations, in-flight barrier, halt state, and headroom.",
     )
     parser.add_argument(
         "--hard-cap-microusd",
@@ -1504,14 +2208,15 @@ def _cli() -> None:
         snap = ledger.init_ledger()
         print(
             f"Initialized canonical phase budget ledger at {snap.ledger_path} "
-            f"(hard_cap={format_usd(snap.hard_cap_microusd)})"
+            f"(phase_id={snap.phase_id}, hard_cap={format_usd(snap.hard_cap_microusd)})"
         )
         return
     snap = ledger.snapshot()
     print(
         f"Phase budget [{snap.ledger_path}]: cap={format_usd(snap.hard_cap_microusd)} "
         f"settled={format_usd(snap.settled_microusd)} reserved={format_usd(snap.reserved_microusd)} "
-        f"remaining={format_usd(snap.remaining_microusd)} halted={snap.halted}"
+        f"remaining={format_usd(snap.remaining_microusd)} in_flight={snap.in_flight_reservations} "
+        f"halted={snap.halted} reconciliation_required={snap.reconciliation_required}"
     )
 
 

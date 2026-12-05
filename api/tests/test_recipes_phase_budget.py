@@ -21,8 +21,10 @@ from evals.phase_budget import (
     PHASE_HARD_CAP_MICROUSD,
     BudgetCapExceededError,
     BudgetHaltedError,
+    BudgetModelMismatchError,
     BudgetOverrunError,
     BudgetPricingError,
+    BudgetReconciliationError,
     BudgetRecordError,
     CallBudgetSpec,
     ImageBudgetSpec,
@@ -30,6 +32,7 @@ from evals.phase_budget import (
     RunEstimate,
     actual_model_call_microusd,
     actual_transcription_call_microusd,
+    assert_safe_report_output_path,
     default_ledger_path,
     estimate_chat_request_budget_inputs,
     worst_case_model_call_microusd,
@@ -39,11 +42,15 @@ from evals.run_real_import_eval import (
     BudgetedExtractorGuard,
     RealImportRuntimeConfig,
     _BudgetStopSignal,
+    case_image_ceiling,
 )
 
 
 def _init_ledger(path: Path, *, hard_cap_microusd: int = PHASE_HARD_CAP_MICROUSD) -> PhaseBudgetLedger:
-    ledger = PhaseBudgetLedger(path, hard_cap_microusd=hard_cap_microusd)
+    ledger = PhaseBudgetLedger(
+        hard_cap_microusd=hard_cap_microusd,
+        _test_ledger_path=path,
+    )
     ledger.init_ledger()
     return ledger
 
@@ -58,26 +65,26 @@ def _png_data_url(width: int, height: int) -> str:
 
 def test_ledger_rejects_cap_above_phase_ten_dollar_limit(tmp_path: Path):
     with pytest.raises(ValueError, match="hard_cap_microusd"):
-        PhaseBudgetLedger(tmp_path / "budget.json", hard_cap_microusd=PHASE_HARD_CAP_MICROUSD + 1)
+        PhaseBudgetLedger(
+            hard_cap_microusd=PHASE_HARD_CAP_MICROUSD + 1,
+            _test_ledger_path=tmp_path / "budget.json",
+        )
 
     with pytest.raises(ValueError, match="hard_cap_microusd"):
-        PhaseBudgetLedger(tmp_path / "budget.json", hard_cap_microusd=0)
+        PhaseBudgetLedger(
+            hard_cap_microusd=0,
+            _test_ledger_path=tmp_path / "budget.json",
+        )
 
 
 def test_canonical_ledger_rejects_relative_paths_and_missing_ledger_and_reinit(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ):
     with pytest.raises(BudgetRecordError, match="absolute path"):
-        PhaseBudgetLedger(Path("relative/budget.json"))
-
-    monkeypatch.setenv(LEDGER_ENV_VAR, "relative-worktree-budget.json")
-    with pytest.raises(BudgetRecordError, match="absolute path"):
-        default_ledger_path()
-    monkeypatch.delenv(LEDGER_ENV_VAR)
+        PhaseBudgetLedger(_test_ledger_path=Path("relative/budget.json"))
 
     missing_path = tmp_path / "missing-ledger.json"
-    ledger = PhaseBudgetLedger(missing_path)
+    ledger = PhaseBudgetLedger(_test_ledger_path=missing_path)
     spec = CallBudgetSpec(
         kind="model",
         model="gpt-5.6-luna",
@@ -96,8 +103,88 @@ def test_canonical_ledger_rejects_relative_paths_and_missing_ledger_and_reinit(
     snap = ledger.init_ledger()
     assert snap.remaining_microusd == PHASE_HARD_CAP_MICROUSD
     assert snap.halted is False
+    assert snap.phase_id is not None
     with pytest.raises(BudgetRecordError, match="already exists"):
         ledger.init_ledger()
+
+
+def test_two_env_paths_cannot_create_two_budgets_and_reports_cannot_target_control_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    path_a = tmp_path / "budget-a.json"
+    path_b = tmp_path / "budget-b.json"
+
+    monkeypatch.setenv(LEDGER_ENV_VAR, str(path_a))
+    resolved_a = default_ledger_path()
+    with pytest.raises(BudgetRecordError, match=LEDGER_ENV_VAR):
+        PhaseBudgetLedger()
+
+    monkeypatch.setenv(LEDGER_ENV_VAR, str(path_b))
+    resolved_b = default_ledger_path()
+    with pytest.raises(BudgetRecordError, match=LEDGER_ENV_VAR):
+        PhaseBudgetLedger()
+
+    # Even changing HOME cannot split the canonical path on POSIX.
+    monkeypatch.delenv(LEDGER_ENV_VAR)
+    monkeypatch.setenv("HOME", str(tmp_path / "fake-home-1"))
+    home_a = default_ledger_path()
+    monkeypatch.setenv("HOME", str(tmp_path / "fake-home-2"))
+    home_b = default_ledger_path()
+
+    assert resolved_a == resolved_b == home_a == home_b
+    assert resolved_a.parts[-4:] == (".local", "state", "hafa-recipes", "recipes-p2-eval-budget.json")
+    assert not path_a.exists()
+    assert not path_b.exists()
+
+    # CLI report output paths must never target the ledger, control files, or canonical state dir.
+    ledger = _init_ledger(tmp_path / "protected-ledger.json")
+    for forbidden in ledger.protected_paths():
+        with pytest.raises(BudgetRecordError, match="Refusing to write report"):
+            assert_safe_report_output_path(forbidden, ledger)
+    with pytest.raises(BudgetRecordError, match="protected phase budget state directory"):
+        assert_safe_report_output_path(default_ledger_path().parent / "report.json", ledger)
+    # Normal report path outside protected targets is allowed.
+    safe_report = tmp_path / "reports" / "eval.json"
+    assert assert_safe_report_output_path(safe_report, ledger) == safe_report.resolve(strict=False)
+
+
+def test_rename_or_replace_ledger_refuses_reinit_and_halts_for_reconciliation(tmp_path: Path):
+    ledger_path = tmp_path / "canonical.json"
+    ledger = _init_ledger(ledger_path, hard_cap_microusd=100_000)
+    spec = CallBudgetSpec(
+        kind="model",
+        model="gpt-5.6-luna",
+        text_input_bytes=1_000,
+        max_output_tokens=1_000,
+    )
+    res = ledger.reserve_call(spec, run_id="r1", entry_point="recipe_golden_eval")
+    ledger.settle_call(res, actual_microusd=500)
+
+    # Rename spent ledger out of the way: write-once provisioning record survives.
+    renamed = tmp_path / "canonical.spent.bak.json"
+    ledger_path.rename(renamed)
+
+    # Re-running --init-ledger MUST fail because the provisioning record exists.
+    fresh = PhaseBudgetLedger(_test_ledger_path=ledger_path)
+    with pytest.raises(BudgetRecordError, match="already exists"):
+        fresh.init_ledger()
+    assert not ledger_path.exists()
+
+    # Attempting to inspect or reserve against missing ledger with existing record halts for reconciliation.
+    with pytest.raises(BudgetReconciliationError, match="manual reconciliation"):
+        fresh.reserve_call(spec, run_id="r2", entry_point="recipe_golden_eval")
+
+    # Control record durably records the halt.
+    control_data = json.loads(fresh._control_path.read_text(encoding="utf-8"))
+    assert control_data["halted"] is True
+
+    # Replacing with a freshly initialized ledger from elsewhere fails checksum/phase_id verification.
+    other_path = tmp_path / "other.json"
+    _init_ledger(other_path, hard_cap_microusd=100_000)
+    ledger_path.write_bytes(other_path.read_bytes())
+    with pytest.raises(BudgetReconciliationError, match="integrity mismatch"):
+        fresh.reserve_call(spec, run_id="r3", entry_point="recipe_golden_eval")
 
 
 def test_ledger_fsyncs_parent_directory_and_verifies_totals_against_charges(
@@ -115,7 +202,9 @@ def test_ledger_fsyncs_parent_directory_and_verifies_totals_against_charges(
 
     ledger_path = tmp_path / "canonical.json"
     ledger = _init_ledger(ledger_path, hard_cap_microusd=100_000)
-    assert fsynced_dirs == [tmp_path.resolve()]
+    assert len(fsynced_dirs) >= 3
+    assert all(d == tmp_path.resolve() for d in fsynced_dirs)
+    after_init = len(fsynced_dirs)
 
     spec = CallBudgetSpec(
         kind="model",
@@ -124,8 +213,11 @@ def test_ledger_fsyncs_parent_directory_and_verifies_totals_against_charges(
         max_output_tokens=1_000,
     )
     reservation = ledger.reserve_call(spec, run_id="r1", entry_point="recipe_golden_eval")
+    assert len(fsynced_dirs) > after_init
+    after_reserve = len(fsynced_dirs)
+
     ledger.settle_call(reservation, actual_microusd=1_000)
-    assert len(fsynced_dirs) == 3
+    assert len(fsynced_dirs) > after_reserve
 
     # Corrupt stored totals by dropping a charge while leaving valid JSON -> must fail closed.
     raw = json.loads(ledger_path.read_text(encoding="utf-8"))
@@ -135,7 +227,7 @@ def test_ledger_fsyncs_parent_directory_and_verifies_totals_against_charges(
         ledger.snapshot()
 
 
-def test_parallel_processes_on_one_ledger_never_exceed_cap(tmp_path: Path):
+def test_parallel_processes_on_one_ledger_enforce_inflight_barrier_and_cap(tmp_path: Path):
     ledger_path = tmp_path / "parallel-ledger.json"
     spec = CallBudgetSpec(
         kind="model",
@@ -144,21 +236,25 @@ def test_parallel_processes_on_one_ledger_never_exceed_cap(tmp_path: Path):
         max_output_tokens=4_000,
     )
     single_worst = spec.worst_case_microusd()
-    # Cap fits exactly 3 reservations, never 4.
+    # Cap fits 3 charges, while the cross-process in-flight barrier allows only 1 unsettled reservation.
     cap = single_worst * 3 + 10
     _init_ledger(ledger_path, hard_cap_microusd=cap)
 
     worker_code = (
         "import json, sys\n"
         "from pathlib import Path\n"
-        "from evals.phase_budget import BudgetCapExceededError, CallBudgetSpec, PhaseBudgetLedger\n"
-        "ledger = PhaseBudgetLedger(Path(sys.argv[1]), hard_cap_microusd=int(sys.argv[2]))\n"
+        "from evals.phase_budget import (\n"
+        "    BudgetCapExceededError, BudgetReconciliationError, CallBudgetSpec, PhaseBudgetLedger,\n"
+        ")\n"
+        "ledger = PhaseBudgetLedger(hard_cap_microusd=int(sys.argv[2]), _test_ledger_path=Path(sys.argv[1]))\n"
         "spec = CallBudgetSpec(kind='model', model='gpt-5.6-luna', text_input_bytes=1000, max_output_tokens=4000)\n"
         "try:\n"
         "    res = ledger.reserve_call(spec, run_id=sys.argv[3], entry_point='parallel_test')\n"
-        "    print(json.dumps({'admitted': True, 'charge_id': res.charge_id}))\n"
+        "    print(json.dumps({'status': 'admitted', 'charge_id': res.charge_id}))\n"
+        "except BudgetReconciliationError:\n"
+        "    print(json.dumps({'status': 'blocked_inflight'}))\n"
         "except BudgetCapExceededError:\n"
-        "    print(json.dumps({'admitted': False}))\n"
+        "    print(json.dumps({'status': 'cap_exceeded'}))\n"
     )
     api_dir = Path(__file__).resolve().parents[1]
     procs = [
@@ -169,27 +265,87 @@ def test_parallel_processes_on_one_ledger_never_exceed_cap(tmp_path: Path):
             stderr=subprocess.PIPE,
             text=True,
         )
-        for idx in range(8)
+        for idx in range(6)
     ]
 
-    admitted = 0
-    denied = 0
+    statuses: list[str] = []
     for proc in procs:
         stdout, stderr = proc.communicate(timeout=30)
         assert proc.returncode == 0, stderr
-        outcome = json.loads(stdout.strip())
-        if outcome["admitted"]:
-            admitted += 1
-        else:
-            denied += 1
+        statuses.append(json.loads(stdout.strip())["status"])
 
-    assert admitted == 3
-    assert denied == 5
-    final_snap = PhaseBudgetLedger(ledger_path).snapshot()
-    assert final_snap.active_reservations == 3
-    assert final_snap.effective_committed_microusd == single_worst * 3
-    assert final_snap.effective_committed_microusd <= cap
-    assert final_snap.remaining_microusd == 10
+    # Exactly 1 process wins the in-flight barrier; all other concurrent processes are blocked.
+    assert statuses.count("admitted") == 1
+    assert statuses.count("blocked_inflight") == 5
+    final_snap = PhaseBudgetLedger(_test_ledger_path=ledger_path).snapshot()
+    assert final_snap.in_flight_reservations == 1
+    assert final_snap.reconciliation_required is True
+    assert final_snap.effective_committed_microusd == single_worst
+
+
+def test_crash_leaves_inflight_entry_that_blocks_fresh_process(tmp_path: Path):
+    ledger_path = tmp_path / "crash-ledger.json"
+    _init_ledger(ledger_path, hard_cap_microusd=PHASE_HARD_CAP_MICROUSD)
+    api_dir = Path(__file__).resolve().parents[1]
+
+    # Process 1 reserves and exits abruptly without settling or marking unresolved (crash simulation).
+    crash_worker = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from evals.phase_budget import CallBudgetSpec, PhaseBudgetLedger\n"
+        "ledger = PhaseBudgetLedger(_test_ledger_path=Path(sys.argv[1]))\n"
+        "spec = CallBudgetSpec(kind='model', model='gpt-5.6-luna', text_input_bytes=500, max_output_tokens=1000)\n"
+        "ledger.reserve_call(spec, run_id='crashed-run', entry_point='recipe_real_import_eval')\n"
+    )
+    p1 = subprocess.run(
+        [sys.executable, "-c", crash_worker, str(ledger_path)],
+        cwd=str(api_dir),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    assert p1.returncode == 0
+
+    # Fresh process 2 MUST be blocked on both paid pre-run estimate and call reservation.
+    fresh_worker = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "from evals.phase_budget import (\n"
+        "    BudgetHaltedError, BudgetReconciliationError, CallBudgetSpec, PhaseBudgetLedger, RunEstimate,\n"
+        ")\n"
+        "ledger = PhaseBudgetLedger(_test_ledger_path=Path(sys.argv[1]))\n"
+        "snap = ledger.snapshot()\n"
+        "spec = CallBudgetSpec(kind='model', model='gpt-5.6-luna', text_input_bytes=500, max_output_tokens=1000)\n"
+        "res_blocked = False\n"
+        "est_blocked = False\n"
+        "try:\n"
+        "    ledger.reserve_call(spec, run_id='fresh-run', entry_point='recipe_golden_eval')\n"
+        "except BudgetReconciliationError:\n"
+        "    res_blocked = True\n"
+        "try:\n"
+        "    ledger.record_pre_run_estimate(\n"
+        "        RunEstimate('recipe_golden_eval', 1, ('gpt-5.6-luna',), 100, 1000), dry_run=False\n"
+        "    )\n"
+        "except BudgetHaltedError:\n"
+        "    est_blocked = True\n"
+        "print(json.dumps({'in_flight': snap.in_flight_reservations, 'recon': snap.reconciliation_required, 'res_blocked': res_blocked, 'est_blocked': est_blocked}))\n"
+    )
+    p2 = subprocess.run(
+        [sys.executable, "-c", fresh_worker, str(ledger_path)],
+        cwd=str(api_dir),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    result = json.loads(p2.stdout.strip())
+    assert result == {
+        "in_flight": 1,
+        "recon": True,
+        "res_blocked": True,
+        "est_blocked": True,
+    }
 
 
 @pytest.mark.asyncio
@@ -438,7 +594,10 @@ async def test_carry_over_across_runs_and_entry_points_stops_with_zero_extra_cal
         provider_calls += 1
         lease.settle_actual(5_000)
 
-    ledger_run2 = PhaseBudgetLedger(ledger_path, hard_cap_microusd=PHASE_HARD_CAP_MICROUSD)
+    ledger_run2 = PhaseBudgetLedger(
+        hard_cap_microusd=PHASE_HARD_CAP_MICROUSD,
+        _test_ledger_path=ledger_path,
+    )
     snap_mid = ledger_run2.snapshot()
     assert snap_mid.hard_cap_microusd == cap
     assert snap_mid.settled_microusd == 5_000
@@ -448,7 +607,10 @@ async def test_carry_over_across_runs_and_entry_points_stops_with_zero_extra_cal
         provider_calls += 1
         lease.settle_actual(5_000)
 
-    ledger_run3 = PhaseBudgetLedger(ledger_path, hard_cap_microusd=PHASE_HARD_CAP_MICROUSD)
+    ledger_run3 = PhaseBudgetLedger(
+        hard_cap_microusd=PHASE_HARD_CAP_MICROUSD,
+        _test_ledger_path=ledger_path,
+    )
     with pytest.raises(BudgetCapExceededError, match="exceeds remaining balance"):
         async with ledger_run3.guarded_call(spec, run_id="run-3", entry_point="recipe_golden_eval"):
             provider_calls += 1  # pragma: no cover
@@ -480,7 +642,7 @@ async def test_unresolved_charges_stay_reserved_across_runs(tmp_path: Path):
         async with ledger1.guarded_call(spec, run_id="run-fail", entry_point="recipe_real_import_eval"):
             raise RuntimeError("simulated network timeout")
 
-    ledger2 = PhaseBudgetLedger(ledger_path, hard_cap_microusd=cap)
+    ledger2 = PhaseBudgetLedger(hard_cap_microusd=cap, _test_ledger_path=ledger_path)
     snap = ledger2.snapshot()
     assert snap.settled_microusd == 0
     assert snap.reserved_microusd == worst
@@ -551,7 +713,7 @@ def test_actual_pricing_fails_closed_on_missing_usage_or_invalid_duration():
 async def test_stops_before_provider_when_ledger_corrupt_or_unwritable(tmp_path: Path):
     corrupt_path = tmp_path / "corrupt.json"
     corrupt_path.write_text("{not valid json", encoding="utf-8")
-    ledger = PhaseBudgetLedger(corrupt_path)
+    ledger = PhaseBudgetLedger(_test_ledger_path=corrupt_path)
     spec = CallBudgetSpec(
         kind="model",
         model="gpt-5.6-luna",
@@ -566,7 +728,7 @@ async def test_stops_before_provider_when_ledger_corrupt_or_unwritable(tmp_path:
 
     blocker = tmp_path / "not-a-dir"
     blocker.write_text("file", encoding="utf-8")
-    unwritable_ledger = PhaseBudgetLedger(blocker / "budget.json")
+    unwritable_ledger = PhaseBudgetLedger(_test_ledger_path=blocker / "budget.json")
     with pytest.raises(BudgetRecordError):
         async with unwritable_ledger.guarded_call(spec, run_id="r1", entry_point="recipe_golden_eval"):
             called = True  # pragma: no cover
@@ -842,3 +1004,316 @@ async def test_budgeted_extractor_guard_blocks_models_outside_estimated_set(tmp_
     assert isinstance(exc_info.value.error, BudgetPricingError)
     assert post_mock.await_count == 0
     assert ledger.snapshot().effective_committed_microusd == 0
+    # Pre-dispatch pricing/allowlist failure persists halt when state is writable.
+    assert ledger.snapshot().halted is True
+
+
+@pytest.mark.asyncio
+async def test_failed_halt_write_raises_terminal_and_inflight_entry_still_blocks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Case 1: HTTP 500 + both mark_unresolved AND halt_phase fail -> raises terminal error,
+    # and a fresh PhaseBudgetLedger instance is STILL blocked by the durable in-flight entry.
+    ledger_path = tmp_path / "failed-halt.json"
+    ledger = _init_ledger(ledger_path)
+    monkeypatch.setattr(
+        ledger,
+        "mark_unresolved",
+        lambda *_a, **_kw: (_ for _ in ()).throw(BudgetRecordError("disk full on mark_unresolved")),
+    )
+    monkeypatch.setattr(
+        ledger,
+        "halt_phase",
+        lambda *_a, **_kw: (_ for _ in ()).throw(BudgetRecordError("disk full on halt_phase")),
+    )
+
+    guard = BudgetedExtractorGuard(ledger, run_id="r-fail-halt")
+    guard.reset_case_metrics("fail_halt_case")
+
+    async def fake_500(url: str, *, json: dict, **_kwargs) -> httpx.Response:
+        return httpx.Response(500, request=httpx.Request("POST", url))
+
+    payload = {
+        "model": "gpt-5.6-luna",
+        "messages": [{"role": "user", "content": "Extract recipe"}],
+        "max_completion_tokens": 1_000,
+    }
+    with pytest.raises(_BudgetStopSignal) as exc_info:
+        await guard.execute_chat_post(
+            fake_500, "https://api.openai.com/v1/chat/completions", payload=payload, kwargs={}
+        )
+    assert isinstance(exc_info.value.error, BudgetRecordError)
+    assert "halt write failed" in str(exc_info.value.error)
+
+    # Fresh ledger instance sees the leftover in-flight entry and blocks every later reservation.
+    fresh_ledger = PhaseBudgetLedger(_test_ledger_path=ledger_path)
+    assert fresh_ledger.snapshot().in_flight_reservations == 1
+    assert fresh_ledger.snapshot().reconciliation_required is True
+    with pytest.raises(BudgetReconciliationError, match="still in-flight"):
+        fresh_ledger.reserve_call(
+            CallBudgetSpec(
+                kind="model",
+                model="gpt-5.6-luna",
+                text_input_bytes=100,
+                max_output_tokens=500,
+            ),
+            run_id="r-after-fail",
+            entry_point="recipe_golden_eval",
+        )
+
+    # Case 2: Settlement pricing failure when mark_unresolved halt write fails -> error is NOT
+    # discarded, raises terminal BudgetRecordError, and in-flight entry blocks a fresh ledger.
+    ledger2_path = tmp_path / "failed-settlement-halt.json"
+    ledger2 = _init_ledger(ledger2_path)
+    monkeypatch.setattr(
+        ledger2,
+        "mark_unresolved",
+        lambda *_a, **_kw: (_ for _ in ()).throw(BudgetRecordError("unwritable during settlement halt")),
+    )
+    guard2 = BudgetedExtractorGuard(ledger2, run_id="r-settle-fail")
+    guard2.reset_case_metrics("settle_fail_case")
+
+    async def fake_missing_usage(url: str, *, json: dict, **_kwargs) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-5.6-luna",
+                "choices": [{"message": {"content": "{}"}}],
+                "usage": {},
+            },
+            request=httpx.Request("POST", url),
+        )
+
+    with pytest.raises(_BudgetStopSignal) as exc_info2:
+        await guard2.execute_chat_post(
+            fake_missing_usage,
+            "https://api.openai.com/v1/chat/completions",
+            payload=payload,
+            kwargs={},
+        )
+    assert isinstance(exc_info2.value.error, BudgetRecordError)
+    assert "failed to persist pricing halt" in str(exc_info2.value.error)
+
+    fresh_ledger2 = PhaseBudgetLedger(_test_ledger_path=ledger2_path)
+    with pytest.raises(BudgetReconciliationError, match="still in-flight"):
+        fresh_ledger2.reserve_call(
+            CallBudgetSpec(
+                kind="model",
+                model="gpt-5.6-luna",
+                text_input_bytes=100,
+                max_output_tokens=500,
+            ),
+            run_id="r-after-settle-fail",
+            entry_point="recipe_golden_eval",
+        )
+
+
+@pytest.mark.asyncio
+async def test_served_model_and_tier_mismatch_settle_at_worst_case_and_halt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Case 1: Fake Terra request reporting Luna (even though Luna IS in the pricing catalog)
+    # MUST settle at Terra's reserved worst case, persist halt, and raise terminal.
+    ledger_path = tmp_path / "mismatch.json"
+    ledger = _init_ledger(ledger_path)
+    guard = BudgetedExtractorGuard(
+        ledger,
+        run_id="r-mismatch",
+        allowed_models=frozenset({"gpt-5.6-terra"}),
+    )
+    guard.reset_case_metrics("mismatch_case")
+
+    async def fake_terra_returns_luna(url: str, *, json: dict, **_kwargs) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-5.6-luna",
+                "service_tier": "default",
+                "choices": [{"message": {"content": "{}"}}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+            },
+            request=httpx.Request("POST", url),
+        )
+
+    terra_payload = {
+        "model": "gpt-5.6-terra",
+        "messages": [{"role": "user", "content": "Extract recipe"}],
+        "max_completion_tokens": 2_000,
+    }
+    expected_worst = worst_case_model_call_microusd(
+        "gpt-5.6-terra",
+        text_input_bytes=len(b"Extract recipe"),
+        max_output_tokens=2_000,
+    )
+    with pytest.raises(_BudgetStopSignal) as exc_info:
+        await guard.execute_chat_post(
+            fake_terra_returns_luna,
+            "https://api.openai.com/v1/chat/completions",
+            payload=terra_payload,
+            kwargs={},
+        )
+    assert isinstance(exc_info.value.error, BudgetModelMismatchError)
+
+    snap = PhaseBudgetLedger(_test_ledger_path=ledger_path).snapshot()
+    assert snap.halted is True
+    assert snap.settled_microusd == expected_worst
+    assert snap.reserved_microusd == 0
+    assert snap.in_flight_reservations == 0
+
+    # Subsequent reservation on fresh ledger instance is refused because phase is halted.
+    with pytest.raises(BudgetHaltedError, match="halted"):
+        PhaseBudgetLedger(_test_ledger_path=ledger_path).reserve_call(
+            CallBudgetSpec(
+                kind="model",
+                model="gpt-5.6-terra",
+                text_input_bytes=100,
+                max_output_tokens=500,
+            ),
+            run_id="r-after-mismatch",
+            entry_point="recipe_real_import_eval",
+        )
+
+    # Case 2: Tier mismatch (priority returned on standard route) settles at worst case and halts.
+    tier_path = tmp_path / "tier-mismatch.json"
+    tier_ledger = _init_ledger(tier_path)
+    tier_guard = BudgetedExtractorGuard(tier_ledger, run_id="r-tier")
+    tier_guard.reset_case_metrics("tier_case")
+
+    async def fake_priority_tier(url: str, *, json: dict, **_kwargs) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-5.6-luna-2026-08-01",
+                "service_tier": "priority",
+                "choices": [{"message": {"content": "{}"}}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 20},
+            },
+            request=httpx.Request("POST", url),
+        )
+
+    luna_payload = {
+        "model": "gpt-5.6-luna",
+        "messages": [{"role": "user", "content": "Extract recipe"}],
+        "max_completion_tokens": 1_000,
+    }
+    expected_luna_worst = worst_case_model_call_microusd(
+        "gpt-5.6-luna",
+        text_input_bytes=len(b"Extract recipe"),
+        max_output_tokens=1_000,
+    )
+    with pytest.raises(_BudgetStopSignal) as tier_exc:
+        await tier_guard.execute_chat_post(
+            fake_priority_tier,
+            "https://api.openai.com/v1/chat/completions",
+            payload=luna_payload,
+            kwargs={},
+        )
+    assert isinstance(tier_exc.value.error, BudgetModelMismatchError)
+    tier_snap = PhaseBudgetLedger(_test_ledger_path=tier_path).snapshot()
+    assert tier_snap.halted is True
+    assert tier_snap.settled_microusd == expected_luna_worst
+
+    # Case 3: Documented alias reserves at worst destination and accepts dated snapshots of targets.
+    monkeypatch.setitem(
+        phase_budget.DOCUMENTED_MODEL_ALIASES,
+        "recipe-alias-test",
+        ("gpt-5.6-luna", "gpt-5.6-terra"),
+    )
+    alias_ledger = _init_ledger(tmp_path / "alias-ok.json")
+    alias_spec = CallBudgetSpec(
+        kind="model",
+        model="recipe-alias-test",
+        text_input_bytes=100,
+        max_output_tokens=1_000,
+    )
+    assert alias_spec.worst_case_microusd() == worst_case_model_call_microusd(
+        "gpt-5.6-terra", text_input_bytes=100, max_output_tokens=1_000
+    )
+    async with alias_ledger.guarded_call(
+        alias_spec, run_id="r-alias", entry_point="recipe_golden_eval"
+    ) as lease:
+        cost = lease.settle_model_usage(
+            "gpt-5.6-luna-2026-08-01",
+            input_tokens=100,
+            cached_input_tokens=0,
+            output_tokens=50,
+            billing_tier="default",
+        )
+    assert cost == actual_model_call_microusd(
+        "gpt-5.6-luna", input_tokens=100, cached_input_tokens=0, output_tokens=50
+    )
+    assert alias_ledger.snapshot().halted is False
+
+
+@pytest.mark.asyncio
+async def test_estimate_dispatch_ceiling_mismatch_is_refused_with_zero_provider_calls(
+    tmp_path: Path,
+):
+    img = _png_data_url(320, 320)
+
+    def _vision_payload(num_images: int) -> dict:
+        return {
+            "model": "gpt-5.6-luna",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Extract"},
+                        *[
+                            {"type": "image_url", "image_url": {"url": img, "detail": "low"}}
+                            for _ in range(num_images)
+                        ],
+                    ],
+                }
+            ],
+            "max_completion_tokens": 1_000,
+        }
+
+    # 1. Slideshow estimated at 8 slides refuses a 9-slide dispatch before provider call.
+    slide_cfg = RealImportRuntimeConfig(max_slide_count=8, video_frame_extraction_enabled=False)
+    slide_case = {"id": "slide_8", "category": "caption_slideshow", "max_slide_count": 8}
+    assert case_image_ceiling(slide_case, slide_cfg) == 8
+
+    slide_ledger = _init_ledger(tmp_path / "slide-ceiling.json")
+    slide_guard = BudgetedExtractorGuard(slide_ledger, run_id="r-slide", runtime_config=slide_cfg)
+    slide_guard.reset_case_metrics("slide_8", max_images=case_image_ceiling(slide_case, slide_cfg))
+    post_spy = AsyncMock()
+    with pytest.raises(_BudgetStopSignal) as slide_exc:
+        await slide_guard.execute_chat_post(
+            post_spy,
+            "https://api.openai.com/v1/chat/completions",
+            payload=_vision_payload(9),
+            kwargs={},
+        )
+    assert isinstance(slide_exc.value.error, BudgetPricingError)
+    assert "exceeds estimated ceiling" in str(slide_exc.value.error)
+    assert post_spy.await_count == 0
+    assert slide_ledger.snapshot().halted is True
+
+    # 2. Video case estimated at 2 frames refuses a 3-frame dispatch before provider call.
+    frame_cfg = RealImportRuntimeConfig(video_frame_extraction_enabled=True, max_frame_count=12)
+    frame_case = {"id": "video_2", "category": "on_screen_text", "max_frame_count": 2}
+    assert case_image_ceiling(frame_case, frame_cfg) == 2
+
+    frame_ledger = _init_ledger(tmp_path / "frame-ceiling.json")
+    frame_guard = BudgetedExtractorGuard(frame_ledger, run_id="r-frame", runtime_config=frame_cfg)
+    frame_guard.reset_case_metrics("video_2", max_images=case_image_ceiling(frame_case, frame_cfg))
+    with pytest.raises(_BudgetStopSignal) as frame_exc:
+        await frame_guard.execute_chat_post(
+            post_spy,
+            "https://api.openai.com/v1/chat/completions",
+            payload=_vision_payload(3),
+            kwargs={},
+        )
+    assert isinstance(frame_exc.value.error, BudgetPricingError)
+    assert "exceeds estimated ceiling" in str(frame_exc.value.error)
+    assert post_spy.await_count == 0
+
+    # 3. Case exceeding runtime config ceiling is refused at estimation time.
+    with pytest.raises(ValueError, match="exceeds runtime ceiling"):
+        case_image_ceiling(
+            {"id": "slide_over", "category": "caption_slideshow", "max_slide_count": 12},
+            slide_cfg,
+        )

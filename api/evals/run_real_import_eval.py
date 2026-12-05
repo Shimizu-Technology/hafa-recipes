@@ -1,9 +1,13 @@
 """Run quantity scoring on a local, uncommitted set of permissioned real imports.
 
 Real import URLs, downloaded media, and provider outputs stay strictly local and are
-never written to git, stdout/stderr logs, subprocess output, or reports. Every paid
-model, transcription, and vision call shares the single canonical phase-wide $10
-cumulative budget ledger in evals/phase_budget.py.
+never written to git, Python stdout/stderr logs, Python logging, child subprocess output,
+or reports. Note: the in-process isolation boundary suppresses Python streams, logging,
+and inherited child subprocess streams; it does not isolate direct native C/OS writes to
+file descriptors 1 or 2 inside the current process.
+
+Every paid model, transcription, and vision call shares the single hard-coded canonical
+phase-wide $10 cumulative budget ledger in evals/phase_budget.py.
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import inspect
 import io
 import json
 import logging
@@ -22,7 +27,7 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, Literal
+from typing import Any, Callable, Iterator, Literal, Mapping
 from urllib.parse import urlsplit
 
 import httpx
@@ -32,6 +37,8 @@ from evals.phase_budget import (
     DEFAULT_EVAL_IMAGE_SIZE,
     MAX_IMAGES_PER_CALL,
     PHASE_HARD_CAP_MICROUSD,
+    BudgetCapExceededError,
+    BudgetModelMismatchError,
     BudgetOverrunError,
     BudgetPricingError,
     BudgetRecordError,
@@ -42,6 +49,7 @@ from evals.phase_budget import (
     RunEstimate,
     actual_model_call_microusd,
     actual_transcription_call_microusd,
+    assert_safe_report_output_path,
     estimate_chat_request_budget_inputs,
     format_usd,
     serialized_json_bytes,
@@ -75,7 +83,10 @@ DEFAULT_FALLBACK_RETRIES = 1
 DEFAULT_MAX_AUDIO_SECONDS = 600
 DEFAULT_TYPICAL_AUDIO_SECONDS = 90
 DEFAULT_MAX_FRAME_COUNT = 8
+PRODUCTION_MIN_FRAME_COUNT = 6  # Matches app.config.Settings.video_frame_max_count ge=6
+PRODUCTION_MAX_FRAME_COUNT = 12  # Matches app.config.Settings.video_frame_max_count le=12
 MAX_SLIDESHOW_IMAGES = MAX_IMAGES_PER_CALL  # Matches app.services.photo_posts.MAX_PHOTO_IMAGES (35)
+OUTPUT_ISOLATION_SCOPE = "python_streams_logging_and_child_subprocesses"
 
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,64}$")
 _MANIFEST_FINGERPRINT_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -167,9 +178,102 @@ class RealImportRuntimeConfig:
 def _sanitize_token(value: object, default: str) -> str:
     if isinstance(value, str):
         cleaned = value.strip()
-        if _SAFE_TOKEN_RE.fullmatch(cleaned):
+        if _SAFE_TOKEN_RE.fullmatch(cleaned) and ".." not in cleaned:
             return cleaned
     return default
+
+
+class SanitizedStageChannel:
+    """Explicit, URL-free stage/status channel surviving raw output suppression.
+
+    Captures only sanitized stage tokens and error codes so recovered non-fatal stage
+    failures (such as video frame extraction falling back to caption-only) surface an
+    explicit sanitized ``error_code`` instead of silent success.
+    """
+
+    def __init__(self) -> None:
+        self._events: list[dict[str, str | None]] = []
+
+    def reset(self) -> None:
+        self._events = []
+
+    def record(
+        self,
+        stage: str,
+        status: Literal["started", "ok", "failed", "skipped"],
+        *,
+        error_code: object = None,
+    ) -> None:
+        safe_stage = _sanitize_token(stage, "unknown_stage")
+        safe_status = status if status in {"started", "ok", "failed", "skipped"} else "unknown"
+        safe_code = (
+            _sanitize_token(error_code, "stage_failed") if error_code is not None else None
+        )
+        self._events.append(
+            {
+                "stage": safe_stage,
+                "status": safe_status,
+                "error_code": safe_code,
+            }
+        )
+
+    @property
+    def recovered_error_code(self) -> str | None:
+        for event in self._events:
+            if event["status"] == "failed" and event["error_code"]:
+                return event["error_code"]
+        return None
+
+    def events(self) -> list[dict[str, str | None]]:
+        return [dict(event) for event in self._events]
+
+
+def case_image_ceiling(case: Mapping[str, Any], cfg: RealImportRuntimeConfig) -> int:
+    """Return the single enforced image ceiling shared by pre-run estimation and dispatch."""
+
+    category = case["category"]
+    case_id = str(case["id"])
+    if category == "caption_slideshow":
+        raw = case.get("max_slide_count")
+        if raw is not None:
+            if type(raw) is not int or not 1 <= raw <= MAX_SLIDESHOW_IMAGES:
+                raise ValueError(
+                    f"{case_id}: max_slide_count must be an integer in [1, {MAX_SLIDESHOW_IMAGES}]"
+                )
+            if raw > cfg.max_slide_count:
+                raise ValueError(
+                    f"{case_id}: case max_slide_count ({raw}) exceeds runtime ceiling "
+                    f"({cfg.max_slide_count})"
+                )
+            return raw
+        return cfg.max_slide_count
+
+    if cfg.video_frame_extraction_enabled and category != "website_text":
+        raw = case.get("max_frame_count")
+        if raw is not None:
+            if type(raw) is not int or not 1 <= raw <= PRODUCTION_MAX_FRAME_COUNT:
+                raise ValueError(
+                    f"{case_id}: max_frame_count must be an integer in [1, {PRODUCTION_MAX_FRAME_COUNT}]"
+                )
+            if raw > cfg.max_frame_count:
+                raise ValueError(
+                    f"{case_id}: case max_frame_count ({raw}) exceeds runtime ceiling "
+                    f"({cfg.max_frame_count})"
+                )
+            return raw
+        return cfg.max_frame_count
+
+    return 0
+
+
+def case_audio_ceiling(case: Mapping[str, Any], cfg: RealImportRuntimeConfig) -> float | None:
+    """Return the single enforced audio duration ceiling shared by estimation and dispatch."""
+
+    category = case["category"]
+    if category in {"caption_slideshow", "website_text"}:
+        return 0.0
+    raw = case.get("max_audio_seconds")
+    return float(raw) if raw is not None else float(cfg.default_max_audio_seconds)
 
 
 def _recipe_schema_bytes() -> int:
@@ -310,9 +414,13 @@ def compare_real_import_reports(
 def sanitized_eval_logging_boundary() -> Iterator[None]:
     """Eval-only isolation boundary preventing URLs, locations, or provider text from leaking.
 
-    Suppresses Python stdout/stderr writes, Python logging handlers, and inherited
-    subprocess stdout/stderr streams while preserving explicit PIPE captures needed by
-    internal media tools (ffprobe/ffmpeg/yt-dlp).
+    Covers Python ``sys.stdout``/``sys.stderr``, Python ``logging`` handlers, and inherited
+    child ``subprocess`` / ``asyncio.create_subprocess_*`` streams while preserving explicit
+    PIPE captures needed by internal media tools (ffprobe/ffmpeg/yt-dlp).
+
+    Scope note: this boundary does NOT redirect OS file descriptors 1/2 in-process, so
+    direct native C or ``os.write(1/2, ...)`` writes inside the current process are not
+    isolated here. Structured diagnostics travel via ``SanitizedStageChannel``.
     """
 
     real_popen = subprocess.Popen
@@ -420,6 +528,14 @@ def validate_real_import_manifest(
                 f"{case_id}: max_slide_count must be an integer in [1, {MAX_SLIDESHOW_IMAGES}]"
             )
 
+        max_frames = case.get("max_frame_count")
+        if max_frames is not None and (
+            type(max_frames) is not int or not 1 <= max_frames <= PRODUCTION_MAX_FRAME_COUNT
+        ):
+            raise ValueError(
+                f"{case_id}: max_frame_count must be an integer in [1, {PRODUCTION_MAX_FRAME_COUNT}]"
+            )
+
         expected = case.get("expected")
         if not isinstance(expected, dict):
             raise ValueError(f"{case_id}: missing expected block")
@@ -493,9 +609,8 @@ def estimate_real_import_run(
         case_id = str(case["id"])
 
         if category == "caption_slideshow":
-            # Production photo_posts downloads up to 35 slides and can also fall back to
-            # caption text extraction via llm_service.extract_recipe when images fail.
-            slide_count = int(case.get("max_slide_count") or cfg.max_slide_count)
+            # Enforced slide ceiling shared between estimation and BudgetedExtractorGuard dispatch.
+            slide_count = case_image_ceiling(case, cfg)
             max_images_seen = max(max_images_seen, slide_count)
             includes_vision = True
             vision_worst += CallBudgetSpec(
@@ -565,7 +680,7 @@ def estimate_real_import_run(
 
         if category != "website_text":
             includes_transcription = True
-            audio_max = float(case.get("max_audio_seconds") or cfg.default_max_audio_seconds)
+            audio_max = float(case_audio_ceiling(case, cfg) or cfg.default_max_audio_seconds)
             audio_typical = min(
                 audio_max,
                 float(case.get("typical_audio_seconds") or DEFAULT_TYPICAL_AUDIO_SECONDS),
@@ -617,7 +732,7 @@ def estimate_real_import_run(
 
         if cfg.video_frame_extraction_enabled and category != "website_text":
             includes_vision = True
-            frame_cap = int(case.get("max_frame_count") or cfg.max_frame_count)
+            frame_cap = case_image_ceiling(case, cfg)
             max_images_seen = max(max_images_seen, frame_cap)
             vision_worst += CallBudgetSpec(
                 kind="vision",
@@ -795,26 +910,74 @@ class BudgetedExtractorGuard:
         if self.vision_detail not in ALLOWED_VISION_DETAILS:
             raise ValueError(f"vision_detail must be one of {sorted(ALLOWED_VISION_DETAILS)}")
         self.current_case_id: str | None = None
+        self.case_max_images: int | None = None
+        self.case_max_audio_seconds: float | None = None
         self.case_cost_microusd: int = 0
         self.case_input_tokens: int = 0
         self.case_output_tokens: int = 0
         self.case_reasoning_tokens: int = 0
         self.case_calls: int = 0
         self.halted_error: PhaseBudgetError | None = None
+        self.stage_channel = SanitizedStageChannel()
 
-    def reset_case_metrics(self, case_id: str) -> None:
+    def reset_case_metrics(
+        self,
+        case_id: str,
+        *,
+        max_images: int | None = None,
+        max_audio_seconds: float | None = None,
+    ) -> None:
         self.current_case_id = case_id
+        self.case_max_images = max_images
+        self.case_max_audio_seconds = max_audio_seconds
         self.case_cost_microusd = 0
         self.case_input_tokens = 0
         self.case_output_tokens = 0
         self.case_reasoning_tokens = 0
         self.case_calls = 0
+        self.stage_channel.reset()
+
+    def _effective_max_images(self) -> int:
+        if self.case_max_images is not None:
+            return self.case_max_images
+        if self.runtime_config is not None:
+            return max(
+                self.runtime_config.max_slide_count,
+                (
+                    self.runtime_config.max_frame_count
+                    if self.runtime_config.video_frame_extraction_enabled
+                    else 0
+                ),
+            )
+        return MAX_IMAGES_PER_CALL
 
     def _check_not_halted(self) -> None:
         if self.halted_error is not None:
             raise _BudgetStopSignal(self.halted_error)
 
-    def _halt(self, error: PhaseBudgetError) -> _BudgetStopSignal:
+    def _halt(
+        self,
+        error: PhaseBudgetError,
+        *,
+        persist_halt: bool = False,
+    ) -> _BudgetStopSignal:
+        if (
+            persist_halt
+            and isinstance(error, (BudgetPricingError, BudgetRecordError))
+            and (self.ledger._provision_path.exists() or self.ledger._control_path.exists())
+        ):
+            try:
+                self.ledger.halt_phase(str(error))
+            except PhaseBudgetError as halt_exc:
+                terminal = BudgetRecordError(f"{error}; halt write failed: {halt_exc}")
+                self.halted_error = terminal
+                return _BudgetStopSignal(terminal)
+            except Exception as halt_exc:
+                terminal = BudgetRecordError(
+                    f"{error}; halt write failed: {type(halt_exc).__name__}"
+                )
+                self.halted_error = terminal
+                return _BudgetStopSignal(terminal)
         self.halted_error = error
         return _BudgetStopSignal(error)
 
@@ -833,14 +996,21 @@ class BudgetedExtractorGuard:
                 error_code=error_code,
                 halt_reason=halt_phase_reason,
             )
-        except PhaseBudgetError as exc:
-            raise self._halt(exc) from exc
-        except Exception as exc:
-            raise self._halt(
-                BudgetRecordError(
+        except BaseException as exc:
+            record_err: PhaseBudgetError = (
+                exc
+                if isinstance(exc, PhaseBudgetError)
+                else BudgetRecordError(
                     f"Bookkeeping failed while marking charge unresolved: {type(exc).__name__}"
                 )
-            ) from exc
+            )
+            try:
+                self.ledger.halt_phase(str(record_err))
+            except BaseException as halt_exc:
+                # Never discard a failed halt write; the durable in-flight entry still blocks.
+                combined = BudgetRecordError(f"{record_err}; halt write failed: {halt_exc}")
+                raise self._halt(combined, persist_halt=False) from exc
+            raise self._halt(record_err, persist_halt=False) from exc
 
     async def execute_chat_post(
         self,
@@ -854,7 +1024,10 @@ class BudgetedExtractorGuard:
 
         self._check_not_halted()
         if not isinstance(payload, dict):
-            raise self._halt(BudgetPricingError("Provider chat request payload must be a dict"))
+            raise self._halt(
+                BudgetPricingError("Provider chat request payload must be a dict"),
+                persist_halt=True,
+            )
         model = payload.get("model")
         messages = payload.get("messages")
         max_output = payload.get("max_completion_tokens") or payload.get("max_tokens")
@@ -877,6 +1050,13 @@ class BudgetedExtractorGuard:
                 service_tier=pinned_payload.get("service_tier"),
                 n=pinned_payload.get("n"),
             )
+            max_images_allowed = self._effective_max_images()
+            if request_inputs.image_count > max_images_allowed:
+                raise BudgetPricingError(
+                    f"Vision dispatch image count ({request_inputs.image_count}) exceeds "
+                    f"estimated ceiling ({max_images_allowed}) for case "
+                    f"{self.current_case_id or 'unknown'}"
+                )
             spec = CallBudgetSpec(
                 kind="vision" if request_inputs.image_count > 0 else "model",
                 model=model,
@@ -896,11 +1076,15 @@ class BudgetedExtractorGuard:
                 entry_point=self.entry_point,
                 pricing=self.pricing,
             )
+        except BudgetCapExceededError as exc:
+            raise self._halt(exc, persist_halt=False) from exc
         except PhaseBudgetError as exc:
-            raise self._halt(exc) from exc
+            should_persist = type(exc) is BudgetPricingError
+            raise self._halt(exc, persist_halt=should_persist) from exc
         except Exception as exc:
             raise self._halt(
-                BudgetRecordError(f"Pre-call budget reservation failed: {type(exc).__name__}")
+                BudgetRecordError(f"Pre-call budget reservation failed: {type(exc).__name__}"),
+                persist_halt=True,
             ) from exc
 
         self.case_calls += 1
@@ -922,31 +1106,9 @@ class BudgetedExtractorGuard:
         try:
             body = response.json()
             usage = extract_token_usage(body)
-            reported_model = (
-                body.get("model") if isinstance(body, dict) and body.get("model") else model
-            )
+            reported_model = body.get("model") if isinstance(body, dict) else None
             reported_tier = body.get("service_tier") if isinstance(body, dict) else None
-            actual = actual_model_call_microusd(
-                reported_model,
-                input_tokens=usage["input_tokens"],
-                cached_input_tokens=usage["cached_input_tokens"],
-                output_tokens=usage["output_tokens"],
-                cache_write_input_tokens=_extract_cache_write_tokens(body),
-                billing_tier=reported_tier,
-                pricing=self.pricing,
-            )
-            self.ledger.settle_call(reservation, actual_microusd=actual)
-        except PhaseBudgetError as exc:
-            if not isinstance(exc, BudgetOverrunError):
-                try:
-                    self.ledger.mark_unresolved(
-                        reservation,
-                        error_code=type(exc).__name__,
-                        halt_reason=str(exc),
-                    )
-                except PhaseBudgetError:
-                    pass
-            raise self._halt(exc) from exc
+            cache_write_tokens = _extract_cache_write_tokens(body)
         except Exception as exc:
             pricing_error = BudgetPricingError(
                 f"Could not parse provider usage for settlement: {type(exc).__name__}"
@@ -956,7 +1118,35 @@ class BudgetedExtractorGuard:
                 error_code=type(exc).__name__,
                 halt_phase_reason=str(pricing_error),
             )
-            raise self._halt(pricing_error) from exc
+            raise self._halt(pricing_error, persist_halt=False) from exc
+
+        try:
+            actual = self.ledger.settle_model_call(
+                reservation,
+                reported_model=reported_model,
+                input_tokens=usage["input_tokens"],
+                cached_input_tokens=usage["cached_input_tokens"],
+                output_tokens=usage["output_tokens"],
+                cache_write_input_tokens=cache_write_tokens,
+                reported_tier=reported_tier,
+                pricing=self.pricing,
+            )
+        except (BudgetOverrunError, BudgetModelMismatchError, BudgetPricingError) as exc:
+            # settle_model_call already durably persisted settlement/unresolved + halt.
+            raise self._halt(exc, persist_halt=False) from exc
+        except PhaseBudgetError as exc:
+            # Settlement or halt write failed; do not discard the error and leave in-flight active.
+            raise self._halt(exc, persist_halt=False) from exc
+        except Exception as exc:
+            pricing_error = BudgetPricingError(
+                f"Could not settle provider usage: {type(exc).__name__}"
+            )
+            self._mark_unresolved_or_halt(
+                reservation,
+                error_code=type(exc).__name__,
+                halt_phase_reason=str(pricing_error),
+            )
+            raise self._halt(pricing_error, persist_halt=False) from exc
 
         self.case_cost_microusd += actual
         self.case_input_tokens += usage["input_tokens"] or 0
@@ -981,6 +1171,15 @@ class BudgetedExtractorGuard:
                     f"Transcription model {model!r} is outside the pinned eval model allowlist"
                 )
             duration = self.audio_duration_probe(audio_file_path)
+            if (
+                self.case_max_audio_seconds is not None
+                and duration > self.case_max_audio_seconds
+            ):
+                raise BudgetPricingError(
+                    f"Audio duration ({duration:.1f}s) exceeds estimated ceiling "
+                    f"({self.case_max_audio_seconds:.1f}s) for case "
+                    f"{self.current_case_id or 'unknown'}"
+                )
             spec = CallBudgetSpec(
                 kind="transcription",
                 model=model,
@@ -994,13 +1193,17 @@ class BudgetedExtractorGuard:
                 entry_point=self.entry_point,
                 pricing=self.pricing,
             )
+        except BudgetCapExceededError as exc:
+            raise self._halt(exc, persist_halt=False) from exc
         except PhaseBudgetError as exc:
-            raise self._halt(exc) from exc
+            should_persist = type(exc) is BudgetPricingError
+            raise self._halt(exc, persist_halt=should_persist) from exc
         except Exception as exc:
             raise self._halt(
                 BudgetRecordError(
                     f"Pre-call transcription reservation failed: {type(exc).__name__}"
-                )
+                ),
+                persist_halt=True,
             ) from exc
 
         self.case_calls += 1
@@ -1021,23 +1224,19 @@ class BudgetedExtractorGuard:
             return result
 
         try:
-            actual = actual_transcription_call_microusd(
-                model,
+            reported_model = getattr(result, "model", None)
+            reported_tier = getattr(result, "service_tier", None)
+            actual = self.ledger.settle_transcription_call(
+                reservation,
                 audio_seconds=duration,
+                reported_model=reported_model,
+                reported_tier=reported_tier,
                 pricing=self.pricing,
             )
-            self.ledger.settle_call(reservation, actual_microusd=actual)
+        except (BudgetOverrunError, BudgetModelMismatchError, BudgetPricingError) as exc:
+            raise self._halt(exc, persist_halt=False) from exc
         except PhaseBudgetError as exc:
-            if not isinstance(exc, BudgetOverrunError):
-                try:
-                    self.ledger.mark_unresolved(
-                        reservation,
-                        error_code=type(exc).__name__,
-                        halt_reason=str(exc),
-                    )
-                except PhaseBudgetError:
-                    pass
-            raise self._halt(exc) from exc
+            raise self._halt(exc, persist_halt=False) from exc
         except Exception as exc:
             pricing_error = BudgetPricingError(
                 f"Could not settle transcription call: {type(exc).__name__}"
@@ -1047,23 +1246,26 @@ class BudgetedExtractorGuard:
                 error_code=type(exc).__name__,
                 halt_phase_reason=str(pricing_error),
             )
-            raise self._halt(pricing_error) from exc
+            raise self._halt(pricing_error, persist_halt=False) from exc
 
         self.case_cost_microusd += actual
         return result
 
     @contextmanager
     def patch_services(self) -> Iterator[None]:
-        """Intercept actual chat HTTP dispatch, SDK transcription dispatch, and pin runtime routing."""
+        """Intercept chat/transcription dispatch, pin routing, and attach sanitized stage channel."""
 
         from app import ai_governance
-        from app.services import llm_client, openai_client
+        from app.services import llm_client, openai_client, photo_posts
+        from app.services import video as video_mod
 
         guard = self
         real_async_client = llm_client.httpx.AsyncClient
         real_sdk_transcribe_create = openai_client.openai_service.client.audio.transcriptions.create
         real_record_invocation = ai_governance.record_ai_invocation
         real_select_ai_model = ai_governance.select_ai_model
+        real_extract_video_frames = video_mod.video_service.extract_video_frames
+        real_download_photo_images = photo_posts.download_photo_images
 
         real_primary_cfg = llm_client.LLMService.PRIMARY_CONFIG
         real_fallback_cfg = llm_client.LLMService.FALLBACK_CONFIG
@@ -1089,14 +1291,16 @@ class BudgetedExtractorGuard:
                     raise guard._halt(
                         BudgetPricingError(
                             f"Refusing unbudgeted AI provider endpoint: {parsed.path or '/'}"
-                        )
+                        ),
+                        persist_halt=True,
                     )
                 return await super().post(url, *args, **kwargs)
 
         async def _guarded_sdk_transcriptions_create(*args, **kwargs):
             if args:
                 raise guard._halt(
-                    BudgetPricingError("Unexpected positional arguments in transcription SDK call")
+                    BudgetPricingError("Unexpected positional arguments in transcription SDK call"),
+                    persist_halt=True,
                 )
             audio_file = kwargs.get("file")
             dispatched_model = kwargs.get("model")
@@ -1105,7 +1309,8 @@ class BudgetedExtractorGuard:
                 raise guard._halt(
                     BudgetPricingError(
                         "Transcription SDK call must supply a local file with a readable path"
-                    )
+                    ),
+                    persist_halt=True,
                 )
             return await guard.execute_transcription(
                 real_sdk_transcribe_create,
@@ -1113,6 +1318,52 @@ class BudgetedExtractorGuard:
                 model=dispatched_model,
                 call_kwargs=kwargs,
             )
+
+        async def _instrumented_extract_video_frames(url: str, *f_args, **f_kwargs):
+            guard.stage_channel.record("video_frame_extraction", "started")
+            try:
+                res = await real_extract_video_frames(url, *f_args, **f_kwargs)
+            except _BudgetStopSignal:
+                raise
+            except Exception as exc:
+                guard.stage_channel.record(
+                    "video_frame_extraction",
+                    "failed",
+                    error_code=type(exc).__name__,
+                )
+                raise
+            if not getattr(res, "success", False) or not getattr(res, "frames", None):
+                guard.stage_channel.record(
+                    "video_frame_extraction",
+                    "failed",
+                    error_code=getattr(res, "error_code", None) or "VIDEO_FRAME_EXTRACTION_FAILED",
+                )
+            else:
+                guard.stage_channel.record("video_frame_extraction", "ok")
+            return res
+
+        async def _instrumented_download_photo_images(slides, *p_args, **p_kwargs):
+            guard.stage_channel.record("photo_slide_download", "started")
+            try:
+                downloaded, notes = await real_download_photo_images(slides, *p_args, **p_kwargs)
+            except _BudgetStopSignal:
+                raise
+            except Exception as exc:
+                guard.stage_channel.record(
+                    "photo_slide_download",
+                    "failed",
+                    error_code=getattr(exc, "code", None) or type(exc).__name__,
+                )
+                raise
+            if slides and not downloaded:
+                guard.stage_channel.record(
+                    "photo_slide_download",
+                    "failed",
+                    error_code="PHOTO_SLIDES_UNAVAILABLE",
+                )
+            else:
+                guard.stage_channel.record("photo_slide_download", "ok")
+            return downloaded, notes
 
         async def _noop_record_invocation(**_kwargs):
             return None
@@ -1125,6 +1376,8 @@ class BudgetedExtractorGuard:
             _guarded_sdk_transcriptions_create
         )
         ai_governance.record_ai_invocation = _noop_record_invocation
+        video_mod.video_service.extract_video_frames = _instrumented_extract_video_frames
+        photo_posts.download_photo_images = _instrumented_download_photo_images
 
         if cfg is not None:
             if cfg.disable_canaries:
@@ -1175,6 +1428,48 @@ class BudgetedExtractorGuard:
 
                     setattr(llm_client.llm_service, method_name, _no_fallback_wrapper)
 
+        # Instrument video-frame vision extraction on top of any no-fallback wrapper so
+        # recovered frame-vision failures always emit a sanitized stage status.
+        current_frame_vision = llm_client.llm_service.extract_from_video_frames
+        if "extract_from_video_frames" not in real_llm_methods:
+            real_llm_methods["extract_from_video_frames"] = current_frame_vision
+
+        async def _instrumented_extract_from_video_frames(*v_args, **v_kwargs):
+            guard.stage_channel.record("video_frame_vision", "started")
+            try:
+                res = await current_frame_vision(*v_args, **v_kwargs)
+            except _BudgetStopSignal:
+                raise
+            except (TimeoutError, httpx.TimeoutException):
+                guard.stage_channel.record("video_frame_vision", "failed", error_code="TIMEOUT")
+                raise
+            except (httpx.HTTPError, ValueError):
+                guard.stage_channel.record(
+                    "video_frame_vision", "failed", error_code="VISION_EXTRACTION_FAILED"
+                )
+                raise
+            except Exception as exc:
+                guard.stage_channel.record(
+                    "video_frame_vision", "failed", error_code=type(exc).__name__
+                )
+                raise
+            if not getattr(res, "success", False):
+                raw_code = getattr(res, "error_code", None) or "VISION_EXTRACTION_FAILED"
+                if raw_code == "provider_http_429":
+                    mapped = "RATE_LIMITED"
+                elif raw_code in {"provider_http_401", "provider_http_403", "ocr_disabled"}:
+                    mapped = "VIDEO_ANALYSIS_UNAVAILABLE"
+                elif raw_code in {"missing_ingredients", "missing_steps", "missing_components"}:
+                    mapped = raw_code
+                else:
+                    mapped = "VISION_EXTRACTION_FAILED"
+                guard.stage_channel.record("video_frame_vision", "failed", error_code=mapped)
+            else:
+                guard.stage_channel.record("video_frame_vision", "ok")
+            return res
+
+        llm_client.llm_service.extract_from_video_frames = _instrumented_extract_from_video_frames
+
         try:
             yield
         finally:
@@ -1184,6 +1479,8 @@ class BudgetedExtractorGuard:
             )
             ai_governance.record_ai_invocation = real_record_invocation
             ai_governance.select_ai_model = real_select_ai_model
+            video_mod.video_service.extract_video_frames = real_extract_video_frames
+            photo_posts.download_photo_images = real_download_photo_images
             llm_client.LLMService.PRIMARY_CONFIG = real_primary_cfg
             llm_client.LLMService.FALLBACK_CONFIG = real_fallback_cfg
             llm_client.LLMService.PRIMARY_VISION_CONFIG = real_primary_vision_cfg
@@ -1200,18 +1497,50 @@ async def evaluate_real_import_case(
 ) -> dict[str, Any]:
     """Run one local permissioned import inside a sanitized boundary without retaining outputs or URLs."""
 
-    guard.reset_case_metrics(str(case["id"]))
+    if guard.runtime_config is not None:
+        max_images = case_image_ceiling(case, guard.runtime_config)
+        max_audio_seconds = case_audio_ceiling(case, guard.runtime_config)
+    else:
+        max_images = (
+            case.get("max_slide_count")
+            if case.get("category") == "caption_slideshow"
+            else case.get("max_frame_count")
+        )
+        max_audio_seconds = (
+            float(case["max_audio_seconds"])
+            if case.get("max_audio_seconds") is not None
+            else None
+        )
+    guard.reset_case_metrics(
+        str(case["id"]),
+        max_images=max_images,
+        max_audio_seconds=max_audio_seconds,
+    )
+
+    async def _on_progress(progress: Any) -> None:
+        step = getattr(progress, "step", None)
+        if step:
+            guard.stage_channel.record(str(step), "started")
+
+    extract_kwargs: dict[str, Any] = {
+        "url": case["source_url"],
+        "location": case.get("location", "Guam"),
+        "notes": case.get("notes", ""),
+        "fast_mode": bool(case.get("fast_mode", False)),
+    }
+    try:
+        sig = inspect.signature(extractor.extract)
+        if "progress_callback" in sig.parameters:
+            extract_kwargs["progress_callback"] = _on_progress
+    except (TypeError, ValueError):
+        pass
+
     started = time.perf_counter()
     extraction = None
     unexpected_error_code: str | None = None
     with sanitized_eval_logging_boundary():
         try:
-            extraction = await extractor.extract(
-                url=case["source_url"],
-                location=case.get("location", "Guam"),
-                notes=case.get("notes", ""),
-                fast_mode=bool(case.get("fast_mode", False)),
-            )
+            extraction = await extractor.extract(**extract_kwargs)
         except _BudgetStopSignal as signal:
             raise signal.error from None
         except PhaseBudgetError:
@@ -1223,22 +1552,27 @@ async def evaluate_real_import_case(
     success = bool(extraction and getattr(extraction, "success", False))
     recipe = extraction.recipe if success else None
     scores = score_recipe(case, recipe)
-    raw_error_code = (
-        None
-        if success
-        else (
-            unexpected_error_code
-            or _sanitize_token(getattr(extraction, "error_code", None), "extraction_failed")
-        )
-    )
     raw_method = getattr(extraction, "extraction_method", None) if extraction is not None else None
+    sanitized_method = _sanitize_token(raw_method, "unknown") if raw_method else None
+
+    if success:
+        recovered_code = guard.stage_channel.recovered_error_code
+        if recovered_code is None and sanitized_method == "photo_caption":
+            recovered_code = "PHOTO_SLIDES_UNAVAILABLE"
+        raw_error_code = recovered_code
+    else:
+        raw_error_code = unexpected_error_code or _sanitize_token(
+            getattr(extraction, "error_code", None), "extraction_failed"
+        )
+
     return {
         "case_id": case["id"],
         "category": case["category"],
-        "extraction_method": _sanitize_token(raw_method, "unknown") if raw_method else None,
+        "extraction_method": sanitized_method,
         "extraction_success": success,
         "low_confidence": bool(getattr(extraction, "low_confidence", False)) if extraction else False,
         "error_code": raw_error_code,
+        "stage_events": guard.stage_channel.events(),
         "latency_ms": latency_ms,
         "provider_calls": guard.case_calls,
         "input_tokens": guard.case_input_tokens,
@@ -1292,17 +1626,31 @@ def _runtime_config_from_args(args: argparse.Namespace) -> RealImportRuntimeConf
     )
 
 
-async def run(args: argparse.Namespace) -> Path | None:
+async def run(
+    args: argparse.Namespace,
+    *,
+    _test_ledger: PhaseBudgetLedger | None = None,
+) -> Path | None:
     """Validate local real-import manifest, provision ledger once, estimate, and optionally execute."""
 
-    ledger = PhaseBudgetLedger(hard_cap_microusd=args.hard_cap_microusd)
+    ledger = (
+        _test_ledger
+        if _test_ledger is not None
+        else PhaseBudgetLedger(hard_cap_microusd=args.hard_cap_microusd)
+    )
     if getattr(args, "init_ledger", False):
         snap = ledger.init_ledger()
         print(
             f"Initialized canonical phase budget ledger at {snap.ledger_path} "
-            f"(hard_cap={format_usd(snap.hard_cap_microusd)})"
+            f"(phase_id={snap.phase_id}, hard_cap={format_usd(snap.hard_cap_microusd)})"
         )
         return None
+
+    if args.output is not None:
+        assert_safe_report_output_path(args.output, ledger)
+    save_baseline_path = getattr(args, "save_baseline", None)
+    if save_baseline_path is not None:
+        assert_safe_report_output_path(Path(save_baseline_path), ledger)
 
     if not args.manifest.exists():
         raise FileNotFoundError(
@@ -1334,7 +1682,6 @@ async def run(args: argparse.Namespace) -> Path | None:
                 "refusing run before any provider call"
             )
 
-    save_baseline_path = getattr(args, "save_baseline", None)
     if save_baseline_path is not None and Path(save_baseline_path).exists():
         raise FileExistsError(
             f"Baseline report already exists at {save_baseline_path}; refusing to overwrite"
@@ -1384,7 +1731,9 @@ async def run(args: argparse.Namespace) -> Path | None:
     os.environ["VIDEO_FRAME_EXTRACTION_ENABLED"] = (
         "true" if runtime_config.video_frame_extraction_enabled else "false"
     )
-    os.environ["VIDEO_FRAME_MAX_COUNT"] = str(runtime_config.max_frame_count)
+    os.environ["VIDEO_FRAME_MAX_COUNT"] = str(
+        max(PRODUCTION_MIN_FRAME_COUNT, runtime_config.max_frame_count)
+    )
     os.environ.setdefault(
         "DATABASE_URL",
         "postgresql://evaluation:evaluation@localhost/hafa_evaluation",
@@ -1399,12 +1748,14 @@ async def run(args: argparse.Namespace) -> Path | None:
 
     from app.services import extractor as extractor_mod
     from app.services import llm_client, openai_client
+    from app.services import video as video_mod
 
     extractor_mod.settings = fresh_settings
     llm_client.settings = fresh_settings
     llm_client.llm_service.openai_api_key = api_key
     openai_client.settings = fresh_settings
     openai_client.openai_service.client = AsyncOpenAI(api_key=api_key, max_retries=0)
+    video_mod.settings = fresh_settings
 
     guard = BudgetedExtractorGuard(
         ledger,
@@ -1425,6 +1776,7 @@ async def run(args: argparse.Namespace) -> Path | None:
         "dataset_version": manifest["dataset_version"],
         "manifest_fingerprint": manifest_fingerprint,
         "local_only": True,
+        "output_isolation_scope": OUTPUT_ISOLATION_SCOPE,
         "runtime_config": runtime_config.to_report_dict(),
         "video_frame_extraction_enabled": runtime_config.video_frame_extraction_enabled,
         "max_frame_count": runtime_config.max_frame_count,
@@ -1457,9 +1809,11 @@ async def run(args: argparse.Namespace) -> Path | None:
         or DEFAULT_LOCAL_DIR
         / f"real-import-eval-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.json"
     )
+    assert_safe_report_output_path(output, ledger)
     rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
     output.write_text(rendered, encoding="utf-8")
     if save_baseline_path is not None:
+        assert_safe_report_output_path(Path(save_baseline_path), ledger)
         Path(save_baseline_path).parent.mkdir(parents=True, exist_ok=True)
         Path(save_baseline_path).write_text(rendered, encoding="utf-8")
         print(f"Saved local baseline report: {save_baseline_path}")
