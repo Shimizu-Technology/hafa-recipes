@@ -1,5 +1,5 @@
 {
-  "dataset_version": "recipe-extraction-v1",
+  "dataset_version": "recipe-extraction-v2-quantities",
   "privacy": "Synthetic recipes only. No user content, source URLs, names, or account identifiers.",
   "cases": [
     {
@@ -10,7 +10,16 @@
       "expected": {
         "title_terms": ["chicken", "kelaguen"],
         "ingredients": ["chicken", "lemon juice", "coconut", "green onion", "hot pepper", "salt", "titiyas"],
-        "step_terms": ["mix", "chill", "serve"]
+        "step_terms": ["mix", "chill", "serve"],
+        "quantities": [
+          {"ingredient": "chicken", "quantity": "2", "unit": "cup"},
+          {"ingredient": "lemon juice", "quantity": "1/2", "unit": "cup"},
+          {"ingredient": "coconut", "quantity": "1/2", "unit": "cup"},
+          {"ingredient": "green onion", "quantity": "1/4", "unit": "cup"},
+          {"ingredient": "hot pepper", "quantity": "1", "unit": null},
+          {"ingredient": "salt", "quantity": "1/2", "unit": "tsp"},
+          {"ingredient": "titiyas", "quantity": null, "unit": null}
+        ]
       }
     },
     {
@@ -21,7 +30,17 @@
       "expected": {
         "title_terms": ["banana", "bread"],
         "ingredients": ["banana", "butter", "brown sugar", "egg", "vanilla", "baking soda", "salt", "flour"],
-        "step_terms": ["mash", "fold", "bake"]
+        "step_terms": ["mash", "fold", "bake"],
+        "quantities": [
+          {"ingredient": "banana", "quantity": "3", "unit": null},
+          {"ingredient": "butter", "quantity": "1/3", "unit": "cup"},
+          {"ingredient": "brown sugar", "quantity": "3/4", "unit": "cup"},
+          {"ingredient": "egg", "quantity": "1", "unit": null},
+          {"ingredient": "vanilla", "quantity": "1", "unit": "tsp"},
+          {"ingredient": "baking soda", "quantity": "1", "unit": "tsp"},
+          {"ingredient": "salt", "quantity": "1", "unit": "pinch"},
+          {"ingredient": "flour", "quantity": "1 1/2", "unit": "cup"}
+        ]
       }
     },
     {
@@ -34,7 +53,14 @@
       "expected": {
         "title_terms": ["red", "rice"],
         "ingredients": ["rice", "water", "achote", "salt", "oil"],
-        "step_terms": ["rinse", "simmer", "rest"]
+        "step_terms": ["rinse", "simmer", "rest"],
+        "quantities": [
+          {"ingredient": "rice", "quantity": "2", "unit": "cup"},
+          {"ingredient": "water", "quantity": "2 1/2", "unit": "cup"},
+          {"ingredient": "achote", "quantity": "1", "unit": "tbsp"},
+          {"ingredient": "salt", "quantity": "1", "unit": "tsp"},
+          {"ingredient": "oil", "quantity": "1", "unit": "tbsp"}
+        ]
       }
     },
     {
@@ -48,7 +74,17 @@
       "expected": {
         "title_terms": ["pumpkin", "turnover"],
         "ingredients": ["pumpkin", "brown sugar", "cinnamon", "nutmeg", "flour", "salt", "butter", "water"],
-        "step_terms": ["cook", "roll", "fill", "bake"]
+        "step_terms": ["cook", "roll", "fill", "bake"],
+        "quantities": [
+          {"ingredient": "pumpkin", "quantity": "2", "unit": "cup"},
+          {"ingredient": "brown sugar", "quantity": "1/2", "unit": "cup"},
+          {"ingredient": "cinnamon", "quantity": "1", "unit": "tsp"},
+          {"ingredient": "nutmeg", "quantity": "1/4", "unit": "tsp"},
+          {"ingredient": "flour", "quantity": "2", "unit": "cup"},
+          {"ingredient": "salt", "quantity": "1/2", "unit": "tsp"},
+          {"ingredient": "butter", "quantity": "2/3", "unit": "cup"},
+          {"ingredient": "water", "quantity": "6", "unit": "tbsp"}
+        ]
       }
     },
     {
@@ -59,9 +95,82 @@
       "expected": {
         "title_terms": ["cucumber"],
         "ingredients": ["cucumber", "rice vinegar", "sesame oil", "sesame seeds", "salt"],
-        "step_terms": ["slice", "toss"]
+        "step_terms": ["slice", "toss"],
+        "quantities": [
+          {"ingredient": "cucumber", "quantity": null, "unit": null},
+          {"ingredient": "rice vinegar", "quantity": null, "unit": null},
+          {"ingredient": "sesame oil", "quantity": null, "unit": null},
+          {"ingredient": "sesame seeds", "quantity": null, "unit": null},
+          {"ingredient": "salt", "quantity": null, "unit": null}
+        ]
       },
       "must_not_invent_quantities": ["cup", "tablespoon", "teaspoon", "tbsp", "tsp"]
+    },
+    {
+      "id": "caption_slideshow_garlic_noodles",
+      "category": "caption_slideshow",
+      "modality": "slideshow",
+      "source_text": "VIDEO TITLE: Weeknight Garlic Butter Noodles\nVIDEO DESCRIPTION: 8 oz egg noodles, 3 tbsp unsalted butter, 5 cloves minced garlic, 2 tbsp oyster sauce, 1 tbsp soy sauce, 1/4 cup grated parmesan, green onions for garnish. Boil noodles, melt butter with garlic, toss with sauces and parmesan, and top with green onions.",
+      "pages": [
+        "GARLIC BUTTER NOODLES\n8 oz egg noodles\n3 tbsp unsalted butter\n5 cloves minced garlic",
+        "SAUCE AND FINISH\n2 tbsp oyster sauce\n1 tbsp soy sauce\n1/4 cup grated parmesan\nGreen onions for garnish"
+      ],
+      "expected": {
+        "title_terms": ["garlic", "noodles"],
+        "ingredients": ["egg noodles", "butter", "garlic", "oyster sauce", "soy sauce", "parmesan", "green onion"],
+        "step_terms": ["boil", "melt", "toss"],
+        "quantities": [
+          {"ingredient": "egg noodles", "quantity": "8", "unit": "oz"},
+          {"ingredient": "butter", "quantity": "3", "unit": "tbsp"},
+          {"ingredient": "garlic", "quantity": "5", "unit": "clove"},
+          {"ingredient": "oyster sauce", "quantity": "2", "unit": "tbsp"},
+          {"ingredient": "soy sauce", "quantity": "1", "unit": "tbsp"},
+          {"ingredient": "parmesan", "quantity": "1/4", "unit": "cup"},
+          {"ingredient": "green onion", "quantity": "for garnish", "unit": null, "flexible": true}
+        ]
+      }
+    },
+    {
+      "id": "on_screen_text_teriyaki_salmon",
+      "category": "on_screen_text",
+      "modality": "video_frames",
+      "source_text": "VIDEO TITLE: Quick Teriyaki Salmon\nVIDEO DESCRIPTION: Easy weeknight salmon glaze! #cooking\nSPOKEN CONTENT: 🎵 🎵 🎵 ♪",
+      "frame_timestamps": [2.0, 14.5],
+      "pages": [
+        "TERIYAKI SALMON\n2 salmon fillets\n3 tbsp soy sauce\n2 tbsp mirin",
+        "GLAZE AND COOK\n1 tbsp honey\n1 tsp grated ginger\nSear salmon 4 minutes per side\nSimmer glaze 2 minutes and spoon over"
+      ],
+      "expected": {
+        "title_terms": ["teriyaki", "salmon"],
+        "ingredients": ["salmon", "soy sauce", "mirin", "honey", "ginger"],
+        "step_terms": ["sear", "simmer"],
+        "quantities": [
+          {"ingredient": "salmon", "quantity": "2", "unit": "fillet"},
+          {"ingredient": "soy sauce", "quantity": "3", "unit": "tbsp"},
+          {"ingredient": "mirin", "quantity": "2", "unit": "tbsp"},
+          {"ingredient": "honey", "quantity": "1", "unit": "tbsp"},
+          {"ingredient": "ginger", "quantity": "1", "unit": "tsp"}
+        ]
+      }
+    },
+    {
+      "id": "music_only_garlic_shrimp",
+      "category": "music_only",
+      "modality": "text",
+      "source_text": "VIDEO TITLE: 10-Minute Garlic Shrimp\nVIDEO DESCRIPTION: Ingredients: 1 lb peeled shrimp, 2 tbsp olive oil, 4 cloves garlic, 1/2 tsp paprika, black pepper to taste, lemon wedges. Heat oil in a skillet, cook garlic 30 seconds, sear shrimp 3 minutes with paprika and pepper, and serve with lemon wedges.\nSPOKEN CONTENT: 🎵 🎵 🎵 ♪",
+      "expected": {
+        "title_terms": ["garlic", "shrimp"],
+        "ingredients": ["shrimp", "olive oil", "garlic", "paprika", "black pepper", "lemon"],
+        "step_terms": ["heat", "sear", "serve"],
+        "quantities": [
+          {"ingredient": "shrimp", "quantity": "1", "unit": "lb"},
+          {"ingredient": "olive oil", "quantity": "2", "unit": "tbsp"},
+          {"ingredient": "garlic", "quantity": "4", "unit": "clove"},
+          {"ingredient": "paprika", "quantity": "1/2", "unit": "tsp"},
+          {"ingredient": "black pepper", "quantity": "to taste", "unit": null, "flexible": true},
+          {"ingredient": "lemon", "quantity": null, "unit": null}
+        ]
+      }
     }
   ]
 }
