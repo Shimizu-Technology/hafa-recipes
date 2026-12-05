@@ -2307,6 +2307,81 @@ async def test_slideshow_model_text_and_raw_text_keep_caption_layout(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_blank_description_still_counts_as_metadata_evidence_after_frames(monkeypatch):
+    """Main's layout keeps a blank description header, so frame evidence lists metadata."""
+
+    from types import SimpleNamespace
+
+    for channel in ("get_video_metadata_ytdlp", "fetch_oembed"):
+        monkeypatch.setattr(
+            f"app.services.extractor.video_service.{channel}",
+            AsyncMock(return_value=VideoMetadata(description=" ")),
+        )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=False, error="No audio")),
+    )
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", True)
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.extract_video_frames",
+        AsyncMock(return_value=SimpleNamespace(
+            success=True, frames=[SimpleNamespace(timestamp_seconds=2.5, image_base64="/9j/synthetic")],
+            error_code=None,
+        )),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_from_video_frames",
+        AsyncMock(return_value=ExtractionResult(
+            success=True,
+            recipe=_multi_ingredient_recipe(_RICE_RECIPE_INGREDIENTS, steps=["Mix rice, salt, and water in a bowl."]),
+        )),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/4105")
+
+    assert result.success is True
+    assert result.source_evidence["modalities"] == ["metadata", "video_frames"]
+
+
+@pytest.mark.asyncio
+async def test_whitespace_transcript_keeps_whisper_path_like_main(monkeypatch, tmp_path):
+    """A successful but blank transcript does not trigger the metadata fallback on main."""
+
+    _patch_whisper_source(monkeypatch, tmp_path, title=None, description=None, transcript="   ")
+    provider = AsyncMock()
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", provider)
+    recovery = AsyncMock(return_value=None)
+    monkeypatch.setattr(RecipeExtractor, "_attempt_video_frame_recovery", recovery)
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/4106")
+
+    assert result.error_code == "INSUFFICIENT_SOURCE_EVIDENCE"
+    assert result.extraction_method == "whisper"
+    assert recovery.await_args.kwargs["confidence_context"] == "SPOKEN CONTENT (from audio):\n   "
+    provider.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_null_slideshow_description_without_images_reports_download_failure(monkeypatch):
+    """Deliberate fix over main: a null caption no longer crashes into TIKTOK_PHOTO_ERROR."""
+
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_photo_post",
+        AsyncMock(return_value={"title": "Rice", "description": None, "uploader": "Chef",
+                                "slides": [["https://cdn.example.test/slide.png"]]}),
+    )
+    monkeypatch.setattr(
+        "app.services.photo_posts.download_photo_images",
+        AsyncMock(return_value=([], [])),
+    )
+
+    result = await RecipeExtractor()._extract_from_tiktok_photo("https://www.tiktok.com/@cook/photo/125")
+
+    assert result.success is False
+    assert result.error_code == "IMAGE_DOWNLOAD_FAILED"
+
+
+@pytest.mark.asyncio
 async def test_no_caption_check_persisted_or_serialized_in_extract_response(monkeypatch, tmp_path):
     """R4 B4: saved Recipe.extracted and ExtractResponse never contain captionCheck."""
 

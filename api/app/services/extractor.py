@@ -1509,7 +1509,7 @@ class RecipeExtractor:
 
         # Fallback: Use metadata-only if Whisper failed or was skipped
         caption_description = metadata.description or ""
-        if not combined_content:
+        if not confidence_content:
             print("📝 Falling back to metadata-only extraction")
 
             if progress_callback:
@@ -1835,16 +1835,18 @@ class RecipeExtractor:
 
         recipe = visual_result.recipe
         recipe["media"] = {"thumbnail": thumbnail_url}
+        # Confidence and modality evidence read main's layout, not the model-facing one.
+        evidence_context = source_context if confidence_context is None else confidence_context
         low_confidence, confidence_warning = _check_extraction_confidence(
             recipe=recipe,
-            raw_text=source_context if confidence_context is None else confidence_context,
+            raw_text=evidence_context,
             extraction_quality="high" if has_audio_transcript else "good",
             has_audio_transcript=has_audio_transcript,
             is_visual_source=True,
         )
         caption_warnings = _check_caption_ingredients(recipe, caption_description)
         modalities = ["video_frames"]
-        if "VIDEO TITLE" in source_context or "VIDEO DESCRIPTION" in source_context:
+        if "VIDEO TITLE" in evidence_context or "VIDEO DESCRIPTION" in evidence_context:
             modalities.insert(0, "metadata")
         if has_audio_transcript:
             modalities.insert(0, "audio_transcript")
