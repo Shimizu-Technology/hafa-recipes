@@ -188,7 +188,8 @@ async def search(provider, *, query, model=None, effort=None):
 def checked_result(text, annotations):
     """What the model and the parent may see. Findings citing anything off the list are dropped whole."""
     sources, seen = [], set()
-    linked = re.findall(r"https?://[^\s)\]>\"']+", text)
+    # Strip trailing sentence punctuation from prose URLs so "See https://988lifeline.org." isn't rejected as a dotted host.
+    linked = [url.rstrip(".,;:!?") for url in re.findall(r"https?://[^\s)\]>\"']+", text)]
     for url in [note["url"] for note in annotations] + linked:
         if not is_trusted(url):
             return {"status": "rejected_source"}, []

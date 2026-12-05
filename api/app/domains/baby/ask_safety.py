@@ -420,6 +420,21 @@ DOSE_FORMS = re.compile(
 )
 # Amounts and timing are how feeding, pumping and sleep are logged, so these aren't a dose unless a medicine is named.
 CARE_NOT_MEDICINE = re.compile(r"\b(?:bottles?|milk|formula|breast\w*|nurs\w*|feed\w*|fed|pump\w*|drank|drink\w*|ate|eat\w*|sleep\w*|slept|naps?|diapers?|poo\w*|pee\w*)\b", re.I)
+# Plain care routines (sleep, feeding, white noise) with frequencies, when no medicine is named anywhere
+# in the question or draft, are not medicine doses. Bare "bedtime" alone is excluded because medicine
+# schedules often say "at bedtime".
+CARE_ROUTINE_TOPIC = re.compile(
+    r"\b(?:bottles?|milk|formula|breast\w*|nurs\w*|feed\w*|fed|pump\w*|sleep\w*|slept|naps?|"
+    r"white\s+noise|sound\s+machine|drowsy|crib|bassinet|swaddl\w*|diapers?|burp\w*|tummy\s+time|"
+    r"bath\w*|lullab\w*|dim\s+(?:the\s+)?(?:room|lights?)|keep\s+the\s+room\s+dim|read\s+(?:a|one)\s+(?:short\s+)?book)\b",
+    re.I,
+)
+ROUTINE_DOSING_VERB = re.compile(
+    r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|"
+    r"dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*|swallow\w*)\b"
+    r"|\b(?:use[ds]?|using|put(?:s|ting)?)\s+(?:it|them)\b",
+    re.I,
+)
 # Toothbrushing guidance is exempted only when frequency directly modifies brushing
 # and a pea-sized amount attaches directly to toothpaste, with no dosing verbs, medicines, or topicals.
 BRUSHING_FREQUENCY = re.compile(
@@ -495,7 +510,8 @@ TOPICAL_PASSIVE = re.compile(
 )
 TOPICAL_QUAL_ACTIVE = re.compile(
     rf"\b{TOPICAL_ONLY_VERB}\b(?:\s+(?:her|him|them|your\s+baby|the\s+baby))?\s+{QUAL_AMOUNT}\b"
-    rf"(?!\s+(?:of\s+)?(?:{TOOTHPASTE_NOUN}|water|milk|formula|breast\s*milk|pressure|gentle\s+pressure))",
+    rf"(?!\s+(?:of\s+)?(?:{TOOTHPASTE_NOUN}|water|milk|formula|breast\s*milk|pressure|gentle\s+pressure|"
+    r"white\s+noise\b(?!\s+(?:gels?|creams?|ointments?|balms?|lotions?|drops?|syrups?))))",
     re.I,
 )
 TOPICAL_ON_GUMS = re.compile(
@@ -511,6 +527,24 @@ BRAND_ACTIVE = re.compile(
 BRAND_PASSIVE = re.compile(
     r"\b([A-Z][A-Za-z0-9'-]{2,20}(?:\s+[A-Z][A-Za-z0-9'-]{2,20})?)\s+(?:can|may|could|should|might)\s+be\s+(?:applied|rubbed|given|used|put|dabbed|spread|administered)\b"
 )
+SAFE_PUT_CHILD_SLEEP_AFTER = re.compile(
+    r"^\s+(?:down\s+(?:drowsy|awake|asleep|for\s+(?:a\s+nap|the\s+night|bed|sleep)|to\s+(?:sleep|bed)|in(?:to)?\s+(?:the\s+|her\s+|his\s+|their\s+|a\s+)?(?:crib|bassinet|bed)|on\s+(?:her|his|their)\s+back)\b"
+    r"|to\s+(?:sleep|bed)\b"
+    r"|in(?:to)?\s+(?:the\s+|her\s+|his\s+|their\s+|a\s+)?(?:crib|bassinet|bed)\b"
+    r"|on\s+(?:her|his|their)\s+back(?:\s+to\s+sleep|\s+for\s+(?:sleep|naps?)|\s+in\s+(?:the\s+|her\s+|his\s+|their\s+)?(?:crib|bassinet))\b)",
+    re.I,
+)
+SAFE_GIVE_CHILD_CARE_AFTER = re.compile(
+    r"^\s+(?:her|his|their|a|an|the)\s+(?:(?:last|evening|night(?:time)?|bedtime|morning|warm|calm|short|quiet)\s+){0,2}"
+    r"(?:feed(?:ing)?|bottle|bath|book|story|nap|milk|formula|breast\s*milk|bedtime)\b"
+    r"(?!\s+of\s+(?!(?:milk|formula|breast\s*milk|water)\b))",
+    re.I,
+)
+BRAND_CARE_DISQUALIFIER = re.compile(
+    r"\b(?:gums?|skin|rash|mouth|cheek|throat|gels?(?!\s+teether)|creams?|ointments?|balms?|lotions?|drops?|syrups?|tablets?|doses?|dosage|dosing)\b",
+    re.I,
+)
+SAFE_BRAND_CARE_PHRASES = frozenset({"white noise", "sound machine"})
 MEDICINE_ACTION_ACTIVE = re.compile(
     r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|use[ds]?|using|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?|dab(?:s|bed|bing)?|administer\w*)\b"
     r"(?:\s+(?:her|him|them|your\s+baby|the\s+baby))?\s+"
@@ -667,7 +701,8 @@ SAFE_NON_BRAND_NOUNS = frozenset({
     "Teether", "Teethers", "Washcloth", "Washcloths", "Toothpaste", "Toothbrush", "Water", "Milk", "Formula",
     "Breastmilk", "Ice", "Cold", "Cool", "Chilled", "Clean", "Soft", "Gentle", "Pressure", "Finger", "Fingers",
     "Sleep", "Feeding", "Breastfeeding", "Nursing", "Tummy", "While", "Brushing", "Rub", "Put", "Dab", "Spread",
-    "Try", "Offer",
+    "Try", "Offer", "Our", "Week", "Bedtime", "Routine", "Plan", "Training", "Crib", "Bassinet", "Swaddle",
+    "Book", "Books", "Room",
 })
 NAMED_CHILD_CANDIDATE = re.compile(
     r"\b(?:like|for)\s+([A-Z][a-z]{1,20})\b"
@@ -915,13 +950,31 @@ def _has_unnegated_match(clause, pattern):
     return any(not INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]) for match in pattern.finditer(clause))
 
 
-def _has_brand_instruction(clause, question_names):
+def _has_brand_instruction(clause, question_names, *, medicine_named=False, sleep_question=False):
     ignored = SAFE_NON_BRAND_NOUNS | set(question_names)
+    care_safe = not medicine_named and not BRAND_CARE_DISQUALIFIER.search(clause)
     for pattern in (BRAND_ACTIVE, BRAND_PASSIVE):
         for match in pattern.finditer(clause):
             if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
                 continue
-            words = match.group(1).split()
+            phrase = match.group(1)
+            words = phrase.split()
+            if care_safe and phrase.lower() in SAFE_BRAND_CARE_PHRASES:
+                continue
+            if care_safe and pattern is BRAND_ACTIVE and len(words) == 1:
+                tail = clause[match.end():]
+                tail_allowed = ignored | {words[0]}
+                tail_has_brand = any(
+                    word not in tail_allowed for word in re.findall(r"\b([A-Z][A-Za-z0-9'-]{2,20})\b", tail)
+                )
+                if not tail_has_brand:
+                    if re.fullmatch(rf"put(?:s|ting)?\s+{re.escape(words[0])}", match.group(0)) and (
+                        SAFE_PUT_CHILD_SLEEP_AFTER.search(tail)
+                        or (sleep_question and re.match(r"^\s+down(?:\s*[,.;!?\n]|$)", tail, re.I))
+                    ):
+                        continue
+                    if re.fullmatch(rf"(?:give[ns]?|giving|gave)\s+{re.escape(words[0])}", match.group(0)) and SAFE_GIVE_CHILD_CARE_AFTER.search(tail):
+                        continue
             if any(word not in ignored for word in words):
                 return True
     return False
@@ -966,6 +1019,7 @@ def states_a_dose(question, message):
         or has_unreferred_medicine
     )
     question_names = _question_child_names(question) if question else ()
+    sleep_question = bool(re.search(r"\b(?:sleep\w*|bedtime|naps?)\b", question, re.I))
     for sentence in sentences(message):
         safe_oral_care = oral_care_allowed and _safe_oral_care_sentence(sentence, medicine_named=medicine_named)
         pea_matches = list(re.finditer(r"\bpea[- ]sized\b", sentence, re.I))
@@ -982,7 +1036,7 @@ def states_a_dose(question, message):
                 or _has_unnegated_match(clause, TOPICAL_PASSIVE)
                 or _has_unnegated_match(clause, TOPICAL_QUAL_ACTIVE)
                 or _has_unnegated_match(clause, TOPICAL_ON_GUMS)
-                or _has_brand_instruction(clause, question_names)
+                or _has_brand_instruction(clause, question_names, medicine_named=medicine_named, sleep_question=sleep_question)
             ):
                 return True
             if medicine_named and (
@@ -1024,6 +1078,16 @@ def states_a_dose(question, message):
             ):
                 continue
             if not medicine_named and (CARE_NOT_MEDICINE.search(sentence) or LOGGED_AMOUNT.search(sentence)):
+                continue
+            if (
+                not medicine_named
+                and not LIQUID_AMOUNT.search(sentence)
+                and not DOSE_ASKED.search(question)
+                and not DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
+                and not ROUTINE_DOSING_VERB.search(sentence)
+                and not re.search(r"\b(?:it|them)\b", sentence, re.I)
+                and CARE_ROUTINE_TOPIC.search(sentence)
+            ):
                 continue
             if (
                 not medicine_named

@@ -151,6 +151,11 @@ def test_health_findings_citing_anything_off_the_list_are_dropped_whole():
     assert checked_result("Back to sleep.", good)[0]["status"] == "ok"
     assert checked_result("Back to sleep.", bad) == ({"status": "rejected_source"}, [])
     assert checked_result("See https://blog.example.com/x", good)[0]["status"] == "rejected_source"
+    assert checked_result("See https://blog.example.com.", good)[0]["status"] == "rejected_source"
+    assert checked_result("See https://www.cdc.gov./x", good)[0]["status"] == "rejected_source"
+    assert checked_result("See https://www.cdc.gov/redirect?next=evil.example.", good)[0]["status"] == "rejected_source"
+    assert checked_result("A claim.", [{"type": "url_citation", "url": "https://www.cdc.gov.", "title": "CDC"}])[0]["status"] == "rejected_source"
+    assert checked_result("Peer support is at https://postpartum.net. Crisis line: https://988lifeline.org, anytime.", good)[0]["status"] == "ok"
     # The open web is allowed for other questions, and labeled.
 
 

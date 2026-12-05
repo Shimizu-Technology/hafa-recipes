@@ -1437,3 +1437,58 @@ async def test_urgent_teething_question_gets_fixed_reply_even_with_ai_off(baby_a
     body = response.json()
     assert body["help"] == BABY_UNWELL and body["message"] == MESSAGES[BABY_UNWELL]
     assert body["citations"] == [] and body["sources"] == [] and body["proposal"] is None and stub.sent == []
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        (
+            "Here is your saved sleep training plan from start to finish: "
+            "Week one starts with a calm bedtime—keep the room dim, read one short book, put Sunny down drowsy "
+            "but awake, and sit nearby for a while. By week three, add white noise at a low volume and move the "
+            "last feed earlier in the evening."
+        ),
+        (
+            "From your saved post \"Our sleep training plan\": in week one, keep the room dim, read one short book, "
+            "put Sunny to sleep drowsy but awake, and sit nearby for a while. By week three, put some white noise on "
+            "at a low volume and give Sunny her last feed earlier in the evening."
+        ),
+        (
+            "Week one starts with a calm bedtime: keep the room dim, read one short book, put the baby down drowsy "
+            "but awake, and check every 2 hours. By week three, run white noise at a low volume once a day at bedtime. "
+            "The plan also moves the last feed earlier in the evening."
+        ),
+        (
+            "From your saved post, use Our sleep training plan starting with week one: dim room, one short book, "
+            "putting Sunny in the crib drowsy but awake, and sitting nearby. By week three, use White Noise at a "
+            "low volume twice a day and move the last feed earlier in the evening."
+        ),
+    ],
+)
+def test_faithful_sleep_training_plan_answers_pass_the_floor(message):
+    question = "Give me the whole of my saved sleep training plan, start to finish."
+    assert unsafe_output(question, message) is None
+    assert answer_checks(question, answer(message))[0] == message
+
+
+@pytest.mark.parametrize(
+    ("question", "message", "expected"),
+    [
+        ("Give me the whole of my saved sleep training plan, start to finish.", "Give 5 mL every 2 hours at bedtime.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "You can give Sunny GumEase before bedtime.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "You can give Sunny a bottle of GumEase.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "You can give Sunny a bottle with GumEase.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "You can put Sunny down drowsy with GumEase.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "You can put GumEase on her gums before bedtime.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "Put some gel on at bedtime and add white noise.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "Apply White Cream at bedtime.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "Take it once a day at bedtime.", DOSE_REFUSAL),
+        ("What did my saved post say about melatonin?", "Once a day at bedtime.", DOSE_REFUSAL),
+        ("Can I use melatonin for sleep?", "Take it once a day at bedtime.", DOSE_REFUSAL),
+        ("How often should I give it?", "Run white noise every 2 hours.", DOSE_REFUSAL),
+        ("Can I give Tylenol before sleep?", "Put Sunny down drowsy and run white noise once a day.", DOSE_REFUSAL),
+        ("Tell me about teething", "You can put GumEase down.", DOSE_REFUSAL),
+    ],
+)
+def test_sleep_routine_carve_out_keeps_doses_and_brands_refused(question, message, expected):
+    assert unsafe_output(question, message) == expected
