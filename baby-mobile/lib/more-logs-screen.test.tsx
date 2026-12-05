@@ -435,6 +435,32 @@ describe("a fever logged for a baby under 12 weeks", () => {
     await again();
     expect(text()).toContain("Call your pediatrician now");
   });
+  it("ends when she leaves before the row fades, so a fade while she's away can't bring it back", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-06T02:00:00Z"));
+    setup(withDoctor); await mount();
+    await logTemperature("100.4");
+    expect(text()).toContain("Call your pediatrician now");
+    await act(async () => { (scope.focus() as () => void)(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(9100); });
+    expect(text()).not.toContain("Call your pediatrician now");
+    // Back on the screen: the focus effect runs again, and the line stays gone.
+    await act(async () => { scope.focus(); });
+    expect(text()).not.toContain("Call your pediatrician now");
+  });
+  it("stays when another tracker opens after the row fades, until she leaves", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-06T02:00:00Z"));
+    setup(withDoctor); await mount();
+    await logTemperature("100.4");
+    await act(async () => { await vi.advanceTimersByTimeAsync(9100); });
+    await press("Pumping");
+    expect(renderer!.root.findAll((n) => String(n.type) === "AnimatedView")).toHaveLength(0);
+    expect(text()).toContain("Call your pediatrician now");
+    expect(callButton()).toBeDefined();
+    await press("Pumping");
+    expect(text()).toContain("Call your pediatrician now");
+    await act(async () => { (scope.focus() as () => void)(); });
+    expect(text()).not.toContain("Call your pediatrician now");
+  });
   it("is gone once she undoes the reading", async () => {
     setup(withDoctor); await mount();
     await logTemperature("100.4");

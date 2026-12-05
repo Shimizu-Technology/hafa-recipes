@@ -17,6 +17,7 @@ import { profileToday, timingChild, todayStage, trackerStage } from "@/lib/timin
 import { messageFor, type Child } from "@/lib/models";
 import { keepItems, otherStage, trackerById, trackerOn, trackersFor, type Tracker } from "../lib/trackers";
 import { babyLabel } from "../lib/spaces";
+import { readingFever } from "../lib/fever-call";
 
 const tileRow = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
@@ -26,6 +27,8 @@ const close = () => (router.canGoBack() ? router.back() : router.replace("/(tabs
 /** This baby's main trackers, then what to keep, then the rest of what fits this stage. They open the same panels as Today, right here, so a feed is Breast, then side. */
 function Track({ child, now, stage, scroller, opening }: { opening?: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage>; scroller: React.RefObject<ScrollView | null> }) {
   const b = useBaby(), toast = useToast(),
+    // What the account holds now, for a save that finishes after it changed.
+    latest = useRef(b),
     // With two babies she can log for either from here, so it says which.
     who = b.state.bootstrap!.children.length > 1 ? babyLabel(child, b.state.bootstrap) : undefined,
     care = useTodayCare({ child: child.id }),
@@ -38,11 +41,13 @@ function Track({ child, now, stage, scroller, opening }: { opening?: string; chi
     },
     quick = useQuickLog({ child, rows: care.all, now, who, afterSave }),
     // A fever under 12 weeks keeps the sheet open, so the line to call the doctor is in front of her rather than in a toast.
-    more = useLogFlow<string>(undefined, (saved, current) => (saved.temperature?.fever && current ? more.setSaved(saved) : afterSave(saved, current))),
+    // Decided when the save finishes, from the baby as they are then, the same way the saved row decides it.
+    more = useLogFlow<string>(undefined, (saved, current) => (current && readingFever(saved, latest.current.state) ? more.setSaved(saved) : afterSave(saved, current))),
     listed = trackersFor(stage),
     form = more.panel ? trackerById(more.panel) : undefined,
     panel = quick.flow.panel ?? more.panel,
-    closeAll = () => { quick.flow.close(); more.close(); };
+    closeAll = () => { quick.flow.close(); more.close(); more.setNotice(null); };
+  latest.current = b;
   // A tap on the other baby's name closes what's open: its time and whatever's typed were for this one.
   useEffect(() => closeAll, [child.id]);
   // The panel sits at the top of the page, whichever tile opened it, so she's brought back up to it.

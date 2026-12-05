@@ -183,6 +183,37 @@ describe("Add", () => {
       expect(tile("Undo 100.4 °F")).toBeDefined();
     } finally { vi.useRealTimers(); }
   });
+  describe("a fever that finishes saving after something changed", () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-06T02:00:00Z")); });
+    afterEach(() => { vi.useRealTimers(); });
+    const type = async (value: string) => {
+      await act(async () => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === "Temperature")!.props.onChange(value));
+      await act(async () => { renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.accessibilityLabel === "Save temperature")!.props.onPress(); await Promise.resolve(); });
+    };
+    it("goes by the birth date when the save finishes, not when she tapped Save", async () => {
+      // August 1 makes Mia 18 weeks old on December 6; corrected to November 1 while the save is pending, she's 5 weeks.
+      const b = setup([{ ...newborn, birth_date: "2026-08-01" }]);
+      let release!: () => void; const wait = new Promise<void>((resolve) => { release = resolve; });
+      b.queue = vi.fn(async (m: Mutation) => { await wait; b.state = { ...b.state, outbox: [...b.state.outbox, m] }; });
+      await mount(); await press("Temperature");
+      await type("100.4");
+      b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [newborn] } };
+      await act(async () => renderer!.update(<Add />));
+      await act(async () => { release(); await wait; });
+      expect(saves().map((m) => m.record.data)).toEqual([{ value: 100.4, unit: "f" }]);
+      expect(scope.back).not.toHaveBeenCalled();
+      expect(texts()).toContain("Call your pediatrician now");
+    });
+    it("clears the line when she switches to the other baby", async () => {
+      const b = setup([newborn, { ...newborn, id: "two", name: "Kai" }], "baby");
+      await mount(); await press("Temperature");
+      await type("100.4");
+      expect(texts()).toContain("Call your pediatrician now");
+      b.state = { ...b.state, selectedChild: "two" };
+      await act(async () => renderer!.update(<Add />));
+      expect(texts()).not.toContain("Call your pediatrician now");
+    });
+  });
   it("stays open and says why if a save fails", async () => {
     const b = setup([newborn]);
     b.commit = vi.fn(async () => { throw Error("This phone can't keep that."); });
