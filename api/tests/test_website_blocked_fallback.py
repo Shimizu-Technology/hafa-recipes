@@ -283,3 +283,21 @@ async def test_get_with_safe_redirects_blocks_unsafe_redirect_targets(monkeypatc
         None,
         "invalid_url",
     )
+
+
+@pytest.mark.asyncio
+async def test_browser_retry_preserves_final_url_after_redirect(monkeypatch, httpx_blocked):
+    FakeSession.reset([
+        FakeResponse(302, {"Location": "https://finalblog.example/recipes/shrimp"}),
+        FakeResponse(200, chunks=[b"<html>recipe</html>"]),
+    ])
+    monkeypatch.setattr(website_module, "PublicCurlSession", FakeSession)
+
+    html, final_url, error = await WebsiteService._fetch_html_with_final_url(
+        "https://short.example/shrimp"
+    )
+
+    assert error is None
+    assert html == "<html>recipe</html>"
+    assert final_url == "https://finalblog.example/recipes/shrimp"
+

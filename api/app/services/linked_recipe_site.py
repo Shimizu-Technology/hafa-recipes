@@ -7,9 +7,12 @@ or fan out into unbounded fetches.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
+import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -20,8 +23,11 @@ from app.recipe_estimates import has_source_quantity
 from app.security import _hostname_is_blocked
 from app.services.website import WebsiteService
 
+logger = logging.getLogger(__name__)
+
 MAX_INSPECTED_URLS = 8
-MAX_LINKED_SITE_FETCH_ATTEMPTS = 3
+MAX_LINKED_SITE_FETCH_ATTEMPTS = 1
+LINKED_SITE_DEADLINE_SECONDS = 12.0
 MAX_LINKED_SITE_TEXT_CHARS = 8_000
 
 _SCHEME_URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>\"'\[\]]+")
@@ -471,6 +477,199 @@ _SINGULAR_OVERRIDES = {
     "potatoes": "potato",
 }
 
+_PROTEIN_CANONICAL: dict[str, str] = {
+    "chicken": "chicken",
+    "poultry": "chicken",
+    "turkey": "turkey",
+    "duck": "duck",
+    "beef": "beef",
+    "steak": "beef",
+    "sirloin": "beef",
+    "ribeye": "beef",
+    "brisket": "beef",
+    "chuck": "beef",
+    "flank": "beef",
+    "filet": "beef",
+    "tenderloin": "beef",
+    "veal": "beef",
+    "pork": "pork",
+    "ham": "pork",
+    "carnitas": "pork",
+    "pancetta": "pork",
+    "prosciutto": "pork",
+    "bacon": "pork",
+    "sausage": "sausage",
+    "chorizo": "sausage",
+    "kielbasa": "sausage",
+    "andouille": "sausage",
+    "lamb": "lamb",
+    "mutton": "lamb",
+    "salmon": "salmon",
+    "tuna": "tuna",
+    "cod": "cod",
+    "tilapia": "tilapia",
+    "halibut": "halibut",
+    "trout": "trout",
+    "mahi": "mahi",
+    "snapper": "snapper",
+    "catfish": "catfish",
+    "sardine": "sardine",
+    "anchovy": "anchovy",
+    "fish": "fish",
+    "seafood": "fish",
+    "shrimp": "shrimp",
+    "prawn": "shrimp",
+    "crab": "crab",
+    "lobster": "lobster",
+    "scallop": "scallop",
+    "clam": "clam",
+    "mussel": "mussel",
+    "oyster": "oyster",
+    "squid": "squid",
+    "calamari": "squid",
+    "octopus": "octopus",
+    "tofu": "tofu",
+    "tempeh": "tempeh",
+    "seitan": "seitan",
+    "paneer": "paneer",
+    "chickpea": "chickpea",
+    "garbanzo": "chickpea",
+    "lentil": "lentil",
+    "egg": "egg",
+}
+
+_FISH_PROTEINS = frozenset(
+    {
+        "salmon",
+        "tuna",
+        "cod",
+        "tilapia",
+        "halibut",
+        "trout",
+        "mahi",
+        "snapper",
+        "catfish",
+        "sardine",
+        "anchovy",
+    }
+)
+
+_MAIN_BASE_CANONICAL: dict[str, str] = {
+    "pasta": "pasta",
+    "spaghetti": "pasta",
+    "penne": "pasta",
+    "fettuccine": "pasta",
+    "linguine": "pasta",
+    "rigatoni": "pasta",
+    "macaroni": "pasta",
+    "lasagna": "pasta",
+    "ravioli": "pasta",
+    "gnocchi": "pasta",
+    "orzo": "pasta",
+    "tortellini": "pasta",
+    "tagliatelle": "pasta",
+    "pappardelle": "pasta",
+    "udon": "pasta",
+    "ramen": "pasta",
+    "soba": "pasta",
+    "vermicelli": "pasta",
+    "noodle": "pasta",
+    "rice": "rice",
+    "risotto": "rice",
+    "pilaf": "rice",
+    "biryani": "rice",
+    "paella": "rice",
+    "congee": "rice",
+    "potato": "potato",
+    "quinoa": "quinoa",
+    "couscous": "couscous",
+    "oat": "oat",
+    "oatmeal": "oat",
+    "cauliflower": "cauliflower",
+    "mushroom": "mushroom",
+    "eggplant": "eggplant",
+    "aubergine": "eggplant",
+    "zucchini": "zucchini",
+    "courgette": "zucchini",
+    "broccoli": "broccoli",
+    "cabbage": "cabbage",
+    "squash": "squash",
+    "pumpkin": "squash",
+    "avocado": "avocado",
+    "banana": "banana",
+    "apple": "apple",
+    "blueberry": "blueberry",
+    "strawberry": "strawberry",
+    "peach": "peach",
+    "mango": "mango",
+}
+
+_NON_MAIN_INGREDIENT_QUALIFIERS = frozenset(
+    {
+        "broth",
+        "stock",
+        "bouillon",
+        "sauce",
+        "paste",
+        "oil",
+        "powder",
+        "seasoning",
+        "extract",
+        "glaze",
+        "dressing",
+        "marinade",
+    }
+)
+
+_EGG_NON_PROTEIN_FOLLOWERS = frozenset({"noodle", "pasta", "wash", "roll"})
+
+_UNICODE_FRACTIONS = {
+    "¼": "1/4",
+    "½": "1/2",
+    "¾": "3/4",
+    "⅓": "1/3",
+    "⅔": "2/3",
+    "⅛": "1/8",
+    "⅜": "3/8",
+    "⅝": "5/8",
+    "⅞": "7/8",
+}
+
+_NUMBER_WORDS: dict[str, float] = {
+    "quarter": 0.25,
+    "third": 1.0 / 3.0,
+    "half": 0.5,
+    "one": 1.0,
+    "two": 2.0,
+    "three": 3.0,
+    "four": 4.0,
+    "five": 5.0,
+    "six": 6.0,
+    "seven": 7.0,
+    "eight": 8.0,
+    "nine": 9.0,
+    "ten": 10.0,
+    "eleven": 11.0,
+    "twelve": 12.0,
+}
+
+_FLEXIBLE_QUANTITY_PHRASES = (
+    "to taste",
+    "as needed",
+    "as desired",
+    "for garnish",
+    "optional",
+)
+
+_DURATION_OR_TEMP_RE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:-|to\s+)?\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|degrees?|°\s*[cf]?)\b",
+    re.IGNORECASE,
+)
+
+_AMOUNT_TOKEN_RE = re.compile(
+    r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
+)
+
 _MEASUREMENT_LINE_RE = re.compile(
     r"^(?:[-*•▪▢□]\s*)?(?:\d+(?:[\s./-]\d+)?|[\u00bc\u00bd\u00be\u2153\u2154\u215b])\s*"
     r"(?:cups?|tbsp\.?|tsp\.?|tablespoons?|teaspoons?|ounces?|oz\.?|pounds?|lbs?\.?|"
@@ -710,6 +909,8 @@ def _has_non_recipe_jsonld_type(html: str) -> bool:
                 raw_type = item.get("@type")
                 types = raw_type if isinstance(raw_type, list) else [raw_type]
                 for item_type in types:
+                    if not isinstance(item_type, str):
+                        continue
                     if item_type == "Recipe":
                         return False
                     if item_type in _NON_RECIPE_SCHEMA_TYPES:
@@ -800,19 +1001,25 @@ def _format_jsonld_source_text(site_recipe: dict[str, Any]) -> str:
         parts.append(f"TITLE: {title}")
     if site_recipe.get("servings"):
         parts.append(f"SERVINGS: {site_recipe['servings']}")
-    times = site_recipe.get("times") or {}
-    time_bits = [f"{k}: {v}" for k, v in times.items() if v]
-    if time_bits:
-        parts.append("TIMES: " + ", ".join(time_bits))
+    times = site_recipe.get("times")
+    if isinstance(times, dict):
+        time_bits = [f"{k}: {v}" for k, v in times.items() if v]
+        if time_bits:
+            parts.append("TIMES: " + ", ".join(time_bits))
 
-    components = site_recipe.get("components") or []
+    raw_components = site_recipe.get("components")
+    components = raw_components if isinstance(raw_components, list) else []
     ingredient_lines: list[str] = []
     step_lines: list[str] = []
     for component in components:
+        if not isinstance(component, dict):
+            continue
         comp_name = str(component.get("name") or "").strip()
         if comp_name and len(components) > 1:
             ingredient_lines.append(f"[{comp_name}]")
         for ing in component.get("ingredients") or []:
+            if not isinstance(ing, dict):
+                continue
             original = str(ing.get("original") or "").strip()
             if original:
                 ingredient_lines.append(f"- {original}")
@@ -826,7 +1033,9 @@ def _format_jsonld_source_text(site_recipe: dict[str, Any]) -> str:
                 if line:
                     ingredient_lines.append(f"- {line}")
         for step in component.get("steps") or []:
-            step_text = str(step).strip()
+            if not isinstance(step, str):
+                continue
+            step_text = step.strip()
             if step_text:
                 step_lines.append(step_text)
 
@@ -847,60 +1056,80 @@ def parse_linked_site_html(
 ) -> LinkedSiteCandidate | None:
     """Parse structured recipe evidence from fetched HTML without making LLM calls."""
 
+    if not isinstance(html, str) or not html.strip():
+        return None
     if is_non_recipe_url(final_url):
         return None
     domain = normalize_public_domain(final_url)
     if not domain:
         return None
 
-    jsonld = WebsiteService._extract_jsonld_recipe(html, final_url)
-    if jsonld:
-        ingredient_groups = WebsiteService._extract_ingredient_groups_from_html(html)
-        site_recipe = WebsiteService._convert_jsonld_to_recipe(
-            jsonld, final_url, "", "", ingredient_groups
-        )
-        title = str(site_recipe.get("title") or "").strip()
-        ingredients: list[dict[str, Any]] = []
-        for component in site_recipe.get("components") or []:
-            ingredients.extend(
-                ing
-                for ing in (component.get("ingredients") or [])
-                if isinstance(ing, dict) and str(ing.get("name") or "").strip()
+    try:
+        jsonld = WebsiteService._extract_jsonld_recipe(html, final_url)
+        if isinstance(jsonld, dict):
+            ingredient_groups = WebsiteService._extract_ingredient_groups_from_html(html)
+            site_recipe = WebsiteService._convert_jsonld_to_recipe(
+                jsonld, final_url, "", "", ingredient_groups
             )
-        if not ingredients:
-            ingredients = [
-                ing
-                for ing in (site_recipe.get("ingredients") or [])
-                if isinstance(ing, dict) and str(ing.get("name") or "").strip()
+            title = str(site_recipe.get("title") or "").strip()
+            ingredients: list[dict[str, Any]] = []
+            for component in site_recipe.get("components") or []:
+                if not isinstance(component, dict):
+                    continue
+                ingredients.extend(
+                    ing
+                    for ing in (component.get("ingredients") or [])
+                    if isinstance(ing, dict) and str(ing.get("name") or "").strip()
+                )
+            if not ingredients:
+                ingredients = [
+                    ing
+                    for ing in (site_recipe.get("ingredients") or [])
+                    if isinstance(ing, dict) and str(ing.get("name") or "").strip()
+                ]
+            steps = [
+                step.strip()
+                for step in (site_recipe.get("steps") or [])
+                if isinstance(step, str) and step.strip()
             ]
-        steps = [str(step).strip() for step in (site_recipe.get("steps") or []) if str(step).strip()]
-        has_any_amount = any(has_source_quantity(ing) for ing in ingredients)
-        if title.lower() not in _PLACEHOLDER_TITLES and ingredients and has_any_amount and (steps or len(ingredients) >= 2):
-            return LinkedSiteCandidate(
-                url=url,
-                final_url=final_url,
-                domain=domain,
-                title=title,
-                ingredients=ingredients,
-                steps=steps,
-                source_text=_format_jsonld_source_text(site_recipe),
-                has_jsonld=True,
-            )
+            has_any_amount = any(has_source_quantity(ing) for ing in ingredients)
+            if (
+                title.lower() not in _PLACEHOLDER_TITLES
+                and ingredients
+                and has_any_amount
+                and (steps or len(ingredients) >= 2)
+            ):
+                return LinkedSiteCandidate(
+                    url=url,
+                    final_url=final_url,
+                    domain=domain,
+                    title=title,
+                    ingredients=ingredients,
+                    steps=steps,
+                    source_text=_format_jsonld_source_text(site_recipe),
+                    has_jsonld=True,
+                )
+    except Exception as exc:
+        logger.warning("Linked recipe site JSON-LD parsing failed for %s: %s", domain, exc)
 
-    if _has_non_recipe_jsonld_type(html):
-        return None
+    try:
+        if _has_non_recipe_jsonld_type(html):
+            return None
 
-    main_content = WebsiteService._extract_main_content(html)
-    if not main_content or len(main_content.strip()) < 100:
-        return None
-    if not has_actionable_evidence(main_content):
-        return None
+        main_content = WebsiteService._extract_main_content(html)
+        if not main_content or len(main_content.strip()) < 100:
+            return None
+        if not has_actionable_evidence(main_content):
+            return None
 
-    title = _extract_html_title(html, main_content)
-    if title.lower() in _PLACEHOLDER_TITLES:
-        return None
-    ingredients = _extract_html_ingredients(html, main_content)
-    if len(ingredients) < 2 or not any(has_source_quantity(ing) for ing in ingredients):
+        title = _extract_html_title(html, main_content)
+        if title.lower() in _PLACEHOLDER_TITLES:
+            return None
+        ingredients = _extract_html_ingredients(html, main_content)
+        if len(ingredients) < 2 or not any(has_source_quantity(ing) for ing in ingredients):
+            return None
+    except Exception as exc:
+        logger.warning("Linked recipe site HTML parsing failed for %s: %s", domain, exc)
         return None
 
     return LinkedSiteCandidate(
@@ -930,6 +1159,57 @@ def _draft_ingredient_names(draft_recipe: dict[str, Any] | None) -> list[str]:
     return names
 
 
+def _extract_proteins_and_bases(
+    text: str | None,
+    *,
+    is_ingredient: bool = False,
+) -> tuple[set[str], set[str]]:
+    """Extract canonical main proteins and dish bases while ignoring sauces/broths."""
+
+    cleaned = _normalize_text(_strip_urls_and_mentions(text))
+    if not cleaned:
+        return set(), set()
+    tokens = [_singularize_token(tok) for tok in cleaned.split() if tok]
+    if is_ingredient and any(tok in _NON_MAIN_INGREDIENT_QUALIFIERS for tok in tokens):
+        return set(), set()
+
+    proteins: set[str] = set()
+    bases: set[str] = set()
+    for idx, tok in enumerate(tokens):
+        next_tok = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+        if tok in _PROTEIN_CANONICAL:
+            if tok == "egg" and next_tok in _EGG_NON_PROTEIN_FOLLOWERS:
+                continue
+            if next_tok in _NON_MAIN_INGREDIENT_QUALIFIERS:
+                continue
+            proteins.add(_PROTEIN_CANONICAL[tok])
+        if tok in _MAIN_BASE_CANONICAL:
+            bases.add(_MAIN_BASE_CANONICAL[tok])
+    return proteins, bases
+
+
+def _anchor_sets_agree(left: set[str], right: set[str]) -> bool:
+    if not left or not right:
+        return False
+    if left & right:
+        return True
+    if "fish" in left and (right & _FISH_PROTEINS):
+        return True
+    if "fish" in right and (left & _FISH_PROTEINS):
+        return True
+    return False
+
+
+def _ingredients_overlap_for_matching(left: str, right: str) -> bool:
+    """Match two ingredients for page-level dish agreement (never loosening amount transfer)."""
+
+    if ingredients_match(left, right):
+        return True
+    left_proteins, _ = _extract_proteins_and_bases(left, is_ingredient=True)
+    right_proteins, _ = _extract_proteins_and_bases(right, is_ingredient=True)
+    return bool(left_proteins and right_proteins and _anchor_sets_agree(left_proteins, right_proteins))
+
+
 def linked_site_matches_post(
     candidate: LinkedSiteCandidate,
     *,
@@ -938,7 +1218,7 @@ def linked_site_matches_post(
     post_transcript: str | None = None,
     draft_recipe: dict[str, Any] | None = None,
 ) -> bool:
-    """Conservatively verify that a linked page plausibly describes this post's recipe."""
+    """Precision-first verification that a linked page describes this exact dish."""
 
     if candidate.title.strip().lower() in _PLACEHOLDER_TITLES:
         return False
@@ -976,10 +1256,66 @@ def linked_site_matches_post(
     site_ingredient_names = [
         str(ing.get("name") or "").strip()
         for ing in candidate.ingredients
-        if str(ing.get("name") or "").strip()
+        if isinstance(ing, dict) and str(ing.get("name") or "").strip()
     ]
+    if not site_ingredient_names:
+        return False
 
-    # Check A: Recipe title overlap (strip URLs first so a URL slug never self-matches).
+    # Hard gate: main protein / dish base must agree whenever named.
+    post_title_proteins: set[str] = set()
+    post_title_bases: set[str] = set()
+    for part in (post_title, draft_title, first_desc_line):
+        prots, bases = _extract_proteins_and_bases(part)
+        post_title_proteins |= prots
+        post_title_bases |= bases
+
+    site_title_proteins, site_title_bases = _extract_proteins_and_bases(candidate.title)
+
+    draft_names = _draft_ingredient_names(draft_recipe)
+    post_content_proteins: set[str] = set()
+    if draft_names:
+        for name in draft_names:
+            prots, _ = _extract_proteins_and_bases(name, is_ingredient=True)
+            post_content_proteins |= prots
+    else:
+        for part in (description_clean, post_transcript):
+            prots, _ = _extract_proteins_and_bases(part)
+            post_content_proteins |= prots
+
+    site_content_proteins: set[str] = set()
+    for name in site_ingredient_names:
+        prots, _ = _extract_proteins_and_bases(name, is_ingredient=True)
+        site_content_proteins |= prots
+
+    # 1. If both titles name a main protein, they must agree and the site must not introduce
+    #    an unrelated primary protein absent from the post.
+    if post_title_proteins and site_title_proteins:
+        if not _anchor_sets_agree(post_title_proteins, site_title_proteins):
+            return False
+        post_known_proteins = post_title_proteins | post_content_proteins
+        if any(not _anchor_sets_agree({p}, post_known_proteins) for p in site_title_proteins):
+            return False
+
+    # 2. If both titles name a main protein or dish base (e.g., chicken vs salmon, pasta vs potato),
+    #    they must agree on at least one main anchor.
+    post_title_anchors = post_title_proteins | post_title_bases
+    site_title_anchors = site_title_proteins | site_title_bases
+    if post_title_anchors and site_title_anchors:
+        if not _anchor_sets_agree(post_title_anchors, site_title_anchors):
+            return False
+
+    # 3. If either title names a main protein, that protein must also appear in the other side's
+    #    dish or ingredients (blocks e.g. "Lemon Dill Chicken" vs "Lemon Dill Sauce").
+    if post_title_proteins and not _anchor_sets_agree(
+        post_title_proteins, site_title_proteins | site_content_proteins
+    ):
+        return False
+    if site_title_proteins and not _anchor_sets_agree(
+        site_title_proteins, post_title_proteins | post_content_proteins
+    ):
+        return False
+
+    # Check A: Strong title overlap (never sufficient on its own without non-staple ingredient overlap).
     title_match = False
     if len(site_title_tokens) >= 2:
         shared_title = site_title_tokens & post_text_tokens
@@ -987,48 +1323,58 @@ def linked_site_matches_post(
             title_match = True
     elif len(site_title_tokens) == 1:
         sole = next(iter(site_title_tokens))
-        if len(sole) >= 5 and sole not in _BROAD_SINGLE_FOOD_WORDS:
-            if sole in post_title_tokens:
-                title_match = True
-            elif sole in post_text_tokens:
-                # Require at least one non-staple ingredient confirmation when only in body text.
-                for name in site_ingredient_names:
-                    if _is_pantry_staple(name):
-                        continue
-                    core = _core_ingredient_tokens(name)
-                    if core and all(tok in post_all_words for tok in core):
-                        title_match = True
-                        break
+        if len(sole) >= 5 and sole not in _BROAD_SINGLE_FOOD_WORDS and sole in post_text_tokens:
+            title_match = True
 
-    if title_match:
-        return True
-
-    # Check B: Ingredient-name overlap (non-staple ingredients must carry the match).
-    draft_names = _draft_ingredient_names(draft_recipe)
-    if draft_names and site_ingredient_names:
+    # Check B: Meaningful non-staple ingredient overlap is always required.
+    if draft_names:
+        draft_non_staples = [name for name in draft_names if not _is_pantry_staple(name)]
         matched_total = 0
         matched_non_staple = 0
         for draft_name in draft_names:
-            if any(ingredients_match(draft_name, site_name) for site_name in site_ingredient_names):
+            if any(
+                _ingredients_overlap_for_matching(draft_name, site_name)
+                for site_name in site_ingredient_names
+            ):
                 matched_total += 1
                 if not _is_pantry_staple(draft_name):
                     matched_non_staple += 1
+        if matched_non_staple == 0:
+            return False
+        if title_match and (
+            matched_non_staple >= 2
+            or (len(draft_non_staples) == 1 and matched_non_staple == 1)
+        ):
+            return True
         if matched_non_staple >= 2 and (
             matched_total >= 3 or (matched_total / len(draft_names)) >= 0.5
         ):
             return True
+        return False
 
-    # Fallback ingredient overlap against caption/transcript words when no draft exists yet.
+    # No draft recipe yet (e.g. music-only post): require non-staple ingredient overlap with post text.
     non_staple_site_names = [name for name in site_ingredient_names if not _is_pantry_staple(name)]
-    if non_staple_site_names and post_all_words:
-        matched_in_post = sum(
-            1
-            for name in non_staple_site_names
-            if (core := _core_ingredient_tokens(name))
-            and all(tok in post_all_words for tok in core)
-        )
-        if matched_in_post >= 3 and (matched_in_post / len(non_staple_site_names)) >= 0.4:
-            return True
+    if not non_staple_site_names or not post_all_words:
+        return False
+    post_known_proteins = post_title_proteins | post_content_proteins
+    matched_in_post = 0
+    for name in non_staple_site_names:
+        core = _core_ingredient_tokens(name)
+        if core and all(tok in post_all_words for tok in core):
+            matched_in_post += 1
+            continue
+        ing_proteins, _ = _extract_proteins_and_bases(name, is_ingredient=True)
+        if ing_proteins and _anchor_sets_agree(ing_proteins, post_known_proteins):
+            matched_in_post += 1
+    if matched_in_post == 0:
+        return False
+    if title_match and (
+        matched_in_post >= 2
+        or (len(non_staple_site_names) == 1 and matched_in_post == 1)
+    ):
+        return True
+    if matched_in_post >= 3 and (matched_in_post / len(non_staple_site_names)) >= 0.4:
+        return True
 
     return False
 
@@ -1132,6 +1478,169 @@ def fill_missing_amounts_from_site(
     return filled
 
 
+def _parse_numeric_values(text: str) -> list[float]:
+    """Extract numeric quantity values (digits, fractions, unicode fractions, number words)."""
+
+    normalized = text
+    for char, ascii_frac in _UNICODE_FRACTIONS.items():
+        normalized = re.sub(rf"(?<=\d){re.escape(char)}", f" {ascii_frac}", normalized)
+        normalized = normalized.replace(char, f" {ascii_frac} ")
+
+    values: list[float] = []
+    for match in _AMOUNT_TOKEN_RE.finditer(normalized):
+        token = match.group(0).strip()
+        try:
+            if " " in token and "/" in token:
+                whole_s, frac_s = token.split(None, 1)
+                num_s, den_s = frac_s.split("/", 1)
+                if float(den_s) != 0:
+                    values.append(float(whole_s) + float(num_s) / float(den_s))
+            elif "/" in token:
+                num_s, den_s = token.split("/", 1)
+                if float(den_s) != 0:
+                    values.append(float(num_s) / float(den_s))
+            else:
+                values.append(float(token))
+        except ValueError:
+            continue
+
+    words = _normalize_text(normalized).split()
+    idx = 0
+    while idx < len(words):
+        word = words[idx]
+        if word in _NUMBER_WORDS:
+            val = _NUMBER_WORDS[word]
+            # Handle "one half", "one quarter", "one third".
+            if word == "one" and idx + 1 < len(words) and words[idx + 1] in {"half", "quarter", "third"}:
+                values.append(_NUMBER_WORDS[words[idx + 1]])
+                idx += 2
+                continue
+            values.append(val)
+        idx += 1
+    return values
+
+
+def _amount_stated_in_primary_text(
+    ingredient: dict[str, Any],
+    primary_clauses: list[str],
+    primary_lines: list[str],
+) -> bool:
+    """Return True when the ingredient's stated amount already appears in the primary post text."""
+
+    name = str(ingredient.get("name") or "").strip()
+    core = _core_ingredient_tokens(name)
+    if not core:
+        return False
+
+    qty_text = str(ingredient.get("quantity") or "").strip().lower()
+    combined_ing = " ".join(
+        str(ingredient.get(k) or "") for k in ("quantity", "unit", "notes", "name")
+    ).lower()
+    flexible_match = next(
+        (phrase for phrase in _FLEXIBLE_QUANTITY_PHRASES if phrase in combined_ing),
+        None,
+    )
+    if flexible_match:
+        for line in primary_lines:
+            line_tokens = {
+                _singularize_token(tok) for tok in _normalize_text(line).split() if tok
+            }
+            if all(tok in line_tokens for tok in core) and flexible_match in line.lower():
+                return True
+
+    target_numbers = _parse_numeric_values(qty_text) if qty_text else []
+
+    for clause in primary_clauses:
+        clause_tokens = {
+            _singularize_token(tok) for tok in _normalize_text(clause).split() if tok
+        }
+        if not all(tok in clause_tokens for tok in core):
+            continue
+        clause_lower = clause.lower()
+        if target_numbers:
+            stripped_clause = _DURATION_OR_TEMP_RE.sub(" ", clause)
+            clause_numbers = _parse_numeric_values(stripped_clause)
+            if any(
+                abs(target - observed) <= 1e-4
+                for target in target_numbers
+                for observed in clause_numbers
+            ):
+                return True
+        elif qty_text and qty_text in clause_lower:
+            return True
+    return False
+
+
+def site_supplied_any_amount(
+    recipe: dict[str, Any] | None,
+    site_ingredients: list[dict[str, Any]],
+    *,
+    post_title: str | None = None,
+    post_description: str | None = None,
+    post_transcript: str | None = None,
+    post_notes: str | None = None,
+    deterministic_filled_count: int = 0,
+) -> bool:
+    """Return True ONLY when at least one ingredient amount on ``recipe`` came from the site.
+
+    Steps or descriptions alone never count toward linked-site amount provenance.
+    """
+
+    if deterministic_filled_count > 0:
+        return True
+    if not isinstance(recipe, dict) or not site_ingredients:
+        return False
+
+    usable_site = [
+        ing
+        for ing in site_ingredients
+        if isinstance(ing, dict)
+        and str(ing.get("name") or "").strip()
+        and has_source_quantity(ing)
+    ]
+    if not usable_site:
+        return False
+
+    primary_raw = "\n".join(
+        part
+        for part in (
+            _strip_urls_and_mentions(post_title),
+            _strip_urls_and_mentions(post_description),
+            post_transcript or "",
+            post_notes or "",
+        )
+        if part and part.strip()
+    )
+    primary_lines = [
+        segment.strip()
+        for segment in re.split(r"(?:\n|[;•▪]|,(?!\d)|\.(?!\d))", primary_raw)
+        if segment.strip()
+    ]
+    primary_clauses = [
+        segment.strip()
+        for segment in re.split(r"(?:\n|[;•▪]|,(?!\d)|\.(?!\d)|\band\b)", primary_raw, flags=re.I)
+        if segment.strip()
+    ]
+
+    for component in recipe.get("components") or []:
+        if not isinstance(component, dict):
+            continue
+        for ing in component.get("ingredients") or []:
+            if not isinstance(ing, dict):
+                continue
+            name = str(ing.get("name") or "").strip()
+            if not name or not has_source_quantity(ing):
+                continue
+            if not any(
+                ingredients_match(name, str(site_ing.get("name") or ""))
+                for site_ing in usable_site
+            ):
+                continue
+            if not _amount_stated_in_primary_text(ing, primary_clauses, primary_lines):
+                return True
+    return False
+
+
 async def recover_linked_recipe_site(
     *,
     candidates: list[str],
@@ -1140,27 +1649,71 @@ async def recover_linked_recipe_site(
     post_description: str | None = None,
     post_transcript: str | None = None,
     draft_recipe: dict[str, Any] | None = None,
+    deadline_seconds: float | None = None,
 ) -> LinkedSiteCandidate | None:
-    """Fetch at most ``MAX_LINKED_SITE_FETCH_ATTEMPTS`` links and return the first safe match."""
+    """Fetch at most ONE selected link within a single shared elapsed-time deadline.
+
+    Any fetch, timeout, parse, or matching error logs a warning and returns ``None``
+    so normal fallback (such as video frame reading) always continues.
+    """
+
+    budget = LINKED_SITE_DEADLINE_SECONDS if deadline_seconds is None else deadline_seconds
+    deadline = time.monotonic() + max(0.0, budget)
 
     for candidate_url in candidates[:MAX_LINKED_SITE_FETCH_ATTEMPTS]:
-        html, final_url, error = await WebsiteService.fetch_public_html(candidate_url)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            logger.warning("Linked recipe site step exceeded %.1fs deadline before fetch", budget)
+            return None
+        try:
+            with WebsiteService.fetch_deadline(deadline):
+                html, final_url, error = await asyncio.wait_for(
+                    WebsiteService.fetch_public_html(candidate_url),
+                    timeout=remaining,
+                )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Linked recipe site fetch timed out after %.1fs deadline for %s",
+                budget,
+                candidate_url,
+            )
+            return None
+        except Exception as exc:
+            logger.warning(
+                "Linked recipe site fetch failed for %s: %s",
+                candidate_url,
+                exc,
+            )
+            return None
+
         if not html or not final_url or error:
             continue
-        parsed = parse_linked_site_html(
-            html,
-            url=candidate_url,
-            final_url=final_url,
-            has_actionable_evidence=has_actionable_evidence,
-        )
-        if parsed is None:
-            continue
-        if linked_site_matches_post(
-            parsed,
-            post_title=post_title,
-            post_description=post_description,
-            post_transcript=post_transcript,
-            draft_recipe=draft_recipe,
-        ):
-            return parsed
+        if time.monotonic() >= deadline:
+            logger.warning("Linked recipe site step exceeded %.1fs deadline after fetch", budget)
+            return None
+
+        try:
+            parsed = parse_linked_site_html(
+                html,
+                url=candidate_url,
+                final_url=final_url,
+                has_actionable_evidence=has_actionable_evidence,
+            )
+            if parsed is None:
+                continue
+            if linked_site_matches_post(
+                parsed,
+                post_title=post_title,
+                post_description=post_description,
+                post_transcript=post_transcript,
+                draft_recipe=draft_recipe,
+            ):
+                return parsed
+        except Exception as exc:
+            logger.warning(
+                "Linked recipe site parsing/matching failed for %s: %s",
+                final_url,
+                exc,
+            )
+            return None
     return None

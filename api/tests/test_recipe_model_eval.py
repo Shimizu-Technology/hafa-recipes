@@ -84,7 +84,7 @@ def test_golden_dataset_is_synthetic_and_has_expected_quantities():
 def test_linked_site_golden_case_enforces_caption_audio_site_precedence():
     dataset = json.loads(DEFAULT_DATASET.read_text(encoding="utf-8"))
     linked_case = next(
-        c for c in dataset["cases"] if c["id"] == "linked_site_music_only_honey_garlic_tofu"
+        c for c in dataset["cases"] if c["id"] == "linked_site_precedence_honey_garlic_tofu"
     )
     assert linked_case["category"] == "linked_recipe_site"
 

@@ -1,0 +1,913 @@
+"""Regression tests for PR #867 (#802) linked recipe site review blockers."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from app.recipe_review import assess_recipe_review
+from app.services import linked_recipe_site as linked_module
+from app.services import website as website_module
+from app.services.extractor import RecipeExtractor
+from app.services.linked_recipe_site import (
+    LinkedSiteCandidate,
+    extract_recipe_link_candidates,
+    linked_site_matches_post,
+    parse_linked_site_html,
+)
+from app.services.llm_client import ExtractionResult
+from app.services.openai_client import TranscriptionResult
+from app.services.video import AudioExtractionResult, VideoMetadata
+from app.services.website import WebsiteService
+
+_SIGN_OFF = "Thanks for watching, like and subscribe for more easy weeknight meals."
+
+
+def _jsonld_html(payload: object, *, title: str = "Recipe Page") -> str:
+    body = payload if isinstance(payload, str) else json.dumps(payload)
+    return (
+        f"<html><head><title>{title}</title>"
+        f'<script type="application/ld+json">{body}</script>'
+        f"</head><body><h1>{title}</h1></body></html>"
+    )
+
+
+def _recipe_jsonld_html(
+    *,
+    title: str,
+    ingredients: list[str],
+    steps: list[str],
+) -> str:
+    return _jsonld_html(
+        {
+            "@context": "https://schema.org",
+            "@type": "Recipe",
+            "name": title,
+            "recipeIngredient": ingredients,
+            "recipeInstructions": [{"@type": "HowToStep", "text": s} for s in steps],
+        },
+        title=title,
+    )
+
+
+def _patch_whisper_source(
+    monkeypatch,
+    tmp_path,
+    *,
+    title: str,
+    description: str,
+    transcript: str,
+) -> None:
+    audio_path = tmp_path / "audio.mp3"
+    audio_path.write_bytes(b"synthetic-audio")
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.get_video_metadata_ytdlp",
+        AsyncMock(
+            return_value=VideoMetadata(
+                title=title,
+                description=description,
+                thumbnail="https://cdn.example/thumb.jpg",
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_oembed",
+        AsyncMock(return_value=VideoMetadata(title=title)),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=True, file_path=str(audio_path))),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.openai_service.transcribe_audio",
+        AsyncMock(return_value=TranscriptionResult(success=True, text=transcript)),
+    )
+
+
+def _patch_frame_recovery(monkeypatch, *, title: str = "Recovered From Frames"):
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", True)
+    extract_frames = AsyncMock(
+        return_value=SimpleNamespace(
+            success=True,
+            frames=[SimpleNamespace(timestamp_seconds=2.5, image_base64="/9j/synthetic")],
+            error_code=None,
+        )
+    )
+    monkeypatch.setattr("app.services.extractor.video_service.extract_video_frames", extract_frames)
+    vision_recipe = {
+        "title": title,
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "chicken breast", "notes": None, "estimatedCost": 6.0},
+                    {"quantity": "2", "unit": "tbsp", "name": "lemon juice", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "1", "unit": "tbsp", "name": "dill", "notes": None, "estimatedCost": 0.5},
+                ],
+                "steps": ["Season chicken with lemon juice and dill, then sear 6 minutes per side."],
+            }
+        ],
+        "lowConfidence": False,
+        "confidenceWarning": None,
+    }
+    vision = AsyncMock(return_value=ExtractionResult(success=True, recipe=vision_recipe))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_from_video_frames", vision)
+    return extract_frames, vision
+
+
+def _candidate(
+    *,
+    title: str,
+    ingredients: list[tuple[str, str, str]],
+    domain: str = "recipes.example",
+) -> LinkedSiteCandidate:
+    parsed_ings = [
+        {"name": name, "quantity": qty, "unit": unit, "notes": ""}
+        for qty, unit, name in ingredients
+    ]
+    return LinkedSiteCandidate(
+        url=f"https://{domain}/recipe",
+        final_url=f"https://{domain}/recipe",
+        domain=domain,
+        title=title,
+        ingredients=parsed_ings,
+        steps=["Cook everything until done."],
+        source_text=f"TITLE: {title}",
+        has_jsonld=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Blocker 1: Wrong recipe adopted (precision-first dish & ingredient matching)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_blocker1_different_protein_lemon_dill_chicken_rejects_lemon_dill_salmon(
+    monkeypatch, tmp_path
+):
+    """A Lemon Dill Chicken post must never adopt '2 tbsp dill' from a Lemon Dill Salmon page."""
+
+    salmon_candidate = _candidate(
+        title="Lemon Dill Salmon",
+        ingredients=[
+            ("4", "fillets", "salmon"),
+            ("2", "tbsp", "fresh dill"),
+            ("2", "tbsp", "lemon juice"),
+            ("2", "tbsp", "olive oil"),
+            ("1", "tsp", "salt"),
+        ],
+    )
+    chicken_draft = {
+        "title": "Lemon Dill Chicken",
+        "servings": 4,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "chicken breast", "notes": None, "estimatedCost": 6.0},
+                    {"quantity": "2", "unit": "tbsp", "name": "lemon juice", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": None, "unit": None, "name": "dill", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "1", "unit": "tbsp", "name": "olive oil", "notes": None, "estimatedCost": 0.3},
+                ],
+                "steps": ["Sear chicken breast with lemon juice, olive oil, and dill for 6 minutes."],
+            }
+        ],
+        "lowConfidence": True,
+        "confidenceWarning": None,
+    }
+
+    assert (
+        linked_site_matches_post(
+            salmon_candidate,
+            post_title="Lemon Dill Chicken",
+            post_description="Easy Lemon Dill Chicken! https://recipes.example/lemon-dill-salmon",
+            post_transcript="Sear chicken with lemon and dill.",
+            draft_recipe=chicken_draft,
+        )
+        is False
+    )
+
+    # Also verify end-to-end extraction never imports "2 tbsp" dill from the salmon page.
+    caption = (
+        "Lemon Dill Chicken\nIngredients:\n1 lb chicken breast\n2 tbsp lemon juice\ndill\n1 tbsp olive oil\n"
+        "Cook chicken breast with lemon juice and dill for 6 minutes. "
+        "Full recipe: https://recipes.example/lemon-dill-salmon"
+    )
+    _patch_whisper_source(
+        monkeypatch,
+        tmp_path,
+        title="Lemon Dill Chicken",
+        description=caption,
+        transcript=f"Cook chicken breast with lemon and dill. {_SIGN_OFF}",
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=chicken_draft)),
+    )
+    salmon_html = _recipe_jsonld_html(
+        title="Lemon Dill Salmon",
+        ingredients=[
+            "4 salmon fillets",
+            "2 tbsp fresh dill",
+            "2 tbsp lemon juice",
+            "2 tbsp olive oil",
+            "1 tsp salt",
+        ],
+        steps=["Bake salmon with lemon juice, olive oil, and dill at 400F for 15 minutes."],
+    )
+    monkeypatch.setattr(
+        WebsiteService,
+        "fetch_public_html",
+        AsyncMock(return_value=(salmon_html, "https://recipes.example/lemon-dill-salmon", None)),
+    )
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", False)
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8671")
+
+    assert result.success is True
+    by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
+    assert by_name["dill"]["quantity"] is None
+    assert "linked_site" not in (result.source_evidence or {}).get("modalities", [])
+    assert "linkedSite" not in (result.source_evidence or {})
+
+
+def test_blocker1_different_main_base_or_protein_pairs_are_rejected():
+    """Disagreeing main proteins or bases must be rejected even when other title words match."""
+
+    pasta_vs_potato = _candidate(
+        title="Garlic Herb Potatoes",
+        ingredients=[
+            ("2", "lbs", "potatoes"),
+            ("4", "cloves", "garlic"),
+            ("2", "tbsp", "parsley"),
+            ("2", "tbsp", "olive oil"),
+        ],
+    )
+    pasta_draft = {
+        "title": "Garlic Herb Pasta",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "pasta", "quantity": "1", "unit": "lb"},
+                    {"name": "garlic", "quantity": None, "unit": None},
+                    {"name": "parsley", "quantity": None, "unit": None},
+                    {"name": "olive oil", "quantity": "2", "unit": "tbsp"},
+                ],
+                "steps": ["Boil pasta and toss with garlic, parsley, and olive oil."],
+            }
+        ],
+    }
+    assert (
+        linked_site_matches_post(
+            pasta_vs_potato,
+            post_title="Garlic Herb Pasta",
+            post_description="Garlic Herb Pasta with parsley and olive oil",
+            draft_recipe=pasta_draft,
+        )
+        is False
+    )
+
+
+def test_blocker1_same_protein_with_non_staple_overlap_is_accepted():
+    """Matching protein plus meaningful non-staple ingredient overlap is accepted."""
+
+    chicken_site = _candidate(
+        title="Baked Lemon Dill Chicken",
+        ingredients=[
+            ("1", "lb", "chicken breasts"),
+            ("2", "tbsp", "lemon juice"),
+            ("2", "tbsp", "fresh dill"),
+            ("2", "tbsp", "olive oil"),
+            ("1", "tsp", "kosher salt"),
+        ],
+    )
+    chicken_draft = {
+        "title": "Lemon Dill Chicken",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": "1", "unit": "lb"},
+                    {"name": "lemon juice", "quantity": "2", "unit": "tbsp"},
+                    {"name": "dill", "quantity": None, "unit": None},
+                    {"name": "olive oil", "quantity": "2", "unit": "tbsp"},
+                ],
+                "steps": ["Bake chicken breast with lemon juice and dill."],
+            }
+        ],
+    }
+    assert (
+        linked_site_matches_post(
+            chicken_site,
+            post_title="Lemon Dill Chicken",
+            post_description="Weeknight Lemon Dill Chicken",
+            draft_recipe=chicken_draft,
+        )
+        is True
+    )
+
+
+def test_blocker1_staple_only_overlap_is_rejected():
+    """Shared title words with only pantry-staple ingredient overlap must be rejected."""
+
+    staple_only_site = _candidate(
+        title="Lemon Dill Chicken",
+        ingredients=[
+            ("1", "tsp", "kosher salt"),
+            ("2", "tbsp", "unsalted butter"),
+            ("2", "tbsp", "extra virgin olive oil"),
+            ("1/2", "tsp", "black pepper"),
+            ("1", "cup", "heavy cream"),
+        ],
+    )
+    chicken_draft = {
+        "title": "Lemon Dill Chicken",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "chicken breast", "quantity": "1", "unit": "lb"},
+                    {"name": "lemon juice", "quantity": None, "unit": None},
+                    {"name": "dill", "quantity": None, "unit": None},
+                    {"name": "salt", "quantity": "1", "unit": "tsp"},
+                    {"name": "butter", "quantity": None, "unit": None},
+                    {"name": "olive oil", "quantity": None, "unit": None},
+                ],
+                "steps": ["Cook chicken with butter, oil, salt, lemon juice, and dill."],
+            }
+        ],
+    }
+    assert (
+        linked_site_matches_post(
+            staple_only_site,
+            post_title="Lemon Dill Chicken",
+            post_description="Lemon Dill Chicken! https://recipes.example/lemon-dill-chicken",
+            draft_recipe=chicken_draft,
+        )
+        is False
+    )
+
+    # Without a draft recipe either, staple-only site ingredients must not match on title alone.
+    assert (
+        linked_site_matches_post(
+            staple_only_site,
+            post_title="Lemon Dill Chicken",
+            post_description="Lemon Dill Chicken! https://recipes.example/lemon-dill-chicken",
+            draft_recipe=None,
+        )
+        is False
+    )
+
+
+# ---------------------------------------------------------------------------
+# Blocker 2: Malformed page aborts the import
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("case_name", "html"),
+    [
+        (
+            "null_instructions",
+            _jsonld_html(
+                {
+                    "@context": "https://schema.org",
+                    "@type": "Recipe",
+                    "name": "Lemon Dill Chicken",
+                    "recipeIngredient": ["1 lb chicken breast", "2 tbsp dill"],
+                    "recipeInstructions": None,
+                },
+                title="Lemon Dill Chicken",
+            ),
+        ),
+        (
+            "null_ingredients",
+            _jsonld_html(
+                {
+                    "@context": "https://schema.org",
+                    "@type": "Recipe",
+                    "name": "Lemon Dill Chicken",
+                    "recipeIngredient": None,
+                    "recipeInstructions": ["Cook chicken."],
+                },
+                title="Lemon Dill Chicken",
+            ),
+        ),
+        (
+            "wrong_field_types",
+            _jsonld_html(
+                {
+                    "@context": "https://schema.org",
+                    "@type": "Recipe",
+                    "name": None,
+                    "recipeIngredient": {"bad": "dict"},
+                    "recipeInstructions": 12345,
+                    "prepTime": 30,
+                    "cookTime": {"minutes": 15},
+                    "recipeCategory": [None, 42],
+                    "keywords": 999,
+                    "author": [None],
+                },
+                title="Lemon Dill Chicken",
+            ),
+        ),
+        (
+            "null_graph",
+            _jsonld_html(
+                {
+                    "@context": "https://schema.org",
+                    "@graph": None,
+                },
+                title="Lemon Dill Chicken",
+            ),
+        ),
+        (
+            "garbage_jsonld",
+            _jsonld_html("{not valid json!!! [", title="Lemon Dill Chicken"),
+        ),
+    ],
+)
+async def test_blocker2_malformed_jsonld_never_aborts_import_and_frames_run(
+    monkeypatch, tmp_path, case_name, html
+):
+    """Null, wrong-type, and garbage JSON-LD must not raise and must allow frame fallback."""
+
+    # Direct parser check must never raise.
+    parse_linked_site_html(
+        html,
+        url="https://recipes.example/lemon-dill-chicken",
+        final_url="https://recipes.example/lemon-dill-chicken",
+        has_actionable_evidence=lambda _t: False,
+    )
+
+    _patch_whisper_source(
+        monkeypatch,
+        tmp_path,
+        title="Lemon Dill Chicken",
+        description="Lemon Dill Chicken! https://recipes.example/lemon-dill-chicken",
+        transcript="🎵 🎵 🎵",
+    )
+    monkeypatch.setattr(
+        WebsiteService,
+        "fetch_public_html",
+        AsyncMock(return_value=(html, "https://recipes.example/lemon-dill-chicken", None)),
+    )
+    extract_frames, vision = _patch_frame_recovery(monkeypatch, title="Lemon Dill Chicken")
+
+    # For null_instructions with valid ingredients, parsing succeeds or falls back cleanly;
+    # for cases without usable instructions/evidence, frames must run without raising.
+    llm_text = AsyncMock(return_value=ExtractionResult(success=False, error="text failed"))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", llm_text)
+
+    result = await RecipeExtractor().extract(f"https://www.tiktok.com/@chef/video/8672{case_name}")
+
+    assert result.success is True
+    assert "video_frames" in result.source_evidence["modalities"]
+    extract_frames.assert_awaited_once()
+    vision.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_blocker2_unexpected_exception_in_linked_site_step_logs_warning_and_runs_frames(
+    monkeypatch, tmp_path, caplog
+):
+    """Any unexpected exception during linked-site fetch/parse/match logs a warning and falls back to frames."""
+
+    _patch_whisper_source(
+        monkeypatch,
+        tmp_path,
+        title="Lemon Dill Chicken",
+        description="Lemon Dill Chicken! https://recipes.example/lemon-dill-chicken",
+        transcript="🎵 🎵 🎵",
+    )
+    monkeypatch.setattr(
+        WebsiteService,
+        "fetch_public_html",
+        AsyncMock(side_effect=RuntimeError("unexpected parser explosion")),
+    )
+    extract_frames, vision = _patch_frame_recovery(monkeypatch, title="Lemon Dill Chicken")
+
+    with caplog.at_level(logging.WARNING):
+        result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8672err")
+
+    assert result.success is True
+    assert "video_frames" in result.source_evidence["modalities"]
+    assert "linked_site" not in result.source_evidence["modalities"]
+    extract_frames.assert_awaited_once()
+    vision.assert_awaited_once()
+    assert any(record.levelno >= logging.WARNING for record in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# Blocker 3: Final URL lost on browser retry
+# ---------------------------------------------------------------------------
+
+
+class _FakeCurlResponse:
+    def __init__(self, status, headers=None, chunks=(), charset="utf-8"):
+        self.status_code = status
+        self.headers = headers or {}
+        self._chunks = chunks
+        self.charset_encoding = charset
+
+    def iter_content(self):
+        yield from self._chunks
+
+
+class _FakeCurlSession:
+    responses: list = []
+    opened: list[str] = []
+
+    @classmethod
+    def reset(cls, responses):
+        cls.responses = list(responses)
+        cls.opened = []
+
+    def __init__(self, url, total_timeout=None):
+        _FakeCurlSession.opened.append(url)
+        self.total_timeout = total_timeout
+
+    def request(self, method, *, headers, data, timeout, impersonate):
+        return _FakeCurlSession.responses.pop(0)
+
+    def close(self):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_blocker3_403_browser_retry_redirect_to_shop_rejected_and_cross_domain_credits_final(
+    monkeypatch, tmp_path
+):
+    """A 403 -> browser retry redirecting to /shop/ must be rejected; cross-domain retry credits final domain."""
+
+    async def fake_resolve(_url: str):
+        return ("example", 443, "93.184.216.34")
+
+    monkeypatch.setattr("app.security.resolve_public_http_url", fake_resolve)
+    monkeypatch.setattr("app.services.website.assert_public_http_url", fake_resolve)
+    monkeypatch.setattr(
+        website_module,
+        "PublicHTTPTransport",
+        lambda: httpx.MockTransport(lambda _req: httpx.Response(403, text="Bot wall")),
+    )
+    monkeypatch.setattr(website_module, "PublicCurlSession", _FakeCurlSession)
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", False)
+
+    shrimp_html = _recipe_jsonld_html(
+        title="Garlic Butter Shrimp",
+        ingredients=[
+            "1 lb peeled shrimp",
+            "3 tbsp unsalted butter",
+            "4 cloves garlic, minced",
+            "2 tbsp fresh parsley",
+        ],
+        steps=["Melt butter, cook garlic 30 seconds, sear shrimp 3 minutes."],
+    ).encode("utf-8")
+
+    def make_draft():
+        return {
+            "title": "Garlic Butter Shrimp",
+            "servings": 2,
+            "components": [
+                {
+                    "name": "Main",
+                    "ingredients": [
+                        {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                        {"quantity": None, "unit": None, "name": "butter", "notes": None, "estimatedCost": 0.5},
+                        {"quantity": None, "unit": None, "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                    ],
+                    "steps": ["Cook shrimp in butter and garlic for 3 minutes."],
+                }
+            ],
+            "lowConfidence": True,
+            "confidenceWarning": None,
+        }
+
+    caption = (
+        "Garlic Butter Shrimp\nIngredients:\n1 lb shrimp\nbutter\ngarlic\n"
+        "Cook shrimp in butter and garlic for 3 minutes. https://short.example/shrimp"
+    )
+    _patch_whisper_source(
+        monkeypatch,
+        tmp_path,
+        title="Garlic Butter Shrimp",
+        description=caption,
+        transcript=f"Sear shrimp in butter and garlic. {_SIGN_OFF}",
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(side_effect=lambda **_kw: ExtractionResult(success=True, recipe=make_draft())),
+    )
+
+    # Case A: 403 -> browser retry redirects to /shop/ -> must be REJECTED.
+    _FakeCurlSession.reset([
+        _FakeCurlResponse(302, {"Location": "https://short.example/shop/garlic-press"}),
+        _FakeCurlResponse(200, chunks=[shrimp_html]),
+    ])
+    rejected = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8673a")
+    assert rejected.success is True
+    assert "linked_site" not in (rejected.source_evidence or {}).get("modalities", [])
+    assert "linkedSite" not in (rejected.source_evidence or {})
+    by_name_rej = {ing["name"]: ing for ing in rejected.recipe["components"][0]["ingredients"]}
+    assert by_name_rej["butter"]["quantity"] is None
+    assert by_name_rej["garlic"]["quantity"] is None
+
+    # Case B: 403 -> browser retry redirects to a different recipe domain -> credits FINAL domain.
+    _FakeCurlSession.reset([
+        _FakeCurlResponse(302, {"Location": "https://finalkitchen.example/garlic-butter-shrimp"}),
+        _FakeCurlResponse(200, chunks=[shrimp_html]),
+    ])
+    accepted = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8673b")
+    assert accepted.success is True
+    assert accepted.source_evidence["linkedSite"] == {"domain": "finalkitchen.example"}
+    assert "linked_site" in accepted.source_evidence["modalities"]
+    by_name_ok = {ing["name"]: ing for ing in accepted.recipe["components"][0]["ingredients"]}
+    assert by_name_ok["butter"]["quantity"] == "3" and by_name_ok["butter"]["unit"] == "tbsp"
+
+
+# ---------------------------------------------------------------------------
+# Blocker 4: Too much fetching (single candidate + shared elapsed-time deadline)
+# ---------------------------------------------------------------------------
+
+
+def test_blocker4_selects_at_most_one_link_after_prefetch_filters():
+    """Only the FIRST link that passes pre-fetch filters is selected per import."""
+
+    caption = (
+        "Bio: https://linktr.ee/chef "
+        "Pan: https://amzn.to/3abcXYZ "
+        "Shop: https://blog.example/shop/pan "
+        "Home: https://blog.example/ "
+        "Recipe 1: https://blog1.example/garlic-shrimp "
+        "Recipe 2: https://blog2.example/garlic-shrimp "
+        "Recipe 3: https://blog3.example/garlic-shrimp"
+    )
+    selected = extract_recipe_link_candidates(caption)
+    assert selected == ["https://blog1.example/garlic-shrimp"]
+
+
+@pytest.mark.asyncio
+async def test_blocker4_slow_and_redirect_heavy_link_stops_at_deadline_and_frames_run(
+    monkeypatch, tmp_path
+):
+    """A slow or redirect-heavy link stops at the shared deadline with bounded requests and frames still run."""
+
+    async def fake_resolve(_url: str):
+        return ("slow.example", 443, "93.184.216.34")
+
+    monkeypatch.setattr("app.security.resolve_public_http_url", fake_resolve)
+    monkeypatch.setattr("app.services.website.assert_public_http_url", fake_resolve)
+    monkeypatch.setattr(linked_module, "LINKED_SITE_DEADLINE_SECONDS", 0.15)
+
+    # Sub-case 1: Slow redirect-heavy chain on httpx + browser retry respects shared deadline & request cap.
+    request_count = 0
+
+    async def slow_redirect_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        await asyncio.sleep(0.08)
+        return httpx.Response(302, headers={"Location": f"https://slow.example/hop-{request_count}"})
+
+    class _SlowAsyncTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            return await slow_redirect_handler(request)
+
+    monkeypatch.setattr(website_module, "PublicHTTPTransport", lambda: _SlowAsyncTransport())
+
+    _patch_whisper_source(
+        monkeypatch,
+        tmp_path,
+        title="Lemon Dill Chicken",
+        description=(
+            "Lemon Dill Chicken! "
+            "https://slow.example/r1 https://slow.example/r2 https://slow.example/r3"
+        ),
+        transcript="🎵 🎵 🎵",
+    )
+    extract_frames, vision = _patch_frame_recovery(monkeypatch, title="Lemon Dill Chicken")
+
+    started = time.monotonic()
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8674a")
+    elapsed = time.monotonic() - started
+
+    assert result.success is True
+    assert "video_frames" in result.source_evidence["modalities"]
+    assert "linked_site" not in result.source_evidence["modalities"]
+    extract_frames.assert_awaited_once()
+    vision.assert_awaited_once()
+    assert 1 <= request_count <= 6
+    assert elapsed < 1.0
+
+    # Sub-case 2: 403 followed by slow browser retry shares the SAME deadline and stops promptly.
+    curl_requests = 0
+
+    class _SlowCurlSession:
+        def __init__(self, url, total_timeout=None):
+            nonlocal curl_requests
+            curl_requests += 1
+            self.total_timeout = total_timeout
+
+        def request(self, method, *, headers, data, timeout, impersonate):
+            time.sleep(0.09)
+            return _FakeCurlResponse(302, {"Location": f"https://slow.example/curl-hop-{curl_requests}"})
+
+        def close(self):
+            pass
+
+    httpx_requests = 0
+
+    async def blocked_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal httpx_requests
+        httpx_requests += 1
+        return httpx.Response(403, text="Bot wall")
+
+    class _BlockedAsyncTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            return await blocked_handler(request)
+
+    monkeypatch.setattr(website_module, "PublicHTTPTransport", lambda: _BlockedAsyncTransport())
+    monkeypatch.setattr(website_module, "PublicCurlSession", _SlowCurlSession)
+
+    started_retry = time.monotonic()
+    retry_result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8674b")
+    elapsed_retry = time.monotonic() - started_retry
+
+    assert retry_result.success is True
+    assert "video_frames" in retry_result.source_evidence["modalities"]
+    assert httpx_requests == 1
+    assert 1 <= curl_requests <= 4
+    assert elapsed_retry < 1.0
+
+
+# ---------------------------------------------------------------------------
+# Blocker 5: False attribution (only emit linked_site when amounts came from site)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_blocker5_no_attribution_when_caption_stated_every_amount_and_site_only_supplied_steps(
+    monkeypatch, tmp_path
+):
+    """When caption stated every ingredient amount and the site only supplied steps, emit NO linked_site attribution."""
+
+    # No cooking verbs in caption -> _has_actionable_recipe_evidence is False -> enters linked-site LLM path,
+    # while every single ingredient amount is ALREADY stated in the caption.
+    caption = (
+        "Garlic Butter Shrimp\n"
+        "1 lb shrimp\n"
+        "3 tbsp butter\n"
+        "4 cloves garlic\n"
+        "2 tbsp parsley\n"
+        "Instructions on my blog: https://mykitchen.example/garlic-butter-shrimp"
+    )
+    _patch_whisper_source(
+        monkeypatch,
+        tmp_path,
+        title="Garlic Butter Shrimp",
+        description=caption,
+        transcript="🎵 🎵 🎵 ♪",
+    )
+    site_html = _recipe_jsonld_html(
+        title="Garlic Butter Shrimp",
+        ingredients=[
+            "1 lb peeled shrimp",
+            "3 tbsp unsalted butter",
+            "4 cloves garlic, minced",
+            "2 tbsp fresh parsley",
+        ],
+        steps=[
+            "Melt butter in a skillet over medium heat.",
+            "Add garlic and cook 30 seconds, then sear shrimp for 3 minutes and top with parsley.",
+        ],
+    )
+    monkeypatch.setattr(
+        WebsiteService,
+        "fetch_public_html",
+        AsyncMock(return_value=(site_html, "https://mykitchen.example/garlic-butter-shrimp", None)),
+    )
+    extracted = {
+        "title": "Garlic Butter Shrimp",
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                    {"quantity": "3", "unit": "tbsp", "name": "butter", "notes": None, "estimatedCost": 0.75},
+                    {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "2", "unit": "tbsp", "name": "parsley", "notes": None, "estimatedCost": 0.5},
+                ],
+                "steps": [
+                    "Melt butter in a skillet over medium heat.",
+                    "Add garlic and cook 30 seconds, then sear shrimp for 3 minutes and top with parsley.",
+                ],
+            }
+        ],
+        "lowConfidence": False,
+        "confidenceWarning": None,
+    }
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=extracted)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8675")
+
+    assert result.success is True
+    assert "linked_site" not in (result.source_evidence or {}).get("modalities", [])
+    assert "linkedSite" not in (result.source_evidence or {})
+
+    review = assess_recipe_review(
+        result.recipe,
+        source_type="video",
+        extraction_method=result.extraction_method,
+        content_revision=1,
+        source_evidence=result.source_evidence,
+    )
+    assert "linkedSite" not in review.evidence.get("source", {})
+    assert "linked_site" not in review.evidence.get("source", {}).get("modalities", [])
+
+
+@pytest.mark.asyncio
+async def test_blocker5_attribution_is_emitted_when_site_supplies_at_least_one_missing_amount(
+    monkeypatch, tmp_path
+):
+    """Positive counterpart: when at least one ingredient amount came from the site, emit linked_site attribution."""
+
+    # Caption omits the butter amount and cooking steps; site supplies both steps and butter's 3 tbsp.
+    caption = (
+        "Garlic Butter Shrimp\n"
+        "1 lb shrimp\n"
+        "butter\n"
+        "4 cloves garlic\n"
+        "2 tbsp parsley\n"
+        "Instructions on my blog: https://mykitchen.example/garlic-butter-shrimp"
+    )
+    _patch_whisper_source(
+        monkeypatch,
+        tmp_path,
+        title="Garlic Butter Shrimp",
+        description=caption,
+        transcript="🎵 🎵 🎵 ♪",
+    )
+    site_html = _recipe_jsonld_html(
+        title="Garlic Butter Shrimp",
+        ingredients=[
+            "1 lb peeled shrimp",
+            "3 tbsp unsalted butter",
+            "4 cloves garlic, minced",
+            "2 tbsp fresh parsley",
+        ],
+        steps=[
+            "Melt butter in a skillet over medium heat.",
+            "Add garlic and cook 30 seconds, then sear shrimp for 3 minutes and top with parsley.",
+        ],
+    )
+    monkeypatch.setattr(
+        WebsiteService,
+        "fetch_public_html",
+        AsyncMock(return_value=(site_html, "https://mykitchen.example/garlic-butter-shrimp", None)),
+    )
+    extracted = {
+        "title": "Garlic Butter Shrimp",
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                    {"quantity": "3", "unit": "tbsp", "name": "butter", "notes": None, "estimatedCost": 0.75},
+                    {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "2", "unit": "tbsp", "name": "parsley", "notes": None, "estimatedCost": 0.5},
+                ],
+                "steps": [
+                    "Melt butter in a skillet over medium heat.",
+                    "Add garlic and cook 30 seconds, then sear shrimp for 3 minutes and top with parsley.",
+                ],
+            }
+        ],
+        "lowConfidence": False,
+        "confidenceWarning": None,
+    }
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=extracted)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8675pos")
+
+    assert result.success is True
+    assert "linked_site" in (result.source_evidence or {}).get("modalities", [])
+    assert (result.source_evidence or {}).get("linkedSite") == {"domain": "mykitchen.example"}
+
