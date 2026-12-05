@@ -812,6 +812,7 @@ async def test_single_pass_transcribes_narration_and_keeps_425f_25min_step(monke
     sent_content = llm_call.await_args.kwargs["content"]
     assert "VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE)" in sent_content
     assert "SPOKEN CONTENT" in sent_content
+    assert sent_content.index("VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE)") < sent_content.index("SPOKEN CONTENT")
     assert "425 degrees Fahrenheit" in sent_content
     assert "425°F" in result.recipe["components"][0]["steps"][0]
     assert "25 minutes" in result.recipe["components"][0]["steps"][0]
@@ -1127,6 +1128,7 @@ async def test_caption_amount_wins_over_conflicting_spoken_amount_and_flags_revi
     sent_content = llm_call.await_args.kwargs["content"]
     assert "VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE)" in sent_content
     assert "SPOKEN CONTENT" in sent_content
+    assert sent_content.index("VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE)") < sent_content.index("SPOKEN CONTENT")
 
     by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
     assert by_name["rice"]["quantity"] == "2" and by_name["rice"]["unit"] == "cups"
@@ -1187,6 +1189,10 @@ async def test_in_place_step_enrichment_from_transcript_is_kept(monkeypatch, tmp
     monkeypatch.setattr(
         "app.services.extractor.video_service.fetch_oembed",
         AsyncMock(return_value=VideoMetadata(title="Pan-Seared Chicken")),
+    )
+    monkeypatch.setattr(
+        "app.services.source_acquisition.public_instagram_metadata",
+        AsyncMock(return_value=VideoMetadata()),
     )
     monkeypatch.setattr(
         "app.services.extractor.video_service.download_audio",
@@ -1433,6 +1439,7 @@ async def test_cta_comment_banana_in_ingredients_is_not_added(monkeypatch, tmp_p
         extraction_method=result.extraction_method,
         content_revision=1,
         source_evidence=result.source_evidence,
+        extra_source_warnings=result.caption_warnings,
     )
     assert review.state == "ready"
     assert review.evidence["assessment"]["issues"] == []
@@ -1503,6 +1510,7 @@ async def test_trailing_hashtag_stripped_so_salt_is_not_duplicated(monkeypatch, 
         extraction_method=result.extraction_method,
         content_revision=1,
         source_evidence=result.source_evidence,
+        extra_source_warnings=result.caption_warnings,
     )
     assert review.state == "ready"
     assert review.evidence["assessment"]["issues"] == []
@@ -2792,8 +2800,8 @@ def test_video_prompt_allows_user_notes_as_amount_source():
     """Video prompt's unstated-amount null rule must allow amounts stated in user notes."""
 
     prompt = get_recipe_extraction_prompt("https://example.test/v", "caption text")
-    assert "caption, spoken audio, or user notes into quantityEstimate or drop it to null" in prompt
-    assert "if none of the caption, spoken audio, or user notes states an amount" in prompt
+    assert "caption, title, spoken audio, or user notes into quantityEstimate or drop it to null" in prompt
+    assert "if none of the caption, title, spoken audio, or user notes states an amount" in prompt
 
 
 def test_slideshow_prompt_allows_unambiguous_direct_visual_counts():
@@ -2806,3 +2814,439 @@ def test_slideshow_prompt_allows_unambiguous_direct_visual_counts():
     )
     assert "direct visual counts of whole, discrete items shown unambiguously" in prompt
     assert "never estimated measures" in prompt
+
+
+def test_review_cap_keeps_all_27_mismatched_caption_ingredients():
+    """Item A: 27 caption mismatches fit inside the review warning cap with every name kept."""
+
+    from app.recipe_review import (
+        MAX_SOURCE_WARNING_CHARS,
+        MAX_SOURCE_WARNINGS,
+        assess_recipe_review,
+    )
+    from app.services.extractor import _check_caption_ingredients
+
+    names = [
+        "basil", "oregano", "thyme", "rosemary", "sage",
+        "parsley", "dill", "chives", "tarragon", "mint",
+        "paprika", "cumin", "turmeric", "coriander", "cardamom",
+        "cinnamon", "nutmeg", "cloves", "ginger", "fennel",
+        "anise", "caraway", "marjoram", "savory", "sumac",
+        "saffron", "allspice",
+    ]
+    assert len(names) == 27
+    caption = "Ingredients:\n" + "\n".join(f"2 tsp {name}" for name in names)
+    draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "1", "unit": "tsp", "name": name, "notes": None, "estimatedCost": 0.25}
+            for name in names
+        ]
+    )
+
+    warnings = _check_caption_ingredients(draft, caption)
+    assert len(warnings) <= MAX_SOURCE_WARNINGS - 1
+    assert all(len(w) <= MAX_SOURCE_WARNING_CHARS for w in warnings)
+
+    for low_conf in (False, True):
+        candidate = {
+            **draft,
+            "lowConfidence": low_conf,
+            "confidenceWarning": "Check simmer time." if low_conf else None,
+        }
+        review = assess_recipe_review(
+            candidate,
+            source_type="tiktok",
+            extraction_method="whisper",
+            content_revision=1,
+            extra_source_warnings=warnings,
+        )
+        kept = [
+            issue
+            for issue in review.evidence["assessment"]["issues"]
+            if issue["code"] == "source_warning"
+        ]
+        assert len(kept) <= MAX_SOURCE_WARNINGS
+        for name in names:
+            assert any(name in issue["message"].lower() for issue in kept), f"Dropped {name}"
+
+        # Saved issues stay deterministic and resolvable across revisions.
+        first_id = kept[0]["id"]
+        after_one = assess_recipe_review(
+            candidate,
+            source_type="tiktok",
+            extraction_method="whisper",
+            content_revision=2,
+            previous_extracted=candidate,
+            previous_evidence=review.evidence,
+            verified_paths=[],
+            resolved_issue_ids=[first_id],
+        )
+        remaining = [
+            issue
+            for issue in after_one.evidence["assessment"]["issues"]
+            if issue["code"] == "source_warning"
+        ]
+        assert len(remaining) == len(kept) - 1
+        assert [issue["id"] for issue in remaining] == [issue["id"] for issue in kept[1:]]
+
+
+def test_abbreviated_unit_period_anywhere_in_line_parses_trailing_qty():
+    """Item B: abbreviated unit periods anywhere in the line do not skip the ingredient."""
+
+    from app.services.extractor import _check_caption_ingredients, _parse_caption_ingredients
+
+    caption = "Ingredients:\nOlive oil: 1 tbsp. extra virgin\nExtra virgin olive oil: 1 tsp."
+    parsed = _parse_caption_ingredients(caption)
+    assert [(item.quantity, item.unit, item.name) for item in parsed] == [
+        ("1", "tbsp", "Olive oil"),
+        ("1", "tsp", "Extra virgin olive oil"),
+    ]
+
+    single_caption = "Ingredients:\nOlive oil: 1 tbsp. extra virgin"
+    matching_draft = _multi_ingredient_recipe(
+        [{"quantity": "1", "unit": "tbsp", "name": "extra virgin olive oil", "notes": None, "estimatedCost": 0.5}]
+    )
+    assert _check_caption_ingredients(matching_draft, single_caption) == []
+
+    mismatched_draft = _multi_ingredient_recipe(
+        [{"quantity": "2", "unit": "tbsp", "name": "olive oil", "notes": None, "estimatedCost": 0.5}]
+    )
+    warnings = _check_caption_ingredients(mismatched_draft, single_caption)
+    assert any("1 tbsp olive oil" in w.lower() for w in warnings)
+
+    # Real sentence breaks after the trailing unit remain prose and are skipped.
+    assert _parse_caption_ingredients("Ingredients:\nOlive oil: 1 tbsp. Mix well.") == []
+
+
+def test_duplicate_extracted_component_names_fall_back_without_false_warning():
+    """Item C: duplicate extracted component names skip component scoping and suppress ambiguous warnings."""
+
+    from app.services.extractor import _check_caption_ingredients
+
+    caption = "Ingredients:\nSauce:\n1 cup broth\ncilantro"
+    split_sauce_draft = _complete_recipe()
+    split_sauce_draft["components"] = [
+        {
+            "name": "Sauce",
+            "ingredients": [
+                {"quantity": "1", "unit": "cup", "name": "broth", "notes": None, "estimatedCost": 1.0},
+            ],
+            "steps": ["Simmer broth."],
+            "notes": None,
+        },
+        {
+            "name": "Sauce",
+            "ingredients": [
+                {"quantity": None, "unit": None, "name": "cilantro", "notes": None, "estimatedCost": 0.25},
+            ],
+            "steps": ["Stir in cilantro."],
+            "notes": None,
+        },
+    ]
+    assert _check_caption_ingredients(split_sauce_draft, caption) == []
+
+    # When whole-recipe fallback is ambiguous across duplicate Sauce components, emit nothing.
+    ambiguous_sauce_draft = _complete_recipe()
+    ambiguous_sauce_draft["components"] = [
+        {
+            "name": "Sauce",
+            "ingredients": [
+                {"quantity": "1", "unit": "cup", "name": "broth", "notes": None, "estimatedCost": 1.0},
+            ],
+            "steps": ["Simmer first sauce."],
+            "notes": None,
+        },
+        {
+            "name": "Sauce",
+            "ingredients": [
+                {"quantity": "2", "unit": "cups", "name": "broth", "notes": None, "estimatedCost": 2.0},
+                {"quantity": None, "unit": None, "name": "cilantro", "notes": None, "estimatedCost": 0.25},
+            ],
+            "steps": ["Simmer second sauce."],
+            "notes": None,
+        },
+    ]
+    assert _check_caption_ingredients(ambiguous_sauce_draft, caption) == []
+
+
+def test_inline_header_ingredient_switches_section_and_skips_ambiguous_colon():
+    """Item D: inline 'Header: ingredient' switches sections when known/extracted and skips ambiguous colons."""
+
+    from app.services.extractor import _check_caption_ingredients, _parse_caption_ingredients
+
+    caption = "Ingredients:\nSauce:\n1 cup broth\nGarnish: cilantro"
+    parsed = _parse_caption_ingredients(caption)
+    assert [(item.component, item.quantity, item.unit, item.name) for item in parsed] == [
+        ("Sauce", "1", "cup", "broth"),
+        ("Garnish", None, None, "cilantro"),
+    ]
+
+    draft = _complete_recipe()
+    draft["components"] = [
+        {
+            "name": "Sauce",
+            "ingredients": [
+                {"quantity": "1", "unit": "cup", "name": "broth", "notes": None, "estimatedCost": 1.0},
+            ],
+            "steps": ["Simmer broth."],
+            "notes": None,
+        },
+        {
+            "name": "Garnish",
+            "ingredients": [
+                {"quantity": None, "unit": None, "name": "cilantro", "notes": None, "estimatedCost": 0.25},
+            ],
+            "steps": ["Top with cilantro."],
+            "notes": None,
+        },
+    ]
+    assert _check_caption_ingredients(draft, caption) == []
+
+    # Prefix matching an extracted component name switches to that component even if not a built-in header.
+    custom_caption = "Ingredients:\nSauce:\n1 cup broth\nFinisher: cilantro"
+    custom_draft = _complete_recipe()
+    custom_draft["components"] = [
+        draft["components"][0],
+        {
+            "name": "Finisher",
+            "ingredients": [
+                {"quantity": None, "unit": None, "name": "cilantro", "notes": None, "estimatedCost": 0.25},
+            ],
+            "steps": ["Top with cilantro."],
+            "notes": None,
+        },
+    ]
+    assert _check_caption_ingredients(custom_draft, custom_caption) == []
+
+    # Unknown inline colon without a quantity is ambiguous and skipped with no warning.
+    ambiguous_caption = "Ingredients:\nSauce:\n1 cup broth\nMysteryLabel: cilantro"
+    sauce_only = _complete_recipe()
+    sauce_only["components"] = [draft["components"][0]]
+    assert _check_caption_ingredients(sauce_only, ambiguous_caption) == []
+
+    # Trailing quantity lines remain ingredients, not headers.
+    oil_parsed = _parse_caption_ingredients("Ingredients:\nOlive oil: 1 tbsp. extra virgin")
+    assert [(item.component, item.quantity, item.unit, item.name) for item in oil_parsed] == [
+        (None, "1", "tbsp", "Olive oil"),
+    ]
+
+
+def test_compound_unstated_salt_and_pepper_covered_by_qualified_rows():
+    """Item E: 'Salt & pepper to taste' is covered by separate 'sea salt' and 'black pepper' rows."""
+
+    from app.services.extractor import _check_caption_ingredients
+
+    caption = "Ingredients:\n2 cups rice\nSalt & pepper to taste"
+    covered_draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cups", "name": "rice", "notes": None, "estimatedCost": 2.0},
+            {"quantity": None, "unit": None, "name": "sea salt", "notes": "to taste", "estimatedCost": 0.1},
+            {"quantity": None, "unit": None, "name": "black pepper", "notes": "to taste", "estimatedCost": 0.1},
+        ]
+    )
+    assert _check_caption_ingredients(covered_draft, caption) == []
+
+    # Missing one part still warns.
+    partial_draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cups", "name": "rice", "notes": None, "estimatedCost": 2.0},
+            {"quantity": None, "unit": None, "name": "sea salt", "notes": "to taste", "estimatedCost": 0.1},
+        ]
+    )
+    warnings = _check_caption_ingredients(partial_draft, caption)
+    assert any("salt & pepper" in w.lower() for w in warnings)
+
+
+def test_fraction_with_unit_or_ingredient_not_discarded_as_rating():
+    """Item F: fractions followed by a unit or ingredient parse as measurements; ratings stay ignored."""
+
+    from app.services.extractor import _parse_caption_ingredients
+
+    caption = (
+        "Ingredients:\n"
+        "1/5 cup oil\n"
+        "1/5 onion\n"
+        "10/10 would make again\n"
+        "4/5 stars\n"
+    )
+    parsed = _parse_caption_ingredients(caption)
+    assert [(item.quantity, item.unit, item.name) for item in parsed] == [
+        ("1/5", "cup", "oil"),
+        ("1/5", None, "onion"),
+    ]
+
+    unsectioned = _parse_caption_ingredients("1/5 cup oil\n10/10 would make again")
+    assert [(item.quantity, item.unit, item.name) for item in unsectioned] == [
+        ("1/5", "cup", "oil"),
+    ]
+
+
+def test_abbreviated_cup_unit_c_parses_while_temperatures_stay_rejected():
+    """Item G: '1 c rice' resolves 'c' as cup while temperatures ('350 F', '180 C', '350°F') stay rejected."""
+
+    from app.services.extractor import (
+        _canonical_unit,
+        _check_caption_ingredients,
+        _parse_caption_ingredients,
+    )
+
+    caption = (
+        "Ingredients:\n"
+        "1 c rice\n"
+        "2 c water\n"
+        "350 F\n"
+        "180 C\n"
+        "350°F\n"
+    )
+    parsed = _parse_caption_ingredients(caption)
+    assert [(item.quantity, _canonical_unit(item.unit), item.name) for item in parsed] == [
+        ("1", "cup", "rice"),
+        ("2", "cup", "water"),
+    ]
+
+    matching_draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "1", "unit": "cup", "name": "rice", "notes": None, "estimatedCost": 1.0},
+            {"quantity": "2", "unit": "cups", "name": "water", "notes": None, "estimatedCost": 0.0},
+        ]
+    )
+    assert _check_caption_ingredients(matching_draft, caption) == []
+
+    mismatched_draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cups", "name": "rice", "notes": None, "estimatedCost": 2.0},
+            {"quantity": "2", "unit": "cups", "name": "water", "notes": None, "estimatedCost": 0.0},
+        ]
+    )
+    warnings = _check_caption_ingredients(mismatched_draft, caption)
+    assert any("rice" in w.lower() for w in warnings)
+
+
+def test_duplicate_group_matcher_uses_backtracking_and_caps_large_groups():
+    """Item H: duplicate-group matching is order-independent via backtracking and suppresses warnings over cap."""
+
+    from app.services.extractor import _check_caption_ingredients
+
+    # First-fit fails when the flexible row ('2 garlic') grabs '2 cloves garlic' before '2 cloves garlic' runs.
+    caption = "Ingredients:\n2 garlic\n2 cloves garlic"
+    draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+            {"quantity": "2", "unit": "pieces", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+        ]
+    )
+    assert _check_caption_ingredients(draft, caption) == []
+
+    # Groups larger than the cap (over 8) are treated as ambiguous -> no warning.
+    large_caption = "Ingredients:\n" + "\n".join(f"{i} tsp salt" for i in range(1, 10))
+    large_draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "1", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1}
+            for _ in range(9)
+        ]
+    )
+    assert _check_caption_ingredients(large_draft, large_caption) == []
+
+
+def test_distinct_caption_ingredients_claiming_single_row_warns_only_when_shared():
+    """Item I: two distinct caption names whose only match is the same single draft row warn; separate rows stay valid."""
+
+    from app.services.extractor import _check_caption_ingredients
+
+    caption = "Ingredients:\n1 tsp sea salt\n1 tsp kosher salt"
+    shared_row_draft = _multi_ingredient_recipe(
+        [{"quantity": "1", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1}]
+    )
+    warnings = _check_caption_ingredients(shared_row_draft, caption)
+    assert warnings
+    joined = " ".join(warnings).lower()
+    assert "sea salt" in joined and "kosher salt" in joined
+
+    separate_rows_draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "1", "unit": "tsp", "name": "sea salt", "notes": None, "estimatedCost": 0.1},
+            {"quantity": "1", "unit": "tsp", "name": "kosher salt", "notes": None, "estimatedCost": 0.1},
+        ]
+    )
+    assert _check_caption_ingredients(separate_rows_draft, caption) == []
+
+
+@pytest.mark.asyncio
+async def test_slideshow_caption_only_fallbacks_include_user_notes_without_changing_gate(monkeypatch):
+    """Item J: both no-readable-image slideshow fallbacks append user notes without changing the evidence gate."""
+
+    actionable_caption = (
+        "Ingredients:\n2 cups rice\n3 cups water\n1 tsp salt\nSimmer for 20 minutes."
+    )
+    recipe_draft = _multi_ingredient_recipe(
+        [
+            {"quantity": "2", "unit": "cups", "name": "rice", "notes": None, "estimatedCost": 2.0},
+            {"quantity": "3", "unit": "cups", "name": "water", "notes": None, "estimatedCost": 0.0},
+            {"quantity": "1", "unit": "tsp", "name": "salt", "notes": None, "estimatedCost": 0.1},
+        ],
+        steps=["Simmer for 20 minutes."],
+    )
+
+    # Path 1: zero image URLs.
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_photo_post",
+        AsyncMock(return_value={"title": "Rice", "description": actionable_caption, "uploader": "Chef", "slides": []}),
+    )
+    text_call_no_urls = AsyncMock(return_value=ExtractionResult(success=True, recipe=recipe_draft))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", text_call_no_urls)
+
+    res1 = await RecipeExtractor()._extract_from_tiktok_photo(
+        "https://www.tiktok.com/@chef/photo/701", notes="Use jasmine rice"
+    )
+    assert res1.success is True
+    assert "ADDITIONAL NOTES FROM USER: Use jasmine rice" in text_call_no_urls.await_args.kwargs["content"]
+
+    # Path 2: image URLs exist, but zero images downloaded.
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_photo_post",
+        AsyncMock(
+            return_value={
+                "title": "Rice",
+                "description": actionable_caption,
+                "uploader": "Chef",
+                "slides": [["https://cdn.example/s1.png"]],
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.photo_posts.download_photo_images",
+        AsyncMock(return_value=([], ["Read 0 of 1 slides."])),
+    )
+    text_call_no_downloads = AsyncMock(return_value=ExtractionResult(success=True, recipe=recipe_draft))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", text_call_no_downloads)
+
+    res2 = await RecipeExtractor()._extract_from_tiktok_photo(
+        "https://www.tiktok.com/@chef/photo/702", notes="Double the salt"
+    )
+    assert res2.success is True
+    assert "ADDITIONAL NOTES FROM USER: Double the salt" in text_call_no_downloads.await_args.kwargs["content"]
+
+    # Gate input remains description only: actionable text in notes alone must not trigger fallback.
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_photo_post",
+        AsyncMock(return_value={"title": "Rice", "description": "Yum #food", "uploader": "Chef", "slides": []}),
+    )
+    text_call_blocked = AsyncMock(return_value=ExtractionResult(success=True, recipe=recipe_draft))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_recipe", text_call_blocked)
+
+    res3 = await RecipeExtractor()._extract_from_tiktok_photo(
+        "https://www.tiktok.com/@chef/photo/703",
+        notes="Mix 2 cups flour and bake at 350F for 20 minutes.",
+    )
+    assert res3.success is False
+    assert res3.error_code == "NO_IMAGES_FOUND"
+    text_call_blocked.assert_not_awaited()
+
+
+def test_video_prompt_allows_title_as_amount_source_with_caption_precedence():
+    """Item K: null-amount rule includes title alongside caption, audio, and notes while caption wins conflicts."""
+
+    prompt = get_recipe_extraction_prompt("https://example.test/v", "caption text")
+    assert "caption, title, spoken audio, or user notes into quantityEstimate or drop it to null" in prompt
+    assert "if none of the caption, title, spoken audio, or user notes states an amount" in prompt
+    assert "caption measurements stay authoritative" in prompt.lower()

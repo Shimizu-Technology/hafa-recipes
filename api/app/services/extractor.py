@@ -1,6 +1,8 @@
 """Main recipe extraction orchestrator service."""
 
+import math
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Optional
@@ -9,7 +11,11 @@ import httpx
 import sentry_sdk
 
 from app.config import get_settings
-from app.recipe_review import is_missing_quantity
+from app.recipe_review import (
+    MAX_SOURCE_WARNING_CHARS,
+    MAX_SOURCE_WARNINGS,
+    is_missing_quantity,
+)
 from app.services.llm_client import llm_service
 from app.services.openai_client import openai_service  # Used for transcription
 from app.services.photo_posts import PhotoSourceError
@@ -449,7 +455,7 @@ _CAPTION_METADATA_LINE = re.compile(
 
 _CAPTION_RATING_SCORE_DATE_LINE = re.compile(
     r"(?:"
-    r"\b\d+(?:\.\d+)?\s*/\s*(?:5|10|100)\b"
+    r"\b\d+\.\d+\s*/\s*(?:5|10|100)\b"
     r"|\b\d{1,2}/\d{1,2}/\d{2,4}\b"
     r"|\b\d{4}-\d{1,2}-\d{1,2}\b"
     r"|\b(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)\s*[- ]?\s*stars?\b"
@@ -460,6 +466,23 @@ _CAPTION_RATING_SCORE_DATE_LINE = re.compile(
     r"|\b\d+(?:\s*(?:-|to)\s*\d+)?\s+servings?\b"
     r")",
     re.IGNORECASE,
+)
+_CAPTION_SLASH_SCORE_RE = re.compile(r"\b(\d+)\s*/\s*(5|10|100)\b")
+
+_KNOWN_SECTION_HEADERS = frozenset({
+    "garnish", "garnishes",
+    "topping", "toppings",
+    "sauce", "glaze", "marinade", "dressing", "dip", "gravy",
+    "filling", "crust", "dough", "batter", "frosting", "icing", "streusel", "crumble",
+    "seasoning", "seasonings", "spice mix", "rub",
+    "dry", "wet", "dry ingredients", "wet ingredients",
+    "assembly", "to serve", "serve with", "optional", "optional toppings",
+    "main", "base",
+})
+
+_ABBREVIATED_UNITS = (
+    "fl oz", "tbsp", "tbs", "tsp", "oz", "lbs", "lb",
+    "kg", "mg", "ml", "dl", "pt", "qt", "gal", "pkg", "c", "g", "l",
 )
 
 _CAPTION_CTA_LINE = re.compile(
@@ -525,13 +548,18 @@ _CAPTION_TRAILING_QTY = re.compile(
     r"(?:\s*(?P<unit_and_more>.+))?$",
     re.IGNORECASE,
 )
+_CAPTION_UNIT_ALT = "|".join(
+    re.escape(alias)
+    for alias in sorted(_UNIT_ALIASES, key=len, reverse=True)
+)
 _CAPTION_UNIT_REGEX = re.compile(
-    r"^(?P<unit>"
-    + "|".join(
-        re.escape(alias)
-        for alias in sorted(_UNIT_ALIASES, key=len, reverse=True)
-    )
-    + r")\.?(?:\s+(?:of\s+)?(?P<rest>.+)|$)",
+    rf"^(?P<unit>{_CAPTION_UNIT_ALT})\.?(?:\s+(?:of\s+)?(?P<rest>.+)|$)",
+    re.IGNORECASE,
+)
+_QTY_UNIT_ABBREV_PERIOD_RE = re.compile(
+    rf"(?<!\w)(?P<qty>{_CAPTION_NUM_RANGE}\s*|{_CAPTION_WORD_RANGE}\s+)(?P<unit>"
+    + "|".join(re.escape(unit) for unit in sorted(_ABBREVIATED_UNITS, key=len, reverse=True))
+    + r")\.(?=\s|$|[),;])",
     re.IGNORECASE,
 )
 _EMOJI_STRIP_RE = re.compile(
@@ -730,43 +758,90 @@ def _split_ingredient_name_and_notes(raw_name: str) -> tuple[str, str | None]:
     return cleaned, None
 
 
-def _strip_leading_unit_abbrev_period(line: str) -> str:
-    qty_match = _CAPTION_LEADING_QTY.match(line)
-    if not qty_match:
-        return line
-    rest_group = "num_rest" if qty_match.group("num_rest") is not None else "word_rest"
-    rest = qty_match.group(rest_group)
-    unit_match = _CAPTION_UNIT_REGEX.match(rest)
-    if not unit_match:
-        return line
-    unit_end = qty_match.start(rest_group) + unit_match.end("unit")
-    if unit_end < len(line) and line[unit_end] == ".":
-        return line[:unit_end] + line[unit_end + 1 :]
-    return line
+def _strip_unit_abbrev_periods(line: str) -> str:
+    return _QTY_UNIT_ABBREV_PERIOD_RE.sub(r"\g<qty>\g<unit>", line)
+
+
+def _is_bare_qty_and_optional_unit(text: str) -> bool:
+    """Return True when text is only a quantity (and optional unit) with no ingredient name."""
+
+    cleaned = _strip_unit_abbrev_periods(text).strip()
+    if not cleaned:
+        return False
+    qty_only = re.fullmatch(
+        rf"(?:{_CAPTION_NUM_RANGE}|{_CAPTION_WORD_RANGE})(?:\s+(?P<tail>.+))?",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if not qty_only:
+        attached = re.fullmatch(
+            rf"{_CAPTION_NUM_RANGE}\s*(?P<unit>{_CAPTION_UNIT_ALT})\.?",
+            cleaned,
+            re.IGNORECASE,
+        )
+        return attached is not None
+    tail = (qty_only.group("tail") or "").strip()
+    if not tail:
+        return True
+    unit_match = _CAPTION_UNIT_REGEX.match(tail)
+    return bool(unit_match and not unit_match.group("rest"))
+
+
+def _is_rating_score_or_date_line(line: str, *, in_ingredients: bool) -> bool:
+    if _CAPTION_RATING_SCORE_DATE_LINE.search(line):
+        return True
+    for match in _CAPTION_SLASH_SCORE_RE.finditer(line):
+        num, denom = int(match.group(1)), int(match.group(2))
+        if num == 0 or num >= denom or denom == 100:
+            return True
+        after = line[match.end() :].lstrip()
+        if not after:
+            return True
+        unit_match = _CAPTION_UNIT_REGEX.match(after)
+        if unit_match:
+            candidate_unit = unit_match.group("unit").strip().lower()
+            if candidate_unit != "c" or (unit_match.group("rest") or "").strip():
+                continue
+        if match.start() == 0 and in_ingredients:
+            first_word = re.match(r"^([A-Za-z]+)", after)
+            if first_word and first_word.group(1).lower() not in _NON_INGREDIENT_UNITS:
+                continue
+        return True
+    return False
 
 
 def _is_instruction_or_prose_line(line: str) -> bool:
     if re.match(r"^(?:\d+[.)]\s+[A-Za-z]|step\s+\d+\b)", line, re.IGNORECASE):
         return True
-    if re.search(r"[.!?]\s+[A-Za-z]", _strip_leading_unit_abbrev_period(line)):
+    cleaned = _strip_unit_abbrev_periods(line)
+    if re.search(r"[.!?]\s+[A-Za-z]", cleaned):
         return True
     if _TEMPERATURE.search(line) or _DURATION.search(line):
         return True
     if _IMPERATIVE_COOKING_VERB.match(line):
         return True
-    words = re.findall(r"[A-Za-z0-9']+", line)
-    if line.endswith((".", "!")) and len(words) >= 4:
+    words = re.findall(r"[A-Za-z0-9']+", cleaned)
+    if cleaned.endswith((".", "!")) and len(words) >= 4:
         return True
     return False
 
 
-def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
+def _parse_caption_ingredients(
+    caption: str | None,
+    *,
+    component_names: Collection[str] | None = None,
+) -> list[CaptionIngredient]:
     """Deterministically parse stated ingredient lines and components from a caption."""
 
     if not caption or not caption.strip():
         return []
 
     normalized = _normalize_caption_typography(caption)
+    extracted_comp_keys = {
+        key
+        for raw_name in (component_names or ())
+        if (key := _normalize_component_key(str(raw_name)))
+    }
     items: list[CaptionIngredient] = []
     in_ingredients = False
     in_explicit_ingredients = False
@@ -792,7 +867,7 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
         if _CAPTION_METADATA_LINE.match(line):
             pending_component = None
             continue
-        if _CAPTION_RATING_SCORE_DATE_LINE.search(line):
+        if _is_rating_score_or_date_line(line, in_ingredients=in_ingredients):
             pending_component = None
             continue
         if _CAPTION_STOP_HEADER.match(line):
@@ -838,6 +913,52 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
                     pending_component = header_label
                 continue
 
+        # Inline "Header: ingredient" lines switch sections only when the prefix
+        # matches a known section header or an extracted component name, while
+        # keeping "Name: qty ..." lines as trailing-quantity ingredients.
+        if ":" in line and not line.endswith(":"):
+            raw_prefix, raw_remainder = line.split(":", 1)
+            prefix = raw_prefix.strip()
+            remainder = raw_remainder.strip()
+            if prefix and remainder and not re.match(r"^\d", prefix):
+                if _CAPTION_STOP_HEADER.match(prefix):
+                    in_ingredients = False
+                    in_explicit_ingredients = False
+                    current_component = None
+                    pending_component = None
+                    continue
+                if _CAPTION_INGREDIENTS_HEADER.match(prefix):
+                    in_ingredients = True
+                    in_explicit_ingredients = True
+                    current_component = None
+                    pending_component = None
+                    line = remainder
+                elif (ing_for_prefix := _CAPTION_INGREDIENTS_FOR_HEADER.match(prefix)):
+                    in_ingredients = True
+                    in_explicit_ingredients = True
+                    current_component = ing_for_prefix.group(1).strip()
+                    pending_component = None
+                    line = remainder
+                elif (for_comp_prefix := _CAPTION_FOR_COMPONENT_HEADER.match(prefix)):
+                    comp_label = for_comp_prefix.group(1).strip()
+                    if len(comp_label.split()) <= 4 and not _is_bare_qty_and_optional_unit(remainder):
+                        in_ingredients = True
+                        current_component = comp_label
+                        pending_component = None
+                        line = remainder
+                else:
+                    prefix_key = _normalize_component_key(prefix)
+                    if (
+                        prefix_key
+                        and (prefix_key in extracted_comp_keys or prefix_key in _KNOWN_SECTION_HEADERS)
+                        and not _is_bare_qty_and_optional_unit(remainder)
+                    ):
+                        if in_ingredients:
+                            current_component = prefix
+                        else:
+                            pending_component = prefix
+                        line = remainder
+
         if _is_instruction_or_prose_line(line):
             in_ingredients = False
             in_explicit_ingredients = False
@@ -852,21 +973,16 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
             num_sep = qty_match.group("num_sep")
             paren = (qty_match.group("num_paren") or qty_match.group("word_paren") or "").strip() or None
             rest = (qty_match.group("num_rest") or qty_match.group("word_rest") or "").strip()
-            # Reject percentage-led lines (e.g. "100% delicious") and score/date ratios (e.g. "7/7", "12/25").
-            if rest.startswith("%"):
+            # Reject percentage/degree-led lines (e.g. "100% delicious") and score/date ratios (e.g. "7/7", "12/25").
+            if rest.startswith(("%", "°")):
                 pending_component = None
                 continue
             ratio_match = re.fullmatch(r"(\d+)/(\d+)", qty_str)
             if ratio_match:
                 num, denom = int(ratio_match.group(1)), int(ratio_match.group(2))
-                if denom in (5, 10, 100) or (denom not in (2, 3, 4, 8) and (num >= denom or denom > 16)):
+                if num == 0 or denom == 0 or (denom not in (2, 3, 4, 8) and (num >= denom or denom > 16)):
                     pending_component = None
                     continue
-            # Reject time/temperature/serving/rating/score values such as "20 minutes", "4 servings", or "5 stars".
-            first_word = re.match(r"^([A-Za-z]+)", rest)
-            if first_word and first_word.group(1).lower() in _NON_INGREDIENT_UNITS:
-                pending_component = None
-                continue
             unit_str: str | None = None
             name_raw = rest
             unit_match = _CAPTION_UNIT_REGEX.match(rest)
@@ -876,6 +992,23 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
                 if candidate_rest:
                     unit_str = candidate_unit
                     name_raw = candidate_rest
+
+            # Reject time/temperature/serving/rating/score values such as "20 minutes", "4 servings", or "5 stars".
+            # Allow "c" as cup in ingredient context when it follows a quantity and precedes an ingredient name.
+            first_word = re.match(r"^([A-Za-z]+)", rest)
+            if first_word:
+                first_lower = first_word.group(1).lower()
+                if first_lower in _NON_INGREDIENT_UNITS:
+                    first_name_word = re.match(r"^([A-Za-z]+)", name_raw)
+                    if not (
+                        first_lower == "c"
+                        and unit_str is not None
+                        and first_name_word is not None
+                        and first_name_word.group(1).lower() not in _NON_INGREDIENT_UNITS
+                        and not _TEMPERATURE.search(line)
+                    ):
+                        pending_component = None
+                        continue
 
             # When a number is directly attached to letters without whitespace (e.g. "100g flour"),
             # require a recognized unit so ordinals/multipliers ("3rd time", "5x better") are rejected.
@@ -963,7 +1096,8 @@ def _parse_caption_ingredients(caption: str | None) -> list[CaptionIngredient]:
                 continue
 
         # Plain unstated item only inside an explicit Ingredients section (e.g. "cilantro", "water").
-        if not in_explicit_ingredients:
+        # Ambiguous "UnknownHeader: text" lines without a trailing quantity are skipped.
+        if not in_explicit_ingredients or ":" in line:
             continue
         words = re.findall(r"[A-Za-z0-9']+", line)
         if not words or len(words) > 6 or len(line) > 60 or not re.search(r"[A-Za-z]", line):
@@ -1049,12 +1183,130 @@ def _format_extracted_amount(ext_ing: dict) -> str:
     return f"{str(qty).strip()} {unit}".strip()
 
 
-def _chunk_warning_items(items: list[str], *, chunk_size: int = 5) -> list[str]:
+_MAX_CAPTION_WARNINGS = max(1, MAX_SOURCE_WARNINGS - 1)
+_MAX_DUPLICATE_GROUP_SIZE = 8
+_OVERFLOW_MISMATCH_TEMPLATE = (
+    "Additional caption amounts differ ({listed}); compare with the original before cooking."
+)
+_MISSING_CAPTION_TEMPLATE = (
+    "Caption also lists {listed}, which wasn't matched in the extracted ingredients; "
+    "compare with the original before cooking."
+)
+_AMBIGUOUS_CAPTION_TEMPLATE = (
+    "Caption ingredient amounts need a quick check ({listed}); "
+    "compare with the original before cooking."
+)
+
+
+def _pack_warning_chunks(
+    items: list[str],
+    template: str,
+    *,
+    chunk_size: int | None = 5,
+    max_chars: int = MAX_SOURCE_WARNING_CHARS,
+) -> list[str]:
     unique = list(dict.fromkeys(entry.strip() for entry in items if entry and entry.strip()))
-    return [
-        ", ".join(unique[start : start + chunk_size])
-        for start in range(0, len(unique), chunk_size)
-    ]
+    if not unique:
+        return []
+    overhead = len(template.format(listed=""))
+    max_payload = max(40, max_chars - overhead)
+    chunks: list[list[str]] = []
+    current: list[str] = []
+    current_len = 0
+    for entry in unique:
+        sep = 2 if current else 0
+        exceeds_count = chunk_size is not None and len(current) >= chunk_size
+        exceeds_chars = bool(current) and (current_len + sep + len(entry) > max_payload)
+        if exceeds_count or exceeds_chars:
+            chunks.append(current)
+            current = [entry]
+            current_len = len(entry)
+        else:
+            current.append(entry)
+            current_len += sep + len(entry)
+    if current:
+        chunks.append(current)
+    return [template.format(listed=", ".join(chunk)) for chunk in chunks]
+
+
+def _format_caption_warnings(
+    mismatch_entries: list[tuple[str, str]],
+    missing_lines: list[str],
+    ambiguous_lines: list[str],
+    *,
+    max_warnings: int = _MAX_CAPTION_WARNINGS,
+    max_chars: int = MAX_SOURCE_WARNING_CHARS,
+) -> list[str]:
+    """Group caption warnings so every affected ingredient fits inside review's warning cap."""
+
+    unique_mismatches = list(dict.fromkeys(mismatch_entries))
+    unique_missing = list(dict.fromkeys(entry.strip() for entry in missing_lines if entry and entry.strip()))
+    unique_ambiguous = list(dict.fromkeys(entry.strip() for entry in ambiguous_lines if entry and entry.strip()))
+
+    def _individual_warnings(count: int) -> list[str]:
+        return [
+            f"Caption lists {cap_label} (extracted: {ext_label}); "
+            "compare with the original before cooking."
+            for cap_label, ext_label in unique_mismatches[:count]
+        ]
+
+    default_individual = min(6, len(unique_mismatches))
+    default_overflow = [cap_label for cap_label, _ in unique_mismatches[default_individual:]]
+    default_warnings = (
+        _individual_warnings(default_individual)
+        + _pack_warning_chunks(default_overflow, _OVERFLOW_MISMATCH_TEMPLATE, chunk_size=5, max_chars=max_chars)
+        + _pack_warning_chunks(unique_missing, _MISSING_CAPTION_TEMPLATE, chunk_size=5, max_chars=max_chars)
+        + _pack_warning_chunks(unique_ambiguous, _AMBIGUOUS_CAPTION_TEMPLATE, chunk_size=5, max_chars=max_chars)
+    )
+    if len(default_warnings) <= max_warnings:
+        return list(dict.fromkeys(default_warnings))
+
+    for individual_count in range(default_individual, -1, -1):
+        group_slots = max_warnings - individual_count
+        overflow_labels = [cap_label for cap_label, _ in unique_mismatches[individual_count:]]
+        active_groups = [
+            (items, template)
+            for items, template in (
+                (overflow_labels, _OVERFLOW_MISMATCH_TEMPLATE),
+                (unique_missing, _MISSING_CAPTION_TEMPLATE),
+                (unique_ambiguous, _AMBIGUOUS_CAPTION_TEMPLATE),
+            )
+            if items
+        ]
+        if not active_groups:
+            return list(dict.fromkeys(_individual_warnings(individual_count)))
+        if len(active_groups) > group_slots:
+            continue
+        min_packed = [
+            _pack_warning_chunks(items, template, chunk_size=None, max_chars=max_chars)
+            for items, template in active_groups
+        ]
+        min_slots = [len(packed) for packed in min_packed]
+        if sum(min_slots) > group_slots and individual_count > 0:
+            continue
+
+        alloc = list(min_slots)
+        extra = max(0, group_slots - sum(alloc))
+        for _ in range(extra):
+            best_idx = max(
+                range(len(active_groups)),
+                key=lambda i: len(active_groups[i][0]) / alloc[i],
+            )
+            alloc[best_idx] += 1
+
+        grouped_warnings: list[str] = []
+        for idx, (items, template) in enumerate(active_groups):
+            target_chunk = max(5, math.ceil(len(items) / alloc[idx]))
+            packed = _pack_warning_chunks(items, template, chunk_size=target_chunk, max_chars=max_chars)
+            if len(packed) > alloc[idx]:
+                packed = min_packed[idx]
+            grouped_warnings.extend(packed)
+
+        combined = _individual_warnings(individual_count) + grouped_warnings
+        if len(combined) <= max_warnings or individual_count == 0:
+            return list(dict.fromkeys(combined))
+
+    return list(dict.fromkeys(default_warnings))[:max_warnings]
 
 
 def _check_caption_ingredients(recipe: dict | None, caption: str | None) -> list[str]:
@@ -1069,24 +1321,33 @@ def _check_caption_ingredients(recipe: dict | None, caption: str | None) -> list
 
     if not isinstance(recipe, dict) or not caption:
         return []
-    caption_ingredients = _parse_caption_ingredients(caption)
-    if not caption_ingredients:
-        return []
-
     raw_components = recipe.get("components")
     if not isinstance(raw_components, list) or not raw_components:
         return []
     components = [c for c in raw_components if isinstance(c, dict)]
     if not components:
         return []
+    extracted_component_names = [str(c.get("name") or "") for c in components]
+    caption_ingredients = _parse_caption_ingredients(
+        caption,
+        component_names=extracted_component_names,
+    )
+    if not caption_ingredients:
+        return []
 
-    def _find_component_index(comp_name: str) -> int | None:
+    def _find_component_index(comp_name: str) -> tuple[int | None, bool]:
         target_key = _normalize_component_key(comp_name)
         if not target_key:
-            return None
-        for idx, component in enumerate(components):
-            if _normalize_component_key(str(component.get("name") or "")) == target_key:
-                return idx
+            return None, False
+        exact_matches = [
+            idx
+            for idx, component in enumerate(components)
+            if _normalize_component_key(str(component.get("name") or "")) == target_key
+        ]
+        if len(exact_matches) == 1:
+            return exact_matches[0], False
+        if len(exact_matches) > 1:
+            return None, True
         # Unique substring/token match (e.g. "Topping" -> "Cinnamon Topping").
         target_tokens = set(target_key.split())
         partial_matches: list[int] = []
@@ -1098,8 +1359,10 @@ def _check_caption_ingredients(recipe: dict | None, caption: str | None) -> list
             ):
                 partial_matches.append(idx)
         if len(partial_matches) == 1:
-            return partial_matches[0]
-        return None
+            return partial_matches[0], False
+        if len(partial_matches) > 1:
+            return None, True
+        return None, False
 
     def _find_all_ingredient_matches(
         cap_ing: CaptionIngredient,
@@ -1163,33 +1426,58 @@ def _check_caption_ingredients(recipe: dict | None, caption: str | None) -> list
         ]
         if len(parts) < 2:
             return False
-        existing_cores = {
-            _normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True)
+        existing_token_sets = [
+            set(_normalize_ingredient_key(str(ext.get("name") or ""), strip_prep=True).split())
             for ci in comp_indices
             for ext in (components[ci].get("ingredients") or [])
             if isinstance(ext, dict)
-        }
-        return all(_normalize_ingredient_key(part, strip_prep=True) in existing_cores for part in parts)
+        ]
+        part_token_sets = [
+            set(_normalize_ingredient_key(part, strip_prep=True).split())
+            for part in parts
+        ]
+        if not all(part_token_sets):
+            return False
+        return all(
+            any(part_tokens.issubset(row_tokens) for row_tokens in existing_token_sets)
+            for part_tokens in part_token_sets
+        )
 
     def _group_already_matches(
         cap_group: list[CaptionIngredient],
         ext_matches: list[tuple[int, int]],
-    ) -> bool:
+    ) -> bool | None:
+        if len(cap_group) > _MAX_DUPLICATE_GROUP_SIZE or len(ext_matches) > _MAX_DUPLICATE_GROUP_SIZE:
+            return None
         if len(cap_group) != len(ext_matches):
             return False
+        size = len(cap_group)
+        candidates = [
+            [
+                idx
+                for idx, (ci, ii) in enumerate(ext_matches)
+                if _caption_amount_matches(cap_item, components[ci]["ingredients"][ii])
+            ]
+            for cap_item in cap_group
+        ]
+        if any(not opts for opts in candidates):
+            return False
+        order = sorted(range(size), key=lambda i: len(candidates[i]))
         used: set[int] = set()
-        for cap_item in cap_group:
-            matched_idx = None
-            for idx, (ci, ii) in enumerate(ext_matches):
-                if idx in used:
+
+        def _backtrack(pos: int) -> bool:
+            if pos == size:
+                return True
+            for ext_idx in candidates[order[pos]]:
+                if ext_idx in used:
                     continue
-                if _caption_amount_matches(cap_item, components[ci]["ingredients"][ii]):
-                    matched_idx = idx
-                    break
-            if matched_idx is None:
-                return False
-            used.add(matched_idx)
-        return True
+                used.add(ext_idx)
+                if _backtrack(pos + 1):
+                    return True
+                used.remove(ext_idx)
+            return False
+
+        return _backtrack(0)
 
     caption_named_keys = list(
         dict.fromkeys(
@@ -1199,19 +1487,22 @@ def _check_caption_ingredients(recipe: dict | None, caption: str | None) -> list
         )
     )
     unique_cap_to_ext: dict[str, int] = {}
+    non_unique_cap_keys: set[str] = set()
     if caption_named_keys:
         raw_cap_to_ext: dict[str, int] = {}
         ext_index_counts: dict[int, int] = {}
         for cap_key in caption_named_keys:
-            idx = _find_component_index(cap_key)
-            if idx is not None:
+            idx, is_ambiguous = _find_component_index(cap_key)
+            if is_ambiguous:
+                non_unique_cap_keys.add(cap_key)
+            elif idx is not None:
                 raw_cap_to_ext[cap_key] = idx
                 ext_index_counts[idx] = ext_index_counts.get(idx, 0) + 1
-        unique_cap_to_ext = {
-            cap_key: idx
-            for cap_key, idx in raw_cap_to_ext.items()
-            if ext_index_counts[idx] == 1
-        }
+        for cap_key, idx in raw_cap_to_ext.items():
+            if ext_index_counts[idx] == 1:
+                unique_cap_to_ext[cap_key] = idx
+            else:
+                non_unique_cap_keys.add(cap_key)
 
     caption_total_counts: dict[str, int] = {}
     caption_comp_counts: dict[tuple[str, str], int] = {}
@@ -1226,10 +1517,10 @@ def _check_caption_ingredients(recipe: dict | None, caption: str | None) -> list
 
     all_comp_indices = list(range(len(components)))
 
-    mismatch_warnings: list[str] = []
-    overflow_mismatches: list[str] = []
-    missing_lines: list[str] = []
-    ambiguous_lines: list[str] = []
+    evaluated: list[
+        tuple[CaptionIngredient, str, str, list[int], list[tuple[int, int]], int, list[CaptionIngredient]]
+    ] = []
+    single_row_claims: dict[tuple[int, int], list[tuple[str, CaptionIngredient]]] = {}
 
     for cap_ing in caption_ingredients:
         cap_core = _normalize_ingredient_key(cap_ing.name, strip_prep=True)
@@ -1261,6 +1552,26 @@ def _check_caption_ingredients(recipe: dict | None, caption: str | None) -> list
                 and _normalize_ingredient_key(other.name, strip_prep=True) == cap_core
             ]
 
+        evaluated.append((cap_ing, cap_core, comp_key, scoped_indices, matches, cap_count, cap_group))
+        if len(matches) == 1 and cap_count == 1:
+            single_row_claims.setdefault(matches[0], []).append((cap_core, cap_ing))
+
+    contested_rows = {
+        row_key
+        for row_key, claims in single_row_claims.items()
+        if len({core for core, _ in claims}) >= 2
+    }
+
+    mismatch_entries: list[tuple[str, str]] = []
+    missing_lines: list[str] = []
+    ambiguous_lines: list[str] = []
+
+    for cap_ing, _cap_core, comp_key, scoped_indices, matches, cap_count, cap_group in evaluated:
+        # Two or more distinct caption names whose only match is the same single draft row.
+        if len(matches) == 1 and cap_count == 1 and matches[0] in contested_rows:
+            ambiguous_lines.append(_format_caption_ingredient(cap_ing))
+            continue
+
         # Caption ingredient without a stated quantity: flag only when absent from extracted ingredients.
         if cap_ing.quantity is None:
             if matches or _unstated_compound_covered(cap_ing.name, scoped_indices):
@@ -1271,14 +1582,18 @@ def _check_caption_ingredients(recipe: dict | None, caption: str | None) -> list
         # Caption ingredient with a stated quantity not found in extracted ingredients.
         if not matches:
             if cap_count > 1:
-                ambiguous_lines.append(_format_caption_ingredient(cap_ing))
+                if comp_key not in non_unique_cap_keys:
+                    ambiguous_lines.append(_format_caption_ingredient(cap_ing))
             else:
                 missing_lines.append(_format_caption_ingredient(cap_ing))
             continue
 
         # Multiple caption lines or multiple extracted matches: single recipe-level ambiguity warning.
         if len(matches) > 1 or cap_count > 1:
-            if not _group_already_matches(cap_group, matches):
+            if comp_key in non_unique_cap_keys or cap_count > _MAX_DUPLICATE_GROUP_SIZE:
+                continue
+            group_matched = _group_already_matches(cap_group, matches)
+            if group_matched is False:
                 ambiguous_lines.append(_format_caption_ingredient(cap_ing))
             continue
 
@@ -1286,32 +1601,11 @@ def _check_caption_ingredients(recipe: dict | None, caption: str | None) -> list
         ci, ii = matches[0]
         ext_ing = components[ci]["ingredients"][ii]
         if not _caption_amount_matches(cap_ing, ext_ing):
-            cap_label = _format_caption_ingredient(cap_ing)
-            ext_label = _format_extracted_amount(ext_ing)
-            if len(mismatch_warnings) < 6:
-                mismatch_warnings.append(
-                    f"Caption lists {cap_label} (extracted: {ext_label}); "
-                    "compare with the original before cooking."
-                )
-            else:
-                overflow_mismatches.append(cap_label)
+            mismatch_entries.append(
+                (_format_caption_ingredient(cap_ing), _format_extracted_amount(ext_ing))
+            )
 
-    warnings: list[str] = list(dict.fromkeys(mismatch_warnings))
-    for listed in _chunk_warning_items(overflow_mismatches):
-        warnings.append(
-            f"Additional caption amounts differ ({listed}); compare with the original before cooking."
-        )
-    for listed in _chunk_warning_items(missing_lines):
-        warnings.append(
-            f"Caption also lists {listed}, which wasn't matched in the extracted ingredients; "
-            "compare with the original before cooking."
-        )
-    for listed in _chunk_warning_items(ambiguous_lines):
-        warnings.append(
-            f"Caption ingredient amounts need a quick check ({listed}); "
-            "compare with the original before cooking."
-        )
-    return list(dict.fromkeys(warnings))
+    return _format_caption_warnings(mismatch_entries, missing_lines, ambiguous_lines)
 
 
 def _visual_recovery_improves(
@@ -1906,12 +2200,17 @@ class RecipeExtractor:
             post = post or await video_service.fetch_photo_post(url)
             # Captions are text in practice; coerce so a non-string value cannot crash on .strip().
             description = str(post.get("description") or "")
+            caption_fallback_content = (
+                f"{description}\n\nADDITIONAL NOTES FROM USER: {notes}"
+                if notes
+                else description
+            )
             image_urls = [mirrors[0] for mirrors in post["slides"] if mirrors]
 
             if not image_urls:
                 if _has_actionable_recipe_evidence(description):
                     caption_result = await llm_service.extract_recipe(
-                        source_url=url, content=description, location=location,
+                        source_url=url, content=caption_fallback_content, location=location,
                     )
                     if caption_result.success and caption_result.recipe:
                         caption_recipe = caption_result.recipe
@@ -1969,7 +2268,7 @@ class RecipeExtractor:
 
             if not base64_images and _has_actionable_recipe_evidence(description):
                 caption_result = await llm_service.extract_recipe(
-                    source_url=url, content=description, location=location,
+                    source_url=url, content=caption_fallback_content, location=location,
                 )
                 if caption_result.success and caption_result.recipe:
                     caption_recipe = caption_result.recipe

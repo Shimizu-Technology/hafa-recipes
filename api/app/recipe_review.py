@@ -271,6 +271,8 @@ _RECOMPUTED_STRUCTURE_WARNINGS = {
     "no cooking steps could be identified",
 }
 _EXTRACTOR_WARNING_PREFIX = "This recipe may need review: "
+MAX_SOURCE_WARNINGS = 10
+MAX_SOURCE_WARNING_CHARS = 500
 
 
 def _without_recomputed_warning(message: str) -> str | None:
@@ -337,8 +339,8 @@ def _source_warnings(
             continue
         message = _without_recomputed_warning(candidate.strip())
         if message:
-            warnings.append(message[:500])
-    return list(dict.fromkeys(warnings))[:10]
+            warnings.append(message[:MAX_SOURCE_WARNING_CHARS])
+    return list(dict.fromkeys(warnings))[:MAX_SOURCE_WARNINGS]
 
 
 def source_warning_issue(message: str) -> dict:
