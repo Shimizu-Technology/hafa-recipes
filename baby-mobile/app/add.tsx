@@ -38,7 +38,7 @@ function Track({ child, now, stage, scroller, opening }: { opening?: string; chi
     },
     quick = useQuickLog({ child, rows: care.all, now, who, afterSave }),
     // A fever under 12 weeks keeps the sheet open, so the line to call the doctor is in front of her rather than in a toast.
-    more = useLogFlow<string>(undefined, (saved, current) => (saved.feverFor && current ? more.setSaved(saved) : afterSave(saved, current))),
+    more = useLogFlow<string>(undefined, (saved, current) => (saved.temperature?.fever && current ? more.setSaved(saved) : afterSave(saved, current))),
     listed = trackersFor(stage),
     form = more.panel ? trackerById(more.panel) : undefined,
     panel = quick.flow.panel ?? more.panel,

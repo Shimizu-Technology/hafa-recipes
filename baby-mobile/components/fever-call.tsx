@@ -1,21 +1,29 @@
 import { router } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
-import { summaryDoctor, type CallLine } from "../lib/contacts";
+import { callLines, dialUrl, type CallLine } from "../lib/contacts";
 import { babyFeverCallLine, babyFeverCallSource, babyFeverCallTitle, babyFeverCallUrl } from "../lib/medical-wording";
-import { babyLabel } from "../lib/spaces";
+import type { Bootstrap, Child } from "../lib/models";
 import { CallContact } from "./call-contact";
 import { MedicalSource } from "./medical-source";
 import { Button, Copy } from "./ui";
 
 /**
+ * The one number the fever line calls: the doctor of the baby the reading belongs to, and never the parent's own. The
+ * reading already qualified on the family's calendar (`feverCall`), so nothing here asks the phone's clock whether the
+ * baby is born. Help has every number when the baby has none saved. After-hours first goes here once #875's contacts land.
+ */
+export function feverCallNumber(child: Pick<Child, "details"> | null | undefined, bootstrap: Parameters<typeof callLines>[0]): CallLine | null {
+  const own = dialUrl(child?.details?.doctor?.phone);
+  return own ? callLines(bootstrap, new Date()).find((line) => line.key.startsWith("baby:") && dialUrl(line.contact.phone) === own) ?? null : null;
+}
+
+/**
  * After a fever is logged for a baby under 12 weeks (`feverCall`): AAP's line, the baby's doctor to call, and the source.
- * Without a saved number, Help has every number she has. Family-only; a clinician review is required before any public release.
+ * Family-only; a clinician review is required before any public release.
  */
 export function FeverCall({ childId }: { childId: string }) {
-  const b = useBaby(), bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId) ?? null,
-    doctor = summaryDoctor(child, bootstrap),
-    line: CallLine | null = child && doctor?.phone ? { key: `fever:${child.id}`, heading: `${babyLabel(child, bootstrap)}’s doctor`, contact: doctor } : null;
+  const b = useBaby(), bootstrap: Bootstrap | null | undefined = b.state.bootstrap, line = feverCallNumber(bootstrap?.children.find((one) => one.id === childId), bootstrap);
   return <View accessibilityRole="alert" style={{ gap: 8 }}>
     <Copy kind="heading">{babyFeverCallTitle}</Copy>
     <Copy kind="small">{babyFeverCallLine}</Copy>

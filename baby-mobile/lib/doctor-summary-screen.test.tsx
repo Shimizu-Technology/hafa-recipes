@@ -5,8 +5,8 @@ import { answer, day } from "./care-stats-fixtures";
 import type { StatsChoice } from "./care-stats";
 import { emptyState, optimisticRecord, type BabyRecord } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), readChoice: null as StatsChoice | null, shared: [] as string[], exportWait: null as Promise<void> | null, result: { level: 0, fits: true } }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Switch: "Switch", useWindowDimensions: () => ({ fontScale: 1 }) }));
+const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), opened: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), readChoice: null as StatsChoice | null, shared: [] as string[], exportWait: null as Promise<void> | null, result: { level: 0, fits: true } }));
+vi.mock("react-native", () => ({ Linking: { openURL: async (url: string) => mock.opened(url) }, View: "View", Text: "Text", Pressable: "Pressable", Switch: "Switch", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: mock.push }, useLocalSearchParams: () => mock.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/care-stats", () => import("./care-stats"));
@@ -23,8 +23,7 @@ vi.mock("@/lib/use-care-stats", () => ({ useCareStats: (choice: StatsChoice | nu
 vi.mock("@/lib/files", () => ({ exportOnePagePdf: async (html: (level: number) => string) => { mock.shared.push(html(0)); if (mock.exportWait) await mock.exportWait; return mock.result; } }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
-vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
+vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
   useColors: () => ({ action: "action" }),
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer] }));
 import DoctorSummary from "../app/doctor-summary";
@@ -86,7 +85,13 @@ describe("the newborn reference line", () => {
     expect(words().filter((text) => text.includes("CDC reference"))).toEqual([line]);
     const copy = renderer!.root.findAll((n) => String(n.type) === "Copy").find((n) => n.props.children === line)!;
     expect(copy.props.tone).toBeUndefined();
-    expect(renderer!.root.findAll((n) => String(n.type) === "MedicalSource").map((n) => n.props)).toEqual([{ source: "CDC, Newborn Breastfeeding Basics", url: "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html" }]);
+    // The source is plain muted words: no accent colour and no link icon, but a tap still opens CDC's page.
+    const source = renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => n.props.accessibilityLabel === "Source: CDC, Newborn Breastfeeding Basics")!;
+    expect(source.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.tone, n.props.children])).toEqual([["muted", "Source: CDC, Newborn Breastfeeding Basics"]]);
+    expect(source.findAll((n) => String(n.type) === "Icon")).toHaveLength(0);
+    expect(renderer!.root.findAll((n) => String(n.type) === "MedicalSource")).toHaveLength(0);
+    await act(async () => source.props.onPress());
+    expect(mock.opened).toHaveBeenCalledWith("https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html");
     await share();
     expect(mock.shared[0]).toContain(`${line} Source: CDC, Newborn Breastfeeding Basics, www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html.`);
   });
@@ -95,7 +100,7 @@ describe("the newborn reference line", () => {
     mock.stats = answer([day("2026-11-07")]);
     await mount();
     expect(words().some((text) => text.includes("CDC reference"))).toBe(false);
-    expect(renderer!.root.findAll((n) => String(n.type) === "MedicalSource")).toHaveLength(0);
+    expect(renderer!.root.findAll((n) => n.props.accessibilityLabel === "Source: CDC, Newborn Breastfeeding Basics")).toHaveLength(0);
     await share();
     expect(mock.shared[0]).not.toContain("CDC reference");
   });

@@ -35,7 +35,8 @@ vi.mock("../components/ui", () => ui);
 vi.mock("@/components/ui", () => ui);
 import { MoreLogs } from "../components/more-logs";
 import { SavedLog, TrackerPanel } from "../components/tracker-panel";
-import { useLogFlow } from "../components/quick-log";
+import { SavedRow, useLogFlow } from "../components/quick-log";
+import { amendCare } from "./quick-care";
 import { panelTrackers, trackerById } from "./trackers";
 
 const child = { id: "baby", name: "Mia", revision: 1, birth_date: "2026-11-01" };
@@ -374,6 +375,48 @@ describe("a fever logged for a baby under 12 weeks", () => {
     expect(callButton()).toBeDefined();
     await act(async () => { (scope.focus() as () => void)(); });
     expect(text()).not.toContain("Call your pediatrician now");
+  });
+  it("calls the baby's doctor on the birth date, even when the phone's own clock is still on the day before", async () => {
+    const zone = process.env.TZ, born = { ...child, birth_date: "2026-12-06", details: { doctor } };
+    process.env.TZ = "Pacific/Honolulu";
+    try {
+      // 1 a.m. on December 6 in Guam is still December 5 on a phone set to Hawaii time.
+      vi.setSystemTime(new Date("2026-12-05T15:00:00Z"));
+      expect(new Date().getDate()).toBe(5);
+      setup((state) => ({ ...state, bootstrap: { ...state.bootstrap!, contacts: { doctor: { name: "Dr. Mom", phone: "671-555-0199" } }, children: [born] } }) as DeviceState);
+      await act(async () => { renderer = create(<MoreLogs child={born} now={new Date()} shown={panelTrackers("born")} />); });
+      await logTemperature("100.4");
+      expect(text()).toContain("Call your pediatrician now");
+      expect(callButton()).toBeDefined();
+      expect(text()).not.toContain("Dr. Mom");
+    } finally { process.env.TZ = zone; }
+  });
+  it("never offers the parent's own doctor: with no baby's doctor saved, it's Help", async () => {
+    setup((state) => ({ ...state, bootstrap: { ...state.bootstrap!, contacts: { doctor: { name: "Dr. Mom", phone: "671-555-0199" } } } }) as DeviceState);
+    await mount();
+    await logTemperature("100.4");
+    expect(text()).toContain("Call your pediatrician now");
+    expect(text()).not.toMatch(/Dr\. Mom|671-555-0199/);
+    expect(renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Open Help")).toBeDefined();
+  });
+  it("decides again when the saved reading's time moves before the birth", async () => {
+    setup(withDoctor); await mount();
+    await logTemperature("100.4");
+    expect(text()).toContain("Call your pediatrician now");
+    await act(async () => renderer!.root.findByType(SavedRow).props.onMove("2026-10-30T00:00:00.000Z"));
+    expect(saved().at(-1)).toMatchObject({ occurred_at: "2026-10-30T00:00:00.000Z" });
+    expect(text()).not.toContain("Call your pediatrician now");
+  });
+  it("decides again when the saved reading's value or scale changes", async () => {
+    const b = setup(withDoctor); await mount();
+    await logTemperature("100.4");
+    const id = saved()[0].id, again = () => act(async () => renderer!.update(<MoreLogs child={child} now={new Date("2026-11-04T17:00:00.000Z")} shown={panelTrackers("born")} />));
+    await act(async () => amendCare(b as any, id, () => ({ data: { value: 99.5, unit: "f" } as unknown as BabyRecord["data"] })));
+    await again();
+    expect(text()).not.toContain("Call your pediatrician now");
+    await act(async () => amendCare(b as any, id, () => ({ data: { value: 99.5, unit: "c" } as unknown as BabyRecord["data"] })));
+    await again();
+    expect(text()).toContain("Call your pediatrician now");
   });
   it("is gone once she undoes the reading", async () => {
     setup(withDoctor); await mount();

@@ -30,8 +30,11 @@ export type Saved = { key: number; label: string; undo?: () => Promise<unknown>;
   until?: number;
   /** Faded out, but still holding its place, so the tiles under it don't jump. See `keepPlace`. */
   faded?: boolean;
-  /** A fever logged for this baby under 12 weeks (`feverCall`). Its call line stays after the row fades, until Undo or she leaves. */
-  feverFor?: string };
+  /**
+   * A baby's temperature, as saved, and whether it was a fever under 12 weeks then (`feverCall`). The saved row works it
+   * out again from the reading as it is now; its call line stays after the row fades, until Undo or she leaves.
+   */
+  temperature?: { childId: string; value: unknown; unit: unknown; fever: boolean } };
 /** The row's time is up, where tiles sit right under it: it fades and they stay put, in case a thumb is on its way to one. */
 export const keepPlace = (saved: Saved) => (current: Saved | null) => (current?.key === saved.key ? { ...current, faded: true } : current);
 const placeBack = (current: Saved | null) => (current?.faded ? null : current);
@@ -335,7 +338,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
       return null;
     },
     change = (iso: string | null) => { setAt(iso); setNeedTime(false); };
-  async function save(label: string, action: () => Promise<() => Promise<unknown>>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "feverFor"> = {}) {
+  async function save(label: string, action: () => Promise<() => Promise<unknown>>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature"> = {}) {
     if (writing.current) return;
     writing.current = true;
     const view = views.current;
