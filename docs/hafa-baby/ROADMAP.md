@@ -481,7 +481,7 @@ Two rollbacks of #875 recover differently:
   \copy (SELECT id AS space_id, contacts, contacts_revision, contacts_epoch FROM baby_spaces WHERE contacts <> '{}'::jsonb OR contacts_revision > 0) TO 'baby-family-contacts.csv' CSV HEADER
   ```
 
-- **API rolled back before #875.** Each parent sees only their own saves, and after-hours numbers are hidden. The route is gone, so a save made against `care_contacts` is turned down (404) and its draft stays on the phone. Once a refresh drops `care_contacts`, the app keeps that draft rather than send it the older way.
+- **API rolled back before #875.** Each parent sees only their own saves, and after-hours numbers are hidden. The route is gone, so a save made against `care_contacts` is turned down (404) and its draft stays on the phone. Once a refresh drops `care_contacts`, the app keeps that draft rather than send it the older way. With 069 still applied, the family contacts stay in `baby_spaces` (the older API doesn't read or write those columns), so nothing is lost, and rolling the API forward again shows them, with their epoch and revision unchanged. What a parent saves while it's rolled back goes into their own profile only and isn't added to the family's record. Only a schema revert of 069 loses the family contacts (above).
 
 ### Rehearsal gate: `BABY_FAMILY_TEST_USERS`
 
