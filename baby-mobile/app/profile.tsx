@@ -65,14 +65,19 @@ export default function ProfileDetails() {
     flush.current = true;
     setDraft(next);
   };
-  /** What's saved now replaces what this phone had, and what she sent (`sent`) is done with. Anything typed since stays, on the record a save goes to now. */
-  const settle = async (next: Pick<Bootstrap, "contacts" | "care_contacts">, sent: ContactEdits) => {
-    const after = { ...b.latest().bootstrap!, ...next }, to = contactDestination(after) ?? undefined, base = savedContacts(after) ?? {},
+  /**
+   * What's saved now replaces what this phone had, and what she sent (`sent`, to `typedFor` over `typedOver`) is done with.
+   * Anything typed since stays on the record that save went to, over what it saved there, never on where a save goes now,
+   * which a refresh during the save can have moved. True if that's no longer where a save goes, so it waits.
+   */
+  const settle = async (next: Pick<Bootstrap, "contacts" | "care_contacts">, sent: ContactEdits, typedFor: ContactDestination, typedOver: CareContacts | undefined) => {
+    const to = next.care_contacts ? contactDestination({ contacts: {}, care_contacts: next.care_contacts })! : typedFor, base = savedContacts(next) ?? typedOver ?? {},
       left = (): ContactDraft => ({ generation, to, base, edits: typedSince(sent, latestDraft.current.edits) });
     // Set before the write, so a draft kept while it's under way can't bring back what was just saved.
     latestDraft.current = left();
     await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, ...next } }, left(), generation));
     advance(to, base, {}, sent);
+    return contactRoute(to, contactDestination(b.latest().bootstrap)).via === "stranded";
   };
   /** What she typed stays, over `base`, the newest numbers there, and moves onto `now` so her next Save sends just her fields. */
   const rebase = async (now: ContactDestination, base: CareContacts | undefined, current?: CareContactsState) => {
@@ -96,14 +101,14 @@ export default function ProfileDetails() {
         // Kept by an older build, with no base: it shows over the newest numbers to look at before it's sent.
         return { now, against: savedContacts(live), route: !base && (route.via === "care" || route.via === "older") ? { via: "stale" as const, now: now! } : route };
       };
-    let { now, against, route } = unsaved ? check() : { now: null, against: undefined, route: null };
+    let { now, against, route } = unsaved ? check() : { now: null, against: undefined, route: null }, held = false;
     const strandedMessage = () => `Can’t save ${Object.values(edits).some((typed) => typed?.after_hours_phone !== undefined) ? "the after-hours number" : "these numbers"} right now. What you typed is kept on this phone, so you can try Save again later.`;
     try {
       // Before the profile save, which can change which parent's numbers a family's first save is made against.
       if (route?.via === "care") {
         const change = contactPatch(base, edits), { space_id, epoch, revision, seed } = route.to;
-        await settle(Object.keys(change).length ? { care_contacts: await b.api.careContacts({ space_id, expected_epoch: epoch,
-          expected_revision: revision!, ...(seed ? { seed } : {}), ...change }, generation) } : {}, edits);
+        held = await settle(Object.keys(change).length ? { care_contacts: await b.api.careContacts({ space_id, expected_epoch: epoch,
+          expected_revision: revision!, ...(seed ? { seed } : {}), ...change }, generation) } : {}, edits, route.to, base);
         unsaved = false;
       }
       if (route?.via === "stale") await rebase(route.now, against);
@@ -121,8 +126,10 @@ export default function ProfileDetails() {
       if (route?.via === "stranded") return setError(strandedMessage());
       if (route?.via === "stale") return setError("These numbers changed since you started typing. The newest are showing, with what you typed kept. Check them, then save again.");
       // Named, so an API that has rolled forward since saves it only to the record it was typed for, or turns it down.
-      if (route?.via === "older") await settle({ contacts: await b.api.contacts(contactChanges(base, edits), generation, destinationHeader(typedFor)) }, edits);
-      if (Object.keys(typedSince(edits, latestDraft.current.edits)).length) return setError("Saved. What you typed while it was saving is kept here. Tap Save again to save it too.");
+      if (route?.via === "older") held = await settle({ contacts: await b.api.contacts(contactChanges(base, edits), generation, destinationHeader(typedFor)) }, edits, typedFor, base);
+      if (Object.keys(typedSince(edits, latestDraft.current.edits)).length) return setError(held
+        ? "Saved. What you typed while it was saving is kept on this phone, but can’t be saved right now, so you can try Save again later."
+        : "Saved. What you typed while it was saving is kept here. Tap Save again to save it too.");
       finished.current = true;
       toast("Your details are saved.");
       router.back();

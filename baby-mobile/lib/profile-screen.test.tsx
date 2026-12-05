@@ -3,14 +3,18 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => {
   class ContactsChanged extends Error { constructor(readonly current: any) { super("These numbers were just changed on another phone."); } }
-  return { params: {} as { open?: string }, boot: {} as any, draft: undefined as any, hold: undefined as Promise<void> | undefined, profile: vi.fn(), contacts: vi.fn(), careContacts: vi.fn(), toast: vi.fn(), back: vi.fn(), ContactsChanged };
+  return { params: {} as { open?: string }, boot: {} as any, draft: undefined as any, hold: undefined as Promise<void> | undefined, waiting: undefined as (() => void) | undefined, profile: vi.fn(), contacts: vi.fn(), careContacts: vi.fn(), toast: vi.fn(), back: vi.fn(), ContactsChanged };
 });
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => f.params }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, contactDraft: f.draft }, latest: () => ({ bootstrap: f.boot, contactDraft: f.draft }), api: { profile: f.profile, contacts: f.contacts, careContacts: f.careContacts },
-  // A write to this phone waits while `hold` does, as a slow one would.
-  commit: async (change: (s: any) => any) => { if (f.hold) await f.hold; const next = change({ bootstrap: f.boot, contactDraft: f.draft }); f.boot = next.bootstrap; f.draft = next.contactDraft; } }) }));
+  // Like the real one, what a write keeps is worked out first, and then it waits while `hold` does, as a slow write would.
+  commit: async (change: (s: any) => any) => {
+    const next = change({ bootstrap: f.boot, contactDraft: f.draft });
+    if (f.hold) { f.waiting?.(); await f.hold; }
+    f.boot = next.bootstrap; f.draft = next.contactDraft;
+  } }) }));
 vi.mock("./api", () => ({ ContactsChanged: f.ContactsChanged }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/timing", () => import("./timing"));
@@ -40,7 +44,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   f.profile.mockReset().mockImplementation(async (value: object) => value);
   f.contacts.mockReset().mockImplementation(async (value: object) => ({ ...f.boot.contacts, ...value }));
-  f.careContacts.mockReset(); f.draft = undefined; f.hold = undefined;
+  f.careContacts.mockReset(); f.draft = undefined; f.hold = undefined; f.waiting = undefined;
   f.toast.mockClear(); f.back.mockClear(); f.params = {};
 });
 
@@ -128,10 +132,12 @@ it("keeps what she types while a 409's newest numbers are being written to this 
   await type(3, "671-555-0188");
   const newest = { doctor: { name: "Dr. Sheih", phone: "671-555-0111", after_hours_phone: "671-555-0199" } };
   f.careContacts.mockRejectedValue(new f.ContactsChanged({ space_id: "f", epoch: "e1", revision: 5, shared: true, contacts: newest }));
-  let release!: () => void;
+  let release!: () => void, writing = false;
   f.hold = new Promise<void>((resolve) => { release = resolve; });
+  f.waiting = () => { writing = true; };
   await save();
-  // The rebase is waiting on this phone's write. She keeps typing.
+  // The rebase has worked out what it keeps and is waiting on this phone's write. She keeps typing.
+  expect(writing).toBe(true);
   await type(1, "Dr. Sheih MD");
   await act(async () => { f.hold = undefined; release(); });
   expect(notice()).toContain("just changed on another phone");
@@ -167,7 +173,7 @@ it("keeps a family draft when 069 is reverted and run again, so the revision wen
   await type(2, "671-555-0111");
   await type(3, "671-555-0188");
   // The family's record is back, from the parents' own copies, at revision 0.
-  const restarted = { space_id: "f", epoch: null, revision: 0, shared: true, contacts: { doctor: { name: "Leon's own", phone: "671-555-0122" } }, seed: "kami" };
+  const restarted = { space_id: "f", epoch: "e2", revision: 0, shared: true, contacts: { doctor: { name: "Leon's own", phone: "671-555-0122" } }, seed: "kami" };
   f.careContacts.mockRejectedValue(new f.ContactsChanged(restarted));
   await save();
   expect(notice()).toContain("just changed on another phone");
@@ -177,13 +183,33 @@ it("keeps a family draft when 069 is reverted and run again, so the revision wen
   expect(fields()[3].props.value).toBe("671-555-0188");
   expect(f.back).not.toHaveBeenCalled();
   await act(async () => unmount());
-  expect(f.draft).toMatchObject({ to: { kind: "family", space_id: "f", epoch: null, revision: 0, seed: "kami" }, edits: { doctor: { phone: "671-555-0111", after_hours_phone: "671-555-0188" } } });
+  expect(f.draft).toMatchObject({ to: { kind: "family", space_id: "f", epoch: "e2", revision: 0, seed: "kami" }, edits: { doctor: { phone: "671-555-0111", after_hours_phone: "671-555-0188" } } });
   await act(async () => render());
-  f.careContacts.mockResolvedValue({ space_id: "f", revision: 1, shared: true, contacts: {} });
+  f.careContacts.mockResolvedValue({ space_id: "f", epoch: "e2", revision: 1, shared: true, contacts: {} });
   await save();
-  expect(f.careContacts.mock.calls[1][0]).toEqual({ space_id: "f", expected_epoch: null, expected_revision: 0, seed: "kami", doctor: { phone: "671-555-0111", after_hours_phone: "671-555-0188" } });
+  expect(f.careContacts.mock.calls[1][0]).toEqual({ space_id: "f", expected_epoch: "e2", expected_revision: 0, seed: "kami", doctor: { phone: "671-555-0111", after_hours_phone: "671-555-0188" } });
   expect(f.draft).toBeUndefined();
   expect(f.back).toHaveBeenCalled();
+});
+it("keeps what she typed during a save of her own numbers on her own record when the family's record arrives before the answer, and never sends it there", async () => {
+  await open({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" } }, spaces: [{ id: "f", kind: "family", role: "parent" }] });
+  await type(2, "671-555-0111");
+  let answer!: (value: object) => void;
+  f.contacts.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  await save();
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. A", phone: "671-555-0111" } }, 2, "personal");
+  await type(2, "671-555-0122");
+  // The API accepted it, then rolled forward, and his family's record reached this phone before the answer did.
+  f.boot = { ...f.boot, ...familys(4) };
+  await act(async () => answer({ doctor: { name: "Dr. A", phone: "671-555-0111" } }));
+  expect(notice()).toContain("can’t be saved right now");
+  expect(fields()[2].props.value).toBe("671-555-0122");
+  expect(f.back).not.toHaveBeenCalled();
+  expect(f.draft).toEqual({ generation: 2, to: { kind: "personal", space_id: null, epoch: null, revision: null }, base: { doctor: { name: "Dr. A", phone: "671-555-0111" } }, edits: { doctor: { phone: "671-555-0122" } } });
+  await save();
+  expect(notice()).toContain("Can’t save these numbers right now");
+  expect(f.contacts).toHaveBeenCalledTimes(1);
+  expect(f.careContacts).not.toHaveBeenCalled();
 });
 it("with no signal, or an API that turns the save down, says it isn't saved and keeps what she typed for next time", async () => {
   await open(familys(4));
@@ -399,12 +425,13 @@ it("keeps empty sections shut, and opens the one she came for or one already fil
 });
 
 // Her name saves first. Whatever a refresh brings while it does, the older save is built from what she typed over.
-const duringNameSave = async (refreshed: object) => {
+// `rendered: false` is a refresh this phone holds that the screen hasn't drawn yet: the save still reads it.
+const duringNameSave = async (refreshed: object, rendered = true) => {
   let finish!: (value: object) => void;
   f.profile.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   await act(async () => { void view.root.findByType("Button" as React.ElementType).props.onPress(); });
   f.boot = { ...f.boot, ...refreshed };
-  await act(async () => view.update(<ProfileDetails />));
+  if (rendered) await act(async () => view.update(<ProfileDetails />));
   await act(async () => finish({ display_name: "", timezone: "Pacific/Guam" }));
 };
 it("holds a personal draft when a refresh during her name save brings the family's record, and never sends it there or with its numbers", async () => {
@@ -429,6 +456,21 @@ it("holds a personal draft when a refresh during her name save puts other number
   // Seen, it goes over the numbers she saw.
   await save();
   expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Edited", phone: "671-555-0100" } }, 2, "personal");
+});
+it("holds a personal draft on a refresh during her name save the screen hasn't drawn yet, when it moves where a save goes", async () => {
+  await open({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" } }, spaces: [{ id: "f", kind: "family", role: "parent" }] });
+  await type(1, "Dr. Edited");
+  await duringNameSave(familys(4), false);
+  expect(f.contacts).not.toHaveBeenCalled();
+  expect(f.careContacts).not.toHaveBeenCalled();
+  expect(notice()).toContain("Can’t save these numbers right now");
+});
+it("holds a personal draft on a refresh during her name save the screen hasn't drawn yet, when it changes the contact she touched", async () => {
+  await open({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" } } });
+  await type(1, "Dr. Edited");
+  await duringNameSave({ contacts: { doctor: { name: "Dr. Sheih", phone: "671-555-0100" } } }, false);
+  expect(f.contacts).not.toHaveBeenCalled();
+  expect(notice()).toContain("changed since you started typing");
 });
 it("builds the older save from the numbers she typed over, whatever a refresh during her name save brings", async () => {
   await open({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" }, delivery: { name: "GMH", phone: "671-555-0103" } } });

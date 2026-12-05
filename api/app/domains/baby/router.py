@@ -523,7 +523,8 @@ async def patch_contacts(body: CareContactsPatch, user: User, db: Database, gene
     A newer build saves a draft here only when it was typed against an API without /care-contacts, and it names the
     record the draft was typed for (`X-Baby-Contacts-Destination`), since by now that may not be the record a save goes
     to: `personal` writes only her own copy, never a family's, and a family's id has to be the family she's an active
-    parent of now, or nothing is saved (409, with what a save goes to now). Builds 47 and 49 send no header."""
+    parent of now, or nothing is saved (409, with what a save goes to now). That family's record is then the only one
+    written, since a copy in her profile would outlive her place there. Builds 47 and 49 send no header."""
     access.check_generation(generation)
     family = None
     if destination is not None and destination != "personal":
@@ -538,10 +539,11 @@ async def patch_contacts(body: CareContactsPatch, user: User, db: Database, gene
     mine = own(member)
     changes = legacy_changes(mine.contacts, body, sorted(body.model_fields_set & set(CONTACT_KEYS)))
     if not changes:
-        return mine.contacts
+        return (current if family else mine).contacts
     if current and current.space_id:
-        await save(db, member, current, patched(current.contacts, changes))
-    saved = await save(db, member, mine, patched(mine.contacts, changes))
+        saved = await save(db, member, current, patched(current.contacts, changes))
+    if not family:
+        saved = await save(db, member, mine, patched(mine.contacts, changes))
     if access.enabled:
         personal = next(g for g in access.member_spaces if g.id == member.personal_space_id)
         await touch(personal.space, personal)

@@ -417,8 +417,9 @@ async def test_a_family_draft_sent_the_older_way_saves_only_to_that_family(baby_
         assert refused.json()["detail"] == {"code": "contacts_changed", **(await state(baby_api))["care_contacts"]}
     assert await family_row(baby_api, family) == row and await profiles(baby_api) == before, "nothing saved anywhere"
     saved = await older(baby_api, leon, family, doctor={"name": "Dr. Sheih MD", "phone": "671-555-0100"})
-    assert saved.status_code == 200
+    assert saved.status_code == 200 and saved.json() == {"doctor": {**SHEIH, "name": "Dr. Sheih MD"}}, "the family's record, which it saved to"
     assert (await family_row(baby_api, family)).contacts["doctor"] == {**SHEIH, "name": "Dr. Sheih MD"}
+    assert await profiles(baby_api) == before, "and no copy in his profile"
     # Once he isn't a parent there, the family's id is refused too.
     async with baby_api.sessions() as db:
         (await db.get(BabySpaceMember, (family, "owner"))).status = "left"
@@ -736,9 +737,18 @@ async def test_a_leave_that_lands_while_a_save_waits_saves_nothing_to_the_family
         await leaving.begin()
         await leaving.execute(text("SELECT id FROM app_users WHERE id = 'owner' FOR UPDATE"))
         await leaving.execute(text("UPDATE baby_space_members SET status = 'left' WHERE space_id = :id AND app_user_id = 'owner'"), {"id": family})
+        leaver = await leaving.scalar(text("SELECT pg_backend_pid()"))
         saving = asyncio.create_task(baby_api.client.patch(CHANGE, headers=leon, json=body))
-        await asyncio.sleep(0.5)
-        assert not saving.done(), "the save waits for the leave"
+        # Committed only once the save is seen waiting on the leave's lock, so it can't have read before or after it.
+        async with baby_api.engine.connect() as watching:
+            for _ in range(200):
+                waiting = await watching.scalar(text("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))"),
+                                                {"pid": leaver})
+                await watching.rollback()
+                if waiting or saving.done():
+                    break
+                await asyncio.sleep(0.05)
+        assert waiting and not saving.done(), "the save waits for the leave"
         await leaving.commit()
     assert (await saving).status_code in (403, 409)
     assert (await family_row(baby_api, family)).contacts == {"doctor": SHEIH}
@@ -764,14 +774,16 @@ async def test_her_own_contacts_save_field_by_field_against_a_revision(baby_api)
 
 
 @needs_database
-@pytest.mark.parametrize("body", [
-    {"doctor": SHEIH},
-    {"space_id": None, "expected_revision": 0, "doctor": SHEIH},
-    {"expected_revision": 0, "doctor": {**SHEIH, "extra": "x"}},
-    {"expected_revision": 0, "doctor": {"after_hours_phone": "soon"}},
-    {"expected_revision": "0", "doctor": SHEIH},
-    {"expected_revision": 0, "pharmacy": SHEIH},
-])
-async def test_a_newer_save_is_strict(baby_api, body):
+@pytest.mark.parametrize(("body", "where"), [
+    ({"expected_epoch": None, "doctor": SHEIH}, ["body", "expected_revision"]),
+    ({"space_id": None, "expected_revision": 0, "doctor": SHEIH}, ["body", "expected_epoch"]),
+    ({"expected_epoch": None, "expected_revision": 0, "doctor": {**SHEIH, "extra": "x"}}, ["body", "doctor", "extra"]),
+    ({"expected_epoch": None, "expected_revision": 0, "doctor": {"after_hours_phone": "soon"}}, ["body", "doctor", "after_hours_phone"]),
+    ({"expected_epoch": None, "expected_revision": "0", "doctor": SHEIH}, ["body", "expected_revision"]),
+    ({"expected_epoch": None, "expected_revision": 0, "pharmacy": SHEIH}, ["body", "pharmacy"]),
+], ids=["no revision", "no epoch", "unknown field", "after-hours not a number", "revision as text", "unknown contact"])
+async def test_a_newer_save_is_strict(baby_api, body, where):
     await baby_api.client.post("/api/v1/baby/bootstrap", headers=shared.GEN)
-    assert (await baby_api.client.patch(CHANGE, headers=shared.GEN, json=body)).status_code == 422
+    refused = await baby_api.client.patch(CHANGE, headers=shared.GEN, json=body)
+    assert refused.status_code == 422
+    assert [error["loc"] for error in refused.json()["detail"]] == [where], "turned down for that rule alone"
