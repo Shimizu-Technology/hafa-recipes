@@ -180,6 +180,10 @@ async def test_a_started_feed_takes_taps_from_the_widget_and_the_app_as_one_feed
     widget_answer, app_answer = (await care.tap(record["id"], "feed-action", reused),
                                  await care.app_tap(record["id"], "feed-action", reused))
     assert widget_answer.status_code == app_answer.status_code == 409
+    # A widget tap only switches or finishes, and never names the revision it produces.
+    for body in ({**switch, "action_id": str(uuid4()), "revision": 9},
+                 {"action_id": str(uuid4()), "action": "start", "at": at(), "side": "left"}):
+        assert (await care.tap(record["id"], "feed-action", body)).status_code == 422
     assert widget_answer.json() == app_answer.json()
 
 

@@ -61,6 +61,20 @@ class StartAction(DomainModel):
     side: Literal["left", "right"]
 
 
+class FeedTapInput(DomainModel):
+    """A widget's tap on a running feed: switch or finish only, and no revision, which is the API's to set."""
+    id: UUID = Field(validation_alias="action_id")
+    action: Literal["switch", "finish"]
+    at: AwareDatetime
+    side: Literal["left", "right"] | None = None
+
+    @model_validator(mode="after")
+    def side_matches_action(self):
+        if (self.action == "finish") != (self.side is None):
+            raise ValueError("Switch names a side; finish does not")
+        return self
+
+
 class FeedStart(DomainModel):
     method: Literal["breast"]
     side: Literal["left", "right"]
@@ -212,10 +226,12 @@ async def log_record(body: CareRecordCreate, context: Log, db: Database):
 
 
 @router.post("/records/{identifier}/feed-action")
-async def feed_action(identifier: UUID, body: FeedActionRequest, context: FeedTap, db: Database):
+async def feed_action(identifier: UUID, body: FeedTapInput, context: FeedTap, db: Database):
     access = as_app(context)
     row = await bound_row(db, context, access, identifier)
-    return widget_record(await add_feed_action(db, access, context.credential.generation, row, body))
+    tap = FeedActionRequest.model_validate(
+        {"action_id": body.id, "action": body.action, "at": body.at, **({"side": body.side} if body.side else {})})
+    return widget_record(await add_feed_action(db, access, context.credential.generation, row, tap))
 
 
 @router.post("/records/{identifier}/session-action")
