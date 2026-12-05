@@ -33,6 +33,8 @@ export function todayCareRows(
     .sort(newestFirst)
     .slice(0, limit);
 }
+/** The server's `server_now`, only when it's a time that can be read. An older API, or anything garbled, is none. */
+const serverNow = (value: unknown) => (typeof value === "string" && Number.isFinite(new Date(value).getTime()) ? value : null);
 const queuedSave = (state: DeviceState, id: string) => state.outbox.some((change) => change.type === "save" && change.record.id === id);
 /** Enough recent care for today's totals at newborn frequency (about 30 entries a day per baby). */
 export const glanceLimit = 100;
@@ -53,6 +55,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     viewKey = useRef(key),
     active = useRef(false),
     request = useRef(0),
+    answers = useRef(0),
     looking = useRef(false),
     seenTick = useRef(tick),
     local = useRef({ key, ids: new Set<string>(), deleted: new Set<string>() });
@@ -63,7 +66,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     if (change.type === "save") local.current.ids.add(change.record.id);
     if (change.type === "delete") local.current.deleted.add(change.record.id);
   }
-  const [page, setPage] = useState<{ key: string; ids: string[]; incomplete: boolean } | null>(null),
+  const [page, setPage] = useState<{ key: string; ids: string[]; incomplete: boolean; seq: number; serverAt: string | null } | null>(null),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     /** The last quiet look failed. What's on screen stays, and a panel showing a "Last" can say it may be behind. */
@@ -90,11 +93,13 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     }
     try {
       const items: BabyRecord[] = [], seen = new Set<string>();
-      let response: RecordPage, fetched = 0, overlapped = false;
+      let response: RecordPage, fetched = 0, overlapped = false, serverAt: string | null = null;
       do {
         response = await account.api.records({ kinds, child_id: childId, include_general: true, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
         account.api.assertLease(lease);
         if (!valid()) return;
+        // The first page's: what it holds is everything logged before then, by the server's clock. Nothing else stands in for it.
+        if (!fetched) serverAt = serverNow(response.server_now);
         fetched += response.items.length;
         // Another phone writing between pages shifts them, so one can come back twice (and another be skipped).
         for (const row of response.items) {
@@ -117,7 +122,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       if (valid()) {
         // Gone from this answer means gone: another phone deleted it, and it mustn't stay as the last dose.
         for (const id of settled) if (!queuedSave(latest.current.state, id)) local.current.ids.delete(id);
-        setPage({ key: capturedKey, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped });
+        setPage({ key: capturedKey, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq: ++answers.current, serverAt });
         setStaleFor(null);
       }
     } catch (failure) {
@@ -164,6 +169,11 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     all,
     /** The API has answered for this view. Before that, `all` is only what this phone had. */
     read: page?.key === key,
+    /**
+     * The API's latest answer for this view: `seq` goes up with each one, and `serverAt` is the server's `server_now` for it,
+     * or null from an API too old to send one. Nothing here leans on the phone's clock.
+     */
+    answer: page?.key === key ? { seq: page.seq, serverAt: page.serverAt } : null,
     /** The API had more than the pages read, its pages overlapped as another phone wrote, or unsent rows pushed read ones past the limit: `all` may be missing some. */
     incomplete: page?.key === key && (page.incomplete || merged.length > limit),
     loading,

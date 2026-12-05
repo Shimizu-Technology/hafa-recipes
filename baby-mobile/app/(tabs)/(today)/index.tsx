@@ -20,6 +20,8 @@ import { DueReminders } from "@/components/due-reminders";
 import { NewsAsk } from "@/components/news-ask";
 import { WaitingShares } from "@/components/waiting-shares";
 import { CareGlance, useMinuteClock } from "@/components/care-glance";
+import { WhileYouSlept } from "@/components/while-you-slept";
+import { MedicineToday } from "@/components/medicine-today";
 import { BabySetupCard } from "@/components/stage-options";
 import { canAddBaby, canChangeBaby } from "../../../lib/spaces";
 import { LegacyTimer } from "@/components/feed-timer";
@@ -37,6 +39,9 @@ import { DayOfLife, ThisWeek } from "../../../components/this-week";
 import { useTimingTips } from "@/lib/use-timing-tips";
 import { journalHome } from "../../../lib/use-open-journal";
 
+/** Medicine has its own read, so a few days of feeds and diapers can't push the last dose of Vitamin D out of the care page. */
+const medicineKind = ["medicine" as const];
+
 export default function Today() {
   const scroller = useRef<ScrollView>(null);
   const b = useBaby(), c = useColors(),
@@ -48,7 +53,10 @@ export default function Today() {
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
     child = timingChild(b.state, today),
     records = b.records.filter((r) => !r.child_id || r.child_id === child?.id),
-    latestCare = useTodayCare(),
+    // Both reads are for the baby Today shows, even with none picked and two babies, so one look always gets both answers.
+    latestCare = useTodayCare({ child: child?.id ?? null }),
+    // This baby's newest medicine, enough for every row from the last few days and the last time of each daily check.
+    medicineCare = useTodayCare({ kinds: medicineKind, child: child?.id ?? null }),
     glance = careGlance(latestCare.all, child?.id ?? null, now, b.state.bootstrap!.profile.timezone),
     // The bag has its own row, so the Lists row never takes its name.
     routines = records.filter((r) => routineToday(r, now) && !isBag(r)),
@@ -152,6 +160,8 @@ export default function Today() {
       {children.length > 1 && <ChildFilter />}
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}
       {quickStatus}
+      {child && showCare && <WhileYouSlept childId={child.id} rows={[...latestCare.all, ...medicineCare.all]} answers={[latestCare.answer, medicineCare.answer]} now={now}
+        refresh={() => Promise.all([latestCare.refresh({ quiet: true }), medicineCare.refresh({ quiet: true })])} />}
       {timer ? <LegacyTimer />
         : child && showCare ? (!feedsShow && !running ? null : <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")} />) : null}
       {showCare && !!todayWords && <PressTarget accessibilityRole="button" accessibilityLabel={todayLine} accessibilityHint="Opens today in Tracker"
@@ -161,13 +171,14 @@ export default function Today() {
         <Icon name="chevron-forward" size={16} color={c.muted} />
       </PressTarget>}
       {quickContent}
+      {child && showCare && <MedicineToday child={child} rows={medicineCare.all} now={now} />}
       {stage === "none" && !showCare && <Copy kind="small" tone="muted">In the meantime</Copy>}
       {showCare && !tiles.length && whatShows}
       {!!child && parentHere && stage === "baby" && <TrackerSuggestion child={child} today={today} now={now} />}
       <NextEvent childId={child?.id ?? null} today={todayKey} now={now} drafts={visitDrafts} quiet={showCare} />
-      {!!child && !!latestCare.error && <View style={{ gap: 8 }}>
-        <Notice error>{latestCare.error} Care already on this device is shown below.</Notice>
-        <Button secondary title="Try loading care again" busy={latestCare.loading} onPress={() => void latestCare.refresh()} />
+      {!!child && !!(latestCare.error || medicineCare.error) && <View style={{ gap: 8 }}>
+        <Notice error>{latestCare.error || medicineCare.error} Care already on this device is shown below.</Notice>
+        <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading} onPress={() => void Promise.all([latestCare.refresh(), medicineCare.refresh()])} />
       </View>}
       {stage === "baby" && child && <DayOfLife child={child} today={today} />}
       {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} />}

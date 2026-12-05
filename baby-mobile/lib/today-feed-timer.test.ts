@@ -7,6 +7,10 @@ import { withPendingBirths } from "./outbox";
 
 const scope = vi.hoisted(() => ({
   careError: "",
+  reads: [] as { kinds?: string[]; child?: string | null }[],
+  medicine: [] as unknown[],
+  medicineError: "",
+  refreshed: [] as string[],
   account: null as unknown,
   care: [] as unknown[],
   tint: "#59453B",
@@ -39,7 +43,13 @@ vi.mock("@/lib/quick-care", () => import("./quick-care"));
 vi.mock("@/lib/feed-timer", () => import("./feed-timer"));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/today-care", () => ({
-  useTodayCare: () => ({ rows: scope.care.slice(0, 3), all: scope.care, loading: false, error: scope.careError, refresh: vi.fn() }),
+  useTodayCare: (options: { kinds?: string[]; child?: string | null } = {}) => {
+    scope.reads.push(options);
+    const all = options.kinds?.includes("medicine") ? scope.medicine : scope.care;
+    const which = options.kinds?.includes("medicine") ? "medicine" : "care";
+    return { rows: all.slice(0, 3), all, loading: false, error: which === "medicine" ? scope.medicineError : scope.careError, answer: null,
+      refresh: vi.fn(async () => { scope.refreshed.push(which); }) };
+  },
 }));
 const ui = await vi.hoisted(async () => {
   const { createElement } = await import("react");
@@ -61,6 +71,8 @@ vi.mock("@/components/due-reminders", () => ({ DueReminders: "DueReminders" }));
 vi.mock("@/components/news-ask", () => ({ NewsAsk: "NewsAsk" }));
 vi.mock("@/components/stage-options", () => ({ BabySetupCard: "BabySetupCard" }));
 vi.mock("@/components/care-glance", () => ({ CareGlance: "CareGlance", useMinuteClock: () => new Date() }));
+vi.mock("@/components/while-you-slept", () => ({ WhileYouSlept: "WhileYouSlept" }));
+vi.mock("@/components/medicine-today", () => ({ MedicineToday: "MedicineToday" }));
 vi.mock("@/components/feed-timer", () => import("../components/feed-timer"));
 vi.mock("@/components/quick-log", () => import("../components/quick-log"));
 vi.mock("@/components/tracker-suggestion", () => ({ TrackerSuggestion: "TrackerSuggestion" }));
@@ -131,7 +143,7 @@ const clock = () => find("Text", () => true).map((node) => node.props.children).
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.clearAllMocks();
-  scope.alerts = []; scope.care = []; scope.fontScale = 1;
+  scope.alerts = []; scope.care = []; scope.fontScale = 1; scope.reads = []; scope.medicine = []; scope.medicineError = ""; scope.refreshed = [];
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     if (!String(args[0]).includes("react-test-renderer is deprecated")) throw Error(String(args[0]));
@@ -575,4 +587,39 @@ describe("Today follows the trackers", () => {
     expect(tiles()).toContain("Breastfeed");
     for (const label of ["Pumping", "Medicine", "Temperature", "Growth", "How I’m feeling"]) expect(tiles()).not.toContain(label);
   });
+});
+
+it("reads this baby's medicine on its own, so days of feeds and diapers can't push the last dose off Today", async () => {
+  const account = setup();
+  account.state.bootstrap!.children[0].birth_date = "2026-10-01";
+  // A full care page with no medicine in it, and the medicine read's own answer.
+  scope.care = Array.from({ length: 100 }, (_, i) => ({ id: `feed-${i}`, kind: "feeding", child_id: "baby", occurred_at: start.toISOString(), data: { method: "bottle" } }));
+  scope.medicine = [{ id: "vitamin-d", kind: "medicine", child_id: "baby", occurred_at: "2026-10-17T21:00:00.000Z", data: { name: "Vitamin D", dose: "1 dropper" } }];
+  await render();
+  expect(scope.reads.slice(0, 2)).toEqual([{ child: "baby" }, { kinds: ["medicine"], child: "baby" }]);
+  expect(find("MedicineToday", (p) => (p.child as { id: string }).id === "baby")[0].props.rows).toBe(scope.medicine);
+  const away = find("WhileYouSlept", (p) => p.childId === "baby")[0];
+  expect((away.props.rows as unknown[]).length).toBe(101);
+  expect(away.props.answers).toEqual([null, null]);
+});
+
+it("Try loading care again asks for the medicine too, and a medicine read that failed says so", async () => {
+  const account = setup();
+  account.state.bootstrap!.children[0].birth_date = "2026-10-01";
+  scope.medicineError = "Could not connect.";
+  await render();
+  expect(find("Notice", () => true).map((n) => n.props.children).flat()).toContain("Could not connect.");
+  await press("Try loading care again");
+  expect(scope.refreshed.sort()).toEqual(["care", "medicine"]);
+});
+
+it("with two babies and none picked, both reads are for the baby Today shows, so a look gets both answers", async () => {
+  const account = setup();
+  account.state.bootstrap!.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-01" }, { id: "twin", name: "Lea", revision: 1, birth_date: "2026-10-01" }] as never;
+  account.state.selectedChild = null;
+  await render();
+  const [care, medicine] = scope.reads.slice(-2);
+  expect(care.child).toBeTruthy();
+  expect(medicine).toEqual({ kinds: ["medicine"], child: care.child });
+  expect(find("WhileYouSlept", () => true)[0].props.childId).toBe(care.child);
 });

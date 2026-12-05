@@ -944,7 +944,7 @@ async def records(
         for value in (timing_child_id, pregnancy_week, baby_age_weeks, within_weeks)
     ):
         raise HTTPException(422, "Choose timing=now or timing=upcoming")
-    return await record_list(
+    page = await record_list(
         db,
         access,
         member.generation,
@@ -963,6 +963,11 @@ async def records(
         extra=extra,
         client=client,
     )
+    # Read after the rows, from lifecycle's now(): the clock every BabyRecord created_at is stamped with (on the API
+    # host, not the database's). A phone marks "seen up to here" with it instead of its own clock. Additive, so older
+    # builds ignore it.
+    page["server_now"] = now()
+    return page
 
 
 @router.get("/search")

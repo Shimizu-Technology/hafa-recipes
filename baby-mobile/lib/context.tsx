@@ -82,7 +82,8 @@ import {
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
 import { clearFiles, removeLocal, uploadFile } from "./files";
-import { clearReminders, reconcileCopies, reconcileReminders, scheduledNotifications } from "./reminders";
+import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
+import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
 import { applyChanges, changePagesPerPass, removedFrom } from "./changes";
 import { forgetInvite } from "./family";
@@ -914,6 +915,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
     if (!ready || !owner || closing.current || (!remindersOn(state.bootstrap) && !state.upcomingReminders)) return;
     void reconcileCopies(owner, remindersOn(state.bootstrap) && state.bootstrap?.active !== false ? wantedCopies(state, offlineNow, new Date()) : []);
   }, [state.upcomingReminders, state.outbox, state.dismissing, state.reminderPrefs, state.bootstrap?.spaces, state.bootstrap?.reminders?.push, offlineNow, owner, ready]);
+  useEffect(() => {
+    // Never turned on here is nothing to look at. Once one has been, an empty list still clears what's held.
+    if (!ready || !owner || closing.current || !state.medicineChecks || !state.bootstrap) return;
+    void reconcileMedicineReminders(owner, medicineRemindersFor(state));
+  }, [state.medicineChecks, state.records, state.outbox, state.bootstrap, owner, ready]);
   async function clean() {
     // First, while it can still reach the API as this person.
     await pushDevice.end();

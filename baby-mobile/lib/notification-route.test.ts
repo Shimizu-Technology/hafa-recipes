@@ -561,3 +561,25 @@ describe("where each kind opens", () => {
     expect(reminderDestination(item("event", { event_id: "../settings" }))).toBeNull();
   });
 });
+
+describe("a medicine's daily check", () => {
+  const check = (data: Record<string, unknown> = {}) => response({ medicineOwner: "owner", fireAt: "2027-01-02T19:00:00.000Z", child_id: "baby", ...data });
+  it("opens that baby's Today, with the baby selected, and is handled once it's there", async () => {
+    const f = fixture();
+    f.destination("/routines");
+    await f.controller.offer(check());
+    expect(f.env.place).toHaveBeenCalledWith(expect.anything(), { path: "/", pathname: "/(tabs)/(today)", child: "baby" });
+    expect(f.env.openReminder).toHaveBeenCalledWith({ path: "/", pathname: "/(tabs)/(today)", child: "baby" });
+    expect(f.env.lookup).not.toHaveBeenCalled();
+    expect(f.env.fallback).not.toHaveBeenCalled();
+    expect(f.env.acknowledge).toHaveBeenCalledWith(notificationResponseKey(check()));
+  });
+  it("is ignored for someone else, an inactive account, another action or no baby, and waits for navigation", () => {
+    expect(reminderTapDecision(check({ medicineOwner: "another" }), fixtureSession, action)).toEqual({ kind: "ignore" });
+    expect(reminderTapDecision(check(), { ...fixtureSession, active: false }, action)).toEqual({ kind: "ignore" });
+    expect(reminderTapDecision(check(), fixtureSession, "snooze")).toEqual({ kind: "ignore" });
+    expect(reminderTapDecision(check({ child_id: 4 }), fixtureSession, action)).toEqual({ kind: "ignore" });
+    expect(reminderTapDecision(check(), { ...fixtureSession, navigationReady: false }, action)).toEqual({ kind: "defer" });
+    expect(reminderTapDecision(check(), fixtureSession, action)).toEqual({ kind: "medicine", child: "baby" });
+  });
+});

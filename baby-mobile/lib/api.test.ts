@@ -26,6 +26,15 @@ describe("Baby wire boundaries", () => {
     await expect(api.save({ id: "e", kind: "event", title: "Class", body: "", child_id: null, occurred_at: "2026-11-02T00:00:00Z", data: {} }, 1))
       .rejects.toThrow("You can keep up to 200 repeating events. Delete one you no longer need, or save this one without repeating.");
   });
+  it("takes the server's time only from a records answer's body, never from its Date header", async () => {
+    const transport = vi.fn<typeof fetch>()
+        .mockImplementationOnce(async () => Response.json({ items: [], total: 0, has_more: false, server_now: "2026-12-20T14:00:07.123456+00:00" }))
+        // An older API: a Date header (which a web build can't even read) and nothing in the body.
+        .mockImplementationOnce(async () => Response.json({ items: [], total: 0, has_more: false }, { headers: { Date: "Sun, 20 Dec 2026 14:00:07 GMT" } })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    expect((await api.records({ kinds: ["feeding"] })).server_now).toBe("2026-12-20T14:00:07.123456+00:00");
+    expect((await api.records({ kinds: ["feeding"] })).server_now).toBeUndefined();
+  });
   it("reads occurrences by calendar day, for one baby or everyone", async () => {
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ items: [], complete: true })),
       api = createBabyApi("https://service.example", async () => "token", () => true, transport);

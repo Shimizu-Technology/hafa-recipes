@@ -61,6 +61,7 @@ function Routes() {
         <Stack.Screen name="birth" />
         <Stack.Screen name="what-shows" />
         <Stack.Screen name="reminders" />
+        <Stack.Screen name="medicine-check" />
         <Stack.Screen name="onboarding" />
         <Stack.Screen name="sync" />
         <Stack.Screen name="routines" />
