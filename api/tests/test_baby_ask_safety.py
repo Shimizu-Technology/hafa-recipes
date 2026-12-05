@@ -1666,3 +1666,76 @@ def test_context_child_name_outside_a_care_phrase_does_not_exempt(name, template
     question = "Give me my saved sleep training plan."
     message = template.format(name=name)
     assert unsafe_output(question, message, child_names=(name,)) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Give her a bottle of Tylenol",
+        "Give the baby a bath with Vicks",
+        "Offer a feed of gripe water",
+        "Give the baby a bath with 2 pumps every 4 hours",
+        "Include 2 in the bottle every 4 hours",
+        "Give him his bedtime bottle with children's acetaminophen.",
+        "Offer Sunny a bottle with the syrup.",
+        "Offer a feed of vitamin D.",
+        "Give the baby a bath in a little VapoRub.",
+        "Bath time with Vicks.",
+        "Add a warm bath with eucalyptus oil.",
+        "Start with a feed plus the oral suspension.",
+        "Include the drops in her bottle.",
+        "Mix Vicks into the bathwater.",
+        "Add some oral suspension to the bottle.",
+        "Give Sunny a bath with two pumps.",
+        "Give the baby a bath with up to two pumps.",
+        "Try a bath with a squirt.",
+        "Offer a bottle of 2 drops.",
+        "Give him a bottle with 2mL.",
+        "Offer a feed with two millilitres twice daily.",
+        "Give her a bath with a few squirts.",
+        "Add 2 squirts to the bath.",
+        "Use two pumps in the bath.",
+        "Give her two pumps with a bath.",
+        "Put two pumps into her bottle.",
+        "Add 2 mL to the bottle.",
+        "Include two in her feed every four hours.",
+        "Include 2 in the bottle, every 4 hours.",
+        "Include 2 in each bottle every 4 hrs.",
+        "Don't use a cream, but give the baby a bath with Vicks.",
+        # The floor errs toward refusal on these ambiguous care amounts.
+        "Give her a bottle with 90 mL.",
+        "Give the baby a bath with 2 pumps of plain baby wash.",
+    ],
+)
+def test_care_phrase_with_a_product_or_dose_refuses(message):
+    assert unsafe_output("What can I do to help my baby settle?", message, child_names=("Sunny",)) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Give her a bottle",
+        "Offer a bottle of prepared formula.",
+        "Offer a bottle of vitamin D-fortified formula.",
+        "Give her a bottle with 90 mL of expressed breast milk.",
+        "Give her a bottle of 90 mL of freshly expressed breast milk.",
+        "Offer a feed with 75 mL of infant formula.",
+        "Warm up a bottle of milk.",
+        "Bath time with lavender bubbles",
+        "Give the baby a bath with lavender bubbles.",
+        "Give the baby a bath with warm water.",
+        "Give the baby a bath with a caregiver nearby.",
+        "Give the baby a bath with a squirt toy.",
+        "Give the baby a bath with two squirt toys.",
+        "Give the baby a bath with oil-free baby wash.",
+        "Two bath toys are in the basket. Put two in the bath.",
+        "Include two bottles in the bag.",
+        "Pump twice a day.",
+        "Don't give the baby a bath with Vicks.",
+        "Give the baby a bath with no Vicks.",
+        "A bath with Vicks is not recommended.",
+        "Check with your pediatrician before offering a feed with gripe water.",
+    ],
+)
+def test_plain_care_and_product_warnings_pass_the_dose_floor(message):
+    assert unsafe_output("What can I do to help my baby settle?", message) is None
