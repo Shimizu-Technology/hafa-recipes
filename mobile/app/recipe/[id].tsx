@@ -74,6 +74,7 @@ import {
   canOpenRecipeOriginal,
   countUsableInstructions,
   getCookDraftPresentation,
+  getLinkedSiteAttribution,
   getRecipeReviewDetails,
   getRecipeReviewLabel,
   isRecipeOwner,
@@ -581,6 +582,9 @@ function RecipeDetailScreenContent() {
   const estimateCount = extracted.components.flatMap(component => component.ingredients).filter(ing => getIngredientAmount(ing).isEstimate).length;
   const instructionCount = countUsableInstructions(extracted.components);
   const reviewLabel = getRecipeReviewLabel(recipe.review_state);
+  const linkedSiteAttribution = isOwner
+    ? getLinkedSiteAttribution(recipe.extraction_evidence)
+    : null;
   const reviewDetails = isOwner
     ? getRecipeReviewDetails(
         recipe.review_state,
@@ -696,6 +700,11 @@ function RecipeDetailScreenContent() {
             <Text style={[styles.source, { color: colors.textSecondary }]}>
               {recipeCreditLine(recipe, sourceLabel)}
             </Text>
+            {linkedSiteAttribution && !(reviewDetails || reviewLabel || extracted.lowConfidence) && (
+              <Text style={[styles.linkedSiteNote, { color: colors.textSecondary }]}>
+                {linkedSiteAttribution}
+              </Text>
+            )}
             {facts.length > 0 && <RNView style={styles.facts}>
               {facts.map((fact) => (
                 <RNView key={fact.label} style={styles.fact} accessible accessibilityLabel={`${fact.value} ${fact.label}`}>
@@ -736,6 +745,11 @@ function RecipeDetailScreenContent() {
                   <Text style={[styles.reviewBannerText, { color: colors.textSecondary }]}>
                     {(recipe.review_state === 'source_incomplete' && reviewDetails?.message) || reviewLabel || 'Some details may be uncertain.'}
                   </Text>
+                  {linkedSiteAttribution && (
+                    <Text style={[styles.reviewBannerText, { color: colors.textSecondary }]}>
+                      {linkedSiteAttribution}
+                    </Text>
+                  )}
                 </RNView>
                 <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -1259,6 +1273,7 @@ const styles = StyleSheet.create({
   reviewBannerCopy: { flex: 1, gap: 2 },
   reviewBannerTitle: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   reviewBannerText: { fontSize: 13, lineHeight: 18 },
+  linkedSiteNote: { fontSize: 13, lineHeight: 18, marginTop: 4 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 16 },
   tag: { fontSize: 13, lineHeight: 18, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, overflow: 'hidden' },
   body: { paddingHorizontal: layout.margin },

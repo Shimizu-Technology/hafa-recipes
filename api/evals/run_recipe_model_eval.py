@@ -56,6 +56,7 @@ REQUIRED_GOLDEN_CATEGORIES = frozenset(
         "caption_slideshow",
         "on_screen_text",
         "music_only",
+        "linked_recipe_site",
     }
 )
 ALLOWED_MODALITIES = frozenset({"text", "image", "slideshow", "video_frames"})

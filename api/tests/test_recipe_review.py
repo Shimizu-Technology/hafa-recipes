@@ -1067,3 +1067,73 @@ def test_owner_projection_preserves_actual_missing_amount_and_prior_exact_verifi
     assert result["review_state"] == "ready"
     assert result["uncertainty_count"] == 0
     assert result["extraction_evidence"]["assessment"]["verifiedFieldCount"] == 1
+
+
+def test_linked_site_provenance_is_allowlisted_sanitized_private_and_restorable():
+    """Linked-site domain provenance is additive, strictly sanitized, private to owner, and restorable."""
+
+    assessment = assess_recipe_review(
+        _recipe_data(),
+        source_type="tiktok",
+        extraction_method="whisper+linked-site",
+        content_revision=1,
+        source_evidence={
+            "modalities": ["metadata", "audio_transcript", "linked_site", "untrusted"],
+            "linkedSite": {"domain": "WWW.BudgetBytes.com."},
+            "sourceArtifactsRetained": False,
+        },
+    )
+
+    assert assessment.evidence["source"] == {
+        "type": "tiktok",
+        "method": "whisper+linked-site",
+        "modalities": ["metadata", "audio_transcript", "linked_site"],
+        "linkedSite": {"domain": "budgetbytes.com"},
+        "sourceArtifactsRetained": False,
+    }
+    assert evidence_source_provenance(assessment.evidence) == {
+        "modalities": ["metadata", "audio_transcript", "linked_site"],
+        "linkedSite": {"domain": "budgetbytes.com"},
+        "sourceArtifactsRetained": False,
+    }
+
+    # Owner gets linkedSite provenance; public/non-owner viewers never receive extraction_evidence.
+    recipe = SimpleNamespace(
+        source_type="tiktok",
+        extraction_method="whisper+linked-site",
+        extracted=_recipe_data(),
+        review_state=assessment.state,
+        extraction_evidence=assessment.evidence,
+        content_revision=1,
+        is_public=True,
+    )
+    owner = review_response_fields(recipe, include_evidence=True)
+    public = review_response_fields(recipe, include_evidence=False)
+    assert owner["extraction_evidence"]["source"]["linkedSite"] == {"domain": "budgetbytes.com"}
+    assert public["extraction_evidence"] is None
+
+    # Preserved across edits and cleared when source_evidence=None is passed.
+    apply_recipe_review(recipe, _recipe_data())
+    assert recipe.extraction_evidence["source"]["linkedSite"] == {"domain": "budgetbytes.com"}
+    apply_recipe_review(recipe, _recipe_data(), source_evidence=None)
+    assert "linkedSite" not in recipe.extraction_evidence["source"]
+
+    # Unsafe/non-domain values are stripped silently.
+    for bad_domain in (
+        "https://evil.example/recipe?token=secret",
+        "localhost",
+        "127.0.0.1",
+        "internal.local",
+        "bad host name",
+    ):
+        sanitized = assess_recipe_review(
+            _recipe_data(),
+            source_type="tiktok",
+            extraction_method="whisper",
+            content_revision=1,
+            source_evidence={
+                "modalities": ["linked_site"],
+                "linkedSite": {"domain": bad_domain},
+            },
+        )
+        assert "linkedSite" not in sanitized.evidence["source"]

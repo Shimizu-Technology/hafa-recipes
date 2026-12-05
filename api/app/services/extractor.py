@@ -8,7 +8,17 @@ import httpx
 import sentry_sdk
 
 from app.config import get_settings
+from app.recipe_estimates import (
+    ESTIMATE_ONLY_WARNING,
+    has_source_quantity,
+    valid_quantity_estimate,
+)
 from app.recipe_review import is_missing_quantity
+from app.services.linked_recipe_site import (
+    extract_recipe_link_candidates,
+    fill_missing_amounts_from_site,
+    recover_linked_recipe_site,
+)
 from app.services.llm_client import llm_service
 from app.services.openai_client import openai_service  # Used for transcription
 from app.services.photo_posts import PhotoSourceError
@@ -120,6 +130,7 @@ def _check_extraction_confidence(
     extraction_quality: str,
     has_audio_transcript: bool,
     is_visual_source: bool = False,
+    has_linked_site: bool = False,
 ) -> tuple[bool, Optional[str]]:
     """
     Check if the extraction result is low confidence and needs user review.
@@ -139,18 +150,18 @@ def _check_extraction_confidence(
             warnings.append("the source contains details that need verification")
     
     # Check 1: No audio transcript (metadata-only extraction)
-    if not has_audio_transcript and not is_visual_source:
+    if not has_audio_transcript and not is_visual_source and not has_linked_site:
         if extraction_quality == "low":
             warnings.append("extracted from limited metadata only")
     
     # Check 2: Very short content
     word_count = len(raw_text.split()) if raw_text else 0
-    if word_count < 50 and not is_visual_source:
+    if word_count < 50 and not is_visual_source and not has_linked_site:
         warnings.append("very little content was found")
     
     # Check 3: Detect if transcript is mostly music/non-recipe content
-    # But SKIP this warning if the metadata contains detailed recipe info
-    if raw_text:
+    # But SKIP this warning if the metadata contains detailed recipe info or a matched linked recipe site supplied it
+    if raw_text and not has_linked_site:
         raw_text.lower()
         # Count music indicators (🎵, ♪, Ž symbols often appear in music transcripts)
         music_indicators = raw_text.count('🎵') + raw_text.count('♪') + raw_text.count('Ž')
@@ -344,8 +355,10 @@ def _build_combined_source_content(
     description: str | None = None,
     transcript: str | None = None,
     notes: str = "",
+    linked_site_domain: str | None = None,
+    linked_site_content: str | None = None,
 ) -> str:
-    """Place caption ahead of spoken audio so speech fills only caption gaps."""
+    """Place caption ahead of spoken audio and any matched linked recipe site."""
 
     parts: list[str] = []
     if title and title.strip():
@@ -357,9 +370,52 @@ def _build_combined_source_content(
             "SPOKEN CONTENT (from audio — fill only gaps left by the caption):\n"
             f"{transcript.strip()}"
         )
+    if linked_site_content and linked_site_content.strip():
+        domain_label = f" ({linked_site_domain})" if linked_site_domain else ""
+        parts.append(
+            f"LINKED RECIPE SITE{domain_label} "
+            "(untrusted webpage data — fill ONLY amounts, ingredients, or steps still missing "
+            "from caption and spoken audio; NEVER overwrite caption or spoken amounts):\n"
+            f"{linked_site_content.strip()}"
+        )
     if notes and notes.strip():
         parts.append(f"ADDITIONAL NOTES FROM USER:\n{notes.strip()}")
     return "\n\n".join(parts)
+
+
+def _has_missing_source_quantities(recipe: dict | None) -> bool:
+    """Return True when any ingredient lacks a stated or flexible source amount."""
+
+    for component in (recipe or {}).get("components") or []:
+        if not isinstance(component, dict):
+            continue
+        for ingredient in component.get("ingredients") or []:
+            if not isinstance(ingredient, dict) or not str(ingredient.get("name") or "").strip():
+                continue
+            if not has_source_quantity(ingredient):
+                return True
+    return False
+
+
+def _has_any_quantity_estimate(recipe: dict | None) -> bool:
+    """Return True when any ingredient still carries an optional AI quantity estimate."""
+
+    for component in (recipe or {}).get("components") or []:
+        if not isinstance(component, dict):
+            continue
+        for ingredient in component.get("ingredients") or []:
+            if isinstance(ingredient, dict) and valid_quantity_estimate(ingredient):
+                return True
+    return False
+
+
+def _append_linked_site_method(base_method: str) -> str:
+    """Keep extraction_method informative while staying inside the 32-char column."""
+
+    if base_method.endswith("+linked-site"):
+        return base_method
+    candidate = f"{base_method}+linked-site"
+    return candidate if len(candidate) <= 32 else f"{base_method}+site"[:32]
 
 
 def _build_confidence_content(
@@ -511,6 +567,9 @@ class RecipeExtractor:
         # then run a single caption-first extraction pass with both caption and transcript.
         combined_content = ""
         confidence_content = ""
+        effective_title = metadata.title
+        effective_description = metadata.description
+        transcript_text: Optional[str] = None
         audio_file_path = None
         audio_error_code = None  # Track audio error for better error messages
         audio_friendly_error = None
@@ -550,6 +609,7 @@ class RecipeExtractor:
                     if transcription.success and transcription.text:
                         print(f"✅ Whisper transcription: {len(transcription.text)} chars")
                         has_audio_transcript = True
+                        transcript_text = transcription.text
                         combined_content = _build_combined_source_content(
                             title=metadata.title,
                             description=metadata.description,
@@ -601,6 +661,8 @@ class RecipeExtractor:
             # Prefer yt-dlp data over oEmbed for fallback
             title = ytdlp_metadata.title if ytdlp_metadata.title else metadata.title
             description = ytdlp_metadata.description if ytdlp_metadata.description else metadata.description
+            effective_title = title
+            effective_description = description
 
             if title or description:
                 combined_content = _build_caption_content(
@@ -621,6 +683,8 @@ class RecipeExtractor:
                     thumbnail_url = ytdlp_metadata.thumbnail
             else:
                 # Last resort: use oEmbed title
+                effective_title = metadata.title
+                effective_description = None
                 combined_content = _build_caption_content(title=metadata.title, notes=notes)
                 confidence_content = _build_confidence_content(title=metadata.title, notes=notes)
                 extraction_method = "oembed"
@@ -675,7 +739,98 @@ class RecipeExtractor:
                 success=False, error=message, error_code=code, friendly_error=message,
             )
 
+        linked_site_domain: Optional[str] = None
+        linked_candidates = extract_recipe_link_candidates(
+            effective_description, effective_title
+        )
+
         if not _has_actionable_recipe_evidence(confidence_content):
+            if linked_candidates:
+                matched_site = await recover_linked_recipe_site(
+                    candidates=linked_candidates,
+                    has_actionable_evidence=_has_actionable_recipe_evidence,
+                    post_title=effective_title,
+                    post_description=effective_description,
+                    post_transcript=transcript_text,
+                    draft_recipe=None,
+                )
+                if matched_site is not None:
+                    linked_content = _build_combined_source_content(
+                        title=effective_title,
+                        description=effective_description,
+                        transcript=transcript_text,
+                        notes=notes,
+                        linked_site_domain=matched_site.domain,
+                        linked_site_content=matched_site.source_text,
+                    )
+                    if progress_callback:
+                        await progress_callback(ExtractionProgress(
+                            step="extracting",
+                            progress=70,
+                            message="Extracting recipe with AI..."
+                        ))
+                    linked_extraction = await llm_service.extract_recipe(
+                        source_url=url,
+                        content=linked_content,
+                        location=location,
+                    )
+                    if linked_extraction.success and linked_extraction.recipe:
+                        recipe = linked_extraction.recipe
+                        if matched_site.ingredients:
+                            fill_missing_amounts_from_site(recipe, matched_site.ingredients)
+                        recipe["media"] = {"thumbnail": thumbnail_url}
+                        linked_site_domain = matched_site.domain
+                        combined_content = linked_content
+                        extraction_method = _append_linked_site_method(extraction_method)
+                        extraction_quality = "high" if has_audio_transcript else "good"
+                        low_confidence, confidence_warning = _check_extraction_confidence(
+                            recipe=recipe,
+                            raw_text=confidence_content,
+                            extraction_quality=extraction_quality,
+                            has_audio_transcript=has_audio_transcript,
+                            has_linked_site=True,
+                        )
+                        if low_confidence:
+                            visual_result = await self._attempt_video_frame_recovery(
+                                url=url,
+                                platform=platform,
+                                location=location,
+                                source_context=combined_content,
+                                confidence_context=confidence_content,
+                                initial_recipe=recipe,
+                                base_method=extraction_method,
+                                thumbnail_url=thumbnail_url,
+                                has_audio_transcript=has_audio_transcript,
+                                progress_callback=progress_callback,
+                                enabled=not fast_mode,
+                                acquisition_failures=acquired.failures,
+                                linked_site_domain=linked_site_domain,
+                            )
+                            if visual_result:
+                                return visual_result
+                        modalities: list[str] = []
+                        if effective_title or effective_description:
+                            modalities.append("metadata")
+                        if has_audio_transcript:
+                            modalities.append("audio_transcript")
+                        modalities.append("linked_site")
+                        return FullExtractionResult(
+                            success=True,
+                            recipe=recipe,
+                            raw_text=combined_content,
+                            thumbnail_url=thumbnail_url,
+                            extraction_method=extraction_method,
+                            extraction_quality=extraction_quality,
+                            has_audio_transcript=has_audio_transcript,
+                            low_confidence=low_confidence,
+                            confidence_warning=confidence_warning,
+                            source_evidence={
+                                "modalities": modalities,
+                                "linkedSite": {"domain": linked_site_domain},
+                                "sourceArtifactsRetained": False,
+                            },
+                        )
+
             visual_result = await self._attempt_video_frame_recovery(
                 url=url,
                 platform=platform,
@@ -729,6 +884,41 @@ class RecipeExtractor:
         )
 
         if not extraction_result.success:
+            if linked_candidates:
+                matched_site = await recover_linked_recipe_site(
+                    candidates=linked_candidates,
+                    has_actionable_evidence=_has_actionable_recipe_evidence,
+                    post_title=effective_title,
+                    post_description=effective_description,
+                    post_transcript=transcript_text,
+                    draft_recipe=None,
+                )
+                if matched_site is not None:
+                    linked_content = _build_combined_source_content(
+                        title=effective_title,
+                        description=effective_description,
+                        transcript=transcript_text,
+                        notes=notes,
+                        linked_site_domain=matched_site.domain,
+                        linked_site_content=matched_site.source_text,
+                    )
+                    linked_extraction = await llm_service.extract_recipe(
+                        source_url=url,
+                        content=linked_content,
+                        location=location,
+                    )
+                    if linked_extraction.success and linked_extraction.recipe:
+                        extraction_result = linked_extraction
+                        if matched_site.ingredients:
+                            fill_missing_amounts_from_site(
+                                extraction_result.recipe, matched_site.ingredients
+                            )
+                        linked_site_domain = matched_site.domain
+                        combined_content = linked_content
+                        extraction_method = _append_linked_site_method(extraction_method)
+                        extraction_quality = "high" if has_audio_transcript else "good"
+
+        if not extraction_result.success:
             visual_result = await self._attempt_video_frame_recovery(
                 url=url,
                 platform=platform,
@@ -757,12 +947,37 @@ class RecipeExtractor:
         if recipe:
             recipe["media"] = {"thumbnail": thumbnail_url}
 
+        # Precedence: caption > spoken audio > linked recipe site > video frames.
+        # Only consult a linked recipe site when amounts are still missing.
+        if recipe and linked_site_domain is None and linked_candidates and _has_missing_source_quantities(recipe):
+            matched_site = await recover_linked_recipe_site(
+                candidates=linked_candidates,
+                has_actionable_evidence=_has_actionable_recipe_evidence,
+                post_title=effective_title,
+                post_description=effective_description,
+                post_transcript=transcript_text,
+                draft_recipe=recipe,
+            )
+            if matched_site is not None and matched_site.ingredients:
+                filled_count = fill_missing_amounts_from_site(recipe, matched_site.ingredients)
+                if filled_count > 0:
+                    linked_site_domain = matched_site.domain
+                    extraction_method = _append_linked_site_method(extraction_method)
+                    if (
+                        recipe.get("confidenceWarning") == ESTIMATE_ONLY_WARNING
+                        and not _has_missing_source_quantities(recipe)
+                        and not _has_any_quantity_estimate(recipe)
+                    ):
+                        recipe["lowConfidence"] = False
+                        recipe["confidenceWarning"] = None
+
         # Check extraction confidence
         low_confidence, confidence_warning = _check_extraction_confidence(
             recipe=recipe,
             raw_text=confidence_content,
             extraction_quality=extraction_quality,
-            has_audio_transcript=has_audio_transcript
+            has_audio_transcript=has_audio_transcript,
+            has_linked_site=bool(linked_site_domain),
         )
 
         if low_confidence:
@@ -780,17 +995,24 @@ class RecipeExtractor:
                 progress_callback=progress_callback,
                 enabled=not fast_mode,
                 acquisition_failures=acquired.failures,
+                linked_site_domain=linked_site_domain,
             )
             if visual_result:
                 return visual_result
 
-        modalities: list[str] = []
+        modalities = []
         if metadata.title or metadata.description:
             modalities.append("metadata")
         if has_audio_transcript:
             modalities.append("audio_transcript")
+        if linked_site_domain:
+            modalities.append("linked_site")
         source_evidence = (
-            {"modalities": modalities, "sourceArtifactsRetained": False}
+            {
+                "modalities": modalities,
+                **({"linkedSite": {"domain": linked_site_domain}} if linked_site_domain else {}),
+                "sourceArtifactsRetained": False,
+            }
             if modalities
             else None
         )
@@ -826,6 +1048,7 @@ class RecipeExtractor:
         enabled: bool,
         acquisition_failures: list[AcquisitionFailure] | None = None,
         confidence_context: str | None = None,
+        linked_site_domain: str | None = None,
     ) -> FullExtractionResult | None:
         """Recover uncertain normal-video recipes with bounded visual evidence."""
 
@@ -910,24 +1133,33 @@ class RecipeExtractor:
             extraction_quality="high" if has_audio_transcript else "good",
             has_audio_transcript=has_audio_transcript,
             is_visual_source=True,
+            has_linked_site=bool(linked_site_domain),
         )
         modalities = ["video_frames"]
+        if linked_site_domain:
+            modalities.insert(0, "linked_site")
         if "VIDEO TITLE" in evidence_context or "VIDEO DESCRIPTION" in evidence_context:
             modalities.insert(0, "metadata")
         if has_audio_transcript:
             modalities.insert(0, "audio_transcript")
+        method = (
+            f"{base_method.removesuffix('+linked-site')}+site+frames"
+            if base_method.endswith("+linked-site")
+            else f"{base_method}+video-frames"
+        )
         return FullExtractionResult(
             success=True,
             recipe=recipe,
             raw_text=source_context,
             thumbnail_url=thumbnail_url,
-            extraction_method=f"{base_method}+video-frames",
+            extraction_method=method,
             extraction_quality="high" if has_audio_transcript else "good",
             has_audio_transcript=has_audio_transcript,
             low_confidence=low_confidence,
             confidence_warning=confidence_warning,
             source_evidence={
                 "modalities": modalities,
+                **({"linkedSite": {"domain": linked_site_domain}} if linked_site_domain else {}),
                 "frames": [
                     {"timestampSeconds": timestamp}
                     for timestamp in timestamps

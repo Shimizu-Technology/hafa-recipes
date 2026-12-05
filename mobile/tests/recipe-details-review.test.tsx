@@ -689,3 +689,64 @@ describe('optional AI estimate suggestion beside blank amount', () => {
     }
   });
 });
+
+describe('linked recipe site attribution in review', () => {
+  it('renders the linked site domain when additive provenance is present', async () => {
+    const withSite = structuredClone(recipe);
+    withSite.extraction_evidence = {
+      version: 2,
+      source: {
+        type: 'tiktok',
+        method: 'whisper+linked-site',
+        modalities: ['metadata', 'audio_transcript', 'linked_site'],
+        linkedSite: { domain: 'budgetbytes.com' },
+      },
+      assessment: {
+        issues: [{ code: 'missing_quantity', path: 'components.0.ingredients.1.quantity', message: 'Amount not stated.' }],
+      },
+    };
+    const tree = await render(withSite);
+    try {
+      const rendered = JSON.stringify(tree.toJSON());
+      expect(rendered).toContain('Amounts filled from ');
+      expect(rendered).toContain('budgetbytes.com');
+      expect(
+        host(
+          tree,
+          'View',
+          props => props.accessibilityLabel === 'Amounts filled from linked recipe site budgetbytes.com',
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('falls back cleanly without site attribution when linkedSite or evidence is absent', async () => {
+    const withoutSite = structuredClone(recipe);
+    withoutSite.extraction_evidence = {
+      version: 2,
+      source: { type: 'tiktok', method: 'whisper', modalities: ['metadata', 'audio_transcript'] },
+      assessment: {
+        issues: [{ code: 'missing_quantity', path: 'components.0.ingredients.1.quantity', message: 'Amount not stated.' }],
+      },
+    };
+    const treeWithoutSite = await render(withoutSite);
+    try {
+      expect(JSON.stringify(treeWithoutSite.toJSON())).not.toContain('Amounts filled from');
+      expect(host(treeWithoutSite, 'TextInput')).toHaveLength(1);
+    } finally {
+      await act(async () => treeWithoutSite.unmount());
+    }
+
+    const legacyNoEvidence = structuredClone(recipe);
+    legacyNoEvidence.extraction_evidence = null;
+    const treeLegacy = await render(legacyNoEvidence);
+    try {
+      expect(JSON.stringify(treeLegacy.toJSON())).not.toContain('Amounts filled from');
+      expect(JSON.stringify(treeLegacy.toJSON())).toContain('Compare any unclear details with the original source');
+    } finally {
+      await act(async () => treeLegacy.unmount());
+    }
+  });
+});

@@ -257,3 +257,29 @@ async def test_unexpected_fallback_errors_report_unavailable(monkeypatch, httpx_
     monkeypatch.setattr(website_module, "_impersonated_get", fake_get)
 
     assert await WebsiteService._fetch_html_with_error("https://example.com/r") == (None, "fetch_failed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "redirect_target",
+    [
+        "http://169.254.169.254/latest/meta-data",
+        "http://127.0.0.1:8000/internal",
+        "http://localhost/admin",
+        "file:///etc/passwd",
+        "ftp://example.com/recipe",
+    ],
+)
+async def test_get_with_safe_redirects_blocks_unsafe_redirect_targets(monkeypatch, redirect_target):
+    monkeypatch.setattr(
+        "app.services.website.PublicHTTPTransport",
+        lambda: httpx.MockTransport(
+            lambda request: httpx.Response(302, headers={"Location": redirect_target})
+        ),
+    )
+
+    assert await WebsiteService._fetch_html_with_final_url("https://example.com/short") == (
+        None,
+        None,
+        "invalid_url",
+    )

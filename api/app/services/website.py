@@ -23,7 +23,12 @@ from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from fastapi import HTTPException
 
 from app.http_limits import MAX_HTML_BYTES, ResponseTooLarge, get_limited
-from app.security import PublicCurlSession, PublicHTTPTransport, assert_public_http_url
+from app.security import (
+    PublicCurlSession,
+    PublicHTTPTransport,
+    _parse_public_url,
+    assert_public_http_url,
+)
 
 try:
     import extruct
@@ -397,6 +402,7 @@ class WebsiteService:
         current_url = url
 
         for _ in range(max_redirects + 1):
+            _parse_public_url(current_url)
             response = await get_limited(
                 client,
                 current_url,
@@ -417,13 +423,14 @@ class WebsiteService:
         raise httpx.TooManyRedirects(f"Too many redirects fetching {url}")
 
     @classmethod
-    async def _fetch_html_with_error(cls, url: str) -> tuple[Optional[str], Optional[str]]:
+    async def _fetch_html_with_final_url(
+        cls, url: str
+    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
         """
-        Fetch HTML content from URL with error type.
-        
-        Returns: (html_content, error_type)
-        - If successful: (html, None)
-        - If failed: (None, error_type)
+        Fetch HTML content from URL, returning (html, final_url, error_type).
+
+        Reuses the bounded PublicHTTPTransport / PublicCurlSession fetch path so
+        every redirect hop, timeout, and byte limit is enforced identically.
         """
         try:
             # Add referer header based on domain
@@ -431,43 +438,67 @@ class WebsiteService:
             headers = cls.HEADERS.copy()
             headers["Referer"] = f"{parsed.scheme}://{parsed.netloc}/"
             headers["Origin"] = f"{parsed.scheme}://{parsed.netloc}"
-            
+
             async with httpx.AsyncClient(
                 timeout=30.0,
                 transport=PublicHTTPTransport(),
             ) as client:
                 response = await cls._get_with_safe_redirects(client, url, headers)
                 response.raise_for_status()
-                return response.text, None
-                
+                return response.text, str(response.url), None
+
         except httpx.HTTPStatusError as e:
             status = e.response.status_code
-            
+
             if status in BLOCKED_STATUSES:
-                return await cls._fetch_impersonated(url, status)
+                html, error = await cls._fetch_impersonated(url, status)
+                return html, (url if html is not None else None), error
 
             if status == 404:
                 print(f"❌ Page not found: {url}")
-                return None, "fetch_404"
-            
+                return None, None, "fetch_404"
+
             print(f"❌ Failed to fetch {url}: HTTP {status}")
-            return None, "fetch_failed"
-            
+            return None, None, "fetch_failed"
+
         except HTTPException as e:
             print(f"❌ Blocked unsupported URL while fetching {url}: {e.detail}")
-            return None, "invalid_url"
+            return None, None, "invalid_url"
 
         except httpx.TimeoutException:
             print(f"❌ Timeout fetching {url}")
-            return None, "fetch_timeout"
+            return None, None, "fetch_timeout"
 
         except ResponseTooLarge:
             print(f"❌ Page exceeded {MAX_HTML_BYTES} bytes: {url}")
-            return None, "fetch_too_large"
-            
+            return None, None, "fetch_too_large"
+
         except Exception as e:
             print(f"❌ Failed to fetch {url}: {e}")
-            return None, "fetch_failed"
+            return None, None, "fetch_failed"
+
+    @classmethod
+    async def _fetch_html_with_error(cls, url: str) -> tuple[Optional[str], Optional[str]]:
+        """
+        Fetch HTML content from URL with error type.
+
+        Returns: (html_content, error_type)
+        - If successful: (html, None)
+        - If failed: (None, error_type)
+        """
+        html, _, error = await cls._fetch_html_with_final_url(url)
+        return html, error
+
+    @classmethod
+    async def fetch_public_html(
+        cls, url: str
+    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
+        """Validate a public HTTP(S) URL and fetch bounded HTML with SSRF checks on every hop."""
+        try:
+            await assert_public_http_url(url)
+        except HTTPException:
+            return None, None, "invalid_url"
+        return await cls._fetch_html_with_final_url(url)
     
     @classmethod
     async def _fetch_impersonated(

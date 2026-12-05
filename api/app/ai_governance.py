@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("hafa.ai")
 
 PROMPT_VERSIONS = {
-    "recipe_extraction": "recipe-extraction-v5",
+    "recipe_extraction": "recipe-extraction-v6",
     "pasted_text": "recipe-pasted-text-v3",
     "ocr": "recipe-ocr-v4",
     "tiktok_slideshow": "recipe-tiktok-slideshow-v4",
