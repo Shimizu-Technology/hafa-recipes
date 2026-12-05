@@ -104,7 +104,7 @@ it("saves against the revision she started typing on, even if a newer one arrive
   await save();
   expect(f.careContacts.mock.calls[0][0]).toMatchObject({ expected_revision: 4, doctor: { phone: "671-555-0111" } });
 });
-it("when another phone saved first, shows the newest numbers and asks her to make her change again", async () => {
+it("when another phone saved first, shows the newest numbers under what she typed, and Save sends just her field", async () => {
   await open(familys(4));
   await type(3, "671-555-0188");
   const newest = { doctor: { name: "Dr. Sheih", phone: "671-555-0111", after_hours_phone: "671-555-0199" } };
@@ -114,12 +114,36 @@ it("when another phone saved first, shows the newest numbers and asks her to mak
   expect(f.boot.care_contacts.contacts).toEqual(newest);
   expect(f.boot.care_contacts.revision).toBe(5);
   expect(fields()[2].props.value).toBe("671-555-0111");
-  expect(fields()[3].props.value).toBe("671-555-0199");
+  expect(fields()[3].props.value).toBe("671-555-0188");
+  expect(f.draft).toMatchObject({ space_id: "f", revision: 5, edits: { doctor: { after_hours_phone: "671-555-0188" } } });
   expect(f.back).not.toHaveBeenCalled();
   f.careContacts.mockResolvedValue({ space_id: "f", revision: 6, shared: true, contacts: {} });
-  await type(3, "671-555-0188");
   await save();
   expect(f.careContacts.mock.calls[1][0]).toEqual({ space_id: "f", expected_revision: 5, doctor: { after_hours_phone: "671-555-0188" } });
+  expect(f.draft).toBeUndefined();
+});
+it("keeps a family draft when 069 is reverted and run again, so the revision went back, and saves it on the next Save", async () => {
+  await open(familys(4));
+  await type(2, "671-555-0111");
+  await type(3, "671-555-0188");
+  // The family's record is back, from the parents' own copies, at revision 0.
+  const restarted = { space_id: "f", revision: 0, shared: true, contacts: { doctor: { name: "Leon's own", phone: "671-555-0122" } }, seed: "kami" };
+  f.careContacts.mockRejectedValue(new f.ContactsChanged(restarted));
+  await save();
+  expect(notice()).toContain("just changed on another phone");
+  expect(f.boot.care_contacts).toEqual(restarted);
+  expect(fields()[1].props.value).toBe("Leon's own");
+  expect(fields()[2].props.value).toBe("671-555-0111");
+  expect(fields()[3].props.value).toBe("671-555-0188");
+  expect(f.back).not.toHaveBeenCalled();
+  await act(async () => unmount());
+  expect(f.draft).toMatchObject({ space_id: "f", revision: 0, seed: "kami", edits: { doctor: { phone: "671-555-0111", after_hours_phone: "671-555-0188" } } });
+  await act(async () => render());
+  f.careContacts.mockResolvedValue({ space_id: "f", revision: 1, shared: true, contacts: {} });
+  await save();
+  expect(f.careContacts.mock.calls[1][0]).toEqual({ space_id: "f", expected_revision: 0, seed: "kami", doctor: { phone: "671-555-0111", after_hours_phone: "671-555-0188" } });
+  expect(f.draft).toBeUndefined();
+  expect(f.back).toHaveBeenCalled();
 });
 it("with no signal, or an API that turns the save down, says it isn't saved and keeps what she typed for next time", async () => {
   await open(familys(4));

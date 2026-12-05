@@ -34,7 +34,11 @@ async def run_migration(*, configured=None, migration_engine=None):
 
 
 async def revert_migration(*, migration_engine=None):
-    """Back to contacts in profiles. Anything saved to a family record since is lost, so take it from the restore point."""
+    """Back to contacts in profiles. Every family contact saved since 069 ran is lost: the restore point is taken before 069,
+    so it doesn't have them. Each parent's own profile copy stays. Before reverting, export them to a private file outside the
+    repository, e.g. `\\copy (SELECT id AS space_id, contacts, contacts_revision FROM baby_spaces WHERE contacts <> '{}'::jsonb
+    OR contacts_revision > 0) TO 'baby-family-contacts.csv' CSV HEADER` from psql (docs/hafa-baby/ROADMAP.md, care contacts).
+    """
     async with (migration_engine or engine).begin() as db:
         await db.execute(text("SET LOCAL lock_timeout = '5s'"))
         await db.execute(text("ALTER TABLE baby_spaces DROP COLUMN IF EXISTS contacts, DROP COLUMN IF EXISTS contacts_revision"))

@@ -89,7 +89,11 @@ export default function ProfileDetails() {
         await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } })).catch(() => undefined);
         setError(strandedMessage());
       } else if (e instanceof ContactsChanged) {
-        await settle({ care_contacts: e.current }).catch(() => undefined);
+        // A 409 never throws away what she typed, even when the revision went back (069 reverted and run again): the
+        // newest numbers show under it, and the draft moves onto their revision so Save sends just her fields.
+        const rebased = { ...latestDraft.current, space_id: e.current.space_id ?? null, revision: e.current.revision, seed: e.current.seed };
+        await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } }, rebased, generation)).catch(() => undefined);
+        setDraft(rebased);
         setError(e.message);
       } else setError(unsaved ? "Your numbers aren’t saved yet. What you typed is kept on this phone, so you can try Save again." : messageFor(e));
     } finally {

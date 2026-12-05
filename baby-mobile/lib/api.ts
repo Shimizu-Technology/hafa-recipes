@@ -108,7 +108,7 @@ export class MovedError extends ApiError {
 /** The contacts changed on another phone after this one read them. `current` is what's saved now. */
 export class ContactsChanged extends ApiError {
   constructor(readonly current: CareContactsState) {
-    super("These numbers were just changed on another phone. The newest are showing now. Make your change again, then save.", 409);
+    super("These numbers were just changed on another phone. The newest are showing, with what you typed kept. Check them, then save again.", 409);
   }
 }
 /** Birth news reached the API before the birth date did. It's kept and sent again once the birth has synced. */

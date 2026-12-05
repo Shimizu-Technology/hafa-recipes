@@ -473,7 +473,14 @@ Her doctor and delivery place are stored in `baby_memberships.profile`, and befo
 
 Two rollbacks of #875 recover differently:
 
-- **Schema only (069 reverted, the API stays deployed).** Each parent reads and saves only their own record again, and `PATCH /care-contacts` is still there. A phone saving with its cached family `space_id` gets 409 `contacts_changed` with that personal record. The app shows that record and keeps the draft, since it was typed for the family's record and is never sent to her own. It says it can't save right now, and it sends the draft to the family's record once 069 is back and bootstrap names the family again. Anything saved to a family record after 069 ran is lost by the revert, so take it from the restore point if it's needed.
+- **Schema only (069 reverted, the API stays deployed).** Each parent reads and saves only their own record again, and `PATCH /care-contacts` is still there. A phone saving with its cached family `space_id` gets 409 `contacts_changed` with that personal record. The app shows that record and keeps the draft, since it was typed for the family's record and is never sent to her own. It says it can't save right now. Once 069 is back and bootstrap names the family again, the family's record starts over at revision 0, so the first Save gets a 409 from that record. The app shows its numbers under what she typed, keeps every typed value, moves the draft onto revision 0, and her next Save sends just her fields.
+
+  Reverting 069 loses every family contact saved since it ran. The restore point is taken before 069, so it doesn't have them. Each parent's own profile copy stays. Before a revert, export the family records to a private file outside this public repository, for example from `psql` against production:
+
+  ```sql
+  \copy (SELECT id AS space_id, contacts, contacts_revision FROM baby_spaces WHERE contacts <> '{}'::jsonb OR contacts_revision > 0) TO 'baby-family-contacts.csv' CSV HEADER
+  ```
+
 - **API rolled back before #875.** Each parent sees only their own saves, and after-hours numbers are hidden. The route is gone, so a save made against `care_contacts` is turned down (404) and its draft stays on the phone. Once a refresh drops `care_contacts`, the app keeps that draft rather than send it the older way.
 
 ### Rehearsal gate: `BABY_FAMILY_TEST_USERS`
