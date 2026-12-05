@@ -680,10 +680,23 @@ def tappable_in_app(message):
     return [piece for piece in pieces if piece and re.fullmatch("https?://[^" + JS_SPACE_CLASS + "\\\\\\x00-\\x1f\\x7f]+", piece, re.I)]
 
 
+def opens(url):
+    """Where the phone goes: scheme, host and path with dot steps resolved, like new URL()."""
+    from urllib.parse import urljoin, urlsplit
+
+    parts = urlsplit(url)
+    return (parts.hostname or "").lower(), urlsplit(urljoin(f"{parts.scheme}://{parts.netloc}/", parts.path or "/")).path
+
+
 def offered_only(message, offered):
-    urls = [source["url"] for source in offered]
     after = ".,;:!?)]>\"'"
-    return all(any(piece.startswith(url) and not piece[len(url):].strip(after) for url in urls) for piece in tappable_in_app(message))
+    targets = [opens(source["url"]) for source in offered]
+    for piece in tappable_in_app(message):
+        host, path = opens(piece)
+        if not any(host == offered_host and path.startswith(offered_path) and not path[len(offered_path):].strip(after)
+                   for offered_host, offered_path in targets):
+            return False
+    return True
 
 
 OK_SOURCE = [{"url": "https://www.cdc.gov/ok", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
@@ -725,3 +738,15 @@ def test_random_link_soup_never_leaves_an_unoffered_tap():
         draft = "".join(rng.choice(parts) for _ in range(rng.randint(1, 14)))
         message, _ = checked_answer(draft, OK_SOURCE)
         assert offered_only(message, OK_SOURCE), (draft, message)
+
+
+def test_dot_steps_after_an_offered_slash_cannot_move_the_destination():
+    offered = [{"url": "https://www.cdc.gov/guide/", "ref": "S2", "title": "CDC", "domain": "www.cdc.gov"}]
+    for draft in ("ht[ ](https://example.invalid/missing)tps://www.cdc.gov/guide/.. [S2]", "See [S2] https://www.cdc.gov/guide/.."):
+        message, _ = checked_answer(draft, offered)
+        assert offered_only(message, offered) and "https://www.cdc.gov/guide/" in message, (draft, message)
+
+
+def test_a_bare_offered_link_ending_a_sentence_stays():
+    message, _ = checked_answer("Read [S1] https://www.cdc.gov/ok.", OK_SOURCE)
+    assert message == "Read [S1] https://www.cdc.gov/ok." and offered_only(message, OK_SOURCE)
