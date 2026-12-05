@@ -310,6 +310,12 @@ async def erase_product_data(db, member, generation, *, erased=False):
         return
     if member.status != "active" or member.generation != generation:
         raise HTTPException(409, "Baby data changed; refresh before deleting")
+    from app.domains.baby.care_credentials import revoke_care_credentials
+    from app.domains.baby.share_models import BabyCareCredential
+
+    # Every widget token, in every space, ends with the erasure: an older client's erase keeps the family, so a phone
+    # offline now would otherwise find its family, child and generation all matching again after re-enrollment.
+    await revoke_care_credentials(db, BabyCareCredential.app_user_id == member.app_user_id)
     if not erased:
         await erase_account_data(db, member.app_user_id)
     member.status = "deleted"

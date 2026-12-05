@@ -7,8 +7,10 @@ from types import SimpleNamespace
 from typing import Annotated
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from fastapi import APIRouter, Depends
+from pydantic import SecretStr
 from sqlalchemy import func, select, text, update
 
 from app.auth import get_current_user
@@ -237,6 +239,93 @@ async def test_a_care_token_authenticates_only_care_token_routes(widget, privacy
     assert len(swept) > 60, len(swept)
 
 
+# Production routes that authenticate nobody, so a care token gains nothing there. Each says why it's public.
+PUBLIC_ROUTES = {
+    ("GET", "/"): "API name, version and links for released clients",
+    ("GET", "/health"): "liveness probe",
+    ("GET", "/up"): "Render health check",
+    ("GET", "/release"): "deployed commit for release verification",
+    ("GET", "/sentry-debug"): "error-reporting check, 404 outside development",
+    ("GET", "/openapi.json"): "API schema (FastAPI built-in)",
+    ("GET", "/docs"): "API docs page (FastAPI built-in)",
+    ("GET", "/docs/oauth2-redirect"): "API docs sign-in redirect (FastAPI built-in)",
+    ("GET", "/redoc"): "API docs page (FastAPI built-in)",
+    ("GET", "/api/v1/platform"): "public product registry",
+    ("GET", "/api/locations"): "static grocery price locations",
+    ("GET", "/api/tts/voices"): "static voice list",
+    ("GET", "/api/v1/workouts/shared/{token}"): "public share link: the path token is the capability, no bearer is read",
+}
+# Routes whose own credential check refuses a care token with a status other than 401 or 403.
+OTHER_REFUSALS = {
+    ("POST", "/api/auth/clerk-transition/redeem"): 410,  # a migration grant must match cmg_…; anything else is gone
+}
+# Bodies that let a route get past body validation to its credential check.
+REQUEST_BODIES = {
+    ("POST", "/api/auth/clerk-transition/onboard"): {"installation_id": "cmi_" + "a" * 40, "intent": "create_account"},
+}
+# Production routes built on care_token(scope). None until A2 mounts its care routes.
+CARE_TOKEN_ROUTES = set()
+
+
+async def test_the_production_app_refuses_a_care_token_on_every_route(widget, monkeypatch):
+    """The real app's full route tree, hidden routes too. A new route fails here until it's classified."""
+    from fastapi.routing import iter_route_contexts
+
+    from app.config import get_settings
+    from app.db import get_db
+    from app.domains.workouts import share_router as workouts_share
+    from app.domains.workouts.export_response_gate import ExportReadRoute
+    from app.main import app as production
+    from app.routers import clerk_transition
+
+    api = widget.api
+    api.settings.baby_invites_enabled = api.settings.baby_new_kinds_enabled = api.settings.baby_push_enabled = True
+    # Every product gate open, so each route reaches its credential check instead of a 404 or 503.
+    configured = get_settings()
+    for flag in ("workouts_api_enabled", "workouts_health_sync_enabled", "workouts_ai_enabled"):
+        monkeypatch.setattr(configured, flag, True)
+    monkeypatch.setattr(type(configured), "is_ai_capability_enabled", lambda self, capability: True)
+    for secret in ("import_health_token", "workouts_spend_check_token"):
+        monkeypatch.setattr(configured, secret, SecretStr("internal-test-secret"))
+    monkeypatch.setattr(clerk_transition, "_production_environment",
+                        lambda: SimpleNamespace(issuer="https://clerk.production.example", secret_key="unused"))
+
+    async def share_tables_ready(db):
+        return None
+
+    monkeypatch.setattr(workouts_share, "require_share_schema", share_tables_ready)
+    token = (await widget.issue()).json()["token"]
+
+    async def database():
+        async with api.sessions() as db:
+            yield db
+
+    monkeypatch.setitem(production.dependency_overrides, get_db, database)
+    # The export read route holds its own session factory from import time; give it this test's database.
+    monkeypatch.setattr(ExportReadRoute, "session_factory", api.sessions)
+    inventory = {}
+    for context in iter_route_contexts(production.routes):
+        methods = getattr(context, "methods", None)
+        assert methods, ("unclassifiable route", type(context.route).__name__, context.path)
+        for method in methods - {"HEAD", "OPTIONS"}:
+            inventory[(method, context.path)] = context
+    for listed in (set(PUBLIC_ROUTES), set(OTHER_REFUSALS), set(REQUEST_BODIES), CARE_TOKEN_ROUTES):
+        assert listed <= set(inventory), listed - set(inventory)
+    unrefused = []
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=production), base_url="http://test") as client:
+        for key in sorted(inventory):
+            if key in PUBLIC_ROUTES or key in CARE_TOKEN_ROUTES:
+                continue
+            method, template = key
+            result = await client.request(method, re.sub(r"\{[^}]+\}", str(uuid4()), template),
+                                          headers={**records.headers(widget.family), "Authorization": "Bearer " + token},
+                                          json=REQUEST_BODIES.get(key))
+            if result.status_code not in ({OTHER_REFUSALS[key]} if key in OTHER_REFUSALS else {401, 403}):
+                unrefused.append((method, template, result.status_code, result.text[:120]))
+    assert not unrefused, "\n".join(map(repr, unrefused))
+    assert len(inventory) > 300, len(inventory)
+
+
 async def test_sign_out_revokes_from_the_app_with_clerk(widget):
     installation = uuid4()
     from_app = (await widget.issue(installation=installation)).json()
@@ -384,6 +473,28 @@ async def test_export_carries_no_care_credential(widget):
         for secret in (token["token"], token["token"].rsplit(".", 1)[1], token["credential_id"], row.token_hash,
                        row.installation_hash):
             assert secret not in exported.text
+
+
+async def test_an_older_clients_erase_revokes_tokens_in_the_family_it_keeps(widget):
+    api, family = widget.api, widget.family
+    token = (await widget.issue()).json()
+    async with api.sessions() as db:
+        generation = (await db.get(BabyMembership, "owner")).generation
+    # An older client's erase deletes the personal space and keeps the family, child and family generation.
+    legacy = {"X-Test-Owner": "owner", "X-Baby-Generation": str(generation)}
+    erased = await api.client.delete(f"{API}/data?generation={generation}", headers=legacy)
+    assert erased.status_code == 200, erased.text
+    # Revoked in the erasure itself: a widget offline right now never gets to present the token first.
+    assert (await stored(api, token["credential_id"])).revoked_at is not None
+    enrolled = await api.client.post(API + "/enroll", headers={"X-Test-Owner": "owner",
+                                                               "X-Baby-Generation": str(erased.json()["generation"])})
+    assert enrolled.status_code == 200, enrolled.text
+    async with api.sessions() as db:
+        assert (await db.get(BabySpaceMember, (family, "owner"))).status == "active"
+        assert (await db.get(BabySpace, family)).generation == 7
+        assert (await db.get(BabyChild, UUID(widget.child["id"]))).deleted_at is None
+    assert (await widget.use(token["token"])).status_code == 401
+    assert (await widget.use(token["token"], "/log")).status_code == 401
 
 
 async def test_account_erasure_deletes_every_care_credential(widget):
