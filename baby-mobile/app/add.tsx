@@ -7,7 +7,7 @@ import { useMinuteClock } from "@/components/care-glance";
 import { LegacyTimer } from "@/components/feed-timer";
 import { QuickPanels, quickFace, useLogFlow, useQuickLog, type Saved } from "@/components/quick-log";
 import { LogTile, TrackerTile } from "@/components/more-logs";
-import { TrackerPanel } from "@/components/tracker-panel";
+import { SavedLog, TrackerPanel } from "@/components/tracker-panel";
 import { kindIcon } from "@/components/record-row";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
@@ -37,7 +37,8 @@ function Track({ child, now, stage, scroller, opening }: { opening?: string; chi
       if (current) close();
     },
     quick = useQuickLog({ child, rows: care.all, now, who, afterSave }),
-    more = useLogFlow<string>(undefined, afterSave),
+    // A fever under 12 weeks keeps the sheet open, so the line to call the doctor is in front of her rather than in a toast.
+    more = useLogFlow<string>(undefined, (saved, current) => (saved.feverFor && current ? more.setSaved(saved) : afterSave(saved, current))),
     listed = trackersFor(stage),
     form = more.panel ? trackerById(more.panel) : undefined,
     panel = quick.flow.panel ?? more.panel,
@@ -69,6 +70,7 @@ function Track({ child, now, stage, scroller, opening }: { opening?: string; chi
       <LegacyTimer />
       <QuickPanels quick={quick} />
       {form && <TrackerPanel tracker={form} child={child} now={now} flow={more} />}
+      <SavedLog flow={more} now={now} timeZone={b.state.bootstrap!.profile.timezone} />
       <View style={tileRow}>{on.map((tracker) => tile(tracker, true))}</View>
     </View>
     <Keep />

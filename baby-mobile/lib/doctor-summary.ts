@@ -10,6 +10,7 @@ import { mutationRecordId, pendingRecords } from "./outbox";
 import { addDays, clockIn, dayRange, keyDate, recordDay } from "./tracker";
 import { moreKinds, trackerFor } from "./trackers";
 import { noTitle } from "./journal-title";
+import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
 
 /** A page holds a month of daily rows and still has room for the rest. */
 export const summaryMaxDays = 31;
@@ -265,6 +266,14 @@ const herLine = (row: BabyRecord, timezone: string, letters: number) => {
   return logLine(row, timezone, letters, `${d.label}: ${typeof d.value === "number" ? `${d.value}${d.unit ? ` ${d.unit}` : ""}` : row.title}`);
 };
 
+/**
+ * CDC's newborn figures, in one line under a baby's totals (#881): the figures and where they're from, and nothing that
+ * sets this baby beside them. The address is printed, since the page has no links. Family-only; a clinician review is
+ * required before any public release.
+ */
+export const newbornReferenceShown = (child: Pick<Child, "birth_date"> | null | undefined, stats: CareStats | null) => !!stats && !!child?.birth_date;
+const newbornReference = () => `<p class="small">${escape(newbornReferenceLine)} Source: ${escape(newbornReferenceSource)}, ${escape(newbornReferenceUrl.replace(/^https:\/\//, ""))}.</p>`;
+
 /** One page, in black on white so it survives a photocopier. No colour, no images, no links out, and every word escaped. */
 export function summaryHtml({ stats, child, timezone, prepared, visitTitle, children, questions, notes, logs = [], her = [], atBirth }: SummaryPage, level = 0) {
   const limit = levels[Math.min(level, lastSummaryLevel)], first = stats?.days[0]?.date, last = stats?.days[stats.days.length - 1]?.date,
@@ -284,7 +293,7 @@ td{text-align:right;border-bottom:.5pt solid #777;padding:${tight ? ".5pt" : "1p
 <div class="head"><h1>${child?.name ? `${escape(child.name)}: ${what}` : `${what[0].toUpperCase()}${what.slice(1)}`}</h1>
 <p>${[child?.birth_date && `Born ${longDay(child.birth_date)}`, !child?.birth_date && child?.due_date && `Due ${longDay(child.due_date)}`].filter(Boolean).map((text) => escape(text as string)).join("")}</p>
 <p>${visitTitle ? `For ${escape(visitTitle)}. ` : ""}${first ? `${escape(longDay(first))} to ${escape(longDay(last!))}. ` : ""}Prepared ${escape(prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" }))}. Times are ${escape(timezone)}.</p></div>
-${stats ? `<h2>Totals</h2>${totals(stats) || "<p>Nothing logged in these days.</p>"}
+${stats ? `<h2>Totals</h2>${totals(stats) || "<p>Nothing logged in these days.</p>"}${newbornReferenceShown(child, stats) ? newbornReference() : ""}
 <h2>Day by day</h2>${dayTable(stats.days)}` : `<p class="small">Care totals aren’t on this page.</p>`}
 ${logSections(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone) : [])}
 ${listSection(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters))}

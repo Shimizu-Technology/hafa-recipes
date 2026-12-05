@@ -163,6 +163,26 @@ describe("Add", () => {
     }
     renderer = undefined;
   });
+  it("stays open after a fever for a baby under 12 weeks, with the call line and Undo, and closes after any other reading", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-06T02:00:00Z"));
+    try {
+      const temperature = async (value: string) => {
+        await press("Temperature");
+        await act(async () => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === "Temperature")!.props.onChange(value));
+        await act(async () => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.accessibilityLabel === "Save temperature")!.props.onPress());
+      };
+      setup([newborn]); await mount();
+      await temperature("100.2");
+      expect(scope.back).toHaveBeenCalledOnce();
+      expect(texts()).not.toContain("Call your pediatrician now");
+      scope.back.mockClear();
+      await temperature("100.4");
+      expect(saves().map((m) => m.record.data)).toEqual([{ value: 100.2, unit: "f" }, { value: 100.4, unit: "f" }]);
+      expect(scope.back).not.toHaveBeenCalled();
+      expect(texts()).toContain("Call your pediatrician now");
+      expect(tile("Undo 100.4 °F")).toBeDefined();
+    } finally { vi.useRealTimers(); }
+  });
   it("stays open and says why if a save fails", async () => {
     const b = setup([newborn]);
     b.commit = vi.fn(async () => { throw Error("This phone can't keep that."); });

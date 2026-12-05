@@ -17,6 +17,7 @@ vi.mock("@/lib/use-care-stats", () => ({ useCareStats: () => ({ stats: undefined
 vi.mock("@/lib/files", () => ({ exportOnePagePdf: vi.fn() }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
+vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Section: "Section", useColors: () => ({}),
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => { mock.footer = footer; return [children, footer]; } }));
 import DoctorSummary from "../app/doctor-summary";

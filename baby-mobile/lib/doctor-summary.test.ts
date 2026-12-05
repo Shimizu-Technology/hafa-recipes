@@ -10,6 +10,28 @@ const page = (changes: Partial<SummaryPage> = {}): SummaryPage => ({
   child: { name: "Mia", birth_date: "2026-10-10" }, timezone: "Pacific/Guam", prepared: new Date("2026-11-05T00:00:00Z"), questions: [], notes: [], ...changes,
 });
 
+describe("the newborn reference line", () => {
+  const line = "CDC reference for newborns: 8–12 feeds a day, and 6 or more wet diapers a day from day 5. Source: CDC, Newborn Breastfeeding Basics, www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html.";
+  it("is one plain line under a baby's totals, with CDC's figures and where they're from", () => {
+    const html = summaryHtml(page());
+    expect(html).toContain(`<p class="small">${line}</p>`);
+    expect(html.split("CDC reference").length - 1).toBe(1);
+    expect(html.indexOf(line)).toBeGreaterThan(html.indexOf("<h2>Totals</h2>"));
+    expect(html.indexOf(line)).toBeLessThan(html.indexOf("<h2>Day by day</h2>"));
+  });
+  it("never sets the baby beside the figures, whatever was logged", () => {
+    const few = answer([day("2026-11-03", false, { feeding: { ...day("x").feeding, count: 3 }, diapers: { count: 1, pee: 1, poo: 0, dry: 0 } })]),
+      html = summaryHtml(page({ stats: few })), around = html.slice(html.indexOf("<h2>Totals</h2>"), html.indexOf("<h2>Day by day</h2>"));
+    expect(around).toContain(line);
+    expect(around).not.toMatch(/below|above|fewer|more than|low|high|normal|within|range|concern|warning|✓|✗|class="(?!small)/i);
+  });
+  it("stays off a page with no baby born yet, and off a page with no totals", () => {
+    expect(summaryHtml(page({ child: { name: "Noa", due_date: "2026-12-10" } }))).not.toContain("CDC reference");
+    expect(summaryHtml(page({ child: null }))).not.toContain("CDC reference");
+    expect(summaryHtml(page({ stats: null }))).not.toContain("CDC reference");
+  });
+});
+
 describe("the page", () => {
   it("carries daily totals, the baby and the dates, and leaves out days with nothing logged", () => {
     const html = summaryHtml(page());

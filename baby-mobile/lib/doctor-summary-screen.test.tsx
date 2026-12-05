@@ -23,6 +23,7 @@ vi.mock("@/lib/use-care-stats", () => ({ useCareStats: (choice: StatsChoice | nu
 vi.mock("@/lib/files", () => ({ exportOnePagePdf: async (html: (level: number) => string) => { mock.shared.push(html(0)); if (mock.exportWait) await mock.exportWait; return mock.result; } }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
+vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
   useColors: () => ({ action: "action" }),
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer] }));
@@ -76,6 +77,28 @@ it("passes a texture-only Other note from the summary to the one-page PDF as esc
   await share();
   expect(mock.shared[0]).toContain("Other: bits &lt; &amp; &quot;specks&quot;");
   expect(mock.shared[0]).not.toContain(diaper.data.texture_note);
+});
+describe("the newborn reference line", () => {
+  const line = "CDC reference for newborns: 8–12 feeds a day, and 6 or more wet diapers a day from day 5.",
+    words = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""));
+  it("sits under a baby's totals with its CDC source, on the screen and on the page, and nowhere else", async () => {
+    await mount();
+    expect(words().filter((text) => text.includes("CDC reference"))).toEqual([line]);
+    const copy = renderer!.root.findAll((n) => String(n.type) === "Copy").find((n) => n.props.children === line)!;
+    expect(copy.props.tone).toBeUndefined();
+    expect(renderer!.root.findAll((n) => String(n.type) === "MedicalSource").map((n) => n.props)).toEqual([{ source: "CDC, Newborn Breastfeeding Basics", url: "https://www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html" }]);
+    await share();
+    expect(mock.shared[0]).toContain(`${line} Source: CDC, Newborn Breastfeeding Basics, www.cdc.gov/infant-toddler-nutrition/breastfeeding/newborn-basics.html.`);
+  });
+  it("isn't on a pregnancy's summary, or a page of only questions and notes", async () => {
+    mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2026-12-10" }];
+    await mount();
+    expect(words().some((text) => text.includes("CDC reference"))).toBe(false);
+    mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-10" }];
+    await update();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    expect(mock.shared.at(-1)).not.toContain("CDC reference");
+  });
 });
 describe("naming the doctor", () => {
   const offer = () => choices().find((n) => /at the top of the page/.test(n.props.label));

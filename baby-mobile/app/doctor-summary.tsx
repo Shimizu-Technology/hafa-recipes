@@ -5,7 +5,7 @@ import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
-import { atBirthWords, checkupTotals, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange, withDoctor } from "@/lib/doctor-summary";
+import { atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange, withDoctor } from "@/lib/doctor-summary";
 import { exportOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
 import { addDays, dayKey, keyDate, recordDay } from "@/lib/tracker";
@@ -15,6 +15,8 @@ import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { babyLabel } from "../lib/spaces";
 import { contactWords, summaryDoctor } from "../lib/contacts";
+import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
+import { MedicalSource } from "../components/medical-source";
 
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 type Entries = ReturnType<typeof localEntries>;
@@ -179,6 +181,11 @@ export default function DoctorSummary() {
         {stats.kicks.sessions > 0 && <Copy numeric>{`Kick counts: ${stats.kicks.sessions} sessions · ${stats.kicks.movements} movements`}</Copy>}
         {checkupTotals(stats).map(({ label, value }) => <Copy numeric key={label}>{`${label}: ${value}`}</Copy>)}
       </Card>
+      {/* The same line as the page: CDC's figures beside, never against, this baby's. */}
+      {newbornReferenceShown(child, stats) && <>
+        <Copy numeric kind="small">{newbornReferenceLine}</Copy>
+        <MedicalSource source={newbornReferenceSource} url={newbornReferenceUrl} />
+      </>}
     </Section> : !problem && !why && <Copy kind="small" tone="muted">Checking synced records…</Copy>}
     {!!rows && <>
       <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this series" : "Questions for this visit" : "Questions for the doctor"}>

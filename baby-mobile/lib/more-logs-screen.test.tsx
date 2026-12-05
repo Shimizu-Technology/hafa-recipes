@@ -317,10 +317,77 @@ it("says what's wrong with a temperature, saves nothing, and adds no reading of 
   await save("Save temperature");
   expect(saved()).toEqual([]);
   expect(JSON.stringify(renderer!.toJSON())).toContain("Check the number and whether it’s °F or °C.");
-  await type("Temperature", "100.4");
+  await type("Temperature", "100.3");
   await save("Save temperature");
-  expect(saved()[0]).toMatchObject({ kind: "temperature", data: { value: 100.4, unit: "f" } });
+  expect(saved()[0]).toMatchObject({ kind: "temperature", data: { value: 100.3, unit: "f" } });
   expect(JSON.stringify(renderer!.toJSON())).not.toMatch(/fever|high|normal|call|doctor|worry/i);
+});
+
+describe("a fever logged for a baby under 12 weeks", () => {
+  const doctor = { name: "Dr. Cruz", phone: "671-555-0100" },
+    withDoctor = (state: DeviceState) => ({ ...state, bootstrap: { ...state.bootstrap!, contacts: {}, children: [{ ...child, details: { doctor } }] } }) as DeviceState,
+    logTemperature = async (value: string, scale?: string) => {
+      await press("Temperature");
+      if (scale) await act(async () => renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Scale")!.props.onChange(scale));
+      await type("Temperature", value);
+      await save("Save temperature");
+    },
+    text = () => JSON.stringify(renderer!.toJSON()),
+    callButton = () => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.accessibilityLabel === "Call Dr. Cruz, 671-555-0100");
+  // Mia was born November 1, so December 6 is day 35 and January 24 is day 84.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-06T02:00:00Z")); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("says to call the pediatrician now, with the baby's doctor to call and AAP as the source", async () => {
+    setup(withDoctor); await mount();
+    await logTemperature("100.4");
+    expect(saved()[0]).toMatchObject({ kind: "temperature", data: { value: 100.4, unit: "f" } });
+    expect(text()).toContain("Call your pediatrician now");
+    expect(text()).toContain("younger than 3 months (12 weeks) and has a temperature of 100.4°F (38.0°C) or higher");
+    expect(callButton()).toBeDefined();
+    expect(renderer!.root.findAll((n) => n.props.accessibilityLabel === "Source: AAP, when to call the pediatrician")).not.toHaveLength(0);
+  });
+  it("goes by the scale she logged, so 38.0 °C counts and 37.9 °C doesn't", async () => {
+    setup(withDoctor); await mount();
+    await logTemperature("37.9", "c");
+    expect(saved()[0]).toMatchObject({ data: { value: 37.9, unit: "c" } });
+    expect(text()).not.toContain("Call your pediatrician now");
+    await logTemperature("38.0", "c");
+    expect(saved()[1]).toMatchObject({ data: { value: 38, unit: "c" } });
+    expect(text()).toContain("Call your pediatrician now");
+  });
+  it("offers Help when no doctor's number is saved", async () => {
+    setup(); await mount();
+    await logTemperature("101");
+    expect(text()).toContain("Call your pediatrician now");
+    expect(callButton()).toBeUndefined();
+    await act(async () => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Open Help")!.props.onPress());
+    expect(scope.push).toHaveBeenCalledWith("/help");
+  });
+  it("stays after the saved row fades, until she leaves", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-12-06T02:00:00Z"));
+    setup(withDoctor); await mount();
+    await logTemperature("100.4");
+    await act(async () => { await vi.advanceTimersByTimeAsync(9100); });
+    expect(renderer!.root.findAll((n) => String(n.type) === "AnimatedView")[0].props.pointerEvents).toBe("none");
+    expect(text()).toContain("Call your pediatrician now");
+    expect(callButton()).toBeDefined();
+    await act(async () => { (scope.focus() as () => void)(); });
+    expect(text()).not.toContain("Call your pediatrician now");
+  });
+  it("is gone once she undoes the reading", async () => {
+    setup(withDoctor); await mount();
+    await logTemperature("100.4");
+    await press("Undo 100.4 °F");
+    expect(text()).not.toContain("Call your pediatrician now");
+  });
+  it("isn't shown once the baby is 12 weeks old", async () => {
+    vi.setSystemTime(new Date("2027-01-24T02:00:00Z"));
+    setup(withDoctor); await mount();
+    await logTemperature("102");
+    expect(saved()[0]).toMatchObject({ data: { value: 102, unit: "f" } });
+    expect(text()).not.toMatch(/Call your pediatrician now|Dr\. Cruz/);
+  });
 });
 
 it("keeps a note in the body of a custom entry labelled Note, and a custom log under her own words", async () => {
