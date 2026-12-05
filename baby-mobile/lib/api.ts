@@ -107,7 +107,7 @@ export class MovedError extends ApiError {
 }
 /** The contacts changed on another phone after this one read them. `current` is what's saved now. */
 export class ContactsChanged extends ApiError {
-  constructor(readonly current: CareContactsState & { contacts: CareContacts }) {
+  constructor(readonly current: CareContactsState) {
     super("These numbers were just changed on another phone. The newest are showing now. Make your change again, then save.", 409);
   }
 }
@@ -343,7 +343,7 @@ export function createBabyApi(
     profile: (change: ProfileChange, g: Fence) => request<Profile>("/profile", "PATCH", change, g),
     contacts: (value: CareContacts, g: Fence) => request<CareContacts>("/profile/contacts", "PATCH", value, g),
     /** Only at an API that sent `care_contacts`. One rolled back has no such route and turns it down, so nothing is half-saved. */
-    careContacts: (value: CareContactsChange, g: Fence) => request<CareContactsState & { contacts: CareContacts }>("/care-contacts", "PATCH", value, g),
+    careContacts: (value: CareContactsChange, g: Fence) => request<CareContactsState>("/care-contacts", "PATCH", value, g),
     child: (value: Partial<Child>, g: Fence) =>
       request<Child>(
         value.revision !== undefined ? `/children/${value.id}` : "/children",

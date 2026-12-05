@@ -12,6 +12,8 @@ export const contactsOn = (bootstrap: Pick<Bootstrap, "contacts"> | null | undef
 export const afterHoursOn = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => contactsOn(bootstrap) && !!bootstrap?.care_contacts;
 /** These are her family's, read and saved by its parents. */
 export const contactsShared = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => afterHoursOn(bootstrap) && !!bootstrap?.care_contacts?.shared;
+/** What this build shows: `care_contacts`' (the family's for its parents) where the API sends them, otherwise her own. */
+export const savedContacts = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => bootstrap?.care_contacts?.contacts ?? bootstrap?.contacts;
 
 /* What a number copied from a website or a contact card brings with it. The API cleans it the same way (schemas.py). */
 const invisible = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, dashes = /[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, control = /[\p{Cc}\u2028\u2029]/u;
@@ -69,8 +71,11 @@ export function contactPatch(saved: CareContacts | undefined, edits: ContactEdit
     return Object.keys(changed).length ? [[key, changed]] : [];
   }));
 }
-/** What she typed, kept on this phone until it's saved, with the record and revision it was typed against. */
-export interface ContactDraft { generation: number; space_id?: string | null; revision?: number; edits: ContactEdits }
+/**
+ * What she typed, kept on this phone until it's saved, with the record, revision and seed it was typed against. One with a
+ * revision was typed against /care-contacts and is only ever saved there.
+ */
+export interface ContactDraft { generation: number; space_id?: string | null; revision?: number; seed?: string; edits: ContactEdits }
 /** Only into the account generation that typed it, so a late write can't bring it back after her data was cleared. */
 export function withContactDraft(state: DeviceState, draft: ContactDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;
@@ -104,7 +109,7 @@ function babyDoctors(bootstrap: Account) {
 /** Her and her family's numbers on Help, under the ones everyone gets. */
 export function callLines(bootstrap: Account, today: Date): CallLine[] {
   if (!contactsOn(bootstrap)) return [];
-  const mine = bootstrap?.contacts;
+  const mine = savedContacts(bootstrap);
   return [
     ...(dialable(mine?.doctor) ? [{ key: "doctor", heading: herDoctorHeading(bootstrap), contact: mine.doctor }] : []),
     ...babyDoctors(bootstrap),
@@ -112,15 +117,17 @@ export function callLines(bootstrap: Account, today: Date): CallLine[] {
   ];
 }
 /** The contraction timer's one number. */
-export const deliveryLine = (bootstrap: Account): CallLine | null =>
-  dialable(bootstrap?.contacts?.delivery) ? { key: "delivery", heading: "Where you plan to deliver", contact: bootstrap.contacts.delivery } : null;
+export const deliveryLine = (bootstrap: Account): CallLine | null => {
+  const delivery = savedContacts(bootstrap)?.delivery;
+  return dialable(delivery) ? { key: "delivery", heading: "Where you plan to deliver", contact: delivery } : null;
+};
 /**
  * The one thing worth adding next, as a single quiet line. Whoever's expecting starts with her own doctor, and once a baby's
  * here, theirs. Nothing to a caregiver about a baby they can't change.
  */
 export function nextContactPrompt(bootstrap: Account, today: Date, canChange: (child: Child) => boolean): ContactPrompt | null {
   if (!contactsOn(bootstrap) || isCaregiver(bootstrap)) return null;
-  const mine = bootstrap!.contacts!, babies = bootstrap!.children.filter(canChange),
+  const mine = savedContacts(bootstrap)!, babies = bootstrap!.children.filter(canChange),
     baby = babies.find((child) => trackerStage(child, today) === "born" && !child.details?.doctor?.phone),
     doctor = !mine.doctor?.phone ? { title: herDoctorHeading(bootstrap) === "Your doctor" ? "Add your doctor’s number" : "Add the pregnancy doctor’s number", open: "doctor" as const } : null,
     delivery = deliveryMatters(bootstrap, today) && !mine.delivery?.phone ? { title: "Add where you plan to deliver", open: "delivery" as const } : null,
@@ -130,7 +137,7 @@ export function nextContactPrompt(bootstrap: Account, today: Date, canChange: (c
 /** Who a summary's page is for: the baby's doctor once they're here, and before that hers. A caregiver has only the baby's. */
 export function summaryDoctor(child: Pick<Child, "birth_date" | "details"> | null, bootstrap: Account, today = new Date()): CareContact | null {
   if (!contactsOn(bootstrap)) return null;
-  const doctor = todayStage({ birth_date: child?.birth_date, due_date: null }, today) === "baby" || isCaregiver(bootstrap) ? child?.details?.doctor : bootstrap?.contacts?.doctor;
+  const doctor = todayStage({ birth_date: child?.birth_date, due_date: null }, today) === "baby" || isCaregiver(bootstrap) ? child?.details?.doctor : savedContacts(bootstrap)?.doctor;
   return doctor?.name || doctor?.phone ? doctor : null;
 }
 export const contactWords = ({ name, phone }: CareContact) => [name, phone].filter(Boolean).join(" · ");

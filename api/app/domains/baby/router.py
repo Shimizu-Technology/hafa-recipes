@@ -23,7 +23,7 @@ from app.domains.baby.attachments import retire_unreferenced_attachments, upload
 from app.domains.baby.attachments import router as attachments_router
 from app.domains.baby.chat import router as chat_router
 from app.domains.baby.contacts import KEYS as CONTACT_KEYS
-from app.domains.baby.contacts import contacts_for, patched, save, shown_all
+from app.domains.baby.contacts import contacts_for, legacy_changes, own, patched, save, shown_all
 from app.domains.baby.dependencies import Access, Client, Database, Generation, Limit, Offset, User
 from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_default
 from app.domains.baby.events import router as events_router
@@ -440,10 +440,12 @@ async def bootstrap_state(user, db, *, create, request):
     result = {
         "profile": Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS),
         # Always here, so a phone can tell this API keeps them: an older one would drop them, and the app hides the fields until it sees this.
-        "contacts": contacts.contacts,
-        # What PATCH /care-contacts saves against. A phone offers the after-hours number, and says they're the family's,
-        # only when it sees this, and saves only there, so an older API turns its save down instead of dropping part of it.
-        "care_contacts": contacts.state(),
+        # Her own profile copy, which is what a build before #875 shows and sends back (see patch_contacts).
+        "contacts": own(member).contacts,
+        # The contacts a newer build shows, the family's for its parents, and what PATCH /care-contacts saves against.
+        # A phone offers the after-hours number, and says they're the family's, only when it sees this, and saves only
+        # there, so an older API turns its save down instead of dropping part of it.
+        "care_contacts": contacts.body(),
         "visit_import_available": True,
         "children": [child_response(row, access) for row in children],
         "generation": member.generation,
@@ -505,14 +507,19 @@ async def enroll(user: User, db: Database, generation: Generation, request: Requ
 @router.patch("/profile/contacts")
 async def patch_contacts(body: CareContactsPatch, user: User, db: Database, generation: Generation,
                          access: Access = None):
-    """What builds before #875 save: each contact's name and office number, together, onto the same record a newer
-    build saves to (contacts.py). It never touches an after-hours number, which these builds don't know about."""
+    """What builds before #875 save: each contact's name and office number, as they show them, from her own profile copy.
+    Only the fields that differ from that copy are applied, to the same record a newer build saves to (contacts.py),
+    and then to the copy. It never touches an after-hours number, which these builds don't know about."""
     access.check_generation(generation)
-    member = access.member
-    current = await contacts_for(db, member, lock=True)
-    changes = {key: {"name": contact.name, "phone": contact.phone} if (contact := getattr(body, key)) else
-               {"name": None, "phone": None} for key in body.model_fields_set & set(CONTACT_KEYS)}
-    saved = await save(db, member, current, patched(current.contacts, changes))
+    current = await contacts_for(db, access.member, lock=True)
+    member = await db.get(BabyMembership, access.member.app_user_id, with_for_update=True, populate_existing=True)
+    mine = own(member)
+    changes = legacy_changes(mine.contacts, body, sorted(body.model_fields_set & set(CONTACT_KEYS)))
+    if not changes:
+        return mine.contacts
+    if current.space_id:
+        await save(db, member, current, patched(current.contacts, changes))
+    saved = await save(db, member, mine, patched(mine.contacts, changes))
     if access.enabled:
         personal = next(g for g in access.member_spaces if g.id == member.personal_space_id)
         await touch(personal.space, personal)
@@ -529,7 +536,8 @@ async def change_contacts(body: CareContactsChange, user: User, db: Database, ge
     access.check_generation(generation)
     member = access.member
     current = await contacts_for(db, member, lock=True)
-    if current.space_id != body.space_id or current.revision != body.expected_revision:
+    if (current.space_id != body.space_id or current.revision != body.expected_revision
+            or (not current.revision and body.seed != current.seed())):
         raise HTTPException(409, {"code": "contacts_changed", **current.body()})
     changes = {key: None if (contact := getattr(body, key)) is None else contact.model_dump(mode="json", exclude_unset=True)
                for key in body.model_fields_set & set(CONTACT_KEYS)}

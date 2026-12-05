@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactChanges, contactPatch, contactProblem, contactsOn, contactsShared, deliveryMatters, herDoctorHeading, herDoctorMatters, shownContact, withContactDraft, type ContactDraft, type ContactEdits } from "../lib/contacts";
+import { contactChanges, contactPatch, contactProblem, contactsOn, contactsShared, deliveryMatters, herDoctorHeading, herDoctorMatters, savedContacts, shownContact, withContactDraft, type ContactDraft, type ContactEdits } from "../lib/contacts";
 import { ContactsChanged } from "../lib/api";
-import { messageFor } from "@/lib/models";
+import { messageFor, type Bootstrap } from "@/lib/models";
 import { profileToday } from "@/lib/timing";
 import { Button, Copy, Field, Notice, Screen, useToast } from "@/components/ui";
 import { Disclosure } from "@/components/disclosure";
@@ -15,7 +15,7 @@ export default function ProfileDetails() {
   const b = useBaby(), toast = useToast(), profile = b.state.bootstrap!.profile, generation = b.state.bootstrap!.generation,
     // Help's quiet line opens the part it's talking about.
     { open } = useLocalSearchParams<{ open?: string }>(),
-    saved = b.state.bootstrap!.contacts, care = b.state.bootstrap!.care_contacts,
+    saved = savedContacts(b.state.bootstrap), care = b.state.bootstrap!.care_contacts,
     // Nothing until she edits it, so what shows is the latest, and a save can't send an older value back.
     [edited, setEdited] = useState<string | null>(null),
     // Numbers she typed and hasn't saved are kept on this phone, with the revision she typed them against.
@@ -34,7 +34,7 @@ export default function ProfileDetails() {
       setError("");
       setDraft((current) => ({
         // The first box she types in fixes what the save is made against.
-        ...(Object.keys(current.edits).length ? current : { generation, space_id: care?.space_id ?? null, revision: care?.revision }),
+        ...(Object.keys(current.edits).length ? current : { generation, space_id: care?.space_id ?? null, revision: care?.revision, seed: care?.seed }),
         edits: { ...current.edits, [key]: { ...current.edits[key], [field]: value } },
       }));
     };
@@ -48,8 +48,8 @@ export default function ProfileDetails() {
   }, [draft]);
   useEffect(() => () => keep(), []);
   /** What's saved now replaces what this phone had, and what she typed is done with. */
-  const settle = async (contacts: typeof saved, state = care) => {
-    await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, contacts, ...(state ? { care_contacts: state } : {}) } }, null, generation));
+  const settle = async (next: Pick<Bootstrap, "contacts" | "care_contacts">) => {
+    await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, ...next } }, null, generation));
     setDraft({ generation, edits: {} });
   };
   async function save() {
@@ -58,32 +58,36 @@ export default function ProfileDetails() {
     working.current = true;
     setBusy(true);
     setError("");
-    const contactsEdited = on && Object.keys(edits).length > 0;
+    let unsaved = on && Object.keys(edits).length > 0;
+    // Typed against /care-contacts, so it's only ever saved there: never the older way, which can't hold an after-hours
+    // number and would put a family's numbers in her own profile. An API rolled back keeps it waiting.
+    const typedForCare = draft.revision !== undefined, stranded = unsaved && typedForCare && !care;
     try {
+      // Before the profile save, which can change which parent's numbers a family's first save is made against.
+      if (unsaved && care) {
+        const change = contactPatch(latestContacts.current, edits), base = typedForCare ? draft : care;
+        await settle(Object.keys(change).length ? { care_contacts: await b.api.careContacts({ space_id: base.space_id ?? null,
+          expected_revision: base.revision!, ...(base.seed ? { seed: base.seed } : {}), ...change }, generation) } : {});
+        unsaved = false;
+      }
       const result = await b.api.profile(
         { ...(edited !== null ? { display_name: edited.trim() } : {}), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
         generation
       );
       await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
-      if (contactsEdited && care) {
-        const change = contactPatch(latestContacts.current, edits);
-        if (Object.keys(change).length) {
-          const { contacts, ...state } = await b.api.careContacts({ space_id: draft.space_id !== undefined ? draft.space_id : care.space_id,
-            expected_revision: draft.revision ?? care.revision, ...change }, generation);
-          await settle(contacts, state);
-        } else await settle(latestContacts.current);
-      } else if (contactsEdited) {
-        await settle(await b.api.contacts(contactChanges(latestContacts.current, edits), generation));
+      if (stranded) {
+        const afterHours = Object.values(edits).some((typed) => typed?.after_hours_phone !== undefined);
+        return setError(`Can’t save ${afterHours ? "the after-hours number" : "these numbers"} right now. What you typed is kept on this phone, so you can try Save again later.`);
       }
+      if (unsaved) await settle({ contacts: await b.api.contacts(contactChanges(latestContacts.current, edits), generation) });
       finished.current = true;
       toast("Your details are saved.");
       router.back();
     } catch (e) {
       if (e instanceof ContactsChanged) {
-        const { contacts, ...state } = e.current;
-        await settle(contacts, state).catch(() => undefined);
+        await settle({ care_contacts: e.current }).catch(() => undefined);
         setError(e.message);
-      } else setError(contactsEdited ? "Your numbers aren’t saved yet. What you typed is kept on this phone, so you can try Save again." : messageFor(e));
+      } else setError(unsaved ? "Your numbers aren’t saved yet. What you typed is kept on this phone, so you can try Save again." : messageFor(e));
     } finally {
       working.current = false;
       setBusy(false);

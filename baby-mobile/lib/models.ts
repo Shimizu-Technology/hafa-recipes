@@ -118,22 +118,26 @@ export interface Bootstrap {
   reminders?: { push?: boolean; routines?: boolean; family_news?: boolean };
   /** Set only while the new Ask is on: the disclosure version to show and acknowledge. */
   ask_consent_version?: number | null;
-  /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. */
+  /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. With `care_contacts`, this is her own profile copy, which builds before #875 show; this one shows `care_contacts.contacts`. */
   contacts?: CareContacts;
   /** What a save goes against: an API that sends it keeps an after-hours number, and saves only at /care-contacts. Until then this phone offers neither. */
   care_contacts?: CareContactsState;
 }
-/** Whose record the contacts are (a family's, or null for her own) and the revision this phone read. */
+/** Whose record the contacts are (a family's, or null for her own), the revision this phone read, and what's on it. */
 export interface CareContactsState {
   space_id: string | null;
   revision: number;
   shared: boolean;
+  contacts?: CareContacts;
+  /** Before the first save (revision 0): which of the parents' own saves this phone was shown, sent back with that save. */
+  seed?: string;
 }
 /** Only the fields that changed. A field sent as null is cleared, and a contact sent as null is cleared whole. */
 export type CareLineChange = Partial<Record<keyof CareLine, string | null>>;
 export interface CareContactsChange {
   space_id: string | null;
   expected_revision: number;
+  seed?: string;
   doctor?: CareLineChange | null;
   delivery?: CareLineChange | null;
 }

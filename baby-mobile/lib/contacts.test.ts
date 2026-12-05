@@ -95,6 +95,14 @@ describe("an after-hours number", () => {
     expect(callLines(account({ contacts: { doctor: sheih }, ...hers, ...family }), today)[0].heading).toBe("Your doctor");
     expect(nextContactPrompt(account({ ...familys, children: [expecting], ...family }), today, change)?.title).toBe("Add the pregnancy doctor’s number");
   });
+  it("shows the family's from care_contacts, not the profile copy builds before #875 show", () => {
+    const own = { doctor: { name: "Leon's own", phone: "671-555-0122" } }, theirs = { doctor: sheih, delivery: { name: "GMH", phone: "671-555-0103" } };
+    const both = account({ contacts: own, care_contacts: { space_id: "f", revision: 2, shared: true, contacts: theirs } });
+    expect(callLines(both, today).map((line) => line.contact)).toEqual([theirs.doctor, theirs.delivery]);
+    expect(deliveryLine(both)?.contact).toEqual(theirs.delivery);
+    expect(summaryDoctor(null, both, today)).toEqual(sheih);
+    expect(callLines(account({ contacts: own }), today).map((line) => line.contact)).toEqual([own.doctor]);
+  });
 });
 
 describe("where they show", () => {
