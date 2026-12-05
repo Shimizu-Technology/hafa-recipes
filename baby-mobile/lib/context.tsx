@@ -127,6 +127,8 @@ interface BabyContext {
   refresh: () => Promise<void>;
   sync: () => Promise<void>;
   commit: (change: (s: DeviceState) => DeviceState) => Promise<void>;
+  /** What this phone holds now. A screen's render can be a step behind, after a write it awaited or one that landed meanwhile. */
+  latest: () => DeviceState;
   queue: (m: Mutation) => Promise<void>;
   /** Takes later queued changes to the same record with it. `server` is the record as read just now: null if it's gone. `child` is the same for a birth change. */
   discardQueued: (id: string, server?: BabyRecord | null, child?: Child) => Promise<void>;
@@ -976,6 +978,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         refresh,
         sync,
         commit,
+        latest: () => ref.current,
         current,
         getToken: async () => {
           if (!current() || reauthenticating.current) return null;

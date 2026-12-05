@@ -5,9 +5,11 @@ contacts in their profile, as before (contacts.py checks). Nothing is copied her
 revision 0 shows its parents' own saves until the first save writes it (contacts.seeded).
 `contacts_epoch` defaults to `gen_random_uuid()` (built into PostgreSQL 13 and later; Neon runs 17), so every space,
 existing or created later, has a random epoch from the start, and nothing ever changes it. That default is volatile, so
-adding the column rewrites `baby_spaces` once, under the 5s lock timeout; it has a row per person and family. A newer
-build's save names the epoch with the revision, so once a revert and a second run start the revisions over, with new
-epochs, a draft typed against revision 0 or 2 before the revert can't match a new revision 0 or 2.
+adding the column rewrites `baby_spaces` and its indexes once. The 5s lock timeout only limits waiting for the lock: once
+it's held, reads and writes of `baby_spaces` wait for the whole rewrite. That's short here, since the table has a row per
+person and family. A newer build's save names the epoch with the revision, so once a revert and a second run start the
+revisions over, with new epochs, a draft typed against revision 0 or 2 before the revert can't match a new revision 0
+or 2.
 `revert_migration` drops all three columns again, and the code goes back to profiles on its own.
 """
 import asyncio

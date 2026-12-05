@@ -51,7 +51,7 @@ export function contactFrom(name: string, phone: string): CareContact | null {
 export type ContactEdits = Partial<Record<keyof CareContacts, { name?: string; phone?: string; after_hours_phone?: string }>>;
 export const shownContact = (saved: CareLine | null | undefined, edited: ContactEdits[keyof CareContacts]) =>
   ({ name: edited?.name ?? saved?.name ?? "", phone: edited?.phone ?? saved?.phone ?? "", after_hours_phone: edited?.after_hours_phone ?? saved?.after_hours_phone ?? "" });
-/** For an older API: the contacts she touched, each with the latest of the box she didn't. An untouched contact isn't sent, so it can't undo another phone's. */
+/** For an older API: the contacts she touched, each with `saved`'s value in the box she didn't. An untouched contact isn't sent, so it can't undo another phone's. */
 export function contactChanges(saved: CareContacts | undefined, edits: ContactEdits): CareContacts {
   return Object.fromEntries((Object.keys(edits) as (keyof CareContacts)[]).map((key) => {
     const { name, phone } = shownContact(saved?.[key], edits[key]);
@@ -71,6 +71,9 @@ export function contactPatch(saved: CareContacts | undefined, edits: ContactEdit
     return Object.keys(changed).length ? [[key, changed]] : [];
   }));
 }
+/** Whether what's saved under a contact she touched has moved on from `base`, so an older save, which sends the whole contact, would undo it. */
+export const movedUnder = (base: CareContacts | undefined, now: CareContacts | undefined, edits: ContactEdits) =>
+  (Object.keys(edits) as (keyof CareContacts)[]).some((key) => fields.some((field) => (base?.[key]?.[field] ?? "") !== (now?.[key]?.[field] ?? "")));
 /** What she typed after `snapshot` was taken: each box whose text differs from it now. */
 export function typedSince(snapshot: ContactEdits, latest: ContactEdits): ContactEdits {
   return Object.fromEntries((Object.keys(latest) as (keyof CareContacts)[]).flatMap((key) => {
@@ -99,10 +102,12 @@ export function contactDestination(bootstrap: Pick<Bootstrap, "contacts" | "care
   return { kind: care.space_id ? "family" : "personal", space_id: care.space_id ?? null, epoch: care.epoch ?? null, revision: care.revision, ...(care.seed ? { seed: care.seed } : {}) };
 }
 /**
- * What she typed, kept on this phone until it's saved, with where it was typed for (`to`), fixed by the first box she
- * typed in. It's only ever saved there.
+ * What she typed, kept on this phone until it's saved, with where it was typed for (`to`) and the saved numbers she typed
+ * over there (`base`), both fixed by the first box she typed in. It's only ever saved there, and only ever built from
+ * `base` and what she typed, so a refresh can't put another record's numbers into it. One kept before `base` was
+ * recorded isn't sent until it has one.
  */
-export interface ContactDraft { generation: number; to?: ContactDestination; edits: ContactEdits }
+export interface ContactDraft { generation: number; to?: ContactDestination; base?: CareContacts; edits: ContactEdits }
 /** Where a draft was typed for. One kept before `to` was recorded has its record and revision, or none if typed for the older way. */
 export function draftDestination(draft: ContactDraft & { space_id?: string | null; revision?: number; seed?: string }): ContactDestination {
   if (draft.to) return draft.to;

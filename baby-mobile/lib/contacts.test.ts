@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { summaryHtml, withDoctor } from "./doctor-summary";
-import { afterHoursLabel, afterHoursOn, callLabel, callLines, contactChanges, contactDestination, contactFrom, contactRoute, draftDestination, contactPatch, contactProblem, contactsOn, contactsShared, deliveryLine, destinationHeader, typedSince, withContactDraft, withTypedSince, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
+import { afterHoursLabel, afterHoursOn, callLabel, callLines, contactChanges, contactDestination, contactFrom, contactRoute, draftDestination, contactPatch, contactProblem, contactsOn, contactsShared, deliveryLine, destinationHeader, movedUnder, typedSince, withContactDraft, withTypedSince, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
 
 const today = new Date(2026, 10, 6);
 const expecting = { id: "e", name: "Noa", birth_date: null, due_date: "2026-12-10", revision: 1 };
@@ -177,6 +177,13 @@ describe("what she typed while a write was under way", () => {
     expect(withTypedSince(snapshot, snapshot, { doctor: { phone: "671-555-0111", name: "Dr. A" } })).toEqual({ doctor: { phone: "671-555-0111", name: "Dr. A" } });
     expect(withTypedSince({}, snapshot, snapshot)).toEqual({});
   });
+});
+it("says the numbers under a contact she touched moved on, and ignores one she didn't", () => {
+  const base = { doctor: { name: "Dr. A", phone: "671-555-0101" }, delivery: { name: "GMH" } };
+  expect(movedUnder(base, base, { doctor: { name: "Dr. B" } })).toBe(false);
+  expect(movedUnder(base, { ...base, delivery: { name: "Naval" } }, { doctor: { name: "Dr. B" } })).toBe(false);
+  expect(movedUnder(base, { ...base, doctor: { name: "Dr. A", phone: "671-555-0100" } }, { doctor: { name: "Dr. B" } })).toBe(true);
+  expect(movedUnder(base, { delivery: { name: "GMH" } }, { doctor: { name: "Dr. B" } })).toBe(true);
 });
 describe("where a draft is saved", () => {
   it("names it to the older save as a family's id or personal", () => {

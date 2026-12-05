@@ -8,7 +8,7 @@ const f = vi.hoisted(() => {
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => f.params }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, contactDraft: f.draft }, api: { profile: f.profile, contacts: f.contacts, careContacts: f.careContacts },
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, contactDraft: f.draft }, latest: () => ({ bootstrap: f.boot, contactDraft: f.draft }), api: { profile: f.profile, contacts: f.contacts, careContacts: f.careContacts },
   // A write to this phone waits while `hold` does, as a slow one would.
   commit: async (change: (s: any) => any) => { if (f.hold) await f.hold; const next = change({ bootstrap: f.boot, contactDraft: f.draft }); f.boot = next.bootstrap; f.draft = next.contactDraft; } }) }));
 vi.mock("./api", () => ({ ContactsChanged: f.ContactsChanged }));
@@ -138,7 +138,7 @@ it("keeps what she types while a 409's newest numbers are being written to this 
   expect(fields()[1].props.value).toBe("Dr. Sheih MD");
   expect(fields()[2].props.value).toBe("671-555-0111");
   expect(fields()[3].props.value).toBe("671-555-0188");
-  expect(f.draft).toEqual({ generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 5 }, edits: { doctor: { name: "Dr. Sheih MD", after_hours_phone: "671-555-0188" } } });
+  expect(f.draft).toEqual({ generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 5 }, base: newest, edits: { doctor: { name: "Dr. Sheih MD", after_hours_phone: "671-555-0188" } } });
   f.careContacts.mockResolvedValue({ space_id: "f", epoch: "e1", revision: 6, shared: true, contacts: {} });
   await save();
   expect(f.careContacts.mock.calls[1][0]).toEqual({ space_id: "f", expected_epoch: "e1", expected_revision: 5, doctor: { name: "Dr. Sheih MD", after_hours_phone: "671-555-0188" } });
@@ -155,7 +155,7 @@ it("keeps what she types while a save is on its way, and asks her to save that t
   expect(fields()[3].props.value).toBe("671-555-0188");
   expect(notice()).toContain("Tap Save again");
   expect(f.back).not.toHaveBeenCalled();
-  expect(f.draft).toEqual({ generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 5 }, edits: { delivery: { name: "GMH" } } });
+  expect(f.draft).toEqual({ generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 5 }, base: { doctor: { ...sheih, after_hours_phone: "671-555-0188" } }, edits: { delivery: { name: "GMH" } } });
   f.careContacts.mockResolvedValue({ space_id: "f", epoch: "e1", revision: 6, shared: true, contacts: {} });
   await save();
   expect(f.careContacts.mock.calls[1][0]).toEqual({ space_id: "f", expected_epoch: "e1", expected_revision: 5, delivery: { name: "GMH" } });
@@ -398,14 +398,52 @@ it("keeps empty sections shut, and opens the one she came for or one already fil
   expect(fields()[0].props.autoFocus).toBe(false);
 });
 
-it("uses a phone refresh received while the name request is in flight", async () => {
-  await open({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" } } });
-  await type(1, "Dr. Edited");
+// Her name saves first. Whatever a refresh brings while it does, the older save is built from what she typed over.
+const duringNameSave = async (refreshed: object) => {
   let finish!: (value: object) => void;
   f.profile.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   await act(async () => { void view.root.findByType("Button" as React.ElementType).props.onPress(); });
-  f.boot = { ...f.boot, contacts: { doctor: { name: "Dr. B", phone: "671-555-0199" } } };
+  f.boot = { ...f.boot, ...refreshed };
   await act(async () => view.update(<ProfileDetails />));
   await act(async () => finish({ display_name: "", timezone: "Pacific/Guam" }));
-  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Edited", phone: "671-555-0199" } }, 2, "personal");
+};
+it("holds a personal draft when a refresh during her name save brings the family's record, and never sends it there or with its numbers", async () => {
+  await open({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" } }, spaces: [{ id: "f", kind: "family", role: "parent" }] });
+  await type(1, "Dr. Edited");
+  await duringNameSave(familys(4));
+  expect(f.contacts).not.toHaveBeenCalled();
+  expect(f.careContacts).not.toHaveBeenCalled();
+  expect(notice()).toContain("Can’t save these numbers right now");
+  expect(f.back).not.toHaveBeenCalled();
+  await act(async () => unmount());
+  expect(f.draft).toEqual({ generation: 2, to: { kind: "personal", space_id: null, epoch: null, revision: null }, base: { doctor: { name: "Dr. A", phone: "671-555-0101" } }, edits: { doctor: { name: "Dr. Edited" } } });
+});
+it("holds a personal draft when a refresh during her name save puts other numbers under the contact she touched", async () => {
+  await open({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" } } });
+  await type(1, "Dr. Edited");
+  await duringNameSave({ contacts: { doctor: { name: "Dr. Sheih", phone: "671-555-0100" } } });
+  expect(f.contacts).not.toHaveBeenCalled();
+  expect(notice()).toContain("changed since you started typing");
+  expect(fields()[1].props.value).toBe("Dr. Edited");
+  expect(fields()[2].props.value).toBe("671-555-0100");
+  // Seen, it goes over the numbers she saw.
+  await save();
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Edited", phone: "671-555-0100" } }, 2, "personal");
+});
+it("builds the older save from the numbers she typed over, whatever a refresh during her name save brings", async () => {
+  await open({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" }, delivery: { name: "GMH", phone: "671-555-0103" } } });
+  await type(1, "Dr. Edited");
+  await duringNameSave({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" }, delivery: { name: "Naval", phone: "671-555-0177" } } });
+  expect(f.contacts).toHaveBeenCalledTimes(1);
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Edited", phone: "671-555-0101" } }, 2, "personal");
+});
+it("holds a draft an older build kept without its base until she's seen it over the newest numbers", async () => {
+  f.draft = { generation: 2, to: { kind: "personal", space_id: null, epoch: null, revision: null }, edits: { doctor: { name: "Dr. Edited" } } };
+  await open({ contacts: { doctor: { name: "Dr. Sheih", phone: "671-555-0100" } } });
+  await save();
+  expect(f.contacts).not.toHaveBeenCalled();
+  expect(notice()).toContain("changed since you started typing");
+  expect(f.draft).toMatchObject({ base: { doctor: { name: "Dr. Sheih", phone: "671-555-0100" } }, edits: { doctor: { name: "Dr. Edited" } } });
+  await save();
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Edited", phone: "671-555-0100" } }, 2, "personal");
 });
