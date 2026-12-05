@@ -34,7 +34,7 @@ QUERY_CHARS = 300
 UNSAFE_IN_URL = re.compile(r"[\\\s\x00-\x1f\x7f]")
 PLAIN_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.I)
 RAW_HOST_CHARS = re.compile(r"^[a-z0-9.-]+$", re.I)
-PROSE_URL = re.compile(r"https?://[^\s)\]>\"']+")
+PROSE_URL = re.compile(r"https?://[^\s)\]>\"']+", re.I)
 BARE_HOST = re.compile(r"(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[/?#]|$)", re.I)
 ONWARD_PARAMS = frozenset("url u uri redirect redirect_uri redirect_url next target dest destination continue link goto to out return return_url".split())
 RESEARCH_OUTPUT_TOKENS = 1_200
@@ -117,13 +117,13 @@ def is_trusted(url):
     return bool(host) and listed(host) and not carries_an_address(without_cdc_referrer(url))
 
 
-# The app makes an address tappable up to ) ] > " ' or JavaScript whitespace, and a whole segment tappable when it
-# starts with one. So any http(s) run up to JavaScript whitespace, in any case, counts as tappable here.
+# The app (ask-sources.ts answerParts) splits out lowercase http(s) addresses up to ) ] > " ' or JavaScript whitespace,
+# then makes any piece tappable that openableUrl accepts, in any case and up to whitespace. So any http(s) run up to
+# JavaScript whitespace, in any case, is scanned here, and judged by where the app would end it.
 JS_SPACE = "\t\n\x0b\x0c\r \u00a0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(map(chr, range(0x2000, 0x200B)))
 TAPPABLE = re.compile("https?://[^" + re.escape(JS_SPACE) + "]*", re.I)
 TAP_STOPS = {")": "%29", "]": "%5D", ">": "%3E", '"': "%22", "'": "%27"}
-# What may follow an offered link: sentence punctuation and the characters that end a link in the app.
-AFTER_LINK = ".,;:!?" + "".join(TAP_STOPS)
+SENTENCE_PUNCTUATION = ".,;:!?"
 
 
 def clean_url(url):
@@ -135,7 +135,7 @@ def clean_url(url):
 
 
 def only_offered_links(message, allowed):
-    """Drop anything the app would make tappable unless it is an offered link, followed by nothing but AFTER_LINK.
+    """Leave nothing the app would make tappable except an offered link, and keep the text around what is dropped.
 
     Repeats until nothing changes, because removing one address can join the text around it into another.
     """
@@ -143,11 +143,16 @@ def only_offered_links(message, allowed):
         token = match.group(0)
         for url in sorted(allowed, key=len, reverse=True):
             rest = token[len(url):]
-            if token.startswith(url) and not rest.strip(AFTER_LINK):
-                # The tap must open exactly the offered link, so anything the app would read as part of it stands apart.
-                # A no-break space: the app ends a link there, and reply cleanup (which joins " ." to ".") keeps it.
-                return url + ("\u00a0" if rest and rest[0] not in TAP_STOPS else "") + rest
-        return ""
+            if not token.startswith(url) or (rest and rest[0] not in TAP_STOPS and rest[0] not in SENTENCE_PUNCTUATION):
+                continue
+            # The tap must open exactly the offered link. Punctuation the app would read as part of it stands apart
+            # after a no-break space, which ends a link in the app and survives reply cleanup (it joins " ." to ".").
+            gap = "\u00a0" if rest and rest[0] in SENTENCE_PUNCTUATION else ""
+            return url + gap + only_offered_links(rest, allowed)
+        # Not an offered link: drop the part the app would read as the address, keep what follows where it ends.
+        scheme = token.index("//") + 2
+        end = next((index for index in range(scheme, len(token)) if token[index] in TAP_STOPS), len(token))
+        return only_offered_links(token[end:], allowed)
 
     while True:
         kept = TAPPABLE.sub(keep, message)

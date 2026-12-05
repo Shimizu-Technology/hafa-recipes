@@ -711,7 +711,8 @@ def test_an_offered_link_is_encoded_so_the_app_cannot_cut_it_short():
 def test_a_segment_starting_with_an_address_cannot_smuggle_a_host():
     for draft in ("[S1]https://)@off-list.example", "https://)@off-list.example", "[S1] HTTPS://]@off-list.example/x"):
         message, _ = checked_answer(draft, OK_SOURCE)
-        assert offered_only(message, OK_SOURCE) and "off-list" not in message, (draft, message)
+        # Plain text may remain; nothing in it may be tappable.
+        assert offered_only(message, OK_SOURCE) and not tappable_in_app(message), (draft, message)
 
 
 def test_random_link_soup_never_leaves_an_unoffered_tap():
@@ -763,3 +764,29 @@ def test_reply_cleanup_keeps_taps_exact(url):
         shown = clean_assistant_message(message)
         assert tappable_in_app(shown) and offered_only(shown, offered), (draft, shown)
         assert clean_assistant_message(shown) == shown
+
+
+@pytest.mark.parametrize(("draft", "expected"), [
+    ("Read [CDC](https://www.cdc.gov/ok)[S1].", "Read [CDC](https://www.cdc.gov/ok)[S1]."),
+    ("Read [S1] [CDC](https://www.cdc.gov/ok)'s advice.", "Read [S1] [CDC](https://www.cdc.gov/ok)'s advice."),
+    ("Read [S1] https://www.cdc.gov/ok then rest.", "Read [S1] https://www.cdc.gov/ok then rest."),
+])
+def test_text_after_an_offered_link_is_kept(draft, expected):
+    message, _ = checked_answer(draft, OK_SOURCE)
+    assert message == expected and offered_only(message, OK_SOURCE)
+
+
+@pytest.mark.parametrize("draft", [
+    "Read [S1] https://www.cdc.gov/ok/extra",
+    "Read [S1] https://www.cdc.gov/ok)https://off-list.example/x",
+    "Read [S1] https://www.cdc.gov/ok'https://off-list.example/x",
+])
+def test_an_offered_prefix_cannot_carry_more_address(draft):
+    message, _ = checked_answer(draft, OK_SOURCE)
+    assert offered_only(message, OK_SOURCE) and "https://off-list" not in message and "/extra" not in message, message
+
+
+def test_uppercase_links_in_findings_are_checked_too():
+    url = "HTTPS://www.cdc.gov/x?CDC_AAref_Val=https%3A%2F%2Foff-list.example"
+    result, _ = checked_result(f"See {url}", [{"url": url, "title": "x"}])
+    assert result["status"] == "ok" and "off-list" not in result["findings"]
