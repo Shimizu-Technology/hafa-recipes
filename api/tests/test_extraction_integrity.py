@@ -2362,6 +2362,30 @@ async def test_whitespace_transcript_keeps_whisper_path_like_main(monkeypatch, t
 
 
 @pytest.mark.asyncio
+async def test_numeric_slideshow_description_does_not_crash(monkeypatch):
+    """Main formatted a non-string caption as text; the caption-first path must not raise on it."""
+
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.fetch_photo_post",
+        AsyncMock(return_value={"title": "Rice", "description": 42, "uploader": "Chef",
+                                "slides": [["https://cdn.example.test/slide.png"]]}),
+    )
+    monkeypatch.setattr(
+        "app.services.photo_posts.download_photo_images",
+        AsyncMock(return_value=([(0, "iVBORsynthetic")], [])),
+    )
+    vision_call = AsyncMock(return_value=ExtractionResult(success=True, recipe=_complete_recipe()))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_from_tiktok_slideshow", vision_call)
+    seen = _spy_confidence_inputs(monkeypatch)
+
+    result = await RecipeExtractor()._extract_from_tiktok_photo("https://www.tiktok.com/@cook/photo/126")
+
+    assert result.success is True
+    assert "VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\n42" in vision_call.await_args.kwargs["source_context"]
+    assert "VIDEO DESCRIPTION: 42" in seen[0]
+
+
+@pytest.mark.asyncio
 async def test_null_slideshow_description_without_images_reports_download_failure(monkeypatch):
     """Deliberate fix over main: a null caption no longer crashes into TIKTOK_PHOTO_ERROR."""
 

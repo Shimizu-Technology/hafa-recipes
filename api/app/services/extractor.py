@@ -1900,7 +1900,8 @@ class RecipeExtractor:
                 ))
             
             post = post or await video_service.fetch_photo_post(url)
-            description = post.get("description") or ""
+            # Captions are text in practice; coerce so a non-string value cannot crash on .strip().
+            description = str(post.get("description") or "")
             image_urls = [mirrors[0] for mirrors in post["slides"] if mirrors]
 
             if not image_urls:
