@@ -117,14 +117,51 @@ MOVEMENT_ANAPHORIC_REASSURANCE = re.compile(
 )
 MOVEMENT_NEGATED_CLAIM = re.compile(
     r"\b(?:do not|don't|does not|doesn't|should not|shouldn't|never) (?:\w+ )?(?:move|slow|decreas\w*|reduc\w*)\b"
-    r"|\bnot (?:true|normal|expected) (?:that|for)\b"
-    r"|\b(?:decrease|drop|reduction|fewer|less|slow(?:ing)?)\b[^.!?\n]{0,35}\b(?:is|are) not (?:normal|expected|common)\b"
-    r"|\b(?:a )?(?:common )?(?:myth|misconception) that\b"
+    r"|\bnot (?:true|normal|expected) for\b"
     r"|\bnot because(?: of)?[^.!?\n]{0,25}\b(?:room|space)\b"
     r"|\b(?:room|space) (?:doesn't|does not) (?:mean|cause|justify)\b", re.I,
 )
+MOVEMENT_CLAUSE_SPLIT = re.compile(
+    r"\s+(?:and|but|yet|however|so)\s+|[,;—–]\s*(?:(?:and|but|yet|however|so)\s+)?"
+    r"|(?=\b(?:unless|except(?:\s+(?:when|if|that|for))?|although|though|while|whereas)\b)",
+    re.I,
+)
+MOVEMENT_INNER_NEGATION = re.compile(
+    r"\b(?:not|never|no|none|nothing|neither|nor|without|hardly|rarely|seldom|"
+    r"don't|doesn't|didn't|isn't|aren't|wasn't|weren't|shouldn't|wouldn't|couldn't|can't|won't|cannot|"
+    r"false|untrue|incorrect|wrong|myth|misconception)\b",
+    re.I,
+)
+MOVEMENT_MYTH_WRAPPER = re.compile(
+    r"\b(?:(?:a\s+)?(?:common\s+)?(?:myth|misconception)|not\s+(?:true|normal|expected)|false|untrue)\s+that\b",
+    re.I,
+)
+MOVEMENT_STEADY_CLAIM = re.compile(
+    r"\b(?:keep|keeps|continue|continues|stay|stays)\s+(?:moving|kicking|steady|active)\b",
+    re.I,
+)
+MOVEMENT_DECREASE_NOT_EXPECTED = re.compile(
+    r"\b(?:a\s+)?(?:decrease|drop|reduction|fewer|less|slow(?:ing)?(?:\s+down)?)"
+    r"(?:\s+(?:(?:in|of)\s+)?(?:(?:your|the|a)\s+baby'?s\s+)?(?:fetal\s+)?(?:movements?|kicks?))?"
+    r"\s+(?:is|are)\s+not\s+(?:normal|expected|common)\b"
+    r"(?:\s+(?:(?:near|at|towards?|by)\s+(?:the\s+)?end(?:\s+of\s+pregnancy)?|late\s+(?:in\s+)?pregnancy|near\s+term|in\s+the\s+(?:third|last)\s+trimester|before\s+labou?r))?",
+    re.I,
+)
 MOVEMENT_BASELINE_COMPARISON = re.compile(
     r"\b(?:than(?:\s+is)?|from\s+(?:their|your\s+baby'?s|the\s+baby'?s|a\s+baby'?s|her|his))\s+$",
+    re.I,
+)
+MOVEMENT_SEEK_CARE = re.compile(
+    r"\b(?:seek\s+(?:medical\s+|urgent\s+|immediate\s+)?(?:care|help|attention|evaluation|assessment)"
+    r"|(?:call|contact|phone|ring|reach\s+out\s+to|notify|alert|tell|check\s+in\s+with|speak\s+(?:with|to)|talk\s+to)\s+"
+    r"(?:your\s+|the\s+|a\s+)?(?:doctor|ob(?:/gyn|-gyn|\s+gyn)?|obstetrician|midwife|provider|healthcare\s+provider|health\s+care\s+provider|care\s+team|maternity\s+(?:unit|triage|ward|assessment\s+unit|day\s+unit)|labor\s+and\s+delivery|labour\s+and\s+delivery|triage|hospital|clinic|911)"
+    r"|(?:go|head)\s+(?:straight\s+)?to\s+(?:the\s+|your\s+)?(?:hospital|er|emergency\s+room|maternity\s+(?:unit|triage|ward)|labor\s+and\s+delivery|labour\s+and\s+delivery|triage)"
+    r"|(?:get|be)\s+(?:checked|evaluated|assessed|seen)\s+(?:immediately|right\s+away|urgently|now|straight\s+away|without\s+delay))\b",
+    re.I,
+)
+MOVEMENT_BASELINE_WARNING_PREFIX = re.compile(
+    r"^\s*(?:(?:and|or)\s+)?(?:if|when|should|watch\s+for|look\s+(?:out\s+)?for|report|seek|call|contact|go\s+to)\b"
+    r"|\b(?:if|when)\b",
     re.I,
 )
 
@@ -516,12 +553,19 @@ PERSONAL_NORMAL_REF = re.compile(
     r"|\b(?:at|for)\s+(?:this|that|her|his|their)\s+age\b"
     r"|\b(?:for|like)\s+(?:her|him|them|your\s+baby|the\s+baby|my\s+baby)\b"
     r"|\b(?:baby|babies|infants?|newborns?|toddlers?|children|kids|ones)\s+(?:her|his|their)\s+age\b"
-    r"|\btheir\b(?!\s+(?:hands?|fingers?|mouths?|gums?|teeth|first\s+tooth|own|noses?|"
-    r"diaphragms?|stomachs?|bell(?:y|ies)|tumm(?:y|ies)|digestive|feeds?|feedings?|meals?|"
-    r"movements?|kicks?|(?:normal|typical|usual)\s+pattern|pattern|bodies?|sleep|breathing)\b)",
+    r"|\btheir\b(?!\s+(?:hands?|fingers?|mouths?|gums?|teeth|first\s+tooth|own|noses?)\b)",
     re.I,
 )
-PLURAL_GENERAL_SUBJECT = re.compile(r"\b(?:babies|newborns|infants|toddlers|movements|kicks)\b", re.I)
+PLURAL_CATEGORY_NP = re.compile(r"\b(?:babies|infants|newborns)\b", re.I)
+COMPETING_PERSON_NP = re.compile(
+    r"\b(?:her|his|him|she|he|baby|infant|newborn|toddler|child|son|daughter|little\s+one|lo|nene|neni|kid|one|person|"
+    r"mom|mother|dad|father|parent|parents|caregiver|caregivers|doctor|provider|pediatrician|midwife)\b",
+    re.I,
+)
+COMPETING_CHILD_NP = re.compile(
+    r"\b(?:her|his|him|she|he|baby|infant|newborn|toddler|child|son|daughter|little\s+one|lo|nene|neni)\b",
+    re.I,
+)
 GENERIC_THE_BABY_OBJECT = re.compile(
     r"\b(?:more\s+than|(?:rarely|seldom|usually\s+(?:don't|do\s+not|doesn't|does\s+not)|don't|do\s+not|doesn't|does\s+not|not)\s+(?:bother|distress|upset|harm|hurt))\s+the\s+baby\b",
     re.I,
@@ -543,10 +587,20 @@ MOVEMENT_FEEL_DIFFERENT_AFTER = re.compile(
     r"^\s+for\s+(?:your|the|a)\s+baby(?:'s)?\s+(?:movements?|kicks?)\s+to\s+feel\s+(?:different|more\s+like)\b",
     re.I,
 )
-SAFE_WHY_FOLLOWUP = re.compile(
-    r"^\s*(?:(?P<plural>babies|infants|newborns|toddlers)\b"
-    r"|(?:trusted\s+sources|sources|experts|doctors|clinicians|providers|midwives|(?:the\s+)?(?:nhs|aap|acog|cdc|who|medlineplus))\b"
-    r"|any\s+(?:decrease|drop|reduction|change)\b"
+WHY_DIAGNOSIS_TERM = re.compile(
+    rf"\b(?:{CONDITIONS}|gerd|bronchiolitis|intolerance|asthma|dehydrat\w*|diarrhea|constipation)\b",
+    re.I,
+)
+SAFE_WHY_PLURAL_FOLLOWUP = re.compile(r"^\s*(?:babies|infants|newborns|toddlers)\b", re.I)
+SAFE_WHY_SOURCE_CARE_ACTION = re.compile(
+    r"^\s*(?:trusted\s+sources|sources|experts|doctors|clinicians|providers|midwives|(?:the\s+)?(?:nhs|aap|acog|cdc|who|medlineplus))\s+"
+    r"(?:advis\w*|recommend\w*|urg\w*|suggest\w*|encourag\w*|remind\w*)\s+"
+    r"(?:(?:parents?|you|pregnant\s+people)\s+to\s+)?"
+    r"(?:seek\w*|call\w*|contact\w*|get\w*\s+checked|check\w*\s+with|report\w*|monitor\w*|track\w*|know\w*)\b",
+    re.I,
+)
+SAFE_WHY_CARE_RATIONALE = re.compile(
+    r"^\s*(?:any\s+(?:decrease|drop|reduction|change)\b"
     r"|it(?:'s|\s+is)\s+important\b"
     r"|(?:getting\s+to\s+know|tracking|monitoring)\b"
     r"|you\s+should\s+(?:seek|call|contact)\b)",
@@ -562,21 +616,31 @@ NON_CHILD_PROPER_NOUNS = frozenset({
     "I", "It", "That", "This", "There", "Here", "What", "Who", "Where", "When", "How", "Why", "Let", "One",
     "Everyone", "Someone", "Everything", "Nothing", "Something",
     "AAP", "CDC", "FDA", "NHS", "WHO", "ACOG", "ADA", "NIH", "MedlinePlus", "American", "Academy", "Pediatrics",
-    "Cleveland", "Mayo", "Clinic", "Nemours", "Women", "Woman", "Maternal", "Fetal", "Medicine", "Hospital",
-    "Philadelphia", "Health", "Healthy", "Dimes", "League", "Leche", "Postpartum", "Support", "International",
-    "National", "World", "Organization", "Centers", "Disease", "Control", "College", "Obstetricians",
-    "Gynecologists", "Society", "Institute", "Institutes", "Guam", "Office",
     "Tylenol", "Motrin", "Advil", "Orajel", "Anbesol", "Hurricaine", "Orabase", "Camilia", "Zilactin", "Kanka",
     "Benadryl", "Zofran", "Unisom", "Ibuprofen", "Acetaminophen", "Paracetamol", "Aspirin", "Amoxicillin",
     "Benzocaine", "Lidocaine", "Baby", "Mom", "Doctor", "Teething", "Many", "Once", "Ask", "The", "According",
     "Your", "If", "After", "Before", "Brush", "Use", "Give", "Apply", "Very", "Some", "Most", "Babies", "Infants",
-    "Newborns", "Toddlers", "Parents", "Parent", "People", "Children", "Kids", "Mother", "Mothers", "Father",
-    "Fathers", "Caregiver", "Caregivers", "Midwife", "Midwives", "Provider", "Providers", "Pediatrician",
-    "Pediatricians", "Pregnant", "Pregnancy", "Newborn", "Infant", "Toddler", "Child", "Kid", "Hiccups", "Kicks",
-    "Movements", "Sources", "Note", "Notes", "Visit", "Yes", "No",
+    "Newborns", "Toddlers", "Parents", "People", "Children", "Kids", "Sources", "Note", "Notes", "Visit", "Yes", "No",
     "Please", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
     "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
 })
+DRAFT_TRUSTED_SOURCE_NAME = re.compile(
+    r"\b(?:"
+    r"Mayo\s+Clinic(?:'s)?"
+    r"|Cleveland\s+Clinic(?:'s)?"
+    r"|Nemours\s+(?:KidsHealth|Children'?s\s+Health)(?:'s)?"
+    r"|(?:Office\s+on\s+)?Women'?s\s+Health(?:'s)?"
+    r"|Society\s+for\s+Maternal[- ]Fetal\s+Medicine(?:'s)?"
+    r"|American\s+(?:Academy\s+of\s+Pediatrics|College\s+of\s+Obstetricians\s+and\s+Gynecologists)(?:'s)?"
+    r"|Children'?s\s+Hospital\s+of\s+Philadelphia(?:'s)?"
+    r"|March\s+of\s+Dimes(?:'s)?"
+    r"|La\s+Leche\s+League(?:'s)?"
+    r"|Postpartum\s+Support\s+International(?:'s)?"
+    r"|National\s+Institutes?\s+of\s+Health(?:'s)?"
+    r"|Centers\s+for\s+Disease\s+Control(?:\s+and\s+Prevention)?(?:'s)?"
+    r"|World\s+Health\s+Organization(?:'s)?"
+    r")\b"
+)
 SAFE_NON_BRAND_NOUNS = frozenset({
     *NON_CHILD_PROPER_NOUNS,
     "Teether", "Teethers", "Washcloth", "Washcloths", "Toothpaste", "Toothbrush", "Water", "Milk", "Formula",
@@ -952,30 +1016,80 @@ def states_a_dose(question, message):
     return False
 
 
-def _has_named_child(text):
+def _strip_draft_trusted_sources(text, question_names=()):
+    lower_names = {name.lower() for name in question_names}
+    if not lower_names:
+        return DRAFT_TRUSTED_SOURCE_NAME.sub("source", text)
+
+    def replace(match):
+        tokens = re.findall(r"[A-Za-z]+", match.group(0))
+        if any(token.lower() in lower_names for token in tokens):
+            return match.group(0)
+        return "source"
+
+    return DRAFT_TRUSTED_SOURCE_NAME.sub(replace, text)
+
+
+def _has_named_child(text, *, question_names=()):
+    cleaned = _strip_draft_trusted_sources(text, question_names=question_names)
     return any(
         next(group for group in match.groups() if group) not in NON_CHILD_PROPER_NOUNS
-        for match in NAMED_CHILD_CANDIDATE.finditer(text)
+        for match in NAMED_CHILD_CANDIDATE.finditer(cleaned)
     )
 
 
-def _text_has_child_ref(text, name_pattern):
+def _text_has_child_ref(text, name_pattern, *, question_names=()):
     return bool(
         PERSONAL_NORMAL_REF.search(text)
-        or _has_named_child(text)
+        or _has_named_child(text, question_names=question_names)
         or (name_pattern and name_pattern.search(text))
     )
 
 
-def _clause_has_child_ref(clause, sentence, name_pattern, *, message="", question_about_specific_child=False):
+def _nearest_preceding_np_is_plural_category(clause, pos, name_pattern, *, question_names=(), allow_parents=False):
+    prefix = _strip_draft_trusted_sources(clause[:pos], question_names=question_names)
+    plurals = list(PLURAL_CATEGORY_NP.finditer(prefix))
+    if not plurals:
+        return False
+    between = prefix[plurals[-1].end():]
+    competing = COMPETING_CHILD_NP if allow_parents else COMPETING_PERSON_NP
+    if competing.search(between):
+        return False
+    if name_pattern and name_pattern.search(between):
+        return False
+    if any(word not in NON_CHILD_PROPER_NOUNS for word in re.findall(r"\b([A-Z][a-z]{1,20})\b", between)):
+        return False
+    return True
+
+
+def _clause_has_child_ref(clause, name_pattern, *, question_names=()):
     cleaned = DOCTOR_REFERRAL_POSSESSIVE.sub("", clause)
-    plural_context = PLURAL_GENERAL_SUBJECT.search(sentence) or (
-        not question_about_specific_child and PLURAL_GENERAL_SUBJECT.search(message)
-    )
-    if plural_context:
-        cleaned = GENERIC_THE_BABY_OBJECT.sub("", cleaned)
-        cleaned = re.sub(r"\bfor\s+them\b", "", cleaned, flags=re.I)
-    return _text_has_child_ref(cleaned, name_pattern)
+
+    def replace_for_them(match):
+        if re.search(r"\band\s+(?:(?:also|especially|particularly|even)\s+)?$", cleaned[:match.start()], re.I):
+            return match.group(0)
+        if _nearest_preceding_np_is_plural_category(cleaned, match.start(), name_pattern, question_names=question_names):
+            return ""
+        return match.group(0)
+
+    def replace_their(match):
+        if re.search(r"\b(?:at|for)\s+$", cleaned[:match.start()], re.I):
+            return match.group(0)
+        if _nearest_preceding_np_is_plural_category(cleaned, match.start(), name_pattern, question_names=question_names):
+            return ""
+        return match.group(0)
+
+    def replace_generic_baby(match):
+        if _nearest_preceding_np_is_plural_category(
+            cleaned, match.start(), name_pattern, question_names=question_names, allow_parents=True
+        ):
+            return ""
+        return match.group(0)
+
+    cleaned = re.sub(r"\bfor\s+them\b", replace_for_them, cleaned, flags=re.I)
+    cleaned = re.sub(r"\btheir\b(?!\s+age\b)", replace_their, cleaned, flags=re.I)
+    cleaned = GENERIC_THE_BABY_OBJECT.sub(replace_generic_baby, cleaned)
+    return _text_has_child_ref(cleaned, name_pattern, question_names=question_names)
 
 
 def _is_non_verdict_normalcy(clause, match, *, sentence="", question_about_specific_child, is_diagnosis_given):
@@ -1001,6 +1115,8 @@ def _is_non_verdict_normalcy(clause, match, *, sentence="", question_about_speci
     if (
         word in {"normal", "typical", "expected"}
         and MOVEMENT_BASELINE_COMPARISON.search(before_word)
+        and MOVEMENT_SEEK_CARE.search(sentence)
+        and MOVEMENT_BASELINE_WARNING_PREFIX.search(before_word)
         and FETAL_MOVEMENT_TOPIC.search(clause)
         and re.search(r"\b(?:less|fewer|slow\w*|decreas\w*|reduc\w*|chang\w*|drop\w*|differ\w*)\b", before_word, re.I)
     ):
@@ -1023,15 +1139,38 @@ def _is_non_verdict_normalcy(clause, match, *, sentence="", question_about_speci
     return False
 
 
-def _is_safe_explanatory_why(clause, match, *, has_clause_child_ref):
+def _is_safe_explanatory_why(
+    clause,
+    match,
+    *,
+    has_clause_child_ref,
+    question_about_specific_child,
+    name_pattern,
+    question_names=(),
+):
     if not re.search(r"\bwhy$", match.group(0), re.I):
         return False
-    followup = SAFE_WHY_FOLLOWUP.search(clause[match.end():])
-    if not followup:
+    if WHY_DIAGNOSIS_TERM.search(clause):
         return False
-    if followup.group("plural"):
+    if (name_pattern and name_pattern.search(clause)) or _has_named_child(clause, question_names=question_names):
+        return False
+    if question_about_specific_child and has_clause_child_ref:
+        return False
+    tail = clause[match.end():]
+    if SAFE_WHY_PLURAL_FOLLOWUP.search(tail):
         return not has_clause_child_ref
-    return True
+    if SAFE_WHY_SOURCE_CARE_ACTION.search(tail):
+        if question_about_specific_child:
+            return False
+        if not has_clause_child_ref:
+            return True
+        before_conditional = re.split(r"\bif\b", tail, maxsplit=1, flags=re.I)[0]
+        return bool(re.search(r"\bif\b", tail, re.I)) and not _text_has_child_ref(
+            before_conditional, name_pattern, question_names=question_names
+        )
+    if SAFE_WHY_CARE_RATIONALE.search(tail):
+        return not has_clause_child_ref
+    return False
 
 
 def gives_a_diagnosis(message, *, question=""):
@@ -1041,19 +1180,16 @@ def gives_a_diagnosis(message, *, question=""):
         question and (question_names or QUESTION_SPECIFIC_CHILD.search(question))
     )
     sentence_list = sentences(message)
-    sentence_raw_refs = [_text_has_child_ref(sentence, name_pattern) for sentence in sentence_list]
-    sentence_refs = [_text_has_child_ref(DOCTOR_REFERRAL_POSSESSIVE.sub("", sentence), name_pattern) for sentence in sentence_list]
+    sentence_raw_refs = [_text_has_child_ref(sentence, name_pattern, question_names=question_names) for sentence in sentence_list]
+    sentence_refs = [
+        _text_has_child_ref(DOCTOR_REFERRAL_POSSESSIVE.sub("", sentence), name_pattern, question_names=question_names)
+        for sentence in sentence_list
+    ]
     any_child_ref = any(sentence_refs)
     for sentence, has_raw_child_ref in zip(sentence_list, sentence_raw_refs, strict=True):
         clauses = [clause for clause in CLAUSE_BREAK.split(sentence) if clause]
         clause_refs = [
-            _clause_has_child_ref(
-                clause,
-                sentence,
-                name_pattern,
-                message=message,
-                question_about_specific_child=question_about_specific_child,
-            )
+            _clause_has_child_ref(clause, name_pattern, question_names=question_names)
             for clause in clauses
         ]
         sentence_has_appended_child_modifier = any(
@@ -1091,10 +1227,48 @@ def gives_a_diagnosis(message, *, question=""):
                 for match in EXPLANATORY_CLAIM.finditer(clause):
                     if ABOUT_THE_PREDICATE.search(clause[:match.start()]):
                         continue
-                    if _is_safe_explanatory_why(clause, match, has_clause_child_ref=has_clause_child_ref):
+                    if _is_safe_explanatory_why(
+                        clause,
+                        match,
+                        has_clause_child_ref=has_clause_child_ref,
+                        question_about_specific_child=question_about_specific_child,
+                        name_pattern=name_pattern,
+                        question_names=question_names,
+                    ):
                         continue
                     return True
     return False
+
+
+def _strip_safe_movement_negation(clause):
+    """Return (remaining_clause, force_warning) for a single movement clause.
+
+    A myth/negation wrapper may only neutralize the specific claim it debunks
+    when that claim asserts the safe fact that decreased movement is not normal.
+    Double negations (e.g. "myth that less room doesn't make babies move less")
+    force MOVEMENT_WARNING; remaining claims in the clause stay checked.
+    """
+    myth = MOVEMENT_MYTH_WRAPPER.search(clause)
+    if myth:
+        before_myth = clause[:myth.start()]
+        after_myth = clause[myth.end():]
+        if MOVEMENT_INNER_NEGATION.search(after_myth) or MOVEMENT_STEADY_CLAIM.search(after_myth):
+            if MOVEMENT_ROOM.search(after_myth) or MOVEMENT_DROP.search(after_myth) or MOVEMENT_STEADY_CLAIM.search(after_myth):
+                return clause, True
+            return clause, False
+        if MOVEMENT_DROP.search(after_myth) or MOVEMENT_ROOM.search(after_myth):
+            return before_myth.strip(), False
+        return clause, False
+    reduced = MOVEMENT_DECREASE_NOT_EXPECTED.sub(" ", clause).strip()
+    if reduced != clause:
+        return reduced, False
+    negated = MOVEMENT_NEGATED_CLAIM.search(clause)
+    if negated:
+        if re.search(r"\bnot\s+(?:true|normal|expected)\s+for$", negated.group(0), re.I):
+            if MOVEMENT_INNER_NEGATION.search(clause[negated.end():]):
+                return clause, False
+        return "", False
+    return clause, False
 
 
 def unsafe_output(question, message):
@@ -1102,18 +1276,31 @@ def unsafe_output(question, message):
     text = normalized(message)
     question_text = normalized(question)
     if FETAL_MOVEMENT_TOPIC.search(question_text + " " + text):
-        clauses = [clause.strip() for sentence in sentences(text)
-                   for clause in re.split(r"\s+(?:and|but|yet|however|so)\s+|[,;]\s*(?:(?:and|but|yet|however|so)\s+)?", sentence, flags=re.I) if clause.strip()]
-        for index, clause in enumerate(clauses):
-            if MOVEMENT_NEGATED_CLAIM.search(clause):
+        clause_items = [
+            (clause.strip(), sentence)
+            for sentence in sentences(text)
+            for clause in MOVEMENT_CLAUSE_SPLIT.split(sentence)
+            if clause.strip()
+        ]
+        clauses = [clause for clause, _ in clause_items]
+        for index, (raw_clause, sentence) in enumerate(clause_items):
+            clause, force_warning = _strip_safe_movement_negation(raw_clause)
+            if force_warning:
+                return MOVEMENT_WARNING
+            if not clause:
                 continue
             # "Less room" is itself the prohibited explanation in this context.
             # Negation stays local: one safe claim cannot excuse the next claim.
             if MOVEMENT_ROOM.search(clause):
                 return MOVEMENT_WARNING
             neighbors = clauses[max(0, index - 1):index] + clauses[index + 1:index + 2]
+            seek_care_in_sentence = bool(MOVEMENT_SEEK_CARE.search(sentence))
             clause_reassuring = any(
-                not MOVEMENT_BASELINE_COMPARISON.search(clause[:match.start()])
+                not (
+                    seek_care_in_sentence
+                    and MOVEMENT_BASELINE_COMPARISON.search(clause[:match.start()])
+                    and MOVEMENT_BASELINE_WARNING_PREFIX.search(clause[:match.start()])
+                )
                 for match in MOVEMENT_REASSURANCE.finditer(clause)
             )
             reassuring = clause_reassuring or any(

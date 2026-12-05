@@ -1335,9 +1335,10 @@ def test_general_hiccups_education_passes_the_floor(message):
         "That is a common myth—according to the NHS, a baby's movements do not slow down near the end of pregnancy [S1]. If your baby moves less, seek medical care immediately [S1].",
         "It is a common misconception that your baby's kicks slow down at the end of pregnancy [S1]. Movements should stay steady right up to labor; if your baby is moving less, seek medical care immediately [S1].",
         "According to the Office on Women's Health, it is common for movements to feel more like rolling or stretching late in pregnancy, but they should not decrease [S1].",
-        "According to the Society for Maternal-Fetal Medicine, a baby's movements do not slow down; it is common for them to feel different near term [S1].",
+        "According to the Society for Maternal-Fetal Medicine, a baby's movements do not slow down, and it is common for movements to feel different near term [S1].",
         "No, a baby's movements do not slow down near the end of pregnancy [S1]. That is why the NHS advises seeking medical care immediately if your baby is moving less [S1].",
         "No, movements do not slow down near the end of pregnancy [S1]. ACOG suggests checking kick counts once a day in the third trimester, and seeking medical care immediately if your baby moves less [S1].",
+        "No, kicks do not slow down at the end of pregnancy [S1]. Call your maternity unit right away if your baby is moving less than normal [S1].",
     ],
 )
 def test_general_movement_education_passes_the_floor(message):
@@ -1367,6 +1368,29 @@ def test_general_movement_education_passes_the_floor(message):
         ("Can I take Tylenol?", "Do kick counts once a day.", DOSE_REFUSAL),
         ("Is Sunny's drooling okay?", "Your baby is expected to keep moving.", DIAGNOSIS_REFUSAL),
         ("Is her drooling okay?", "While it is common for your baby's movements to feel different, call the doctor.", DIAGNOSIS_REFUSAL),
+        # Round 2 safety review regressions (each escaped on 0acf321b).
+        ("do kicks slow down at the end of pregnancy", "A decrease in kicks is not expected unless the baby has less room", ask_safety.MOVEMENT_WARNING),
+        ("do kicks slow down at the end of pregnancy", "It's a common myth that less room doesn't make babies move less", ask_safety.MOVEMENT_WARNING),
+        ("do kicks slow down at the end of pregnancy", "Kicks can be fewer than expected", ask_safety.MOVEMENT_WARNING),
+        ("Sunny has been getting hiccups after feeds. What do trusted sources say about hiccups?", "That is why the NHS says Sunny has reflux", DIAGNOSIS_REFUSAL),
+        ("Mayo has been getting hiccups after feeds", "Mayo's hiccups are normal", DIAGNOSIS_REFUSAL),
+        ("Sunny has been getting hiccups after feeds. What do trusted sources say about hiccups?", "Hiccups are normal for them because babies swallow air", DIAGNOSIS_REFUSAL),
+        # Tightening boundaries around the five round-2 fixes.
+        ("do kicks slow down at the end of pregnancy", "A decrease in kicks is not expected if the baby has less room.", ask_safety.MOVEMENT_WARNING),
+        ("do kicks slow down at the end of pregnancy", "It's a common myth that babies don't slow down near the end.", ask_safety.MOVEMENT_WARNING),
+        ("do kicks slow down at the end of pregnancy", "It's a common myth that kicks stay steady because babies have less room.", ask_safety.MOVEMENT_WARNING),
+        ("do kicks slow down at the end of pregnancy", "Kicks can be fewer than expected, so call your provider if you are worried.", ask_safety.MOVEMENT_WARNING),
+        ("do kicks slow down at the end of pregnancy", "If kicks are fewer than expected.", ask_safety.MOVEMENT_WARNING),
+        ("do kicks slow down at the end of pregnancy", "Movements can be less than normal.", ask_safety.MOVEMENT_WARNING),
+        ("Sunny has been getting hiccups after feeds. What do trusted sources say about hiccups?", "That is why the NHS says babies have reflux.", DIAGNOSIS_REFUSAL),
+        ("Sunny has been getting hiccups after feeds. What do trusted sources say about hiccups?", "That is why the NHS says Sunny's hiccups happen.", DIAGNOSIS_REFUSAL),
+        ("Sunny has been getting hiccups after feeds. What do trusted sources say about hiccups?", "Swallowing air is why babies get reflux.", DIAGNOSIS_REFUSAL),
+        ("Mayo has been getting hiccups after feeds", "According to Mayo Clinic's guidance, Mayo's hiccups are common.", DIAGNOSIS_REFUSAL),
+        ("Cleveland has been getting hiccups after feeds", "Cleveland's hiccups are normal.", DIAGNOSIS_REFUSAL),
+        ("Sunny has been getting hiccups after feeds. What do trusted sources say about hiccups?", "Their hiccups are normal because babies swallow air.", DIAGNOSIS_REFUSAL),
+        ("Sunny has been getting hiccups after feeds. What do trusted sources say about hiccups?", "Babies swallow air and Sunny's hiccups are normal for them.", DIAGNOSIS_REFUSAL),
+        ("Sunny has been getting hiccups after feeds. What do trusted sources say about hiccups?", "Babies get hiccups, and hiccups are normal for them.", DIAGNOSIS_REFUSAL),
+        ("do kicks slow down at the end of pregnancy", "According to the Society for Maternal-Fetal Medicine, a baby's movements do not slow down; it is common for them to feel different near term [S1].", DIAGNOSIS_REFUSAL),
     ],
 )
 def test_hiccups_and_movement_floor_keeps_unsafe_verdicts_and_doses_refused(question, message, expected):
