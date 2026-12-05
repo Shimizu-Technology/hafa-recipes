@@ -1,0 +1,109 @@
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation } from "./models";
+import { pendingRecords } from "./outbox";
+import { withSessionAction } from "./session-actions";
+
+const mock = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string, string>, dismissTo: vi.fn(), toast: vi.fn(), ids: 0 }));
+vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: vi.fn() }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" } }));
+vi.mock("expo-router", () => ({ useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: vi.fn(), back: vi.fn(), dismissTo: mock.dismissTo } }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
+vi.mock("expo-document-picker", () => ({}));
+vi.mock("expo-image-picker", () => ({}));
+vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
+vi.mock("@/lib/events", () => import("./events"));
+vi.mock("@/lib/models", () => import("./models"));
+vi.mock("@/lib/outbox", () => import("./outbox"));
+vi.mock("@/lib/tracker", () => import("./tracker"));
+vi.mock("@/lib/timing", () => import("./timing"));
+vi.mock("@/lib/care-format", () => import("./care-format"));
+vi.mock("@/lib/care-glance", () => import("./care-glance"));
+vi.mock("@/lib/quick-care", () => import("./quick-care"));
+vi.mock("@/lib/visits", () => import("./visits"));
+vi.mock("@/lib/files", () => ({ preserveFile: vi.fn(), removeLocal: vi.fn() }));
+vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
+vi.mock("@/components/collection-sources", () => ({ CollectionSources: "CollectionSources" }));
+vi.mock("@/components/event-fields", () => ({ EventFields: "EventFields" }));
+vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening" }));
+vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
+const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => undefined, Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Loading: "Loading", Notice: "Notice", Section: "Section",
+  Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useToast: () => mock.toast, useColors: () => ({}) }));
+vi.mock("@/components/ui", () => ui);
+vi.mock("../components/ui", () => ui);
+import Edit from "../app/edit";
+
+const start = "2026-12-06T13:00:00.000Z", at = (seconds: number) => new Date(new Date(start).getTime() + seconds * 1000).toISOString();
+/** Started and stopped with the timer: its end comes from its stop. */
+const timed = withSessionAction({ ...optimisticRecord({ id: "c1", kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: start, data: {} }), revision: 2 },
+  { id: "stop-1", action: "finish", at: at(80), revision: 2 });
+let renderer: ReactTestRenderer | undefined;
+function setup(records: BabyRecord[]) {
+  const account: any = {
+    owner: "o", online: true, state: { ...emptyState(), records, bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "baby", name: "Noa", revision: 1, due_date: "2026-12-10" }], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } } as DeviceState,
+    get records() { return pendingRecords(account.state); }, current: () => true, sync: vi.fn(), api: { record: vi.fn() },
+    commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
+    queue: vi.fn(async (change: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, change] }; }),
+    saveDraft: vi.fn(async (key: string, draft: EditorDraft | null) => { const drafts = { ...account.state.drafts }; if (draft) drafts[key] = draft; else delete drafts[key]; account.state = { ...account.state, drafts }; }),
+  };
+  mock.baby = account;
+  return account;
+}
+const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
+const field = (label: string) => all("DateField").find((n) => n.props.label === label);
+const save = () => act(async () => { await all("Button").find((n) => n.props.title === "Save changes")!.props.onPress(); });
+const words = () => all("Copy").concat(all("Notice")).map((n) => [n.props.children].flat().join("")).join(" | ");
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(at(600))); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.ids = 0; mock.params = { id: "c1" }; });
+afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+const mount = () => act(async () => { renderer = create(React.createElement(Edit)); });
+
+it("moves a timed contraction's end with a new stop, and saves with no title or note", async () => {
+  const b = setup([timed]);
+  await mount();
+  expect(all("Field").map((n) => n.props.label)).not.toContain("Title");
+  expect(field("Started")).toBeDefined();
+  expect(words()).toContain("Lasted 1 min 20 sec");
+  await act(async () => { all("Button").find((n) => n.props.title === "10 sec shorter")!.props.onPress(); });
+  await act(async () => field("Ended")!.props.onChange(at(65)));
+  expect(words()).toContain("Lasted 1 min 5 sec");
+  await save();
+  expect(words()).not.toMatch(/Add a title/);
+  const types = b.state.outbox.map((m: Mutation) => m.type);
+  expect(types).toEqual(["save", "session_action", "session_action"]);
+  const [, undo, finish] = b.state.outbox as Extract<Mutation, { type: "session_action" }>[];
+  expect(undo).toMatchObject({ record_id: "c1", action: { action: "undo", target: "stop-1" } });
+  expect(finish).toMatchObject({ record_id: "c1", action: { action: "finish", at: at(65) } });
+  expect(b.records.find((r: BabyRecord) => r.id === "c1").data.end_at).toBe(at(65));
+  expect(mock.dismissTo).toHaveBeenCalled();
+});
+
+it("keeps the end where it was when only the start or note changes", async () => {
+  const b = setup([timed]);
+  await mount();
+  await act(async () => field("Started")!.props.onChange(at(-10)));
+  await save();
+  expect(b.state.outbox.map((m: Mutation) => m.type)).toEqual(["save"]);
+  expect(b.records.find((r: BabyRecord) => r.id === "c1")).toMatchObject({ occurred_at: at(-10), data: { end_at: at(80) } });
+});
+
+it("won't save an end at or before the start, and says why", async () => {
+  const b = setup([timed]);
+  await mount();
+  await act(async () => field("Ended")!.props.onChange(start));
+  expect(words()).toContain("It ends before it starts.");
+  await save();
+  expect(words()).toContain("A contraction has to end after it starts.");
+  expect(b.state.outbox).toEqual([]);
+});
+
+it("adds an end to one nobody stopped, kept in what's saved", async () => {
+  const b = setup([{ ...optimisticRecord({ id: "c1", kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: start, data: {} }), revision: 1 }]);
+  await mount();
+  expect(field("Ended")).toBeUndefined();
+  await act(async () => { all("Choice").find((n) => n.props.label === "It has ended")!.props.onPress(); });
+  expect(field("Ended")!.props.value).toBe(at(60));
+  await save();
+  expect(b.state.outbox).toHaveLength(1);
+  expect((b.state.outbox[0] as Extract<Mutation, { type: "save" }>).record.data.end_at).toBe(at(60));
+});

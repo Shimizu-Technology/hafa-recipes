@@ -7,7 +7,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
-import { addMutation, baseOf, inheritedFiles, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { addMutation, baseOf, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { preserveFile, removeLocal } from "@/lib/files";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
@@ -34,6 +34,7 @@ import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
 import { babiesFor, babyLabel, caregiverKeeps, choiceFor, fittingChild, stampedDraft, visibilityWord } from "../lib/spaces";
 import { useOpenJournal } from "../lib/use-open-journal";
+import { contractionEndProblem, endChange, secondsWords } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
   return {
     id: Crypto.randomUUID(),
@@ -248,7 +249,7 @@ export default function Edit() {
       !d.body.trim() &&
       !d.files.length &&
       !d.data.attachment_ids?.length &&
-      !["feeding", "sleep", "diaper"].includes(d.kind) &&
+      !["feeding", "sleep", "diaper", "contraction"].includes(d.kind) &&
       !d.data.url
     )
       throw Error(d.kind === "journal" ? "Write something or add a photo to keep." : "Add a title, a note, or a source to keep.");
@@ -265,6 +266,10 @@ export default function Edit() {
       throw Error("Enter a duration greater than zero, or leave it empty.");
     if (d.kind === "sleep" && d.data.end_at && new Date(d.data.end_at) < new Date(d.occurred_at))
       throw Error("Sleep must end after it starts.");
+    if (d.kind === "contraction") {
+      const problem = contractionEndProblem(b.records.find((r) => r.id === d.id), d.occurred_at, d.data.end_at);
+      if (problem) throw Error(problem);
+    }
     if (d.kind === "routine" && d.data.enabled && !d.data.reminder_at)
       throw Error("Choose a reminder date and time first.");
     if (d.kind === "source" && d.data.url) {
@@ -347,7 +352,12 @@ export default function Edit() {
           const splitChild = pregnancyForVisit(d, b.state.bootstrap!.children, prepared.space_id);
           const split = d.kind === "event" ? splitEvent(snapshotVisit(fit(d), prepared.record.data.due_date_snapshot ?? splitChild?.due_date, splitChild?.birth_date), splitId) : undefined;
           // One change holding both parts: this series can't end unless the next one starts.
-          const saved = addMutation(s, split ? { id: splitId, generation, type: "event_split", series: prepared.record, event: split, from_start: d.event_edit!.original_start, files: [], ...(prepared.base ? { base: prepared.base } : {}) } : prepared);
+          let saved = addMutation(s, split ? { id: splitId, generation, type: "event_split", series: prepared.record, event: split, from_start: d.event_edit!.original_start, files: [], ...(prepared.base ? { base: prepared.base } : {}) } : prepared);
+          // A contraction stopped with the timer ends where its stops say, so a new end is a new stop, after the save.
+          if (d.kind === "contraction") for (const action of endChange(pendingRecords(s).find((r) => r.id === d.id), prepared.record.data.end_at)) {
+            const actionId = Crypto.randomUUID();
+            saved = addMutation(saved, { id: actionId, generation, type: "session_action", record_id: d.id, action: { ...action, id: actionId } });
+          }
           return queueRemovedUploads(s, { ...(importMutation ? addMutation(saved, importMutation) : saved), drafts });
         });
       } catch (failure) {
@@ -542,7 +552,7 @@ export default function Edit() {
       {sharing}
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
       {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title)} onChange={(form) => logForm(form, draft.data)} />}
-      {!isLog && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
+      {!isLog && draft.kind !== "contraction" && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
         <Field
           label={["feeding", "sleep", "diaper"].includes(draft.kind) ? "Label (optional)" : writing ? "Title (optional)" : "Title"}
           maxLength={titleLimit}
@@ -673,7 +683,7 @@ export default function Edit() {
         />
       )}
       {draft.kind !== "collection" && (!writing || showDetails) && <DateField
-        label={draft.kind === "sleep" ? "Sleep started" : "Date and time"}
+        label={draft.kind === "sleep" ? "Sleep started" : draft.kind === "contraction" ? "Started" : "Date and time"}
         value={draft.occurred_at}
         timeZone={isCare(draft.kind) || moreKinds.includes(draft.kind) ? b.state.bootstrap!.profile.timezone : undefined}
         onChange={(occurred_at) => change({ occurred_at })}
@@ -689,6 +699,30 @@ export default function Edit() {
           {draft.data.end_at && (
             <DateField label="Sleep ended" value={draft.data.end_at} timeZone={b.state.bootstrap!.profile.timezone} onChange={(end_at) => data({ end_at })} />
           )}
+        </>
+      )}
+      {draft.kind === "contraction" && (
+        <>
+          <Choice
+            label="It has ended"
+            detail="Leave off if it has no end time."
+            selected={!!draft.data.end_at}
+            onPress={() => data({ end_at: draft.data.end_at ? null
+              : new Date(Math.min(Date.now(), new Date(draft.occurred_at).getTime() + 60_000)).toISOString() })}
+          />
+          {draft.data.end_at && (() => {
+            const end = new Date(draft.data.end_at).getTime(), seconds = (end - new Date(draft.occurred_at).getTime()) / 1000,
+              nudge = (by: number) => data({ end_at: new Date(end + by * 1000).toISOString() });
+            // The time picker moves by the minute; a stop tapped a little late is seconds out.
+            return <>
+              <DateField label="Ended" value={draft.data.end_at} timeZone={b.state.bootstrap!.profile.timezone} onChange={(end_at) => data({ end_at })} />
+              <Copy numeric kind="small" tone={seconds > 0 ? undefined : "error"}>{seconds > 0 ? `Lasted ${secondsWords(seconds)}` : "It ends before it starts."}</Copy>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Button secondary numeric title="10 sec shorter" onPress={() => nudge(-10)} />
+                <Button secondary numeric title="10 sec longer" onPress={() => nudge(10)} />
+              </View>
+            </>;
+          })()}
         </>
       )}
       {draft.kind === "routine" && (

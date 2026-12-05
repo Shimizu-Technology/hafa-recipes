@@ -97,10 +97,10 @@ it("without a family, offers to invite her partner, but not mid-contraction", as
   await mount(expecting, 36, true);
   expect(all("QuietRow")).toHaveLength(0);
 });
-it("has the delivery number and the bag one tap away", async () => {
+it("has her doctor’s number and the bag one tap away, and leaves where she delivers to the call sheet", async () => {
   setup({ contacts: { delivery: { name: "GMH", phone: "671-555-0103" }, doctor: { name: "Dr. Cruz", phone: "671-555-0101" } } });
   await mount();
-  expect(all("CallContact").map((node) => node.props.line.key)).toEqual(["doctor", "delivery"]);
+  expect(all("CallContact").map((node) => node.props.line.key)).toEqual(["doctor"]);
   await act(async () => { all("Row")[0].props.onPress(); });
   expect(m.push).toHaveBeenCalledWith("/hospital-bag");
 });

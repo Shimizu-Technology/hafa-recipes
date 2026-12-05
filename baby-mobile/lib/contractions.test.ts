@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { contractionDetail, contractionLimit, doctorNote, hourLine, isContractionTiming, lastHour, ownContractions, recentGapLimit, runningContractions, runningGap, secondsWords, sinceLastContraction, withGaps } from "./contractions";
+import { callSheet, callSheetText, clockWords, contractionDetail, contractionEndProblem, contractionLimit, currentSession, doctorNote, endChange, isContractionTiming, ownContractions, recentGapLimit, restBefore, runningContractions, runningGap, secondsWords, sessionGap, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps } from "./contractions";
+import { withSessionAction } from "./session-actions";
 import { contractionGuidance } from "./medical-wording";
 import { optimisticRecord, type BabyRecord } from "./models";
 
@@ -49,21 +50,119 @@ describe("timing", () => {
   });
 });
 
-describe("the last hour", () => {
-  const now = new Date(at(59));
-  it("counts and averages only what's in the hour, and reports without judging", () => {
-    const rows = ownContractions([row("old", "2026-11-05T01:00:00.000Z", "2026-11-05T01:01:00.000Z"), row("a", at(10), at(11)), row("b", at(20), at(20, 30)), row("c", at(30))], "baby");
-    const summary = lastHour(rows, now);
-    expect(summary).toEqual({ count: 3, averageSeconds: 45, averageApart: 600 });
-    expect(hourLine(summary)).toBe("3 in the last hour · about 45 sec long · about 10 min apart");
+const hours = (h: number, minute = 0) => new Date(Date.UTC(2026, 10, 5, 2 + h, minute)).toISOString();
+
+describe("sessions", () => {
+  // Braxton Hicks yesterday evening, then tonight's: two sessions, and never an "apart" between them.
+  const tonight = [row("c", hours(5, 10), hours(5, 11)), row("b", hours(5, 5), hours(5, 6)), row("a", hours(5, 0), hours(5, 1))];
+  const yesterday = [row("y2", hours(-20, 6), hours(-20, 7)), row("y1", hours(-20, 0), hours(-20, 0))];
+  const all = ownContractions([...yesterday, ...tonight], "baby");
+  it("starts a new session after a gap of over 2 hours, start to start", () => {
+    expect(sessions(all).map((one) => one.map((r) => r.id))).toEqual([["c", "b", "a"], ["y2", "y1"]]);
+    const edge = ownContractions([row("late", new Date(new Date(hours(0)).getTime() + sessionGap).toISOString()), row("early", hours(0))], "baby");
+    expect(sessions(edge)).toHaveLength(1);
+    const over = ownContractions([row("late", new Date(new Date(hours(0)).getTime() + sessionGap + 1000).toISOString()), row("early", hours(0))], "baby");
+    expect(sessions(over)).toHaveLength(2);
   });
-  it("has nothing to average with one or none", () => {
-    expect(hourLine(lastHour([], now))).toBe("None in the last hour");
-    expect(hourLine(lastHour([row("a", at(10), at(11))], now))).toBe("1 in the last hour · about 1 min long");
+  it("keeps going across midnight, since a short gap is the same labor", () => {
+    // 11:58 PM and 12:04 AM in Guam.
+    const night = ownContractions([row("after", "2026-11-05T14:04:00.000Z", "2026-11-05T14:05:00.000Z"), row("before", "2026-11-05T13:58:00.000Z", "2026-11-05T13:59:00.000Z")], "baby");
+    expect(sessions(night)).toHaveLength(1);
+    expect(withGaps(night)[0].apart).toBe(360);
   });
-  it("never contains a rule or an instruction, at any pace", () => {
-    const rows = ownContractions(Array.from({ length: 12 }, (_, i) => row(`r${i}`, at(i * 5), at(i * 5, 59))), "baby");
-    expect(hourLine(lastHour(rows, now))).not.toMatch(/call|hospital|go in|labor|labour|normal|should/i);
+  it("never shows an apart across sessions", () => {
+    const gaps = withGaps(all);
+    expect(gaps.find((gap) => gap.record.id === "a")!.apart).toBeUndefined();
+    expect(gaps.find((gap) => gap.record.id === "b")!.apart).toBe(300);
+    expect(gaps.find((gap) => gap.record.id === "y2")!.apart).toBe(360);
+    expect(runningGap([row("next", hours(9)), ...all], row("next", hours(9)))).toBeUndefined();
+  });
+  it("counts the current session only while its newest started under 2 hours ago", () => {
+    expect(currentSession(all, new Date(hours(6))).map((r) => r.id)).toEqual(["c", "b", "a"]);
+    expect(currentSession(all, new Date(hours(7, 11)))).toEqual([]);
+    expect(currentSession([], new Date(hours(6)))).toEqual([]);
+  });
+  it("averages length over the ones with an end, and spacing start to start, and reports without judging", () => {
+    expect(sessionStats(tonight)).toEqual({ count: 3, averageSeconds: 60, averageApart: 300 });
+    expect(sessionStats([row("x", hours(0))])).toEqual({ count: 1, averageSeconds: undefined, averageApart: undefined });
+    expect(sessionStats([])).toEqual({ count: 0, averageSeconds: undefined, averageApart: undefined });
+  });
+  it("finds the rest before one, from the end of the one before, within its session only", () => {
+    expect(restBefore(all, all.find((r) => r.id === "b")!)).toBe(240);
+    expect(restBefore(all, all.find((r) => r.id === "a")!)).toBeUndefined();
+    expect(restBefore([row("now", hours(0, 5)), row("open", hours(0))], row("now", hours(0, 5)))).toBeUndefined();
+  });
+  it("says weeks and days, and short times for narrow columns", () => {
+    expect(weeksDays({ week: 39, day: 3 })).toBe("39w 3d");
+    expect(clockWords(62)).toBe("1:02");
+    expect(clockWords(288)).toBe("4:48");
+    expect(clockWords(5)).toBe("0:05");
+    expect(clockWords(3725)).toBe("1:02:05");
+  });
+});
+
+describe("the L&D call sheet", () => {
+  const session = ownContractions(Array.from({ length: 7 }, (_, i) => row(`r${i}`, at(i * 5), at(i * 5, 50))), "baby");
+  const sheet = callSheet(session, { week: 39, day: 3 }, new Date(at(40)), "UTC");
+  it("has weeks and days, when timing began, the last 5 and the averages, in plain words", () => {
+    expect(callSheetText(sheet, " Some fluid, baby moving ")).toBe([
+      "Contraction timing",
+      "Pregnancy: 39 weeks 3 days",
+      "Timing began: 2:00 AM",
+      "Since then: 7 contractions",
+      "Average length: 50 sec",
+      "Average apart, start to start: 5 min",
+      "Last 5, newest first:",
+      "2:30 AM, 50 sec long, 5 min apart",
+      "2:25 AM, 50 sec long, 5 min apart",
+      "2:20 AM, 50 sec long, 5 min apart",
+      "2:15 AM, 50 sec long, 5 min apart",
+      "2:10 AM, 50 sec long, 5 min apart",
+      "Other symptoms: Some fluid, baby moving",
+    ].join("\n"));
+  });
+  it("leaves out what isn't known, and says so when nothing's timed", () => {
+    expect(callSheetText(callSheet([], null, new Date(at(0)), "UTC"))).toBe("Contraction timing\nNo contractions timed yet");
+    const one = callSheetText(callSheet([row("x", at(0))], { week: 38, day: 1 }, new Date(at(1)), "UTC"));
+    expect(one).toContain("Pregnancy: 38 weeks 1 day");
+    expect(one).toContain("2:00 AM, no end time");
+    expect(one).not.toContain("Average");
+    expect(callSheetText(callSheet([row("x", at(0))], { week: 40, day: 0 }, new Date(at(1)), "UTC"))).toContain("Pregnancy: 40 weeks\n");
+  });
+  it("never adds a rule, an instruction or a reading of the numbers, at any pace", () => {
+    const fast = ownContractions(Array.from({ length: 12 }, (_, i) => row(`f${i}`, at(i * 3), at(i * 3, 59))), "baby");
+    const text = callSheetText(callSheet(fast, { week: 39, day: 3 }, new Date(at(40)), "UTC"));
+    expect(text).not.toMatch(/call|hospital|go in|labor|labour|normal|should|5-1-1|active|session|record/i);
+  });
+});
+
+describe("changing a contraction's end", () => {
+  const start = at(0), stopped = withSessionAction(row("s", start), { id: "stop1", action: "finish", at: at(1) });
+  const now = new Date(at(10));
+  it("is a new stop after taking back the one standing, since the API keeps the end its stops give", () => {
+    const moved = endChange(stopped, at(0, 45), now);
+    expect(moved).toEqual([{ action: "undo", target: "stop1", at: now.toISOString() }, { action: "finish", at: at(0, 45) }]);
+    // As the API and this phone will both work it out.
+    const after = moved.reduce((record, action, i) => withSessionAction(record, { ...action, id: `n${i}` }), stopped);
+    expect(after.data.end_at).toBe(at(0, 45));
+    expect(endChange(after, null, now)).toEqual([{ action: "undo", target: "n1", at: now.toISOString() }]);
+  });
+  it("needs nothing when the end is unchanged, or was never set with a stop", () => {
+    expect(endChange(stopped, at(1), now)).toEqual([]);
+    expect(endChange(stopped, new Date(at(1)).toISOString().replace("Z", "+00:00"), now)).toEqual([]);
+    expect(endChange(row("plain", start, at(1)), at(0, 30), now)).toEqual([]);
+    expect(endChange(undefined, at(0, 30), now)).toEqual([]);
+  });
+  it("must end after it starts, and not in the future", () => {
+    expect(contractionEndProblem(stopped, start, at(0, 45), now)).toBe("");
+    expect(contractionEndProblem(stopped, start, null, now)).toBe("");
+    expect(contractionEndProblem(stopped, start, start, now)).toBe("A contraction has to end after it starts.");
+    expect(contractionEndProblem(stopped, at(2), at(1), now)).toBe("A contraction has to end after it starts.");
+    expect(contractionEndProblem(stopped, start, at(20), now)).toBe("That time hasn’t happened yet. Choose an earlier one.");
+  });
+  it("says when the API couldn't keep another change", () => {
+    const full = Array.from({ length: 19 }, (_, i) => i).reduce((record, i) => withSessionAction(record, { id: `u${i}`, action: "undo", target: "x", at: at(1) }), stopped);
+    expect(contractionEndProblem(full, start, at(0, 45), now)).toBe("This one’s end can’t be changed again. You can delete it instead.");
   });
 });
 

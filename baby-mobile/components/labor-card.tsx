@@ -4,7 +4,7 @@ import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import type { Child } from "../lib/models";
-import { callLines, contactsOn, deliveryMatters } from "../lib/contacts";
+import { callLines, contactsOn, deliveryLine, deliveryMatters } from "../lib/contacts";
 import { defaultRecipients, memberName, newsAvailable, queueNews, recipientWords, tellable, withoutNews } from "../lib/family-news";
 import type { FamilyMember } from "../lib/family";
 import { familySpaces, isCaregiver } from "../lib/spaces";
@@ -34,8 +34,8 @@ export function useLaborFamily(child: Child | null) {
 export type LaborFamily = ReturnType<typeof useLaborFamily>;
 
 /**
- * Labor in one place, under the timer: tell Leon in one tap, when to call (her provider's word first), the numbers
- * she saved, and the bag. Nothing here reads the timer and says it's time; that's her care team's call.
+ * Labor in one place, under the timer: tell Leon in one tap, when to call (her provider's word first), her doctor's
+ * number, and the bag. Nothing here reads the timer and says it's time; that's her care team's call.
  *
  * On Leon's phone it's a support view: when to call reads about Kami by name, and Kami isn't ticked for the news.
  * Whose labor it is is the family's word (`expecting_member`). Until it's said, this asks once, the words are
@@ -70,7 +70,8 @@ export function LaborCard({ child, today, running, week, family: known }: { chil
     } catch { toast("That couldn’t be kept on this phone. Try again."); }
     finally { sending.current = false; }
   }
-  const lines = callLines(bootstrap, today).filter((line) => line.key === "delivery" || line.key === "doctor");
+  // Where she plans to deliver is on the call sheet above, with what they'll ask.
+  const lines = callLines(bootstrap, today).filter((line) => line.key === "doctor");
   return <Section title="When it’s time">
     {canTell && who.ask && !!known.members && <ExpectingAsk child={child!} members={known.members} />}
     {/* No signal: "your partner" on her phone. On his, the family can't be read to know who else there is. */}
@@ -96,7 +97,7 @@ export function LaborCard({ child, today, running, week, family: known }: { chil
     </View>
     {lines.map((line) => <CallContact key={line.key} line={line} />)}
     {/* Not mid-contraction. */}
-    {!running && !lines.some((line) => line.key === "delivery") && contactsOn(bootstrap) && deliveryMatters(bootstrap, today) &&
+    {!running && !deliveryLine(bootstrap) && contactsOn(bootstrap) && deliveryMatters(bootstrap, today) &&
       <QuietRow title={deliveryRowTitle(voice)} onPress={() => router.push({ pathname: "/profile", params: { open: "delivery" } })} />}
     <Row title="Hospital bag" numericDetail detail={bag ? packedLine(bag) : "A starter list to pack from"} icon="bag-handle-outline"
       onPress={() => router.push("/hospital-bag")} />

@@ -5,11 +5,14 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn() }));
+const scope = vi.hoisted(() => ({ careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
+  copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Linking: { openURL: scope.open },
+  Share: { share: scope.share },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-router", () => ({ router: { push: scope.push }, useFocusEffect: () => undefined }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
+vi.mock("expo-clipboard", () => ({ setStringAsync: scope.copy }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/components/call-contact", () => ({ CallContact: "CallContact" }));
@@ -23,7 +26,7 @@ vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/feed-timer", () => import("./feed-timer"));
 vi.mock("@/lib/running-feed", () => ({ finishTimer: vi.fn() }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: pendingRecords(scope.account.state), rows: [], loading: false, error: scope.careError ?? "", refresh: vi.fn() }) }));
-const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
+const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   fonts: {}, radii: {}, tap: () => undefined, typeScale: {}, useColors: () => ({ addFill: "clay", onAdd: "white", action: "cocoa" }), useToast: () => scope.toast }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
@@ -63,11 +66,19 @@ const stops = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 const running = (id: string, minutes = 0): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: new Date(start.getTime() - minutes * 60_000).toISOString(), data: {} }), revision: 1 });
 const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").filter((n) => n.props.title === title);
 
+const strip = () => renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("This session:"))[0].props.accessibilityLabel;
+const listed = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityRole === "button" && /(AM|PM)/.test(String(n.props.accessibilityLabel)) && !String(n.props.accessibilityLabel).startsWith("St"));
+// The header's Help is an element, not text: left out so the tree can be read as words in order.
+const json = () => JSON.stringify(renderer!.toJSON(), (key, value) => key === "action" ? undefined : value);
+const help = () => renderer!.root.findAll((n) => String(n.type) === "Screen")[0].props.action;
+const ended = (id: string, startMinutes: number, seconds: number): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby",
+  occurred_at: new Date(start.getTime() - startMinutes * 60_000).toISOString(), data: { end_at: new Date(start.getTime() - startMinutes * 60_000 + seconds * 1000).toISOString() } }), revision: 1 });
+
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  scope.toast.mockClear(); scope.open.mockClear(); scope.push.mockClear();
+  scope.toast.mockClear(); scope.open.mockClear(); scope.push.mockClear(); scope.copy.mockClear(); scope.share.mockClear();
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -84,7 +95,8 @@ it("offers where she plans to deliver as a call, a quiet line, or nothing, and n
   expect(quiet()).toHaveLength(0);
   b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, contacts: { delivery: { name: "GMH", phone: "671-555-0103" } } } };
   await refresh();
-  expect(calls()[0].props.line.contact.name).toBe("GMH");
+  // Once, on the call sheet, whether or not one's timing.
+  expect(calls().map((call) => call.props.line.contact.name)).toEqual(["GMH"]);
 });
 it("saves on Start and on Stop, as one record, with Undo, in a big target", async () => {
   setup();
@@ -103,7 +115,7 @@ it("saves on Start and on Stop, as one record, with Undo, in a big target", asyn
   expect(stops()).toEqual([expect.objectContaining({ record_id: saves()[0].record.id, action: expect.objectContaining({ action: "finish", at: new Date(start.getTime() + 45_000).toISOString() }) })]);
   expect(pendingRecords(scope.account.state)[0].data.end_at).toBe(new Date(start.getTime() + 45_000).toISOString());
   expect(target("Start")).toBeDefined();
-  expect(words()).toContain("1 in the last hour · about 45 sec long");
+  expect(strip()).toBe("This session: 1 timed, average length 45 sec");
 });
 
 it("takes back the stop on Undo, with its own identity, even after the stop has gone out", async () => {
@@ -117,15 +129,83 @@ it("takes back the stop on Undo, with its own identity, even after the stop has 
   expect(target("Stop")).toBeDefined();
 });
 
-it("keeps the last hour moving after a stop, as older ones drop out", async () => {
+it("keeps the session after a stop, and starts a new one after a break of over 2 hours", async () => {
   setup();
   await mount();
   await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
   await act(async () => { vi.advanceTimersByTime(45_000); });
   await act(async () => { await target("Stop")!.props.onPress(); }); await refresh();
-  expect(words()).toContain("1 in the last hour");
-  await act(async () => { vi.advanceTimersByTime(60 * 60_000); }); await refresh();
-  expect(words()).toContain("None in the last hour");
+  expect(strip()).toContain("1 timed");
+  await act(async () => { vi.advanceTimersByTime(2 * 60 * 60_000); }); await refresh();
+  expect(strip()).toBe("This session: 0 timed");
+  expect(json()).toContain("Earlier");
+  // Its own session, with no "apart" back to the last one.
+  await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
+  expect(strip()).toBe("This session: 1 timed");
+  expect(listed()[0].props.accessibilityLabel).not.toContain("apart");
+});
+
+describe("the first screen", () => {
+  it("puts the timer, what to do first, this session's numbers and its list in that order, before anything else", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [ended("c", 2, 62), ended("b", 7, 58), ended("a", 12, 60)] };
+    await mount();
+    expect(strip()).toBe("This session: 3 timed, average length 1 min, average apart 5 min, start to start");
+    const tree = json(), order = ["Start", "right away", "Timed", "Spacing is measured start to start", "Timing began", "1:02", "What my doctor told me", "L&D call sheet", "When to call", "CDC, Hear Her"];
+    order.forEach((text) => expect(tree).toContain(text));
+    expect(order.map((text) => tree.indexOf(text))).toEqual(order.map((text) => tree.indexOf(text)).sort((x, y) => x - y));
+    expect(words()).toContain("5:00 apart | 1:02");
+  });
+  it("shows how far along in weeks and days, and when timing began", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [ended("b", 7, 58), ended("a", 12, 60)] };
+    await mount();
+    const { pregnancyProgress } = await import("./timing");
+    const progress = pregnancyProgress("2026-12-10", new Date(start))!;
+    expect(words()).toContain(`${progress.week}w ${progress.day}d`);
+    expect(words()).toMatch(/Timing began \d{1,2}:\d{2}/);
+  });
+  it("keeps rest time off the list: spacing there is start to start", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [ended("b", 7, 58), ended("a", 12, 60)] };
+    await mount();
+    expect(listed().map((row) => row.props.accessibilityLabel)).toEqual([expect.stringMatching(/58 sec long, 5 min apart$/), expect.stringMatching(/1 min long$/)]);
+    expect(json()).not.toMatch(/rest/i);
+  });
+  it("keeps Help one tap away in the header", async () => {
+    setup();
+    await mount();
+    expect(help().props.title).toBe("Help");
+    help().props.onPress();
+    expect(scope.push).toHaveBeenCalledWith("/help");
+  });
+});
+
+describe("the L&D call sheet", () => {
+  it("copies and shares the same plain summary, with what she typed about other symptoms", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [ended("c", 2, 62), ended("b", 7, 58), ended("a", 12, 60)] };
+    await mount();
+    const field = renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === "Other symptoms")!;
+    await act(async () => field.props.onChange("Some fluid"));
+    await act(async () => { button("Copy")[0].props.onPress(); });
+    await act(async () => { button("Share")[0].props.onPress(); });
+    const copied = scope.copy.mock.lastCall![0];
+    expect(scope.share.mock.lastCall![0]).toEqual({ message: copied });
+    expect(copied).toMatch(/^Contraction timing\nPregnancy: \d+ weeks/);
+    expect(copied).toContain("Since then: 3 contractions");
+    expect(copied).toContain("Average apart, start to start: 5 min");
+    expect(copied).toContain("Other symptoms: Some fluid");
+    expect(copied).not.toMatch(/5-1-1|hospital|labor|normal|should/i);
+    expect(scope.toast).toHaveBeenCalledWith("Copied.");
+  });
+  it("still shows what to do first with nothing timed, since some calls come before any math", async () => {
+    setup();
+    await mount();
+    expect(strip()).toBe("This session: 0 timed");
+    expect(words()).toContain("right away or go to the hospital");
+    expect(words()).toContain("Nothing timed in this session yet");
+  });
 });
 
 it("keeps two overlapping contractions in reach, and either can be stopped", async () => {
@@ -189,14 +269,14 @@ it("starts once on a double tap", async () => {
   expect(saves()).toHaveLength(1);
 });
 
-it("shows immediate preterm routing with Help before timer controls, without a timing rule", async () => {
+it("shows immediate preterm routing before the timer's numbers, without a timing rule", async () => {
   setup();
   await mount();
   const all = words();
   expect(all).toContain("Before 37 weeks");
   expect(all).toContain("right away or go to the hospital");
   expect(all).not.toMatch(/5-1-1|wait an hour|you are okay/);
-  expect(JSON.stringify(renderer!.toJSON()).indexOf("right away")).toBeLessThan(JSON.stringify(renderer!.toJSON()).indexOf("What my doctor told me"));
+  expect(json().indexOf("right away")).toBeLessThan(json().indexOf("What my doctor told me"));
   expect(all).toContain("Urgent maternal warning signs, during pregnancy and in the year after delivery.");
   expect(all).toContain("CDC, Hear Her: Urgent Maternal Warning Signs");
   await act(async () => { target("Source: CDC")!.props.onPress(); });
@@ -240,7 +320,7 @@ it("leaves being offline to the one calm line, and still says when something els
   scope.careError = "Could not connect.";
   account.unreachable = true;
   await mount();
-  const notices = () => JSON.stringify(renderer!.toJSON());
+  const notices = () => json();
   expect(notices()).not.toContain("Could not connect.");
   await act(async () => renderer!.unmount());
   account.unreachable = false; account.online = false;
@@ -255,24 +335,21 @@ it("leaves being offline to the one calm line, and still says when something els
 });
 
 
-it("makes Start the most prominent control, with Help secondary and capped at the same 1.5× text", async () => {
+it("makes Start the most prominent control, capped at 1.5× text", async () => {
   setup();
   await mount();
-  const start = target("Start")!, help = button("Open Help")[0];
+  const start = target("Start")!;
   expect(start.props.style.backgroundColor).toBe("clay");
   const label = start.findAll((n) => String(n.type) === "Text")[0];
   expect(label.props.maxFontSizeMultiplier).toBe(1.5);
   expect(label.props.style.fontSize).toBeGreaterThan(40);
-  expect(help.props.secondary).toBe(true);
-  expect(help.props.maxFontSizeMultiplier).toBe(1.5);
-  const tree = JSON.stringify(renderer!.toJSON());
-  expect(tree.indexOf("Start")).toBeLessThan(tree.indexOf("Open Help"));
+  expect(json().indexOf("Start")).toBe(json().search(/Start|right away|Timed/));
 });
 
 it("ships every preterm sign and do-not-wait route", async () => {
   await mount();
-  const text = JSON.stringify(renderer!.toJSON());
-  expect(text.indexOf("Open Help")).toBeLessThan(text.indexOf("Before 37 weeks"));
+  const text = json();
+  expect(text.indexOf("Before 37 weeks")).toBeLessThan(text.indexOf("Spacing is measured"));
   for (const phrase of ["Before 37 weeks", "don’t wait", "cramps with or without diarrhea", "watery, bloody or mucus discharge", "more discharge", "pelvic or lower belly pressure", "constant low, dull backache", "water breaking with a gush or trickle", "right away or go to the hospital"])
     expect(text).toContain(phrase);
 });
