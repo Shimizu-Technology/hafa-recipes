@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callSheet, callSheetText, clockWords, contractionDetail, contractionEndProblem, contractionLimit, currentSession, doctorNote, endChange, isContractionTiming, ownContractions, recentGapLimit, restBefore, runningContractions, runningGap, secondsWords, sessionGap, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps } from "./contractions";
+import { callSheet, callSheetText, clockWords, contractionDetail, contractionEndProblem, contractionLimit, currentSession, doctorNote, endFollowsStops, isContractionTiming, ownContractions, recentGapLimit, restBefore, runningContractions, runningGap, secondsWords, sessionCutOff, sessionGap, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps } from "./contractions";
 import { withSessionAction } from "./session-actions";
 import { contractionGuidance } from "./medical-wording";
 import { optimisticRecord, type BabyRecord } from "./models";
@@ -136,33 +136,38 @@ describe("the L&D call sheet", () => {
   });
 });
 
-describe("changing a contraction's end", () => {
-  const start = at(0), stopped = withSessionAction(row("s", start), { id: "stop1", action: "finish", at: at(1) });
-  const now = new Date(at(10));
-  it("is a new stop after taking back the one standing, since the API keeps the end its stops give", () => {
-    const moved = endChange(stopped, at(0, 45), now);
-    expect(moved).toEqual([{ action: "undo", target: "stop1", at: now.toISOString() }, { action: "finish", at: at(0, 45) }]);
-    // As the API and this phone will both work it out.
-    const after = moved.reduce((record, action, i) => withSessionAction(record, { ...action, id: `n${i}` }), stopped);
-    expect(after.data.end_at).toBe(at(0, 45));
-    expect(endChange(after, null, now)).toEqual([{ action: "undo", target: "n1", at: now.toISOString() }]);
+describe("a session longer than what's loaded", () => {
+  const rows = ownContractions(Array.from({ length: 6 }, (_, i) => row(`r${i}`, at(i * 5), at(i * 5, 50))), "baby");
+  it("is cut off only when the read came back full and the session reaches the oldest one loaded", () => {
+    expect(sessionCutOff(rows, rows, 6, 6)).toBe(true);
+    expect(sessionCutOff(rows, rows, 5, 6)).toBe(false);
+    expect(sessionCutOff(rows, rows.slice(0, 3), 6, 6)).toBe(false);
+    expect(sessionCutOff([], [], 6, 6)).toBe(false);
   });
-  it("needs nothing when the end is unchanged, or was never set with a stop", () => {
-    expect(endChange(stopped, at(1), now)).toEqual([]);
-    expect(endChange(stopped, new Date(at(1)).toISOString().replace("Z", "+00:00"), now)).toEqual([]);
-    expect(endChange(row("plain", start, at(1)), at(0, 30), now)).toEqual([]);
-    expect(endChange(undefined, at(0, 30), now)).toEqual([]);
+  it("then says what it covers instead of when timing began", () => {
+    const text = callSheetText(callSheet(rows, { week: 39, day: 3 }, new Date(at(40)), "UTC", true));
+    expect(text).toContain("Summary covers the last 6 contractions");
+    expect(text).not.toMatch(/Timing began|Since then/);
+    expect(callSheet([], null, new Date(at(0)), "UTC", true).partial).toBe(false);
+  });
+});
+
+describe("changing a contraction's end", () => {
+  const start = at(0), now = new Date(at(10));
+  it("is left alone once it was stopped with the timer, since the API keeps the end its stops give (#887)", () => {
+    expect(endFollowsStops(withSessionAction(row("s", start), { id: "stop1", action: "finish", at: at(1) }))).toBe(true);
+    // A stop taken back still has its actions, and the API still keeps the end they give.
+    expect(endFollowsStops(withSessionAction(withSessionAction(row("s", start), { id: "stop1", action: "finish", at: at(1) }), { id: "u", action: "undo", target: "stop1", at: at(2) }))).toBe(true);
+    expect(endFollowsStops(row("plain", start, at(1)))).toBe(false);
+    expect(endFollowsStops(row("running", start))).toBe(false);
+    expect(endFollowsStops(undefined)).toBe(false);
   });
   it("must end after it starts, and not in the future", () => {
-    expect(contractionEndProblem(stopped, start, at(0, 45), now)).toBe("");
-    expect(contractionEndProblem(stopped, start, null, now)).toBe("");
-    expect(contractionEndProblem(stopped, start, start, now)).toBe("A contraction has to end after it starts.");
-    expect(contractionEndProblem(stopped, at(2), at(1), now)).toBe("A contraction has to end after it starts.");
-    expect(contractionEndProblem(stopped, start, at(20), now)).toBe("That time hasn’t happened yet. Choose an earlier one.");
-  });
-  it("says when the API couldn't keep another change", () => {
-    const full = Array.from({ length: 19 }, (_, i) => i).reduce((record, i) => withSessionAction(record, { id: `u${i}`, action: "undo", target: "x", at: at(1) }), stopped);
-    expect(contractionEndProblem(full, start, at(0, 45), now)).toBe("This one’s end can’t be changed again. You can delete it instead.");
+    expect(contractionEndProblem(start, at(0, 45), now)).toBe("");
+    expect(contractionEndProblem(start, null, now)).toBe("");
+    expect(contractionEndProblem(start, start, now)).toBe("A contraction has to end after it starts.");
+    expect(contractionEndProblem(at(2), at(1), now)).toBe("A contraction has to end after it starts.");
+    expect(contractionEndProblem(start, at(20), now)).toBe("That time hasn’t happened yet. Choose an earlier one.");
   });
 });
 

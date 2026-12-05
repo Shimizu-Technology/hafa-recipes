@@ -6,7 +6,7 @@ import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type M
 import { pendingRecords } from "./outbox";
 
 const scope = vi.hoisted(() => ({ careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
-  copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
+  careOptions: null as unknown, copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Linking: { openURL: scope.open },
   Share: { share: scope.share },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
@@ -25,7 +25,7 @@ vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/feed-timer", () => import("./feed-timer"));
 vi.mock("@/lib/running-feed", () => ({ finishTimer: vi.fn() }));
-vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: pendingRecords(scope.account.state), rows: [], loading: false, error: scope.careError ?? "", refresh: vi.fn() }) }));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => (scope.careOptions = options, { all: pendingRecords(scope.account.state), rows: [], loading: false, error: scope.careError ?? "", refresh: vi.fn() }) }));
 const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   fonts: {}, radii: {}, tap: () => undefined, typeScale: {}, useColors: () => ({ addFill: "clay", onAdd: "white", action: "cocoa" }), useToast: () => scope.toast }));
 vi.mock("@/components/ui", () => ui);
@@ -179,6 +179,43 @@ describe("the first screen", () => {
     help().props.onPress();
     expect(scope.push).toHaveBeenCalledWith("/help");
   });
+});
+
+describe("a long labor", () => {
+  const many = (count: number) => Array.from({ length: count }, (_, i) => ended(`m${i}`, i * 3 + 1, 50));
+  it("reads enough pages for the whole session", async () => {
+    setup();
+    await mount();
+    expect(scope.careOptions).toMatchObject({ kinds: ["contraction"], limit: 500, pages: 5 });
+  });
+  it("says what the summary covers, not when timing began, once the session runs past what's loaded", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: many(500) };
+    await mount();
+    expect(words()).toContain("Summary covers the last 500 contractions");
+    expect(words()).not.toContain("Timing began");
+    await act(async () => { button("Copy")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).toContain("Summary covers the last 500 contractions");
+    expect(scope.copy.mock.lastCall![0]).not.toMatch(/Timing began|Since then/);
+  });
+  it("says when timing began when the whole session is loaded", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: many(499) };
+    await mount();
+    expect(words()).toContain("Timing began");
+    expect(words()).not.toContain("Summary covers");
+  });
+});
+
+it("keeps a second phone's timer to one compact line above this session's numbers", async () => {
+  const b = setup();
+  b.state = { ...b.state, records: [running("mine", 1), running("theirs", 2), ended("before", 8, 60)] };
+  await mount();
+  const line = renderer!.root.findAll((n) => String(n.type) === "View" && n.findAll((m) => m.props.title === "Stop this one").length > 0 && n.props.style?.flexDirection === "row")[0];
+  expect(line.props.style.padding).toBeLessThanOrEqual(12);
+  expect(renderer!.root.findAll((n) => String(n.type) === "Card" && n.findAll((m) => m.props.title === "Stop this one").length > 0)).toEqual([]);
+  const tree = json();
+  expect(tree.indexOf("Another one is still timing")).toBeLessThan(tree.indexOf("Spacing is measured"));
 });
 
 describe("the L&D call sheet", () => {

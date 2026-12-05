@@ -7,7 +7,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
-import { addMutation, baseOf, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { addMutation, baseOf, inheritedFiles, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { preserveFile, removeLocal } from "@/lib/files";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
@@ -34,7 +34,7 @@ import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
 import { babiesFor, babyLabel, caregiverKeeps, choiceFor, fittingChild, stampedDraft, visibilityWord } from "../lib/spaces";
 import { useOpenJournal } from "../lib/use-open-journal";
-import { contractionEndProblem, endChange, secondsWords } from "../lib/contractions";
+import { contractionEndProblem, endFollowsStops, secondsWords } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
   return {
     id: Crypto.randomUUID(),
@@ -267,7 +267,7 @@ export default function Edit() {
     if (d.kind === "sleep" && d.data.end_at && new Date(d.data.end_at) < new Date(d.occurred_at))
       throw Error("Sleep must end after it starts.");
     if (d.kind === "contraction") {
-      const problem = contractionEndProblem(b.records.find((r) => r.id === d.id), d.occurred_at, d.data.end_at);
+      const problem = contractionEndProblem(d.occurred_at, d.data.end_at);
       if (problem) throw Error(problem);
     }
     if (d.kind === "routine" && d.data.enabled && !d.data.reminder_at)
@@ -352,12 +352,7 @@ export default function Edit() {
           const splitChild = pregnancyForVisit(d, b.state.bootstrap!.children, prepared.space_id);
           const split = d.kind === "event" ? splitEvent(snapshotVisit(fit(d), prepared.record.data.due_date_snapshot ?? splitChild?.due_date, splitChild?.birth_date), splitId) : undefined;
           // One change holding both parts: this series can't end unless the next one starts.
-          let saved = addMutation(s, split ? { id: splitId, generation, type: "event_split", series: prepared.record, event: split, from_start: d.event_edit!.original_start, files: [], ...(prepared.base ? { base: prepared.base } : {}) } : prepared);
-          // A contraction stopped with the timer ends where its stops say, so a new end is a new stop, after the save.
-          if (d.kind === "contraction") for (const action of endChange(pendingRecords(s).find((r) => r.id === d.id), prepared.record.data.end_at)) {
-            const actionId = Crypto.randomUUID();
-            saved = addMutation(saved, { id: actionId, generation, type: "session_action", record_id: d.id, action: { ...action, id: actionId } });
-          }
+          const saved = addMutation(s, split ? { id: splitId, generation, type: "event_split", series: prepared.record, event: split, from_start: d.event_edit!.original_start, files: [], ...(prepared.base ? { base: prepared.base } : {}) } : prepared);
           return queueRemovedUploads(s, { ...(importMutation ? addMutation(saved, importMutation) : saved), drafts });
         });
       } catch (failure) {
@@ -701,7 +696,14 @@ export default function Edit() {
           )}
         </>
       )}
-      {draft.kind === "contraction" && (
+      {draft.kind === "contraction" && (endFollowsStops(b.records.find((r) => r.id === draft.id) ?? draft) ? (
+        // Stopped with the timer: its end follows its stops, which this screen can't change safely yet (#887).
+        <View style={{ gap: 4 }}>
+          <Copy kind="small">Ended</Copy>
+          <Copy numeric>{draft.data.end_at ? `${friendlyTime(draft.data.end_at, undefined, b.state.bootstrap!.profile.timezone)} · lasted ${secondsWords((new Date(draft.data.end_at).getTime() - new Date(draft.occurred_at).getTime()) / 1000)}` : "No end time"}</Copy>
+          <Copy kind="small" tone="muted">Changing the end of a timed contraction is coming.</Copy>
+        </View>
+      ) : (
         <>
           <Choice
             label="It has ended"
@@ -724,7 +726,7 @@ export default function Edit() {
             </>;
           })()}
         </>
-      )}
+      ))}
       {draft.kind === "routine" && (
         <>
           <Chips

@@ -4,7 +4,7 @@ import { Share, Text, View, useWindowDimensions } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { callSheet, callSheetLine, callSheetText, clockWords, currentSession, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps, type CallSheet } from "@/lib/contractions";
+import { callSheet, callSheetLine, callSheetText, clockWords, coverage, currentSession, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps, type CallSheet } from "@/lib/contractions";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { cdcWarningSignsLine, cdcWarningSignsSource, cdcWarningSignsUrl, contractionGuidance, contractionSourceUrl, pretermSourceUrl, medlinePretermSourceUrl } from "@/lib/medical-wording";
 import { careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
@@ -22,15 +22,20 @@ import { CallContact } from "@/components/call-contact";
 import { MedicalSource } from "@/components/medical-source";
 import { SyncStatus } from "@/components/sync-status";
 
+/** Contractions read for this screen: a whole long labor, with room to spare. */
+const loadLimit = 500;
 /** One big target, half asleep and mid-contraction: the first tap starts the clock, the next stops it. Each one saves. */
 export default function Contractions() {
   const b = useBaby(), c = useColors(), toast = useToast(), { fontScale, height } = useWindowDimensions(), minute = useMinuteClock(),
+    // An iPhone SE: everything down to this session's list has to fit without scrolling.
+    small = !!height && height < 700,
     [, setExpiryTick] = useState(0),
     timeZone = b.state.bootstrap!.profile.timezone,
     today = profileToday(minute, timeZone),
     child = timingChild(b.state, today),
     childId = child?.id ?? null,
-    care = useTodayCare({ kinds: ["contraction"], limit: 100, child: childId }),
+    // A long labor runs past one page: enough pages for this session's start, its count and its averages.
+    care = useTodayCare({ kinds: ["contraction"], limit: loadLimit, pages: loadLimit / 100, child: childId }),
     rows = ownContractions(care.all, childId),
     // Always ticking: the last hour keeps moving after a stop, as older ones drop out of it.
     tickNow = useSecondClock(true),
@@ -42,7 +47,8 @@ export default function Contractions() {
     // Timed together, with a break of over 2 hours between sessions. Only this one is counted and averaged.
     session = currentSession(rows, now),
     earlier = sessions(rows).slice(session.length ? 1 : 0),
-    sheet = callSheet(session, progress, now, timeZone),
+    cutOff = sessionCutOff(rows, session, care.all.length, loadLimit),
+    sheet = callSheet(session, progress, now, timeZone, cutOff),
     // On her partner's phone, timing for her: "Kami's contractions", and the guidance about her. Only when that's
     // been said; until then, everyday words.
     family = useLaborFamily(child), support = family.support,
@@ -85,9 +91,9 @@ export default function Contractions() {
   return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back
     action={<HeaderAction title="Help" onPress={() => router.push("/help")} />}>
     {/* The timer, what to do before any math, and this session's numbers, together on the first screen. */}
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: small ? 8 : 12 }}>
       <PressTarget accessibilityRole="button" accessibilityLabel={running ? [`Stop. Timing, ${elapsed}, started ${friendlyTime(running.occurred_at, minute, timeZone)}`, subline].filter(Boolean).join(". ") : subline ? `Start. ${subline}` : "Start"} accessibilityHint="Saves straight away" onPress={() => void toggle()}
-        style={{ minHeight: height && height < 700 ? 140 : 172, borderRadius: radii.card, alignItems: "center", justifyContent: "center", gap: 4, padding: 16, backgroundColor: c.addFill }}>
+        style={{ minHeight: small ? 140 : 172, borderRadius: radii.card, alignItems: "center", justifyContent: "center", gap: 4, padding: 16, backgroundColor: c.addFill }}>
         <Text key={fontScale} maxFontSizeMultiplier={1.5} style={{ fontFamily: fonts.display, fontSize: 48, lineHeight: 56, color: c.onAdd }}>{running ? "Stop" : "Start"}</Text>
         {!!running && <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 22, lineHeight: 28, color: c.onAdd, fontVariant: ["tabular-nums"] }}>{elapsed}</Text>}
         {!!subline && <Text key={`s:${fontScale}`} maxFontSizeMultiplier={1.3} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.onAdd, textAlign: "center", fontVariant: ["tabular-nums"] }}>{subline}</Text>}
@@ -95,23 +101,25 @@ export default function Contractions() {
       {/* Some calls come before any timing: this never waits on the numbers below it. */}
       {!!guidance && <Notice>{guidance}</Notice>}
       <SyncStatus />
-      {others.map((row) => <Card key={row.id} tone="soft">
-        <Copy kind="label">Another one is still timing</Copy>
-        <Copy numeric kind="small" tone="muted">{`Started ${friendlyTime(row.occurred_at, minute, timeZone)} · ${secondsWords((now.getTime() - new Date(row.occurred_at).getTime()) / 1000)}`}</Copy>
+      {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}
+      {others.map((row) => <View key={row.id} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, padding: 10, borderRadius: radii.card, backgroundColor: c.tile }}>
+        <View style={{ flex: 1, minWidth: 140 }}>
+          <Copy kind="label">Another one is still timing</Copy>
+          <Copy numeric kind="small" tone="muted">{`Started ${friendlyTime(row.occurred_at, minute, timeZone)} · ${secondsWords((now.getTime() - new Date(row.occurred_at).getTime()) / 1000)}`}</Copy>
+        </View>
         <Button secondary title="Stop this one" onPress={() => void stop(row)} />
-      </Card>)}
+      </View>)}
       <StatStrip stats={sessionStats(session)} />
       <Copy kind="small" tone="muted">Spacing is measured start to start</Copy>
       {/* Being offline already has its one calm line, up top. */}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
-      <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12, marginTop: 4 }}>
-        <Copy kind="label">This session</Copy>
+      {/* One line: when this session began, and how far along. */}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 12, marginTop: 4 }}>
+        <Copy numeric kind="label">{!session.length ? "This session" : cutOff ? coverage(session.length) : `Timing began ${sheet.began}`}</Copy>
         {!!progress && <Copy numeric kind="small" tone="muted">{weeksDays(progress)}</Copy>}
       </View>
-      {session.length ? <>
-        <Copy numeric kind="small" tone="muted">{`Timing began ${sheet.began}`}</Copy>
-        <Grouped separatorInset={16}>{withGaps(session).slice(0, 30).map(listed)}</Grouped>
-      </> : <Copy kind="small" tone="muted">Tap Start when one begins, and Stop when it ends.</Copy>}
+      {session.length ? <Grouped separatorInset={16}>{withGaps(session).slice(0, 30).map(listed)}</Grouped>
+        : <Copy kind="small" tone="muted">Tap Start when one begins, and Stop when it ends.</Copy>}
     </View>
     {older.length > 0 && <Section title="Earlier">
       {older.map((one) => <View key={one[0].id} style={{ gap: 8 }}>
@@ -173,7 +181,7 @@ function CallSheetCard({ sheet, delivery }: { sheet: CallSheet; delivery?: Retur
   return <Section title="L&D call sheet">
     <Card>
       {!!sheet.progress && <Copy numeric kind="label">{weeksDays(sheet.progress)}</Copy>}
-      <Copy numeric kind="small">{sheet.began ? `Timing began ${sheet.began}` : "Nothing timed in this session yet"}</Copy>
+      <Copy numeric kind="small">{sheet.partial ? coverage(count) : sheet.began ? `Timing began ${sheet.began}` : "Nothing timed in this session yet"}</Copy>
       {count > 0 && <Copy numeric kind="small">{[`${count} timed`, averageSeconds === undefined ? "" : `about ${secondsWords(averageSeconds)} long`,
         averageApart === undefined ? "" : `about ${secondsWords(averageApart)} apart, start to start`].filter(Boolean).join(" · ")}</Copy>}
       {sheet.recent.length > 0 && <View style={{ gap: 2 }}>

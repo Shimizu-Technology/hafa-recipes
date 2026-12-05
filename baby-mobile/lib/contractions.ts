@@ -1,5 +1,5 @@
-import type { BabyRecord, SessionAction } from "./models";
-import { instant, newestFirst } from "./feed-reducer";
+import type { BabyRecord } from "./models";
+import { newestFirst } from "./feed-reducer";
 import { friendlyTime } from "./care-format";
 
 /** A contraction nobody stopped isn't still going after this long. It stays saved, with no end. */
@@ -107,11 +107,13 @@ export function contractionDetail(row: BabyRecord, now = new Date()) {
 }
 
 /** What to read out on the phone to labor and delivery: the measurements, newest first, and nothing about what they mean. */
-export function callSheet(session: readonly BabyRecord[], progress: { week: number; day: number } | null | undefined, now = new Date(), timeZone?: string | null) {
+export function callSheet(session: readonly BabyRecord[], progress: { week: number; day: number } | null | undefined, now = new Date(), timeZone?: string | null, partial = false) {
   const gaps = withGaps(session);
   return {
     progress: progress ?? null,
-    began: session.length ? friendlyTime(session[session.length - 1].occurred_at, now, timeZone) : "",
+    // When the session runs past what's loaded, its start isn't known, so it isn't given.
+    began: session.length && !partial ? friendlyTime(session[session.length - 1].occurred_at, now, timeZone) : "",
+    partial: partial && session.length > 0,
     stats: sessionStats(session),
     recent: gaps.slice(0, 5).map(({ record, seconds, apart }) => ({ id: record.id, at: friendlyTime(record.occurred_at, now, timeZone), seconds, apart })),
   };
@@ -120,6 +122,14 @@ export type CallSheet = ReturnType<typeof callSheet>;
 /** One line about one contraction, for the call. */
 export const callSheetLine = ({ at, seconds, apart }: CallSheet["recent"][number]) =>
   [at, seconds === undefined ? "no end time" : `${secondsWords(seconds)} long`, apart === undefined ? "" : `${secondsWords(apart)} apart`].filter(Boolean).join(", ");
+/** What a summary of a session longer than what's loaded says instead of when timing began. */
+export const coverage = (count: number) => `Summary covers the last ${count} contractions`;
+/**
+ * Whether this session may have begun before the oldest one loaded: the read came back full and the session reaches its
+ * end. Its count, averages and start then cover only what's loaded.
+ */
+export const sessionCutOff = (newestFirst: readonly BabyRecord[], session: readonly BabyRecord[], loaded: number, limit: number) =>
+  loaded >= limit && session.length > 0 && session[session.length - 1].id === newestFirst[newestFirst.length - 1]?.id;
 /** The same plain text for Copy and for Share. */
 export function callSheetText(sheet: CallSheet, symptoms = "") {
   const { count, averageSeconds, averageApart } = sheet.stats;
@@ -127,7 +137,7 @@ export function callSheetText(sheet: CallSheet, symptoms = "") {
     "Contraction timing",
     sheet.progress && `Pregnancy: ${sheet.progress.week} weeks${sheet.progress.day ? ` ${sheet.progress.day} day${sheet.progress.day === 1 ? "" : "s"}` : ""}`,
     sheet.began && `Timing began: ${sheet.began}`,
-    count ? `Since then: ${count} contraction${count === 1 ? "" : "s"}` : "No contractions timed yet",
+    sheet.partial ? coverage(count) : count ? `Since then: ${count} contraction${count === 1 ? "" : "s"}` : "No contractions timed yet",
     averageSeconds !== undefined && `Average length: ${secondsWords(averageSeconds)}`,
     averageApart !== undefined && `Average apart, start to start: ${secondsWords(averageApart)}`,
     sheet.recent.length > 0 && `Last ${sheet.recent.length}, newest first:\n${sheet.recent.map(callSheetLine).join("\n")}`,
@@ -136,27 +146,15 @@ export function callSheetText(sheet: CallSheet, symptoms = "") {
 }
 
 /**
- * The stops that move a contraction's end. Once it was stopped with the timer, its end follows only its stops (the API
- * keeps the end they give over a saved one), so each stop still standing is taken back and one is added at the new time.
- * One never stopped that way keeps its end in what's saved, and needs none.
+ * Once stopped with the timer, a contraction's end follows only its stops: the API keeps the end they give over a
+ * saved one. So its end can't be edited here yet (#887). One logged without the timer keeps its end in what's saved.
  */
-export function endChange(record: BabyRecord | undefined, end: string | null | undefined, now = new Date()): Omit<SessionAction, "id">[] {
-  const actions = record?.data.session_actions;
-  if (!actions?.length) return [];
-  const was = record!.data.end_at;
-  if (was && end ? instant(was) === instant(end) : !was && !end) return [];
-  const undone = new Set(actions.flatMap((action) => action.action === "undo" && action.target ? [action.target] : [])),
-    standing = actions.filter((action) => action.action === "finish" && !undone.has(action.id));
-  return [...standing.map((action) => ({ action: "undo" as const, target: action.id, at: now.toISOString() })), ...(end ? [{ action: "finish" as const, at: end }] : [])];
-}
-/** The API keeps up to 20 stops and take-backs on one contraction. */
-const actionLimit = 20;
+export const endFollowsStops = (record: Pick<BabyRecord, "data"> | undefined) => !!record?.data.session_actions?.length;
 /** Why a contraction's edited times can't be saved, or nothing. */
-export function contractionEndProblem(record: BabyRecord | undefined, start: string, end: string | null | undefined, now = new Date()) {
+export function contractionEndProblem(start: string, end: string | null | undefined, now = new Date()) {
   if (!end) return "";
   if (time(end) <= time(start)) return "A contraction has to end after it starts.";
   if (time(end) > now.getTime() + 60_000) return "That time hasn’t happened yet. Choose an earlier one.";
-  if ((record?.data.session_actions?.length ?? 0) + endChange(record, end, now).length > actionLimit) return "This one’s end can’t be changed again. You can delete it instead.";
   return "";
 }
 
