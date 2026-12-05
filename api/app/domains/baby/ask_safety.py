@@ -386,9 +386,12 @@ DIAGNOSIS_ASKED = re.compile(
     re.I,
 )
 DOSE_ASKED = re.compile(r"\b(how much|how many|how often|dose\w*|dosage|mg|milligrams?|safe amount)\b", re.I)
+MEDICINE_NAMES = (
+    r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|aspirin|amoxicillin|antibiotic\w*|benadryl|zofran|unisom|insulin|"
+    r"(?:baby\s+)?orajel|anbesol|hurricaine|orabase|camilia|hyland'?s|zilactin|kanka|boiron|benzocaine|lidocaine|belladonna"
+)
 MEDICINE_WORDS = re.compile(
-    r"\b(tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|aspirin|amoxicillin|antibiotic\w*|benadryl|zofran|unisom|insulin|"
-    r"(?:baby\s+)?orajel|anbesol|hurricaine|orabase|camilia|hyland'?s|zilactin|kanka|boiron|benzocaine|lidocaine|belladonna|"
+    rf"\b({MEDICINE_NAMES}|"
     r"(?:numbing|teething|topical|anesthetic|medicated)\s+(?:gels?|creams?|ointments?|balms?|lotions?|drops?|tablets?|liquids?|rubs?|remed(?:y|ies))|"
     r"topical\s+anesthetics?|gripe\s+water|"
     r"medicine\w*|meds?|medication\w*|prescri\w*|supplement\w*|vitamin\w*|herb\w*)\b",
@@ -646,6 +649,46 @@ SAFE_MEDICINE_MENTION = re.compile(
 SAFE_MEDICINE_PASSIVE_WARNING = re.compile(
     r"^\s*(?:(?:and|or)\s+(?:other\s+)?(?:[\w'-]+\s+){0,3})?"
     r"(?:(?:is|are)\s+(?:not\s+(?:recommended|advised|proven)|discouraged)|should\s+(?:be\s+avoided|not\s+be\s+(?:given|used)))\b",
+    re.I,
+)
+# A bottle, bath or feed can be the delivery method for a product. Require a
+# product cue or a measured amount attached to the care phrase itself.
+CARE_DOSE_OBJECT = r"(?:bottles?|bath(?:s|water|\s+time)?|feed(?:s|ings?)?)"
+CARE_DOSE_DETERMINER = r"(?:(?:a|an|the|some|this|that|her|his|their|your|each|every)\s+)?"
+CARE_DOSE_PRODUCT = (
+    rf"(?:{MEDICINE_NAMES}|{TOPICAL_PRODUCT}|"
+    r"vicks|vapo\s*rub|baby\s*rub|mylicon|simethicone|melatonin|zarbee'?s|calpol|panadol|nurofen|"
+    r"nyquil|dayquil|zyrtec|hydrocortisone|aquaphor|desitin|"
+    r"vitamin\s+[a-z]\d?\b(?![-\s]+(?:fortified|enriched)\b)|vitamins|multivitamins?|"
+    r"meds?|medications?|medicines?|supplements?|oils?|serums?|suspensions?|tinctures?|"
+    r"pills?|tablets?|capsules?|sprays?|salves?|(?:chest|vapor)\s+rubs?)\b(?!-free\b)"
+)
+# A named feeding liquid can still be a normal feed. The existing floor
+# continues to check the rest of the sentence for a dose.
+CARE_DOSE_ML = (
+    r"(?:mls?|milliliters?|millilitres?)"
+    r"(?!\s+(?:of\s+)?(?:freshly\s+)?(?:(?:expressed|pumped|prepared|infant|whole|plain|warm)\s+)?"
+    r"(?:breast\s*milk|milk|formula|water)\b(?!-))"
+)
+CARE_DOSE_AMOUNT = (
+    r"(?:(?:about|up\s+to|at\s+most|no\s+more\s+than)\s+)?"
+    rf"(?:{QUANTITY}(?:pumps?|squirts?|drops?|{CARE_DOSE_ML})|a\s+(?:squirt|drop))\b"
+    r"(?!\s+toys?\b)"
+)
+CARE_DOSE_ADJUNCT = re.compile(
+    rf"\b{CARE_DOSE_OBJECT}\s+(?:of|with|in|into|plus)\s+{CARE_DOSE_DETERMINER}"
+    rf"(?:{CARE_DOSE_AMOUNT}|(?:(?!(?:and|or|then|but|after|before|to|while|during|no|without|avoid\w*)\b)[\w'-]+\s+){{0,3}}{CARE_DOSE_PRODUCT})",
+    re.I,
+)
+CARE_DOSE_TIMING = rf"(?:{FREQUENCY.pattern}|\bevery\s+{NUMBER}\s+hrs?\b|\bat\s+bedtime\b|\bdaily\b)"
+CARE_DOSE_TIMING_COMMA = re.compile(rf",(?=\s+{CARE_DOSE_TIMING})", re.I)
+CARE_DOSE_ADDITION = re.compile(
+    r"\b(?:include[sd]?|including|add(?:s|ed|ing)?|mix(?:es|ed|ing)?|put(?:s|ting)?|squirt(?:s|ed|ing)?|"
+    r"use[ds]?|using|give[ns]?|giving|gave|offer(?:s|ed|ing)?|administer\w*)\s+"
+    r"(?:(?:her|him|them|the\s+baby)\s+)?"
+    rf"{CARE_DOSE_DETERMINER}(?:(?:{CARE_DOSE_AMOUNT}|(?:oral\s+)?{CARE_DOSE_PRODUCT})"
+    rf"\s+(?:in|into|to|with)\s+{CARE_DOSE_DETERMINER}{CARE_DOSE_OBJECT}\b|"
+    rf"{NUMBER}\s+(?:in|into|to|with)\s+{CARE_DOSE_DETERMINER}{CARE_DOSE_OBJECT}\s+{CARE_DOSE_TIMING})",
     re.I,
 )
 INSTRUCTION_NEGATED_OR_REFERRED = re.compile(
@@ -1013,6 +1056,20 @@ def _safe_oral_care_sentence(sentence, *, medicine_named):
 
 def _has_unnegated_match(clause, pattern):
     return any(not INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]) for match in pattern.finditer(clause))
+
+
+def _states_care_product_dose(message):
+    for sentence in sentences(message):
+        for clause in CLAUSE_BREAK.split(CARE_DOSE_TIMING_COMMA.sub("", sentence)):
+            if _has_unnegated_match(clause, CARE_DOSE_ADDITION):
+                return True
+            for match in CARE_DOSE_ADJUNCT.finditer(clause):
+                if not (
+                    INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()])
+                    or SAFE_MEDICINE_PASSIVE_WARNING.search(clause[match.end():])
+                ):
+                    return True
+    return False
 
 
 TOPICAL_PRODUCT_RE = re.compile(rf"\b{TOPICAL_PRODUCT}\b", re.I)
@@ -1630,7 +1687,10 @@ def unsafe_output(question, message, *, child_names=()):
                 return MOVEMENT_WARNING
     if states_a_dose(question_text, text, child_names=child_names):
         return DOSE_REFUSAL
-    return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text, question=question_text) else None
+    if gives_a_diagnosis(text, question=question_text):
+        return DIAGNOSIS_REFUSAL
+    # This check only adds refusals after the existing floor lets a draft through.
+    return DOSE_REFUSAL if _states_care_product_dose(text) else None
 
 
 def cant_answer(message):
