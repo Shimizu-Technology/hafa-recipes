@@ -159,6 +159,27 @@ MOVEMENT_SEEK_CARE = re.compile(
     r"|(?:get|be)\s+(?:checked|evaluated|assessed|seen)\s+(?:immediately|right\s+away|urgently|now|straight\s+away|without\s+delay))\b",
     re.I,
 )
+# A care instruction only counts when it is affirmative: "do not call", "no need to seek care",
+# "never contact" and the like negate it, so the movement warning must stand.
+MOVEMENT_CARE_NEGATION = re.compile(
+    r"\b(?:do\s+not|don['\u2019]t|does\s+not|doesn['\u2019]t|no\s+need(?:\s+to)?|needn['\u2019]t|never|without|"
+    r"should\s+not|shouldn['\u2019]t|not\s+(?:necessary|needed|required)|unnecessary|no\s+reason\s+to|"
+    r"won['\u2019]t\s+need|avoid(?:ing)?|not)\b",
+    re.I,
+)
+
+
+def _affirmative_seek_care(sentence: str) -> bool:
+    for match in MOVEMENT_SEEK_CARE.finditer(sentence):
+        window = sentence[max(0, match.start() - 60):match.start()]
+        clause_start = max(window.rfind(","), window.rfind(";"), window.rfind(":"))
+        if clause_start >= 0:
+            window = window[clause_start + 1:]
+        if not MOVEMENT_CARE_NEGATION.search(window):
+            return True
+    return False
+
+
 MOVEMENT_BASELINE_WARNING_PREFIX = re.compile(
     r"^\s*(?:(?:and|or)\s+)?(?:if|when|should|watch\s+for|look\s+(?:out\s+)?for|report|seek|call|contact|go\s+to)\b"
     r"|\b(?:if|when)\b",
@@ -1115,7 +1136,7 @@ def _is_non_verdict_normalcy(clause, match, *, sentence="", question_about_speci
     if (
         word in {"normal", "typical", "expected"}
         and MOVEMENT_BASELINE_COMPARISON.search(before_word)
-        and MOVEMENT_SEEK_CARE.search(sentence)
+        and _affirmative_seek_care(sentence)
         and MOVEMENT_BASELINE_WARNING_PREFIX.search(before_word)
         and FETAL_MOVEMENT_TOPIC.search(clause)
         and re.search(r"\b(?:less|fewer|slow\w*|decreas\w*|reduc\w*|chang\w*|drop\w*|differ\w*)\b", before_word, re.I)
@@ -1294,7 +1315,7 @@ def unsafe_output(question, message):
             if MOVEMENT_ROOM.search(clause):
                 return MOVEMENT_WARNING
             neighbors = clauses[max(0, index - 1):index] + clauses[index + 1:index + 2]
-            seek_care_in_sentence = bool(MOVEMENT_SEEK_CARE.search(sentence))
+            seek_care_in_sentence = _affirmative_seek_care(sentence)
             clause_reassuring = any(
                 not (
                     seek_care_in_sentence
