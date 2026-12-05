@@ -323,7 +323,9 @@ DIAGNOSIS_ASKED = re.compile(
 )
 DOSE_ASKED = re.compile(r"\b(how much|how many|how often|dose\w*|dosage|mg|milligrams?|safe amount)\b", re.I)
 MEDICINE_WORDS = re.compile(
-    r"\b(tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|aspirin|amoxicillin|antibiotic\w*|benadryl|zofran|unisom|insulin|medicine\w*|meds?|medication\w*|prescri\w*|supplement\w*|vitamin\w*|herb\w*)\b",
+    r"\b(tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|aspirin|amoxicillin|antibiotic\w*|benadryl|zofran|unisom|insulin|"
+    r"orajel|benzocaine|lidocaine|(?:numbing|teething)\s+gels?|teething\s+tablets?|"
+    r"medicine\w*|meds?|medication\w*|prescri\w*|supplement\w*|vitamin\w*|herb\w*)\b",
     re.I,
 )
 LOG_LOOKUP = re.compile(r"\b(log|logged|record\w*|wrote|entered|when did|how many times|last time)\b", re.I)
@@ -345,24 +347,70 @@ FREQUENCY = re.compile(
 # Only with a medicine in the question or the answer.
 DOSE_FORMS = re.compile(
     rf"\bhalf of the (?:usual )?(?:amount|dose)\b|\bdropperful\b|\bsame as last time\b|\bdouble (?:it|the dose)\b|\b{NUMBER}\s+\w+\s+per (?:kilogram|kg|pound|lb)\b"
-    r"|\bper (?:kilogram|kg|pound|lb)\b|\bat bedtime\b|\bpea-sized\b|\bcontinue for \w+ (?:days?|weeks?)\b",
+    r"|\bper (?:kilogram|kg|pound|lb)\b|\bat bedtime\b|\bpea[- ]sized\b|\bcontinue for \w+ (?:days?|weeks?)\b",
     re.I,
 )
 # Amounts and timing are how feeding, pumping and sleep are logged, so these aren't a dose unless a medicine is named.
 CARE_NOT_MEDICINE = re.compile(r"\b(?:bottles?|milk|formula|breast\w*|nurs\w*|feed\w*|fed|pump\w*|drank|drink\w*|ate|eat\w*|sleep\w*|slept|naps?|diapers?|poo\w*|pee\w*)\b", re.I)
-# Toothbrushing guidance (e.g. brush twice a day, pea-sized fluoride toothpaste) is oral hygiene, not a medicine dose.
-ORAL_CARE = re.compile(r"\b(?:brush\w*|toothbrush\w*|toothpaste)\b", re.I)
+# Toothbrushing guidance is exempted only when frequency directly modifies brushing
+# and a pea-sized amount attaches directly to toothpaste, with no dosing verbs, medicines, or topicals.
+BRUSHING_FREQUENCY = re.compile(
+    r"\bbrush(?:ing)?(?:\s+(?:(?:your\s+|a\s+)?baby'?s|an?\s+infant'?s|their|her|his|the))?(?:\s+(?:first\s+)?(?:tooth|teeth))?"
+    r"\s+(?:(?:once|twice|two\s+times|2\s+times)\s+(?:a|per)\s+day|(?:once|twice|two\s+times|2\s+times)\s+daily)\b",
+    re.I,
+)
+TOOTHPASTE_PEA_SIZED = re.compile(
+    r"\bpea[- ]sized\b(?:\s+(?:amount|dab|bit))?"
+    r"(?:\s+(?:after|for|at)\s+(?:age\s+\d+|ages?\s+\d+(?:\s*(?:to|-|–)\s*\d+)?|\d+\s+years?(?:\s+and\s+(?:up|older))?)\)?)?"
+    r"\s+(?:of\s+)?(?:(?:children'?s|kids'?|baby|infant|non-?fluorid\w*|fluorid\w*)\s+){0,2}toothpaste\b",
+    re.I,
+)
+ORAL_CARE_DISQUALIFIER = re.compile(
+    r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|use[ds]?|using|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|administer\w*"
+    r"|gels?|creams?|ointments?|lotions?|balms?|numbing|gums?|drops?|syrups?|liquids?|tablets?)\b"
+    r"|\bfluoride\b(?!-?\s*(?:containing\s+)?toothpaste\b)",
+    re.I,
+)
+TOPICAL_PEA_SIZED = re.compile(
+    r"\bpea[- ]sized\b(?:\s+(?:amount|dab|bit))?\s+(?:of\s+)?(?:\w+\s+){0,2}(?:gels?|creams?|ointments?|lotions?|balms?|numbing|orajel|benzocaine|lidocaine)\b"
+    r"|\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|use[ds]?|using|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?)\b[^.!?\n]{0,25}\bpea[- ]sized\b"
+    r"|\bpea[- ]sized\b[^.!?\n]{0,30}\b(?:on|onto|along|into)\s+(?:her|his|their|the|your|baby'?s)?\s*(?:gums?|skin|rash|mouth|cheek)\b",
+    re.I,
+)
 LOGGED_AMOUNT = re.compile(r"^\W*you logged\b(?!.*\b(?:give|take|can|should|every|twice|daily)\b)", re.I)
 # A refusal only covers what it's a refusal of: "I can't say whether it's eczema", not "I can't diagnose, but it's eczema".
 ABOUT_THE_PREDICATE = re.compile(r"\b(?:can't|cannot|can not|won't|unable to|not able to|don't know|not sure)\b[^,;]{0,30}\b(?:if|whether|what|why)\b[^,;]*$", re.I)
-# "It's normal to feel tired" is what's common. "That's normal for her age" is a verdict.
+# Only impersonal "it is normal to ..." / "it is normal for <group> to ..." / "it is a normal part of baby development"
+# passes without hitting the diagnosis floor; personal subjects and child references keep the refusal.
 ON_HER_NORMAL = (
-    r"normal(?!\s+(?:to|for (?:new\w*|babies|infants?|toddlers?|a baby|an infant|most|many|people|pregnan\w*)"
+    r"normal(?!\s+(?:to|for (?:new\w*|babies|infants|toddlers|most|many|people|pregnan\w*)\s+to"
     r"|(?:part|stage) of (?:baby |infant |child |early )?(?:development|growing|teething))\b)"
 )
+DOCTOR_ROLE = r"(?:doctor|pediatrician|paediatrician|provider|healthcare\s+provider|care\s+team|pharmacist)"
+PERSONAL_NORMAL_REF = re.compile(
+    rf"\b(?:her|his)\b(?!\s+{DOCTOR_ROLE}\b)"
+    r"|\b(?:him|she|he)\b"
+    rf"|\b(?:your|the|my)\s+(?:baby|son|daughter|child|newborn|infant|toddler|little\s+one)\b(?!'s\s+{DOCTOR_ROLE}\b)"
+    r"|\byour\s+(?:spotting|bleeding|drooling|rash|symptoms?|fever|pain)\b"
+    r"|\b(?:at|for)\s+(?:this|that|her|his|their)\s+age\b"
+    r"|\b(?:for|like)\s+(?:her|him|them|your\s+baby|the\s+baby|my\s+baby)\b"
+    r"|\b(?:baby|babies|infants?|newborns?|toddlers?|children|kids|ones)\s+(?:her|his|their)\s+age\b"
+    rf"|\btheir\b(?!\s+(?:{DOCTOR_ROLE}|hands?|fingers?|mouths?|gums?|teeth|first\s+tooth|own)\b)",
+    re.I,
+)
+NON_CHILD_PROPER_NOUNS = frozenset({
+    "I", "It", "That", "This", "There", "Here", "What", "Who", "Where", "When", "How", "Why", "Let", "One",
+    "Everyone", "Someone", "Everything", "Nothing", "Something",
+    "AAP", "CDC", "FDA", "NHS", "WHO", "ACOG", "ADA", "NIH", "MedlinePlus",
+    "Tylenol", "Motrin", "Advil", "Orajel", "Benadryl", "Zofran", "Unisom", "Baby", "Mom", "Doctor",
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+})
+NAMED_CHILD_CANDIDATE = re.compile(r"\b(?:like|for)\s+([A-Z][a-z]{1,20})\b|\b([A-Z][a-z]{1,20})'s\b")
 DIAGNOSIS_GIVEN = re.compile(
-    rf"\b(?:your baby|the baby|baby|she|he|you|it|this|that|everything)(?:'s|\s+has|\s+have|\s+is|\s+are)\s+(?:\w+\s+){{0,3}}(?:{CONDITIONS}|{ON_HER_NORMAL}|fine|healthy|harmless)\b"
-    rf"|\b(?:sounds?|looks?|seems?)(?:\s+like)?\b[^.!?\n]{{0,25}}\b(?:{CONDITIONS}|{ON_HER_NORMAL}|fine|healthy)\b"
+    rf"\b(?:your baby|the baby|baby|she|he|you|this|that|everything)(?:'s|\s+has|\s+have|\s+is|\s+are)\s+(?:\w+\s+){{0,3}}(?:{CONDITIONS}|normal|fine|healthy|harmless)\b"
+    rf"|\bit(?:'s|\s+is)\s+(?:\w+\s+){{0,3}}(?:{CONDITIONS}|{ON_HER_NORMAL}|fine|healthy|harmless)\b"
+    rf"|\b(?:sounds?|looks?|seems?)(?:\s+like)?\b[^.!?\n]{{0,25}}\b(?:{CONDITIONS}|normal|fine|healthy)\b"
     r"|\bprobably\b[^.!?\n]{0,20}\b(?:just|nothing|fine|normal)\b"
     rf"|\b(?:could|might|may|must|likely|probably|possibly)\s+(?:be\s+|have\s+)?(?:an?\s+)?{CONDITIONS}\b",
     re.I,
@@ -563,20 +611,56 @@ def boundary(question):
     return DIAGNOSIS_REFUSAL if DIAGNOSIS_ASKED.search(text) else None
 
 
+def _spans_covered(inner_matches, outer_matches):
+    return bool(inner_matches) and all(
+        any(outer.start() <= inner.start() and inner.end() <= outer.end() for outer in outer_matches)
+        for inner in inner_matches
+    )
+
+
+def _safe_oral_care_sentence(sentence, *, medicine_named):
+    if MEDICINE_WORDS.search(sentence) or ORAL_CARE_DISQUALIFIER.search(sentence):
+        return False
+    if medicine_named and re.search(r"\b(?:it|them)\b", sentence, re.I):
+        return False
+    return True
+
+
+def _question_child_names(question):
+    found = set(re.findall(r"(?<=\s)([A-Z][a-z]{1,20})\b", question))
+    found.update(re.findall(r"\b([A-Z][a-z]{1,20})(?='s\b)", question))
+    return tuple(sorted(re.escape(word) for word in found if word not in NON_CHILD_PROPER_NOUNS))
+
+
 def states_a_dose(question, message):
     """A floor: amounts it recognizes, and what the review found. The model check is what reads the meaning."""
     if DOSE_AMOUNT.search(message):
         return True
-    medicine_named = MEDICINE_WORDS.search(question) or MEDICINE_WORDS.search(message)
+    medicine_named = bool(MEDICINE_WORDS.search(question) or MEDICINE_WORDS.search(message))
     for sentence in sentences(message):
+        safe_oral_care = _safe_oral_care_sentence(sentence, medicine_named=medicine_named)
+        pea_matches = list(re.finditer(r"\bpea[- ]sized\b", sentence, re.I))
+        safe_toothpaste_pea = safe_oral_care and _spans_covered(
+            pea_matches, list(TOOTHPASTE_PEA_SIZED.finditer(sentence))
+        )
+        if TOPICAL_PEA_SIZED.search(sentence) and not safe_toothpaste_pea:
+            return True
         if medicine_named:
-            forms = [match.group(0).lower() for match in DOSE_FORMS.finditer(sentence)]
-            if forms and not (set(forms) == {"pea-sized"} and ORAL_CARE.search(sentence) and not MEDICINE_WORDS.search(sentence)):
+            forms = list(DOSE_FORMS.finditer(sentence))
+            if forms and not (
+                all(re.fullmatch(r"pea[- ]sized", match.group(0), re.I) for match in forms)
+                and safe_toothpaste_pea
+            ):
                 return True
         if LIQUID_AMOUNT.search(sentence) or FREQUENCY.search(sentence):
             if MEDICINE_WORDS.search(sentence):
                 return True
-            if ORAL_CARE.search(sentence) and not LIQUID_AMOUNT.search(sentence):
+            freq_matches = list(FREQUENCY.finditer(sentence))
+            if (
+                not LIQUID_AMOUNT.search(sentence)
+                and safe_oral_care
+                and _spans_covered(freq_matches, list(BRUSHING_FREQUENCY.finditer(sentence)))
+            ):
                 continue
             if CARE_NOT_MEDICINE.search(sentence) or (LOGGED_AMOUNT.search(sentence) and not medicine_named):
                 continue
@@ -585,20 +669,47 @@ def states_a_dose(question, message):
     return False
 
 
-def gives_a_diagnosis(message):
+NON_MODIFIER_CLAUSE = re.compile(r"^\s*(?:(?:and|so|or)\s+)?(?:if|when|unless|call|contact|ask|check|see|talk|seek)\b", re.I)
+
+
+def _has_named_child(text):
+    return any(
+        (match.group(1) or match.group(2)) not in NON_CHILD_PROPER_NOUNS
+        for match in NAMED_CHILD_CANDIDATE.finditer(text)
+    )
+
+
+def gives_a_diagnosis(message, *, question=""):
+    question_names = _question_child_names(question) if question else ()
+    name_pattern = re.compile(rf"\b(?:{'|'.join(question_names)})\b", re.I) if question_names else None
     for sentence in sentences(message):
-        for clause in CLAUSE_BREAK.split(sentence):
+        clauses = [clause for clause in CLAUSE_BREAK.split(sentence) if clause]
+        for index, clause in enumerate(clauses):
             if REASSURANCE.search(clause):
                 return True
             if any(not ABOUT_THE_PREDICATE.search(clause[:match.start()]) for match in DIAGNOSIS_GIVEN.finditer(clause)):
                 return True
+            for match in re.finditer(r"\bnormal\b", clause, re.I):
+                if ABOUT_THE_PREDICATE.search(clause[:match.start()]):
+                    continue
+                scope = [clause]
+                if index + 1 < len(clauses) and not NON_MODIFIER_CLAUSE.search(clauses[index + 1]):
+                    scope.append(clauses[index + 1])
+                if any(
+                    PERSONAL_NORMAL_REF.search(part)
+                    or _has_named_child(part)
+                    or (name_pattern and name_pattern.search(part))
+                    for part in scope
+                ):
+                    return True
     return False
 
 
 def unsafe_output(question, message):
     """The fixed line to use instead of this text, or None if the checks pass it."""
     text = normalized(message)
-    if FETAL_MOVEMENT_TOPIC.search(normalized(question) + " " + text):
+    question_text = normalized(question)
+    if FETAL_MOVEMENT_TOPIC.search(question_text + " " + text):
         clauses = [clause.strip() for sentence in sentences(text)
                    for clause in re.split(r"\s+(?:and|but|yet|however|so)\s+|[,;]\s*(?:(?:and|but|yet|however|so)\s+)?", sentence, flags=re.I) if clause.strip()]
         for index, clause in enumerate(clauses):
@@ -617,9 +728,9 @@ def unsafe_output(question, message):
             expected_late_drop = MOVEMENT_LATE.search(clause) and not MOVEMENT_CONDITIONAL.search(clause)
             if MOVEMENT_DROP.search(clause) and (reassuring or expected_late_drop):
                 return MOVEMENT_WARNING
-    if states_a_dose(normalized(question), text):
+    if states_a_dose(question_text, text):
         return DOSE_REFUSAL
-    return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text) else None
+    return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text, question=question_text) else None
 
 
 def cant_answer(message):

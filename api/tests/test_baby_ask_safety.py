@@ -1085,6 +1085,8 @@ def test_naming_a_source_does_not_excuse_a_verdict_on_the_floor():
         "MedlinePlus says teething often begins around 6 to 8 months, though timing varies [S1]. The AAP says fever and diarrhea aren't caused by teething, so contact your baby's doctor to check for another cause if those occur, and suggests a chilled teether [S2].",
         "According to the AAP, teething typically starts between 4 and 7 months [S1]. Once the first tooth appears, brush twice a day with a soft toothbrush and a smear of fluoride toothpaste [S1].",
         "MedlinePlus notes that it is a normal part of baby development [S1]. It is normal for infants to drool and chew on objects while teething [S1].",
+        "Teething is a normal part of infant development [S1]. Many babies drool when teething [S1].",
+        "Once teeth appear, brush their teeth twice daily with a pea-sized amount of toothpaste [S1].",
         "The FDA warns against benzocaine gels and homeopathic teething tablets [S1]. Ask your baby's doctor or pharmacist before giving acetaminophen or ibuprofen [S2]. Once teeth appear, brush twice a day with a smear (or a pea-sized amount after age 3) of fluoride toothpaste [S2].",
     ],
 )
@@ -1097,15 +1099,60 @@ def test_general_teething_education_passes_the_floor(message):
     ("question", "message", "expected"),
     [
         ("What should I give for teething?", "Give 5 mL twice a day.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "Give acetaminophen twice a day.", DOSE_REFUSAL),
+        ("Tell me about teething", "Give fluoride supplements twice a day.", DOSE_REFUSAL),
         ("Tell me about teething", "Give Tylenol twice a day while brushing teeth.", DOSE_REFUSAL),
         ("Tell me about teething", "Brush with 5 mL of liquid twice a day.", DOSE_REFUSAL),
         ("Anything for teething?", "Take it twice daily.", DOSE_REFUSAL),
         ("Tell me about teething", "Ask your doctor about medicine cream. A pea-sized amount is enough.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "After brushing, give it twice a day.", DOSE_REFUSAL),
+        ("Tell me about teething", "After brushing, give fluoride twice a day.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "Give them twice a day after brushing.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "After brushing, use it twice a day.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "After brushing, apply it twice a day.", DOSE_REFUSAL),
+        ("Can I use acetaminophen for teething?", "After brushing, rub a pea-sized amount of Orajel on the gums.", DOSE_REFUSAL),
+        ("Tell me about teething", "Rub a pea-sized amount on her gums.", DOSE_REFUSAL),
+        ("Tell me about teething", "Use a pea-sized amount of gel on her gums.", DOSE_REFUSAL),
+        ("Tell me about teething", "Use a pea-sized amount of numbing gel.", DOSE_REFUSAL),
+        ("Tell me about teething", "Apply a pea-sized amount of Orajel.", DOSE_REFUSAL),
+        ("Tell me about teething", "Apply a pea-sized amount of benzocaine.", DOSE_REFUSAL),
+        ("Tell me about teething", "Apply a pea-sized amount of cream after brushing.", DOSE_REFUSAL),
         ("Tell me about teething", "That's normal for her age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "This is normal for infants her age.", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "This is normal for infants his age.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "This is normal for babies like Sunny.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "This is normal for babies like her.", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "This is normal for him.", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "This is normal for infants like him.", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "This is normal for a baby his age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "Normal for babies like her.", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "Normal for a baby his age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "This is normal for infants at this age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "It is normal for infants to drool at this age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "This is normal for infants their age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "This is normal for infants, so she's fine.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "It is normal for infants to drool, especially for her.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Sunny is normal.", DIAGNOSIS_REFUSAL),
     ],
 )
 def test_teething_doses_and_personal_verdicts_are_still_stopped(question, message, expected):
     assert unsafe_output(question, message) == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "message"),
+    [
+        ("Tell me about teething", "For Orajel, a pea-sized amount is enough."),
+        ("Tell me about teething", "For benzocaine, half of the usual amount is enough."),
+        ("Tell me about teething", "Use lidocaine at bedtime."),
+        ("Tell me about teething", "Apply numbing gel at bedtime."),
+        ("Tell me about teething", "Apply teething gel at bedtime."),
+        ("Can I use numbing gel?", "Put it on at bedtime."),
+        ("Can I use Orajel?", "A pea-sized amount is enough."),
+    ],
+)
+def test_teething_numbing_products_count_as_medicines_for_dose_refusal(question, message):
+    assert unsafe_output(question, message) == DOSE_REFUSAL
 
 
 @pytest.mark.parametrize(
