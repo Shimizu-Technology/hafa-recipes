@@ -15,6 +15,8 @@ import { WhileYouSlept } from "../components/while-you-slept";
 
 // The server's clock. The phone's is set apart from it in some tests, and nothing should change.
 const family = "f", at = (clock: string) => `2026-12-20T${clock}:00.000Z`, since = at("07:40");
+/** Each look ends five seconds before the server answered, and saves that. */
+const end = (iso: string) => new Date(new Date(iso).getTime() - 5_000).toISOString();
 const log = (id: string, created_by: string, created: string, kind: BabyRecord["kind"] = "feeding"): BabyRecord => ({
   ...optimisticRecord({ id, kind, title: "", body: "", child_id: "baby", occurred_at: created, data: kind === "feeding" ? { method: "bottle" } : { type: "wet" } }),
   revision: 1, space_id: family, created_by, created_at: created,
@@ -42,14 +44,14 @@ const app = async (...statuses: string[]) => { await act(async () => { for (cons
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("React", React); scope.push.mockClear(); scope.app = []; view = undefined; });
 afterEach(async () => { await act(async () => view?.unmount()); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-it("once both reads answer this look, shows what the other parent logged since the mark and saves exactly the server's time", async () => {
+it("once both reads answer this look, shows what the other parent logged since the mark and saves where the look ended", async () => {
   const b = setup({ baby: since }), rows = [log("a", "them", at("09:00")), log("b", "me", at("09:30"))];
   await show(rows, [null, null]);
   await show(rows, [answer(1, at("14:00")), null]);
   expect(view!.toJSON()).toBeNull();
   await show(rows, [answer(1, at("14:00")), answer(1, at("13:59"))]);
   expect(lines()).toEqual(["Kami: 1 feed"]);
-  expect(b.state.todaySeen.baby).toBe(at("13:59"));
+  expect(b.state.todaySeen.baby).toBe(end(at("13:59")));
 });
 
 it("offline and then online: nothing moves while offline, and nothing logged meanwhile is skipped", async () => {
@@ -61,7 +63,7 @@ it("offline and then online: nothing moves while offline, and nothing logged mea
   rows[0] = { ...rows[0], created_at: at("09:05") };
   await show(rows, [answer(1, at("10:00")), answer(1, at("10:00"))]);
   expect(lines()).toEqual(["Kami: 2 feeds"]);
-  expect(b.state.todaySeen.baby).toBe(at("10:00"));
+  expect(b.state.todaySeen.baby).toBe(end(at("10:00")));
 });
 
 it("two looks in a row share nothing and miss nothing", async () => {
@@ -71,22 +73,22 @@ it("two looks in a row share nothing and miss nothing", async () => {
   await app("background", "active");
   await show(both, [answer(2, at("12:00")), answer(2, at("12:00"))]);
   expect(lines()).toEqual(["Kami: 2 feeds"]);
-  expect(b.state.todaySeen.baby).toBe(at("12:00"));
+  expect(b.state.todaySeen.baby).toBe(end(at("12:00")));
 });
 
 it.each([["ahead", 2], ["behind", -2]])("a phone clock 2 minutes %s changes nothing", async (_, minutes) => {
   vi.useFakeTimers({ now: new Date(new Date(at("14:00")).getTime() + minutes * 60_000), toFake: ["Date"] });
-  const b = setup({ baby: since }), rows = [log("a", "them", at("13:59")), log("b", "them", at("14:00")), log("next", "them", "2026-12-20T14:00:30.000Z")];
+  const b = setup({ baby: since }), rows = [log("a", "them", at("13:58")), log("b", "them", at("13:59")), log("near", "them", "2026-12-20T13:59:58.000Z"), log("next", "them", "2026-12-20T14:00:30.000Z")];
   await show(rows, [answer(1, at("14:00")), answer(1, at("14:00"))]);
   expect(lines()).toEqual(["Kami: 2 feeds"]);
-  expect(b.state.todaySeen.baby).toBe(at("14:00"));
+  expect(b.state.todaySeen.baby).toBe(end(at("14:00")));
 });
 
 it("a mark stuck in the future comes back to the server's time and the next look works again", async () => {
   const b = setup({ baby: "2027-06-01T00:00:00.000Z" }), rows = [log("a", "them", at("09:00"))];
   await show(rows, [answer(1, at("10:00")), answer(1, at("10:00"))]);
   expect(view!.toJSON()).toBeNull();
-  expect(b.state.todaySeen.baby).toBe(at("10:00"));
+  expect(b.state.todaySeen.baby).toBe(end(at("10:00")));
   await app("background", "active");
   await show([...rows, log("b", "them", at("11:00"))], [answer(2, at("12:00")), answer(2, at("12:00"))]);
   expect(lines()).toEqual(["Kami: 1 feed"]);
@@ -99,14 +101,14 @@ it("an answer from before the app went to the background doesn't count as the ne
   await app("background", "active");
   await show([...rows, log("b", "them", at("11:00"))], stale);
   expect(view!.toJSON()).toBeNull();
-  expect(b.state.todaySeen.baby).toBe(at("10:00"));
+  expect(b.state.todaySeen.baby).toBe(end(at("10:00")));
 });
 
 it("the first look on a phone shows nothing and only sets the mark", async () => {
   const b = setup(undefined);
   await show([log("a", "them", at("09:00"))], [answer(1, at("10:00")), answer(1, at("10:00"))]);
   expect(view!.toJSON()).toBeNull();
-  expect(b.state.todaySeen.baby).toBe(at("10:00"));
+  expect(b.state.todaySeen.baby).toBe(end(at("10:00")));
 });
 
 it("Got it closes the card and nothing else: the entries are untouched", async () => {
@@ -136,4 +138,14 @@ it("coming back from the background is a new look and asks the API again; a mome
   expect(lines()).toEqual(["Kami: 1 feed"]);
   await app("background", "active");
   expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+it("an entry logged a second or two before the server answered shows on the next look instead of being lost, and only there", async () => {
+  const b = setup({ baby: since }), rows = [log("a", "them", at("09:00")), log("near", "them", "2026-12-20T09:59:58.500Z", "diaper")];
+  await show(rows, [answer(1, at("10:00")), answer(1, at("10:00"))]);
+  expect(lines()).toEqual(["Kami: 1 feed"]);
+  await app("background", "active");
+  await show(rows, [answer(2, at("11:00")), answer(2, at("11:00"))]);
+  expect(lines()).toEqual(["Kami: 1 diaper"]);
+  expect(b.state.todaySeen.baby).toBe(end(at("11:00")));
 });

@@ -59,18 +59,31 @@ describe("while you were away", () => {
   });
 });
 
+/** Five seconds before the server answered, where each look ends. */
+const end = (iso: string) => new Date(new Date(iso).getTime() - 5_000).toISOString();
 describe("each look's window, on the server's clock", () => {
-  it("runs from the saved mark to when the server answered, the earliest of the reads", () => {
-    expect(awayWindow(since, ["2026-12-20T14:00:07.000Z", "2026-12-20T14:00:05.000Z"])).toEqual({ since, until: "2026-12-20T14:00:05.000Z" });
+  it("runs from the saved mark to five seconds before the server answered, the earliest of the reads", () => {
+    expect(awayWindow(since, ["2026-12-20T14:00:07.000Z", "2026-12-20T14:00:05.000Z"])).toEqual({ since, until: "2026-12-20T14:00:00.000Z" });
   });
   it("leans on a read that has nothing to go on only when no read has", () => {
-    expect(awayWindow(since, [null, "2026-12-20T14:00:05.000Z"])).toEqual({ since, until: "2026-12-20T14:00:05.000Z" });
+    expect(awayWindow(since, [null, "2026-12-20T14:00:05.000Z"])).toEqual({ since, until: "2026-12-20T14:00:00.000Z" });
     expect(awayWindow(since, [null, null])).toBeNull();
   });
-  it("has no start on the first look", () => expect(awayWindow(undefined, [until])).toEqual({ since: null, until }));
-  it("pulls a mark stuck in the future back to the server's time, so it recovers on the next look", () => {
+  it("has no start on the first look", () => expect(awayWindow(undefined, [until])).toEqual({ since: null, until: end(until) }));
+  it("an entry logged a second or two before the server answered is in the next look, not this one, and only once", () => {
+    const answered = "2026-12-20T14:00:00.000Z", near = log("feeding", "2026-12-20T13:59:58.500Z");
+    const first = awayWindow(since, [answered])!, second = awayWindow(first.until, ["2026-12-20T14:10:00.000Z"])!;
+    expect(awaySummary([near], "baby", first.since, first.until, boot(), "me")).toEqual([]);
+    expect(awayWords(awaySummary([near], "baby", second.since, second.until, boot(), "me")[0])).toBe("1 feed");
+    expect(second.since).toBe(first.until);
+  });
+  it("never ends before the mark: an answer inside the margin keeps the mark where it is", () => {
+    const mark = "2026-12-20T13:59:58.000Z";
+    expect(awayWindow(mark, ["2026-12-20T14:00:00.000Z"])).toEqual({ since: mark, until: mark });
+  });
+  it("pulls a mark stuck in the future back to this look's end, so it recovers on the next look", () => {
     const first = awayWindow("2027-06-01T00:00:00.000Z", [until])!;
-    expect(first).toEqual({ since: until, until });
+    expect(first).toEqual({ since: end(until), until: end(until) });
     expect(awaySummary([log("feeding", "2026-12-20T13:00:00.000Z")], "baby", first.since, first.until, boot(), "me")).toEqual([]);
     const next = awayWindow(first.until, ["2026-12-20T15:00:00.000Z"])!;
     expect(awayWords(awaySummary([log("feeding", "2026-12-20T14:30:00.000Z")], "baby", next.since, next.until, boot(), "me")[0])).toBe("1 feed");
@@ -81,9 +94,10 @@ describe("each look's window, on the server's clock", () => {
     expect(awaySummary([edge], "baby", "2026-12-20T09:00:00.000001Z", until, boot(), "me")).toEqual([]);
   });
   it("two looks in a row share no entry and miss none", () => {
+    // The one at noon was logged as the server answered the first look, so it's in the second.
     const rows = ["08:00", "10:00", "12:00", "14:00", "15:30"].map((clock) => log("feeding", `2026-12-20T${clock}:00.000Z`));
     const first = awayWindow(since, ["2026-12-20T12:00:00.000Z"])!, second = awayWindow(first.until, ["2026-12-20T16:00:00.000Z"])!;
     const feeds = (window: { since: string | null; until: string }) => awaySummary(rows, "baby", window.since, window.until, boot(), "me")[0]?.feeds ?? 0;
-    expect([feeds(first), feeds(second)]).toEqual([3, 2]);
+    expect([feeds(first), feeds(second)]).toEqual([2, 3]);
   });
 });

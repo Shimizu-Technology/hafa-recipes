@@ -24,16 +24,28 @@ export interface AwayPerson {
 const readable = (iso: string | null | undefined): iso is string => !!iso && Number.isFinite(new Date(iso).getTime());
 
 /**
- * One look's window, all on the server's clock: from the mark the last look saved to when the server answered this one.
- * `served` is each read's answer time; the earliest is the one every read has covered. A mark ahead of that (a server clock
- * that went back, or a mark from an older build) is pulled back to it, so it can never stick in the future. Nothing to go on
- * yet is null. The caller saves exactly `until`, so one look's end is the next one's start.
+ * How far before the server's answer a look ends. Its Date header has whole seconds and `created_at` is when an entry's
+ * transaction began, so an entry committed around the answer may not be in it yet. Ending a little early puts that entry
+ * in the next look instead of losing it.
+ */
+export const awayMargin = 5_000;
+
+/**
+ * One look's window, all on the server's clock: from the mark the last look saved to a little before the server answered
+ * this one. `served` is each read's answer time; the earliest is the one every read has covered. The caller shows
+ * (since, until] and saves exactly `until`, so one look's end is the next one's start and nothing shows twice. `until`
+ * never falls below the mark. A mark ahead of the server's answer itself (a server clock that went back, or a mark from
+ * an older build) starts again from this look's end, so it can never stick in the future. Nothing to go on yet is null.
  */
 export function awayWindow(saved: string | null | undefined, served: readonly (string | null | undefined)[]) {
   const times = served.filter(readable);
   if (!times.length) return null;
-  const until = times.reduce((first, one) => (instant(one) < instant(first) ? one : first));
-  return { since: readable(saved) ? (instant(saved) > instant(until) ? until : saved) : null, until };
+  const answered = times.reduce((first, one) => (instant(one) < instant(first) ? one : first)),
+    // Milliseconds are enough: a microsecond cut off only ends the look earlier, which is the safe side.
+    end = new Date(new Date(answered).getTime() - awayMargin).toISOString();
+  if (!readable(saved)) return { since: null, until: end };
+  if (instant(saved) > instant(answered)) return { since: end, until: end };
+  return { since: saved, until: instant(saved) > instant(end) ? saved : end };
 }
 
 /**
