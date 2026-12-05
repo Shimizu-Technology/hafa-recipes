@@ -18,6 +18,7 @@ import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
 import { DueReminders } from "@/components/due-reminders";
 import { NewsAsk } from "@/components/news-ask";
+import { NotifyPrompt } from "@/components/notify-prompt";
 import { WaitingShares } from "@/components/waiting-shares";
 import { CareGlance, useMinuteClock } from "@/components/care-glance";
 import { WhileYouSlept } from "@/components/while-you-slept";
@@ -114,6 +115,7 @@ export default function Today() {
       <SyncStatus />
       <DueReminders />
       <NewsAsk />
+      <NotifyPrompt />
       <WaitingShares />
       {children.length > 1 && <ChildFilter />}
       <LegacyTimer />
@@ -156,6 +158,7 @@ export default function Today() {
       <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>
       <SyncStatus />
       <DueReminders />
+      <NotifyPrompt />
       <WaitingShares />
       {children.length > 1 && <ChildFilter />}
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}

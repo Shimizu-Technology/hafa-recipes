@@ -75,6 +75,7 @@ vi.mock("@/lib/waiting-shares", () => ({
 vi.mock("@/components/waiting-shares", () => ({ WaitingShares: "WaitingShares" }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("@/components/settings-group", () => ({ SettingsGroup: "SettingsGroup" }));
+vi.mock("@/components/notifications-row", () => ({ NotificationsRow: "NotificationsRow" }));
 vi.mock("@/components/tab-stack", () => ({ initials: () => "" }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("expo-router", () => ({ router: { push: mobile.push }, useLocalSearchParams: () => ({}) }));

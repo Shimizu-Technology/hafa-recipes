@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
-import { AppState, Linking, Platform, Switch, Text, View, useWindowDimensions } from "react-native";
-import * as Notifications from "expo-notifications";
+import { Linking, Switch, Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { Chips, Copy, Grouped, Notice, Row, Screen, Section, fonts, typeScale, useColors } from "@/components/ui";
 import { TimeField } from "@/components/time-field";
 import { SyncStatus } from "@/components/sync-status";
 import { useBaby } from "@/lib/context";
 import type { KindPref, ReminderKind } from "@/lib/models";
-import { askToNotify } from "@/lib/reminder-permission";
+import { askToNotify, useNotifyStatus } from "@/lib/reminder-permission";
 import { kindsFor, quietWindow, remindersOn, savePrefs, shownPrefs, turnOn } from "@/lib/reminder-prefs";
 
 const words: Partial<Record<ReminderKind, { title: string; detail: string }>> = {
@@ -37,34 +36,26 @@ function Line({ title, detail, on, onChange }: { title: string; detail?: string;
 
 /** Per person, on every phone they use. Nothing here asks the phone for anything until she turns something on. */
 export default function Reminders() {
-  const b = useBaby(), bootstrap = b.state.bootstrap!, prefs = shownPrefs(b.state), [denied, setDenied] = useState(false), [askable, setAskable] = useState(false),
+  const b = useBaby(), bootstrap = b.state.bootstrap!, prefs = shownPrefs(b.state),
     [choosingHours, setChoosingHours] = useState(false), [opening, setOpening] = useState(""),
     zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const live = remindersOn(bootstrap);
   /** What the phone allows now: asked and refused for good, or still askable. Read again after every answer. */
-  const look = () => {
-    if (Platform.OS !== "web") void Notifications.getPermissionsAsync().then((now) => { setDenied(!now.granted && !now.canAskAgain); setAskable(!now.granted && now.canAskAgain); }).catch(() => undefined);
-  };
+  const [status, look] = useNotifyStatus(live), denied = status === "denied", askable = status === "ask";
   useEffect(() => { if (live) void b.refreshPrefs(); }, [live]);
-  useEffect(() => {
-    if (!live) return;
-    look();
-    const app = AppState.addEventListener("change", (status) => { if (status === "active") look(); });
-    return () => app.remove();
-  }, [live]);
   if (!remindersOn(bootstrap)) return <Screen title="Reminders" back><Notice>Reminders aren’t available yet.</Notice></Screen>;
   const kinds = kindsFor(bootstrap, bootstrap.children), anyOn = kinds.some((kind) => prefs.kinds[kind]?.enabled);
   const on = async (kind: ReminderKind, details: Partial<KindPref> = {}) => {
-    const answer = await turnOn(b, kind, details, askToNotify, b.registerPush);
-    if (answer === "denied") setDenied(true);
+    await turnOn(b, kind, details, askToNotify, b.registerPush);
+    void look();
   };
   const off = (kind: ReminderKind) => savePrefs(b, { kinds: { [kind]: { enabled: false } } });
   // Family news is on before she's ever been asked, so this is where "Not now" on Today comes back to.
   const newsWaiting = askable && kinds.includes("family_news") && !!prefs.kinds.family_news?.enabled;
   const allowNews = async () => {
     // Refused at the phone, it may not ask again: the row gives way to "Open notification settings".
-    if (await askToNotify("family_news") === "granted") { setAskable(false); void b.registerPush(); }
-    else look();
+    if (await askToNotify("family_news") === "granted") void b.registerPush();
+    void look();
   };
   const feed = prefs.kinds.feed_interval, showHours = kinds.includes("feed_interval") && (choosingHours || !!feed?.enabled);
   return <Screen title="Reminders" back>

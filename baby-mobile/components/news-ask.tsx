@@ -1,9 +1,7 @@
-import { useEffect, useState } from "react";
-import { Platform } from "react-native";
-import * as Notifications from "expo-notifications";
+import { useState } from "react";
 import { useBaby } from "@/lib/context";
 import { newsAskFor } from "../lib/news-ask";
-import { requestReminders } from "../lib/reminders";
+import { requestNotify, useNotifyStatus } from "../lib/reminder-permission";
 import { Button, Card, Copy, useToast } from "./ui";
 
 /**
@@ -11,23 +9,16 @@ import { Button, Card, Copy, useToast } from "./ui";
  * question. Shown until it's answered, once, and only while the phone can still ask.
  */
 export function NewsAsk() {
-  const b = useBaby(), toast = useToast(), due = newsAskFor(b.state, b.owner), [canAsk, setCanAsk] = useState(false), [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!due || Platform.OS === "web") return;
-    let alive = true;
-    void Notifications.getPermissionsAsync().then((now) => { if (alive) setCanAsk(!now.granted && now.canAskAgain); }).catch(() => undefined);
-    return () => { alive = false; };
-  }, [!!due]);
-  if (!due || !canAsk) return null;
+  const b = useBaby(), toast = useToast(), due = newsAskFor(b.state, b.owner), [status] = useNotifyStatus(!!due), [busy, setBusy] = useState(false);
+  if (!due || status !== "ask") return null;
   const answered = () => b.commit((state) => ({ ...state, newsAskSeen: true })).catch(() => undefined);
   async function turnOn() {
     setBusy(true);
     try {
-      await requestReminders();
-      void b.registerPush();
-      toast(`Done. You’ll hear from ${due!.name} the moment there’s news.`);
-    } catch {
-      toast("Notifications are off. You can turn them on later in Settings, then Reminders.");
+      if (await requestNotify() === "granted") {
+        void b.registerPush();
+        toast(`Done. You’ll hear from ${due!.name} the moment there’s news.`);
+      } else toast("Notifications are off. You can turn them on later in Settings, then Reminders.");
     } finally {
       await answered();
       setBusy(false);

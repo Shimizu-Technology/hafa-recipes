@@ -1,4 +1,5 @@
-import { Alert, Platform } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { Alert, AppState, Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import type { ReminderKind } from "./models";
 import type { PermissionAnswer } from "./reminder-prefs";
@@ -17,23 +18,51 @@ const reasons: Partial<Record<ReminderKind, string>> = {
 
 /** A medicine's daily check is this phone's own, not one of the API's kinds. */
 export const medicineReason = "So Håfa Baby can remind you about the daily check you chose, even with the app closed. It never suggests a dose or a time.";
+/** Settings and Today ask for everything at once. */
+export const notifyReason = "So your reminders and family news reach this phone, even with Håfa Baby closed.";
 
-export async function askToNotify(kind: ReminderKind | "medicine_check", reason?: string): Promise<PermissionAnswer> {
+/**
+ * What the phone allows now. Never prompts. "ask" means the phone can still put its own question: on iOS, only before
+ * it ever has, and iOS lists no Notifications switch in its Settings for the app until then.
+ */
+export type NotifyStatus = "granted" | "ask" | "denied";
+export async function notifyStatus(): Promise<NotifyStatus> {
   if (Platform.OS === "web") return "denied";
   const now = await Notifications.getPermissionsAsync();
-  if (now.granted) return "granted";
-  if (!now.canAskAgain) return "denied";
-  const go = await new Promise<boolean>((answer) =>
-    Alert.alert("Turn on notifications?", reason ?? reasons[kind as ReminderKind] ?? "So Håfa Baby can remind you, even with the app closed.", [
-      { text: "Not now", style: "cancel", onPress: () => answer(false) },
-      { text: "Continue", onPress: () => answer(true) },
-    ], { cancelable: true, onDismiss: () => answer(false) })
-  );
-  if (!go) return "later";
+  return now.granted ? "granted" : now.canAskAgain ? "ask" : "denied";
+}
+
+/** Read now and again whenever the app comes back, say from the phone's Settings. Null until it's known. */
+export function useNotifyStatus(on = true) {
+  const [status, setStatus] = useState<NotifyStatus | null>(null);
+  const look = useCallback(() => notifyStatus().then(setStatus, () => undefined), []);
+  useEffect(() => {
+    if (!on) return;
+    void look();
+    const app = AppState.addEventListener("change", (now) => { if (now === "active") void look(); });
+    return () => app.remove();
+  }, [on, look]);
+  return [status, look] as const;
+}
+
+/** The phone's own question, for a screen that has already said why. */
+export async function requestNotify(): Promise<"granted" | "denied"> {
   try {
     await requestReminders();
     return "granted";
   } catch {
     return "denied";
   }
+}
+
+export async function askToNotify(kind: ReminderKind | "medicine_check" | "all", reason?: string): Promise<PermissionAnswer> {
+  const now = await notifyStatus();
+  if (now !== "ask") return now;
+  const go = await new Promise<boolean>((answer) =>
+    Alert.alert("Turn on notifications?", reason ?? (kind === "all" ? notifyReason : reasons[kind as ReminderKind]) ?? "So Håfa Baby can remind you, even with the app closed.", [
+      { text: "Not now", style: "cancel", onPress: () => answer(false) },
+      { text: "Continue", onPress: () => answer(true) },
+    ], { cancelable: true, onDismiss: () => answer(false) })
+  );
+  return go ? requestNotify() : "later";
 }
