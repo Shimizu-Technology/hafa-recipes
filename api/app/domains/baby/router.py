@@ -758,6 +758,9 @@ async def delete_child(
     row.deleted_at, row.name, row.birth_date, row.due_date, row.details = now(), "", None, None, {}
     row.revision += 1
     await touch(row, access.target)
+    from app.domains.baby.care_credentials import revoke_for_children
+
+    await revoke_for_children(db, [identifier])
     await settle_running_feeds(db, access, generation, None)
     await db.commit()
     return Response(status_code=204)

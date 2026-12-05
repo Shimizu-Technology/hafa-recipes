@@ -283,6 +283,9 @@ async def create_family(db, access):
         child.space_id, child.generation, child.revision = space.id, 1, child.revision + 1
         await touch(child, destination)
     moved_children = {child.id for child in children}
+    from app.domains.baby.care_credentials import revoke_for_children
+
+    await revoke_for_children(db, moved_children)
     for row in rows:
         if row not in moving and row.kind != "journal" and row.child_id in moved_children:
             # Just me posts stay private; only journals retain a family child link.

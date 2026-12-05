@@ -1,6 +1,7 @@
 """Baby care tokens (A1): issuance, renewal, scopes, every revocation path, and where they're refused."""
 import hashlib
 import importlib
+import re
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Annotated
@@ -14,17 +15,18 @@ from app.auth import get_current_user
 from app.domains.baby import care_credentials as care
 from app.domains.baby.access import CAREGIVER_KINDS
 from app.domains.baby.lifecycle import now
-from app.domains.baby.models import BabyMembership, BabySpace, BabySpaceMember
+from app.domains.baby.models import BabyChild, BabyMembership, BabySpace, BabySpaceMember
 from app.domains.baby.share_models import BabyCareCredential
 from app.models.identity import AppUser
 from app.share_credentials import parse_token as parse_recipe_share_token
 from app.widget_credentials import parse_widget_token
 from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
+from tests import test_baby_moves as moves
 from tests import test_baby_privacy_integration as privacy
 from tests import test_baby_share_integration as native
 
-baby_api, family, privacy_api = foundation.baby_api, foundation.family, privacy.privacy_api
+baby_api, family, privacy_api, enabled = foundation.baby_api, foundation.family, privacy.privacy_api, moves.enabled
 pytestmark = [foundation.pytestmark, pytest.mark.parametrize("baby_api", [68], indirect=True)]
 API = "/api/v1/baby"
 CARE = API + "/care"
@@ -191,35 +193,51 @@ async def test_a_clerk_session_or_any_other_credential_is_refused_where_a_care_t
                "X-Baby-Generation": "7"}
     if bearer is not None:
         headers["Authorization"] = "Bearer " + bearer.format(id=real["credential_id"])
-    for method, path in (("GET", "/probe/glance"), ("POST", "/probe/log"), ("DELETE", "/session")):
+    for method, path in (("GET", "/probe/glance"), ("POST", "/probe/log")):
         result = await widget.api.client.request(method, CARE + path, headers=headers)
         assert result.status_code == 401, (bearer, path, result.text)
         assert result.headers["www-authenticate"] == "Bearer"
 
 
-async def test_a_care_token_is_refused_by_every_other_authenticator(widget):
+async def test_a_care_token_authenticates_only_care_token_routes(widget, privacy_api):
+    """Every route on the app (Baby, share, care, account) refuses it, apart from the care_token(scope) probes."""
     api = widget.api
     app = api.client._transport.app
     app.include_router(native.router)
+    # Every feature gate open, so each route reaches its authenticator instead of a 404.
+    api.settings.baby_invites_enabled = api.settings.baby_new_kinds_enabled = api.settings.baby_push_enabled = True
     token = (await widget.issue()).json()["token"]
-    capability = {"Authorization": "Bearer " + token}
-    assert (await api.client.post(API + "/share/captures", headers=capability, json=native.capture())).status_code == 401
-    assert (await api.client.delete(API + "/share/session", headers=capability)).status_code == 401
+    capability = {**records.headers(widget.family), "Authorization": "Bearer " + token}
     assert parse_widget_token(token) is None and parse_recipe_share_token(token) is None
     from app.domains.workouts.share_router import parse_token as parse_workouts_share_token
 
     assert parse_workouts_share_token(token) is None
     # Clerk verification itself, not the test identity, decides the ordinary routes.
     override = app.dependency_overrides.pop(get_current_user)
+    swept, accepted = set(), set()
+    # The live OpenAPI inventory, as in the privacy matrix: included routers aren't flat in app.routes.
+    app.openapi_schema = None
+    inventory = sorted((method.upper(), template) for template, methods in app.openapi()["paths"].items()
+                       for method in methods if method in {"get", "post", "patch", "put", "delete"})
     try:
-        for method, path in (("GET", "/bootstrap"), ("GET", "/records"), ("GET", "/export"), ("POST", "/records")):
-            result = await api.client.request(method, API + path, headers={**records.headers(widget.family), **capability})
-            assert result.status_code == 401, (path, result.text)
+        for method, template in inventory:
+            result = await api.client.request(method, re.sub(r"\{[^}]+\}", str(uuid4()), template), headers=capability)
+            if template.startswith(CARE + "/probe"):
+                assert result.status_code == 200, (method, template, result.text)
+                accepted.add((method, template))
+            else:
+                assert result.status_code == 401, (method, template, result.status_code, result.text[:200])
+                swept.add((method, template))
     finally:
         app.dependency_overrides[get_current_user] = override
+    assert accepted == {("GET", CARE + "/probe/glance"), ("POST", CARE + "/probe/log")}
+    assert {("POST", CARE + "/credentials"), ("DELETE", CARE + "/credentials/{installation_id}"),
+            ("POST", API + "/share/captures"), ("DELETE", "/api/users/me")} <= swept
+    assert not any(path == CARE + "/session" for _, path in swept)
+    assert len(swept) > 60, len(swept)
 
 
-async def test_sign_out_revokes_from_the_app_or_the_extension(widget):
+async def test_sign_out_revokes_from_the_app_with_clerk(widget):
     installation = uuid4()
     from_app = (await widget.issue(installation=installation)).json()
     signed_out = await widget.api.client.delete(f"{CARE}/credentials/{installation}", headers=records.headers(widget.family))
@@ -233,11 +251,10 @@ async def test_sign_out_revokes_from_the_app_or_the_extension(widget):
     assert (await widget.api.client.delete(f"{CARE}/credentials/{installation}",
                                            headers=records.headers(widget.family))).status_code == 204
     assert (await widget.use(theirs["token"])).status_code == 200
-    from_extension = (await widget.issue()).json()
-    capability = {"Authorization": "Bearer " + from_extension["token"]}
-    assert (await widget.api.client.delete(CARE + "/session", headers=capability)).status_code == 204
-    assert (await widget.api.client.delete(CARE + "/session", headers=capability)).status_code == 401
-    assert (await widget.use(from_extension["token"])).status_code == 401
+    # The extension can't revoke with the token itself: there's no such route.
+    assert (await widget.api.client.delete(CARE + "/session",
+                                           headers={"Authorization": "Bearer " + theirs["token"]})).status_code == 404
+    assert (await widget.use(theirs["token"])).status_code == 200
 
 
 @pytest.mark.parametrize("action", ["leave", "remove", "account"])
@@ -282,6 +299,66 @@ async def test_use_revokes_after_membership_generation_or_child_change(widget):
     assert removed.status_code == 204, removed.text
     assert (await widget.use(childless["token"])).status_code == 401
     assert (await stored(api, childless["credential_id"])).revoked_at is not None
+
+
+async def test_a_stale_retirement_never_revokes_the_renewed_secret(widget, monkeypatch):
+    installation = uuid4()
+    stale = (await widget.issue(installation=installation)).json()
+    second = await widget.api.client.post(API + "/children", headers=records.headers(widget.family), json={"name": "Second"})
+    renewed, real = {}, care.access_for
+
+    async def interleaved(db, actor, **kwargs):
+        if not renewed and not kwargs.get("write"):
+            renewed["at"] = now()
+            # This glance already validated the old secret. Now the app renews onto another child, keeping the ID,
+            # and then the first child goes, which this glance will see through the binding it read.
+            result = await widget.issue(installation=installation, child_id=second.json()["id"])
+            assert result.status_code == 201, result.text
+            renewed["token"] = result.json()
+            removed = await widget.api.client.delete(f"{API}/children/{widget.child['id']}?revision=1",
+                                                     headers=records.headers(widget.family))
+            assert removed.status_code == 204, removed.text
+        return await real(db, actor, **kwargs)
+
+    monkeypatch.setattr(care, "access_for", interleaved)
+    assert (await widget.use(stale["token"])).status_code == 401
+    monkeypatch.setattr(care, "access_for", real)
+    assert renewed["token"]["credential_id"] == stale["credential_id"]
+    row = await stored(widget.api, stale["credential_id"])
+    assert row.revoked_at is None and row.child_id == UUID(second.json()["id"])
+    assert (await widget.use(renewed["token"]["token"])).status_code == 200
+
+
+async def test_removing_a_child_revokes_its_tokens_at_once_and_frees_their_slots(widget):
+    api = widget.api
+    second = await api.client.post(API + "/children", headers=records.headers(widget.family), json={"name": "Second"})
+    bound = [(await widget.issue()).json() for _ in range(4)]
+    bound.append((await widget.issue(owner="other")).json())
+    kept = (await widget.issue(child_id=second.json()["id"])).json()
+    assert (await widget.issue(child_id=second.json()["id"])).status_code == 409
+    removed = await api.client.delete(f"{API}/children/{widget.child['id']}?revision=1", headers=records.headers(widget.family))
+    assert removed.status_code == 204, removed.text
+    # Revoked in that same transaction, before any token is presented.
+    for token in bound:
+        assert (await stored(api, token["credential_id"])).revoked_at is not None
+    assert (await stored(api, kept["credential_id"])).revoked_at is None
+    assert (await widget.issue(child_id=second.json()["id"])).status_code == 201
+    assert (await widget.use(kept["token"])).status_code == 200
+
+
+async def test_creating_a_family_revokes_tokens_bound_to_the_children_it_moves(baby_api, enabled):
+    c, h = baby_api.client, records.headers(enabled, generation=1)
+    c._transport.app.include_router(care.router)
+    child = await c.post(API + "/children", headers=h, json={"name": "Moving"})
+    assert child.status_code == 200, child.text
+    issued = await c.post(CARE + "/credentials", headers=h,
+                          json={"installation_id": str(uuid4()), "child_id": child.json()["id"]})
+    assert issued.status_code == 201, issued.text
+    assert (await stored(baby_api, issued.json()["credential_id"])).revoked_at is None
+    family_id = await moves.family_for(baby_api, enabled)
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyChild, UUID(child.json()["id"]))).space_id == family_id
+    assert (await stored(baby_api, issued.json()["credential_id"])).revoked_at is not None
 
 
 async def test_expired_tokens_and_a_disabled_family_gate_are_refused(widget):

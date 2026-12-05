@@ -3,8 +3,8 @@
 A token (hfbc_v1.<credential id>.<secret>) is bound to one person, one installation, one space, one child and that
 space's generation. The API keeps only a namespaced sha256 of the secret. Every use checks it again: a revoked or
 expired token answers 401, and so does an ended membership, a changed generation or a removed child, which also
-revoke it. The token authenticates only the routes that ask for it with care_token(scope), and a Clerk session
-never stands in for it there.
+revoke it, and so do removing or moving the child. The token authenticates only routes that ask for it with
+care_token(scope), and a Clerk session never stands in for it there. Sign-out revokes it from the app, with Clerk.
 """
 
 import hashlib
@@ -139,10 +139,17 @@ async def _reread(db, identifier, presented, *, lock=True):
     return row
 
 
-async def _retire(db, identifier):
-    await revoke_care_credentials(db, BabyCareCredential.id == identifier)
+async def _retire(db, identifier, presented):
+    """Retire only the secret this request validated: a renewal since then keeps the ID but not the secret."""
+    await revoke_care_credentials(db, BabyCareCredential.id == identifier, BabyCareCredential.token_hash == presented)
     await db.commit()
     return unauthorized()
+
+
+async def revoke_for_children(db, child_ids):
+    """In the transaction that removes or moves these children, so a dead binding never holds one of the 5 slots."""
+    if child_ids:
+        await revoke_care_credentials(db, BabyCareCredential.child_id.in_(list(child_ids)))
 
 
 @dataclass(frozen=True)
@@ -172,12 +179,12 @@ def care_token(scope):
             raise
         except HTTPException:
             # The membership ended, the space is gone, or its generation moved on: this token is done.
-            raise await _retire(db, identifier) from None
+            raise await _retire(db, identifier, presented) from None
         child = await db.scalar(select(BabyChild.id).where(
             BabyChild.id == row.child_id, BabyChild.space_id == space_id, access.condition(BabyChild),
             BabyChild.deleted_at.is_(None)))
         if child is None:
-            raise await _retire(db, identifier)
+            raise await _retire(db, identifier, presented)
         row = await _reread(db, identifier, presented, lock=write)
         granted = frozenset(row.scope.split()) & frozenset(scopes_for(access.target.role))
         if scope not in granted:
@@ -256,12 +263,3 @@ async def revoke_installation(installation_id: UUID, user: User, db: Database):
     await db.commit()
     return Response(status_code=204)
 
-
-@router.delete("/session", status_code=204)
-async def revoke_session(db: Database, bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(security)]):
-    """Sign-out cleanup from the extension, with the token itself."""
-    row, presented = await _presented(db, bearer)
-    row = await _reread(db, row.id, presented)
-    row.revoked_at = now()
-    await db.commit()
-    return Response(status_code=204)
