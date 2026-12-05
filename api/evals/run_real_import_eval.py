@@ -251,9 +251,11 @@ def case_image_ceiling(case: Mapping[str, Any], cfg: RealImportRuntimeConfig) ->
                 raise ValueError(
                     f"{case_id}: max_slide_count must be an integer in [1, {MAX_SLIDESHOW_IMAGES}]"
                 )
-            if raw > cfg.max_slide_count:
+            # The production downloader enforces only the runtime ceiling, so a different
+            # per-case value would let estimate/guard and dispatch disagree.
+            if raw != cfg.max_slide_count:
                 raise ValueError(
-                    f"{case_id}: case max_slide_count ({raw}) exceeds runtime ceiling "
+                    f"{case_id}: case max_slide_count ({raw}) must equal the runtime ceiling "
                     f"({cfg.max_slide_count})"
                 )
             return raw
@@ -267,9 +269,11 @@ def case_image_ceiling(case: Mapping[str, Any], cfg: RealImportRuntimeConfig) ->
                     f"{case_id}: max_frame_count must be an integer in "
                     f"[{PRODUCTION_MIN_FRAME_COUNT}, {PRODUCTION_MAX_FRAME_COUNT}]"
                 )
-            if raw > cfg.max_frame_count:
+            # The frame sampler enforces only the runtime ceiling, so a different per-case
+            # value would let estimate/guard and dispatch disagree (CodeRabbit r4807904630).
+            if raw != cfg.max_frame_count:
                 raise ValueError(
-                    f"{case_id}: case max_frame_count ({raw}) exceeds runtime ceiling "
+                    f"{case_id}: case max_frame_count ({raw}) must equal the runtime ceiling "
                     f"({cfg.max_frame_count})"
                 )
             return raw

@@ -1296,27 +1296,32 @@ async def test_estimate_dispatch_ceiling_mismatch_is_refused_with_zero_provider_
     assert post_spy.await_count == 0
     assert slide_ledger.snapshot().halted is True
 
-    # 2. Video case estimated at 6 frames refuses a 7-frame dispatch before provider call.
+    # 2. Video case estimated at the runtime ceiling (12) refuses a 13-frame dispatch.
     frame_cfg = RealImportRuntimeConfig(video_frame_extraction_enabled=True, max_frame_count=12)
-    frame_case = {"id": "video_6", "category": "on_screen_text", "max_frame_count": 6}
-    assert case_image_ceiling(frame_case, frame_cfg) == 6
+    frame_case = {"id": "video_12", "category": "on_screen_text"}
+    assert case_image_ceiling(frame_case, frame_cfg) == 12
+    # A lower per-case ceiling than the sampler's runtime ceiling is refused before paid work.
+    with pytest.raises(ValueError, match="must equal the runtime ceiling"):
+        case_image_ceiling({"id": "video_6", "category": "on_screen_text", "max_frame_count": 6}, frame_cfg)
 
     frame_ledger = _init_ledger(tmp_path / "frame-ceiling.json")
     frame_guard = BudgetedExtractorGuard(frame_ledger, run_id="r-frame", runtime_config=frame_cfg)
-    frame_guard.reset_case_metrics("video_6", max_images=case_image_ceiling(frame_case, frame_cfg))
+    frame_guard.reset_case_metrics("video_12", max_images=case_image_ceiling(frame_case, frame_cfg))
     with pytest.raises(_BudgetStopSignal) as frame_exc:
         await frame_guard.execute_chat_post(
             post_spy,
             "https://api.openai.com/v1/chat/completions",
-            payload=_vision_payload(7),
+            payload=_vision_payload(13),
             kwargs={},
         )
     assert isinstance(frame_exc.value.error, BudgetPricingError)
     assert "exceeds estimated ceiling" in str(frame_exc.value.error)
     assert post_spy.await_count == 0
+    with pytest.raises(ValueError, match="must equal the runtime ceiling"):
+        case_image_ceiling({"id": "slide_6", "category": "caption_slideshow", "max_slide_count": 6}, slide_cfg)
 
     # 3. Case exceeding runtime config ceiling or below sampler minimum is refused at estimation time.
-    with pytest.raises(ValueError, match="exceeds runtime ceiling"):
+    with pytest.raises(ValueError, match="must equal the runtime ceiling"):
         case_image_ceiling(
             {"id": "slide_over", "category": "caption_slideshow", "max_slide_count": 12},
             slide_cfg,
