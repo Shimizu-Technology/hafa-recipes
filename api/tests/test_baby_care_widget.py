@@ -9,7 +9,7 @@ from sqlalchemy import update
 from app.domains.baby import care_widget
 from app.domains.baby.feeds import instant
 from app.domains.baby.lifecycle import now
-from app.domains.baby.models import BabyMembership, BabyRecord
+from app.domains.baby.models import BabyChild, BabyMembership, BabyRecord
 from app.domains.baby.share_models import BabyCareCredential
 from tests import test_baby_access as foundation
 from tests import test_baby_care_credentials as credentials
@@ -105,12 +105,59 @@ async def test_a_logged_diaper_is_the_token_users_idempotent_and_conflicts_as_th
     {**feed(), "data": {**feed()["data"], "state": "finished"}},
     {**feed(), "data": {**feed("left")["data"], "side": "right"}},
     {**feed(), "data": {**feed()["data"], "actions": [{"id": str(uuid4()), "action": "finish", "at": at()}]}},
+    # The revision a tap produced is the API's to set.
+    (lambda started: {**started, "data": {**started["data"], "actions": [{**started["data"]["actions"][0],
+                                                                           "revision": 1}]}})(feed()),
 ])
 async def test_only_a_running_breastfeed_or_a_wet_dirty_or_both_diaper_can_be_logged(care, body):
     result = await care.log(body)
     assert result.status_code == 422, result.text
     async with care.api.sessions() as db:
         assert await db.get(BabyRecord, body["id"]) is None
+
+
+async def test_a_retry_after_the_entry_moved_to_another_child_conflicts_without_showing_it(care):
+    sibling = (await care.api.client.post(API + "/children", headers=records.headers(care.family),
+                                          json={"name": "Two"})).json()
+    body = diaper("wet")
+    saved = (await care.log(body)).json()
+    moved = await care.api.client.patch(f"{API}/records/{saved['id']}", headers=records.headers(care.family),
+                                        json={"child_id": sibling["id"], "revision": saved["revision"]})
+    assert moved.status_code == 200, moved.text
+    retried = await care.log(body)
+    assert retried.status_code == 409, retried.text
+    assert retried.json() == {"detail": "This save identity was already used with different content"}
+    async with care.api.sessions() as db:
+        row = await db.get(BabyRecord, saved["id"])
+        assert str(row.child_id) == sibling["id"] and row.revision == 2
+
+
+async def test_another_persons_identical_save_conflicts_without_showing_their_entry(care):
+    body = diaper("dirty")
+    assert (await care.log(body)).status_code == 200
+    owner = (await care.issue(owner="owner")).json()
+    second = await care.api.client.post(CARE + "/records", headers={"Authorization": "Bearer " + owner["token"]},
+                                        json=body)
+    assert second.status_code == 409, second.text
+    assert second.json() == {"detail": "This save identity was already used with different content"}
+    async with care.api.sessions() as db:
+        assert (await db.get(BabyRecord, body["id"])).app_user_id == "other"
+
+
+async def test_the_apps_own_retries_replay_as_before(care):
+    sibling = (await care.api.client.post(API + "/children", headers=records.headers(care.family),
+                                          json={"name": "Two"})).json()
+    body = {**app_record(care.child["id"], "diaper", {"type": "wet"}), "title": "Diaper"}
+    first = await care.app_save(body)
+    assert first.status_code == 200, first.text
+    moved = await care.api.client.patch(f"{API}/records/{body['id']}", headers=records.headers(care.family),
+                                        json={"child_id": sibling["id"], "revision": 1})
+    assert moved.status_code == 200, moved.text
+    # The app replays a family entry for its saver and for the other parent, wherever it has moved since.
+    for owner in ("owner", "other"):
+        again = await care.app_save(body, owner=owner)
+        assert again.status_code == 200, again.text
+        assert again.json() == moved.json()
 
 
 async def test_a_started_feed_takes_taps_from_the_widget_and_the_app_as_one_feed(care):
@@ -225,3 +272,24 @@ async def test_the_childs_first_name_shows_only_when_the_phone_asks(care):
     assert (await care.snapshot()).json()["child_label"] == ""
     named = (await care.snapshot(show_child_name="true")).json()
     assert named["show_child_name"] is True and named["child_label"] == "Nara"
+
+
+@pytest.mark.parametrize("change", ["removed", "moved"])
+async def test_no_name_shows_for_a_child_removed_or_moved_after_the_token_was_checked(care, monkeypatch, change):
+    real = care_widget.glance_rows
+
+    async def meanwhile(db, context, moment, start):
+        # The token's binding was checked; now the child goes before the name is read.
+        async with care.api.sessions() as other:
+            child = await other.get(BabyChild, UUID(care.child["id"]))
+            if change == "removed":
+                child.deleted_at = now()
+            else:
+                child.space_id = (await other.get(BabyMembership, "other")).personal_space_id
+            await other.commit()
+        return await real(db, context, moment, start)
+
+    monkeypatch.setattr(care_widget, "glance_rows", meanwhile)
+    shown = await care.snapshot(show_child_name="true")
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["child_label"] == ""

@@ -25,7 +25,6 @@ from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.router import add_feed_action, add_session_action, save_record, tapped_row
 from app.domains.baby.schemas import (
     DomainModel,
-    FeedAction,
     FeedActionRequest,
     Profile,
     RecordCreate,
@@ -54,15 +53,23 @@ FeedTap = Annotated[CareContext, Depends(care_token("care:feed_action"))]
 SessionTap = Annotated[CareContext, Depends(care_token("care:session_action"))]
 
 
+class StartAction(DomainModel):
+    """A widget's start tap. The revision a tap produced is the API's to set, so a widget can't send one."""
+    id: UUID
+    action: Literal["start"]
+    at: AwareDatetime
+    side: Literal["left", "right"]
+
+
 class FeedStart(DomainModel):
     method: Literal["breast"]
     side: Literal["left", "right"]
     state: Literal["running"]
-    actions: list[FeedAction] = Field(min_length=1, max_length=1)
+    actions: list[StartAction] = Field(min_length=1, max_length=1)
 
     @model_validator(mode="after")
     def one_start(self):
-        if self.actions[0].action != "start" or self.actions[0].side != self.side:
+        if self.actions[0].side != self.side:
             raise ValueError("A widget starts a feed with one start on its side")
         return self
 
@@ -156,7 +163,11 @@ async def snapshot(context: Glance, db: Database, show_child_name: bool = False)
     label = ""
     if show_child_name:
         # The first name only.
-        words = (await db.scalar(select(BabyChild.name).where(BabyChild.id == credential.child_id)) or "").split()
+        # Read again under the binding, so a child moved or removed since the token was checked shows no name.
+        words = (await db.scalar(select(BabyChild.name).where(
+            BabyChild.id == credential.child_id, BabyChild.space_id == access.target.id,
+            BabyChild.generation == credential.generation, access.condition(BabyChild),
+            BabyChild.deleted_at.is_(None))) or "").split()
         label = words[0] if words else ""
     result = {
         "as_of": moment,
@@ -195,7 +206,8 @@ async def log_record(body: CareRecordCreate, context: Log, db: Database):
                               occurred_at=body.occurred_at, data=body.data)
     except ValidationError:
         raise HTTPException(422, "Enter valid details for this entry") from None
-    reply = await save_record(db, record, credential.app_user_id, credential.generation, "3", as_app(context))
+    reply = await save_record(db, record, credential.app_user_id, credential.generation, "3", as_app(context),
+                              bound_child=credential.child_id)
     return widget_record(reply)
 
 
