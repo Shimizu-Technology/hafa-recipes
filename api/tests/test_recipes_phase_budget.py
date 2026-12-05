@@ -1317,3 +1317,13 @@ async def test_estimate_dispatch_ceiling_mismatch_is_refused_with_zero_provider_
             {"id": "slide_over", "category": "caption_slideshow", "max_slide_count": 12},
             slide_cfg,
         )
+
+
+def test_snapshot_suffix_only_strips_real_past_dates():
+    from evals.phase_budget import _strip_snapshot, alias_destinations
+
+    assert _strip_snapshot("gpt-5.6-terra-2026-01-15") == "gpt-5.6-terra"
+    assert _strip_snapshot("gpt-5.6-terra-9999-99-99") == "gpt-5.6-terra-9999-99-99"
+    assert _strip_snapshot("gpt-5.6-terra-2026-02-30") == "gpt-5.6-terra-2026-02-30"
+    assert _strip_snapshot("gpt-5.6-terra-2999-01-01") == "gpt-5.6-terra-2999-01-01"
+    assert alias_destinations("gpt-5.6-terra-9999-99-99") == ("gpt-5.6-terra-9999-99-99",)

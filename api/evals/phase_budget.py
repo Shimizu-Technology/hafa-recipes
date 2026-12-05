@@ -21,8 +21,11 @@ or if the phase is halted, all paid dispatches fail closed. To reconcile manuall
 1. Inspect ``recipes-p2-eval-budget.json.provisioned.json``, ``*.control.json``, and any
    remaining ledger copy alongside the provider billing dashboard for the same time window.
 2. Account for all billed and unresolved spend against the $10 phase cap.
-3. Archive the reconciled state files out of ``~/.local/state/hafa-recipes/`` only after
-   verifying remaining phase headroom, and never auto-reset a live phase.
+3. Never delete, move or archive the canonical ledger, provisioning or control files:
+   re-initializing after removing them would restore the full $10 and lose recorded spend.
+4. A reconciled stop is terminal for paid phase-2 runs. There is no supported resume
+   path that preserves cumulative spend, so paid evals for this phase end there unless a
+   future reviewed tool carries the reconciled cumulative spend forward.
 """
 
 from __future__ import annotations
@@ -158,6 +161,25 @@ DEFAULT_MODEL_PRICING: dict[str, dict[str, Any]] = {
 DOCUMENTED_MODEL_ALIASES: dict[str, tuple[str, ...]] = {}
 
 _DATE_SNAPSHOT_SUFFIX = re.compile(r"-[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+def _strip_snapshot(model: str) -> str:
+    """Strip a dated snapshot suffix only when it is a real past calendar date.
+
+    Malformed or future dates (for example ``-9999-99-99``) stay attached, so the
+    identifier matches no pricing entry or reserved route and the call is refused.
+    """
+
+    match = _DATE_SNAPSHOT_SUFFIX.search(model)
+    if not match:
+        return model
+    try:
+        snapshot = datetime.strptime(match.group(0)[1:], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return model
+    if snapshot > datetime.now(timezone.utc):
+        return model
+    return model[: match.start()]
 _DATA_IMAGE_URL_PATTERN = re.compile(r"^data:image/[a-zA-Z0-9.+-]+;base64,(.+)$", re.DOTALL)
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _ALLOWED_KINDS = frozenset({"model", "vision", "transcription"})
@@ -342,11 +364,11 @@ def alias_destinations(
         for target in targets:
             if type(target) is not str or not target.strip():
                 raise BudgetPricingError(f"Invalid alias destination for {cleaned!r}")
-            normalized_targets.append(_DATE_SNAPSHOT_SUFFIX.sub("", target.strip()))
+            normalized_targets.append(_strip_snapshot(target.strip()))
         if not normalized_targets:
             raise BudgetPricingError(f"Alias {cleaned!r} has no destinations")
         return tuple(dict.fromkeys(normalized_targets))
-    stripped = _DATE_SNAPSHOT_SUFFIX.sub("", cleaned)
+    stripped = _strip_snapshot(cleaned)
     if not stripped:
         raise BudgetPricingError(f"Invalid model identifier: {model!r}")
     if stripped in alias_table:
@@ -408,7 +430,7 @@ def verify_served_route(
             raise BudgetModelMismatchError(
                 f"Served model {reported_clean!r} does not match pinned snapshot {reserved_clean!r}"
             )
-        return _DATE_SNAPSHOT_SUFFIX.sub("", reported_clean), served_tier
+        return _strip_snapshot(reported_clean), served_tier
 
     allowed_destinations = set(alias_destinations(reserved_clean, aliases=alias_table))
     served_destinations = set(alias_destinations(reported_clean, aliases=alias_table))
@@ -427,7 +449,7 @@ def _lookup_pricing_entry(
 ) -> tuple[str, Mapping[str, Any]] | None:
     if model in table:
         return model, table[model]
-    stripped = _DATE_SNAPSHOT_SUFFIX.sub("", model)
+    stripped = _strip_snapshot(model)
     if stripped != model and stripped in table:
         return stripped, table[stripped]
     return None
