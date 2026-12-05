@@ -640,3 +640,11 @@ def test_cdc_referrer_value_is_discarded_whatever_it_holds():
     url = "https://www.cdc.gov/x?CDC_AAref_Val=https%3A%2F%2Fevil.example%2Fy&a=1"
     result, sources = checked_result("A claim.", [{"url": url, "title": "x"}])
     assert result["status"] == "ok" and sources[0]["url"] == "https://www.cdc.gov/x?a=1"
+
+
+def test_an_answer_shows_the_offered_cdc_link_not_the_referrer_spelling():
+    offered = [{"url": "https://www.cdc.gov/mental-health/living-with/", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
+    message, sources = checked_answer(f"Take breaks [S1]: {CDC_WITH_REFERRER} or [CDC]({CDC_WITH_REFERRER}).", offered)
+    assert "CDC_AAref_Val" not in message and "utm_source" not in message
+    assert "https://www.cdc.gov/mental-health/living-with/ or [CDC](https://www.cdc.gov/mental-health/living-with/)" in message
+    assert sources == offered

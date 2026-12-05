@@ -287,8 +287,10 @@ def checked_answer(message, offered):
 
     def link(match):
         url = match.group("url") or match.group(0)
-        if domain_of(url) and clean_url(url) in {source["url"] for source in chosen}:
-            return match.group(0)
+        cleaned = clean_url(url) if domain_of(url) else None
+        if cleaned in {source["url"] for source in chosen}:
+            # Show the offered link itself, never the model's spelling of it.
+            return f"[{match.group('label')}]({cleaned})" if match.group("url") else cleaned
         return match.group("label") or ""
 
     message = LINK.sub(link, message)
