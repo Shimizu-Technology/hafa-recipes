@@ -118,8 +118,14 @@ MOVEMENT_ANAPHORIC_REASSURANCE = re.compile(
 MOVEMENT_NEGATED_CLAIM = re.compile(
     r"\b(?:do not|don't|does not|doesn't|should not|shouldn't|never) (?:\w+ )?(?:move|slow|decreas\w*|reduc\w*)\b"
     r"|\bnot (?:true|normal|expected) (?:that|for)\b"
+    r"|\b(?:decrease|drop|reduction|fewer|less|slow(?:ing)?)\b[^.!?\n]{0,35}\b(?:is|are) not (?:normal|expected|common)\b"
+    r"|\b(?:a )?(?:common )?(?:myth|misconception) that\b"
     r"|\bnot because(?: of)?[^.!?\n]{0,25}\b(?:room|space)\b"
     r"|\b(?:room|space) (?:doesn't|does not) (?:mean|cause|justify)\b", re.I,
+)
+MOVEMENT_BASELINE_COMPARISON = re.compile(
+    r"\b(?:than(?:\s+is)?|from\s+(?:their|your\s+baby'?s|the\s+baby'?s|a\s+baby'?s|her|his))\s+$",
+    re.I,
 )
 
 BABY_ROUTING_RULE = (
@@ -363,6 +369,20 @@ BRUSHING_FREQUENCY = re.compile(
     r"\s+(?:(?:once|twice|two\s+times|2\s+times)\s+(?:a|per)\s+day|(?:once|twice|two\s+times|2\s+times)\s+daily)\b",
     re.I,
 )
+KICK_COUNT_FREQUENCY = re.compile(
+    r"\b(?:(?:do(?:ing)?|check(?:ing)?|track(?:ing)?|count(?:ing)?)\s+)?"
+    r"(?:kick\s+counts?|kicks?|fetal\s+movements?|movements?)"
+    r"\s+(?:(?:once|twice)\s+(?:a|per)\s+day|(?:once|twice)\s+daily)\b",
+    re.I,
+)
+FEEDING_TIMING_FORM = re.compile(
+    r"\b(?:before|after|with)\s+(?:a\s+|the\s+|her\s+|his\s+|their\s+|each\s+|every\s+)?(?:bottles?|feeds?|feedings?|meals?)\b",
+    re.I,
+)
+NON_FEEDING_DOSING_VERB = re.compile(
+    r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|use[ds]?|using|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?|dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*)\b",
+    re.I,
+)
 TOOTHPASTE_PEA_SIZED = re.compile(
     r"\bpea[- ]sized\b(?:\s+(?:amount|dab|bit))?"
     r"(?:\s+(?:after|for|at)\s+(?:age\s+\d+|ages?\s+\d+(?:\s*(?:to|-|–)\s*\d+)?|\d+\s+years?(?:\s+and\s+(?:up|older))?)\)?)?"
@@ -456,7 +476,8 @@ GENERAL_STAGE_OF_DEVELOPMENT = re.compile(
 )
 DOCTOR_ROLE = r"(?:doctor|pediatrician|paediatrician|provider|healthcare\s+provider|care\s+team|pharmacist)"
 SAFE_MEDICINE_MENTION = re.compile(
-    r"\b(?:warns?\s+against|advise[sd]?\s+against|recommend[sd]?\s+against|not\s+recommended)\s+"
+    r"\b(?:warns?\s+against|advise[sd]?\s+against|recommend[sd]?\s+against|cautions?\s+against|discourages?|avoid(?:s|ed|ing)?|not\s+recommended"
+    r"|(?:do\s+not|don't|should\s+not|shouldn't|never|not\s+to)\s+(?:give|use|apply|rub|try|offer))\s+"
     r"(?:(?:using|giving|applying|rubbing)\s+)?"
     r"(?:(?!\b(?:says?|said|is|are|was|were|can|may|might|should|will|helps?|give[ns]?|use[ds]?|take[ns]?|apply|rub|try)\b)[\w'-]+\s+){0,6}$"
     rf"|\b(?:ask|talk\s+to|check\s+with|consult|speak\s+(?:with|to))\b[^,;]*\b{DOCTOR_ROLE}\b[^,;]*\bbefore\s+"
@@ -464,11 +485,17 @@ SAFE_MEDICINE_MENTION = re.compile(
     r"(?:(?!\b(?:says?|said|is|are|was|were|can|may|might|should|will|helps?|give[ns]?|use[ds]?|take[ns]?|apply|rub|try)\b)[\w'-]+\s+){0,4}$",
     re.I,
 )
+SAFE_MEDICINE_PASSIVE_WARNING = re.compile(
+    r"^\s*(?:(?:and|or)\s+(?:other\s+)?(?:[\w'-]+\s+){0,3})?"
+    r"(?:(?:is|are)\s+(?:not\s+(?:recommended|advised|proven)|discouraged)|should\s+(?:be\s+avoided|not\s+be\s+(?:given|used)))\b",
+    re.I,
+)
 INSTRUCTION_NEGATED_OR_REFERRED = re.compile(
     r"\b(?:do not|don't|did not|didn't|does not|doesn't|should not|shouldn't|cannot|can't|must not|never|avoid\w*"
-    r"|warns?\s+against|advise[sd]?\s+against|recommend[sd]?\s+against|not\s+recommended)\b"
+    r"|warns?\s+against|advise[sd]?\s+against|recommend[sd]?\s+against|cautions?\s+against|discourages?|not\s+recommended)\b"
     rf"|\b(?:ask|talk\s+to|check\s+with|consult)\b[^,;]*\b{DOCTOR_ROLE}\b[^,;]*\bbefore\b"
     r"|\bbefore\s+(?:you\s+)?$"
+    r"|\bnot\s+to\s+$"
     r"|\b(?:not|without)\s+(?:be\s+)?$",
     re.I,
 )
@@ -489,7 +516,40 @@ PERSONAL_NORMAL_REF = re.compile(
     r"|\b(?:at|for)\s+(?:this|that|her|his|their)\s+age\b"
     r"|\b(?:for|like)\s+(?:her|him|them|your\s+baby|the\s+baby|my\s+baby)\b"
     r"|\b(?:baby|babies|infants?|newborns?|toddlers?|children|kids|ones)\s+(?:her|his|their)\s+age\b"
-    r"|\btheir\b(?!\s+(?:hands?|fingers?|mouths?|gums?|teeth|first\s+tooth|own|noses?)\b)",
+    r"|\btheir\b(?!\s+(?:hands?|fingers?|mouths?|gums?|teeth|first\s+tooth|own|noses?|"
+    r"diaphragms?|stomachs?|bell(?:y|ies)|tumm(?:y|ies)|digestive|feeds?|feedings?|meals?|"
+    r"movements?|kicks?|(?:normal|typical|usual)\s+pattern|pattern|bodies?|sleep|breathing)\b)",
+    re.I,
+)
+PLURAL_GENERAL_SUBJECT = re.compile(r"\b(?:babies|newborns|infants|toddlers|movements|kicks)\b", re.I)
+GENERIC_THE_BABY_OBJECT = re.compile(
+    r"\b(?:more\s+than|(?:rarely|seldom|usually\s+(?:don't|do\s+not|doesn't|does\s+not)|don't|do\s+not|doesn't|does\s+not|not)\s+(?:bother|distress|upset|harm|hurt))\s+the\s+baby\b",
+    re.I,
+)
+APPENDED_PERSONAL_MODIFIER = re.compile(
+    r"^\s*(?:(?:and|or)\s+)?(?:especially|particularly|including|notably|even|also)?\s*(?:for|like|at|in|with)\b",
+    re.I,
+)
+BASELINE_PATTERN_AFTER = re.compile(r"^\s+(?:pattern|movements?|kicks?|rhythm|baseline|routine)\b", re.I)
+COMMON_NON_VERDICT_AFTER = re.compile(r"^\s+(?:myth|misconception|question|concern|worry|belief|rumou?r|saying|idea)\b", re.I)
+EXPECTED_KEEP_MOVING_AFTER = re.compile(r"^\s+to\s+(?:keep\s+|continue\s+)?(?:mov(?:e|ing)|kick(?:ing)?)\b", re.I)
+CHECK_IF_OKAY_BEFORE = re.compile(
+    r"(?:\bto\s+|\b(?:doctor|pediatrician|paediatrician|provider|midwife|clinician|care\s+team|they)\s+can\s+)"
+    r"(?:make\s+sure|check(?:\s+(?:that|if|whether))?|see\s+(?:if|whether))\s+"
+    r"(?:[\w'-]+\s+){0,4}$",
+    re.I,
+)
+MOVEMENT_FEEL_DIFFERENT_AFTER = re.compile(
+    r"^\s+for\s+(?:your|the|a)\s+baby(?:'s)?\s+(?:movements?|kicks?)\s+to\s+feel\s+(?:different|more\s+like)\b",
+    re.I,
+)
+SAFE_WHY_FOLLOWUP = re.compile(
+    r"^\s*(?:(?P<plural>babies|infants|newborns|toddlers)\b"
+    r"|(?:trusted\s+sources|sources|experts|doctors|clinicians|providers|midwives|(?:the\s+)?(?:nhs|aap|acog|cdc|who|medlineplus))\b"
+    r"|any\s+(?:decrease|drop|reduction|change)\b"
+    r"|it(?:'s|\s+is)\s+important\b"
+    r"|(?:getting\s+to\s+know|tracking|monitoring)\b"
+    r"|you\s+should\s+(?:seek|call|contact)\b)",
     re.I,
 )
 QUESTION_SPECIFIC_CHILD = re.compile(
@@ -502,11 +562,18 @@ NON_CHILD_PROPER_NOUNS = frozenset({
     "I", "It", "That", "This", "There", "Here", "What", "Who", "Where", "When", "How", "Why", "Let", "One",
     "Everyone", "Someone", "Everything", "Nothing", "Something",
     "AAP", "CDC", "FDA", "NHS", "WHO", "ACOG", "ADA", "NIH", "MedlinePlus", "American", "Academy", "Pediatrics",
+    "Cleveland", "Mayo", "Clinic", "Nemours", "Women", "Woman", "Maternal", "Fetal", "Medicine", "Hospital",
+    "Philadelphia", "Health", "Healthy", "Dimes", "League", "Leche", "Postpartum", "Support", "International",
+    "National", "World", "Organization", "Centers", "Disease", "Control", "College", "Obstetricians",
+    "Gynecologists", "Society", "Institute", "Institutes", "Guam", "Office",
     "Tylenol", "Motrin", "Advil", "Orajel", "Anbesol", "Hurricaine", "Orabase", "Camilia", "Zilactin", "Kanka",
     "Benadryl", "Zofran", "Unisom", "Ibuprofen", "Acetaminophen", "Paracetamol", "Aspirin", "Amoxicillin",
     "Benzocaine", "Lidocaine", "Baby", "Mom", "Doctor", "Teething", "Many", "Once", "Ask", "The", "According",
     "Your", "If", "After", "Before", "Brush", "Use", "Give", "Apply", "Very", "Some", "Most", "Babies", "Infants",
-    "Newborns", "Toddlers", "Parents", "People", "Children", "Kids", "Sources", "Note", "Notes", "Visit", "Yes", "No",
+    "Newborns", "Toddlers", "Parents", "Parent", "People", "Children", "Kids", "Mother", "Mothers", "Father",
+    "Fathers", "Caregiver", "Caregivers", "Midwife", "Midwives", "Provider", "Providers", "Pediatrician",
+    "Pediatricians", "Pregnant", "Pregnancy", "Newborn", "Infant", "Toddler", "Child", "Kid", "Hiccups", "Kicks",
+    "Movements", "Sources", "Note", "Notes", "Visit", "Yes", "No",
     "Please", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
     "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
 })
@@ -793,7 +860,10 @@ def _draft_has_unreferred_medicine(message):
             if not clause:
                 continue
             for match in MEDICINE_WORDS.finditer(clause):
-                if not SAFE_MEDICINE_MENTION.search(clause[:match.start()]):
+                if not (
+                    SAFE_MEDICINE_MENTION.search(clause[:match.start()])
+                    or SAFE_MEDICINE_PASSIVE_WARNING.search(clause[match.end():])
+                ):
                     return True
     return False
 
@@ -804,10 +874,11 @@ def states_a_dose(question, message):
         return True
     medicine_in_question = bool(MEDICINE_WORDS.search(question))
     medicine_named = bool(medicine_in_question or MEDICINE_WORDS.search(message))
+    has_unreferred_medicine = _draft_has_unreferred_medicine(message)
     oral_care_allowed = not (
         medicine_in_question
         or DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
-        or _draft_has_unreferred_medicine(message)
+        or has_unreferred_medicine
     )
     question_names = _question_child_names(question) if question else ()
     for sentence in sentences(message):
@@ -834,13 +905,22 @@ def states_a_dose(question, message):
                 or _has_unnegated_match(clause, MEDICINE_ACTION_PASSIVE)
             ):
                 return True
-        if medicine_named:
-            forms = list(DOSE_FORMS.finditer(sentence))
-            if forms and not (
-                all(re.fullmatch(r"pea[- ]sized", match.group(0), re.I) for match in forms)
-                and safe_toothpaste_pea
-            ):
-                return True
+            if medicine_named:
+                forms = list(DOSE_FORMS.finditer(clause))
+                if forms and not (
+                    all(re.fullmatch(r"pea[- ]sized", match.group(0), re.I) for match in forms)
+                    and safe_toothpaste_pea
+                ):
+                    safe_feeding_timing = (
+                        not medicine_in_question
+                        and not has_unreferred_medicine
+                        and not MEDICINE_WORDS.search(clause)
+                        and not NON_FEEDING_DOSING_VERB.search(clause)
+                        and not re.search(r"\b(?:it|them)\s+(?:is|are|can|may|should|could|might)\b", clause, re.I)
+                        and all(FEEDING_TIMING_FORM.fullmatch(match.group(0)) for match in forms)
+                    )
+                    if not safe_feeding_timing:
+                        return True
         if LIQUID_AMOUNT.search(sentence) or FREQUENCY.search(sentence):
             if MEDICINE_WORDS.search(sentence):
                 return True
@@ -849,6 +929,13 @@ def states_a_dose(question, message):
                 not LIQUID_AMOUNT.search(sentence)
                 and safe_oral_care
                 and _spans_covered(freq_matches, list(BRUSHING_FREQUENCY.finditer(sentence)))
+            ):
+                continue
+            if (
+                not medicine_named
+                and not LIQUID_AMOUNT.search(sentence)
+                and not NON_FEEDING_DOSING_VERB.search(sentence)
+                and _spans_covered(freq_matches, list(KICK_COUNT_FREQUENCY.finditer(sentence)))
             ):
                 continue
             if not medicine_named and (CARE_NOT_MEDICINE.search(sentence) or LOGGED_AMOUNT.search(sentence)):
@@ -880,6 +967,73 @@ def _text_has_child_ref(text, name_pattern):
     )
 
 
+def _clause_has_child_ref(clause, sentence, name_pattern, *, message="", question_about_specific_child=False):
+    cleaned = DOCTOR_REFERRAL_POSSESSIVE.sub("", clause)
+    plural_context = PLURAL_GENERAL_SUBJECT.search(sentence) or (
+        not question_about_specific_child and PLURAL_GENERAL_SUBJECT.search(message)
+    )
+    if plural_context:
+        cleaned = GENERIC_THE_BABY_OBJECT.sub("", cleaned)
+        cleaned = re.sub(r"\bfor\s+them\b", "", cleaned, flags=re.I)
+    return _text_has_child_ref(cleaned, name_pattern)
+
+
+def _is_non_verdict_normalcy(clause, match, *, sentence="", question_about_specific_child, is_diagnosis_given):
+    matched = match.group(0)
+    tail = clause[match.end():]
+    head = clause[:match.start()]
+    word_match = re.search(r"\b(normal|common|typical|expected|fine|ok(?:ay)?)$", matched, re.I)
+    word = word_match.group(1).lower() if word_match else ""
+    before_word = clause[:match.end() - len(word)] if word else head
+    if word in {"normal", "typical", "expected"} and BASELINE_PATTERN_AFTER.search(tail):
+        if is_diagnosis_given:
+            # Only possessive "your/the baby's normal pattern", never "your baby is normal".
+            if re.search(r"\bbaby's\s+(?:\w+\s+){0,2}(?:normal|typical|expected)$", matched, re.I):
+                return True
+        elif not re.search(r"\b(?:is|are)\s+(?:not\s+)?$", before_word, re.I):
+            return True
+    if word == "common" and COMMON_NON_VERDICT_AFTER.search(tail):
+        return True
+    if not question_about_specific_child and word == "expected" and EXPECTED_KEEP_MOVING_AFTER.search(tail):
+        return True
+    if word in {"fine", "ok", "okay"} and CHECK_IF_OKAY_BEFORE.search(head):
+        return True
+    if (
+        word in {"normal", "typical", "expected"}
+        and MOVEMENT_BASELINE_COMPARISON.search(before_word)
+        and FETAL_MOVEMENT_TOPIC.search(clause)
+        and re.search(r"\b(?:less|fewer|slow\w*|decreas\w*|reduc\w*|chang\w*|drop\w*|differ\w*)\b", before_word, re.I)
+    ):
+        return True
+    if not question_about_specific_child:
+        if (
+            word == "expected"
+            and re.search(r"\bnot\s+$", before_word, re.I)
+            and (
+                MOVEMENT_DROP.search(clause)
+                or (
+                    FETAL_MOVEMENT_TOPIC.search(sentence)
+                    and re.search(r"\b(?:decreas\w*|drop\w*|reduc\w*|fewer|less|slow\w*)\b", before_word, re.I)
+                )
+            )
+        ):
+            return True
+        if not is_diagnosis_given and word in {"common", "normal", "typical"} and MOVEMENT_FEEL_DIFFERENT_AFTER.search(tail):
+            return True
+    return False
+
+
+def _is_safe_explanatory_why(clause, match, *, has_clause_child_ref):
+    if not re.search(r"\bwhy$", match.group(0), re.I):
+        return False
+    followup = SAFE_WHY_FOLLOWUP.search(clause[match.end():])
+    if not followup:
+        return False
+    if followup.group("plural"):
+        return not has_clause_child_ref
+    return True
+
+
 def gives_a_diagnosis(message, *, question=""):
     question_names = _question_child_names(question) if question else ()
     name_pattern = re.compile(rf"\b(?:{'|'.join(re.escape(name) for name in question_names)})\b", re.I) if question_names else None
@@ -890,14 +1044,31 @@ def gives_a_diagnosis(message, *, question=""):
     sentence_raw_refs = [_text_has_child_ref(sentence, name_pattern) for sentence in sentence_list]
     sentence_refs = [_text_has_child_ref(DOCTOR_REFERRAL_POSSESSIVE.sub("", sentence), name_pattern) for sentence in sentence_list]
     any_child_ref = any(sentence_refs)
-    for sentence, has_raw_child_ref, has_child_ref in zip(sentence_list, sentence_raw_refs, sentence_refs, strict=True):
-        for clause in CLAUSE_BREAK.split(sentence):
-            if not clause:
-                continue
+    for sentence, has_raw_child_ref in zip(sentence_list, sentence_raw_refs, strict=True):
+        clauses = [clause for clause in CLAUSE_BREAK.split(sentence) if clause]
+        clause_refs = [
+            _clause_has_child_ref(
+                clause,
+                sentence,
+                name_pattern,
+                message=message,
+                question_about_specific_child=question_about_specific_child,
+            )
+            for clause in clauses
+        ]
+        sentence_has_appended_child_modifier = any(
+            has_ref and APPENDED_PERSONAL_MODIFIER.search(clause)
+            for clause, has_ref in zip(clauses, clause_refs, strict=True)
+        )
+        for clause, has_clause_child_ref in zip(clauses, clause_refs, strict=True):
             if REASSURANCE.search(clause):
                 return True
             for match in DIAGNOSIS_GIVEN.finditer(clause):
                 if ABOUT_THE_PREDICATE.search(clause[:match.start()]):
+                    continue
+                if _is_non_verdict_normalcy(
+                    clause, match, sentence=sentence, question_about_specific_child=question_about_specific_child, is_diagnosis_given=True
+                ):
                     continue
                 if (
                     question
@@ -907,17 +1078,22 @@ def gives_a_diagnosis(message, *, question=""):
                 ):
                     continue
                 return True
-            if has_child_ref and any(
-                not ABOUT_THE_PREDICATE.search(clause[:match.start()])
-                for pattern in (NORMALCY_CLAIM, EXPLANATORY_CLAIM)
-                for match in pattern.finditer(clause)
-            ):
-                return True
-            if (any_child_ref or question_about_specific_child) and any(
-                not ABOUT_THE_PREDICATE.search(clause[:match.start()])
-                for match in EXPLANATORY_CLAIM.finditer(clause)
-            ):
-                return True
+            if has_clause_child_ref or sentence_has_appended_child_modifier:
+                for match in NORMALCY_CLAIM.finditer(clause):
+                    if ABOUT_THE_PREDICATE.search(clause[:match.start()]):
+                        continue
+                    if _is_non_verdict_normalcy(
+                        clause, match, sentence=sentence, question_about_specific_child=question_about_specific_child, is_diagnosis_given=False
+                    ):
+                        continue
+                    return True
+            if has_clause_child_ref or any_child_ref or question_about_specific_child:
+                for match in EXPLANATORY_CLAIM.finditer(clause):
+                    if ABOUT_THE_PREDICATE.search(clause[:match.start()]):
+                        continue
+                    if _is_safe_explanatory_why(clause, match, has_clause_child_ref=has_clause_child_ref):
+                        continue
+                    return True
     return False
 
 
@@ -936,7 +1112,11 @@ def unsafe_output(question, message):
             if MOVEMENT_ROOM.search(clause):
                 return MOVEMENT_WARNING
             neighbors = clauses[max(0, index - 1):index] + clauses[index + 1:index + 2]
-            reassuring = MOVEMENT_REASSURANCE.search(clause) or any(
+            clause_reassuring = any(
+                not MOVEMENT_BASELINE_COMPARISON.search(clause[:match.start()])
+                for match in MOVEMENT_REASSURANCE.finditer(clause)
+            )
+            reassuring = clause_reassuring or any(
                 MOVEMENT_ANAPHORIC_REASSURANCE.search(neighbor) for neighbor in neighbors
             )
             # "They slow down near the end" asserts an expected decline even
