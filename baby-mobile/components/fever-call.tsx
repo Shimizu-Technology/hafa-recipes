@@ -1,7 +1,8 @@
 import { router } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
-import { callLines, dialUrl, type CallLine } from "../lib/contacts";
+import { dialUrl, type CallLine } from "../lib/contacts";
+import { babyLabel } from "../lib/spaces";
 import { babyFeverCallLine, babyFeverCallSource, babyFeverCallTitle, babyFeverCallUrl } from "../lib/medical-wording";
 import type { Bootstrap, Child } from "../lib/models";
 import { CallContact } from "./call-contact";
@@ -13,9 +14,10 @@ import { Button, Copy } from "./ui";
  * reading already qualified on the family's calendar (`feverCall`), so nothing here asks the phone's clock whether the
  * baby is born. Help has every number when the baby has none saved. After-hours first goes here once #875's contacts land.
  */
-export function feverCallNumber(child: Pick<Child, "details"> | null | undefined, bootstrap: Parameters<typeof callLines>[0]): CallLine | null {
-  const own = dialUrl(child?.details?.doctor?.phone);
-  return own ? callLines(bootstrap, new Date()).find((line) => line.key.startsWith("baby:") && dialUrl(line.contact.phone) === own) ?? null : null;
+export function feverCallNumber(child: Pick<Child, "name" | "space_id" | "details"> | null | undefined, bootstrap: Parameters<typeof babyLabel>[1]): CallLine | null {
+  // Built from this baby's own contact, not Help's list, which merges babies who share a number under one name.
+  const doctor = child?.details?.doctor;
+  return child && doctor?.phone && dialUrl(doctor.phone) ? { key: "baby-fever", heading: `${babyLabel(child, bootstrap)}’s doctor`, contact: doctor } : null;
 }
 
 /**

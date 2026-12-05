@@ -399,6 +399,23 @@ describe("a fever logged for a baby under 12 weeks", () => {
     expect(text()).not.toMatch(/Dr\. Mom|671-555-0199/);
     expect(renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Open Help")).toBeDefined();
   });
+  it("calls this baby's own doctor when two babies' doctors share a clinic number", async () => {
+    const second = { ...child, id: "baby-2", name: "Ana", details: { doctor: { name: "Dr. Lee", phone: "671-555-0100" } } };
+    setup((state) => ({ ...state, bootstrap: { ...state.bootstrap!, contacts: {}, children: [{ ...child, details: { doctor } }, second] } }) as DeviceState);
+    await act(async () => { renderer = create(<MoreLogs child={second} now={new Date("2026-11-04T17:00:00.000Z")} shown={panelTrackers("born")} />); });
+    await logTemperature("100.4");
+    expect(renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => String(n.props.accessibilityLabel ?? "").startsWith("Call Dr. Lee"))).toBeDefined();
+    expect(text()).toContain("Dr. Lee");
+    expect(text()).not.toContain("Dr. Cruz");
+  });
+  it("calls a saved number that only differs from another baby's by a leading plus", async () => {
+    const second = { ...child, id: "baby-2", name: "Ana", details: { doctor: { name: "Dr. Lee", phone: "+1 671-555-0100" } } };
+    setup((state) => ({ ...state, bootstrap: { ...state.bootstrap!, contacts: {}, children: [{ ...child, details: { doctor: { name: "Dr. Cruz", phone: "1 671-555-0100" } } }, second] } }) as DeviceState);
+    await act(async () => { renderer = create(<MoreLogs child={second} now={new Date("2026-11-04T17:00:00.000Z")} shown={panelTrackers("born")} />); });
+    await logTemperature("100.4");
+    expect(renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => String(n.props.accessibilityLabel ?? "").startsWith("Call Dr. Lee"))).toBeDefined();
+    expect(renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Open Help")).toBeUndefined();
+  });
   it("decides again when the saved reading's time moves before the birth", async () => {
     setup(withDoctor); await mount();
     await logTemperature("100.4");
