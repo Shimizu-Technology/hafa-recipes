@@ -31,8 +31,7 @@ const config: ExpoConfig = {
       // Lets a reminder someone chose come through quiet hours. Apple's App ID needs this capability too.
       "com.apple.developer.usernotifications.time-sensitive": true,
     },
-    // The care timers show as Live Activities. Their UI lives in the HafaBabyCare extension.
-    infoPlist: { ITSAppUsesNonExemptEncryption: false, NSSupportsLiveActivities: true },
+    infoPlist: { ITSAppUsesNonExemptEncryption: false },
     icon: { light: "./assets/icon.png", dark: "./assets/icon-dark.png", tinted: "./assets/icon-tinted.png" },
   },
   // The calendar module's plugin applies by itself and would ask for these. The add-event sheet needs neither.
@@ -86,8 +85,6 @@ const config: ExpoConfig = {
     "@react-native-community/datetimepicker",
     ["expo-build-properties", { ios: { deploymentTarget: "17.0" }, android: { minSdkVersion: 26 } }],
     "./plugins/with-baby-share.cjs",
-    // After the share plugin, so the care Keychain group is added after the app's existing groups.
-    "./plugins/with-baby-care-widget.cjs",
   ],
   experiments: { typedRoutes: true },
   extra: { eas: { projectId }, healthAudience },
