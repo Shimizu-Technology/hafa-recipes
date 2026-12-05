@@ -292,8 +292,10 @@ async def erase_account_data(db, owner):
         db.add(cleanup_job(owner, prefixes))
     # Sharing is additive/optional during rolling deployment. Product erasure
     # retires its capabilities and receipts as well as the original records.
+    from app.domains.baby.care_credentials import erase_care_credentials
     from app.domains.baby.share_models import BabyShareCapture, BabyShareCredential
 
+    await erase_care_credentials(db, owner)
     for model in (BabyShareCapture, BabyShareCredential):
         if await db.scalar(
             text("SELECT to_regclass(:name) IS NOT NULL"), {"name": "public." + model.__tablename__}
@@ -409,9 +411,12 @@ async def erase_space(db, space, grants):
 
 async def end_family_membership(db, actor, grant, grants, *, removed=False, allow_last=False):
     from app.domains.baby.access import touch
+    from app.domains.baby.care_credentials import revoke_care_credentials
     from app.domains.baby.models import BabySpaceInvite, BabySpaceMember
-    from app.domains.baby.share_models import BabyShareCredential
+    from app.domains.baby.share_models import BabyCareCredential, BabyShareCredential
 
+    # A widget's care token ends with the membership on every path, even when the space itself goes.
+    await revoke_care_credentials(db, BabyCareCredential.app_user_id == actor, BabyCareCredential.space_id == grant.id)
     link = await db.get(BabySpaceMember, (grant.id, actor), populate_existing=True)
     if link is None:
         return []
@@ -472,8 +477,10 @@ async def erase_baby_account(db, owner, grants):
     if grants is None:
         return await owned_cleanup_prefixes(db, owner)
     from app.domains.baby.access import touch
+    from app.domains.baby.care_credentials import erase_care_credentials
 
     await erase_push_data(db, owner)
+    await erase_care_credentials(db, owner)
     prefixes = []
     for grant in grants:
         if grant.space.kind != "family":
