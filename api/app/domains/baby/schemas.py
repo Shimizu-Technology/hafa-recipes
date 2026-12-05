@@ -98,7 +98,7 @@ def dialable_phone(value):
 
 class CareLine(CareContact):
     """Her doctor or where she'll deliver. `phone` is the office number every build knows; the after-hours or
-    emergency one is newer, so a build that doesn't send it leaves the saved one alone."""
+    emergency one is newer, and only PATCH /care-contacts sets it."""
 
     after_hours_phone: str | None = Field(default=None, max_length=40)
 
@@ -114,11 +114,27 @@ def contact_fields(contact):
 
 
 class CareContactsPatch(BaseModel):
-    """The family's numbers. A key that was sent changes and null clears it. Unknown keys are ignored, so a newer client can't fail an older API."""
+    """What builds before #875 send: each contact's name and office number, together. Unknown keys are ignored, as
+    they always were, so an after-hours number sent here is dropped, never half-saved."""
 
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
-    doctor: CareLine | None = None
-    delivery: CareLine | None = None
+    doctor: CareContact | None = None
+    delivery: CareContact | None = None
+
+
+class CareLineChange(CareLine):
+    """Only the fields that changed: one that's sent is set, and null or blank clears it."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class CareContactsChange(DomainModel):
+    """A save from PATCH /care-contacts, made against the revision the phone last read. A contact sent as null is cleared."""
+
+    space_id: UUID | None = None
+    expected_revision: Annotated[int, Field(strict=True, ge=0, le=2_147_483_647)]
+    doctor: CareLineChange | None = None
+    delivery: CareLineChange | None = None
 
 
 class Profile(DomainModel):
@@ -131,9 +147,10 @@ class Profile(DomainModel):
     family_phones: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     older_client_at: str | None = Field(default=None, exclude_if=lambda value: value is None)
     older_client_confirmed_at: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    # Her doctor and where she plans to deliver, each with when it was saved. Read back through contacts.py, to her and
-    # the other parents in her family, and in her own export.
+    # Her own doctor and where she plans to deliver, while she isn't a parent in a family (then they're the family's,
+    # on baby_spaces; see contacts.py). Read back to her in bootstrap and her export, and to nobody else.
     contacts: dict[str, dict] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    contacts_revision: Annotated[int, Field(strict=True, ge=0)] = Field(default=0, exclude_if=lambda value: not value)
     display_name: str = Field(default="", max_length=120)
     timezone: str = Field(default="Pacific/Guam", max_length=80)
     ai_consent: StrictBool = False
@@ -155,7 +172,7 @@ class Profile(DomainModel):
 # Stored with the profile and never sent back: a client that saves what it read can't touch them.
 # `contacts` is here too: every build saves its whole cached profile, so one in the response would come back from a phone
 # that read it a while ago and undo a newer edit, and ProfilePatch refuses a key it doesn't know.
-SERVER_PROFILE_FIELDS = {"family_disclosures", "family_phones", "older_client_at", "older_client_confirmed_at", "contacts"}
+SERVER_PROFILE_FIELDS = {"family_disclosures", "family_phones", "older_client_at", "older_client_confirmed_at", "contacts", "contacts_revision"}
 
 
 class ProfilePatch(DomainModel):
