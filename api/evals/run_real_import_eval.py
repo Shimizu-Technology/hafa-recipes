@@ -211,12 +211,12 @@ class SanitizedStageChannel:
     def record(
         self,
         stage: str,
-        status: Literal["started", "ok", "failed", "skipped"],
+        status: Literal["started", "ok", "failed", "skipped", "capped"],
         *,
         error_code: object = None,
     ) -> None:
         safe_stage = _sanitize_token(stage, "unknown_stage")
-        safe_status = status if status in {"started", "ok", "failed", "skipped"} else "unknown"
+        safe_status = status if status in {"started", "ok", "failed", "skipped", "capped"} else "unknown"
         safe_code = (
             _sanitize_token(error_code, "stage_failed") if error_code is not None else None
         )

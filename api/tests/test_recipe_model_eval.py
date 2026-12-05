@@ -1649,4 +1649,8 @@ async def test_slideshow_download_capped_at_runtime_ceiling(tmp_path: Path, monk
         downloaded, _notes = await photo_posts.download_photo_images([[f"u{i}"] for i in range(9)])
     assert received == [8]
     assert len(downloaded) == 8
-    assert any(e.get("error_code") == "PHOTO_SLIDES_CAPPED" for e in guard.stage_channel.events())
+    assert {
+        "stage": "photo_slide_download",
+        "status": "capped",
+        "error_code": "PHOTO_SLIDES_CAPPED",
+    } in guard.stage_channel.events()
