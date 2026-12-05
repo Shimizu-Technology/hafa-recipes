@@ -18,6 +18,8 @@ vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Cho
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer], useToast: () => f.toast }));
 import ProfileDetails from "../app/profile";
 import { withoutFamily } from "./outbox";
+import { applyChanges } from "./changes";
+import { callLines, callSheetLines, purgeEndedFamilies } from "./contacts";
 
 // Leon's list as the API made it from his old doctor and delivery, before anyone changed it.
 const clinic = { id: "doctor", name: "Dr. Sheih", phone: "671-555-0100", note: "Office hours", call: true, role: "doctor" };
@@ -126,6 +128,69 @@ it("after leaving the family, none of its numbers or notes show, and the draft i
   expect(f.people).toBeUndefined();
 });
 
+const device = (extra: object = {}) => ({ version: 1, bootstrap: f.boot, drafts: {}, records: [], imports: [], outbox: [], peopleDraft: f.people, ...extra }) as any;
+const familySecrets = ["671-555-0100", "671-555-0199", "671-555-0103", "Only if bleeding", "Office hours", "Guam Memorial", "Dr. Sheih"];
+const showsNothingOfTheFamily = async () => {
+  for (const line of [...callLines(f.boot, new Date()), ...callSheetLines(f.boot, new Date())]) for (const secret of familySecrets) expect(JSON.stringify(line)).not.toContain(secret);
+  await act(async () => { view = create(<ProfileDetails />); });
+  const shown = JSON.stringify(values());
+  for (const secret of familySecrets) expect(shown).not.toContain(secret);
+};
+
+it("once /changes says the family's gone, Help, the call sheet and Profile show nothing of it", async () => {
+  await type("When to call", 1, "Only if bleeding");
+  await act(async () => view.unmount());
+  const { state } = applyChanges(device({ contactDraft: { generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 3 }, edits: { doctor: { phone: "671-555-0111" } } } }),
+    { spaces: [], cursor: {}, has_more: false, removed_space_ids: ["f"] }, () => "u");
+  expect(state.bootstrap!.care_contacts).toBeUndefined();
+  expect(state.bootstrap!.spaces).toEqual([]);
+  expect(state.peopleDraft).toBeUndefined();
+  expect(state.contactDraft).toBeUndefined();
+  f.boot = state.bootstrap; f.people = state.peopleDraft;
+  await showsNothingOfTheFamily();
+});
+
+it("made a caregiver in the same family: both drafts go, and nothing of the family's shows", async () => {
+  await type("When to call", 1, "Only if bleeding");
+  await act(async () => view.unmount());
+  // The next bootstrap, merged: same family id, now as a caregiver, with her own (empty) record.
+  const merged = purgeEndedFamilies(device({ bootstrap: { ...personal({ entries: [], call_sheet: [] }), spaces: [{ id: "f", kind: "family", role: "caregiver" }] },
+    contactDraft: { generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 3 }, edits: { doctor: { phone: "671-555-0111" } } } }));
+  expect(merged.peopleDraft).toBeUndefined();
+  expect(merged.contactDraft).toBeUndefined();
+  f.boot = merged.bootstrap; f.people = undefined;
+  await showsNothingOfTheFamily();
+});
+
+it("a save that answers after she's left reinstalls nothing of the family's", async () => {
+  await type("When to call", 1, "Only if bleeding");
+  f.careContacts.mockImplementation(async (body: any) => {
+    // She's removed while it's on its way: the phone purges the family.
+    const left = withoutFamily(device(), "f", () => "u");
+    f.boot = left.bootstrap; f.people = left.peopleDraft;
+    return care(4, body.people);
+  });
+  await press("Save");
+  expect(f.boot.care_contacts).toBeUndefined();
+  expect(f.people).toBeUndefined();
+  await act(async () => view.unmount());
+  expect(f.people).toBeUndefined();
+});
+
+it("a 409 that answers after she's left reinstalls nothing of the family's", async () => {
+  await type("When to call", 1, "Only if bleeding");
+  f.careContacts.mockImplementation(async () => {
+    const left = withoutFamily(device(), "f", () => "u");
+    f.boot = left.bootstrap; f.people = left.peopleDraft;
+    throw new f.ContactsChanged(care(4, { entries: [clinic, late, hospital], call_sheet: [] }));
+  });
+  await press("Save");
+  expect(f.boot.care_contacts).toBeUndefined();
+  expect(f.people).toBeUndefined();
+  await act(async () => view.unmount());
+  expect(f.people).toBeUndefined();
+});
+
 it("doesn't show or keep a family draft still on the phone once she saves somewhere else", async () => {
   await type("When to call", 1, "Only if bleeding");
   await act(async () => view.unmount());
@@ -146,7 +211,7 @@ it("saves her name and an unrelated change with someone on the list an older bui
   f.careContacts.mockImplementation(async (body: any) => care(4, body.people));
   await press("Save");
   expect(notice()).toEqual([]);
-  expect(f.careContacts.mock.calls[0][0].people.entries[0]).toEqual({ id: "doctor", name: null, phone: null, note: "Clinic", call: true });
+  expect(f.careContacts.mock.calls[0][0].people.entries[0]).toEqual({ id: "doctor", name: null, phone: null, note: "Clinic", call: false });
   expect(f.profile).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Leon S" }), 2);
 });
 

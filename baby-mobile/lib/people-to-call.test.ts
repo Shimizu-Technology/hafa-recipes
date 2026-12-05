@@ -12,7 +12,7 @@ const hospital: Person = { id: "g", name: "Guam Memorial", phone: "671-555-0103"
 const list = (entries: Person[], call_sheet: string[] = []): People => ({ entries, call_sheet });
 const today = new Date(2026, 11, 6);
 const account = (extra: Partial<Bootstrap> = {}) => ({ contacts: {}, children: [{ id: "e", name: "Noa", revision: 1, due_date: "2027-02-01" }], spaces: [], personal_space_id: "p", ...extra }) as Bootstrap;
-const withList = (people: People, care: object = {}) => account({ care_contacts: { space_id: "f", epoch: "e1", revision: 3, shared: true, people, ...care } });
+const withList = (people: People, care: object = {}) => account({ spaces: [{ id: "f", kind: "family", role: "parent", generation: 1, access_version: 1 }], care_contacts: { space_id: "f", epoch: "e1", revision: 3, shared: true, people, ...care } } as Partial<Bootstrap>);
 
 describe("which API keeps a list", () => {
   it("only one that sends it, and an older build's fallback stays the doctor and delivery", () => {
@@ -84,7 +84,12 @@ describe("changing the list", () => {
     expect(peopleProblem(list([{ ...hospital, phone: "", call: true }]), none)).toBe("");
     // An entry an older build emptied, or a name with no number, doesn't stop her saving anything else.
     const emptied: Person = { id: "doctor", note: "Clinic", call: true, role: "doctor" }, saved = list([emptied, { ...sheih, phone: "soon" }]);
-    expect(peopleProblem(changePerson(saved, "doctor", { call: false }), saved)).toBe("Each person needs a name or a number. Remove any you don’t need.");
+    // Its note or call preference can change; its name or number, once touched, has to say who it is.
+    expect(peopleProblem(changePerson(saved, "doctor", { call: false, note: "Front desk" }), saved)).toBe("");
+    expect(peopleProblem(changePerson(saved, "doctor", { name: " " }), saved)).toBe("");
+    expect(peopleProblem(changePerson(changePerson(saved, "doctor", { phone: "671-555-0100" }), "doctor", { phone: "" }), saved)).toBe("");
+    expect(peopleProblem(changePerson(list([{ ...clinic }]), "c", { name: "", phone: "" }), list([clinic]))).toMatch(/name or a number/);
+    expect(peopleToSend(saved).entries[0]).toEqual({ id: "doctor", name: null, phone: null, note: "Clinic", call: false });
     expect(peopleProblem(addPerson(saved, "n"), saved)).toMatch(/name or a number/);
     expect(peopleProblem(changePerson(addPerson(saved, "n"), "n", { name: "Mom" }), saved)).toBe("");
   });
@@ -115,7 +120,24 @@ describe("when someone else saved first", () => {
     const theirs = list([clinic, { ...sheih, note: "Weekends" }, hospital, { id: "t", name: "Tita", call: false }], []);
     const merged = mergedPeople(base, mine, theirs);
     expect(merged.entries.map((one) => [one.id, one.note])).toEqual([["c", clinic.note], ["g", hospital.note], ["s", "Nights"], ["t", undefined]]);
-    expect(merged.call_sheet).toEqual(["g", "c"]);
+    // Her addition on their sheet, which no longer has the clinic.
+    expect(merged.call_sheet).toEqual(["g"]);
+  });
+  it("makes her call-sheet adds and removals on their sheet, and keeps theirs", () => {
+    const mine = toggleOnSheet(toggleOnSheet(base, "c"), "s");
+    const merged = mergedPeople(base, mine, list([clinic, sheih, hospital], ["g", "c"]));
+    expect(merged.call_sheet).toEqual(["g", "s"]);
+    // Their deleting someone she just added to the sheet takes them off it.
+    expect(mergedPeople(base, toggleOnSheet(base, "s"), list([clinic, hospital], ["c"])).call_sheet).toEqual(["c"]);
+    // And one phone deleting A while the other adds B to the sheet keeps B.
+    const a = list([clinic, sheih, hospital], ["c"]);
+    expect(mergedPeople(a, toggleOnSheet(a, "g"), list([sheih, hospital], [])).call_sheet).toEqual(["g"]);
+  });
+  it("someone they removed stays removed if she only changed a note, and comes back if she changed their number", () => {
+    const theirs = list([clinic, hospital], ["c"]);
+    expect(mergedPeople(base, changePerson(base, "s", { note: "Nights" }), theirs).entries.map((one) => one.id)).toEqual(["c", "g"]);
+    expect(mergedPeople(base, changePerson(base, "s", { phone: "671-555-0177" }), theirs).entries.map((one) => [one.id, one.phone])).toEqual(
+      [["c", "671-555-0100"], ["g", "671-555-0103"], ["s", "671-555-0177"]]);
   });
   it("someone she removed comes back if they changed them since, and stays gone if not", () => {
     const mine = removePerson(removePerson(base, "g"), "s");

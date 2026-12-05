@@ -306,31 +306,47 @@ it("moves a draft typed for her own numbers the older way onto her own record at
   expect(f.careContacts.mock.calls[0][0]).toEqual({ space_id: null, expected_epoch: null, expected_revision: 3, doctor: { phone: "671-555-0111" } });
   expect(f.draft).toBeUndefined();
 });
-it("keeps a family draft when the family is gone, and never sends it to her own record", async () => {
+// #905: a family's numbers are only on this phone while she's an active parent there, so a draft for it goes once she isn't.
+const familyDraftGone = async () => {
+  expect(JSON.stringify(fields().map((field) => field.props.value))).not.toContain("671-555-0188");
+  await save();
+  expect(f.careContacts).not.toHaveBeenCalled();
+  expect(f.contacts).not.toHaveBeenCalled();
+  await act(async () => unmount());
+  expect(f.draft).toBeUndefined();
+};
+it("drops a family draft, unshown and unsent, once the family is gone", async () => {
   await open(familys(4));
   await type(3, "671-555-0188");
   await act(async () => unmount());
   // She left the family: bootstrap now names her own record.
   f.boot = { ...f.boot, care_contacts: { space_id: null, epoch: null, revision: 2, shared: false, contacts: {} }, spaces: [] };
   await act(async () => render());
-  await save();
-  expect(notice()).toContain("Can’t save the after-hours number right now");
-  expect(f.careContacts).not.toHaveBeenCalled();
-  expect(f.contacts).not.toHaveBeenCalled();
-  await act(async () => unmount());
-  expect(f.draft).toMatchObject({ to: { kind: "family", space_id: "f", epoch: "e1", revision: 4 } });
+  await familyDraftGone();
 });
-it("keeps a family draft when another family replaces it, and never sends it there", async () => {
+it("drops a family draft, unshown and unsent, once another family replaces it", async () => {
   await open(familys(4));
   await type(3, "671-555-0188");
   await act(async () => unmount());
   f.boot = { ...f.boot, care_contacts: { space_id: "g", epoch: "e9", revision: 4, shared: true, contacts: { doctor: sheih } }, spaces: [{ id: "g", kind: "family", role: "parent" }] };
   await act(async () => render());
-  await save();
-  expect(notice()).toContain("Can’t save the after-hours number right now");
-  expect(f.careContacts).not.toHaveBeenCalled();
+  await familyDraftGone();
+});
+it("drops a family draft once she's made a caregiver there, with the same family id", async () => {
+  await open(familys(4));
+  await type(3, "671-555-0188");
   await act(async () => unmount());
-  expect(f.draft).toMatchObject({ to: { kind: "family", space_id: "f", epoch: "e1", revision: 4 } });
+  f.boot = { ...f.boot, care_contacts: { space_id: null, epoch: null, revision: 0, shared: false, contacts: {} }, spaces: [{ id: "f", kind: "family", role: "caregiver" }] };
+  await act(async () => render());
+  await familyDraftGone();
+});
+it("can't write a family draft back from a mounted screen after she leaves", async () => {
+  await open(familys(4));
+  await type(3, "671-555-0188");
+  // While the screen is up, the phone hears she's left and drops the draft; the screen still holds it, and writes it as it goes.
+  f.boot = { ...f.boot, care_contacts: undefined, spaces: [] }; f.draft = undefined;
+  await act(async () => unmount());
+  expect(f.draft).toBeUndefined();
 });
 it("sends a family draft against the epoch it was typed on, so a record that started over (069 reverted and run again) turns it down", async () => {
   await open(familys(2));

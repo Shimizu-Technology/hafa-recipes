@@ -91,6 +91,7 @@ import { nativePushDevice } from "./push-native";
 import { refreshDue, refreshUpcoming, sendDismissals } from "./reminder-due";
 import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
+import { purgeEndedFamilies } from "./contacts";
 import { accessKey, remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
 const webMemory = new Map<string, string>();
@@ -289,14 +290,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
         next = withKnownSpaces(grew ? draftsBeforeFamily(retryUnavailable(rejoined(left, bootstrap)), bootstrap)
           : promotedInFamily(s.bootstrap, bootstrap) ? rejoined(left, bootstrap, false) : left, bootstrap),
         familyBaby = bootstrap.children.find((child) => familySpaces(bootstrap).some((space) => space.id === child.space_id));
-      return upgradedState({
+      // Whatever this says she's no longer an active parent of, same family id or not (a parent made a caregiver), its contacts go.
+      return purgeEndedFamilies(upgradedState({
         ...next,
         bootstrap,
         selectedChild: grew && familyBaby && !familySpaces(bootstrap).some((space) => space.id === bootstrap.children.find((child) => child.id === next.selectedChild)?.space_id)
           // Joining: what she logs next is for the family's baby. Her own stays, and queued work and drafts keep their destinations.
           ? familyBaby.id
           : bootstrap.children.some((child) => child.id === next.selectedChild) ? next.selectedChild : null,
-      });
+      }));
     }, lease);
     if (!current() || closing.current || deleting.current) return false;
     setReady(true);

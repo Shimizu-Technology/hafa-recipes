@@ -1,4 +1,4 @@
-import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareLine, Child, DeviceState, People, Person } from "./models";
+import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareContactsState, CareLine, Child, DeviceState, People, Person } from "./models";
 import { babyLabel, isCaregiver } from "./spaces";
 import { todayStage, trackerStage } from "./timing";
 
@@ -135,20 +135,48 @@ export function contactRoute(typedFor: ContactDestination, now: ContactDestinati
 }
 /** How the older save names the record a draft was typed for (`X-Baby-Contacts-Destination`): a family's id, or `personal`. */
 export const destinationHeader = (typedFor: ContactDestination) => typedFor.kind === "family" && typedFor.space_id ? typedFor.space_id : "personal";
-/** Only into the account generation that typed it, so a late write can't bring it back after her data was cleared. */
+/**
+ * A family's contacts are only ever on this phone while she's one of its active parents, as this phone's bootstrap
+ * says right now: anything naming a family she isn't (she left, was removed, or is a caregiver there) is neither kept
+ * nor written. Her own record (`space_id` null) always is.
+ */
+export const mayHold = (bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, space: string | null | undefined) =>
+  !space || !!bootstrap?.spaces?.some((one) => one.id === space && one.kind === "family" && one.role === "parent");
+/** Only into the account generation that typed it, so a late write can't bring it back after her data was cleared, and only for a record she may hold (`mayHold`). */
 export function withContactDraft(state: DeviceState, draft: ContactDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;
   const { contactDraft: _, ...rest } = state;
-  return draft && Object.keys(draft.edits).length ? { ...rest, contactDraft: draft } : rest;
+  return draft && Object.keys(draft.edits).length && mayHold(state.bootstrap, draftDestination(draft).space_id) ? { ...rest, contactDraft: draft } : rest;
+}
+/** What's saved now, onto this phone, unless it's a family's she isn't an active parent of by then: that write is dropped. */
+export const withCareContacts = (state: DeviceState, care: CareContactsState): DeviceState =>
+  state.bootstrap && mayHold(state.bootstrap, care.space_id) ? { ...state, bootstrap: { ...state.bootstrap, care_contacts: care } } : state;
+/** Everything of a family's contacts this phone holds: what bootstrap read of its record, and any draft for it. */
+export function purgeFamilyContacts(state: DeviceState, space: string): DeviceState {
+  const { peopleDraft, contactDraft, ...rest } = state, { care_contacts: care, ...bootstrap } = state.bootstrap ?? {} as Bootstrap;
+  return { ...rest,
+    ...(state.bootstrap ? { bootstrap: care?.space_id === space ? bootstrap as Bootstrap : state.bootstrap } : {}),
+    ...(peopleDraft && peopleDraft.to.space_id !== space ? { peopleDraft } : {}),
+    ...(contactDraft && draftDestination(contactDraft).space_id !== space ? { contactDraft } : {}) };
+}
+/** Each family this phone holds contacts for that she's no longer an active parent of, by its bootstrap now, purged. */
+export function purgeEndedFamilies(state: DeviceState): DeviceState {
+  const held = [state.bootstrap?.care_contacts?.space_id, state.peopleDraft?.to.space_id, state.contactDraft && draftDestination(state.contactDraft).space_id];
+  return [...new Set(held)].filter((space): space is string => !!space && !mayHold(state.bootstrap, space)).reduce(purgeFamilyContacts, state);
 }
 
 /** People she added. The entries standing for the doctor's and delivery's numbers (`role`) don't count. */
 export const MAX_PEOPLE = 8;
 const added = (people: People) => people.entries.filter((one) => !one.role).length;
-/** What stops one person saving, said about them by name. With no number, a call button just doesn't show. */
-export function personProblem({ name, phone, note }: Person) {
-  const who = name?.trim() || "Someone", typed = phone?.trim() ?? "";
-  if (!name?.trim() && !typed) return "Each person needs a name or a number. Remove any you don’t need.";
+/**
+ * What stops one person saving, said about them by name. With no number, a call button just doesn't show. Someone new,
+ * or whose name or number she changed, needs one of them; one an older build emptied can still have a note or call
+ * preference changed (`was`).
+ */
+export function personProblem({ name, phone, note }: Person, was?: Person) {
+  const who = name?.trim() || "Someone", typed = phone?.trim() ?? "",
+    kept = !!was && (name?.trim() || null) === (was.name?.trim() || null) && (typed ? plainPhone(typed) : null) === (was.phone ? plainPhone(was.phone) || null : null);
+  if (!name?.trim() && !typed && !kept) return "Each person needs a name or a number. Remove any you don’t need.";
   if (typed && phoneProblem(typed)) return `${who}: ${phoneProblem(typed)}`;
   return control.test(name?.trim() ?? "") || control.test(note?.trim() ?? "") ? `${who}: that has a line break or hidden character in it. Try typing it again.` : "";
 }
@@ -156,11 +184,14 @@ export function personProblem({ name, phone, note }: Person) {
 export function peopleProblem(people: People, base: People) {
   if (added(people) > MAX_PEOPLE) return `Up to ${MAX_PEOPLE} people fit here. Remove one to save.`;
   const before = new Map(base.entries.map((one) => [one.id, one]));
-  return people.entries.filter((one) => !samePerson(one, before.get(one.id))).map(personProblem).find(Boolean) ?? "";
+  return people.entries.filter((one) => !samePerson(one, before.get(one.id))).map((one) => personProblem(one, before.get(one.id))).find(Boolean) ?? "";
 }
 /** One person as it's sent: cleaned up like any number, blanks as nothing. The role is the API's, so it isn't sent. */
-const personToSend = ({ id, name, phone, note, call }: Person): Person =>
-  ({ id, name: name?.trim() || null, phone: phone ? plainPhone(phone) || null : null, note: note?.trim() || null, call });
+const personToSend = ({ id, name, phone, note, call }: Person): Person => {
+  const who = name?.trim() || null, number = phone ? plainPhone(phone) || null : null;
+  // Someone with neither (an older build emptied them) has no call button to offer.
+  return { id, name: who, phone: number, note: note?.trim() || null, call: call && !!(who || number) };
+};
 export const peopleToSend = (people: People): People =>
   ({ entries: people.entries.map(personToSend), call_sheet: people.call_sheet.filter((id) => people.entries.some((one) => one.id === id)) });
 export const samePeople = (a: People, b: People) => JSON.stringify(peopleToSend(a)) === JSON.stringify(peopleToSend(b));
@@ -194,9 +225,10 @@ function editedOver(base: Person, mine: Person, theirs: Person): Person {
 }
 /**
  * Her changes over someone else's newer list (`theirs`), both made from `base`: someone she added is hers, someone she
- * edited has her changed fields over their newest, someone she removed is gone unless they've changed them since, and
- * anyone else is as they are now, so nobody's typing is lost and no number goes back to an older one. The order and the
- * call sheet are hers if she changed them, otherwise theirs.
+ * edited has her changed fields over their newest, someone she removed is gone unless they've changed them since,
+ * someone they removed stays gone unless she changed their name or number, and anyone else is as they are now, so
+ * nobody's typing is lost and no number goes back to an older one. The order is hers if she changed it, otherwise
+ * theirs; the call sheet is theirs with her additions and removals made on it.
  */
 export function mergedPeople(base: People, mine: People, theirs: People): People {
   const index = (people: People) => new Map(people.entries.map((one) => [one.id, one])), was = index(base), have = index(mine), now = index(theirs),
@@ -204,12 +236,17 @@ export function mergedPeople(base: People, mine: People, theirs: People): People
       const b = was.get(id), m = have.get(id), t = now.get(id);
       if (samePerson(m, b)) return t;
       if (!m) return samePerson(t, b) ? undefined : t;
-      return b && t ? editedOver(b, m, t) : m;
+      if (!b) return m;
+      // Removed on the other phone: back only if she changed who it is or their number, not just a note.
+      if (!t) return ["name", "phone"].some((field) => personToSend(m)[field as "name"] !== personToSend(b)[field as "name"]) ? m : undefined;
+      return editedOver(b, m, t);
     },
     order = (people: People, kept: Map<string, Person>) => JSON.stringify(people.entries.map((one) => one.id).filter((id) => kept.has(id))),
     ids = order(mine, was) !== order(base, have) ? [...have.keys(), ...now.keys()] : [...now.keys(), ...have.keys()],
     entries = [...new Set(ids)].map(pick).filter((one): one is Person => !!one),
-    sheet = JSON.stringify(mine.call_sheet) !== JSON.stringify(base.call_sheet) ? mine.call_sheet : theirs.call_sheet;
+    // Her adds and removals since `base`, made on their call sheet, which keeps its order for everyone else.
+    added = mine.call_sheet.filter((id) => !base.call_sheet.includes(id)), dropped = new Set(base.call_sheet.filter((id) => !mine.call_sheet.includes(id))),
+    sheet = [...new Set([...theirs.call_sheet.filter((id) => !dropped.has(id)), ...added])];
   return { entries, call_sheet: sheet.filter((id) => entries.some((one) => one.id === id)) };
 }
 /**
@@ -222,15 +259,15 @@ export const peopleDestination = (bootstrap: Pick<Bootstrap, "contacts" | "care_
  * A draft is only ever shown on the record it was started for: once that isn't where she saves (she left the family, or
  * a different one), what it holds is someone else's, so it's neither shown nor saved, and the next change starts again.
  */
-export const draftHere = (draft: PeopleDraft | null | undefined, bootstrap: Pick<Bootstrap, "contacts" | "care_contacts" | "generation"> | null | undefined): draft is PeopleDraft => {
+export const draftHere = (draft: PeopleDraft | null | undefined, bootstrap: Pick<Bootstrap, "contacts" | "care_contacts" | "generation" | "spaces"> | null | undefined): draft is PeopleDraft => {
   const now = contactDestination(bootstrap);
-  return !!draft && draft.generation === bootstrap?.generation && !!now && now.kind === draft.to.kind && now.space_id === draft.to.space_id;
+  return !!draft && draft.generation === bootstrap?.generation && !!now && now.kind === draft.to.kind && now.space_id === draft.to.space_id && mayHold(bootstrap, draft.to.space_id);
 };
 /** Only into the account generation that started it, only while it's for the record she saves to (`draftHere`), and only while it differs from where it started. */
 export function withPeopleDraft(state: DeviceState, draft: PeopleDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;
   const { peopleDraft: _, ...rest } = state;
-  return draftHere(draft, state.bootstrap) && !samePeople(draft.base, draft.people) ? { ...rest, peopleDraft: draft } : rest;
+  return draftHere(draft, state.bootstrap) && mayHold(state.bootstrap, draft.to.space_id) && !samePeople(draft.base, draft.people) ? { ...rest, peopleDraft: draft } : rest;
 }
 
 /** Anyone not known to be born, since a profile with no dates yet may well be a pregnancy. */

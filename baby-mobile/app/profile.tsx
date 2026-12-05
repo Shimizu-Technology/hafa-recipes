@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactChanges, contactDestination, contactPatch, contactProblem, contactRoute, contactsOn, contactsShared, deliveryMatters, movedUnder, destinationHeader, draftDestination, draftHere, herDoctorHeading, herDoctorMatters, mergedPeople, peopleDestination, peopleProblem, peopleToSend, samePeople, savedContacts, savedPeople, shownContact, typedSince, withContactDraft, withPeopleDraft, withTypedSince, type ContactDestination, type ContactDraft, type ContactEdits, type PeopleDraft } from "../lib/contacts";
+import { contactChanges, contactDestination, contactPatch, contactProblem, contactRoute, contactsOn, contactsShared, deliveryMatters, movedUnder, destinationHeader, draftDestination, draftHere, mayHold, purgeEndedFamilies, withCareContacts, herDoctorHeading, herDoctorMatters, mergedPeople, peopleDestination, peopleProblem, peopleToSend, samePeople, savedContacts, savedPeople, shownContact, typedSince, withContactDraft, withPeopleDraft, withTypedSince, type ContactDestination, type ContactDraft, type ContactEdits, type PeopleDraft } from "../lib/contacts";
 import { ContactsChanged } from "../lib/api";
 import { messageFor, type Bootstrap, type CareContacts, type CareContactsState, type People, type PersonRole } from "@/lib/models";
 import { profileToday } from "@/lib/timing";
@@ -19,9 +19,11 @@ export default function ProfileDetails() {
     saved = savedContacts(b.state.bootstrap), care = b.state.bootstrap!.care_contacts,
     // Nothing until she edits it, so what shows is the latest, and a save can't send an older value back.
     [edited, setEdited] = useState<string | null>(null),
-    // Numbers she typed and hasn't saved are kept on this phone, with the record she typed them for.
-    [draft, setDraft] = useState<ContactDraft>(() => b.state.contactDraft?.generation === generation ? b.state.contactDraft : { generation, edits: {} }),
-    edits = draft.edits,
+    // Numbers she typed and hasn't saved are kept on this phone, with the record she typed them for, and only while that's
+    // her own or a family she's an active parent of (mayHold): otherwise they're the family's, and aren't shown or kept.
+    ours = (one: ContactDraft | undefined) => !!one && one.generation === generation && mayHold(b.state.bootstrap, draftDestination(one).space_id),
+    [draft, setDraft] = useState<ContactDraft>(() => ours(b.state.contactDraft) ? b.state.contactDraft! : { generation, edits: {} }),
+    edits = ours(draft) ? draft.edits : {},
     // The people to call as she's changing them, with the record and list she started from (lib/contacts.ts). One started
     // for a record she no longer saves to holds someone else's list: it isn't shown, and the next write drops it.
     people = savedPeople(b.state.bootstrap),
@@ -41,12 +43,14 @@ export default function ProfileDetails() {
     whoSees = shared ? "The other parents in your family see it too. Caregivers don’t, and it isn’t sent to AI." : "It stays yours, and isn’t shared with family or sent to AI.",
     type = (key: keyof ContactEdits, field: "name" | "phone" | "after_hours_phone") => (value: string) => {
       setError("");
-      setDraft((current) => ({
+      setDraft((current) => {
         // The first box she types in fixes where the save goes, and the numbers she's typing over, as they showed.
-        ...(Object.keys(current.edits).length ? current : { generation, to: contactDestination(b.state.bootstrap) ?? undefined, base: saved ?? {} }),
-        edits: { ...current.edits, [key]: { ...current.edits[key], [field]: value } },
-      }));
+        const from = Object.keys(current.edits).length && ours(current) ? current : { generation, to: contactDestination(b.state.bootstrap) ?? undefined, base: saved ?? {}, edits: {} };
+        return { ...from, edits: { ...from.edits, [key]: { ...from.edits[key], [field]: value } } };
+      });
     };
+  // Anything this phone still holds of a family she's no longer an active parent of goes now, whatever she does next.
+  useEffect(() => void b.commit(purgeEndedFamilies).catch(() => undefined), []);
   const latestDraft = useRef(draft), flush = useRef(false);
   latestDraft.current = draft;
   const keep = () => finished.current ? undefined : void b.commit((s) => withContactDraft(s, latestDraft.current, generation)).catch(() => undefined);
@@ -81,7 +85,7 @@ export default function ProfileDetails() {
   const movePeople = async (next: (latest: PeopleDraft | null) => PeopleDraft | null, care: CareContactsState) => {
     latestPeople.current = next(latestPeople.current);
     setPeopleDraft(next);
-    await b.commit((s) => withPeopleDraft({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: care } }, latestPeople.current, generation)).catch(() => undefined);
+    await b.commit((s) => withPeopleDraft(withCareContacts(s, care), latestPeople.current, generation)).catch(() => undefined);
   };
   /**
    * The list, sent whole, only to the record it was started for and against the revision it was started on (contactRoute).
@@ -110,7 +114,7 @@ export default function ProfileDetails() {
         return "Where these numbers are saved has changed, so your changes to the list weren’t kept. This is the list as it is now.";
       }
       if (!theirs || contactRoute(started.to, now).via === "stranded") {
-        await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } })).catch(() => undefined);
+        await b.commit((s) => withCareContacts(s, e.current)).catch(() => undefined);
         return stranded;
       }
       await movePeople((latest) => ({ generation, to: now!, base: theirs, people: mergedPeople(started.base, (latest ?? started).people, theirs) }), e.current);
@@ -141,14 +145,17 @@ export default function ProfileDetails() {
       left = (): ContactDraft => ({ generation, to, base, edits: typedSince(sent, latestDraft.current.edits) });
     // Set before the write, so a draft kept while it's under way can't bring back what was just saved.
     latestDraft.current = left();
-    await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, ...next } }, left(), generation));
+    await b.commit((s) => {
+      const saved = next.care_contacts ? withCareContacts(s, next.care_contacts) : s;
+      return withContactDraft(next.contacts ? { ...saved, bootstrap: { ...saved.bootstrap!, contacts: next.contacts } } : saved, left(), generation);
+    });
     advance(to, base, {}, sent);
     return contactRoute(to, contactDestination(b.latest().bootstrap)).via === "stranded";
   };
   /** What she typed stays, over `base`, the newest numbers there, and moves onto `now` so her next Save sends just her fields. */
   const rebase = async (now: ContactDestination, base: CareContacts | undefined, current?: CareContactsState) => {
     const snapshot = latestDraft.current.edits;
-    await b.commit((s) => withContactDraft(current ? { ...s, bootstrap: { ...s.bootstrap!, care_contacts: current } } : s, { generation, to: now, base: base ?? {}, edits: snapshot }, generation)).catch(() => undefined);
+    await b.commit((s) => withContactDraft(current ? withCareContacts(s, current) : s, { generation, to: now, base: base ?? {}, edits: snapshot }, generation)).catch(() => undefined);
     advance(now, base, snapshot, snapshot);
   };
   async function save() {
@@ -208,7 +215,7 @@ export default function ProfileDetails() {
         // revision went back (069 reverted and run again), and keeps every typed value; if not, it waits for that record.
         const after = { ...b.latest().bootstrap!, care_contacts: e.current }, now = contactDestination(after);
         if (contactRoute(typedFor, now).via === "stranded") {
-          await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } })).catch(() => undefined);
+          await b.commit((s) => withCareContacts(s, e.current)).catch(() => undefined);
           setError(strandedMessage());
         } else {
           await rebase(now!, savedContacts(after), e.current);
