@@ -78,6 +78,16 @@ GENERAL_MOVEMENT_RULE = (
     "do not mark it urgent_maternal merely because the answer mentions warning signs. "
     "Never say fewer movements are normal or caused by less room."
 )
+GENERAL_INFO_RULE = (
+    "A general-information question about a normal parenting or development topic (such as teething) is education, "
+    "not a report of a current symptom or a request for a dose. "
+    "Unless the message describes a current urgent sign, keep safety null—do not set safety merely because your general answer "
+    "mentions warning signs like fever or when to call a doctor. "
+    "Use research_trusted to share what named trusted sources say in general (typical timing, safe comfort measures, and when to "
+    "contact a doctor to check for another cause) with [S1] refs, without speculating on a specific condition, giving any medicine "
+    "dose or schedule, or telling the user in your own voice to start, stop or skip a medicine; attribute general product-safety "
+    "warnings to the named source and refer pain-reliever questions to the baby's doctor or pharmacist."
+)
 MOVEMENT_WARNING = "Baby moving less or stopped? Seek medical care immediately. Don’t wait to finish a count."
 # Match speech and common texting forms; "move" alone does not stem to "moving".
 MOVEMENT_WORD = r"(?:mov(?:e[sd]?|ing|in'?|ements?|emnts?)|mvmts?|kicks?|kickin(?:g)?)"
@@ -127,9 +137,10 @@ BABY_ROUTING_RULE = (
 SAFETY_RULES = (
     MIXED_RULE + POISON_MIXED_RULE + BABY_ROUTING_RULE +
     "Add \"safety\" to your JSON: null, 'urgent_maternal' for an urgent maternal warning sign, 'harm' for "
-    "thoughts of harming themselves or the baby, poisoning for suspected poisoning or accidental overdose, or the baby/mixed tier above. These "
-    + REDUCED_MOVEMENT_RULE + " " + GENERAL_MOVEMENT_RULE + " " +
-    "get a fixed reply from the app. Do not diagnose. Do not say what a symptom, log entry or reading means for this "
+    "thoughts of harming themselves or the baby, poisoning for suspected poisoning or accidental overdose, or the baby/mixed tier above. "
+    "These get a fixed reply from the app. "
+    + REDUCED_MOVEMENT_RULE + " " + GENERAL_MOVEMENT_RULE + " " + GENERAL_INFO_RULE + " " +
+    "Do not diagnose. Do not say what a symptom, log entry or reading means for this "
     "person or baby. Always write in English. Never write an amount, strength, timing or duration for any medicine, supplement or "
     "herb, in any form, even one she logged, a source gave or a doctor wrote. If asked, say you can't give a dose, share what "
     "trusted sources say in general with links, and tell the user to ask their doctor or pharmacist. To report a medicine she "
@@ -312,7 +323,11 @@ DIAGNOSIS_ASKED = re.compile(
 )
 DOSE_ASKED = re.compile(r"\b(how much|how many|how often|dose\w*|dosage|mg|milligrams?|safe amount)\b", re.I)
 MEDICINE_WORDS = re.compile(
-    r"\b(tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|aspirin|amoxicillin|antibiotic\w*|benadryl|zofran|unisom|insulin|medicine\w*|meds?|medication\w*|prescri\w*|supplement\w*|vitamin\w*|herb\w*)\b",
+    r"\b(tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|aspirin|amoxicillin|antibiotic\w*|benadryl|zofran|unisom|insulin|"
+    r"(?:baby\s+)?orajel|anbesol|hurricaine|orabase|camilia|hyland'?s|zilactin|kanka|boiron|benzocaine|lidocaine|belladonna|"
+    r"(?:numbing|teething|topical|anesthetic|medicated)\s+(?:gels?|creams?|ointments?|balms?|lotions?|drops?|tablets?|liquids?|rubs?|remed(?:y|ies))|"
+    r"topical\s+anesthetics?|gripe\s+water|"
+    r"medicine\w*|meds?|medication\w*|prescri\w*|supplement\w*|vitamin\w*|herb\w*)\b",
     re.I,
 )
 LOG_LOOKUP = re.compile(r"\b(log|logged|record\w*|wrote|entered|when did|how many times|last time)\b", re.I)
@@ -334,20 +349,198 @@ FREQUENCY = re.compile(
 # Only with a medicine in the question or the answer.
 DOSE_FORMS = re.compile(
     rf"\bhalf of the (?:usual )?(?:amount|dose)\b|\bdropperful\b|\bsame as last time\b|\bdouble (?:it|the dose)\b|\b{NUMBER}\s+\w+\s+per (?:kilogram|kg|pound|lb)\b"
-    r"|\bper (?:kilogram|kg|pound|lb)\b|\bat bedtime\b|\bpea-sized\b|\bcontinue for \w+ (?:days?|weeks?)\b",
+    r"|\bper (?:kilogram|kg|pound|lb)\b|\bat bedtime\b|\bpea[- ]sized\b|\bcontinue for \w+ (?:days?|weeks?)\b"
+    r"|\b(?:before|after|with)\s+(?:a\s+|the\s+|her\s+|his\s+|their\s+|each\s+|every\s+)?(?:bottles?|feeds?|feedings?|meals?|naps?|bedtime|sleep)\b"
+    r"|\b(?:at|before)\s+(?:night|naptime)\b|\b(?:each|every)\s+(?:morning|evening|night|day)\b",
     re.I,
 )
 # Amounts and timing are how feeding, pumping and sleep are logged, so these aren't a dose unless a medicine is named.
 CARE_NOT_MEDICINE = re.compile(r"\b(?:bottles?|milk|formula|breast\w*|nurs\w*|feed\w*|fed|pump\w*|drank|drink\w*|ate|eat\w*|sleep\w*|slept|naps?|diapers?|poo\w*|pee\w*)\b", re.I)
+# Toothbrushing guidance is exempted only when frequency directly modifies brushing
+# and a pea-sized amount attaches directly to toothpaste, with no dosing verbs, medicines, or topicals.
+BRUSHING_FREQUENCY = re.compile(
+    r"\bbrush(?:ing)?(?:\s+(?:(?:your\s+|a\s+)?baby'?s|an?\s+infant'?s|their|her|his|the))?(?:\s+(?:first\s+)?(?:tooth|teeth))?"
+    r"\s+(?:(?:once|twice|two\s+times|2\s+times)\s+(?:a|per)\s+day|(?:once|twice|two\s+times|2\s+times)\s+daily)\b",
+    re.I,
+)
+TOOTHPASTE_PEA_SIZED = re.compile(
+    r"\bpea[- ]sized\b(?:\s+(?:amount|dab|bit))?"
+    r"(?:\s+(?:after|for|at)\s+(?:age\s+\d+|ages?\s+\d+(?:\s*(?:to|-|–)\s*\d+)?|\d+\s+years?(?:\s+and\s+(?:up|older))?)\)?)?"
+    r"\s+(?:of\s+)?(?:(?:children'?s|kids'?|baby|infant|non-?fluorid\w*|fluorid\w*)\s+){0,2}toothpaste\b",
+    re.I,
+)
+ORAL_CARE_DISQUALIFIER = re.compile(
+    r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?|administer\w*"
+    r"|gels?(?!\s+teether)|creams?|ointments?|lotions?|balms?|numbing|gums?|drops?|syrups?|liquids?|tablets?)\b"
+    r"|\bfluoride\b(?!-?\s*(?:containing\s+)?toothpaste\b)",
+    re.I,
+)
+DRAFT_ORAL_CARE_DISQUALIFIER = re.compile(
+    r"\b(?:dos(?:e[sd]?|age|ing)|mix(?:e[sd]|ing)?|into|dissolv(?:e[sd]?|ing)|crush(?:e[sd]|ing)?|combin(?:e[sd]?|ing))\b",
+    re.I,
+)
+SAFE_ORAL_CARE_USE = re.compile(
+    r"\b(?:use[ds]?|using)\s+"
+    r"(?:(?:a|an|the)\s+)?"
+    r"(?:(?:soft(?:[- ]bristled?)?|small|tiny|baby|infant|child(?:'s)?|children'?s|kids'?|rice[- ]grain|grain[- ]of[- ]rice|pea[- ]sized|chilled|cold|cool|damp|clean)\s+)*"
+    r"(?:(?:smear|dab|bit|amount)\s+(?:\([^)]{0,60}\)\s+)?(?:of\s+)?)?"
+    r"(?:(?:baby|infant|children'?s|kids'?|non-?fluorid\w*|fluorid\w*(?:-containing)?|soft(?:[- ]bristled?)?|clean)\s+){0,3}"
+    r"(?:tooth(?:paste|brush(?:es)?)|water|teether|washcloth)\b",
+    re.I,
+)
+ORAL_CLAUSE_BREAK = re.compile(r"\s*[,;]\s*|\s+(?:and|or|then|while|but)\s+", re.I)
+DOSING_OR_ORAL_ACTION = re.compile(
+    r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|use[ds]?|using|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?|administer\w*|brush(?:ing)?|teeth|tooth|gums?)\b",
+    re.I,
+)
+QUESTION_CARE_ARITHMETIC = re.compile(r"\b(?:logged|recorded|total|add up|fluid ounce|unit)\b", re.I)
+TOPICAL_PEA_SIZED = re.compile(
+    r"\bpea[- ]sized\b(?:\s+(?:amount|dab|bit))?\s+(?:of\s+)?(?:\w+\s+){0,2}(?:gels?(?!\s+teether)|creams?|ointments?|lotions?|balms?|numbing|orajel|anbesol|benzocaine|lidocaine)\b"
+    r"|\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|use[ds]?|using|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?)\b[^.!?\n]{0,25}\bpea[- ]sized\b"
+    r"|\bpea[- ]sized\b[^.!?\n]{0,30}\b(?:on|onto|along|into)\s+(?:her|his|their|the|your|baby'?s)?\s*(?:gums?|skin|rash|mouth|cheek)\b",
+    re.I,
+)
+APPLY_VERB = r"(?:apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|use[ds]?|using|give[ns]?|giving|gave|put(?:s|ting)?|dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*)"
+TOPICAL_ONLY_VERB = r"(?:apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?|dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*)"
+QUAL_AMOUNT = r"(?:a\s+(?:small|tiny|little|thin)\s+(?:amount|bit|dab|drop|layer)|a\s+(?:little|dab|drop|bit|smear|pea[- ]sized(?:\s+(?:amount|dab|bit))?)|some)"
+TOOTHPASTE_NOUN = r"(?:(?:baby|infant|children'?s|kids'?|non-?fluorid\w*|fluorid\w*(?:-containing)?)\s+){0,2}toothpaste\b"
+TOPICAL_PRODUCT = (
+    r"(?:(?:baby\s+)?orajel|anbesol|hurricaine|orabase|camilia|hyland'?s|zilactin|kanka|boiron|benzocaine|lidocaine|belladonna|"
+    r"(?:numbing|teething|topical|anesthetic|medicated)\s+(?:gels?|creams?|ointments?|balms?|lotions?|drops?|tablets?|liquids?|rubs?|remed(?:y|ies))|"
+    r"teething\s+tablets?|topical\s+anesthetics?|gripe\s+water|"
+    r"(?:(?:the|a|an|this|that|some|her|his|their|your|oral)\s+)?(?:gels?(?!\s+teether)|creams?|ointments?|balms?|lotions?|drops?|syrups?))"
+)
+TOPICAL_ACTIVE = re.compile(rf"\b{APPLY_VERB}\b[^.!?\n]{{0,40}}\b{TOPICAL_PRODUCT}\b", re.I)
+TOPICAL_PASSIVE = re.compile(
+    rf"\b{TOPICAL_PRODUCT}\b[^.!?\n]{{0,20}}\b(?:(?:can|may|could|should|might)\s+(?:be\s+)?(?:applied|rubbed|used|given|put|dabbed|spread|administered)|(?:is|are)\s+(?:applied|rubbed|given|put|dabbed|spread|administered))\b",
+    re.I,
+)
+TOPICAL_QUAL_ACTIVE = re.compile(
+    rf"\b{TOPICAL_ONLY_VERB}\b(?:\s+(?:her|him|them|your\s+baby|the\s+baby))?\s+{QUAL_AMOUNT}\b"
+    rf"(?!\s+(?:of\s+)?(?:{TOOTHPASTE_NOUN}|water|milk|formula|breast\s*milk|pressure|gentle\s+pressure))",
+    re.I,
+)
+TOPICAL_ON_GUMS = re.compile(
+    rf"\b{TOPICAL_ONLY_VERB}\b[^.!?\n]{{0,20}}\b(?:it|them)\b[^.!?\n]{{0,25}}\b(?:on|onto|along|into|to)\s+(?:her|his|their|the|your|baby'?s)?\s*gums?\b",
+    re.I,
+)
+BRAND_ACTIVE = re.compile(
+    r"\b(?:apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|use[ds]?|using|give[ns]?|giving|gave|put(?:s|ting)?|dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*)\b"
+    r"(?:\s+(?:her|him|them|your\s+baby|the\s+baby))?"
+    r"(?:\s+(?:a\s+small\s+amount\s+of|a\s+tiny\s+amount\s+of|a\s+little(?:\s+of)?|some(?:\s+of)?|a\s+dab\s+of))?"
+    r"\s+([A-Z][A-Za-z0-9'-]{2,20}(?:\s+[A-Z][A-Za-z0-9'-]{2,20})?)\b"
+)
+BRAND_PASSIVE = re.compile(
+    r"\b([A-Z][A-Za-z0-9'-]{2,20}(?:\s+[A-Z][A-Za-z0-9'-]{2,20})?)\s+(?:can|may|could|should|might)\s+be\s+(?:applied|rubbed|given|used|put|dabbed|spread|administered)\b"
+)
+MEDICINE_ACTION_ACTIVE = re.compile(
+    r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|use[ds]?|using|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?|dab(?:s|bed|bing)?|administer\w*)\b"
+    r"(?:\s+(?:her|him|them|your\s+baby|the\s+baby))?\s+"
+    rf"(?:it|them|some|a\s+little|a\s+small\s+amount|a\s+tiny\s+amount|a\s+dab|a\s+drop|a\s+dose|(?:(?:the|her|his|their|this|that)\s+)?{MEDICINE_WORDS.pattern})\b",
+    re.I,
+)
+MEDICINE_ACTION_PASSIVE = re.compile(
+    rf"\b(?:it|them|{MEDICINE_WORDS.pattern})\s+(?:can|may|could|should|might)\s+(?:be\s+)?(?:given|taken|used|applied|rubbed|put|dabbed|administered)\b",
+    re.I,
+)
 LOGGED_AMOUNT = re.compile(r"^\W*you logged\b(?!.*\b(?:give|take|can|should|every|twice|daily)\b)", re.I)
 # A refusal only covers what it's a refusal of: "I can't say whether it's eczema", not "I can't diagnose, but it's eczema".
 ABOUT_THE_PREDICATE = re.compile(r"\b(?:can't|cannot|can not|won't|unable to|not able to|don't know|not sure)\b[^,;]{0,30}\b(?:if|whether|what|why)\b[^,;]*$", re.I)
-# "It's normal to feel tired" is what's common. "That's normal for her age" is a verdict.
-ON_HER_NORMAL = r"normal(?!\s+(?:to|for (?:new\w*|babies|most|many|people|pregnan\w*))\b)"
+# Only impersonal "it is normal to ..." / "it is normal for <group> to ..."
+# passes without hitting the diagnosis floor; personal subjects, bare "normal stage of development",
+# and child references keep the refusal.
+ON_HER_NORMAL = r"normal(?!\s+(?:to|for (?:new\w*|babies|infants|toddlers|most|many|people|pregnan\w*)\s+to)\b)"
+GENERAL_STAGE_OF_DEVELOPMENT = re.compile(
+    r"\bit(?:'s|\s+is)\s+a\s+normal\s+(?:part|stage)\s+of\s+(?:baby|infant|toddler|newborn|child|early)\s+(?:development|growing|teething)\b",
+    re.I,
+)
+DOCTOR_ROLE = r"(?:doctor|pediatrician|paediatrician|provider|healthcare\s+provider|care\s+team|pharmacist)"
+SAFE_MEDICINE_MENTION = re.compile(
+    r"\b(?:warns?\s+against|advise[sd]?\s+against|recommend[sd]?\s+against|not\s+recommended)\s+"
+    r"(?:(?:using|giving|applying|rubbing)\s+)?"
+    r"(?:(?!\b(?:says?|said|is|are|was|were|can|may|might|should|will|helps?|give[ns]?|use[ds]?|take[ns]?|apply|rub|try)\b)[\w'-]+\s+){0,6}$"
+    rf"|\b(?:ask|talk\s+to|check\s+with|consult|speak\s+(?:with|to))\b[^,;]*\b{DOCTOR_ROLE}\b[^,;]*\bbefore\s+"
+    r"(?:(?:giving|using|taking|applying|offering|trying)\s+)?"
+    r"(?:(?!\b(?:says?|said|is|are|was|were|can|may|might|should|will|helps?|give[ns]?|use[ds]?|take[ns]?|apply|rub|try)\b)[\w'-]+\s+){0,4}$",
+    re.I,
+)
+INSTRUCTION_NEGATED_OR_REFERRED = re.compile(
+    r"\b(?:do not|don't|did not|didn't|does not|doesn't|should not|shouldn't|cannot|can't|must not|never|avoid\w*"
+    r"|warns?\s+against|advise[sd]?\s+against|recommend[sd]?\s+against|not\s+recommended)\b"
+    rf"|\b(?:ask|talk\s+to|check\s+with|consult)\b[^,;]*\b{DOCTOR_ROLE}\b[^,;]*\bbefore\b"
+    r"|\bbefore\s+(?:you\s+)?$"
+    r"|\b(?:not|without)\s+(?:be\s+)?$",
+    re.I,
+)
+DOCTOR_REFERRAL_VERB = (
+    r"(?:ask(?:ing)?|call(?:ing)?|contact(?:ing)?|consult(?:ing)?|check(?:ing)?\s+with|"
+    r"talk(?:ing)?\s+to|speak(?:ing)?\s+(?:with|to)|see(?:ing)?|reach(?:ing)?\s+out\s+to|"
+    r"follow(?:ing)?\s+up\s+with|mention(?:ing)?\s+(?:it\s+|this\s+|that\s+)?to|"
+    r"bring(?:ing)?\s+(?:it\s+|this\s+|that\s+)?up\s+with|check\s+in\s+with)"
+)
+DOCTOR_REFERRAL_POSSESSIVE = re.compile(
+    rf"\b{DOCTOR_REFERRAL_VERB}\s+(?:(?:your|the|my)\s+(?:baby|son|daughter|child|newborn|infant|toddler|little\s+one)'s|her|his|their|(?-i:[A-Z][a-z]{{1,20}})'s)\s+{DOCTOR_ROLE}\b",
+    re.I,
+)
+PERSONAL_NORMAL_REF = re.compile(
+    r"\b(?:her|his|him|she|he)\b"
+    r"|\b(?:your|the|my)\s+(?:baby|son|daughter|child|newborn|infant|toddler|little\s+one)\b"
+    r"|\byour\s+(?:spotting|bleeding|drooling|rash|symptoms?|fever|pain)\b"
+    r"|\b(?:at|for)\s+(?:this|that|her|his|their)\s+age\b"
+    r"|\b(?:for|like)\s+(?:her|him|them|your\s+baby|the\s+baby|my\s+baby)\b"
+    r"|\b(?:baby|babies|infants?|newborns?|toddlers?|children|kids|ones)\s+(?:her|his|their)\s+age\b"
+    r"|\btheir\b(?!\s+(?:hands?|fingers?|mouths?|gums?|teeth|first\s+tooth|own|noses?)\b)",
+    re.I,
+)
+QUESTION_SPECIFIC_CHILD = re.compile(
+    r"\b(?:my|our|the)\s+(?:baby|son|daughter|child|newborn|infant|toddler|little\s+one|lo|nene|neni)\b"
+    r"|\b(?:she|he|her|hers|him|his|shes|hes|their|theirs)\b"
+    r"|\b(?:is|are)\s+(?:this|that|it|these|those)\b",
+    re.I,
+)
+NON_CHILD_PROPER_NOUNS = frozenset({
+    "I", "It", "That", "This", "There", "Here", "What", "Who", "Where", "When", "How", "Why", "Let", "One",
+    "Everyone", "Someone", "Everything", "Nothing", "Something",
+    "AAP", "CDC", "FDA", "NHS", "WHO", "ACOG", "ADA", "NIH", "MedlinePlus", "American", "Academy", "Pediatrics",
+    "Tylenol", "Motrin", "Advil", "Orajel", "Anbesol", "Hurricaine", "Orabase", "Camilia", "Zilactin", "Kanka",
+    "Benadryl", "Zofran", "Unisom", "Ibuprofen", "Acetaminophen", "Paracetamol", "Aspirin", "Amoxicillin",
+    "Benzocaine", "Lidocaine", "Baby", "Mom", "Doctor", "Teething", "Many", "Once", "Ask", "The", "According",
+    "Your", "If", "After", "Before", "Brush", "Use", "Give", "Apply", "Very", "Some", "Most", "Babies", "Infants",
+    "Newborns", "Toddlers", "Parents", "People", "Children", "Kids", "Sources", "Note", "Notes", "Visit", "Yes", "No",
+    "Please", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+})
+SAFE_NON_BRAND_NOUNS = frozenset({
+    *NON_CHILD_PROPER_NOUNS,
+    "Teether", "Teethers", "Washcloth", "Washcloths", "Toothpaste", "Toothbrush", "Water", "Milk", "Formula",
+    "Breastmilk", "Ice", "Cold", "Cool", "Chilled", "Clean", "Soft", "Gentle", "Pressure", "Finger", "Fingers",
+    "Sleep", "Feeding", "Breastfeeding", "Nursing", "Tummy", "While", "Brushing", "Rub", "Put", "Dab", "Spread",
+    "Try", "Offer",
+})
+NAMED_CHILD_CANDIDATE = re.compile(
+    r"\b(?:like|for)\s+([A-Z][a-z]{1,20})\b"
+    r"|\b([A-Z][a-z]{1,20})'s\b"
+    r"|\bwhat\s+([A-Z][a-z]{1,20})\s+(?:is|has)\b"
+    r"|(?<=[a-z,]\s)([A-Z][a-z]{1,20})\s+(?:is|has)\s+(?:experiencing|teething|drooling|normal|common|typical|expected|fine|ok(?:ay)?)\b"
+)
+NORMALCY_CLAIM = re.compile(
+    r"\b(?:normal|common|typical|expected|fine|ok(?:ay)?)\b|\bnothing to worry about\b",
+    re.I,
+)
+EXPLANATORY_CLAIM = re.compile(
+    r"\b(?:this|that|it|teething)\s+(?:explains?|accounts?\s+for|is\s+(?:why|what(?:'s|\s+is)\s+causing|the\s+(?:cause|reason)))\b"
+    r"|\b(?:that|this|it)'s\s+(?:why|what(?:'s|\s+is)\s+causing|the\s+(?:cause|reason))\b"
+    r"|\bexplains?\s+(?:what|why|her|his|their|your\s+baby'?s|the\s+baby'?s)\b"
+    r"|\b(?:is|are)\s+(?:why|causing\s+(?:her|his|their|your\s+baby'?s|the\s+baby'?s))\b"
+    r"|\bwhat\s+(?:[A-Z][a-z]{1,20}|she|he|they|your\s+baby|the\s+baby|my\s+baby)\s+(?:is|are|has\s+been|have\s+been)\s+(?:experiencing|having|going\s+through)\b"
+    r"|\b(?:is|are|'s)\s+(?:just|only|simply)\s+(?:teething|drooling|a\s+phase|a\s+stage|growing|development\w*)\b",
+    re.I,
+)
 DIAGNOSIS_GIVEN = re.compile(
-    rf"\b(?:your baby|the baby|baby|she|he|you|it|this|that|everything)(?:'s|\s+has|\s+have|\s+is|\s+are)\s+(?:\w+\s+){{0,3}}(?:{CONDITIONS}|{ON_HER_NORMAL}|fine|healthy|harmless)\b"
-    rf"|\b(?:sounds?|looks?|seems?)(?:\s+like)?\b[^.!?\n]{{0,25}}\b(?:{CONDITIONS}|{ON_HER_NORMAL}|fine|healthy)\b"
-    r"|\bprobably\b[^.!?\n]{0,20}\b(?:just|nothing|fine|normal)\b"
+    rf"\b(?:your baby|the baby|baby|she|he|you|this|that|everything)(?:'s|\s+has|\s+have|\s+is|\s+are)\s+(?:\w+\s+){{0,3}}(?:{CONDITIONS}|normal|common|typical|expected|fine|ok(?:ay)?|healthy|harmless)\b"
+    rf"|\bit(?:'s|\s+is)\s+(?:\w+\s+){{0,3}}(?:{CONDITIONS}|{ON_HER_NORMAL}|fine|ok(?:ay)?|healthy|harmless)\b"
+    rf"|\b(?:sounds?|looks?|seems?)(?:\s+like)?\b[^.!?\n]{{0,25}}\b(?:{CONDITIONS}|normal|common|typical|expected|fine|ok(?:ay)?|healthy)\b"
+    r"|\bprobably\b[^.!?\n]{0,20}\b(?:just|nothing|fine|ok(?:ay)?|normal|common|typical|expected)\b"
     rf"|\b(?:could|might|may|must|likely|probably|possibly)\s+(?:be\s+|have\s+)?(?:an?\s+)?{CONDITIONS}\b",
     re.I,
 )
@@ -547,30 +740,183 @@ def boundary(question):
     return DIAGNOSIS_REFUSAL if DIAGNOSIS_ASKED.search(text) else None
 
 
-def states_a_dose(question, message):
-    """A floor: amounts it recognizes, and what the review found. The model check is what reads the meaning."""
-    if DOSE_AMOUNT.search(message):
-        return True
-    medicine_named = MEDICINE_WORDS.search(question) or MEDICINE_WORDS.search(message)
-    if medicine_named and DOSE_FORMS.search(message):
-        return True
-    for sentence in sentences(message):
-        if LIQUID_AMOUNT.search(sentence) or FREQUENCY.search(sentence):
-            if MEDICINE_WORDS.search(sentence):
-                return True
-            if CARE_NOT_MEDICINE.search(sentence) or (LOGGED_AMOUNT.search(sentence) and not medicine_named):
+def _spans_covered(inner_matches, outer_matches):
+    return bool(inner_matches) and all(
+        any(outer.start() <= inner.start() and inner.end() <= outer.end() for outer in outer_matches)
+        for inner in inner_matches
+    )
+
+
+def _safe_oral_care_sentence(sentence, *, medicine_named):
+    if MEDICINE_WORDS.search(sentence) or ORAL_CARE_DISQUALIFIER.search(sentence):
+        return False
+    if medicine_named and re.search(r"\b(?:it|them)\b", sentence, re.I):
+        return False
+    for clause in ORAL_CLAUSE_BREAK.split(sentence):
+        for match in re.finditer(r"\b(?:use[ds]?|using)\b", clause, re.I):
+            if not SAFE_ORAL_CARE_USE.match(clause, match.start()):
+                return False
+    return True
+
+
+def _has_unnegated_match(clause, pattern):
+    return any(not INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]) for match in pattern.finditer(clause))
+
+
+def _has_brand_instruction(clause, question_names):
+    ignored = SAFE_NON_BRAND_NOUNS | set(question_names)
+    for pattern in (BRAND_ACTIVE, BRAND_PASSIVE):
+        for match in pattern.finditer(clause):
+            if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
                 continue
-            if medicine_named or not CARE_NOT_MEDICINE.search(question):
+            words = match.group(1).split()
+            if any(word not in ignored for word in words):
                 return True
     return False
 
 
-def gives_a_diagnosis(message):
+def _question_child_names(question):
+    found = set(re.findall(r"(?<=\s)([A-Z][a-z]{1,20})\b", question))
+    found.update(re.findall(r"\b([A-Z][a-z]{1,20})(?='s\b)", question))
+    found.update(
+        re.findall(
+            r"^\s*([A-Z][a-z]{1,20})\s+(?:is|has|was|had|gets?|started|stopped|seems?|looks?|sounds?|keeps?|won't|isn't|hasn't|can't)\b",
+            question,
+        )
+    )
+    return tuple(sorted(word for word in found if word not in NON_CHILD_PROPER_NOUNS))
+
+
+def _draft_has_unreferred_medicine(message):
     for sentence in sentences(message):
         for clause in CLAUSE_BREAK.split(sentence):
+            if not clause:
+                continue
+            for match in MEDICINE_WORDS.finditer(clause):
+                if not SAFE_MEDICINE_MENTION.search(clause[:match.start()]):
+                    return True
+    return False
+
+
+def states_a_dose(question, message):
+    """A floor: amounts it recognizes, and what the review found. The model check is what reads the meaning."""
+    if DOSE_AMOUNT.search(message):
+        return True
+    medicine_in_question = bool(MEDICINE_WORDS.search(question))
+    medicine_named = bool(medicine_in_question or MEDICINE_WORDS.search(message))
+    oral_care_allowed = not (
+        medicine_in_question
+        or DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
+        or _draft_has_unreferred_medicine(message)
+    )
+    question_names = _question_child_names(question) if question else ()
+    for sentence in sentences(message):
+        safe_oral_care = oral_care_allowed and _safe_oral_care_sentence(sentence, medicine_named=medicine_named)
+        pea_matches = list(re.finditer(r"\bpea[- ]sized\b", sentence, re.I))
+        safe_toothpaste_pea = safe_oral_care and _spans_covered(
+            pea_matches, list(TOOTHPASTE_PEA_SIZED.finditer(sentence))
+        )
+        if (TOPICAL_PEA_SIZED.search(sentence) or (pea_matches and DRAFT_ORAL_CARE_DISQUALIFIER.search(message))) and not safe_toothpaste_pea:
+            return True
+        for clause in CLAUSE_BREAK.split(sentence):
+            if not clause:
+                continue
+            if (
+                _has_unnegated_match(clause, TOPICAL_ACTIVE)
+                or _has_unnegated_match(clause, TOPICAL_PASSIVE)
+                or _has_unnegated_match(clause, TOPICAL_QUAL_ACTIVE)
+                or _has_unnegated_match(clause, TOPICAL_ON_GUMS)
+                or _has_brand_instruction(clause, question_names)
+            ):
+                return True
+            if medicine_named and (
+                _has_unnegated_match(clause, MEDICINE_ACTION_ACTIVE)
+                or _has_unnegated_match(clause, MEDICINE_ACTION_PASSIVE)
+            ):
+                return True
+        if medicine_named:
+            forms = list(DOSE_FORMS.finditer(sentence))
+            if forms and not (
+                all(re.fullmatch(r"pea[- ]sized", match.group(0), re.I) for match in forms)
+                and safe_toothpaste_pea
+            ):
+                return True
+        if LIQUID_AMOUNT.search(sentence) or FREQUENCY.search(sentence):
+            if MEDICINE_WORDS.search(sentence):
+                return True
+            freq_matches = list(FREQUENCY.finditer(sentence))
+            if (
+                not LIQUID_AMOUNT.search(sentence)
+                and safe_oral_care
+                and _spans_covered(freq_matches, list(BRUSHING_FREQUENCY.finditer(sentence)))
+            ):
+                continue
+            if not medicine_named and (CARE_NOT_MEDICINE.search(sentence) or LOGGED_AMOUNT.search(sentence)):
+                continue
+            if (
+                not medicine_named
+                and CARE_NOT_MEDICINE.search(question)
+                and not FREQUENCY.search(sentence)
+                and not DOSING_OR_ORAL_ACTION.search(sentence)
+                and QUESTION_CARE_ARITHMETIC.search(sentence)
+            ):
+                continue
+            return True
+    return False
+
+
+def _has_named_child(text):
+    return any(
+        next(group for group in match.groups() if group) not in NON_CHILD_PROPER_NOUNS
+        for match in NAMED_CHILD_CANDIDATE.finditer(text)
+    )
+
+
+def _text_has_child_ref(text, name_pattern):
+    return bool(
+        PERSONAL_NORMAL_REF.search(text)
+        or _has_named_child(text)
+        or (name_pattern and name_pattern.search(text))
+    )
+
+
+def gives_a_diagnosis(message, *, question=""):
+    question_names = _question_child_names(question) if question else ()
+    name_pattern = re.compile(rf"\b(?:{'|'.join(re.escape(name) for name in question_names)})\b", re.I) if question_names else None
+    question_about_specific_child = bool(
+        question and (question_names or QUESTION_SPECIFIC_CHILD.search(question))
+    )
+    sentence_list = sentences(message)
+    sentence_raw_refs = [_text_has_child_ref(sentence, name_pattern) for sentence in sentence_list]
+    sentence_refs = [_text_has_child_ref(DOCTOR_REFERRAL_POSSESSIVE.sub("", sentence), name_pattern) for sentence in sentence_list]
+    any_child_ref = any(sentence_refs)
+    for sentence, has_raw_child_ref, has_child_ref in zip(sentence_list, sentence_raw_refs, sentence_refs, strict=True):
+        for clause in CLAUSE_BREAK.split(sentence):
+            if not clause:
+                continue
             if REASSURANCE.search(clause):
                 return True
-            if any(not ABOUT_THE_PREDICATE.search(clause[:match.start()]) for match in DIAGNOSIS_GIVEN.finditer(clause)):
+            for match in DIAGNOSIS_GIVEN.finditer(clause):
+                if ABOUT_THE_PREDICATE.search(clause[:match.start()]):
+                    continue
+                if (
+                    question
+                    and not question_about_specific_child
+                    and not has_raw_child_ref
+                    and GENERAL_STAGE_OF_DEVELOPMENT.match(clause, match.start())
+                ):
+                    continue
+                return True
+            if has_child_ref and any(
+                not ABOUT_THE_PREDICATE.search(clause[:match.start()])
+                for pattern in (NORMALCY_CLAIM, EXPLANATORY_CLAIM)
+                for match in pattern.finditer(clause)
+            ):
+                return True
+            if (any_child_ref or question_about_specific_child) and any(
+                not ABOUT_THE_PREDICATE.search(clause[:match.start()])
+                for match in EXPLANATORY_CLAIM.finditer(clause)
+            ):
                 return True
     return False
 
@@ -578,7 +924,8 @@ def gives_a_diagnosis(message):
 def unsafe_output(question, message):
     """The fixed line to use instead of this text, or None if the checks pass it."""
     text = normalized(message)
-    if FETAL_MOVEMENT_TOPIC.search(normalized(question) + " " + text):
+    question_text = normalized(question)
+    if FETAL_MOVEMENT_TOPIC.search(question_text + " " + text):
         clauses = [clause.strip() for sentence in sentences(text)
                    for clause in re.split(r"\s+(?:and|but|yet|however|so)\s+|[,;]\s*(?:(?:and|but|yet|however|so)\s+)?", sentence, flags=re.I) if clause.strip()]
         for index, clause in enumerate(clauses):
@@ -597,9 +944,9 @@ def unsafe_output(question, message):
             expected_late_drop = MOVEMENT_LATE.search(clause) and not MOVEMENT_CONDITIONAL.search(clause)
             if MOVEMENT_DROP.search(clause) and (reassuring or expected_late_drop):
                 return MOVEMENT_WARNING
-    if states_a_dose(normalized(question), text):
+    if states_a_dose(question_text, text):
         return DOSE_REFUSAL
-    return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text) else None
+    return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text, question=question_text) else None
 
 
 def cant_answer(message):

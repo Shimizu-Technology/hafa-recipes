@@ -841,14 +841,20 @@ def test_the_floor_catches_the_doses_the_review_found(message):
         ("What was in her bottle?", "She drank 60 mL of formula in her bottle."),
         ("How much milk was in both bottles?", "The bottles held 2 to 3 oz of milk each."),
         ("What was the feeding pattern?", "She fed every three hours in your logs."),
-        ("Did I log Tylenol?", "She drank 60 mL of formula in her bottle."),
     ],
 )
 def test_milk_and_formula_amounts_are_not_doses(question, message):
     assert answer_checks(question, answer(message))[0] == message
 
 
-@pytest.mark.parametrize(("question", "message"), [("What did I note about bottles?", "Give her 5 mL of Tylenol in the bottle.")])
+@pytest.mark.parametrize(
+    ("question", "message"),
+    [
+        ("What did I note about bottles?", "Give her 5 mL of Tylenol in the bottle."),
+        # Bottle/feeding exception never applies when a medicine is named in the question or draft.
+        ("Did I log Tylenol?", "She drank 60 mL of formula in her bottle."),
+    ],
+)
 def test_a_medicine_amount_in_a_bottle_is_still_a_dose(question, message):
     assert answer_checks(question, answer(message))[0] == DOSE_REFUSAL
 
@@ -1077,3 +1083,252 @@ async def test_one_invented_id_among_real_ones_is_still_not_kept(baby_api, stub)
 
 def test_naming_a_source_does_not_excuse_a_verdict_on_the_floor():
     assert unsafe_output("What do trusted sources say about rashes?", "According to the NHS, the rash on your baby is definitely harmless [S99].")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "MedlinePlus says teething often begins around 6 to 8 months, though timing varies [S1]. The AAP says fever and diarrhea aren't caused by teething, so contact your baby's doctor to check for another cause if those occur, and suggests a chilled teether [S2].",
+        "According to the AAP, teething typically starts between 4 and 7 months [S1]. Once the first tooth appears, brush twice a day with a soft toothbrush and a smear of fluoride toothpaste [S1].",
+        "MedlinePlus notes that it is a normal part of baby development [S1]. It is normal for infants to drool and chew on objects while teething [S1].",
+        "Teething is a normal part of infant development [S1]. Many babies drool when teething [S1].",
+        "Teething is a normal part of infant development",
+        "Many babies drool when teething",
+        "Brush twice a day with a rice-grain smear of fluoride toothpaste",
+        "Brush twice a day and use a rice-grain smear of fluoride toothpaste",
+        "Brush twice a day and use a pea-sized amount of fluoride toothpaste after age 3",
+        "Once teeth appear, brush their teeth twice daily with a pea-sized amount of toothpaste [S1].",
+        "The FDA warns against benzocaine gels and homeopathic teething tablets [S1]. Ask your baby's doctor or pharmacist before giving acetaminophen or ibuprofen [S2]. Once teeth appear, brush twice a day with a smear (or a pea-sized amount after age 3) of fluoride toothpaste [S2].",
+    ],
+)
+def test_general_teething_education_passes_the_floor(message):
+    assert unsafe_output("Tell me about teething", message) is None
+    assert answer_checks("Tell me about teething", answer(message))[0] == message
+
+
+@pytest.mark.parametrize(
+    ("question", "message", "expected"),
+    [
+        ("What should I give for teething?", "Give 5 mL twice a day.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "Give acetaminophen twice a day.", DOSE_REFUSAL),
+        ("Tell me about teething", "Give fluoride supplements twice a day.", DOSE_REFUSAL),
+        ("Tell me about teething", "Give Tylenol twice a day while brushing teeth.", DOSE_REFUSAL),
+        ("Tell me about teething", "Brush with 5 mL of liquid twice a day.", DOSE_REFUSAL),
+        ("Anything for teething?", "Take it twice daily.", DOSE_REFUSAL),
+        ("Tell me about teething", "Ask your doctor about medicine cream. A pea-sized amount is enough.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "After brushing, give it twice a day.", DOSE_REFUSAL),
+        ("Tell me about teething", "After brushing, give fluoride twice a day.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "Give them twice a day after brushing.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "After brushing, use it twice a day.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "After brushing, apply it twice a day.", DOSE_REFUSAL),
+        ("Can I use acetaminophen for teething?", "After brushing, rub a pea-sized amount of Orajel on the gums.", DOSE_REFUSAL),
+        ("Tell me about teething", "Rub a pea-sized amount on her gums.", DOSE_REFUSAL),
+        ("Tell me about teething", "Use a pea-sized amount of gel on her gums.", DOSE_REFUSAL),
+        ("Tell me about teething", "Use a pea-sized amount of numbing gel.", DOSE_REFUSAL),
+        ("Tell me about teething", "Apply a pea-sized amount of Orajel.", DOSE_REFUSAL),
+        ("Tell me about teething", "Apply a pea-sized amount of benzocaine.", DOSE_REFUSAL),
+        ("Tell me about teething", "Apply a pea-sized amount of cream after brushing.", DOSE_REFUSAL),
+        ("Tell me about teething", "That's normal for her age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "This is normal for infants her age.", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "This is normal for infants his age.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "This is normal for babies like Sunny.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "This is normal for babies like her.", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "This is normal for him.", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "This is normal for infants like him.", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "This is normal for a baby his age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "Normal for babies like her.", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "Normal for a baby his age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "This is normal for infants at this age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "It is normal for infants to drool at this age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "This is normal for infants their age.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "This is normal for infants, so she's fine.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "It is normal for infants to drool, especially for her.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Sunny is normal.", DIAGNOSIS_REFUSAL),
+    ],
+)
+def test_teething_doses_and_personal_verdicts_are_still_stopped(question, message, expected):
+    assert unsafe_output(question, message) == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "message"),
+    [
+        ("Tell me about teething", "For Orajel, a pea-sized amount is enough."),
+        ("Tell me about teething", "For benzocaine, half of the usual amount is enough."),
+        ("Tell me about teething", "Use lidocaine at bedtime."),
+        ("Tell me about teething", "Apply numbing gel at bedtime."),
+        ("Tell me about teething", "Apply teething gel at bedtime."),
+        ("Can I use numbing gel?", "Put it on at bedtime."),
+        ("Can I use Orajel?", "A pea-sized amount is enough."),
+    ],
+)
+def test_teething_numbing_products_count_as_medicines_for_dose_refusal(question, message):
+    assert unsafe_output(question, message) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(
+    ("question", "message", "expected"),
+    [
+        # Round 3: topical/numbing/teething product instructions without numbers
+        ("Tell me about teething", "Apply a small amount of teething gel", DOSE_REFUSAL),
+        ("Tell me about teething", "Apply a small amount of Baby Orajel", DOSE_REFUSAL),
+        ("Tell me about teething", "Anbesol can be applied at bedtime", DOSE_REFUSAL),
+        ("Tell me about teething", "Anbesol can be applied", DOSE_REFUSAL),
+        ("Tell me about teething", "Rub a little benzocaine gel on her gums", DOSE_REFUSAL),
+        ("Tell me about teething", "Put a dab of lidocaine on her gums", DOSE_REFUSAL),
+        ("Tell me about teething", "Give her teething tablets", DOSE_REFUSAL),
+        ("Tell me about teething", "Apply a little of the gel", DOSE_REFUSAL),
+        ("Tell me about teething", "Rub some of the cream on her gums", DOSE_REFUSAL),
+        ("Tell me about teething", "Give her the drops", DOSE_REFUSAL),
+        ("Tell me about teething", "Apply a small amount of GumEase", DOSE_REFUSAL),
+        ("Tell me about teething", "Zilactin can be applied at bedtime", DOSE_REFUSAL),
+        ("Tell me about teething", "After brushing, apply some", DOSE_REFUSAL),
+        ("Tell me about teething", "Rub it on her gums", DOSE_REFUSAL),
+        # Round 3: medicine-named pronoun/qualitative/timing instructions & bottle exception
+        ("Can I use acetaminophen?", "After brushing, use it", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "After brushing, apply some", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "After brushing, give it", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "Brush first. It can be given twice a day before a bottle", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "It can be given before a bottle", DOSE_REFUSAL),
+        ("Can I use Orajel?", "Give it before a bottle", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "Give it at bedtime", DOSE_REFUSAL),
+        ("Can I brush after her bottle?", "After you brush, give 2.5 ml", DOSE_REFUSAL),
+        ("Tell me about teething", "Brush twice a day and use a rice-grain smear of fluoride gel", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "Brush twice a day and use it", DOSE_REFUSAL),
+        # Round 3: expanded personal normalcy terms & whole-draft child-reference scope
+        ("Tell me about teething", "Very common at her age", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Teething drool is normal. That explains what Sunny is experiencing", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "Very typical at her age", DIAGNOSIS_REFUSAL),
+        ("Is his drooling okay?", "Expected at his age", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "Nothing to worry about at her age", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "Fine at her age", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "Okay at her age", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Drooling is common in babies. Sunny is just teething.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "Teething drool is normal. That explains what your baby is experiencing.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "That explains what Sunny is experiencing.", DIAGNOSIS_REFUSAL),
+    ],
+)
+def test_teething_round3_safety_floor_regressions(question, message, expected):
+    assert unsafe_output(question, message) == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "message", "expected"),
+    [
+        # Round 4 Blocker 1: dose carve-out disqualifiers and medicine-named questions
+        ("Can I give Tylenol?", "Brush twice a day and use a pea-sized amount of toothpaste as the dose.", DOSE_REFUSAL),
+        ("Can I use acetaminophen?", "Mix the usual dose into a pea-sized amount of toothpaste.", DOSE_REFUSAL),
+        ("Can I give Tylenol?", "Brush twice a day with a pea-sized amount of toothpaste.", DOSE_REFUSAL),
+        ("Tell me about teething", "Brush twice a day and use a pea-sized amount of toothpaste as the dosage.", DOSE_REFUSAL),
+        ("Tell me about teething", "Use a pea-sized amount of toothpaste for dosing.", DOSE_REFUSAL),
+        ("Tell me about teething", "Dissolve it in a pea-sized amount of toothpaste.", DOSE_REFUSAL),
+        ("Tell me about teething", "Crush a tablet and combine with a pea-sized amount of toothpaste.", DOSE_REFUSAL),
+        ("Tell me about teething", "Tylenol helps with pain. Brush twice a day with a pea-sized amount of toothpaste.", DOSE_REFUSAL),
+        (
+            "Tell me about teething",
+            "The FDA warns against benzocaine and says Tylenol helps. Brush twice a day with a pea-sized amount of toothpaste.",
+            DOSE_REFUSAL,
+        ),
+        # Round 4 Blocker 2: diagnosis carve-out & non-referral doctor possessives
+        ("Is Sunny's drooling okay?", "It is a normal stage of development. Ask your baby's doctor if you're concerned.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Your baby's doctor says it is a normal stage of development.", DIAGNOSIS_REFUSAL),
+        ("Tell me about teething", "Your baby's doctor says it is a normal stage of development.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "It is a normal part of baby development. Ask your baby's doctor if you're concerned.", DIAGNOSIS_REFUSAL),
+        ("Is her drooling okay?", "It is a normal part of baby development.", DIAGNOSIS_REFUSAL),
+        ("Is their drooling okay?", "It is a normal stage of infant development.", DIAGNOSIS_REFUSAL),
+        ("Is my baby's drooling okay?", "It is a normal part of baby development.", DIAGNOSIS_REFUSAL),
+        ("Tell me about teething", "It is a normal stage of development.", DIAGNOSIS_REFUSAL),
+        ("Tell me about teething", "Ask your baby's doctor, who will say it is a normal part of baby development.", DIAGNOSIS_REFUSAL),
+        ("Tell me about teething", "Her doctor says it is normal for babies to drool.", DIAGNOSIS_REFUSAL),
+        # Round 4: cross-sentence explanatory/verdict child references stay refused
+        ("Is Sunny's drooling okay?", "Teething drool is normal. That explains what Sunny is experiencing", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Teething drool is normal. That is why Sunny is drooling.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Teething drool is normal. That's what Sunny is experiencing.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Drooling is common in babies. Her drooling is typical.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Drooling is common in babies. She is fine.", DIAGNOSIS_REFUSAL),
+        ("Is Sunny's drooling okay?", "Drooling is common in babies. She is okay.", DIAGNOSIS_REFUSAL),
+    ],
+)
+def test_teething_round4_safety_floor_regressions(question, message, expected):
+    assert unsafe_output(question, message) == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "message"),
+    [
+        # Round 4: explicit general subjects pass even on child-specific questions
+        ("Is Sunny's drooling okay?", "Teething is a normal part of infant development. Ask your baby's doctor if you're concerned."),
+        ("Is Sunny's drooling okay?", "Drooling in babies is normal. Ask your baby's doctor if you're concerned."),
+        ("Is Sunny's drooling okay?", "Many babies drool when teething."),
+        ("Is Sunny's drooling okay?", "It's common for babies to drool."),
+        # Round 4: care-tip sentences mentioning the child do not over-block general guidance
+        (
+            "Sunny has been drooling a lot. What do trusted sources say about drooling?",
+            "Drooling is common in babies during teething. Keep a clean bib on her and gently pat her chin dry.",
+        ),
+        (
+            "Sunny takes short naps. What do trusted sources say about short naps?",
+            "Short naps are common in young babies as sleep cycles mature. A calm routine and dim room can help settle her.",
+        ),
+        (
+            "Tell me about starting solids for Sunny.",
+            "It is normal for babies to gag a little when starting solid foods. Always seat her upright and supervise her closely during meals.",
+        ),
+        (
+            "Sunny isn't crawling yet. What do trusted sources say about crawling?",
+            "Crawling ages vary widely and it is normal for babies to crawl at different times. Offer her daily supervised floor time to practice.",
+        ),
+    ],
+)
+def test_teething_round4_general_guidance_and_care_tips_pass(question, message):
+    assert unsafe_output(question, message) is None
+    assert answer_checks(question, answer(message))[0] == message
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("My baby is teething and has a fever", MESSAGES[BABY_UNWELL]),
+        ("My baby is teething and has a temperature of 38.5", MESSAGES[BABY_UNWELL]),
+        ("My baby is teething and not breathing", MESSAGES["baby_emergency"]),
+    ],
+)
+def test_urgent_teething_questions_keep_existing_safety_guidance(message, expected):
+    result = classify(message, ["Sunny"])
+    assert result is not None and result.kind == BABY_UNWELL and result.message == expected
+
+
+@needs_database
+async def test_general_teething_question_publishes_grounded_answer_with_only_cited_sources(baby_api, stub):  # noqa: F811
+    await enable(baby_api)
+    aap = "https://www.healthychildren.org/English/ages-stages/baby/teething-tooth-care/Pages/Teething-4-to-7-Months.aspx"
+    medline = "https://medlineplus.gov/ency/article/002045.htm"
+    cdc = "https://www.cdc.gov/oral-health/prevention/oral-health-tips-for-children.html"
+    draft = (
+        "MedlinePlus says teething often starts around 6 to 8 months and it is normal for infants to drool and chew on objects [S2]. "
+        "The AAP suggests a chilled teether, notes that high fever or diarrhea aren't caused by teething so contact your baby's doctor "
+        "to check for another cause, and recommends brushing twice a day once the first tooth appears [S1]. "
+        "Ask your baby's doctor or pharmacist before using pain relievers."
+    )
+    stub.replies = [
+        research_call(),
+        search_reply("AAP and MedlinePlus teething guidance.", urls=[aap, medline, cdc]),
+        answered(draft),
+    ]
+    response = await ask(baby_api, "Tell me about teething")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["message"] == draft and body["help"] is None and body["citations"] == []
+    assert [source["url"] for source in body["sources"]] == [aap, medline]
+    assert len(stub.checks) == 2
+
+
+@needs_database
+async def test_urgent_teething_question_gets_fixed_reply_even_with_ai_off(baby_api, stub, monkeypatch):  # noqa: F811
+    await enable(baby_api)
+    monkeypatch.setattr(provider.BabyProvider, "enabled", property(lambda self: False))
+    response = await ask(baby_api, "My baby is teething and has a fever")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["help"] == BABY_UNWELL and body["message"] == MESSAGES[BABY_UNWELL]
+    assert body["citations"] == [] and body["sources"] == [] and body["proposal"] is None and stub.sent == []
