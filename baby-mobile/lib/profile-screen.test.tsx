@@ -47,6 +47,24 @@ it("sends only the contact she touched, so another phone's edit stays", async ()
   expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Cruz", phone: "671-555-0101" } }, 2);
   expect(f.boot.contacts).toEqual({ doctor: { name: "Dr. Cruz", phone: "671-555-0101" }, delivery: { name: "GMH", phone: "671-555-0103" } });
 });
+it("against an API that shares them, offers an after-hours number and says who else sees them", async () => {
+  await open({ contacts: { doctor: { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0199" } }, contacts_shared: true, spaces: [{ id: "f", kind: "family", role: "parent" }] });
+  expect(sections()).toEqual(["Pregnancy doctor", "Where you plan to deliver"]);
+  expect(fields().map((n) => n.props.label)).toEqual(["Your name", "Doctor’s name", "Office phone", "After-hours or emergency phone (optional)", "Place’s name", "Main phone", "After-hours or emergency phone (optional)"]);
+  expect(fields()[3].props.value).toBe("671-555-0199");
+  expect(view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join(" ")).toContain("The other parents in your family see it too. Caregivers don’t");
+  await type(3, "671-555-0188");
+  await type(6, "671-555-0177");
+  await save();
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0188" }, delivery: { after_hours_phone: "671-555-0177" } }, 2);
+});
+it("won't save an after-hours number that can't be dialled", async () => {
+  await open({ contacts: {}, contacts_shared: true });
+  await type(3, "her cell");
+  await save();
+  expect(f.contacts).not.toHaveBeenCalled();
+  expect(view.root.findByType("Notice" as React.ElementType).props.children).toMatch(/after-hours number/);
+});
 it("sends the latest of what she didn't touch, not what was there when the screen opened", async () => {
   await open({ contacts: { doctor: { name: "Dr. A", phone: "671-555-0101" }, delivery: { name: "GMH", phone: "671-555-0103" } } });
   // Another phone saves a new doctor, and this phone hears about it while the screen is open.

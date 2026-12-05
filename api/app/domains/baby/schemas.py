@@ -80,16 +80,32 @@ class CareContact(BaseModel):
     @field_validator("phone", mode="before")
     @classmethod
     def looks_dialable(cls, value):
-        """Guam and US numbers both occur, with or without an area code, so any layout will do as long as it has the digits."""
-        if not isinstance(value, str):
-            return value
-        number = plain_phone(value)
-        if not number:
-            return None
-        digits = sum(ch in "0123456789" for ch in PHONE_EXTENSION.sub("", number))
-        if not PHONE_NUMBER.match(number) or not 7 <= digits <= 15:
-            raise ValueError("Enter a phone number with digits, such as 671-555-0100")
-        return number
+        return dialable_phone(value)
+
+
+def dialable_phone(value):
+    """Guam and US numbers both occur, with or without an area code, so any layout will do as long as it has the digits."""
+    if not isinstance(value, str):
+        return value
+    number = plain_phone(value)
+    if not number:
+        return None
+    digits = sum(ch in "0123456789" for ch in PHONE_EXTENSION.sub("", number))
+    if not PHONE_NUMBER.match(number) or not 7 <= digits <= 15:
+        raise ValueError("Enter a phone number with digits, such as 671-555-0100")
+    return number
+
+
+class CareLine(CareContact):
+    """Her doctor or where she'll deliver. `phone` is the office number every build knows; the after-hours or
+    emergency one is newer, so a build that doesn't send it leaves the saved one alone."""
+
+    after_hours_phone: str | None = Field(default=None, max_length=40)
+
+    @field_validator("after_hours_phone", mode="before")
+    @classmethod
+    def after_hours_dialable(cls, value):
+        return dialable_phone(value)
 
 
 def contact_fields(contact):
@@ -98,11 +114,11 @@ def contact_fields(contact):
 
 
 class CareContactsPatch(BaseModel):
-    """Her own numbers. A key that was sent changes and null clears it. Unknown keys are ignored, so a newer client can't fail an older API."""
+    """The family's numbers. A key that was sent changes and null clears it. Unknown keys are ignored, so a newer client can't fail an older API."""
 
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
-    doctor: CareContact | None = None
-    delivery: CareContact | None = None
+    doctor: CareLine | None = None
+    delivery: CareLine | None = None
 
 
 class Profile(DomainModel):
@@ -115,7 +131,8 @@ class Profile(DomainModel):
     family_phones: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     older_client_at: str | None = Field(default=None, exclude_if=lambda value: value is None)
     older_client_confirmed_at: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    # Her own doctor and where she plans to deliver. Only ever read back to her, in bootstrap's `contacts` and her export.
+    # Her doctor and where she plans to deliver, each with when it was saved. Read back through contacts.py, to her and
+    # the other parents in her family, and in her own export.
     contacts: dict[str, dict] = Field(default_factory=dict, exclude_if=lambda value: not value)
     display_name: str = Field(default="", max_length=120)
     timezone: str = Field(default="Pacific/Guam", max_length=80)

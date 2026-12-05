@@ -22,6 +22,7 @@ from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
 from app.domains.baby.attachments import retire_unreferenced_attachments, upload_router
 from app.domains.baby.attachments import router as attachments_router
 from app.domains.baby.chat import router as chat_router
+from app.domains.baby.contacts import care_contacts, own_contacts, partners, updated_contact
 from app.domains.baby.dependencies import Access, Client, Database, Generation, Limit, Offset, User
 from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_default
 from app.domains.baby.events import router as events_router
@@ -436,7 +437,10 @@ async def bootstrap_state(user, db, *, create, request):
     result = {
         "profile": Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS),
         # Always here, so a phone can tell this API keeps them: an older one would drop them, and the app hides the fields until it sees this.
-        "contacts": member.profile.get("contacts", {}),
+        "contacts": await care_contacts(db, member),
+        # Contacts have an after-hours number and are the family's parents', not only hers. A phone offers the
+        # number and says they're shared only when it sees this, so a newer build on an older API promises neither.
+        "contacts_shared": True,
         "visit_import_available": True,
         "children": [child_response(row, access) for row in children],
         "generation": member.generation,
@@ -498,21 +502,27 @@ async def enroll(user: User, db: Database, generation: Generation, request: Requ
 @router.patch("/profile/contacts")
 async def patch_contacts(body: CareContactsPatch, user: User, db: Database, generation: Generation,
                          access: Access = None):
-    """Her own numbers, away from the profile save and its AI consent rules. Family members never read these."""
+    """The family's numbers, away from the profile save and its AI consent rules. The save goes in her own profile,
+    and the other parents in her family read the newest one (contacts.py). Caregivers never read these."""
     access.check_generation(generation)
-    member = access.member
+    member, at = access.member, now()
+    shared = await partners(db, member.app_user_id)
+    current = await care_contacts(db, member, shared)
     contacts = dict(member.profile.get("contacts", {}))
     for key, value in body.model_dump(mode="json", exclude_unset=True).items():
-        if fields := contact_fields(value):
-            contacts[key] = fields
+        if fields := updated_contact(current.get(key), value):
+            contacts[key] = {**fields, "saved_at": at.isoformat()}
+        elif shared:
+            # Cleared for everyone: a stamp with nothing in it outranks the other parent's older save.
+            contacts[key] = {"saved_at": at.isoformat()}
         else:
             contacts.pop(key, None)
-    member.profile, member.updated_at = {**member.profile, "contacts": contacts}, now()
+    member.profile, member.updated_at = {**member.profile, "contacts": contacts}, at
     if access.enabled:
         personal = next(g for g in access.member_spaces if g.id == member.personal_space_id)
         await touch(personal.space, personal)
     await db.commit()
-    return contacts
+    return await care_contacts(db, member, shared)
 
 
 @router.patch("/profile")
@@ -1402,7 +1412,7 @@ async def export(user: User, db: Database, client: Client = None):
         "exported_at": now(),
         "generation": member.generation,
         "profile": Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS),
-        "contacts": member.profile.get("contacts", {}),
+        "contacts": own_contacts(member),
         "children": [child_response(row, access) for row in await rows(BabyChild) if row.deleted_at is None],
         "records": [record_response(row, access, readable) for row in records],
         "attachments": [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"],

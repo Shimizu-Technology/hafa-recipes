@@ -61,6 +61,18 @@ it("keeps 911, 988 and the hotline first, in their order, with her own numbers a
   expect(copy()).toEqual(expect.arrayContaining(["Your doctor", "Noa’s doctor", "Where you plan to deliver"]));
   expect(quiet()).toEqual([]);
 });
+it("labels the office and after-hours numbers, office first, and dials each", async () => {
+  const sheih = { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0199" };
+  await signedIn({ contacts: { doctor: sheih }, contacts_shared: true, spaces: [{ id: "f", kind: "family", role: "parent" }], children: [expecting] });
+  const mine = buttons().map((n) => n.props.title).filter((title) => title.includes("671-555-01"));
+  expect(mine).toEqual(["Call Dr. Sheih, office\n671-555-0100", "Call after hours or emergency\n671-555-0199"]);
+  expect(copy()).toContain("Pregnancy doctor");
+  await press("Call after hours or emergency\n671-555-0199");
+  expect(mock.open).toHaveBeenLastCalledWith("tel:6715550199");
+  await press("Call Dr. Sheih, office\n671-555-0100");
+  expect(mock.open).toHaveBeenLastCalledWith("tel:6715550100");
+  expect(buttons().find((n) => n.props.title.startsWith("Call after hours"))!.props.accessibilityLabel).toBe("Call after hours or emergency, 671-555-0199");
+});
 it("gives their number in words if the device can't dial it", async () => {
   await signedIn({ contacts: hasContacts, children: [expecting] });
   mock.open.mockRejectedValueOnce(Error("no phone"));

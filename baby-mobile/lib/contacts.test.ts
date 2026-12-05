@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { summaryHtml, withDoctor } from "./doctor-summary";
-import { callLabel, callLines, contactChanges, contactFrom, contactProblem, contactsOn, deliveryLine, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
+import { afterHoursLabel, callLabel, callLines, contactChanges, contactFrom, contactProblem, contactsOn, contactsShared, deliveryLine, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
 
 const today = new Date(2026, 10, 6);
 const expecting = { id: "e", name: "Noa", birth_date: null, due_date: "2026-12-10", revision: 1 };
@@ -47,10 +47,41 @@ describe("phone numbers", () => {
   });
   it("mixes what she typed with the latest of what she didn't", () => {
     const saved = { doctor: { name: "Dr. B", phone: "671-555-0199" }, delivery: { name: "GMH" } };
-    expect(shownContact(saved.doctor, { name: "Dr. Bea" })).toEqual({ name: "Dr. Bea", phone: "671-555-0199" });
+    expect(shownContact(saved.doctor, { name: "Dr. Bea" })).toEqual({ name: "Dr. Bea", phone: "671-555-0199", after_hours_phone: "" });
     expect(contactChanges(saved, { doctor: { name: "Dr. Bea" } })).toEqual({ doctor: { name: "Dr. Bea", phone: "671-555-0199" } });
     expect(contactChanges(saved, { doctor: { name: "", phone: "" } })).toEqual({ doctor: null });
     expect(contactChanges(saved, {})).toEqual({});
+  });
+});
+
+describe("an after-hours number", () => {
+  const sheih = { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0199" };
+  it("says which button is the office and which is after hours", () => {
+    expect(callLabel(sheih, true)).toBe("Call Dr. Sheih, office\n671-555-0100");
+    expect(callLabel({ phone: "671-555-0100" }, true)).toBe("Call the office\n671-555-0100");
+    expect(afterHoursLabel("671-555-0199")).toBe("Call after hours or emergency\n671-555-0199");
+  });
+  it("is sent, null when empty, only by a phone that offers its box", () => {
+    expect(contactFrom("Dr. Sheih", "671-555-0100", "")).toEqual({ name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: null });
+    expect(contactFrom("", "", "671\u2011555\u20110199")).toEqual({ after_hours_phone: "671-555-0199" });
+    expect(contactFrom(" ", "", " ")).toBeNull();
+    expect(contactChanges({ doctor: sheih }, { doctor: { name: "Dr. Sheih MD" } }, true)).toEqual({ doctor: { ...sheih, name: "Dr. Sheih MD" } });
+    expect(contactChanges({ doctor: sheih }, { doctor: { name: "Dr. Sheih MD" } })).toEqual({ doctor: { name: "Dr. Sheih MD", phone: "671-555-0100" } });
+    expect(contactChanges({ doctor: sheih }, { doctor: { after_hours_phone: "" } }, true)).toEqual({ doctor: { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: null } });
+  });
+  it("is checked like the office number", () => {
+    expect(contactProblem("Dr. Sheih", "671-555-0100", "call her cell")).toMatch(/after-hours number/);
+    expect(contactProblem("Dr. Sheih", "671-555-0100", "")).toBe("");
+  });
+  it("is a call on its own, and the doctor is the pregnancy doctor once it's on both parents' phones", () => {
+    const family = { spaces: [{ id: "f", kind: "family", role: "parent" }] };
+    expect(callLines(account({ contacts: { doctor: { after_hours_phone: "671-555-0199" } } }), today).map((line) => line.key)).toEqual(["doctor"]);
+    expect(callLines(account({ contacts: { doctor: sheih }, ...family }), today)[0].heading).toBe("Your doctor");
+    expect(contactsShared(account({ contacts_shared: true }))).toBe(true);
+    expect(contactsShared({ contacts_shared: true } as never)).toBe(false);
+    expect(callLines(account({ contacts: { doctor: sheih }, contacts_shared: true, ...family }), today)[0].heading).toBe("Pregnancy doctor");
+    expect(callLines(account({ contacts: { doctor: sheih }, contacts_shared: true }), today)[0].heading).toBe("Your doctor");
+    expect(nextContactPrompt(account({ contacts_shared: true, children: [expecting], ...family }), today, change)?.title).toBe("Add the pregnancy doctor’s number");
   });
 });
 
