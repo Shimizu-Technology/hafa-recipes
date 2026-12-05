@@ -299,44 +299,12 @@ def _without_recomputed_warning(message: str) -> str | None:
     return _EXTRACTOR_WARNING_PREFIX + ", and ".join(remaining).rstrip(".") + "."
 
 
-def _format_caption_check_items(items: object, *, limit: int = 4) -> str:
-    if not isinstance(items, list):
-        return ""
-    unique = list(
-        dict.fromkeys(
-            entry.strip()
-            for entry in items
-            if isinstance(entry, str) and entry.strip()
-        )
-    )
-    if not unique:
-        return ""
-    listed = ", ".join(unique[:limit])
-    if len(unique) > limit:
-        listed = f"{listed}, and {len(unique) - limit} more"
-    return listed
-
-
-def _caption_check_warnings(caption_check: object) -> list[str]:
-    """Turn deterministic caption post-check records into source_warning messages."""
-
-    if not isinstance(caption_check, dict):
-        return []
-    warnings: list[str] = []
-    restored = _format_caption_check_items(caption_check.get("restored"))
-    if restored:
-        warnings.append(
-            f"Caption amounts were restored for {restored}; compare with the original before cooking."
-        )
-    flagged = _format_caption_check_items(caption_check.get("flagged"))
-    if flagged:
-        warnings.append(
-            f"Caption details need a quick check ({flagged}); compare with the original before cooking."
-        )
-    return warnings
-
-
-def _source_warnings(extracted: dict, previous_evidence: dict | None) -> list[str]:
+def _source_warnings(
+    extracted: dict,
+    previous_evidence: dict | None,
+    *,
+    extra_source_warnings: Collection[str] | None = None,
+) -> list[str]:
     """Keep model warnings separate from generated old-client warning summaries.
 
     Matching prior evidence is supplied for edits/restores only. A fresh
@@ -361,7 +329,8 @@ def _source_warnings(extracted: dict, previous_evidence: dict | None) -> list[st
                 extracted.get("confidenceWarning")
                 or "Check the original source for unclear cooking details."
             )
-        candidates.extend(_caption_check_warnings(extracted.get("captionCheck")))
+        if extra_source_warnings:
+            candidates.extend(extra_source_warnings)
     warnings = []
     for candidate in candidates:
         if not isinstance(candidate, str) or not candidate.strip():
@@ -417,6 +386,7 @@ def assess_recipe_review(
     previous_evidence: dict | None = None,
     verified_paths: Collection[str] | None = None,
     resolved_issue_ids: Collection[str] | None = None,
+    extra_source_warnings: Collection[str] | None = None,
 ) -> ReviewAssessment:
     """Assess cooking readiness without pretending that absence is evidence.
 
@@ -524,6 +494,7 @@ def assess_recipe_review(
     source_warnings = _source_warnings(
         extracted,
         previous_evidence if previous_extracted is not None else None,
+        extra_source_warnings=extra_source_warnings if previous_extracted is None else None,
     )
     if resolved_issue_ids and previous_extracted is None:
         raise HTTPException(status_code=422, detail={
@@ -657,6 +628,7 @@ def apply_recipe_review(
     previous_evidence: dict | None | object = _PREVIOUS_EVIDENCE_UNSET,
     verified_paths: Collection[str] | None = None,
     resolved_issue_ids: Collection[str] | None = None,
+    extra_source_warnings: Collection[str] | None = None,
 ) -> ReviewAssessment:
     """Persist a new deterministic assessment and old-client warning fields."""
 
@@ -685,6 +657,7 @@ def apply_recipe_review(
         previous_evidence=previous_evidence,
         verified_paths=verified_paths,
         resolved_issue_ids=resolved_issue_ids,
+        extra_source_warnings=extra_source_warnings,
     )
     updated = dict(extracted)
     if assessment.state == "ready":
