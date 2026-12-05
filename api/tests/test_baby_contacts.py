@@ -359,8 +359,11 @@ async def test_two_phones_saving_from_the_same_read_lose_nothing(baby_api, famil
     assert (await change(baby_api, kami, 5, None, doctor=SHEIH)).status_code == 409
 
 
-async def older(baby_api, headers, **contacts):
-    return await baby_api.client.patch(CONTACTS, headers=headers, json=contacts)
+async def older(baby_api, headers, destination=None, **contacts):
+    """PATCH /profile/contacts: from build 47 or 49 with no destination, or from a newer build's draft typed against an
+    API without /care-contacts, naming the record it was typed for."""
+    named = {"X-Baby-Contacts-Destination": str(destination)} if destination else {}
+    return await baby_api.client.patch(CONTACTS, headers={**headers, **named}, json=contacts)
 
 
 @needs_database
@@ -379,6 +382,50 @@ async def test_a_build_before_875_saves_what_it_changed_onto_the_family_record_a
     assert (await family_row(baby_api, family)).contacts_revision == 3
     assert (await change(baby_api, kami, 1, family, doctor={"name": "Dr. Sheih"})).status_code == 409, "a newer phone that read before it has to look again"
     assert "contacts" not in (await profiles(baby_api))["other"], "a newer build's save writes nobody's profile"
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_a_personal_draft_typed_before_the_api_rolled_forward_stays_his_own(baby_api, family):
+    """Leon typed his own doctor while the API had no /care-contacts. It rolled forward and he's a parent of family f,
+    but his phone saves from the state it cached, the older way, saying the draft was typed for his own record."""
+    kami, leon = await both_parents(baby_api, family)
+    await change(baby_api, kami, 0, family, doctor=SHEIH)
+    row = await family_row(baby_api, family)
+    saved = await older(baby_api, leon, "personal", doctor={"name": "Old clinic", "phone": "671-555-0111"})
+    assert saved.status_code == 200 and saved.json() == {"doctor": {"name": "Old clinic", "phone": "671-555-0111"}}
+    assert await family_row(baby_api, family) == row, "nothing reached the family's record"
+    assert care(await state(baby_api, "other"))["contacts"] == {"doctor": SHEIH}
+    assert (await profiles(baby_api))["owner"]["contacts"] == saved.json()
+    # Without the header, as builds 47 and 49 send it, the change still goes to the family's record too.
+    assert (await older(baby_api, leon, doctor={"name": "Old clinic", "phone": "671-555-0122"})).status_code == 200
+    assert (await family_row(baby_api, family)).contacts["doctor"] == {**SHEIH, "phone": "671-555-0122"}
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_a_family_draft_sent_the_older_way_saves_only_to_that_family(baby_api, family):
+    kami, leon = await both_parents(baby_api, family)
+    await change(baby_api, kami, 0, family, doctor=SHEIH)
+    row, before = await family_row(baby_api, family), await profiles(baby_api)
+    for other in (uuid4(), "not-a-family"):
+        refused = await older(baby_api, leon, other, doctor={"name": "Dr. Sheih MD", "phone": "671-555-0100"})
+        if other == "not-a-family":
+            assert refused.status_code == 422
+            continue
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == {"code": "contacts_changed", **(await state(baby_api))["care_contacts"]}
+    assert await family_row(baby_api, family) == row and await profiles(baby_api) == before, "nothing saved anywhere"
+    saved = await older(baby_api, leon, family, doctor={"name": "Dr. Sheih MD", "phone": "671-555-0100"})
+    assert saved.status_code == 200
+    assert (await family_row(baby_api, family)).contacts["doctor"] == {**SHEIH, "name": "Dr. Sheih MD"}
+    # Once he isn't a parent there, the family's id is refused too.
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "owner"))).status = "left"
+        await db.commit()
+    own_space = records.headers((await state(baby_api))["personal_space_id"])
+    assert (await older(baby_api, own_space, family, doctor={"name": "x", "phone": "671-555-0100"})).status_code == 409
+    assert (await family_row(baby_api, family)).contacts["doctor"] == {**SHEIH, "name": "Dr. Sheih MD"}
 
 
 async def leon_on_47(baby_api, family):
@@ -564,7 +611,7 @@ async def test_a_first_save_made_against_a_seed_that_has_since_changed_is_turned
 @needs_database
 async def test_a_first_save_without_the_seed_it_was_shown_is_turned_down(baby_api):
     await baby_api.client.post("/api/v1/baby/bootstrap", headers=shared.GEN)
-    refused = await baby_api.client.patch(CHANGE, headers=shared.GEN, json={"space_id": None, "expected_revision": 0, "doctor": SHEIH})
+    refused = await baby_api.client.patch(CHANGE, headers=shared.GEN, json={"space_id": None, "expected_epoch": None, "expected_revision": 0, "doctor": SHEIH})
     assert refused.status_code == 409 and refused.json()["detail"]["seed"]
 
 
@@ -594,13 +641,15 @@ def migration_069():
 
 @needs_database
 @FAMILY_RECORD
-async def test_a_family_record_gets_its_epoch_from_its_first_write_and_keeps_it(baby_api, family):
+async def test_a_family_record_has_its_epoch_from_069_and_keeps_it(baby_api, family):
     kami, leon = await both_parents(baby_api, family)
-    assert (await state(baby_api))["care_contacts"]["epoch"] is None and (await family_row(baby_api, family)).contacts_epoch is None
+    epoch = (await family_row(baby_api, family)).contacts_epoch
+    seeded = (await state(baby_api))["care_contacts"]
+    assert epoch is not None and seeded["revision"] == 0 and seeded["epoch"] == str(epoch), "the seed read names it"
     # The first write is a build before #875's here, which never names an epoch.
     assert (await older(baby_api, leon, doctor={"name": "Dr. Sheih", "phone": "671-555-0100"})).status_code == 200
-    epoch = (await family_row(baby_api, family)).contacts_epoch
-    assert epoch is not None and (await state(baby_api, "other"))["care_contacts"]["epoch"] == str(epoch)
+    assert (await family_row(baby_api, family)).contacts_epoch == epoch
+    assert (await state(baby_api, "other"))["care_contacts"]["epoch"] == str(epoch)
     assert (await change(baby_api, kami, 1, family, doctor={"after_hours_phone": "671-555-0199"})).json()["epoch"] == str(epoch)
     await older(baby_api, leon, doctor={"name": "Dr. Sheih MD", "phone": "671-555-0100"})
     assert (await family_row(baby_api, family)).contacts_epoch == epoch
@@ -632,6 +681,23 @@ async def test_a_draft_from_before_a_069_revert_cant_match_the_revision_it_had_o
     assert stale.json()["detail"] == {"code": "contacts_changed", "space_id": str(family), "epoch": str(row.contacts_epoch), "revision": 2,
                                       "shared": True, "contacts": row.contacts}
     assert await family_row(baby_api, family) == row, "nothing of the old draft was applied"
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_a_draft_at_revision_0_from_before_a_069_revert_cant_match_revision_0_after_it(baby_api, family):
+    """Nothing saved yet: a draft typed at revision 0, then 069 reverted and run again. The record is at revision 0 with
+    the same seed, but under a new epoch, so the draft is turned down with what's there now."""
+    kami, _ = await both_parents(baby_api, family)
+    draft = (await state(baby_api, "other"))["care_contacts"]
+    assert draft["revision"] == 0 and draft["epoch"]
+    await migration_069().revert_migration(migration_engine=baby_api.engine)
+    await migration_069().run_migration(configured=baby_api.settings, migration_engine=baby_api.engine)
+    now = (await state(baby_api, "other"))["care_contacts"]
+    assert now["revision"] == 0 and now["seed"] == draft["seed"] and now["epoch"] != draft["epoch"]
+    stale = await change(baby_api, kami, 0, family, seed=draft["seed"], epoch=draft["epoch"], doctor={"after_hours_phone": "671-555-0199"})
+    assert stale.status_code == 409 and stale.json()["detail"]["epoch"] == now["epoch"]
+    assert (await family_row(baby_api, family)).contacts_revision == 0, "nothing applied"
 
 
 @needs_database
@@ -700,6 +766,7 @@ async def test_her_own_contacts_save_field_by_field_against_a_revision(baby_api)
 @needs_database
 @pytest.mark.parametrize("body", [
     {"doctor": SHEIH},
+    {"space_id": None, "expected_revision": 0, "doctor": SHEIH},
     {"expected_revision": 0, "doctor": {**SHEIH, "extra": "x"}},
     {"expected_revision": 0, "doctor": {"after_hours_phone": "soon"}},
     {"expected_revision": "0", "doctor": SHEIH},

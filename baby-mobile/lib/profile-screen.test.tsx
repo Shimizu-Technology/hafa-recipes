@@ -3,13 +3,14 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => {
   class ContactsChanged extends Error { constructor(readonly current: any) { super("These numbers were just changed on another phone."); } }
-  return { params: {} as { open?: string }, boot: {} as any, draft: undefined as any, profile: vi.fn(), contacts: vi.fn(), careContacts: vi.fn(), toast: vi.fn(), back: vi.fn(), ContactsChanged };
+  return { params: {} as { open?: string }, boot: {} as any, draft: undefined as any, hold: undefined as Promise<void> | undefined, profile: vi.fn(), contacts: vi.fn(), careContacts: vi.fn(), toast: vi.fn(), back: vi.fn(), ContactsChanged };
 });
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => f.params }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, contactDraft: f.draft }, api: { profile: f.profile, contacts: f.contacts, careContacts: f.careContacts },
-  commit: async (change: (s: any) => any) => { const next = change({ bootstrap: f.boot, contactDraft: f.draft }); f.boot = next.bootstrap; f.draft = next.contactDraft; } }) }));
+  // A write to this phone waits while `hold` does, as a slow one would.
+  commit: async (change: (s: any) => any) => { if (f.hold) await f.hold; const next = change({ bootstrap: f.boot, contactDraft: f.draft }); f.boot = next.bootstrap; f.draft = next.contactDraft; } }) }));
 vi.mock("./api", () => ({ ContactsChanged: f.ContactsChanged }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/timing", () => import("./timing"));
@@ -39,7 +40,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   f.profile.mockReset().mockImplementation(async (value: object) => value);
   f.contacts.mockReset().mockImplementation(async (value: object) => ({ ...f.boot.contacts, ...value }));
-  f.careContacts.mockReset(); f.draft = undefined;
+  f.careContacts.mockReset(); f.draft = undefined; f.hold = undefined;
   f.toast.mockClear(); f.back.mockClear(); f.params = {};
 });
 
@@ -59,7 +60,7 @@ it("sends only the contact she touched, so another phone's edit stays", async ()
   await type(1, "Dr. Cruz");
   await type(2, "671-555-0101");
   await save();
-  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Cruz", phone: "671-555-0101" } }, 2);
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Cruz", phone: "671-555-0101" } }, 2, "personal");
   expect(f.boot.contacts).toEqual({ doctor: { name: "Dr. Cruz", phone: "671-555-0101" }, delivery: { name: "GMH", phone: "671-555-0103" } });
 });
 const sheih = { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0199" };
@@ -121,6 +122,45 @@ it("when another phone saved first, shows the newest numbers under what she type
   await save();
   expect(f.careContacts.mock.calls[1][0]).toEqual({ space_id: "f", expected_epoch: "e1", expected_revision: 5, doctor: { after_hours_phone: "671-555-0188" } });
   expect(f.draft).toBeUndefined();
+});
+it("keeps what she types while a 409's newest numbers are being written to this phone", async () => {
+  await open(familys(4));
+  await type(3, "671-555-0188");
+  const newest = { doctor: { name: "Dr. Sheih", phone: "671-555-0111", after_hours_phone: "671-555-0199" } };
+  f.careContacts.mockRejectedValue(new f.ContactsChanged({ space_id: "f", epoch: "e1", revision: 5, shared: true, contacts: newest }));
+  let release!: () => void;
+  f.hold = new Promise<void>((resolve) => { release = resolve; });
+  await save();
+  // The rebase is waiting on this phone's write. She keeps typing.
+  await type(1, "Dr. Sheih MD");
+  await act(async () => { f.hold = undefined; release(); });
+  expect(notice()).toContain("just changed on another phone");
+  expect(fields()[1].props.value).toBe("Dr. Sheih MD");
+  expect(fields()[2].props.value).toBe("671-555-0111");
+  expect(fields()[3].props.value).toBe("671-555-0188");
+  expect(f.draft).toEqual({ generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 5 }, edits: { doctor: { name: "Dr. Sheih MD", after_hours_phone: "671-555-0188" } } });
+  f.careContacts.mockResolvedValue({ space_id: "f", epoch: "e1", revision: 6, shared: true, contacts: {} });
+  await save();
+  expect(f.careContacts.mock.calls[1][0]).toEqual({ space_id: "f", expected_epoch: "e1", expected_revision: 5, doctor: { name: "Dr. Sheih MD", after_hours_phone: "671-555-0188" } });
+});
+it("keeps what she types while a save is on its way, and asks her to save that too", async () => {
+  await open(familys(4));
+  await type(3, "671-555-0188");
+  let answer!: (state: object) => void;
+  f.careContacts.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  await save();
+  await type(4, "GMH");
+  await act(async () => answer({ space_id: "f", epoch: "e1", revision: 5, shared: true, contacts: { doctor: { ...sheih, after_hours_phone: "671-555-0188" } } }));
+  expect(fields()[4].props.value).toBe("GMH");
+  expect(fields()[3].props.value).toBe("671-555-0188");
+  expect(notice()).toContain("Tap Save again");
+  expect(f.back).not.toHaveBeenCalled();
+  expect(f.draft).toEqual({ generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 5 }, edits: { delivery: { name: "GMH" } } });
+  f.careContacts.mockResolvedValue({ space_id: "f", epoch: "e1", revision: 6, shared: true, contacts: {} });
+  await save();
+  expect(f.careContacts.mock.calls[1][0]).toEqual({ space_id: "f", expected_epoch: "e1", expected_revision: 5, delivery: { name: "GMH" } });
+  expect(f.draft).toBeUndefined();
+  expect(f.back).toHaveBeenCalled();
 });
 it("keeps a family draft when 069 is reverted and run again, so the revision went back, and saves it on the next Save", async () => {
   await open(familys(4));
@@ -284,7 +324,7 @@ it("against an older API, offers no after-hours box and saves the way it always 
   expect(fields().map((n) => n.props.label)).not.toContain("After-hours or emergency phone (optional)");
   await type(1, "Dr. Sheih MD");
   await save();
-  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Sheih MD", phone: "671-555-0100" } }, 2);
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Sheih MD", phone: "671-555-0100" } }, 2, "personal");
   expect(f.careContacts).not.toHaveBeenCalled();
 });
 it("won't save an after-hours number that can't be dialled", async () => {
@@ -302,7 +342,7 @@ it("sends the latest of what she didn't touch, not what was there when the scree
   expect(fields()[2].props.value).toBe("671-555-0199");
   await type(1, "Dr. Bea");
   await save();
-  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Bea", phone: "671-555-0199" } }, 2);
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Bea", phone: "671-555-0199" } }, 2, "personal");
 });
 it("sends neither a name nor permission she didn't edit", async () => {
   await open({ contacts: {} });
@@ -320,7 +360,7 @@ it("clears a contact when both boxes are emptied", async () => {
   await type(1, "");
   await type(2, "");
   await save();
-  expect(f.contacts).toHaveBeenCalledWith({ doctor: null }, 2);
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: null }, 2, "personal");
 });
 it("keeps what she typed and says so kindly when a number can't be dialled", async () => {
   await open({ contacts: {} });
@@ -367,5 +407,5 @@ it("uses a phone refresh received while the name request is in flight", async ()
   f.boot = { ...f.boot, contacts: { doctor: { name: "Dr. B", phone: "671-555-0199" } } };
   await act(async () => view.update(<ProfileDetails />));
   await act(async () => finish({ display_name: "", timezone: "Pacific/Guam" }));
-  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Edited", phone: "671-555-0199" } }, 2);
+  expect(f.contacts).toHaveBeenCalledWith({ doctor: { name: "Dr. Edited", phone: "671-555-0199" } }, 2, "personal");
 });

@@ -133,7 +133,8 @@ class CareContactsChange(DomainModel):
     seed it was shown (contacts.py). A contact sent as null is cleared."""
 
     space_id: UUID | None = None
-    expected_epoch: UUID | None = None
+    # Always sent: a family's record has one from the start (069), her own has none (null).
+    expected_epoch: UUID | None
     expected_revision: Annotated[int, Field(strict=True, ge=0, le=2_147_483_647)]
     seed: str | None = Field(default=None, max_length=64)
     doctor: CareLineChange | None = None

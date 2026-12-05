@@ -7,8 +7,9 @@ their own, in their profile, as before #875. A newer build's save never writes a
 place in the family. Who's an active parent is checked in the statement that reads the contacts (`FAMILY`), so a leave
 or erase can't land between the check and the read.
 
-The family record gets a random `contacts_epoch` with its first write and keeps it. A 069 revert drops it with the
-revision, so after 069 runs again a revision that repeats one from before can't be mistaken for it: a save names both.
+Every space has a random `contacts_epoch` from the moment 069 runs (its column default), and keeps it. A 069 revert
+drops it with the revision, and running 069 again gives every space a new one, so a revision that repeats one from
+before, revision 0 included, can't be mistaken for it: a save names both.
 
 Until a family's record is first saved (revision 0) it shows its parents' own saves: each contact from the parent whose
 profile changed last, then the lowest user id. That can change before anyone saves, so a save at revision 0 also names
@@ -19,7 +20,7 @@ Builds before #875 show and send back the person's own profile copy. What they c
 import hashlib
 import json
 from dataclasses import dataclass
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -52,7 +53,7 @@ class Contacts:
 
     def state(self):
         """What a phone needs to save against this: whose record it is, its epoch and the revision it read, and before
-        the first save, which seed it was shown. Her own record has no epoch."""
+        the first save, which seed it was shown. A family's record has its epoch from the start; her own has none."""
         return {"space_id": str(self.space_id) if self.space_id else None, "epoch": str(self.epoch) if self.epoch else None,
                 "revision": self.revision, "shared": self.space_id is not None, **({} if self.revision else {"seed": self.seed()})}
 
@@ -144,14 +145,13 @@ def patched(contacts, changes):
 
 
 async def save(db, member, current, contacts):
-    """Under contacts_for's lock. A family record's first write, from either build, gives it its epoch."""
-    revision, epoch = current.revision + 1, current.epoch
+    """Under contacts_for's lock. A family record keeps its epoch."""
+    revision = current.revision + 1
     if current.space_id:
-        epoch = epoch or uuid4()
-        await db.execute(text("""UPDATE baby_spaces SET contacts = :contacts, contacts_revision = :revision,
-            contacts_epoch = :epoch WHERE id = :id""").bindparams(bindparam("contacts", type_=JSONB)),
-                         {"contacts": contacts, "revision": revision, "epoch": epoch, "id": current.space_id})
+        await db.execute(text("UPDATE baby_spaces SET contacts = :contacts, contacts_revision = :revision WHERE id = :id")
+                         .bindparams(bindparam("contacts", type_=JSONB)),
+                         {"contacts": contacts, "revision": revision, "id": current.space_id})
     else:
         member.profile = {**member.profile, "contacts": contacts, "contacts_revision": revision}
         member.updated_at = now()
-    return Contacts(current.space_id, revision, contacts, epoch)
+    return Contacts(current.space_id, revision, contacts, current.epoch)

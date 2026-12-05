@@ -149,7 +149,8 @@ export function createBabyApi(
     method = "GET",
     body?: unknown,
     fence?: Fence,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    extraHeaders?: Record<string, string>
   ): Promise<T> {
     check();
     const captured = epoch,
@@ -196,6 +197,7 @@ export function createBabyApi(
             ...(space ? { "X-Baby-Space": space } : {}),
             ...(generation === undefined ? {} : { "X-Baby-Generation": String(generation) }),
             ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+            ...extraHeaders,
           },
           ...(body === undefined ? {} : { body: body instanceof FormData ? body : JSON.stringify(body) }),
           signal: abort.signal,
@@ -341,7 +343,13 @@ export function createBabyApi(
       return request<Bootstrap>("/enroll", "POST", {}, g);
     },
     profile: (change: ProfileChange, g: Fence) => request<Profile>("/profile", "PATCH", change, g),
-    contacts: (value: CareContacts, g: Fence) => request<CareContacts>("/profile/contacts", "PATCH", value, g),
+    /**
+     * The older save, for a draft typed against an API without /care-contacts. It names the record the draft was typed
+     * for, `personal` or a family's id, so an API that has rolled forward since saves it only there, or turns it down
+     * (409 `contacts_changed`). An older API ignores the header.
+     */
+    contacts: (value: CareContacts, g: Fence, destination: "personal" | string) =>
+      request<CareContacts>("/profile/contacts", "PATCH", value, g, undefined, { "X-Baby-Contacts-Destination": destination }),
     /** Only at an API that sent `care_contacts`. One rolled back has no such route and turns it down, so nothing is half-saved. */
     careContacts: (value: CareContactsChange, g: Fence) => request<CareContactsState>("/care-contacts", "PATCH", value, g),
     child: (value: Partial<Child>, g: Fence) =>

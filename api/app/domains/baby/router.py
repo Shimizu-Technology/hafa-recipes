@@ -24,7 +24,16 @@ from app.domains.baby.attachments import router as attachments_router
 from app.domains.baby.chat import router as chat_router
 from app.domains.baby.contacts import KEYS as CONTACT_KEYS
 from app.domains.baby.contacts import contacts_for, legacy_changes, own, patched, save, shown_all
-from app.domains.baby.dependencies import Access, Client, Database, Generation, Limit, Offset, User
+from app.domains.baby.dependencies import (
+    Access,
+    Client,
+    ContactsDestination,
+    Database,
+    Generation,
+    Limit,
+    Offset,
+    User,
+)
 from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_default
 from app.domains.baby.events import router as events_router
 from app.domains.baby.feeds import retimed, same_action
@@ -506,18 +515,31 @@ async def enroll(user: User, db: Database, generation: Generation, request: Requ
 
 @router.patch("/profile/contacts")
 async def patch_contacts(body: CareContactsPatch, user: User, db: Database, generation: Generation,
-                         access: Access = None):
+                         destination: ContactsDestination = None, access: Access = None):
     """What builds before #875 save: each contact's name and office number, as they show them, from her own profile copy.
     Only the fields that differ from that copy are applied, to the same record a newer build saves to (contacts.py),
-    and then to the copy. It never touches an after-hours number, which these builds don't know about."""
+    and then to the copy. It never touches an after-hours number, which these builds don't know about.
+
+    A newer build saves a draft here only when it was typed against an API without /care-contacts, and it names the
+    record the draft was typed for (`X-Baby-Contacts-Destination`), since by now that may not be the record a save goes
+    to: `personal` writes only her own copy, never a family's, and a family's id has to be the family she's an active
+    parent of now, or nothing is saved (409, with what a save goes to now). Builds 47 and 49 send no header."""
     access.check_generation(generation)
-    current = await contacts_for(db, access.member, lock=True)
+    family = None
+    if destination is not None and destination != "personal":
+        try:
+            family = UUID(destination)
+        except ValueError:
+            raise HTTPException(422, "X-Baby-Contacts-Destination is personal or a family's id") from None
+    current = None if destination == "personal" else await contacts_for(db, access.member, lock=True)
+    if family and current.space_id != family:
+        raise HTTPException(409, {"code": "contacts_changed", **current.body()})
     member = await db.get(BabyMembership, access.member.app_user_id, with_for_update=True, populate_existing=True)
     mine = own(member)
     changes = legacy_changes(mine.contacts, body, sorted(body.model_fields_set & set(CONTACT_KEYS)))
     if not changes:
         return mine.contacts
-    if current.space_id:
+    if current and current.space_id:
         await save(db, member, current, patched(current.contacts, changes))
     saved = await save(db, member, mine, patched(mine.contacts, changes))
     if access.enabled:

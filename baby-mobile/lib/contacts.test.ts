@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { summaryHtml, withDoctor } from "./doctor-summary";
-import { afterHoursLabel, afterHoursOn, callLabel, callLines, contactChanges, contactDestination, contactFrom, contactRoute, draftDestination, contactPatch, contactProblem, contactsOn, contactsShared, deliveryLine, withContactDraft, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
+import { afterHoursLabel, afterHoursOn, callLabel, callLines, contactChanges, contactDestination, contactFrom, contactRoute, draftDestination, contactPatch, contactProblem, contactsOn, contactsShared, deliveryLine, destinationHeader, typedSince, withContactDraft, withTypedSince, dialUrl, nextContactPrompt, phoneProblem, shownContact, summaryDoctor } from "./contacts";
 
 const today = new Date(2026, 10, 6);
 const expecting = { id: "e", name: "Noa", birth_date: null, due_date: "2026-12-10", revision: 1 };
@@ -166,7 +166,23 @@ it("uses her doctor until a future birth date actually arrives", () => {
  expect(summaryDoctor(child, account({ contacts: { doctor: { name: "Her doctor" } } }))).toEqual({ name: "Her doctor" });
 });
 
+describe("what she typed while a write was under way", () => {
+  const snapshot = { doctor: { phone: "671-555-0111" } };
+  it("is every box that differs from the snapshot now", () => {
+    expect(typedSince(snapshot, { doctor: { phone: "671-555-0111", name: "Dr. A" }, delivery: { name: "GMH" } })).toEqual({ doctor: { name: "Dr. A" }, delivery: { name: "GMH" } });
+    expect(typedSince(snapshot, { doctor: { phone: "671-555-0122" } })).toEqual({ doctor: { phone: "671-555-0122" } });
+    expect(typedSince(snapshot, snapshot)).toEqual({});
+  });
+  it("is laid over what the draft moved to", () => {
+    expect(withTypedSince(snapshot, snapshot, { doctor: { phone: "671-555-0111", name: "Dr. A" } })).toEqual({ doctor: { phone: "671-555-0111", name: "Dr. A" } });
+    expect(withTypedSince({}, snapshot, snapshot)).toEqual({});
+  });
+});
 describe("where a draft is saved", () => {
+  it("names it to the older save as a family's id or personal", () => {
+    expect(destinationHeader({ kind: "family", space_id: "f", epoch: "e1", revision: 4 })).toBe("f");
+    expect(destinationHeader({ kind: "personal", space_id: null, epoch: null, revision: null })).toBe("personal");
+  });
   const family = { kind: "family", space_id: "f", epoch: "e1", revision: 4 } as const, own = { kind: "personal", space_id: null, epoch: null, revision: 2 } as const;
   const older = { kind: "personal", space_id: null, epoch: null, revision: null } as const;
   it("is decided from what bootstrap says, the same way for every save", () => {

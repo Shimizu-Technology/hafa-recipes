@@ -71,6 +71,21 @@ export function contactPatch(saved: CareContacts | undefined, edits: ContactEdit
     return Object.keys(changed).length ? [[key, changed]] : [];
   }));
 }
+/** What she typed after `snapshot` was taken: each box whose text differs from it now. */
+export function typedSince(snapshot: ContactEdits, latest: ContactEdits): ContactEdits {
+  return Object.fromEntries((Object.keys(latest) as (keyof CareContacts)[]).flatMap((key) => {
+    const newer = Object.fromEntries(fields.flatMap((field) => {
+      const typed = latest[key]?.[field];
+      return typed !== undefined && typed !== snapshot[key]?.[field] ? [[field, typed]] : [];
+    }));
+    return Object.keys(newer).length ? [[key, newer]] : [];
+  }));
+}
+/** `base` with everything she typed since `snapshot` laid over it, so a write that took a while can't drop it. */
+export function withTypedSince(base: ContactEdits, snapshot: ContactEdits, latest: ContactEdits): ContactEdits {
+  const newer = typedSince(snapshot, latest);
+  return Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(newer)] as (keyof CareContacts)[])].map((key) => [key, { ...base[key], ...newer[key] }]));
+}
 /**
  * Where a save goes: the family's record or her own, by /care-contacts with the epoch and revision this phone read (and
  * before a first save, the seed it was shown), or, at an API without /care-contacts, her own the older way (`revision` null).
@@ -108,6 +123,8 @@ export function contactRoute(typedFor: ContactDestination, now: ContactDestinati
   if (typedFor.revision === null) return now.revision === null ? { via: "older" } : { via: "stale", now };
   return now.revision === null ? { via: "stranded" } : { via: "care", to: typedFor };
 }
+/** How the older save names the record a draft was typed for (`X-Baby-Contacts-Destination`): a family's id, or `personal`. */
+export const destinationHeader = (typedFor: ContactDestination) => typedFor.kind === "family" && typedFor.space_id ? typedFor.space_id : "personal";
 /** Only into the account generation that typed it, so a late write can't bring it back after her data was cleared. */
 export function withContactDraft(state: DeviceState, draft: ContactDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;

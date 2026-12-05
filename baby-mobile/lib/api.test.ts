@@ -579,6 +579,17 @@ describe("a 409 that says where a row went", () => {
 });
 
 describe("the doctor and delivery contacts", () => {
+  it("name the record an older save's draft was typed for, so an API rolled forward since saves it only there", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ doctor: { phone: "671-555-0100" } })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await api.contacts({ doctor: { phone: "671-555-0100" } }, 1, "personal");
+    await api.contacts({ doctor: { phone: "671-555-0100" } }, 1, "f");
+    const sent = transport.mock.calls.map(([url, init]) => [String(url), (init!.headers as Record<string, string>)["X-Baby-Contacts-Destination"], JSON.parse(String(init!.body))]);
+    expect(sent).toEqual([
+      ["https://service.example/api/v1/baby/profile/contacts", "personal", { doctor: { phone: "671-555-0100" } }],
+      ["https://service.example/api/v1/baby/profile/contacts", "f", { doctor: { phone: "671-555-0100" } }],
+    ]);
+  });
   it("send an after-hours number only to /care-contacts, which an API rolled back doesn't have, so it turns the save down", async () => {
     const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ detail: "Not Found" }, { status: 404 })),
       api = createBabyApi("https://service.example", async () => "token", () => true, transport);

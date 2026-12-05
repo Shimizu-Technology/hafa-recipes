@@ -1,11 +1,13 @@
 """A family's doctor and delivery contacts, kept once on its space. Not mapped in the ORM, so running code is unaffected.
 
-Three columns with constant defaults, so no row is rewritten and it's applied while the old code runs. Until it has run,
-each parent keeps their own contacts in their profile, as before (contacts.py checks). Nothing is copied here: a family
-whose record is still at revision 0 shows its parents' own saves until the first save writes it (contacts.seeded).
-`contacts_epoch` starts empty and gets a random UUID with the record's first write, from any build, and never changes
-after. A newer build's save names it with the revision, so once a revert and a second run start the revisions over, a
-draft typed against revision 2 before the revert can't match a new revision 2.
+Three columns, applied while the old code runs, which doesn't read them. Until it has run, each parent keeps their own
+contacts in their profile, as before (contacts.py checks). Nothing is copied here: a family whose record is still at
+revision 0 shows its parents' own saves until the first save writes it (contacts.seeded).
+`contacts_epoch` defaults to `gen_random_uuid()` (built into PostgreSQL 13 and later; Neon runs 17), so every space,
+existing or created later, has a random epoch from the start, and nothing ever changes it. That default is volatile, so
+adding the column rewrites `baby_spaces` once, under the 5s lock timeout; it has a row per person and family. A newer
+build's save names the epoch with the revision, so once a revert and a second run start the revisions over, with new
+epochs, a draft typed against revision 0 or 2 before the revert can't match a new revision 0 or 2.
 `revert_migration` drops all three columns again, and the code goes back to profiles on its own.
 """
 import asyncio
@@ -19,7 +21,7 @@ from migrations._baby_expand import finish, prepare, verify
 DDL = (
     "ALTER TABLE baby_spaces ADD COLUMN IF NOT EXISTS contacts JSONB NOT NULL DEFAULT '{}'::jsonb",
     "ALTER TABLE baby_spaces ADD COLUMN IF NOT EXISTS contacts_revision INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE baby_spaces ADD COLUMN IF NOT EXISTS contacts_epoch UUID",
+    "ALTER TABLE baby_spaces ADD COLUMN IF NOT EXISTS contacts_epoch UUID NOT NULL DEFAULT gen_random_uuid()",
 )
 COLUMNS = {"baby_spaces": {"contacts": "jsonb", "contacts_revision": "int4", "contacts_epoch": "uuid"}}
 

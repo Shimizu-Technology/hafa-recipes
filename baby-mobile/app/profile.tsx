@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactChanges, contactDestination, contactPatch, contactProblem, contactRoute, contactsOn, contactsShared, deliveryMatters, draftDestination, herDoctorHeading, herDoctorMatters, savedContacts, shownContact, withContactDraft, type ContactDestination, type ContactDraft, type ContactEdits } from "../lib/contacts";
+import { contactChanges, contactDestination, contactPatch, contactProblem, contactRoute, contactsOn, contactsShared, deliveryMatters, destinationHeader, draftDestination, herDoctorHeading, herDoctorMatters, savedContacts, shownContact, typedSince, withContactDraft, withTypedSince, type ContactDestination, type ContactDraft, type ContactEdits } from "../lib/contacts";
 import { ContactsChanged } from "../lib/api";
 import { messageFor, type Bootstrap, type CareContactsState } from "@/lib/models";
 import { profileToday } from "@/lib/timing";
@@ -38,25 +38,48 @@ export default function ProfileDetails() {
         edits: { ...current.edits, [key]: { ...current.edits[key], [field]: value } },
       }));
     };
-  const latestContacts = useRef(saved), latestDraft = useRef(draft);
+  const latestContacts = useRef(saved), latestDraft = useRef(draft), flush = useRef(false);
   latestContacts.current = saved;
   latestDraft.current = draft;
   const keep = () => finished.current ? undefined : void b.commit((s) => withContactDraft(s, latestDraft.current, generation)).catch(() => undefined);
   useEffect(() => {
+    // A draft a save or a 409 just moved is kept at once; typing waits a moment.
+    if (flush.current) {
+      flush.current = false;
+      return keep();
+    }
     const timer = setTimeout(keep, 400);
     return () => clearTimeout(timer);
   }, [draft]);
   useEffect(() => () => keep(), []);
-  /** What's saved now replaces what this phone had, and what she typed is done with. */
-  const settle = async (next: Pick<Bootstrap, "contacts" | "care_contacts">) => {
-    await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, ...next } }, null, generation));
-    setDraft({ generation, edits: {} });
+  /**
+   * The draft, on `to`, is `base` with every box she typed in since `snapshot` laid over it. The write it waited on can
+   * take a while, and what she typed meanwhile stays, on screen and on this phone. Always by a functional update, so a
+   * keystroke not rendered yet is kept too.
+   */
+  const advance = (to: ContactDestination | undefined, base: ContactEdits, snapshot: ContactEdits) => {
+    const next = (latest: ContactDraft): ContactDraft => {
+      const edits = withTypedSince(base, snapshot, latest.edits);
+      return { generation, ...(to && Object.keys(edits).length ? { to } : {}), edits };
+    };
+    latestDraft.current = next(latestDraft.current);
+    flush.current = true;
+    setDraft(next);
+  };
+  /** What's saved now replaces what this phone had, and what she sent (`sent`) is done with. Anything typed since stays, on the record a save goes to now. */
+  const settle = async (next: Pick<Bootstrap, "contacts" | "care_contacts">, sent: ContactEdits) => {
+    const to = contactDestination({ ...b.state.bootstrap!, ...next }) ?? undefined,
+      left = (): ContactDraft => ({ generation, to, edits: typedSince(sent, latestDraft.current.edits) });
+    // Set before the write, so a draft kept while it's under way can't bring back what was just saved.
+    latestDraft.current = left();
+    await b.commit((s) => withContactDraft({ ...s, bootstrap: { ...s.bootstrap!, ...next } }, left(), generation));
+    advance(to, {}, sent);
   };
   /** What she typed stays, under the newest numbers, and moves onto `now` so her next Save sends just her fields. */
   const rebase = async (now: ContactDestination, current?: CareContactsState) => {
-    const moved = { generation, to: now, edits: latestDraft.current.edits };
-    await b.commit((s) => withContactDraft(current ? { ...s, bootstrap: { ...s.bootstrap!, care_contacts: current } } : s, moved, generation)).catch(() => undefined);
-    setDraft(moved);
+    const snapshot = latestDraft.current.edits;
+    await b.commit((s) => withContactDraft(current ? { ...s, bootstrap: { ...s.bootstrap!, care_contacts: current } } : s, { generation, to: now, edits: snapshot }, generation)).catch(() => undefined);
+    advance(now, snapshot, snapshot);
   };
   async function save() {
     if (working.current) return;
@@ -74,7 +97,7 @@ export default function ProfileDetails() {
       if (route?.via === "care") {
         const change = contactPatch(latestContacts.current, edits), { space_id, epoch, revision, seed } = route.to;
         await settle(Object.keys(change).length ? { care_contacts: await b.api.careContacts({ space_id, expected_epoch: epoch,
-          expected_revision: revision!, ...(seed ? { seed } : {}), ...change }, generation) } : {});
+          expected_revision: revision!, ...(seed ? { seed } : {}), ...change }, generation) } : {}, edits);
         unsaved = false;
       }
       if (route?.via === "stale") await rebase(route.now);
@@ -85,7 +108,9 @@ export default function ProfileDetails() {
       await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
       if (route?.via === "stranded") return setError(strandedMessage());
       if (route?.via === "stale") return setError("These numbers changed since you started typing. The newest are showing, with what you typed kept. Check them, then save again.");
-      if (route?.via === "older") await settle({ contacts: await b.api.contacts(contactChanges(latestContacts.current, edits), generation) });
+      // Named, so an API that has rolled forward since saves it only to the record it was typed for, or turns it down.
+      if (route?.via === "older") await settle({ contacts: await b.api.contacts(contactChanges(latestContacts.current, edits), generation, destinationHeader(typedFor)) }, edits);
+      if (Object.keys(typedSince(edits, latestDraft.current.edits)).length) return setError("Saved. What you typed while it was saving is kept here. Tap Save again to save it too.");
       finished.current = true;
       toast("Your details are saved.");
       router.back();
