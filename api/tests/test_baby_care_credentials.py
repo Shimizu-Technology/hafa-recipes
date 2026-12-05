@@ -250,6 +250,10 @@ PUBLIC_ROUTES = {
     ("GET", "/docs"): "API docs page (FastAPI built-in)",
     ("GET", "/docs/oauth2-redirect"): "API docs sign-in redirect (FastAPI built-in)",
     ("GET", "/redoc"): "API docs page (FastAPI built-in)",
+    ("HEAD", "/openapi.json"): "API schema (FastAPI built-in, Starlette adds HEAD)",
+    ("HEAD", "/docs"): "API docs page (FastAPI built-in, Starlette adds HEAD)",
+    ("HEAD", "/docs/oauth2-redirect"): "API docs sign-in redirect (FastAPI built-in, Starlette adds HEAD)",
+    ("HEAD", "/redoc"): "API docs page (FastAPI built-in, Starlette adds HEAD)",
     ("GET", "/api/v1/platform"): "public product registry",
     ("GET", "/api/locations"): "static grocery price locations",
     ("GET", "/api/tts/voices"): "static voice list",
@@ -268,7 +272,14 @@ CARE_TOKEN_ROUTES = set()
 
 
 async def test_the_production_app_refuses_a_care_token_on_every_route(widget, monkeypatch):
-    """The real app's full route tree, hidden routes too. A new route fails here until it's classified."""
+    """The real app's full route tree, hidden routes and every registered method too. A new route fails until it's
+    classified.
+
+    Refused at the credential boundary means the live token is indistinguishable from an invalid credential: the same
+    status and body as the same credential ID with a wrong secret, and as a bearer that is no credential at all. A route
+    that took the token as its principal and then denied on a permission check would answer the live token differently.
+    And no swept route ever reaches the care-token validator.
+    """
     from fastapi.routing import iter_route_contexts
 
     from app.config import get_settings
@@ -295,6 +306,16 @@ async def test_the_production_app_refuses_a_care_token_on_every_route(widget, mo
 
     monkeypatch.setattr(workouts_share, "require_share_schema", share_tables_ready)
     token = (await widget.issue()).json()["token"]
+    prefix, identifier, secret = token.split(".", 2)
+    forged = f"{prefix}.{identifier}.{'A' * len(secret)}"
+    validated = []
+    presented = care._presented
+
+    async def spy(db, bearer):
+        validated.append(bearer.credentials if bearer else None)
+        return await presented(db, bearer)
+
+    monkeypatch.setattr(care, "_presented", spy)
 
     async def database():
         async with api.sessions() as db:
@@ -307,7 +328,7 @@ async def test_the_production_app_refuses_a_care_token_on_every_route(widget, mo
     for context in iter_route_contexts(production.routes):
         methods = getattr(context, "methods", None)
         assert methods, ("unclassifiable route", type(context.route).__name__, context.path)
-        for method in methods - {"HEAD", "OPTIONS"}:
+        for method in methods:
             inventory[(method, context.path)] = context
     for listed in (set(PUBLIC_ROUTES), set(OTHER_REFUSALS), set(REQUEST_BODIES), CARE_TOKEN_ROUTES):
         assert listed <= set(inventory), listed - set(inventory)
@@ -317,12 +338,18 @@ async def test_the_production_app_refuses_a_care_token_on_every_route(widget, mo
             if key in PUBLIC_ROUTES or key in CARE_TOKEN_ROUTES:
                 continue
             method, template = key
-            result = await client.request(method, re.sub(r"\{[^}]+\}", str(uuid4()), template),
-                                          headers={**records.headers(widget.family), "Authorization": "Bearer " + token},
-                                          json=REQUEST_BODIES.get(key))
-            if result.status_code not in ({OTHER_REFUSALS[key]} if key in OTHER_REFUSALS else {401, 403}):
-                unrefused.append((method, template, result.status_code, result.text[:120]))
+            path = re.sub(r"\{[^}]+\}", str(uuid4()), template)
+            answers = []
+            for bearer in (token, forged, "not-a-credential"):
+                result = await client.request(method, path, json=REQUEST_BODIES.get(key), headers={
+                    **records.headers(widget.family), "Authorization": "Bearer " + bearer})
+                answers.append((result.status_code, result.content))
+            live, *invalid = answers
+            expected = {OTHER_REFUSALS[key]} if key in OTHER_REFUSALS else {401, 403}
+            if live[0] not in expected or any(answer != live for answer in invalid):
+                unrefused.append((method, template, [(code, body[:80]) for code, body in answers]))
     assert not unrefused, "\n".join(map(repr, unrefused))
+    assert not validated, validated
     assert len(inventory) > 300, len(inventory)
 
 
