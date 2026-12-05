@@ -55,7 +55,8 @@ describe("Håfa Baby care widget target", () => {
     expect(mainAppKeychainGroups([shareGroup])).toEqual([shareGroup, KEYCHAIN_GROUP]);
     expect(mainAppKeychainGroups(mainAppKeychainGroups([shareGroup]))).toEqual([shareGroup, KEYCHAIN_GROUP]);
     expect(mainAppKeychainGroups([KEYCHAIN_GROUP, shareGroup])).toEqual([shareGroup, KEYCHAIN_GROUP]);
-    expect(mainAppKeychainGroups(undefined)).toEqual([KEYCHAIN_GROUP]);
+    expect(() => mainAppKeychainGroups(undefined)).toThrow(/own Keychain group must come first/);
+    expect(() => mainAppKeychainGroups([KEYCHAIN_GROUP])).toThrow(/own Keychain group must come first/);
   });
   it("ships every file the plugin copies, with the entitlements and Info.plist the target needs", () => {
     for (const file of [...SOURCE_FILES, ...RESOURCE_FILES, ...CONFIG_FILES]) expect(readFileSync(sourcePath(file)).length).toBeGreaterThan(0);

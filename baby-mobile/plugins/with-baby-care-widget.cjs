@@ -22,7 +22,10 @@ const sharedRoot = path.join(__dirname, "../modules/hafa-baby-care/ios");
  * Clerk and SecureStore keep items that name no group, so moving it would hide them on phones that already have them.
  */
 function mainAppKeychainGroups(existingGroups = []) {
-  return [...existingGroups.filter((group) => group !== KEYCHAIN_GROUP), KEYCHAIN_GROUP];
+  const kept = existingGroups.filter((group) => group !== KEYCHAIN_GROUP);
+  // With no group of its own first, the care group would become the default and take Clerk's and SecureStore's items.
+  if (!kept.length) throw new Error("Baby care widget: the app's own Keychain group must come first; run with-baby-share before this plugin.");
+  return [...kept, KEYCHAIN_GROUP];
 }
 
 function configureEasExtension(config) {
@@ -81,7 +84,7 @@ function addTargetResource(project, group, resourcesPhase, fileName) {
   objects.PBXFileReference[fileReferenceID] = {
     isa: "PBXFileReference",
     includeInIndex: 0,
-    lastKnownFileType: "text.xml",
+    lastKnownFileType: "unknown",
     name: fileName,
     path: fileName,
     sourceTree: '"<group>"',
@@ -155,7 +158,11 @@ function withWidgetTarget(config) {
     isProvider: false,
     action: async (mod) => {
       mod = await mod.modRequest.nextMod(mod);
-      if (mod.modResults.pbxTargetByName(TARGET_NAME)) return mod;
+      // Keep the copied Swift current even when the target already exists (an in-place run without --clean).
+      if (mod.modResults.pbxTargetByName(TARGET_NAME)) {
+        copyWidgetFiles(mod.modRequest.platformProjectRoot);
+        return mod;
+      }
       addWidgetTarget(mod.modResults, {
         platformProjectRoot: mod.modRequest.platformProjectRoot,
         bundleIdentifier: `${mod.ios.bundleIdentifier}${BUNDLE_SUFFIX}`,
