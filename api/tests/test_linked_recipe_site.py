@@ -15,15 +15,19 @@ import pytest
 from app.recipe_review import assess_recipe_review
 from app.services import linked_recipe_site as linked_module
 from app.services import website as website_module
-from app.services.extractor import RecipeExtractor
+from app.services.extractor import RecipeExtractor, _visual_recovery_improves
 from app.services.linked_recipe_site import (
     LinkedSiteCandidate,
     extract_recipe_link_candidates,
+    fill_missing_amounts_from_site,
+    ingredients_match,
+    is_non_recipe_url,
     linked_site_matches_post,
     parse_linked_site_html,
 )
 from app.services.llm_client import ExtractionResult
 from app.services.openai_client import TranscriptionResult
+from app.services.prompts import get_recipe_extraction_prompt
 from app.services.video import AudioExtractionResult, VideoMetadata
 from app.services.website import WebsiteService
 
@@ -910,4 +914,500 @@ async def test_blocker5_attribution_is_emitted_when_site_supplies_at_least_one_m
     assert result.success is True
     assert "linked_site" in (result.source_evidence or {}).get("modalities", [])
     assert (result.source_evidence or {}).get("linkedSite") == {"domain": "mykitchen.example"}
+
+
+# ---------------------------------------------------------------------------
+# R3 Item 1: Attribution on the final recipe & preserving site-filled amounts
+# ---------------------------------------------------------------------------
+
+
+def _late_fill_shrimp_setup(monkeypatch, tmp_path):
+    """Set up a late-site-fill video where site fills butter, leaving parsley missing for frames."""
+
+    caption = (
+        "Garlic Butter Shrimp\n"
+        "Ingredients:\n"
+        "1 lb shrimp\n"
+        "4 cloves garlic\n"
+        "butter\n"
+        "parsley\n"
+        "Cook shrimp in butter and garlic and top with parsley for 3 minutes. "
+        "Full recipe: https://recipes.example/garlic-butter-shrimp"
+    )
+    _patch_whisper_source(
+        monkeypatch,
+        tmp_path,
+        title="Garlic Butter Shrimp",
+        description=caption,
+        transcript=f"Sear shrimp in butter and garlic and finish with parsley. {_SIGN_OFF}",
+    )
+    draft = {
+        "title": "Garlic Butter Shrimp",
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                    {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                    {"quantity": None, "unit": None, "name": "butter", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": None, "unit": None, "name": "parsley", "notes": None, "estimatedCost": 0.5},
+                ],
+                "steps": ["Sear shrimp in butter and garlic for 3 minutes and finish with parsley."],
+            }
+        ],
+        "lowConfidence": True,
+        "confidenceWarning": "AI-estimated amounts are marked.",
+    }
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=draft)),
+    )
+    # Site supplies butter (3 tbsp), NOT parsley -> parsley remains missing so frame recovery runs.
+    site_html = _recipe_jsonld_html(
+        title="Garlic Butter Shrimp",
+        ingredients=[
+            "2 lbs peeled shrimp",
+            "3 tbsp unsalted butter",
+            "4 cloves garlic, minced",
+        ],
+        steps=["Melt butter, cook garlic, and sear shrimp for 3 minutes."],
+    )
+    monkeypatch.setattr(
+        WebsiteService,
+        "fetch_public_html",
+        AsyncMock(return_value=(site_html, "https://recipes.example/garlic-butter-shrimp", None)),
+    )
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", True)
+    extract_frames = AsyncMock(
+        return_value=SimpleNamespace(
+            success=True,
+            frames=[SimpleNamespace(timestamp_seconds=2.5, image_base64="/9j/synthetic")],
+            error_code=None,
+        )
+    )
+    monkeypatch.setattr("app.services.extractor.video_service.extract_video_frames", extract_frames)
+    return extract_frames
+
+
+@pytest.mark.asyncio
+async def test_r3_1_frame_candidate_dropping_site_filled_amount_is_rejected_and_draft_kept(
+    monkeypatch, tmp_path
+):
+    """If frame reconciliation drops a site-filled amount, reject the candidate and keep the pre-frame draft."""
+
+    _late_fill_shrimp_setup(monkeypatch, tmp_path)
+    # Frame candidate drops butter back to null while clearing lowConfidence (would pass non-linked guard).
+    dropped_candidate = {
+        "title": "Garlic Butter Shrimp",
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                    {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                    {"quantity": None, "unit": None, "name": "butter", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": None, "unit": None, "name": "parsley", "notes": None, "estimatedCost": 0.5},
+                ],
+                "steps": ["Sear shrimp in butter and garlic for 3 minutes and finish with parsley."],
+            }
+        ],
+        "lowConfidence": False,
+        "confidenceWarning": None,
+    }
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_from_video_frames",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=dropped_candidate)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/867r3a")
+
+    assert result.success is True
+    by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
+    assert by_name["butter"]["quantity"] == "3" and by_name["butter"]["unit"] == "tbsp"
+    assert "video_frames" not in result.source_evidence["modalities"]
+    assert "linked_site" in result.source_evidence["modalities"]
+    assert result.source_evidence["linkedSite"] == {"domain": "recipes.example"}
+
+
+@pytest.mark.asyncio
+async def test_r3_1_frame_candidate_overwriting_site_filled_amount_is_rejected_and_draft_kept(
+    monkeypatch, tmp_path
+):
+    """If frame reconciliation changes a site-filled amount while filling another gap, reject it and keep the draft."""
+
+    _late_fill_shrimp_setup(monkeypatch, tmp_path)
+    # Frame candidate fills parsley (fewer missing amounts), but overwrites site-filled butter 3 tbsp -> 2 tbsp.
+    overwritten_candidate = {
+        "title": "Garlic Butter Shrimp",
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                    {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                    {"quantity": "2", "unit": "tbsp", "name": "butter", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "2", "unit": "tbsp", "name": "parsley", "notes": None, "estimatedCost": 0.5},
+                ],
+                "steps": ["Sear shrimp in butter and garlic for 3 minutes and finish with parsley."],
+            }
+        ],
+        "lowConfidence": False,
+        "confidenceWarning": None,
+    }
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_from_video_frames",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=overwritten_candidate)),
+    )
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/867r3b")
+
+    assert result.success is True
+    by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
+    assert by_name["butter"]["quantity"] == "3" and by_name["butter"]["unit"] == "tbsp"
+    assert by_name["parsley"]["quantity"] is None
+    assert "video_frames" not in result.source_evidence["modalities"]
+    assert "linked_site" in result.source_evidence["modalities"]
+    assert result.source_evidence["linkedSite"] == {"domain": "recipes.example"}
+
+
+@pytest.mark.asyncio
+async def test_r3_1_frame_candidate_preserving_site_filled_amount_is_adopted_with_attribution(
+    monkeypatch, tmp_path
+):
+    """When frame reconciliation preserves site-filled amounts and fills another gap, adopt it with both modalities."""
+
+    _late_fill_shrimp_setup(monkeypatch, tmp_path)
+    preserved_candidate = {
+        "title": "Garlic Butter Shrimp",
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                    {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                    {"quantity": "3", "unit": "tbsp", "name": "butter", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "2", "unit": "tbsp", "name": "parsley", "notes": None, "estimatedCost": 0.5},
+                ],
+                "steps": ["Sear shrimp in butter and garlic for 3 minutes and finish with parsley."],
+            }
+        ],
+        "lowConfidence": False,
+        "confidenceWarning": None,
+    }
+    vision = AsyncMock(return_value=ExtractionResult(success=True, recipe=preserved_candidate))
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_from_video_frames", vision)
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/867r3c")
+
+    assert result.success is True
+    by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
+    assert by_name["butter"]["quantity"] == "3" and by_name["butter"]["unit"] == "tbsp"
+    assert by_name["parsley"]["quantity"] == "2" and by_name["parsley"]["unit"] == "tbsp"
+    assert "video_frames" in result.source_evidence["modalities"]
+    assert "linked_site" in result.source_evidence["modalities"]
+    assert result.source_evidence["linkedSite"] == {"domain": "recipes.example"}
+    assert result.extraction_method.endswith("+site+frames")
+    assert "LINKED RECIPE SITE (recipes.example)" in vision.await_args.kwargs["source_context"]
+
+
+@pytest.mark.asyncio
+async def test_r3_1_final_recipe_without_site_amount_drops_attribution_and_non_linked_guard_unchanged(
+    monkeypatch,
+):
+    """Attribution is decided on the final recipe; non-linked _visual_recovery_improves stays unchanged."""
+
+    # Non-linked imports (no site_filled_amounts): _visual_recovery_improves behavior is unchanged.
+    non_linked_initial = {
+        "title": "Garlic Butter Shrimp",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp"},
+                    {"quantity": None, "unit": None, "name": "butter"},
+                ],
+                "steps": ["Sear shrimp."],
+            }
+        ],
+        "lowConfidence": True,
+    }
+    non_linked_candidate = {
+        "title": "Garlic Butter Shrimp",
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "2", "unit": "lb", "name": "shrimp"},
+                    {"quantity": "2", "unit": "tbsp", "name": "butter"},
+                ],
+                "steps": ["Sear shrimp."],
+            }
+        ],
+        "lowConfidence": False,
+    }
+    assert _visual_recovery_improves(non_linked_initial, non_linked_candidate) is True
+
+    # Final-recipe attribution guard: even if visual recovery adopts a recipe with no site-derived amount
+    # remaining on it, linkedSite and linked_site modality must NOT be emitted.
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", True)
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.extract_video_frames",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                success=True,
+                frames=[SimpleNamespace(timestamp_seconds=1.0, image_base64="/9j/synthetic")],
+                error_code=None,
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_from_video_frames",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=non_linked_candidate)),
+    )
+    visual_result = await RecipeExtractor()._attempt_video_frame_recovery(
+        url="https://www.tiktok.com/@chef/video/867r3d",
+        platform="tiktok",
+        location="Guam",
+        source_context="VIDEO TITLE: Garlic Butter Shrimp",
+        initial_recipe=non_linked_initial,
+        base_method="whisper+linked-site",
+        thumbnail_url=None,
+        has_audio_transcript=True,
+        progress_callback=None,
+        enabled=True,
+        linked_site_domain="recipes.example",
+    )
+    assert visual_result is not None
+    assert "linked_site" not in visual_result.source_evidence["modalities"]
+    assert "linkedSite" not in visual_result.source_evidence
+    assert visual_result.extraction_method == "whisper+video-frames"
+
+
+# ---------------------------------------------------------------------------
+# R3 Item 2: Keep cooked/uncooked, raw/cooked, dry/cooked forms distinct
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("cooked rice", "uncooked rice"),
+        ("uncooked rice", "cooked rice"),
+        ("dry rice", "cooked rice"),
+        ("cooked rice", "dry rice"),
+        ("raw rice", "cooked rice"),
+        ("cooked rice", "raw rice"),
+        ("cooked rice", "rice"),
+        ("uncooked rice", "rice"),
+        ("dry rice", "rice"),
+        ("dried beans", "cooked beans"),
+        ("raw chicken", "cooked chicken"),
+        ("dried basil", "fresh basil"),
+    ],
+)
+def test_r3_2_measurement_altering_forms_do_not_match(left, right):
+    """Cooked/uncooked, raw/cooked, and dry/cooked forms must not match for amount transfer."""
+
+    assert ingredients_match(left, right) is False
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("minced garlic", "garlic"),
+        ("chopped garlic", "minced garlic"),
+        ("fresh minced garlic", "garlic, peeled"),
+        ("cooked rice", "warm cooked rice"),
+        ("unsalted butter", "butter"),
+    ],
+)
+def test_r3_2_preparation_only_differences_still_match(left, right):
+    """Preparation-only differences like minced vs chopped garlic should still match."""
+
+    assert ingredients_match(left, right) is True
+
+
+def test_r3_2_fill_missing_amounts_never_copies_between_cooked_and_uncooked_or_dry():
+    """'1 cup uncooked rice' must not fill 'cooked rice', and '2 cups cooked rice' must not fill 'dry rice'."""
+
+    recipe_cooked = {
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "cooked rice", "quantity": None, "unit": None},
+                    {"name": "garlic", "quantity": None, "unit": None},
+                ],
+                "steps": ["Stir-fry cooked rice with garlic."],
+            }
+        ]
+    }
+    site_uncooked = [
+        {"name": "uncooked rice", "quantity": "1", "unit": "cup"},
+        {"name": "minced garlic", "quantity": "3", "unit": "cloves"},
+    ]
+    filled = fill_missing_amounts_from_site(recipe_cooked, site_uncooked)
+    assert filled == 1
+    by_name = {ing["name"]: ing for ing in recipe_cooked["components"][0]["ingredients"]}
+    assert by_name["cooked rice"]["quantity"] is None
+    assert by_name["garlic"]["quantity"] == "3" and by_name["garlic"]["unit"] == "cloves"
+
+    recipe_dry = {
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"name": "dry rice", "quantity": None, "unit": None},
+                    {"name": "raw rice", "quantity": None, "unit": None},
+                    {"name": "chopped garlic", "quantity": None, "unit": None},
+                ],
+                "steps": ["Rinse rice and cook with garlic."],
+            }
+        ]
+    }
+    site_cooked = [
+        {"name": "cooked rice", "quantity": "2", "unit": "cups"},
+        {"name": "minced garlic", "quantity": "4", "unit": "cloves"},
+    ]
+    filled_dry = fill_missing_amounts_from_site(recipe_dry, site_cooked)
+    assert filled_dry == 1
+    by_name_dry = {ing["name"]: ing for ing in recipe_dry["components"][0]["ingredients"]}
+    assert by_name_dry["dry rice"]["quantity"] is None
+    assert by_name_dry["raw rice"]["quantity"] is None
+    assert by_name_dry["chopped garlic"]["quantity"] == "4"
+
+
+# ---------------------------------------------------------------------------
+# R3 Item 3: Malformed caption URL (fullwidth colon) never aborts extraction
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_r3_3_malformed_fullwidth_colon_url_is_skipped_and_never_aborts_extraction(
+    monkeypatch, tmp_path
+):
+    """A fullwidth-colon URL must be treated as non-recipe, allow scanning later links, and never abort extraction."""
+
+    malformed = "https://example.com\uff1a443/recipe"
+    assert is_non_recipe_url(malformed) is True
+    assert extract_recipe_link_candidates(f"Check {malformed}") == []
+    assert extract_recipe_link_candidates(
+        f"Broken {malformed} and working https://recipes.example/garlic-butter-shrimp"
+    ) == ["https://recipes.example/garlic-butter-shrimp"]
+
+    # End-to-end: caption has malformed link BEFORE a valid recipe link -> import succeeds & uses valid link.
+    caption = (
+        "Garlic Butter Shrimp\nIngredients:\n1 lb shrimp\nbutter\ngarlic\n"
+        f"Cook shrimp in butter and garlic for 3 minutes. {malformed} https://recipes.example/garlic-butter-shrimp"
+    )
+    _patch_whisper_source(
+        monkeypatch,
+        tmp_path,
+        title="Garlic Butter Shrimp",
+        description=caption,
+        transcript=f"Cook shrimp in butter and garlic. {_SIGN_OFF}",
+    )
+    draft = {
+        "title": "Garlic Butter Shrimp",
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                    {"quantity": None, "unit": None, "name": "butter", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": None, "unit": None, "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                ],
+                "steps": ["Cook shrimp in butter and garlic for 3 minutes."],
+            }
+        ],
+        "lowConfidence": True,
+        "confidenceWarning": "AI-estimated amounts are marked.",
+    }
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=draft)),
+    )
+    site_html = _recipe_jsonld_html(
+        title="Garlic Butter Shrimp",
+        ingredients=["1 lb peeled shrimp", "3 tbsp unsalted butter", "4 cloves garlic, minced"],
+        steps=["Sear shrimp in butter and garlic for 3 minutes."],
+    )
+    monkeypatch.setattr(
+        WebsiteService,
+        "fetch_public_html",
+        AsyncMock(return_value=(site_html, "https://recipes.example/garlic-butter-shrimp", None)),
+    )
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", False)
+
+    result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/867r3url")
+
+    assert result.success is True
+    by_name = {ing["name"]: ing for ing in result.recipe["components"][0]["ingredients"]}
+    assert by_name["butter"]["quantity"] == "3" and by_name["butter"]["unit"] == "tbsp"
+    assert result.source_evidence["linkedSite"] == {"domain": "recipes.example"}
+
+    # Also verify a caption with ONLY the malformed URL does not abort the main model call.
+    only_malformed_dir = tmp_path / "only_malformed"
+    only_malformed_dir.mkdir(parents=True, exist_ok=True)
+    _patch_whisper_source(
+        monkeypatch,
+        only_malformed_dir,
+        title="Garlic Butter Shrimp",
+        description=(
+            "Garlic Butter Shrimp\nIngredients:\n1 lb shrimp\n3 tbsp butter\n4 cloves garlic\n"
+            f"Cook shrimp in butter and garlic for 3 minutes. {malformed}"
+        ),
+        transcript=f"Cook shrimp in butter and garlic. {_SIGN_OFF}",
+    )
+    complete_draft = {
+        "title": "Garlic Butter Shrimp",
+        "servings": 2,
+        "components": [
+            {
+                "name": "Main",
+                "ingredients": [
+                    {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                    {"quantity": "3", "unit": "tbsp", "name": "butter", "notes": None, "estimatedCost": 0.5},
+                    {"quantity": "4", "unit": "cloves", "name": "garlic", "notes": None, "estimatedCost": 0.25},
+                ],
+                "steps": ["Cook shrimp in butter and garlic for 3 minutes."],
+            }
+        ],
+        "lowConfidence": False,
+        "confidenceWarning": None,
+    }
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=complete_draft)),
+    )
+    only_bad_result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/867r3url2")
+    assert only_bad_result.success is True
+    assert "linked_site" not in (only_bad_result.source_evidence or {}).get("modalities", [])
+
+
+# ---------------------------------------------------------------------------
+# R3 Item 4: Prompt supported-source rule agrees with linked-site rule
+# ---------------------------------------------------------------------------
+
+
+def test_r3_4_prompt_supported_source_rule_allows_matched_site_for_missing_facts_only():
+    """The supported-source bullet must conditionally permit a matched linked site for missing facts without overriding caption/audio."""
+
+    prompt = get_recipe_extraction_prompt("https://example.test/v", "caption text")
+    supported_line = next(
+        (line for line in prompt.splitlines() if "Extract cooking facts only when they are supported by" in line),
+        "",
+    )
+    assert supported_line, "Expected supported-source rule line in extraction prompt"
+    assert "title, description, user notes, or spoken transcript" in supported_line
+    assert "LINKED RECIPE SITE" in supported_line
+    assert "missing" in supported_line.lower()
+    assert "never overriding the caption or spoken audio" in supported_line.lower()
+    assert "Never let a linked recipe site overwrite a quantity, unit, or ingredient stated in the caption or spoken audio." in prompt
+
 

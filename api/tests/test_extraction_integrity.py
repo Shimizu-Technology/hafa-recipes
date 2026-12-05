@@ -2047,12 +2047,14 @@ async def test_redirect_to_private_address_and_oversized_linked_site_fall_throug
     )
 
     # Case 1: Redirect from public URL to cloud metadata IP.
+    real_public_transport = website_module.PublicHTTPTransport
+
     def redirect_to_metadata(request):
         return httpx.Response(
             302, headers={"Location": "http://169.254.169.254/latest/meta-data"}
         )
 
-    transport = website_module.PublicHTTPTransport()
+    transport = real_public_transport()
     transport._transport = httpx.MockTransport(redirect_to_metadata)
     monkeypatch.setattr(website_module, "PublicHTTPTransport", lambda: transport)
 
@@ -2082,19 +2084,99 @@ async def test_redirect_to_private_address_and_oversized_linked_site_fall_throug
     assert "linked_site" not in redirect_result.source_evidence["modalities"]
 
     # Case 2: Oversized HTML response exceeding MAX_HTML_BYTES.
+    # Use a real matching recipe page that fills missing gaps when the byte cap allows it,
+    # then lower MAX_HTML_BYTES and assert the exact same page yields fetch_too_large and falls through to frames.
+    matching_recipe_bytes = _jsonld_recipe_html(
+        title="Garlic Butter Shrimp",
+        ingredients=[
+            "1 lb peeled shrimp",
+            "3 tbsp unsalted butter",
+            "4 cloves garlic, minced",
+        ],
+        steps=["Melt butter, cook garlic 30 seconds, and sear shrimp for 3 minutes."],
+    ).encode("utf-8")
+
+    def matching_recipe_page(request):
+        return httpx.Response(200, content=matching_recipe_bytes)
+
+    def make_gap_draft():
+        draft = _multi_ingredient_recipe(
+            [
+                {"quantity": "1", "unit": "lb", "name": "shrimp", "notes": None, "estimatedCost": 7.0},
+                {"quantity": None, "unit": None, "name": "butter", "notes": None, "estimatedCost": 0.5},
+                {"quantity": None, "unit": None, "name": "garlic", "notes": None, "estimatedCost": 0.25},
+            ],
+            steps=["Cook shrimp in butter and garlic for 3 minutes."],
+            low_confidence=True,
+            confidence_warning="AI-estimated amounts are marked.",
+        )
+        draft["title"] = "Garlic Butter Shrimp"
+        return draft
+
+    gap_caption = (
+        "Garlic Butter Shrimp\nIngredients:\n1 lb shrimp\nbutter\ngarlic\n"
+        "Cook shrimp in butter and garlic for 3 minutes. https://public.example/shrimp-recipe"
+    )
+    case2a_dir = tmp_path / "case2a"
+    case2a_dir.mkdir(parents=True, exist_ok=True)
+    _patch_whisper_source(
+        monkeypatch,
+        case2a_dir,
+        title="Garlic Butter Shrimp",
+        description=gap_caption,
+        transcript=f"Sear shrimp in butter and garlic. {_SIGN_OFF}",
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(side_effect=lambda **_kw: ExtractionResult(success=True, recipe=make_gap_draft())),
+    )
+
+    def make_matching_transport():
+        t = real_public_transport()
+        t._transport = httpx.MockTransport(matching_recipe_page)
+        return t
+
+    monkeypatch.setattr(website_module, "PublicHTTPTransport", make_matching_transport)
+
+    # 2a. With a sufficient byte limit, the matching recipe page fills the missing amounts and skips frames.
+    monkeypatch.setattr(website_module, "MAX_HTML_BYTES", len(matching_recipe_bytes) + 1024)
+    allowed_result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8027a")
+    assert allowed_result.success is True
+    assert "linked_site" in allowed_result.source_evidence["modalities"]
+    assert allowed_result.source_evidence["linkedSite"] == {"domain": "public.example"}
+    assert "video_frames" not in allowed_result.source_evidence["modalities"]
+    allowed_by_name = {ing["name"]: ing for ing in allowed_result.recipe["components"][0]["ingredients"]}
+    assert allowed_by_name["butter"]["quantity"] == "3" and allowed_by_name["butter"]["unit"] == "tbsp"
+    assert allowed_by_name["garlic"]["quantity"] == "4" and allowed_by_name["garlic"]["unit"] == "clove"
+    assert extract_frames.await_count == 1
+
+    # 2b. Lowering MAX_HTML_BYTES below the same page's size must return fetch_too_large and fall through to frames.
+    case2b_dir = tmp_path / "case2b"
+    case2b_dir.mkdir(parents=True, exist_ok=True)
+    _patch_whisper_source(
+        monkeypatch,
+        case2b_dir,
+        title="Garlic Butter Shrimp",
+        description=gap_caption,
+        transcript=f"Sear shrimp in butter and garlic. {_SIGN_OFF}",
+    )
     monkeypatch.setattr(website_module, "MAX_HTML_BYTES", 64)
+    fetch_errors: list[str | None] = []
+    real_fetch_public_html = WebsiteService.fetch_public_html
 
-    def oversized_page(request):
-        return httpx.Response(200, content=b"<html>" + b"A" * 256 + b"</html>")
+    async def spy_fetch_public_html(url: str, *, deadline=None):
+        html, final_url, err = await real_fetch_public_html(url, deadline=deadline)
+        fetch_errors.append(err)
+        return html, final_url, err
 
-    oversized_transport = website_module.PublicHTTPTransport()
-    oversized_transport._transport = httpx.MockTransport(oversized_page)
-    monkeypatch.setattr(website_module, "PublicHTTPTransport", lambda: oversized_transport)
+    monkeypatch.setattr(WebsiteService, "fetch_public_html", spy_fetch_public_html)
 
-    oversized_result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8027")
+    oversized_result = await RecipeExtractor().extract("https://www.tiktok.com/@chef/video/8027b")
+    assert fetch_errors == ["fetch_too_large"]
     assert oversized_result.success is True
     assert "video_frames" in oversized_result.source_evidence["modalities"]
     assert "linked_site" not in oversized_result.source_evidence["modalities"]
+    assert "linkedSite" not in oversized_result.source_evidence
     assert extract_frames.await_count == 2
 
 

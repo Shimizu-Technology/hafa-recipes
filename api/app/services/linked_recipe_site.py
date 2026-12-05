@@ -14,7 +14,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
@@ -385,9 +385,6 @@ _INGREDIENT_MODIFIER_TOKENS = frozenset(
         "boiling",
         "frozen",
         "thawed",
-        "cooked",
-        "uncooked",
-        "raw",
         "fresh",
         "freshly",
         "ripe",
@@ -412,8 +409,6 @@ _INGREDIENT_MODIFIER_TOKENS = frozenset(
         "roasted",
         "grilled",
         "baked",
-        "dried",
-        "dry",
         "canned",
         "ground",
         "cracked",
@@ -469,6 +464,89 @@ _INGREDIENT_MODIFIER_TOKENS = frozenset(
         "an",
     }
 )
+
+# Measurement-altering state tokens intentionally kept OUT of
+# ``_INGREDIENT_MODIFIER_TOKENS`` so amounts never transfer across forms whose
+# yield/density differ (e.g., cooked vs uncooked/raw/dry rice, dried vs fresh herbs).
+_MEASUREMENT_FORM_TOKENS = frozenset({"cooked", "uncooked", "raw", "dry", "dried"})
+
+_UNIT_CANONICAL: dict[str, str] = {
+    "tbsp": "tbsp",
+    "tbs": "tbsp",
+    "tablespoon": "tbsp",
+    "tablespoons": "tbsp",
+    "tsp": "tsp",
+    "teaspoon": "tsp",
+    "teaspoons": "tsp",
+    "cup": "cup",
+    "cups": "cup",
+    "lb": "lb",
+    "lbs": "lb",
+    "pound": "lb",
+    "pounds": "lb",
+    "oz": "oz",
+    "ounce": "oz",
+    "ounces": "oz",
+    "fl oz": "fl oz",
+    "fluid ounce": "fl oz",
+    "fluid ounces": "fl oz",
+    "g": "g",
+    "gram": "g",
+    "grams": "g",
+    "kg": "kg",
+    "kilogram": "kg",
+    "kilograms": "kg",
+    "ml": "ml",
+    "milliliter": "ml",
+    "milliliters": "ml",
+    "millilitre": "ml",
+    "millilitres": "ml",
+    "l": "l",
+    "liter": "l",
+    "liters": "l",
+    "litre": "l",
+    "litres": "l",
+    "pt": "pt",
+    "pint": "pt",
+    "pints": "pt",
+    "qt": "qt",
+    "quart": "qt",
+    "quarts": "qt",
+    "gal": "gal",
+    "gallon": "gal",
+    "gallons": "gal",
+    "clove": "clove",
+    "cloves": "clove",
+    "can": "can",
+    "cans": "can",
+    "pkg": "package",
+    "package": "package",
+    "packages": "package",
+    "packet": "package",
+    "packets": "package",
+    "slice": "slice",
+    "slices": "slice",
+    "piece": "piece",
+    "pieces": "piece",
+    "stick": "stick",
+    "sticks": "stick",
+    "pinch": "pinch",
+    "pinches": "pinch",
+    "dash": "dash",
+    "dashes": "dash",
+    "sprig": "sprig",
+    "sprigs": "sprig",
+    "bunch": "bunch",
+    "bunches": "bunch",
+    "stalk": "stalk",
+    "stalks": "stalk",
+    "head": "head",
+    "heads": "head",
+    "fillet": "fillet",
+    "fillets": "fillet",
+    "handful": "handful",
+    "handfuls": "handful",
+}
 
 _SINGULAR_OVERRIDES = {
     "leaves": "leaf",
@@ -680,6 +758,15 @@ _MEASUREMENT_LINE_RE = re.compile(
 
 
 @dataclass(frozen=True)
+class SiteFilledAmount:
+    """An ingredient amount verified to have been supplied by a linked recipe site."""
+
+    name: str
+    quantity: str
+    unit: str | None = None
+
+
+@dataclass(frozen=True)
 class LinkedSiteCandidate:
     """Validated recipe evidence recovered from a public linked recipe page."""
 
@@ -702,8 +789,11 @@ def normalize_public_domain(raw: str | None) -> str | None:
     if not text:
         return None
     if "://" in text:
-        parsed = urlparse(text)
-        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        try:
+            parsed = urlparse(text)
+            host = (parsed.hostname or "").strip().lower().rstrip(".")
+        except ValueError:
+            return None
     else:
         if any(ch in text for ch in "/\\?#@ \t\r\n:"):
             return None
@@ -729,12 +819,19 @@ def _host_matches_domain(host: str, domain: str) -> bool:
 def is_non_recipe_url(url: str) -> bool:
     """Return True when a URL points to a social feed, link-in-bio, shop, or bare homepage."""
 
-    parsed = urlparse(url.strip())
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return True
     scheme = parsed.scheme.lower()
     if scheme not in {"http", "https"}:
         # Leave non-HTTP schemes for assert_public_http_url so they are explicitly rejected.
         return False
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    try:
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        _ = parsed.port
+    except ValueError:
+        return True
     if not host:
         return True
     normalized_host = host[4:] if host.startswith("www.") else host
@@ -770,29 +867,38 @@ def extract_recipe_link_candidates(
     candidates: list[str] = []
     inspected = 0
 
-    for text in (description, title):
-        if not isinstance(text, str) or not text.strip():
-            continue
-        matches: list[tuple[int, str]] = [
-            (match.start(), match.group(0)) for match in _SCHEME_URL_RE.finditer(text)
-        ]
-        for match in _WWW_URL_RE.finditer(text):
-            matches.append((match.start(), f"https://{match.group(0)}"))
-        matches.sort(key=lambda item: item[0])
+    try:
+        for text in (description, title):
+            if not isinstance(text, str) or not text.strip():
+                continue
+            matches: list[tuple[int, str]] = [
+                (match.start(), match.group(0)) for match in _SCHEME_URL_RE.finditer(text)
+            ]
+            for match in _WWW_URL_RE.finditer(text):
+                matches.append((match.start(), f"https://{match.group(0)}"))
+            matches.sort(key=lambda item: item[0])
 
-        for _, raw in matches:
-            if inspected >= MAX_INSPECTED_URLS:
-                return candidates
-            cleaned = _clean_extracted_url(raw)
-            if not cleaned or cleaned in seen:
-                continue
-            seen.add(cleaned)
-            inspected += 1
-            if is_non_recipe_url(cleaned):
-                continue
-            candidates.append(cleaned)
-            if len(candidates) >= MAX_LINKED_SITE_FETCH_ATTEMPTS:
-                return candidates
+            for _, raw in matches:
+                if inspected >= MAX_INSPECTED_URLS:
+                    return candidates
+                cleaned = _clean_extracted_url(raw)
+                if not cleaned or cleaned in seen:
+                    continue
+                seen.add(cleaned)
+                inspected += 1
+                try:
+                    non_recipe = is_non_recipe_url(cleaned)
+                except Exception as exc:
+                    logger.warning("Skipping malformed linked-site URL candidate %r: %s", cleaned, exc)
+                    continue
+                if non_recipe:
+                    continue
+                candidates.append(cleaned)
+                if len(candidates) >= MAX_LINKED_SITE_FETCH_ATTEMPTS:
+                    return candidates
+    except Exception as exc:
+        logger.warning("Linked recipe site candidate extraction failed: %s", exc)
+        return candidates
 
     return candidates
 
@@ -1359,7 +1465,9 @@ def linked_site_matches_post(
     post_known_proteins = post_title_proteins | post_content_proteins
     matched_in_post = 0
     for name in non_staple_site_names:
-        core = _core_ingredient_tokens(name)
+        core = tuple(
+            tok for tok in _core_ingredient_tokens(name) if tok not in _MEASUREMENT_FORM_TOKENS
+        ) or _core_ingredient_tokens(name)
         if core and all(tok in post_all_words for tok in core):
             matched_in_post += 1
             continue
@@ -1382,6 +1490,8 @@ def linked_site_matches_post(
 def fill_missing_amounts_from_site(
     recipe: dict[str, Any],
     site_ingredients: list[dict[str, Any]],
+    *,
+    filled_out: list[SiteFilledAmount] | None = None,
 ) -> int:
     """Fill ONLY missing source amounts on ``recipe`` from matched site ingredients.
 
@@ -1458,6 +1568,8 @@ def fill_missing_amounts_from_site(
             ing["unit"] = unit
             if "quantityEstimate" in ing:
                 ing["quantityEstimate"] = None
+            if filled_out is not None:
+                filled_out.append(SiteFilledAmount(name=name, quantity=qty, unit=unit))
             filled += 1
 
     # Keep legacy flat ingredients list aligned when present.
@@ -1571,7 +1683,71 @@ def _amount_stated_in_primary_text(
     return False
 
 
-def site_supplied_any_amount(
+def _normalize_unit(raw: str | None) -> str:
+    cleaned = _normalize_text(str(raw or ""))
+    if not cleaned:
+        return ""
+    if cleaned in _UNIT_CANONICAL:
+        return _UNIT_CANONICAL[cleaned]
+    singular = " ".join(_singularize_token(tok) for tok in cleaned.split())
+    return _UNIT_CANONICAL.get(singular, singular)
+
+
+def _normalize_ingredient_amount(ing: dict[str, Any]) -> tuple[Any, str] | None:
+    """Return a canonical comparable representation of an ingredient's stated amount."""
+
+    if not isinstance(ing, dict) or not has_source_quantity(ing):
+        return None
+    qty_raw = str(ing.get("quantity") or "").strip()
+    unit_norm = _normalize_unit(ing.get("unit"))
+    if not qty_raw:
+        combined = " ".join(str(ing.get(k) or "") for k in ("name", "unit", "notes")).lower()
+        for phrase in _FLEXIBLE_QUANTITY_PHRASES:
+            if phrase in combined:
+                return (phrase, "")
+        return None
+    qty_lower = qty_raw.lower()
+    for phrase in _FLEXIBLE_QUANTITY_PHRASES:
+        if qty_lower == phrase:
+            return (phrase, "")
+    nums = _parse_numeric_values(qty_raw)
+    if nums:
+        if not unit_norm:
+            remainder = _AMOUNT_TOKEN_RE.sub(" ", qty_raw)
+            for char in _UNICODE_FRACTIONS:
+                remainder = remainder.replace(char, " ")
+            remainder_tokens = [
+                tok
+                for tok in _normalize_text(remainder).split()
+                if tok not in _NUMBER_WORDS and tok != "to"
+            ]
+            if remainder_tokens:
+                maybe_unit = _normalize_unit(" ".join(remainder_tokens))
+                if maybe_unit in _UNIT_CANONICAL.values():
+                    unit_norm = maybe_unit
+        return (tuple(round(v, 4) for v in nums), unit_norm)
+    return (_normalize_text(qty_raw), unit_norm)
+
+
+def _extract_component_ingredient_amounts(
+    recipe: dict[str, Any] | None,
+) -> list[tuple[str, tuple[Any, str] | None]]:
+    if not isinstance(recipe, dict):
+        return []
+    out: list[tuple[str, tuple[Any, str] | None]] = []
+    for component in recipe.get("components") or []:
+        if not isinstance(component, dict):
+            continue
+        for ing in component.get("ingredients") or []:
+            if not isinstance(ing, dict):
+                continue
+            name = str(ing.get("name") or "").strip()
+            if name:
+                out.append((name, _normalize_ingredient_amount(ing)))
+    return out
+
+
+def collect_site_derived_amounts(
     recipe: dict[str, Any] | None,
     site_ingredients: list[dict[str, Any]],
     *,
@@ -1579,17 +1755,13 @@ def site_supplied_any_amount(
     post_description: str | None = None,
     post_transcript: str | None = None,
     post_notes: str | None = None,
-    deterministic_filled_count: int = 0,
-) -> bool:
-    """Return True ONLY when at least one ingredient amount on ``recipe`` came from the site.
+    deterministic_filled: Sequence[SiteFilledAmount] | None = None,
+) -> list[SiteFilledAmount]:
+    """Return the ingredient amounts on ``recipe`` that originated from the linked site."""
 
-    Steps or descriptions alone never count toward linked-site amount provenance.
-    """
-
-    if deterministic_filled_count > 0:
-        return True
+    collected: list[SiteFilledAmount] = list(deterministic_filled or [])
     if not isinstance(recipe, dict) or not site_ingredients:
-        return False
+        return collected
 
     usable_site = [
         ing
@@ -1599,7 +1771,7 @@ def site_supplied_any_amount(
         and has_source_quantity(ing)
     ]
     if not usable_site:
-        return False
+        return collected
 
     primary_raw = "\n".join(
         part
@@ -1622,6 +1794,16 @@ def site_supplied_any_amount(
         if segment.strip()
     ]
 
+    recorded_keys = {
+        (
+            _normalize_text(item.name),
+            _normalize_ingredient_amount(
+                {"name": item.name, "quantity": item.quantity, "unit": item.unit}
+            ),
+        )
+        for item in collected
+    }
+
     for component in recipe.get("components") or []:
         if not isinstance(component, dict):
             continue
@@ -1631,14 +1813,130 @@ def site_supplied_any_amount(
             name = str(ing.get("name") or "").strip()
             if not name or not has_source_quantity(ing):
                 continue
+            ing_amount = _normalize_ingredient_amount(ing)
+            if ing_amount is None:
+                continue
             if not any(
                 ingredients_match(name, str(site_ing.get("name") or ""))
+                and _normalize_ingredient_amount(site_ing) == ing_amount
                 for site_ing in usable_site
             ):
                 continue
-            if not _amount_stated_in_primary_text(ing, primary_clauses, primary_lines):
-                return True
+            if _amount_stated_in_primary_text(ing, primary_clauses, primary_lines):
+                continue
+            key = (_normalize_text(name), ing_amount)
+            if key in recorded_keys:
+                continue
+            recorded_keys.add(key)
+            qty = str(ing.get("quantity") or "").strip()
+            unit_raw = str(ing.get("unit") or "").strip()
+            if not qty and isinstance(ing_amount[0], str):
+                qty = ing_amount[0]
+            collected.append(SiteFilledAmount(name=name, quantity=qty, unit=unit_raw or None))
+    return collected
+
+
+def recipe_preserves_site_filled_amounts(
+    initial_recipe: dict[str, Any] | None,
+    candidate_recipe: dict[str, Any] | None,
+    site_filled_amounts: Sequence[SiteFilledAmount] | None,
+) -> bool:
+    """Return True iff ``candidate_recipe`` keeps every site-filled amount unchanged."""
+
+    if not site_filled_amounts:
+        return True
+    if not isinstance(candidate_recipe, dict):
+        return False
+
+    candidate_items = _extract_component_ingredient_amounts(candidate_recipe)
+    if not candidate_items:
+        return False
+
+    initial_items = _extract_component_ingredient_amounts(initial_recipe)
+
+    for filled in site_filled_amounts:
+        expected_amount = _normalize_ingredient_amount(
+            {"name": filled.name, "quantity": filled.quantity, "unit": filled.unit}
+        )
+        if expected_amount is None:
+            continue
+        initial_count = sum(
+            1
+            for init_name, init_amount in initial_items
+            if init_amount == expected_amount and ingredients_match(init_name, filled.name)
+        )
+        filled_count = sum(
+            1
+            for other in site_filled_amounts
+            if _normalize_ingredient_amount(
+                {"name": other.name, "quantity": other.quantity, "unit": other.unit}
+            )
+            == expected_amount
+            and ingredients_match(other.name, filled.name)
+        )
+        required_count = max(initial_count, filled_count)
+        candidate_count = sum(
+            1
+            for cand_name, cand_amount in candidate_items
+            if cand_amount == expected_amount and ingredients_match(cand_name, filled.name)
+        )
+        if candidate_count < required_count:
+            return False
+    return True
+
+
+def recipe_has_any_site_filled_amount(
+    recipe: dict[str, Any] | None,
+    site_filled_amounts: Sequence[SiteFilledAmount] | None,
+) -> bool:
+    """Return True iff at least one site-derived amount is still present on ``recipe``."""
+
+    if not site_filled_amounts or not isinstance(recipe, dict):
+        return False
+    recipe_items = _extract_component_ingredient_amounts(recipe)
+    if not recipe_items:
+        return False
+    for filled in site_filled_amounts:
+        expected_amount = _normalize_ingredient_amount(
+            {"name": filled.name, "quantity": filled.quantity, "unit": filled.unit}
+        )
+        if expected_amount is None:
+            continue
+        if any(
+            cand_amount == expected_amount and ingredients_match(cand_name, filled.name)
+            for cand_name, cand_amount in recipe_items
+        ):
+            return True
     return False
+
+
+def site_supplied_any_amount(
+    recipe: dict[str, Any] | None,
+    site_ingredients: list[dict[str, Any]],
+    *,
+    post_title: str | None = None,
+    post_description: str | None = None,
+    post_transcript: str | None = None,
+    post_notes: str | None = None,
+    deterministic_filled_count: int = 0,
+) -> bool:
+    """Return True ONLY when at least one ingredient amount on ``recipe`` came from the site.
+
+    Steps or descriptions alone never count toward linked-site amount provenance.
+    """
+
+    if deterministic_filled_count > 0:
+        return True
+    return bool(
+        collect_site_derived_amounts(
+            recipe,
+            site_ingredients,
+            post_title=post_title,
+            post_description=post_description,
+            post_transcript=post_transcript,
+            post_notes=post_notes,
+        )
+    )
 
 
 async def recover_linked_recipe_site(
