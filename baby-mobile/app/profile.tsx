@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactChanges, contactDestination, contactPatch, contactProblem, contactRoute, contactsOn, contactsShared, deliveryMatters, movedUnder, destinationHeader, draftDestination, herDoctorHeading, herDoctorMatters, savedContacts, shownContact, typedSince, withContactDraft, withTypedSince, type ContactDestination, type ContactDraft, type ContactEdits } from "../lib/contacts";
+import { contactChanges, contactDestination, contactPatch, contactProblem, contactRoute, contactsOn, contactsShared, deliveryMatters, movedUnder, destinationHeader, draftDestination, herDoctorHeading, herDoctorMatters, mergedPeople, peopleDestination, peopleProblem, peopleToSend, samePeople, savedContacts, savedPeople, shownContact, typedSince, withContactDraft, withPeopleDraft, withTypedSince, type ContactDestination, type ContactDraft, type ContactEdits, type PeopleDraft } from "../lib/contacts";
 import { ContactsChanged } from "../lib/api";
-import { messageFor, type Bootstrap, type CareContacts, type CareContactsState } from "@/lib/models";
+import { messageFor, type Bootstrap, type CareContacts, type CareContactsState, type People, type PersonRole } from "@/lib/models";
 import { profileToday } from "@/lib/timing";
 import { Button, Copy, Field, Notice, Screen, useToast } from "@/components/ui";
 import { Disclosure } from "@/components/disclosure";
+import { PeopleToCall } from "../components/people-to-call";
 import { familyOpen } from "../lib/spaces";
 
 /** Who she is to the app, opened from the row at the top of Settings. */
@@ -21,13 +22,19 @@ export default function ProfileDetails() {
     // Numbers she typed and hasn't saved are kept on this phone, with the record she typed them for.
     [draft, setDraft] = useState<ContactDraft>(() => b.state.contactDraft?.generation === generation ? b.state.contactDraft : { generation, edits: {} }),
     edits = draft.edits,
+    // The people to call as she's changing them, with the record and list she started from (lib/contacts.ts).
+    people = savedPeople(b.state.bootstrap),
+    [peopleDraft, setPeopleDraft] = useState<PeopleDraft | null>(() => b.state.peopleDraft?.generation === generation ? b.state.peopleDraft : null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     working = useRef(false),
     finished = useRef(false);
   const on = contactsOn(b.state.bootstrap), shared = contactsShared(b.state.bootstrap), afterHours = !!care, today = profileToday(new Date(), profile.timezone),
     doctor = shownContact(saved?.doctor, edits.doctor), delivery = shownContact(saved?.delivery, edits.delivery),
-    problem = (edits.doctor && contactProblem(doctor.name, doctor.phone, doctor.after_hours_phone)) || (edits.delivery && contactProblem(delivery.name, delivery.phone, delivery.after_hours_phone)) || "",
+    problem = (edits.doctor && contactProblem(doctor.name, doctor.phone, doctor.after_hours_phone)) || (edits.delivery && contactProblem(delivery.name, delivery.phone, delivery.after_hours_phone))
+      || (peopleDraft && peopleProblem(peopleDraft.people)) || "",
+    shownPeople = peopleDraft?.people ?? people,
+    roles = Object.fromEntries((people?.entries ?? []).flatMap((one) => one.role ? [[one.id, one.role]] : [])) as Record<string, PersonRole>,
     // Who else sees these, said the way this API keeps them.
     whoSees = shared ? "The other parents in your family see it too. Caregivers don’t, and it isn’t sent to AI." : "It stays yours, and isn’t shared with family or sent to AI.",
     type = (key: keyof ContactEdits, field: "name" | "phone" | "after_hours_phone") => (value: string) => {
@@ -51,6 +58,57 @@ export default function ProfileDetails() {
     return () => clearTimeout(timer);
   }, [draft]);
   useEffect(() => () => keep(), []);
+  const latestPeople = useRef(peopleDraft);
+  latestPeople.current = peopleDraft;
+  const keepPeople = () => finished.current ? undefined : void b.commit((s) => withPeopleDraft(s, latestPeople.current, generation)).catch(() => undefined);
+  useEffect(() => {
+    const timer = setTimeout(keepPeople, 400);
+    return () => clearTimeout(timer);
+  }, [peopleDraft]);
+  useEffect(() => () => keepPeople(), []);
+  /** Her first change fixes the record it's for and the list it started from. */
+  const changePeople = (edit: (list: People) => People) => {
+    setError("");
+    setPeopleDraft((current) => {
+      const from = current ?? { generation, to: peopleDestination(b.state.bootstrap)!, base: people!, people: people! };
+      return { ...from, people: edit(from.people) };
+    });
+  };
+  /** Moves the draft on (`next`, from the newest one) and keeps it on this phone with `care` as what's saved now. */
+  const movePeople = async (next: (latest: PeopleDraft | null) => PeopleDraft | null, care: CareContactsState) => {
+    latestPeople.current = next(latestPeople.current);
+    setPeopleDraft(next);
+    await b.commit((s) => withPeopleDraft({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: care } }, latestPeople.current, generation)).catch(() => undefined);
+  };
+  /**
+   * The list, sent whole, only to the record it was started for and against the revision it was started on (contactRoute).
+   * What she tells her is returned, or "" once it's saved or there's nothing to save. A 409 lays her changes over the
+   * newest list, so she sees both before saving again; nothing she typed is dropped.
+   */
+  async function savePeople() {
+    const started = latestPeople.current;
+    if (!started || samePeople(started.base, started.people)) return "";
+    const route = contactRoute(started.to, peopleDestination(b.latest().bootstrap)), sent = started.people;
+    const stranded = "Can’t save the people to call right now. Your changes are kept on this phone, so you can try Save again later.";
+    if (route.via !== "care") return stranded;
+    const { space_id, epoch, revision, seed } = route.to;
+    try {
+      const saved = await b.api.careContacts({ space_id, expected_epoch: epoch, expected_revision: revision!, ...(seed ? { seed } : {}), people: peopleToSend(sent) }, generation),
+        to = contactDestination({ contacts: {}, care_contacts: saved })!;
+      // Anything changed while it saved stays, over what was just saved.
+      await movePeople((latest) => latest && latest.people !== sent ? { generation, to, base: saved.people!, people: mergedPeople(sent, latest.people, saved.people!) } : null, saved);
+      return latestPeople.current && !samePeople(latestPeople.current.base, latestPeople.current.people) ? "Saved. What you changed while it was saving is kept here. Tap Save again to save it too." : "";
+    } catch (e) {
+      if (!(e instanceof ContactsChanged)) return "The people to call aren’t saved yet. Your changes are kept on this phone, so you can try Save again.";
+      const now = peopleDestination({ ...b.latest().bootstrap!, care_contacts: e.current }), theirs = e.current.people;
+      if (!theirs || contactRoute(started.to, now).via === "stranded") {
+        await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } })).catch(() => undefined);
+        return stranded;
+      }
+      await movePeople((latest) => ({ generation, to: now!, base: theirs, people: mergedPeople(started.base, (latest ?? started).people, theirs) }), e.current);
+      return "Someone else just changed the people to call. Their changes are in, with yours kept. Check the list, then save again.";
+    }
+  }
   /**
    * The draft, on `to` over `against`, is `base` with every box she typed in since `snapshot` laid over it. The write it
    * waited on can take a while, and what she typed meanwhile stays, on screen and on this phone. Always by a functional
@@ -104,6 +162,9 @@ export default function ProfileDetails() {
     let { now, against, route } = unsaved ? check() : { now: null, against: undefined, route: null }, held = false;
     const strandedMessage = () => `Can’t save ${Object.values(edits).some((typed) => typed?.after_hours_phone !== undefined) ? "the after-hours number" : "these numbers"} right now. What you typed is kept on this phone, so you can try Save again later.`;
     try {
+      // First, like the numbers below, since the profile save can change which parent's list a family's first save is made against.
+      const listed = await savePeople();
+      if (listed) return setError(listed);
       // Before the profile save, which can change which parent's numbers a family's first save is made against.
       if (route?.via === "care") {
         const change = contactPatch(base, edits), { space_id, epoch, revision, seed } = route.to;
@@ -160,13 +221,18 @@ export default function ProfileDetails() {
     <Field label="Your name" capitalize="words" value={edited ?? profile.display_name} onChange={setEdited} maxLength={120} autoFocus={!profile.display_name && !open}
       returnKeyType="done" onSubmit={() => void save()} />
     {familyOpen(b.state.bootstrap) && <Copy kind="small" tone="muted">Your family sees this on what you log.</Copy>}
-    {on && (herDoctorMatters(b.state.bootstrap) || !!saved?.doctor) && <Disclosure title={herDoctorHeading(b.state.bootstrap)} detail="Adds a call button on Help" startOpen={open === "doctor" || !!saved?.doctor}>
+    {!!shownPeople && (herDoctorMatters(b.state.bootstrap) || shownPeople.entries.length > 0) && <Disclosure title="People to call" detail="On Help and the contraction call sheet"
+      startOpen={!!open || shownPeople.entries.length > 0}>
+      <PeopleToCall people={shownPeople} roles={roles} change={changePeople} whoSees={whoSees} />
+    </Disclosure>}
+    {/* Before #905's API, or a draft typed on an older build that hasn't been saved yet. */}
+    {on && (!people || !!edits.doctor) && (herDoctorMatters(b.state.bootstrap) || !!saved?.doctor) && <Disclosure title={herDoctorHeading(b.state.bootstrap)} detail="Adds a call button on Help" startOpen={open === "doctor" || !!saved?.doctor}>
       <Copy kind="small" tone="muted">{`Adds a call button on Help. ${whoSees}`}</Copy>
       <Field label="Doctor’s name" value={doctor.name} maxLength={120} onChange={type("doctor", "name")} />
       <Field label={afterHours ? "Office phone" : "Doctor’s phone"} purpose="phone" value={doctor.phone} maxLength={40} onChange={type("doctor", "phone")} />
       {afterHours && <Field label="After-hours or emergency phone (optional)" purpose="phone" value={doctor.after_hours_phone} maxLength={40} onChange={type("doctor", "after_hours_phone")} />}
     </Disclosure>}
-    {on && (deliveryMatters(b.state.bootstrap, today) || !!saved?.delivery) && <Disclosure title="Where you plan to deliver" detail="Adds a call button on Help and the contraction timer" startOpen={open === "delivery" || !!saved?.delivery}>
+    {on && (!people || !!edits.delivery) && (deliveryMatters(b.state.bootstrap, today) || !!saved?.delivery) && <Disclosure title="Where you plan to deliver" detail="Adds a call button on Help and the contraction timer" startOpen={open === "delivery" || !!saved?.delivery}>
       <Copy kind="small" tone="muted">{`Adds a call button on Help and the contraction timer. ${whoSees}`}</Copy>
       <Field label="Place’s name" value={delivery.name} maxLength={120} onChange={type("delivery", "name")} />
       <Field label={afterHours ? "Main phone" : "Place’s phone"} purpose="phone" value={delivery.phone} maxLength={40} onChange={type("delivery", "phone")} />

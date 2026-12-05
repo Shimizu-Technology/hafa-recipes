@@ -7,6 +7,7 @@ const f = vi.hoisted(() => {
 });
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => f.params }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => "new-person" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, contactDraft: f.draft }, latest: () => ({ bootstrap: f.boot, contactDraft: f.draft }), api: { profile: f.profile, contacts: f.contacts, careContacts: f.careContacts },
   // Like the real one, what a write keeps is worked out first, and then it waits while `hold` does, as a slow write would.

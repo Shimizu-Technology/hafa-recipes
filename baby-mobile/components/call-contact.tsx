@@ -2,14 +2,19 @@ import { Linking, View, useWindowDimensions } from "react-native";
 import { afterHoursLabel, callLabel, dialUrl, type CallLine } from "../lib/contacts";
 import { Button, Copy, useToast } from "@/components/ui";
 
-/** Phone links labelled with what she typed: the office, then after hours when there's one. It says nothing about when to call. */
+/**
+ * Phone links labelled with what she typed: the office, then after hours when there's one. The only word on when to call
+ * is her own (`note`). Someone she listed without a call button shows their number as text.
+ */
 export function CallContact({ line }: { line: CallLine }) {
-  const { phone, after_hours_phone: afterHours } = line.contact, office = dialUrl(phone), late = dialUrl(afterHours);
-  if (!office && !late) return null;
+  const { phone, after_hours_phone: afterHours } = line.contact, office = dialUrl(phone), late = dialUrl(afterHours), dial = line.dial !== false;
+  if (dial ? !office && !late : !line.heading && !phone) return null;
   return <View style={{ gap: 8 }}>
-    <Copy kind="label">{line.heading}</Copy>
-    {!!office && <Dial url={office} number={phone!} label={callLabel(line.contact, !!late)} />}
-    {!!late && <Dial url={late} number={afterHours!} label={afterHoursLabel(afterHours!)} />}
+    {!!line.heading && <Copy kind="label">{line.heading}</Copy>}
+    {!!line.note && <Copy kind="small" tone="muted">{line.note}</Copy>}
+    {!dial && !!phone && <Copy numeric>{phone}</Copy>}
+    {dial && !!office && <Dial url={office} number={phone!} label={callLabel(line.contact, !!late)} />}
+    {dial && !!late && <Dial url={late} number={afterHours!} label={afterHoursLabel(afterHours!)} />}
   </View>;
 }
 

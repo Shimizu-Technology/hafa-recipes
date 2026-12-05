@@ -61,6 +61,33 @@ it("keeps 911, 988 and the hotline first, in their order, with her own numbers a
   expect(copy()).toEqual(expect.arrayContaining(["Your doctor", "Noa’s doctor", "Where you plan to deliver"]));
   expect(quiet()).toEqual([]);
 });
+// Leon's list, Dec 6 (#905).
+const listed = { entries: [
+  { id: "c", name: "Dr. Sheih’s clinic", phone: "671-555-0100", note: "Not sure if it’s time, office hours", call: true, role: "doctor" },
+  { id: "s", name: "Dr. Sheih", phone: "671-555-0199", note: "Emergencies", call: true },
+  { id: "g", name: "Guam Memorial", phone: "671-555-0103", note: "Where we’re delivering", call: false },
+], call_sheet: ["c", "s"] };
+it("with the people to call, keeps 911 first and shows everyone in their order, with when to call and no button where she said none", async () => {
+  await signedIn({ contacts: { doctor: { name: "Dr. Sheih’s clinic", phone: "671-555-0100" } }, care_contacts: { space_id: "f", revision: 2, shared: true, people: listed },
+    spaces: [{ id: "f", kind: "family", role: "parent" }], children: [{ ...expecting, details: { doctor: { name: "Dr. Lee", phone: "671-555-0102" } } }] });
+  const titles = buttons().map((n) => n.props.title);
+  expect(titles[0]).toBe("Call 911");
+  expect(titles.filter((title) => title.includes("671-555-01"))).toEqual(["Call Dr. Sheih’s clinic\n671-555-0100", "Call Dr. Sheih\n671-555-0199", "Call Dr. Lee\n671-555-0102"]);
+  expect(titles.indexOf("Call Dr. Sheih’s clinic\n671-555-0100")).toBeGreaterThan(titles.indexOf("Text 1-833-TLC-MAMA (1-833-852-6262)"));
+  const words = copy();
+  expect(words.indexOf("Dr. Sheih’s clinic")).toBeLessThan(words.indexOf("Dr. Sheih"));
+  expect(words.indexOf("Dr. Sheih")).toBeLessThan(words.indexOf("Guam Memorial"));
+  expect(words).toEqual(expect.arrayContaining(["Not sure if it’s time, office hours", "Emergencies", "Where we’re delivering", "671-555-0103", "Noa’s doctor"]));
+  expect(titles.some((title) => title.includes("Guam Memorial"))).toBe(false);
+  await press("Call Dr. Sheih\n671-555-0199");
+  expect(mock.open).toHaveBeenLastCalledWith("tel:6715550199");
+});
+it("asks for people to call, not a doctor, once the API keeps a list and it's empty", async () => {
+  await signedIn({ contacts: {}, care_contacts: { space_id: null, revision: 0, shared: false, people: { entries: [], call_sheet: [] } }, children: [expecting] });
+  expect(quiet()).toEqual(["Add people to call"]);
+  await act(async () => renderer!.root.findByType("QuietRow" as React.ElementType).props.onPress());
+  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/profile", params: { open: "people" } });
+});
 it("labels the office and after-hours numbers, office first, and dials each", async () => {
   const sheih = { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0199" };
   await signedIn({ contacts: { doctor: sheih }, care_contacts: { space_id: "f", revision: 1, shared: true }, spaces: [{ id: "f", kind: "family", role: "parent" }], children: [expecting] });

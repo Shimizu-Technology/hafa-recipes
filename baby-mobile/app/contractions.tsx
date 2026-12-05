@@ -17,7 +17,7 @@ import { useMinuteClock } from "@/components/care-glance";
 import { LaborCard, useLaborFamily } from "../components/labor-card";
 import { DoctorNote } from "@/components/doctor-note";
 import { careTeamLine } from "../lib/voice-words";
-import { callLines } from "../lib/contacts";
+import { callSheetLines, type CallLine } from "../lib/contacts";
 import { CallContact } from "@/components/call-contact";
 import { MedicalSource } from "@/components/medical-source";
 import { SyncStatus } from "@/components/sync-status";
@@ -129,7 +129,7 @@ export default function Contractions() {
       </View>)}
     </Section>}
     <DoctorNote childId={childId} voice={family.voice} />
-    <CallSheetCard sheet={sheet} delivery={callLines(b.state.bootstrap, today).find((line) => line.key === "delivery")} />
+    <CallSheetCard sheet={sheet} calls={callSheetLines(b.state.bootstrap, today)} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
     <LaborCard child={child} today={today} running={!!running} week={week} family={family} />
     <View style={{ gap: 2 }}>
@@ -179,8 +179,8 @@ function SessionRow({ gap: { record, seconds, apart }, at, now }: { gap: ReturnT
   </PressTarget>;
 }
 
-/** Beside the phone: what labor and delivery will ask, ready to read out, copy or send. Measurements only. */
-function CallSheetCard({ sheet, delivery }: { sheet: CallSheet; delivery?: ReturnType<typeof callLines>[number] }) {
+/** Beside the phone: what labor and delivery will ask, ready to read out, copy or send, and who she chose to call. Measurements only. */
+function CallSheetCard({ sheet, calls }: { sheet: CallSheet; calls: CallLine[] }) {
   const toast = useToast(), [symptoms, setSymptoms] = useState(""), text = callSheetText(sheet, symptoms), { count, averageSeconds, averageApart } = sheet.stats;
   return <Section title="L&D call sheet">
     <Card>
@@ -197,7 +197,7 @@ function CallSheetCard({ sheet, delivery }: { sheet: CallSheet; delivery?: Retur
         <Button secondary icon="copy-outline" title="Copy" onPress={() => void Clipboard.setStringAsync(text).then(() => toast("Copied."), () => toast("That couldn’t be copied. Try again."))} />
         <Button secondary icon="share-outline" title="Share" onPress={() => void Share.share({ message: text }).catch(() => toast("Could not open sharing. Try again."))} />
       </View>
-      {delivery && <CallContact line={delivery} />}
+      {calls.map((line) => <CallContact key={line.key} line={line} />)}
     </Card>
   </Section>;
 }

@@ -1,10 +1,11 @@
-import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareLine, Child, DeviceState } from "./models";
+import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareLine, Child, DeviceState, People, Person } from "./models";
 import { babyLabel, isCaregiver } from "./spaces";
 import { todayStage, trackerStage } from "./timing";
 
 type Account = Pick<Bootstrap, "contacts" | "care_contacts" | "children" | "spaces" | "personal_space_id"> | null | undefined;
-export interface CallLine { key: string; heading: string; contact: CareLine }
-export interface ContactPrompt { title: string; child?: string; open?: "doctor" | "delivery" }
+/** A number to show: its heading, what she wrote about when to call, and whether it gets a call button (it does unless `dial` is false). */
+export interface CallLine { key: string; heading: string; contact: CareLine; note?: string; dial?: boolean }
+export interface ContactPrompt { title: string; child?: string; open?: "doctor" | "delivery" | "people" }
 
 /** Only an API that keeps them says it has them. Older ones drop them, so until then nothing here is asked for or shown. */
 export const contactsOn = (bootstrap: Pick<Bootstrap, "contacts"> | null | undefined) => !!bootstrap?.contacts;
@@ -12,6 +13,10 @@ export const contactsOn = (bootstrap: Pick<Bootstrap, "contacts"> | null | undef
 export const afterHoursOn = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => contactsOn(bootstrap) && !!bootstrap?.care_contacts;
 /** These are her family's, read and saved by its parents. */
 export const contactsShared = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => afterHoursOn(bootstrap) && !!bootstrap?.care_contacts?.shared;
+/** An API since #905: it keeps the people to call, and takes the list whole at /care-contacts. */
+export const peopleOn = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => afterHoursOn(bootstrap) && !!bootstrap?.care_contacts?.people;
+/** The people to call, the family's for its parents. Until a list is saved, the API makes one from the doctor and delivery. */
+export const savedPeople = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => peopleOn(bootstrap) ? bootstrap!.care_contacts!.people : undefined;
 /** What this build shows: `care_contacts`' (the family's for its parents) where the API sends them, otherwise her own. */
 export const savedContacts = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => bootstrap?.care_contacts?.contacts ?? bootstrap?.contacts;
 
@@ -137,6 +142,71 @@ export function withContactDraft(state: DeviceState, draft: ContactDraft | null,
   return draft && Object.keys(draft.edits).length ? { ...rest, contactDraft: draft } : rest;
 }
 
+export const MAX_PEOPLE = 8;
+/** What stops one person saving, said about them by name. */
+export function personProblem({ name, phone, note, call }: Person) {
+  const who = name?.trim() || "Someone", typed = phone?.trim() ?? "";
+  if (!name?.trim() && !typed) return "Each person needs a name or a number. Remove any you don’t need.";
+  if (typed && phoneProblem(typed)) return `${who}: ${phoneProblem(typed)}`;
+  if (call && !typed) return `${who}: add a number for the call button, or turn the call button off.`;
+  return control.test(name?.trim() ?? "") || control.test(note?.trim() ?? "") ? `${who}: that has a line break or hidden character in it. Try typing it again.` : "";
+}
+export const peopleProblem = (people: People) =>
+  people.entries.length > MAX_PEOPLE ? `Up to ${MAX_PEOPLE} people fit here. Remove one to save.` : people.entries.map(personProblem).find(Boolean) ?? "";
+/** One person as it's sent: cleaned up like any number, blanks as nothing. The role is the API's, so it isn't sent. */
+const personToSend = ({ id, name, phone, note, call }: Person): Person =>
+  ({ id, name: name?.trim() || null, phone: phone ? plainPhone(phone) || null : null, note: note?.trim() || null, call });
+export const peopleToSend = (people: People): People =>
+  ({ entries: people.entries.map(personToSend), call_sheet: people.call_sheet.filter((id) => people.entries.some((one) => one.id === id)) });
+export const samePeople = (a: People, b: People) => JSON.stringify(peopleToSend(a)) === JSON.stringify(peopleToSend(b));
+
+/* Her edits, each a whole new list. */
+export const newPerson = (id: string): Person => ({ id, name: "", phone: "", note: "", call: true });
+export const addPerson = (people: People, id: string): People => people.entries.length >= MAX_PEOPLE ? people : { ...people, entries: [...people.entries, newPerson(id)] };
+export const changePerson = (people: People, id: string, change: Partial<Person>): People =>
+  ({ ...people, entries: people.entries.map((one) => one.id === id ? { ...one, ...change } : one) });
+export const removePerson = (people: People, id: string): People =>
+  ({ entries: people.entries.filter((one) => one.id !== id), call_sheet: people.call_sheet.filter((one) => one !== id) });
+function swapped<T>(list: T[], index: number, by: -1 | 1) {
+  const to = index + by;
+  if (index < 0 || to < 0 || to >= list.length) return list;
+  const next = [...list];
+  [next[index], next[to]] = [next[to], next[index]];
+  return next;
+}
+export const movePerson = (people: People, id: string, by: -1 | 1): People => ({ ...people, entries: swapped(people.entries, people.entries.findIndex((one) => one.id === id), by) });
+export const moveOnSheet = (people: People, id: string, by: -1 | 1): People => ({ ...people, call_sheet: swapped(people.call_sheet, people.call_sheet.indexOf(id), by) });
+export const toggleOnSheet = (people: People, id: string): People =>
+  ({ ...people, call_sheet: people.call_sheet.includes(id) ? people.call_sheet.filter((one) => one !== id) : [...people.call_sheet, id] });
+
+/**
+ * Her changes over someone else's newer list (`theirs`), both made from `base`: a person she changed, added or removed is
+ * as she left them and anyone else as they are now, and one she removed that they've changed since comes back, so nobody's
+ * typing is lost. The order and the call sheet are hers if she changed them, otherwise theirs.
+ */
+export function mergedPeople(base: People, mine: People, theirs: People): People {
+  const index = (people: People) => new Map(people.entries.map((one) => [one.id, one])), was = index(base), have = index(mine), now = index(theirs),
+    same = (a?: Person, b?: Person) => JSON.stringify(a && personToSend(a)) === JSON.stringify(b && personToSend(b)),
+    pick = (id: string) => same(have.get(id), was.get(id)) ? now.get(id) : have.get(id) ?? (same(now.get(id), was.get(id)) ? undefined : now.get(id)),
+    order = (people: People, kept: Map<string, Person>) => JSON.stringify(people.entries.map((one) => one.id).filter((id) => kept.has(id))),
+    ids = order(mine, was) !== order(base, have) ? [...have.keys(), ...now.keys()] : [...now.keys(), ...have.keys()],
+    entries = [...new Set(ids)].map(pick).filter((one): one is Person => !!one),
+    sheet = JSON.stringify(mine.call_sheet) !== JSON.stringify(base.call_sheet) ? mine.call_sheet : theirs.call_sheet;
+  return { entries, call_sheet: sheet.filter((id) => entries.some((one) => one.id === id)) };
+}
+/**
+ * The list as she's changing it, kept on this phone until it's saved, with the record it's for (`to`) and the list it
+ * started from (`base`), both fixed by her first change. It's only ever saved to that record, by `contactRoute`.
+ */
+export interface PeopleDraft { generation: number; to: ContactDestination; base: People; people: People }
+export const peopleDestination = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => peopleOn(bootstrap) ? contactDestination(bootstrap) : null;
+/** Only into the account generation that started it, and only while it differs from where it started. */
+export function withPeopleDraft(state: DeviceState, draft: PeopleDraft | null, generation: number): DeviceState {
+  if (state.bootstrap?.generation !== generation) return state;
+  const { peopleDraft: _, ...rest } = state;
+  return draft && !samePeople(draft.base, draft.people) ? { ...rest, peopleDraft: draft } : rest;
+}
+
 /** Anyone not known to be born, since a profile with no dates yet may well be a pregnancy. */
 const expecting = (bootstrap: Account, today: Date) => (bootstrap?.children ?? []).some((child) => todayStage(child, today) !== "baby");
 const dialable = (contact: CareLine | null | undefined): contact is CareLine => !!(contact?.phone || contact?.after_hours_phone);
@@ -160,9 +230,13 @@ function babyDoctors(bootstrap: Account) {
   }
   return [...groups.entries()].map(([key, { names, contact }]) => ({ key: `baby:${key}`, heading: `${names.join(" and ")}’s doctor`, contact }));
 }
-/** Her and her family's numbers on Help, under the ones everyone gets. */
+const personLine = (person: Person): CallLine =>
+  ({ key: `person:${person.id}`, heading: person.name?.trim() ?? "", contact: { name: person.name, phone: person.phone }, ...(person.note ? { note: person.note } : {}), dial: person.call });
+/** Her and her family's numbers on Help, under the ones everyone gets: the people to call in their order, then the babies' doctors. */
 export function callLines(bootstrap: Account, today: Date): CallLine[] {
   if (!contactsOn(bootstrap)) return [];
+  const people = savedPeople(bootstrap);
+  if (people) return [...people.entries.map(personLine), ...babyDoctors(bootstrap)];
   const mine = savedContacts(bootstrap);
   return [
     ...(dialable(mine?.doctor) ? [{ key: "doctor", heading: herDoctorHeading(bootstrap), contact: mine.doctor }] : []),
@@ -170,23 +244,40 @@ export function callLines(bootstrap: Account, today: Date): CallLine[] {
     ...(dialable(mine?.delivery) && deliveryMatters(bootstrap, today) ? [{ key: "delivery", heading: "Where you plan to deliver", contact: mine.delivery }] : []),
   ];
 }
-/** The contraction timer's one number. */
+/** The contraction timer's one number before #905's API. */
 export const deliveryLine = (bootstrap: Account): CallLine | null => {
   const delivery = savedContacts(bootstrap)?.delivery;
   return dialable(delivery) ? { key: "delivery", heading: "Where you plan to deliver", contact: delivery } : null;
 };
+/** Who the contraction call sheet shows: the people she chose, in her order, or before #905's API where she plans to deliver. */
+export function callSheetLines(bootstrap: Account, today: Date): CallLine[] {
+  const people = savedPeople(bootstrap);
+  if (!people) return callLines(bootstrap, today).filter((line) => line.key === "delivery");
+  return people.call_sheet.flatMap((id) => people.entries.filter((one) => one.id === id).map(personLine));
+}
 /**
  * The one thing worth adding next, as a single quiet line. Whoever's expecting starts with her own doctor, and once a baby's
  * here, theirs. Nothing to a caregiver about a baby they can't change.
  */
 export function nextContactPrompt(bootstrap: Account, today: Date, canChange: (child: Child) => boolean): ContactPrompt | null {
   if (!contactsOn(bootstrap) || isCaregiver(bootstrap)) return null;
-  const mine = savedContacts(bootstrap)!, babies = bootstrap!.children.filter(canChange),
+  const mine = savedContacts(bootstrap)!, people = savedPeople(bootstrap), babies = bootstrap!.children.filter(canChange),
     baby = babies.find((child) => trackerStage(child, today) === "born" && !child.details?.doctor?.phone),
-    doctor = !mine.doctor?.phone ? { title: herDoctorHeading(bootstrap) === "Your doctor" ? "Add your doctor’s number" : "Add the pregnancy doctor’s number", open: "doctor" as const } : null,
-    delivery = deliveryMatters(bootstrap, today) && !mine.delivery?.phone ? { title: "Add where you plan to deliver", open: "delivery" as const } : null,
+    doctor = people ? (people.entries.length ? null : { title: "Add people to call", open: "people" as const })
+      : !mine.doctor?.phone ? { title: herDoctorHeading(bootstrap) === "Your doctor" ? "Add your doctor’s number" : "Add the pregnancy doctor’s number", open: "doctor" as const } : null,
+    delivery = !people && deliveryMatters(bootstrap, today) && !mine.delivery?.phone ? { title: "Add where you plan to deliver", open: "delivery" as const } : null,
     babyPrompt = baby ? { title: `Add ${babyLabel(baby, bootstrap)}’s doctor`, child: baby.id } : null;
   return expecting(bootstrap, today) || !babies.length ? doctor ?? delivery ?? babyPrompt : babyPrompt ?? doctor;
+}
+/**
+ * The one number the fever line calls: the doctor of the baby the reading belongs to, and never the parent's own or the
+ * people to call. The reading already qualified on the family's calendar (`feverCall`), so nothing here asks the phone's
+ * clock whether the baby is born. Help has every number when the baby has none saved. After-hours first is #893.
+ */
+export function feverCallNumber(child: Pick<Child, "name" | "space_id" | "details"> | null | undefined, bootstrap: Parameters<typeof babyLabel>[1]): CallLine | null {
+  // Built from this baby's own contact, not Help's list, which merges babies who share a number under one name.
+  const doctor = child?.details?.doctor;
+  return child && doctor?.phone && dialUrl(doctor.phone) ? { key: "baby-fever", heading: `${babyLabel(child, bootstrap)}’s doctor`, contact: doctor } : null;
 }
 /** Who a summary's page is for: the baby's doctor once they're here, and before that hers. A caregiver has only the baby's. */
 export function summaryDoctor(child: Pick<Child, "birth_date" | "details"> | null, bootstrap: Account, today = new Date()): CareContact | null {

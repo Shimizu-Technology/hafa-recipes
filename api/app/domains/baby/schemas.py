@@ -128,9 +128,52 @@ class CareLineChange(CareLine):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+PERSON_ID = r"^[A-Za-z0-9_-]{1,40}$"
+MAX_PEOPLE = 8
+
+
+class Person(CareContact):
+    """One of the people to call: a name, a number, when to call them, and whether Help shows a call button. Either
+    the name or the number may be missing, not both. `role` is the API's, so it's read back and never taken."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    id: str = Field(pattern=PERSON_ID)
+    note: str | None = Field(default=None, max_length=80)
+    call: StrictBool = True
+    role: str | None = Field(default=None, max_length=40, exclude=True)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def plain_note(cls, value):
+        return (no_control_characters(value.strip()) or None) if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def something_to_call(self):
+        if not self.name and not self.phone:
+            raise ValueError("Each person needs a name or a number")
+        return self
+
+
+class PeopleToCall(DomainModel):
+    """The whole list, in order, and which of them the contraction timer shows, in its order."""
+
+    entries: list[Person] = Field(max_length=MAX_PEOPLE)
+    call_sheet: list[Annotated[str, Field(pattern=PERSON_ID)]] = Field(default_factory=list, max_length=MAX_PEOPLE)
+
+    @model_validator(mode="after")
+    def ids_line_up(self):
+        ids = [entry.id for entry in self.entries]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Two people have the same id")
+        if len(set(self.call_sheet)) != len(self.call_sheet) or not set(self.call_sheet) <= set(ids):
+            raise ValueError("The call sheet names someone twice, or someone who isn't on the list")
+        return self
+
+
 class CareContactsChange(DomainModel):
     """A save from PATCH /care-contacts, made against the epoch and revision the phone last read, and at revision 0 the
-    seed it was shown (contacts.py). A contact sent as null is cleared."""
+    seed it was shown (contacts.py). A contact sent as null is cleared. A build since #905 sends the list whole instead
+    (`people`), never with a contact."""
 
     space_id: UUID | None = None
     # Always sent: a family's record has one from the start (069), her own has none (null).
@@ -139,6 +182,13 @@ class CareContactsChange(DomainModel):
     seed: str | None = Field(default=None, max_length=64)
     doctor: CareLineChange | None = None
     delivery: CareLineChange | None = None
+    people: PeopleToCall | None = None
+
+    @model_validator(mode="after")
+    def list_or_contacts(self):
+        if "people" in self.model_fields_set and (self.people is None or self.model_fields_set & {"doctor", "delivery"}):
+            raise ValueError("Send the list on its own")
+        return self
 
 
 class Profile(DomainModel):

@@ -4,7 +4,7 @@ import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import type { Child } from "../lib/models";
-import { callLines, contactsOn, deliveryLine, deliveryMatters } from "../lib/contacts";
+import { callLines, callSheetLines, contactsOn, deliveryLine, deliveryMatters, savedPeople } from "../lib/contacts";
 import { defaultRecipients, memberName, newsAvailable, queueNews, recipientWords, tellable, withoutNews } from "../lib/family-news";
 import type { FamilyMember } from "../lib/family";
 import { familySpaces, isCaregiver } from "../lib/spaces";
@@ -70,8 +70,8 @@ export function LaborCard({ child, today, running, week, family: known }: { chil
     } catch { toast("That couldn’t be kept on this phone. Try again."); }
     finally { sending.current = false; }
   }
-  // Where she plans to deliver is on the call sheet above, with what they'll ask.
-  const lines = callLines(bootstrap, today).filter((line) => line.key === "doctor");
+  // Where she plans to deliver is on the call sheet above, with what they'll ask. Since #905 everyone she chose to call is.
+  const people = savedPeople(bootstrap), lines = people ? [] : callLines(bootstrap, today).filter((line) => line.key === "doctor");
   return <Section title="When it’s time">
     {canTell && who.ask && !!known.members && <ExpectingAsk child={child!} members={known.members} />}
     {/* No signal: "your partner" on her phone. On his, the family can't be read to know who else there is. */}
@@ -97,8 +97,10 @@ export function LaborCard({ child, today, running, week, family: known }: { chil
     </View>
     {lines.map((line) => <CallContact key={line.key} line={line} />)}
     {/* Not mid-contraction. */}
-    {!running && !deliveryLine(bootstrap) && contactsOn(bootstrap) && deliveryMatters(bootstrap, today) &&
+    {!running && !people && !deliveryLine(bootstrap) && contactsOn(bootstrap) && deliveryMatters(bootstrap, today) &&
       <QuietRow title={deliveryRowTitle(voice)} onPress={() => router.push({ pathname: "/profile", params: { open: "delivery" } })} />}
+    {!running && !!people && !callSheetLines(bootstrap, today).length && deliveryMatters(bootstrap, today) &&
+      <QuietRow title="Choose who to call from here" detail="People to call, in Your details" onPress={() => router.push({ pathname: "/profile", params: { open: "people" } })} />}
     <Row title="Hospital bag" numericDetail detail={bag ? packedLine(bag) : "A starter list to pack from"} icon="bag-handle-outline"
       onPress={() => router.push("/hospital-bag")} />
   </Section>;

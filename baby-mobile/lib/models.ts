@@ -23,6 +23,22 @@ export interface CareContacts {
   doctor?: CareLine | null;
   delivery?: CareLine | null;
 }
+/** Which older field an entry stands for: the doctor's office or after-hours number, or the delivery place's. Only the API sets it. */
+export type PersonRole = "doctor" | "doctor_after_hours" | "delivery" | "delivery_after_hours";
+/** One of the people to call: a name, a number (either may be missing, not both), when to call them, and whether Help shows a call button. */
+export interface Person {
+  id: string;
+  name?: string | null;
+  phone?: string | null;
+  note?: string | null;
+  call: boolean;
+  role?: PersonRole | null;
+}
+/** The people to call, in order, and which of them the contraction call sheet shows, in its order. */
+export interface People {
+  entries: Person[];
+  call_sheet: string[];
+}
 /** Optional setup answers. Any of them may be missing, and an older API sends none. */
 export interface ChildDetails {
   doctor?: CareContact | null;
@@ -131,6 +147,8 @@ export interface CareContactsState {
   revision: number;
   shared: boolean;
   contacts?: CareContacts;
+  /** The people to call, from an API since #905: the list saved, or one made from the doctor and delivery until then. */
+  people?: People;
   /** Before the first save (revision 0): which of the parents' own saves this phone was shown, sent back with that save. */
   seed?: string;
 }
@@ -143,6 +161,8 @@ export interface CareContactsChange {
   seed?: string;
   doctor?: CareLineChange | null;
   delivery?: CareLineChange | null;
+  /** The whole list, never with a contact. */
+  people?: People;
 }
 export interface Attachment {
   id: string;
@@ -710,6 +730,8 @@ export interface DeviceState {
   childDrafts?: Record<string, ChildDraft>;
   /** Doctor and delivery numbers typed and not saved yet, with the record they were typed for. */
   contactDraft?: import("./contacts").ContactDraft;
+  /** The people to call as she's changing them and hasn't saved, with the record and list she started from. */
+  peopleDraft?: import("./contacts").PeopleDraft;
   imports: ImportJob[];
   /** "Organize everything waiting", while it runs and until she dismisses what it did. */
   organizeRun?: import("./organize-waiting").OrganizeRun;
