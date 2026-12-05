@@ -137,28 +137,48 @@ def clean_url(url):
 def only_offered_links(message, allowed):
     """Leave nothing the app would make tappable except an offered link, and keep the text around what is dropped.
 
-    Repeats until nothing changes, because removing one address can join the text around it into another.
+    One pass scans left to right, resuming where the app would end each address. Passes repeat until nothing changes,
+    because removing one address can join the text around it into another.
     """
-    def keep(match):
-        token = match.group(0)
-        for url in sorted(allowed, key=len, reverse=True):
-            rest = token[len(url):]
-            if not token.startswith(url) or (rest and rest[0] not in TAP_STOPS and rest[0] not in SENTENCE_PUNCTUATION):
-                continue
-            # The tap must open exactly the offered link. Punctuation the app would read as part of it stands apart
-            # after a no-break space, which ends a link in the app and survives reply cleanup (it joins " ." to ".").
-            gap = "\u00a0" if rest and rest[0] in SENTENCE_PUNCTUATION else ""
-            return url + gap + only_offered_links(rest, allowed)
-        # Not an offered link: drop the part the app would read as the address, keep what follows where it ends.
-        scheme = token.index("//") + 2
-        end = next((index for index in range(scheme, len(token)) if token[index] in TAP_STOPS), len(token))
-        return only_offered_links(token[end:], allowed)
-
+    urls = sorted(allowed, key=len, reverse=True)
     while True:
-        kept = TAPPABLE.sub(keep, message)
+        parts, position = [], 0
+        while match := TAPPABLE.search(message, position):
+            token, start = match.group(0), match.start()
+            parts.append(message[position:start])
+            url = next((
+                url for url in urls
+                if token.startswith(url) and (len(token) == len(url) or token[len(url)] in TAP_STOPS
+                                              or token[len(url)] in SENTENCE_PUNCTUATION)
+            ), None)
+            if url:
+                # The tap must open exactly the offered link. Punctuation the app would read as part of it stands apart
+                # after a no-break space, which ends a link in the app and survives reply cleanup (it joins " ." to ".").
+                parts.append(url + ("\u00a0" if token[len(url):len(url) + 1] in tuple(SENTENCE_PUNCTUATION) else ""))
+                position = start + len(url)
+            else:
+                # Not an offered link: drop the part the app would read as the address, keep what follows where it ends.
+                scheme = token.index("//") + 2
+                position = start + next(
+                    (index for index in range(scheme, len(token)) if token[index] in TAP_STOPS), len(token))
+        parts.append(message[position:])
+        kept = "".join(parts)
         if kept == message:
             return message
         message = kept
+
+
+def settled_links(message, allowed):
+    """Text as the app will show it after reply cleanup, holding no tappable address but the allowed links."""
+    from app.domains.baby.chat import clean_assistant_message
+
+    message = clean_assistant_message(message)
+    # Cleanup can join a kept link to punctuation a removal left beside it, so filter and clean until both rest.
+    while True:
+        settled = clean_assistant_message(only_offered_links(message, allowed))
+        if settled == message:
+            return message
+        message = settled
 
 
 def name_tokens(names):
@@ -351,9 +371,4 @@ def checked_answer(message, offered):
 
     message = LINK.sub(link, message)
     message = re.sub(r"\[(S\d+)\]", lambda match: match.group(0) if match.group(1) in refs else "", message)
-    # Cleanup can join a kept link to punctuation a removal left beside it, so filter and clean until both rest.
-    while True:
-        settled = clean_assistant_message(only_offered_links(message, offered_urls))
-        if settled == message:
-            return message, chosen
-        message = settled
+    return settled_links(message, offered_urls), chosen

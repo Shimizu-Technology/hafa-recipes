@@ -790,3 +790,41 @@ def test_uppercase_links_in_findings_are_checked_too():
     url = "HTTPS://www.cdc.gov/x?CDC_AAref_Val=https%3A%2F%2Foff-list.example"
     result, _ = checked_result(f"See {url}", [{"url": url, "title": "x"}])
     assert result["status"] == "ok" and "off-list" not in result["findings"]
+
+
+@pytest.mark.parametrize("body", [
+    "Check ht\ue200tps://off-list.example/smuggled for info",
+    "Check ht\ue200cite\ue202x\ue201tps://off-list.example/smuggled for info",
+    "Check [\ue200S1]HTTPS://off-list.example/upper",
+])
+def test_quoted_saved_notes_never_carry_a_tappable_address(body):
+    """Saved text is added after checked_answer, so the published message as a whole must hold the rule."""
+    from types import SimpleNamespace
+
+    from app.domains.baby.ask_v2 import published_answer
+    from app.domains.baby.chat import clean_assistant_message
+    from app.domains.baby.provider import AnswerOutput
+
+    note = "a0000000-0000-4000-8000-000000000001"
+    offered = [{**OK_SOURCE[0]}]
+    tools = SimpleNamespace(
+        citable={note: {"kind": "journal", "title": "My note"}}, notes={note: body}, logged={}, web_sources=offered,
+        research_failed=False, child_names=(),
+    )
+    result = AnswerOutput(message="Here is what CDC says [S1].", citation_ids=[note], quotes=[{"record_id": note}])
+    shown = clean_assistant_message(published_answer("What did I note?", result, tools)["message"])
+    assert offered_only(shown, OK_SOURCE) and "off-list" not in "".join(tappable_in_app(shown)), shown
+
+
+@pytest.mark.parametrize("draft", [
+    "[S1] " + "https://www.cdc.gov/ok)" * 499,
+    "[S1] " + "https://)" * 1110,
+    "[S1] " + "https://www.cdc.gov/ok)" * 490 + "https://)",
+])
+def test_long_runs_of_joined_addresses_finish_quickly(draft):
+    import time
+
+    started = time.perf_counter()
+    message, _ = checked_answer(draft, OK_SOURCE)
+    assert time.perf_counter() - started < 1.0
+    assert offered_only(message, OK_SOURCE)

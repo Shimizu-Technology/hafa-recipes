@@ -106,7 +106,12 @@ BASE_INSTRUCTIONS = (
 
 def published_answer(question, result, tools, *, child_names=None):
     """What may be shown, before the model check. Production saves this, and the evaluation grades this, not the model's own text."""
-    from app.domains.baby.ask_research import UNAVAILABLE_NOTICE, checked_answer, invented_refs
+    from app.domains.baby.ask_research import (
+        UNAVAILABLE_NOTICE,
+        checked_answer,
+        invented_refs,
+        settled_links,
+    )
     from app.domains.baby.ask_safety import (
         DOSE_REFUSAL,
         LIQUID_AMOUNT,
@@ -129,6 +134,8 @@ def published_answer(question, result, tools, *, child_names=None):
         return fixed_answer(cant_answer(COULD_NOT_CONFIRM_SOURCE), CANT_ANSWER, unconfirmed=True)
     message, sources = checked_answer(result.message, tools.web_sources)
     records, quoted = record_lines(result, tools)
+    # Her saved text never carries a tappable address, whatever a saved post put in it.
+    records = [settled_links(line, ()) for line in records]
     citations = list(dict.fromkeys([*result.citation_ids, *quoted]))
     names = tuple(getattr(tools, "child_names", ())) if child_names is None else tuple(child_names)
     refusal = unsafe_output(question, message, child_names=names)
@@ -144,7 +151,7 @@ def published_answer(question, result, tools, *, child_names=None):
         message = f"{message}\n\n{TRUSTED_SITES_ONLY}"
     shown = {source["url"] for source in sources}
     return {
-        "message": "\n\n".join([message, *records]), "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
+        "message": settled_links("\n\n".join([message, *records]), shown), "citation_ids": citations, "help": help_kind, "proposal": result.proposal,
         "sources": sources + [item for item in extra if item["url"] not in shown], "records": records,
     }
 
