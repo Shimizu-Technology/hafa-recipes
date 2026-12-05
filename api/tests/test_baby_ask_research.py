@@ -83,6 +83,10 @@ def research_call(arguments="{}"):
         ("https://www.cdc.gov:8443/x", False),
         ("https://www.cdc.gov./x", False),
         ("https://%63dc.gov/x", False),
+        ("https://postpartum.net!", False),
+        ("https://postpartum.net.", False),
+        ("https://postpartum.net.evil.com", False),
+        ("https://evil.com/postpartum.net", False),
         # A trusted site carrying somewhere else to go isn't vouching for what's there.
         ("https://www.cdc.gov/redirect?url=https%3A%2F%2Fevil.example", False),
         ("https://www.cdc.gov/redirect?url=https://evil.example/x", False),
@@ -151,6 +155,20 @@ def test_health_findings_citing_anything_off_the_list_are_dropped_whole():
     assert checked_result("Back to sleep.", good)[0]["status"] == "ok"
     assert checked_result("Back to sleep.", bad) == ({"status": "rejected_source"}, [])
     assert checked_result("See https://blog.example.com/x", good)[0]["status"] == "rejected_source"
+    assert checked_result("See https://blog.example.com.", good)[0]["status"] == "rejected_source"
+    assert checked_result("See https://www.cdc.gov./x", good)[0]["status"] == "rejected_source"
+    assert checked_result("See https://www.cdc.gov/redirect?next=evil.example.", good)[0]["status"] == "rejected_source"
+    assert checked_result("A claim.", [{"type": "url_citation", "url": "https://www.cdc.gov.", "title": "CDC"}])[0]["status"] == "rejected_source"
+    assert checked_result("A claim.", [{"type": "url_citation", "url": "https://postpartum.net.", "title": "PSI"}])[0]["status"] == "rejected_source"
+    assert checked_result("See https://postpartum.net!", good)[0]["status"] == "rejected_source"
+    assert checked_result("See https://postpartum.net..", good)[0]["status"] == "rejected_source"
+    assert checked_result("See https://postpartum.net./x", good)[0]["status"] == "rejected_source"
+    assert checked_result("See https://postpartum.net.evil.com", good)[0]["status"] == "rejected_source"
+    assert checked_result("See https://evil.com/postpartum.net", good)[0]["status"] == "rejected_source"
+    assert checked_result("Crisis line: https://988lifeline.org, anytime.", good)[0]["status"] == "rejected_source"
+    normalized_res, _ = checked_result("Peer support is at https://postpartum.net.", good)
+    assert normalized_res["status"] == "ok"
+    assert normalized_res["findings"] == "Peer support is at https://postpartum.net"
     # The open web is allowed for other questions, and labeled.
 
 

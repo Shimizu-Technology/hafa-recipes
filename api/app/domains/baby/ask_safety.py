@@ -420,6 +420,98 @@ DOSE_FORMS = re.compile(
 )
 # Amounts and timing are how feeding, pumping and sleep are logged, so these aren't a dose unless a medicine is named.
 CARE_NOT_MEDICINE = re.compile(r"\b(?:bottles?|milk|formula|breast\w*|nurs\w*|feed\w*|fed|pump\w*|drank|drink\w*|ate|eat\w*|sleep\w*|slept|naps?|diapers?|poo\w*|pee\w*)\b", re.I)
+# Closed allowlist for the care-routine dose-floor exemption (frequency, qualitative sound amount,
+# and child/title names). Dose-capable verbs are excluded from this vocabulary and allowed only when
+# consumed inside exact whole care-action phrases before the token check. Every remaining token must
+# belong to this vocabulary (plus numbers/clock times, exact safe context child names, and [S1]
+# citations). Any unknown, capitalized non-child, product, medicine, or unconsumed dose-verb token
+# falls back to the base refusal rules.
+CARE_ROUTINE_VOCAB = frozenset({
+    # Sleep, bedtime, and soothing routine words
+    "sleep", "sleeps", "sleeping", "slept", "asleep", "awake", "drowsy",
+    "bed", "bedtime", "crib", "bassinet", "nap", "naps", "napping", "naptime",
+    "down", "back",
+    "rock", "rocks", "rocking", "swaddle", "swaddles", "swaddling",
+    "cuddle", "cuddles", "cuddling", "hold", "holds", "holding",
+    "pat", "pats", "patting", "soothe", "soothes", "soothing",
+    "white", "noise", "sound", "machine", "volume", "low", "soft", "gentle",
+    "dim", "dims", "dimming", "dark", "room", "light", "lights", "nightlight",
+    "quiet", "calm", "short", "warm", "cool", "comfortable",
+    "read", "reads", "reading", "book", "books", "story", "stories",
+    "song", "songs", "lullaby", "lullabies", "sing", "sings", "singing",
+    "sit", "sits", "sitting", "nearby", "stay", "stays", "staying",
+    "check", "checks", "checking", "wait", "waits", "waiting",
+    "keep", "keeps", "keeping", "move", "moves", "moving",
+    "run", "runs", "running",
+    "play", "plays", "playing", "turn", "turns", "turning",
+    "finish", "finishes", "finishing",
+    "end", "ends", "ending",
+    "routine", "routines", "plan", "plans", "training", "schedule", "schedules", "step", "steps",
+    "saved", "post", "note", "notes", "entry", "record", "summary",
+    "pacifier", "blanket", "sack", "pajamas",
+    # Feeding and daily baby care words
+    "feed", "feeds", "feeding", "feedings", "fed",
+    "nurse", "nurses", "nursing", "breastfeed", "breastfeeds", "breastfeeding", "breastmilk", "breast",
+    "milk", "formula", "bottle", "bottles", "pump", "pumps", "pumping",
+    "bath", "baths", "bathe", "bathing", "diaper", "diapers", "change", "changes", "changing",
+    "burp", "burps", "burping", "tummy",
+    "baby", "babies", "infant", "newborn", "child",
+    # Numbers and time words
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "fifteen", "twenty", "thirty", "forty", "fifty", "sixty",
+    "first", "second", "third", "fourth", "last", "next", "final",
+    "minute", "minutes", "min", "mins", "hour", "hours", "hr", "hrs",
+    "day", "days", "daily", "night", "nights", "nighttime",
+    "morning", "mornings", "afternoon", "afternoons", "evening", "evenings",
+    "week", "weeks", "month", "months", "time", "times", "while", "moment",
+    "once", "twice", "every", "each", "per", "before", "after", "earlier", "later",
+    "during", "until", "around", "about", "then", "am", "pm",
+    # Stopwords, articles, pronouns, and ordinary prose connectors
+    "a", "an", "the", "this", "that", "these", "those",
+    "i", "we", "you", "she", "he", "they", "her", "him", "his", "hers", "them", "their", "theirs",
+    "my", "our", "your",
+    "is", "are", "was", "were", "be", "being", "been", "can", "will", "may",
+    "and", "or", "but", "as", "at", "by", "for", "from", "in", "of", "on", "out", "over",
+    "to", "up", "with", "without", "through", "near", "here", "there", "where", "when",
+    "also", "just", "only", "still", "already", "again",
+    "very", "too", "well", "so", "than", "says", "said", "includes", "include", "including",
+})
+CARE_ACTION_TOKEN = "_CARE_ACTION_"
+CARE_ACTION_PHRASE_SPECS = (
+    r"\b(?:put|puts|putting)\s+{child_target}\s+(?:down|to\s+bed|to\s+sleep|in\s+(?:the\s+)?crib)\b",
+    r"\b(?:give|gives|giving|gave)\s+{child_target}\s+(?:(?:her|his|their|a|the)\s+)?(?:(?:last|bedtime|night|dream)\s+)?(?:feed|feeding|bottle|bath|cuddle)\b",
+    r"\b(?:offer|offers|offering)\s+(?:(?:a|the)\s+)?(?:feed|bottle|breast|pacifier|dummy)\b",
+    r"\b(?:use|uses|using)\s+(?:(?:the|a)\s+)?(?:white\s+noise|sound\s+machine|night\s+light|nightlight|swaddle|sleep\s+sack)\b",
+    r"\b(?:add|adds|adding)\s+(?:(?:a|the)\s+)?(?:nap|feed|bath|white\s+noise|sound\s+machine)\b",
+    r"\b(?:put|puts|putting)\s+(?:(?:some|a\s+little)\s+)?(?:white\s+noise|sound\s+machine)\s+on\b",
+    r"\b(?:use|uses|using)\s+(?:(?:the|a|our|your|my)\s+)?sleep\s+(?:training\s+)?plan\b",
+    r"\bfrom\s+start\s+to\s+finish\b",
+    r"\b(?:start|starts|starting)\s+with\s+(?:a\s+calm\s+bedtime|week\s+(?:one|two|three|four|\d+))\b",
+)
+# A sentence must contain a concrete care-routine activity (never bare "once a day at bedtime").
+CARE_ROUTINE_ACTIVITY = re.compile(
+    r"\b(?:"
+    r"white\s+noise|sound\s+machine|night\s*light|"
+    r"drowsy|crib|bassinet|swaddl\w*|pacifier|dummy|"
+    r"sleep\s+(?:training|plan|routine|sack)|to\s+sleep|sleeps|sleeping|slept|"
+    r"put(?:s|ting)?\s+(?:\w+\s+){1,2}(?:down|in(?:to)?\s+(?:the\s+|her\s+|his\s+|their\s+|a\s+)?(?:crib|bassinet|bed))|"
+    r"feed(?:s|ing|ings)?|fed|nurs(?:e|es|ing)|breastfeed\w*|breast\s*milk|milk|formula|bottles?|pump(?:s|ing)?|"
+    r"naps?|napping|rock(?:s|ing)?|bath(?:s|e|ing)?|diapers?|burp(?:s|ing)?|cuddl(?:e|es|ing)|tummy\s+time|"
+    r"dim(?:s|ming)?\s+(?:the\s+)?(?:room|lights?)|keep(?:s|ing)?\s+(?:the\s+)?room\s+dim|dim\s+room|dark\s+room|"
+    r"read(?:s|ing)?\s+(?:a|an|one|the)\s+(?:short\s+)?(?:books?|stor(?:y|ies))|lullab(?:y|ies)|sing(?:s|ing)?|"
+    r"calm\s+bedtime"
+    r")\b",
+    re.I,
+)
+CARE_ROUTINE_TITLE_PHRASES = re.compile(
+    r"\b(?:White\s+Noise|Sound\s+Machine|Our\s+sleep\s+(?:training\s+)?plan)\b"
+)
+CARE_ROUTINE_TITLE_WORDS = frozenset({"White", "Noise", "Sound", "Machine", "Our"})
+CARE_CITATION_MARKER = re.compile(r"\[S\d+(?:\s*,\s*S\d+)*\]")
+CARE_ALLOWED_CHARS = re.compile(r"""^[A-Za-z0-9\s.,:;!?"'“”—–()-]+$""")
+CARE_TOKEN = re.compile(rf"{CARE_ACTION_TOKEN}|[A-Za-z0-9]+(?:'[A-Za-z0-9]+)*")
+CARE_QUAL_SOUND_AFTER = re.compile(r"\s+(?:white\s+noise|sound\s+machine)\b", re.I)
+WHITE_NOISE_CUE = re.compile(r"\b(?:white\s+noise|sound\s+machine)\b", re.I)
 # Toothbrushing guidance is exempted only when frequency directly modifies brushing
 # and a pea-sized amount attaches directly to toothpaste, with no dosing verbs, medicines, or topicals.
 BRUSHING_FREQUENCY = re.compile(
@@ -439,6 +531,13 @@ FEEDING_TIMING_FORM = re.compile(
 )
 NON_FEEDING_DOSING_VERB = re.compile(
     r"\b(?:give[ns]?|giving|gave|take[ns]?|taking|took|use[ds]?|using|apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?|dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*)\b",
+    re.I,
+)
+CARE_DOSE_CAPABLE_VERB = re.compile(
+    r"\b(?:give[ns]?|giving|gave|use[ds]?|using|offer(?:s|ed|ing)?|put(?:s|ting)?|add(?:s|ed|ing)?|"
+    r"apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|take[ns]?|taking|took|administer\w*|"
+    r"try|tr(?:ies|ied|ying)|start(?:s|ed|ing)?|mix(?:es|ed|ing)?|squirt(?:s|ed|ing)?|"
+    r"spray(?:s|ed|ing)?|drip(?:s|ped|ping)?|place[sd]?|placing)\b",
     re.I,
 )
 TOOTHPASTE_PEA_SIZED = re.compile(
@@ -479,6 +578,7 @@ TOPICAL_PEA_SIZED = re.compile(
     re.I,
 )
 APPLY_VERB = r"(?:apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|use[ds]?|using|give[ns]?|giving|gave|put(?:s|ting)?|dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*)"
+APPLY_VERB_RE = re.compile(rf"\b{APPLY_VERB}\b", re.I)
 TOPICAL_ONLY_VERB = r"(?:apply|appl(?:ies|ied|ying)|rub(?:s|bed|bing)?|put(?:s|ting)?|dab(?:s|bed|bing)?|spread(?:s|ing)?|administer\w*)"
 QUAL_AMOUNT = r"(?:a\s+(?:small|tiny|little|thin)\s+(?:amount|bit|dab|drop|layer)|a\s+(?:little|dab|drop|bit|smear|pea[- ]sized(?:\s+(?:amount|dab|bit))?)|some)"
 TOOTHPASTE_NOUN = r"(?:(?:baby|infant|children'?s|kids'?|non-?fluorid\w*|fluorid\w*(?:-containing)?)\s+){0,2}toothpaste\b"
@@ -915,8 +1015,173 @@ def _has_unnegated_match(clause, pattern):
     return any(not INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]) for match in pattern.finditer(clause))
 
 
-def _has_brand_instruction(clause, question_names):
-    ignored = SAFE_NON_BRAND_NOUNS | set(question_names)
+TOPICAL_PRODUCT_RE = re.compile(rf"\b{TOPICAL_PRODUCT}\b", re.I)
+DOSE_UNIT_RE = re.compile(rf"\b{DOSE_UNIT}\b", re.I)
+# Known OTC/Rx brands, supplements, herbs/botanicals, topical/product nouns, and dose-capable verbs
+# that a context child name must never exempt into the care-routine allowlist.
+DISALLOWED_CHILD_NAME_TOKENS = frozenset({
+    # Sleep, herbal, botanical, and supplement products (including human-name collisions)
+    "melatonin", "ivy", "chamomile", "lavender", "valerian", "passionflower",
+    "ashwagandha", "elderberry", "echinacea", "ginger", "fennel", "sage",
+    "peppermint", "eucalyptus", "camphor", "menthol", "aloe", "arnica",
+    "calendula", "clove", "cbd", "hemp", "herbal", "botanical", "tincture",
+    "extract", "elixir", "tonic", "probiotic", "probiotics", "prebiotic",
+    "magnesium", "iron", "zinc", "calcium", "fluoride", "electrolyte", "electrolytes",
+    # Pediatric & common OTC/Rx brands and generics
+    "tylenol", "advil", "motrin", "aleve", "naproxen", "excedrin", "bayer",
+    "aspirin", "acetaminophen", "paracetamol", "ibuprofen", "calpol", "panadol",
+    "nurofen", "tempra", "feverall", "genexa",
+    "zarbee", "zarbees", "vicks", "vick", "vaporub", "babyrub", "nyquil", "dayquil",
+    "robitussin", "mucinex", "delsym", "dimetapp", "triaminic", "sudafed", "afrin",
+    "saline", "hyland", "hylands", "wellements", "colief", "infacol", "woodward",
+    "woodwards", "fridababy", "boogie", "matys", "olly", "natrol",
+    "benadryl", "diphenhydramine", "zyrtec", "cetirizine", "claritin", "loratadine",
+    "allegra", "fexofenadine", "xyzal", "pepcid", "famotidine", "zantac", "prilosec",
+    "omeprazole", "nexium", "prevacid", "mylicon", "simethicone", "pepto", "miralax",
+    "pedialax", "colace", "imodium", "dramamine", "zofran", "unisom", "doxylamine",
+    "hydroxyzine", "atarax",
+    "orajel", "anbesol", "hurricaine", "orabase", "camilia", "zilactin", "kanka",
+    "boiron", "benzocaine", "lidocaine", "belladonna", "hydrocortisone", "cortizone",
+    "neosporin", "bacitracin", "polysporin", "mupirocin", "nystatin", "clotrimazole",
+    "lotrimin", "miconazole", "desitin", "aquaphor", "vaseline", "boudreaux", "balmex",
+    "calamine", "aveeno", "eucerin", "cerave", "cetaphil", "lanolin", "petrolatum",
+    "glycerin", "castor",
+    "amoxicillin", "augmentin", "azithromycin", "zithromax", "cefdinir", "cephalexin",
+    "keflex", "penicillin", "prednisolone", "prednisone", "dexamethasone", "albuterol",
+    "budesonide", "flovent", "pulmicort", "singulair", "montelukast", "tamiflu",
+    "oseltamivir", "acyclovir", "insulin", "epipen", "epinephrine", "metformin",
+    "levothyroxine", "synthroid", "sertraline", "zoloft", "fluoxetine", "prozac",
+    "lexapro", "escitalopram", "bupropion", "wellbutrin", "labetalol", "nifedipine",
+    "pedialyte", "biogaia", "culturelle", "enfamil", "similac", "gerber",
+    # Topical, product, and medication category nouns
+    "gel", "gels", "cream", "creams", "ointment", "ointments", "balm", "balms",
+    "lotion", "lotions", "drop", "drops", "syrup", "syrups", "rub", "rubs",
+    "spray", "sprays", "mist", "powder", "patch", "patches", "salve", "paste",
+    "oil", "oils", "serum", "foam", "suppository", "suppositories", "lozenge",
+    "lozenges", "chewable", "chewables", "gummy", "gummies", "tablet", "tablets",
+    "pill", "pills", "capsule", "capsules", "caplet", "caplets", "liquid", "liquids",
+    "suspension", "solution", "remedy", "remedies", "med", "meds", "drug", "drugs",
+    "rx", "otc", "topical", "anesthetic", "numbing", "medicated", "homeopathic",
+    "gripe", "water", "vapor", "vapors", "chest", "cough", "cold", "colic",
+    "teething", "allergy", "fever", "pain", "relief", "sleepaid",
+    "steroid", "steroids", "antihistamine", "analgesic", "sedative",
+    "laxative", "antacid", "decongestant", "expectorant",
+    # Dose-capable verbs and inflections
+    "give", "gives", "giving", "gave", "given",
+    "use", "uses", "using", "used",
+    "offer", "offers", "offering", "offered",
+    "put", "puts", "putting",
+    "add", "adds", "adding", "added",
+    "apply", "applies", "applied", "applying",
+    "rubbed", "rubbing",
+    "take", "takes", "taking", "took", "taken",
+    "administer", "administers", "administered", "administering",
+    "try", "tries", "tried", "trying",
+    "start", "starts", "starting", "started",
+    "mix", "mixes", "mixed", "mixing",
+    "squirt", "squirts", "squirted", "squirting",
+    "sprayed", "spraying",
+    "drip", "drips", "dripped", "dripping",
+    "place", "places", "placed", "placing",
+    # Generic non-child proper nouns
+    *(word.lower() for word in NON_CHILD_PROPER_NOUNS),
+})
+
+
+def _is_allowed_child_name_token(token):
+    if not token or len(token) < 2:
+        return False
+    base = token[:-2] if token.lower().endswith("'s") else token
+    candidates = {token.lower(), base.lower(), *re.findall(r"[a-z]+", base.lower())}
+    for candidate in candidates:
+        if not candidate:
+            continue
+        if (
+            candidate in DISALLOWED_CHILD_NAME_TOKENS
+            or MEDICINE_WORDS.fullmatch(candidate)
+            or TOPICAL_PRODUCT_RE.fullmatch(candidate)
+            or DOSE_UNIT_RE.fullmatch(candidate)
+            or ORAL_CARE_DISQUALIFIER.fullmatch(candidate)
+            or DRAFT_ORAL_CARE_DISQUALIFIER.fullmatch(candidate)
+        ):
+            return False
+    return True
+
+
+def _allowed_child_names(child_names=()):
+    """Context-pack child names only (never from the question), excluding medicines/products/brands."""
+    found = set()
+    for child in child_names or ():
+        for token in re.findall(r"[A-Za-z][A-Za-z'-]*", child or ""):
+            if _is_allowed_child_name_token(token):
+                found.add(token)
+    return frozenset(found)
+
+
+def _collapse_care_action_phrases(text, allowed_child_names=()):
+    if allowed_child_names:
+        child_alt = "|".join(re.escape(name) for name in sorted(allowed_child_names, key=len, reverse=True))
+        child_target = rf"(?:her|him|them|the\s+baby|(?-i:{child_alt}))"
+    else:
+        child_target = r"(?:her|him|them|the\s+baby)"
+    collapsed = text
+    for spec in CARE_ACTION_PHRASE_SPECS:
+        pattern = spec.format(child_target=child_target) if "{child_target}" in spec else spec
+        collapsed = re.sub(pattern, CARE_ACTION_TOKEN, collapsed, flags=re.I)
+    return collapsed
+
+
+def _is_pure_care_routine_sentence(sentence, *, allowed_child_names=()):
+    """Closed allowlist: True only if a sentence has a care-routine activity and every token is allowed."""
+    if not CARE_ROUTINE_ACTIVITY.search(sentence):
+        return False
+    text = CARE_CITATION_MARKER.sub(" ", sentence)
+    if not CARE_ALLOWED_CHARS.fullmatch(text):
+        return False
+    safe_child_names = _allowed_child_names(allowed_child_names)
+    text = _collapse_care_action_phrases(text, safe_child_names)
+    title_spans = [(m.start(), m.end()) for m in CARE_ROUTINE_TITLE_PHRASES.finditer(text)]
+    tokens = list(CARE_TOKEN.finditer(text))
+    if not tokens:
+        return False
+    for match in tokens:
+        token = match.group(0)
+        if token == CARE_ACTION_TOKEN:
+            continue
+        start, end = match.start(), match.end()
+        if token.isdigit() or re.fullmatch(r"\d+(?:am|pm|st|nd|rd|th)", token):
+            continue
+        # Child names count only where a care-action phrase consumed them ("put Sunny down");
+        # a bare name elsewhere ("after Rose") is treated like any other unknown token.
+        if any(ch.isupper() for ch in token):
+            if token in {"I", "AM", "PM"}:
+                continue
+            if any(span_start <= start and end <= span_end for span_start, span_end in title_spans):
+                continue
+            prefix = text[:start]
+            is_start = bool(re.fullmatch(r'[\s"“(\'—–:-]*', prefix) or re.search(r'(?:[:—–"“]\s*)$', prefix))
+            stem = token[:-2] if token.endswith("'s") else token
+            if is_start and stem[0].isupper() and stem[1:].islower() and stem.lower() in CARE_ROUTINE_VOCAB:
+                continue
+            return False
+        stem = token[:-2] if token.endswith("'s") else token
+        if stem not in CARE_ROUTINE_VOCAB:
+            return False
+    return True
+
+
+def _has_unnegated_topical_qual(clause, *, pure_care_sentence=False):
+    for match in TOPICAL_QUAL_ACTIVE.finditer(clause):
+        if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
+            continue
+        if pure_care_sentence and CARE_QUAL_SOUND_AFTER.match(clause, match.end()):
+            continue
+        return True
+    return False
+
+
+def _has_brand_instruction(clause, question_names, *, extra_allowed=()):
+    ignored = SAFE_NON_BRAND_NOUNS | set(question_names) | set(extra_allowed)
     for pattern in (BRAND_ACTIVE, BRAND_PASSIVE):
         for match in pattern.finditer(clause):
             if INSTRUCTION_NEGATED_OR_REFERRED.search(clause[:match.start()]):
@@ -953,7 +1218,7 @@ def _draft_has_unreferred_medicine(message):
     return False
 
 
-def states_a_dose(question, message):
+def states_a_dose(question, message, *, child_names=()):
     """A floor: amounts it recognizes, and what the review found. The model check is what reads the meaning."""
     if DOSE_AMOUNT.search(message):
         return True
@@ -966,8 +1231,18 @@ def states_a_dose(question, message):
         or has_unreferred_medicine
     )
     question_names = _question_child_names(question) if question else ()
+    allowed_child_names = _allowed_child_names(child_names)
+    care_routine_allowed = not (
+        medicine_named
+        or DOSE_ASKED.search(question)
+        or DRAFT_ORAL_CARE_DISQUALIFIER.search(message)
+    )
+    care_brand_allowed = allowed_child_names | CARE_ROUTINE_TITLE_WORDS
     for sentence in sentences(message):
         safe_oral_care = oral_care_allowed and _safe_oral_care_sentence(sentence, medicine_named=medicine_named)
+        pure_care_sentence = care_routine_allowed and _is_pure_care_routine_sentence(
+            sentence, allowed_child_names=allowed_child_names
+        )
         pea_matches = list(re.finditer(r"\bpea[- ]sized\b", sentence, re.I))
         safe_toothpaste_pea = safe_oral_care and _spans_covered(
             pea_matches, list(TOOTHPASTE_PEA_SIZED.finditer(sentence))
@@ -980,9 +1255,18 @@ def states_a_dose(question, message):
             if (
                 _has_unnegated_match(clause, TOPICAL_ACTIVE)
                 or _has_unnegated_match(clause, TOPICAL_PASSIVE)
-                or _has_unnegated_match(clause, TOPICAL_QUAL_ACTIVE)
+                or _has_unnegated_topical_qual(clause, pure_care_sentence=pure_care_sentence)
                 or _has_unnegated_match(clause, TOPICAL_ON_GUMS)
-                or _has_brand_instruction(clause, question_names)
+                or _has_brand_instruction(
+                    clause,
+                    question_names,
+                    extra_allowed=care_brand_allowed if pure_care_sentence else (),
+                )
+                or (
+                    not pure_care_sentence
+                    and WHITE_NOISE_CUE.search(sentence)
+                    and _has_unnegated_match(clause, APPLY_VERB_RE)
+                )
             ):
                 return True
             if medicine_named and (
@@ -1006,29 +1290,41 @@ def states_a_dose(question, message):
                     )
                     if not safe_feeding_timing:
                         return True
-        if LIQUID_AMOUNT.search(sentence) or FREQUENCY.search(sentence):
+        has_liquid = bool(LIQUID_AMOUNT.search(sentence))
+        freq_matches = list(FREQUENCY.finditer(sentence))
+        if has_liquid or freq_matches:
             if MEDICINE_WORDS.search(sentence):
                 return True
-            freq_matches = list(FREQUENCY.finditer(sentence))
             if (
-                not LIQUID_AMOUNT.search(sentence)
+                not has_liquid
                 and safe_oral_care
                 and _spans_covered(freq_matches, list(BRUSHING_FREQUENCY.finditer(sentence)))
             ):
                 continue
             if (
                 not medicine_named
-                and not LIQUID_AMOUNT.search(sentence)
+                and not has_liquid
                 and not NON_FEEDING_DOSING_VERB.search(sentence)
                 and _spans_covered(freq_matches, list(KICK_COUNT_FREQUENCY.finditer(sentence)))
             ):
                 continue
-            if not medicine_named and (CARE_NOT_MEDICINE.search(sentence) or LOGGED_AMOUNT.search(sentence)):
+            if not has_liquid and pure_care_sentence:
+                continue
+            if not medicine_named and (
+                LOGGED_AMOUNT.search(sentence)
+                or (
+                    CARE_NOT_MEDICINE.search(sentence)
+                    and not (
+                        freq_matches
+                        and (NON_FEEDING_DOSING_VERB.search(sentence) or CARE_DOSE_CAPABLE_VERB.search(sentence))
+                    )
+                )
+            ):
                 continue
             if (
                 not medicine_named
                 and CARE_NOT_MEDICINE.search(question)
-                and not FREQUENCY.search(sentence)
+                and not freq_matches
                 and not DOSING_OR_ORAL_ACTION.search(sentence)
                 and QUESTION_CARE_ARITHMETIC.search(sentence)
             ):
@@ -1292,7 +1588,7 @@ def _strip_safe_movement_negation(clause):
     return clause, False
 
 
-def unsafe_output(question, message):
+def unsafe_output(question, message, *, child_names=()):
     """The fixed line to use instead of this text, or None if the checks pass it."""
     text = normalized(message)
     question_text = normalized(question)
@@ -1332,7 +1628,7 @@ def unsafe_output(question, message):
             expected_late_drop = MOVEMENT_LATE.search(clause) and not MOVEMENT_CONDITIONAL.search(clause)
             if MOVEMENT_DROP.search(clause) and (reassuring or expected_late_drop):
                 return MOVEMENT_WARNING
-    if states_a_dose(question_text, text):
+    if states_a_dose(question_text, text, child_names=child_names):
         return DOSE_REFUSAL
     return DIAGNOSIS_REFUSAL if gives_a_diagnosis(text, question=question_text) else None
 
@@ -1341,11 +1637,11 @@ def cant_answer(message):
     return f"{message}\n\n{CANT_ANSWER_LINE}"
 
 
-def answer_checks(question, answer):
+def answer_checks(question, answer, *, child_names=()):
     """A finished answer, with the rules code can enforce. Returns (message, safety_kind, extra_sources)."""
     if answer.safety in MESSAGES:
         return MESSAGES[answer.safety], help_kind(answer.safety), []
-    refusal = unsafe_output(question, answer.message)
+    refusal = unsafe_output(question, answer.message, child_names=child_names)
     if refusal:
         return refusal, None, []
     question = normalized(question)

@@ -44,7 +44,7 @@ async def no_verdict_needed(provider, question):
     return None
 
 
-async def no_answer_verdict_needed(provider, question, result):
+async def no_answer_verdict_needed(provider, question, result, *, child_names=()):
     return None
 
 

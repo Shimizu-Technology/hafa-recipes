@@ -33,6 +33,8 @@ PRIVATE_RUN = 4  # This many words in a row that also appear in what Ask read ar
 QUERY_CHARS = 300
 UNSAFE_IN_URL = re.compile(r"[\\\s\x00-\x1f\x7f]")
 PLAIN_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.I)
+RAW_HOST_CHARS = re.compile(r"^[a-z0-9.-]+$", re.I)
+PROSE_URL = re.compile(r"https?://[^\s)\]>\"']+")
 BARE_HOST = re.compile(r"(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[/?#]|$)", re.I)
 ONWARD_PARAMS = frozenset("url u uri redirect redirect_uri redirect_url next target dest destination continue link goto to out return return_url".split())
 RESEARCH_OUTPUT_TOKENS = 1_200
@@ -185,21 +187,56 @@ async def search(provider, *, query, model=None, effort=None):
     return findings_from(data)
 
 
+def _normalize_prose_url(raw_url):
+    """Parse a prose URL token with urllib.parse and strip at most one trailing sentence period.
+
+    Drops any URL whose raw hostname contains characters other than letters, digits, hyphens, and dots,
+    and returns the exact normalized URL that is both validated and kept in returned findings.
+    """
+    if not isinstance(raw_url, str) or UNSAFE_IN_URL.search(raw_url) or not raw_url.isascii():
+        return None
+    try:
+        parts = urlsplit(raw_url)
+        raw_host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return None
+    if not raw_host or "@" in parts.netloc or parts.username is not None or parts.password is not None:
+        return None
+    raw_netloc_host = parts.netloc.rsplit(":", 1)[0] if port is not None else parts.netloc
+    if not RAW_HOST_CHARS.fullmatch(raw_netloc_host) or not RAW_HOST_CHARS.fullmatch(raw_host):
+        return None
+    normalized = raw_url[:-1] if raw_url.endswith(".") else raw_url
+    return normalized if is_trusted(normalized) else None
+
+
 def checked_result(text, annotations):
     """What the model and the parent may see. Findings citing anything off the list are dropped whole."""
     sources, seen = [], set()
-    linked = re.findall(r"https?://[^\s)\]>\"']+", text)
-    for url in [note["url"] for note in annotations] + linked:
-        if not is_trusted(url):
+    for note in annotations:
+        if not is_trusted(note["url"]):
             return {"status": "rejected_source"}, []
+    rejected = False
+
+    def normalize_match(match):
+        nonlocal rejected
+        normalized = _normalize_prose_url(match.group(0))
+        if normalized is None:
+            rejected = True
+            return match.group(0)
+        return normalized
+
+    normalized_text = PROSE_URL.sub(normalize_match, text)
+    if rejected:
+        return {"status": "rejected_source"}, []
     for note in annotations:
         url = clean_url(note["url"])
         if url not in seen:
             seen.add(url)
             sources.append({"url": url, "title": (note.get("title") or domain_of(url))[:200], "domain": domain_of(url)})
-    if not sources or not text.strip():
+    if not sources or not normalized_text.strip():
         return {"status": "no_sources"}, []
-    return {"status": "ok", "findings": text[:4000]}, sources
+    return {"status": "ok", "findings": normalized_text[:4000]}, sources
 
 
 async def research_for(provider, count, *, query, model=None, effort=None):

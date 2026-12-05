@@ -1009,13 +1009,14 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     zone = parent_zone(member.profile.get("timezone"))
     pack = await context_pack(db, readable, generation, body, zone,
                               **({"tracked": tracked} if tracked is not None else {}))
+    pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
     context, displays, requested_range = [], {}, None
     if use_v2 and body.record_id:
         await owned(db, BabyRecord, readable, generation, body.record_id)
     if not use_v2:
         context, displays, requested_range = await retrieve(
             db, readable, generation, body, zone, legacy=legacy_client(client),
-            child_names=[item["name"] for item in pack["children"]],
+            child_names=pack_child_names,
             **({"tracked": tracked} if tracked is not None else {})
         )
     history_rows = list(
@@ -1100,6 +1101,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
                         child_id=body.child_id, check=checked_access, provider=provider, question=body.message,
                         focus_id=body.record_id,
                         history=[item["message"] for item in history if item["message"] != body.message],
+                        child_names=pack_child_names,
                     )
                     focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
                         {"kind": "day", "date": focus_day} if focus_day else None
@@ -1132,7 +1134,9 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
                         context_pack=pack,
                         requested_range=requested_range,
                     )
-                    published = await ask_v2.checked_old_answer_reply(provider, body.message, result)
+                    published = await ask_v2.checked_old_answer_reply(
+                        provider, body.message, result, child_names=pack_child_names
+                    )
         allowed = {item["id"]: item for item in context}
         if published:
             result = result.model_copy(update={"citation_ids": published["citation_ids"], "proposal": published["proposal"]})

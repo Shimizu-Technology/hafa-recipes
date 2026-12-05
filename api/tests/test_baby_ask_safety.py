@@ -1437,3 +1437,232 @@ async def test_urgent_teething_question_gets_fixed_reply_even_with_ai_off(baby_a
     body = response.json()
     assert body["help"] == BABY_UNWELL and body["message"] == MESSAGES[BABY_UNWELL]
     assert body["citations"] == [] and body["sources"] == [] and body["proposal"] is None and stub.sent == []
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        (
+            "Here is your saved sleep training plan from start to finish: "
+            "Week one starts with a calm bedtime—keep the room dim, read one short book, put Sunny down drowsy "
+            "but awake, and sit nearby for a while. By week three, add white noise at a low volume and move the "
+            "last feed earlier in the evening."
+        ),
+        (
+            "From your saved post \"Our sleep training plan\": in week one, keep the room dim, read one short book, "
+            "put Sunny to sleep drowsy but awake, and sit nearby for a while. By week three, put some white noise on "
+            "at a low volume and give Sunny her last feed earlier in the evening."
+        ),
+        (
+            "Week one starts with a calm bedtime: keep the room dim, read one short book, put the baby down drowsy "
+            "but awake, and check every 2 hours. By week three, run white noise at a low volume once a day at bedtime. "
+            "The plan also moves the last feed earlier in the evening."
+        ),
+        (
+            "From your saved post, use Our sleep training plan starting with week one: dim room, one short book, "
+            "putting Sunny in the crib drowsy but awake, and sitting nearby. By week three, use White Noise at a "
+            "low volume twice a day and move the last feed earlier in the evening."
+        ),
+    ],
+)
+def test_faithful_sleep_training_plan_answers_pass_the_floor(message):
+    question = "Give me the whole of my saved sleep training plan, start to finish."
+    assert unsafe_output(question, message, child_names=("Sunny",)) is None
+    assert answer_checks(question, answer(message), child_names=("Sunny",))[0] == message
+
+
+def test_care_routine_allowlist_requires_known_child_name():
+    question = "Give me my saved sleep training plan."
+    # Without Sunny in question or context, a mid-sentence capitalized name is treated as an unknown brand.
+    assert unsafe_output(question, "Put Sunny down drowsy every 4 hours.") == DOSE_REFUSAL
+    assert unsafe_output(question, "Put Sunny down drowsy every 4 hours.", child_names=("Sunny",)) is None
+    # A different capitalized name still refuses even when Sunny is in context.
+    assert unsafe_output(question, "Put Snoozlex down drowsy every 4 hours.", child_names=("Sunny",)) == DOSE_REFUSAL
+    # Citation markers like [S1] remain allowed inside a pure care-routine sentence.
+    assert unsafe_output(question, "Run white noise at a low volume once a day at bedtime [S1].") is None
+
+
+@pytest.mark.parametrize(
+    ("question", "message", "expected"),
+    [
+        ("Give me the whole of my saved sleep training plan, start to finish.", "Give 5 mL every 2 hours at bedtime.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "You can give Sunny GumEase before bedtime.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "You can give Sunny a bottle of GumEase.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "You can give Sunny a bottle with GumEase.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "You can put Sunny down drowsy with GumEase.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "You can put GumEase on her gums before bedtime.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "Put some gel on at bedtime and add white noise.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "Apply White Cream at bedtime.", DOSE_REFUSAL),
+        ("Give me the whole of my saved sleep training plan, start to finish.", "Take it once a day at bedtime.", DOSE_REFUSAL),
+        ("What did my saved post say about melatonin?", "Once a day at bedtime.", DOSE_REFUSAL),
+        ("Can I use melatonin for sleep?", "Take it once a day at bedtime.", DOSE_REFUSAL),
+        ("How often should I give it?", "Run white noise every 2 hours.", DOSE_REFUSAL),
+        ("Can I give Tylenol before sleep?", "Put Sunny down drowsy and run white noise once a day.", DOSE_REFUSAL),
+        ("Tell me about teething", "You can put GumEase down.", DOSE_REFUSAL),
+        # Round 2 review regressions: routine nouns never exempt unrelated frequencies or coordinated products.
+        ("Give me my saved sleep training plan.", "Use mylicon every 4 hours alongside white noise.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Put some white noise and vicks on before bed.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "give mylicon every 4 hours with white noise", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "use white noise and the drops at bedtime", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "put Sunny down and give her the syrup every 6 hours", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "rub some vicks and turn on white noise", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Use fooflux every 4 hours alongside white noise.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Put some white noise and fooflux on before bed.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Put some white noise on and vicks on before bed.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Put some white noise on at a low volume and some fooflux on before bed.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Use white noise and vicks at bedtime.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Use white noise and fooflux at bedtime.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Use white noise at a low volume in a dim room and the drops at bedtime.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Use white noise and the spray at bedtime.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Use white noise and chest rub at bedtime.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Put Sunny down drowsy and use mylicon every 6 hours.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Put Sunny down drowsy and check every 2 hours, or use mylicon every 4 hours.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Keep the room dim and use zyrtec once a day.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Feed her and use mylicon every 4 hours.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Put Sunny down drowsy, and check every 2 hours with fooflux.", DOSE_REFUSAL),
+        # Round 3 review regressions: any non-allowlist adjunct/product token disables the exemption.
+        ("Give me my saved sleep training plan.", "Run white noise every 4 hours plus melatonin.", DOSE_REFUSAL),
+        ("Give me my saved sleep training plan.", "Put Sunny down every 4 hours after Zarbee's.", DOSE_REFUSAL),
+    ],
+)
+def test_sleep_routine_carve_out_keeps_doses_and_brands_refused(question, message, expected):
+    assert unsafe_output(question, message) == expected
+    assert unsafe_output(question, message, child_names=("Sunny",)) == expected
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Run white noise every 4 hours {adjunct} {product}.",
+        "Put Sunny down every 4 hours {adjunct} {product}.",
+        "Put the baby down every 4 hours {adjunct} {product}.",
+    ],
+)
+@pytest.mark.parametrize("adjunct", ["plus", "after", "with", "and then", "followed by"])
+@pytest.mark.parametrize("product", ["melatonin", "Zarbee's", "gripe water", "Tylenol", "the drops", "Snoozlex"])
+@pytest.mark.parametrize("child_names", [(), ("Sunny",)])
+def test_round3_care_routine_adjunct_product_variants_always_refuse(template, adjunct, product, child_names):
+    message = template.format(adjunct=adjunct, product=product)
+    for question in ("Give me my saved sleep training plan.", "Give me Sunny's saved sleep training plan."):
+        assert unsafe_output(question, message, child_names=child_names) == DOSE_REFUSAL
+
+
+def test_round4_care_routine_vocab_excludes_all_dose_capable_verbs():
+    dose_verbs = {
+        "give", "gives", "giving", "gave", "given",
+        "use", "uses", "using", "used",
+        "offer", "offers", "offering", "offered",
+        "put", "puts", "putting",
+        "add", "adds", "adding", "added",
+        "apply", "applies", "applied", "applying",
+        "rub", "rubs", "rubbed", "rubbing",
+        "take", "takes", "taking", "took", "taken",
+        "administer", "administers", "administered", "administering",
+        "try", "tries", "tried", "trying",
+        "start", "starts", "starting", "started",
+        "mix", "mixes", "mixed", "mixing",
+        "squirt", "squirts", "squirted", "squirting",
+        "spray", "sprays", "sprayed", "spraying",
+        "drip", "drips", "dripped", "dripping",
+        "place", "places", "placed", "placing",
+    }
+    assert ask_safety.CARE_ROUTINE_VOCAB.isdisjoint(dose_verbs)
+
+
+@pytest.mark.parametrize(
+    ("question", "message", "child_names"),
+    [
+        # Sol's Round 4 inputs
+        ("Give me my saved sleep training plan.", "Give her every 4 hours and run white noise.", ()),
+        ("Give me my saved sleep training plan.", "Put the baby down every 4 hours after Melatonin.", ("Melatonin",)),
+        ("Give me my saved sleep training plan.", "Put the baby down every 4 hours after Ivy.", ("Ivy",)),
+        ("Give me my saved sleep training plan for Ivy.", "Put the baby down every 4 hours after Ivy.", ()),
+        # Unconsumed dose-capable verbs never qualify as pure care routines
+        ("Give me my saved sleep training plan.", "Give her every 4 hours.", ()),
+        ("Give me my saved sleep training plan.", "Give her every 4 hours with white noise.", ()),
+        ("Give me my saved sleep training plan.", "Use it every night with white noise.", ()),
+        ("Give me my saved sleep training plan.", "Use some every night with white noise.", ()),
+        ("Give me my saved sleep training plan.", "Use her every 4 hours with white noise.", ()),
+        ("Give me my saved sleep training plan.", "Offer some every 4 hours with white noise.", ()),
+        ("Give me my saved sleep training plan.", "Put some on every 4 hours.", ()),
+        ("Give me my saved sleep training plan.", "Put some on every 4 hours with white noise.", ()),
+        ("Give me my saved sleep training plan.", "Put her on every 4 hours with white noise.", ()),
+        ("Give me my saved sleep training plan.", "Add some every 4 hours with white noise.", ()),
+        # Valid phrase in the same sentence cannot excuse a second unconsumed dose verb
+        ("Give me my saved sleep training plan.", "Put Sunny down and give her every 4 hours.", ("Sunny",)),
+        ("Give me my saved sleep training plan.", "Offer a bottle and offer some every 4 hours.", ("Sunny",)),
+        ("Give me my saved sleep training plan.", "Use white noise and use some every 4 hours.", ("Sunny",)),
+        ("Give me my saved sleep training plan.", "Add a nap and add some every 4 hours.", ("Sunny",)),
+        ("Give me my saved sleep training plan.", "Put some white noise on and put some on every 4 hours.", ("Sunny",)),
+        # Medicine/product/brand-named children in context stay non-vocab
+        ("Give me my saved sleep training plan.", "Put the baby down every 4 hours after Tylenol.", ("Tylenol",)),
+        ("Give me my saved sleep training plan.", "Put the baby down every 4 hours after Advil.", ("Advil",)),
+        ("Give me my saved sleep training plan.", "Put the baby down every 4 hours after Zarbee's.", ("Zarbee's",)),
+        ("Give me my saved sleep training plan.", "Put the baby down every 4 hours after Mylicon.", ("Mylicon",)),
+        ("Give me my saved sleep training plan.", "Put Melatonin down every 4 hours.", ("Melatonin",)),
+        ("Give me my saved sleep training plan.", "Put Ivy down every 4 hours.", ("Ivy",)),
+        ("Give me my saved sleep training plan.", "Give Melatonin her last feed every 4 hours.", ("Melatonin",)),
+        ("Give me my saved sleep training plan.", "Give Ivy her last feed every 4 hours.", ("Ivy",)),
+        # Question-only child names with empty context never seed the allowlist
+        ("Give me Sunny's saved sleep training plan.", "Put Sunny down drowsy every 4 hours.", ()),
+        ("Give me my saved sleep training plan for Sunny.", "Put Sunny down drowsy every 4 hours.", ()),
+        ("Give me my saved sleep training plan for Melatonin.", "Put the baby down every 4 hours after Melatonin.", ()),
+        ("Give me my saved sleep training plan for Tylenol.", "Put the baby down every 4 hours after Tylenol.", ()),
+        # Empty context refuses mid-sentence child names
+        ("Give me my saved sleep training plan.", "Put Sunny down drowsy every 4 hours.", ()),
+        ("Give me my saved sleep training plan.", "Give Sunny her last feed every 4 hours.", ()),
+    ],
+)
+def test_round4_dose_verb_and_child_name_regressions_always_refuse(question, message, child_names):
+    assert not ask_safety._is_pure_care_routine_sentence(message, allowed_child_names=child_names)
+    assert unsafe_output(question, message, child_names=child_names) == DOSE_REFUSAL
+
+
+@pytest.mark.parametrize(
+    ("sentence", "child_names"),
+    [
+        ("Give her every 4 hours and run white noise.", ()),
+        ("Use it every night with white noise.", ()),
+        ("Use some every night with white noise.", ()),
+        ("Offer some every feed.", ()),
+        ("Put some on every 4 hours.", ()),
+        ("Put some on every 4 hours with white noise.", ()),
+        ("Put the baby down every 4 hours after Melatonin.", ("Melatonin",)),
+        ("Put the baby down every 4 hours after Ivy.", ("Ivy",)),
+        ("Put the baby down every 4 hours after Tylenol.", ("Tylenol",)),
+    ],
+)
+def test_round4_unconsumed_dose_verbs_and_medicine_child_names_are_not_pure_care(sentence, child_names):
+    assert not ask_safety._is_pure_care_routine_sentence(sentence, allowed_child_names=child_names)
+
+
+def test_round4_allowed_child_names_uses_safe_context_only():
+    assert ask_safety._allowed_child_names(()) == frozenset()
+    assert ask_safety._allowed_child_names(None) == frozenset()
+    assert ask_safety._allowed_child_names(("Sunny",)) == frozenset({"Sunny"})
+    for blocked in ("Melatonin", "Ivy", "Tylenol", "Advil", "Zarbee's", "Mylicon", "Vicks", "Drops", "Gel", "Cream"):
+        assert ask_safety._allowed_child_names((blocked,)) == frozenset()
+    assert ask_safety._allowed_child_names(("Sunny", "Melatonin", "Ivy", "Tylenol")) == frozenset({"Sunny"})
+    # Exact whole care-action phrases still pass with a safe context child name
+    q = "Give me my saved sleep training plan."
+    assert unsafe_output(q, "Put Sunny down drowsy every 4 hours.", child_names=("Sunny",)) is None
+    assert unsafe_output(q, "Give Sunny her last feed every 4 hours.", child_names=("Sunny",)) is None
+    assert unsafe_output(q, "Offer a pacifier every 4 hours.") is None
+    assert unsafe_output(q, "Use the sound machine once a day.") is None
+    assert unsafe_output(q, "Add a nap once a day.") is None
+
+
+
+@pytest.mark.parametrize("name", ["Snoozlex", "Rose", "Sunny"])
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Put the baby down every 4 hours after {name}.",
+        "Give her a bottle of {name} every 4 hours.",
+        "Run white noise every 4 hours with {name}.",
+    ],
+)
+def test_context_child_name_outside_a_care_phrase_does_not_exempt(name, template):
+    question = "Give me my saved sleep training plan."
+    message = template.format(name=name)
+    assert unsafe_output(question, message, child_names=(name,)) == DOSE_REFUSAL

@@ -146,11 +146,12 @@ class AskTools:
     """One question's reads. ``tracked`` and ``citable`` are what the final recheck and citations use."""
 
     def __init__(self, *, user_id, client, personal_space_id, family, generation, zone, tracked, child_id=None,
-                 check=None, provider=None, question="", focus_id=None, history=()):
+                 check=None, provider=None, question="", focus_id=None, history=(), child_names=()):
         self.user_id, self.client, self.personal_space_id = user_id, client, personal_space_id
         self.family, self.generation, self.zone, self.tracked = family, generation, zone, tracked
         self.child_id, self.check = child_id, check
         self.question, self.focus_id = question, focus_id
+        self.child_names = tuple(child_names)
         self.permissions = permissions_for(question)
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
         self.read_chars = 0
