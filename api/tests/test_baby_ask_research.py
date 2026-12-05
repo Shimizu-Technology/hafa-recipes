@@ -680,23 +680,9 @@ def tappable_in_app(message):
     return [piece for piece in pieces if piece and re.fullmatch("https?://[^" + JS_SPACE_CLASS + "\\\\\\x00-\\x1f\\x7f]+", piece, re.I)]
 
 
-def opens(url):
-    """Where the phone goes: scheme, host and path with dot steps resolved, like new URL()."""
-    from urllib.parse import urljoin, urlsplit
-
-    parts = urlsplit(url)
-    return (parts.hostname or "").lower(), urlsplit(urljoin(f"{parts.scheme}://{parts.netloc}/", parts.path or "/")).path
-
-
 def offered_only(message, offered):
-    after = ".,;:!?)]>\"'"
-    targets = [opens(source["url"]) for source in offered]
-    for piece in tappable_in_app(message):
-        host, path = opens(piece)
-        if not any(host == offered_host and path.startswith(offered_path) and not path[len(offered_path):].strip(after)
-                   for offered_host, offered_path in targets):
-            return False
-    return True
+    """Every tappable part in the app is exactly an offered link."""
+    return all(piece in {source["url"] for source in offered} for piece in tappable_in_app(message))
 
 
 OK_SOURCE = [{"url": "https://www.cdc.gov/ok", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
@@ -747,6 +733,13 @@ def test_dot_steps_after_an_offered_slash_cannot_move_the_destination():
         assert offered_only(message, offered) and "https://www.cdc.gov/guide/" in message, (draft, message)
 
 
-def test_a_bare_offered_link_ending_a_sentence_stays():
+def test_a_bare_offered_link_ending_a_sentence_stays_tappable_and_exact():
     message, _ = checked_answer("Read [S1] https://www.cdc.gov/ok.", OK_SOURCE)
-    assert message == "Read [S1] https://www.cdc.gov/ok." and offered_only(message, OK_SOURCE)
+    assert message == "Read [S1] https://www.cdc.gov/ok ." and tappable_in_app(message) == ["https://www.cdc.gov/ok"]
+
+
+@pytest.mark.parametrize("url", ["https://www.nih.gov", "https://www.cdc.gov/guide/%2e", "https://www.cdc.gov/guide/?q=end."])
+def test_sentence_punctuation_never_changes_what_an_offered_link_opens(url):
+    offered = [{"url": url, "ref": "S1", "title": "x", "domain": domain_of(url)}]
+    message, _ = checked_answer(f"Read [S1] {url}.", offered)
+    assert tappable_in_app(message) == [url], message

@@ -144,8 +144,8 @@ def only_offered_links(message, allowed):
         for url in sorted(allowed, key=len, reverse=True):
             rest = token[len(url):]
             if token.startswith(url) and not rest.strip(AFTER_LINK):
-                # After a trailing slash, dots would become path steps ("/guide/.." opens "/"), so they stand apart.
-                return url + (" " if url.endswith("/") and rest.startswith(".") else "") + rest
+                # The tap must open exactly the offered link, so anything the app would read as part of it stands apart.
+                return url + (" " if rest and rest[0] not in TAP_STOPS else "") + rest
         return ""
 
     while True:
@@ -319,18 +319,25 @@ def checked_answer(message, offered):
     chosen = [source for source in offered if source["ref"] in used]
     refs = {source["ref"] for source in chosen}
 
-    def link(match):
-        url, trail = match.group("url"), ""
-        if not url:
-            # A bare link may end a sentence; judge it without that punctuation and put the punctuation back.
-            url = match.group(0).rstrip(".,;:!?")
-            trail = match.group(0)[len(url):]
+    offered_urls = {source["url"] for source in chosen}
+
+    def offered_spelling(url):
         cleaned = clean_url(url) if domain_of(url) else None
+        return cleaned if cleaned in offered_urls else None
+
+    def link(match):
         label = LABEL_URL.sub("", match.group("label") or "").strip()
-        if cleaned in {source["url"] for source in chosen}:
+        if match.group("url"):
+            cleaned = offered_spelling(match.group("url"))
             # Show the offered link itself, never the model's spelling of it.
-            return f"[{label or domain_of(cleaned)}]({cleaned})" if match.group("url") else cleaned + trail
-        return label + trail
+            return f"[{label or domain_of(cleaned)}]({cleaned})" if cleaned else label
+        # A bare link may end a sentence: try it whole, then without trailing punctuation, which is put back.
+        token = match.group(0)
+        for cut in range(len(token), len(token.rstrip(".,;:!?")) - 1, -1):
+            cleaned = offered_spelling(token[:cut])
+            if cleaned:
+                return cleaned + token[cut:]
+        return token[len(token.rstrip(".,;:!?")):]
 
     message = LINK.sub(link, message)
     message = re.sub(r"\[(S\d+)\]", lambda match: match.group(0) if match.group(1) in refs else "", message)
