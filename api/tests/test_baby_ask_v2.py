@@ -490,15 +490,20 @@ async def test_revoked_consent_blocks_v2_even_if_stored_version_matches(baby_api
 async def test_removing_from_allowlist_mid_answer_discards_v2_reply(baby_api, stub, monkeypatch):
     await enable(baby_api)
     real = provider.BabyProvider.responses_call
+    revoked_after_answer = []
 
     async def unlist(self, **kwargs):
         result = await real(self, **kwargs)
         if kwargs["capability"] == "baby_ask":
             stub.settings.baby_health_private_users = "other"
+            revoked_after_answer.append(True)
         return result
 
     monkeypatch.setattr(provider.BabyProvider, "responses_call", unlist)
     response = await ask(baby_api)
+    # The rejection must follow a completed provider answer, not an earlier 403.
+    assert revoked_after_answer == [True]
+    assert stub.settings.baby_health_private_users == "other"
     assert response.status_code == 403
     async with baby_api.sessions() as db:
         assert await db.scalar(select(func.count()).select_from(BabyMessage).where(BabyMessage.role == "assistant")) == 0
