@@ -3,7 +3,7 @@ import { AppState } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useBaby } from "./context";
 import { careKinds, messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
-import { instant, newestFirst } from "./feed-reducer";
+import { newestFirst } from "./feed-reducer";
 import { pendingRecords, replaceRecord } from "./outbox";
 import { spacesLive } from "./spaces";
 
@@ -33,12 +33,8 @@ export function todayCareRows(
     .sort(newestFirst)
     .slice(0, limit);
 }
-/** The newest time the server says anything here was logged. Only the server's own times, never this phone's. */
-function newestLogged(rows: readonly BabyRecord[]) {
-  let newest: string | null = null;
-  for (const row of rows) if (row.created_at && (!newest || instant(row.created_at) > instant(newest))) newest = row.created_at;
-  return newest;
-}
+/** The server's `server_now`, only when it's a time that can be read. An older API, or anything garbled, is none. */
+const serverNow = (value: unknown) => (typeof value === "string" && Number.isFinite(new Date(value).getTime()) ? value : null);
 const queuedSave = (state: DeviceState, id: string) => state.outbox.some((change) => change.type === "save" && change.record.id === id);
 /** Enough recent care for today's totals at newborn frequency (about 30 entries a day per baby). */
 export const glanceLimit = 100;
@@ -102,9 +98,9 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         response = await account.api.records({ kinds, child_id: childId, include_general: true, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
         account.api.assertLease(lease);
         if (!valid()) return;
+        // The first page's: what it holds is everything logged before then, by the server's clock. Nothing else stands in for it.
+        if (!fetched) serverAt = serverNow(response.server_now);
         fetched += response.items.length;
-        // The first page's: what it holds is everything logged before then, by the server's clock.
-        serverAt ??= response.server_at ?? newestLogged(response.items);
         // Another phone writing between pages shifts them, so one can come back twice (and another be skipped).
         for (const row of response.items) {
           if (seen.has(row.id)) overlapped = true;
@@ -174,8 +170,8 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     /** The API has answered for this view. Before that, `all` is only what this phone had. */
     read: page?.key === key,
     /**
-     * The API's latest answer for this view: `seq` goes up with each one, and `serverAt` is when the server answered by its
-     * own clock (its Date header, or else the newest entry it returned), so nothing here leans on the phone's clock.
+     * The API's latest answer for this view: `seq` goes up with each one, and `serverAt` is the server's `server_now` for it,
+     * or null from an API too old to send one. Nothing here leans on the phone's clock.
      */
     answer: page?.key === key ? { seq: page.seq, serverAt: page.serverAt } : null,
     /** The API had more than the pages read, its pages overlapped as another phone wrote, or unsent rows pushed read ones past the limit: `all` may be missing some. */

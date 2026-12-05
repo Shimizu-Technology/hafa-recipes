@@ -407,18 +407,26 @@ describe("once the app fetches changes", () => {
   });
 });
 
-it("numbers each answer and gives the server's time for it, from its Date header or else the newest entry the server sent", async () => {
-  const logged = { ...care("logged"), created_at: "2026-12-20T13:59:00.123456Z" }, older = { ...care("older"), created_at: "2026-12-20T09:00:00Z" };
+it("numbers each answer and gives the server's server_now for it, and nothing else in its place", async () => {
+  const logged = { ...care("logged"), created_at: "2026-12-20T13:59:00.123456Z" };
   const transport = vi.fn()
-    .mockImplementationOnce(async () => Response.json({ items: [older, logged], total: 2, has_more: false }, { headers: { Date: "Sun, 20 Dec 2026 14:00:07 GMT" } }))
-    .mockImplementationOnce(async () => Response.json({ items: [older, logged], total: 2, has_more: false }));
+    .mockImplementationOnce(async () => Response.json({ items: [logged], total: 1, has_more: false, server_now: "2026-12-20T14:00:07.5+00:00" }))
+    // An older API, as a web build sees it: a Date header it can't read, and no server_now. The newest entry doesn't stand in.
+    .mockImplementationOnce(async () => Response.json({ items: [logged], total: 1, has_more: false }, { headers: { Date: "Sun, 20 Dec 2026 14:00:07 GMT" } }))
+    .mockImplementationOnce(async () => Response.json({ items: [logged], total: 1, has_more: false, server_now: "garbled" }))
+    .mockImplementationOnce(async () => Response.json({ items: [], total: 0, has_more: false, server_now: "2026-12-20T14:01:00+00:00" }));
   setup(transport);
   await mount();
   const first = result.answer!;
-  expect(first.serverAt).toBe("2026-12-20T14:00:07.000Z");
+  expect(first.serverAt).toBe("2026-12-20T14:00:07.5+00:00");
   await act(async () => { await result.refresh({ quiet: true }); });
   expect(result.answer!.seq).toBeGreaterThan(first.seq);
-  expect(result.answer!.serverAt).toBe("2026-12-20T13:59:00.123456Z");
+  expect(result.answer!.serverAt).toBeNull();
+  await act(async () => { await result.refresh({ quiet: true }); });
+  expect(result.answer!.serverAt).toBeNull();
+  // An empty page still says when.
+  await act(async () => { await result.refresh({ quiet: true }); });
+  expect(result.answer!.serverAt).toBe("2026-12-20T14:01:00+00:00");
 });
 it("has no answer before the API has spoken for this view", async () => {
   setup(async () => { throw Error("offline"); });

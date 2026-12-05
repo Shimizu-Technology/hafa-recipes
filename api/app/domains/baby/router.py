@@ -941,7 +941,7 @@ async def records(
         for value in (timing_child_id, pregnancy_week, baby_age_weeks, within_weeks)
     ):
         raise HTTPException(422, "Choose timing=now or timing=upcoming")
-    return await record_list(
+    page = await record_list(
         db,
         access,
         member.generation,
@@ -960,6 +960,10 @@ async def records(
         extra=extra,
         client=client,
     )
+    # The database's own clock, the one created_at comes from, read after the rows: a phone marks "seen up to here"
+    # with it instead of its own clock. Additive, so older builds ignore it.
+    page["server_now"] = await db.scalar(select(func.clock_timestamp()))
+    return page
 
 
 @router.get("/search")

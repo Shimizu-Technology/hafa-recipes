@@ -65,9 +65,14 @@ describe("each look's window, on the server's clock", () => {
   it("runs from the saved mark to five seconds before the server answered, the earliest of the reads", () => {
     expect(awayWindow(since, ["2026-12-20T14:00:07.000Z", "2026-12-20T14:00:05.000Z"])).toEqual({ since, until: "2026-12-20T14:00:00.000Z" });
   });
-  it("leans on a read that has nothing to go on only when no read has", () => {
-    expect(awayWindow(since, [null, "2026-12-20T14:00:05.000Z"])).toEqual({ since, until: "2026-12-20T14:00:00.000Z" });
-    expect(awayWindow(since, [null, null])).toBeNull();
+  it("has no window when any read lacks server_now (an older API) or sends one that can't be read", () => {
+    expect(awayWindow(since, [null, "2026-12-20T14:00:05.000Z"])).toBeNull();
+    expect(awayWindow(since, ["garbled", "2026-12-20T14:00:05.000Z"])).toBeNull();
+    expect(awayWindow(since, [undefined])).toBeNull();
+    expect(awayWindow(since, [])).toBeNull();
+  });
+  it("reads server_now with an offset and microseconds", () => {
+    expect(awayWindow(since, ["2026-12-20T14:00:05.123456+00:00"])).toEqual({ since, until: "2026-12-20T14:00:00.123Z" });
   });
   it("has no start on the first look", () => expect(awayWindow(undefined, [until])).toEqual({ since: null, until: end(until) }));
   it("an entry logged a second or two before the server answered is in the next look, not this one, and only once", () => {

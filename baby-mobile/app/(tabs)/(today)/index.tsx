@@ -53,7 +53,8 @@ export default function Today() {
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
     child = timingChild(b.state, today),
     records = b.records.filter((r) => !r.child_id || r.child_id === child?.id),
-    latestCare = useTodayCare(),
+    // Both reads are for the baby Today shows, even with none picked and two babies, so one look always gets both answers.
+    latestCare = useTodayCare({ child: child?.id ?? null }),
     // This baby's newest medicine, enough for every row from the last few days and the last time of each daily check.
     medicineCare = useTodayCare({ kinds: medicineKind, child: child?.id ?? null }),
     glance = careGlance(latestCare.all, child?.id ?? null, now, b.state.bootstrap!.profile.timezone),
@@ -175,9 +176,9 @@ export default function Today() {
       {showCare && !tiles.length && whatShows}
       {!!child && parentHere && stage === "baby" && <TrackerSuggestion child={child} today={today} now={now} />}
       <NextEvent childId={child?.id ?? null} today={todayKey} now={now} drafts={visitDrafts} quiet={showCare} />
-      {!!child && !!latestCare.error && <View style={{ gap: 8 }}>
-        <Notice error>{latestCare.error} Care already on this device is shown below.</Notice>
-        <Button secondary title="Try loading care again" busy={latestCare.loading} onPress={() => void latestCare.refresh()} />
+      {!!child && !!(latestCare.error || medicineCare.error) && <View style={{ gap: 8 }}>
+        <Notice error>{latestCare.error || medicineCare.error} Care already on this device is shown below.</Notice>
+        <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading} onPress={() => void Promise.all([latestCare.refresh(), medicineCare.refresh()])} />
       </View>}
       {stage === "baby" && child && <DayOfLife child={child} today={today} />}
       {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} />}

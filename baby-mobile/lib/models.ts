@@ -323,8 +323,8 @@ export interface RecordPage {
   items: BabyRecord[];
   total: number;
   has_more: boolean;
-  /** When the server answered, by its own clock, from the response's Date header. Set by this app's client, never by the API's body. */
-  server_at?: string;
+  /** When the server answered, by the database clock that stamps `created_at`. An older API doesn't send it. */
+  server_now?: string;
   timing?: { mode: "now" | "upcoming"; stage: "pregnancy" | "baby"; pregnancy_week?: number; pregnancy_day?: number;
     baby_age_weeks?: number; child_id?: string; basis: "child" | "query"; today?: string };
 }
@@ -641,7 +641,7 @@ export interface UpcomingReminder {
 export interface MedicineCheck {
   child_id: string;
   name: string;
-  /** "HH:MM" on this phone's clock, or none for no reminder. */
+  /** "HH:MM" on the family's clock (the profile's time zone), or none for no reminder. */
   remind_at?: string | null;
 }
 export interface DeviceState {
@@ -665,7 +665,7 @@ export interface DeviceState {
   newsAskSeen?: boolean;
   /** Today's cards she chose to hide on this phone: "this_week", "day_of_life". */
   hiddenToday?: string[];
-  /** When this person last saw each baby's Today fresh from the API, on this phone, by child id. "While you were away" starts there. */
+  /** Where each baby's last "While you were away" look ended, by the server's `server_now`, on this phone, by child id. The next look starts there. */
   todaySeen?: Record<string, string>;
   /** Medicines this person chose to check off each day on this phone, each with an optional reminder. Off unless she turns one on. */
   medicineChecks?: MedicineCheck[];

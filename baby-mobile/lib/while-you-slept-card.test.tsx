@@ -149,3 +149,43 @@ it("an entry logged a second or two before the server answered shows on the next
   expect(lines()).toEqual(["Kami: 1 diaper"]);
   expect(b.state.todaySeen.baby).toBe(end(at("11:00")));
 });
+
+it("an older API with no server_now on either read shows no card and leaves the mark alone, and Today carries on", async () => {
+  const b = setup({ baby: since }), rows = [log("a", "them", at("09:00"))];
+  await show(rows, [answer(1, at("10:00")), answer(1, null)]);
+  expect(view!.toJSON()).toBeNull();
+  await show(rows, [answer(2, null), answer(2, null)]);
+  expect(view!.toJSON()).toBeNull();
+  expect(b.state.todaySeen.baby).toBe(since);
+  expect(b.commit).not.toHaveBeenCalled();
+});
+
+it("a sparse medicine read with only days-old entries neither wedges the mark nor skips the newest care", async () => {
+  const b = setup({ baby: since }), vitamin = { ...log("d", "them", "2026-12-16T08:00:00.000Z"), kind: "medicine" as const, data: { name: "Vitamin D" } as never };
+  const rows = [vitamin, log("a", "them", at("09:00")), log("b", "them", at("09:55"))];
+  await show(rows, [answer(1, at("10:00")), answer(1, at("10:00"))]);
+  expect(lines()).toEqual(["Kami: 2 feeds"]);
+  expect(b.state.todaySeen.baby).toBe(end(at("10:00")));
+  await app("background", "active");
+  await show([...rows, log("c", "them", at("10:30"))], [answer(2, at("11:00")), answer(2, at("11:00"))]);
+  expect(lines()).toEqual(["Kami: 1 feed"]);
+});
+
+it("two babies keep their own marks: A, then B, then A again", async () => {
+  const b = setup({ baby: since, twin: since });
+  const forTwin = (row: BabyRecord): BabyRecord => ({ ...row, child_id: "twin" });
+  const rows = [log("a1", "them", at("09:00")), forTwin(log("t1", "them", at("09:10"))), forTwin(log("t2", "them", at("09:20")))];
+  const twin = (answers: AwayAnswer[]) => <WhileYouSlept childId="twin" rows={rows} answers={answers} now={new Date(at("16:00"))} />;
+  await show(rows, [answer(1, at("10:00")), answer(1, at("10:00"))]);
+  expect(lines()).toEqual(["Kami: 1 feed"]);
+  // Switching babies is a new look on that baby's own reads.
+  await act(async () => { view!.update(twin([null, null])); });
+  await act(async () => { view!.update(twin([answer(2, at("10:30")), answer(2, at("10:30"))])); });
+  expect(lines()).toEqual(["Kami: 2 feeds"]);
+  expect(b.state.todaySeen).toEqual({ baby: end(at("10:00")), twin: end(at("10:30")) });
+  rows.push(log("a2", "them", at("10:45")));
+  await act(async () => { view!.update(card(rows, [null, null])); });
+  await act(async () => { view!.update(card(rows, [answer(3, at("11:00")), answer(3, at("11:00"))])); });
+  expect(lines()).toEqual(["Kami: 1 feed"]);
+  expect(b.state.todaySeen).toEqual({ baby: end(at("11:00")), twin: end(at("10:30")) });
+});
