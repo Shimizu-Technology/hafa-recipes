@@ -83,6 +83,25 @@ it("won't move a timed contraction's start past its end", async () => {
   expect(b.state.outbox).toEqual([]);
 });
 
+it("keeps both times as the timer set them when a skewed clock held the end to the start", async () => {
+  // Stopped at 10:00:00 by one phone, started at 10:00:10 by another: the API holds the end to the start.
+  const held = withSessionAction({ ...optimisticRecord({ id: "c1", kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: at(10), data: {} }), revision: 2 },
+    { id: "stop-1", action: "finish", at: start, revision: 2 });
+  expect(held.data.end_at).toBe(at(10));
+  const b = setup([held]);
+  await mount();
+  expect(field("Started")).toBeUndefined();
+  expect(field("Ended")).toBeUndefined();
+  expect(words()).toContain("This contraction’s times are set by the timer.");
+  expect(words()).toMatch(/Started \d/);
+  // A note still saves, though the end isn't after the start.
+  await act(async () => all("Field").find((n) => n.props.label === "Notes")!.props.onChange("Strong one"));
+  await save();
+  expect(words()).not.toContain("has to end after");
+  expect(b.state.outbox.map((m: Mutation) => m.type)).toEqual(["save"]);
+  expect(b.records.find((r: BabyRecord) => r.id === "c1")).toMatchObject({ occurred_at: at(10), body: "Strong one", data: { end_at: at(10) } });
+});
+
 const logged = { ...optimisticRecord({ id: "c1", kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: start, data: { end_at: at(80) } }), revision: 1 };
 
 it("changes the end of one logged without the timer in what's saved, to the second", async () => {

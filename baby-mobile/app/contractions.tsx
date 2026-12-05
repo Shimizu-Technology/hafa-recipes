@@ -47,7 +47,7 @@ export default function Contractions() {
     // Timed together, with a break of over 2 hours between sessions. Only this one is counted and averaged.
     session = currentSession(rows, now),
     earlier = sessions(rows).slice(session.length ? 1 : 0),
-    cutOff = sessionCutOff(rows, session, care.all.length, loadLimit),
+    cutOff = sessionCutOff(rows, session, care.incomplete),
     sheet = callSheet(session, progress, now, timeZone, cutOff),
     // On her partner's phone, timing for her: "Kami's contractions", and the guidance about her. Only when that's
     // been said; until then, everyday words.
@@ -110,7 +110,6 @@ export default function Contractions() {
         <Button secondary title="Stop this one" onPress={() => void stop(row)} />
       </View>)}
       <StatStrip stats={sessionStats(session)} />
-      <Copy kind="small" tone="muted">Spacing is measured start to start</Copy>
       {/* Being offline already has its one calm line, up top. */}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {/* One line: when this session began, and how far along. */}
@@ -152,12 +151,15 @@ function StatStrip({ stats: { count, averageSeconds, averageApart } }: { stats: 
       { label: "Avg length", value: averageSeconds === undefined ? nothing : clockWords(averageSeconds), spoken: averageSeconds === undefined ? "" : `average length ${secondsWords(averageSeconds)}` },
       { label: "Avg apart", value: averageApart === undefined ? nothing : clockWords(averageApart), spoken: averageApart === undefined ? "" : `average apart ${secondsWords(averageApart)}, start to start` },
     ];
-  return <View accessible accessibilityLabel={`This session: ${tiles.map((tile) => tile.spoken).filter(Boolean).join(", ")}`}
-    style={{ flexDirection: "row", borderRadius: radii.card, backgroundColor: c.surface, paddingVertical: 12 }}>
-    {tiles.map((tile, index) => <View key={tile.label} style={{ flex: 1, alignItems: "center", gap: 2, paddingHorizontal: 4, borderLeftWidth: index ? 1 : 0, borderColor: c.border }}>
-      <Text key={fontScale} maxFontSizeMultiplier={1.5} style={{ fontFamily: fonts.semibold, fontSize: 26, lineHeight: 32, color: c.text, fontVariant: ["tabular-nums"] }}>{tile.value}</Text>
-      <Copy kind="small" tone="muted" limit={1.5}>{tile.label}</Copy>
-    </View>)}
+  // The caption sits inside the card, so the list below starts a line higher on a small phone.
+  return <View style={{ borderRadius: radii.card, backgroundColor: c.surface, paddingVertical: 10, gap: 6 }}>
+    <View accessible accessibilityLabel={`This session: ${tiles.map((tile) => tile.spoken).filter(Boolean).join(", ")}`} style={{ flexDirection: "row" }}>
+      {tiles.map((tile, index) => <View key={tile.label} style={{ flex: 1, alignItems: "center", gap: 2, paddingHorizontal: 4, borderLeftWidth: index ? 1 : 0, borderColor: c.border }}>
+        <Text key={fontScale} maxFontSizeMultiplier={1.5} style={{ fontFamily: fonts.semibold, fontSize: 26, lineHeight: 32, color: c.text, fontVariant: ["tabular-nums"] }}>{tile.value}</Text>
+        <Copy kind="small" tone="muted" limit={1.5}>{tile.label}</Copy>
+      </View>)}
+    </View>
+    <Copy kind="small" tone="muted" align="center">Spacing is measured start to start</Copy>
   </View>;
 }
 

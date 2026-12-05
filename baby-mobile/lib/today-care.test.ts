@@ -308,6 +308,45 @@ it("reads every page with the real hook, so an old shot behind a hundred newer c
   expect(result.all.find((row) => row.id === "old-shot")).toMatchObject({ title: "Hep B" });
 });
 
+describe("knowing whether the pages read were all there is", () => {
+  const contraction = (i: number) => ({ ...care(`c-${i}`, "baby", new Date(Date.UTC(2026, 11, 6, 12) - i * 60_000).toISOString()), kind: "contraction" as const, data: {} });
+  /** Pages of 100 from a list of `total`, with the API's own `has_more`. `shift` re-reads page 2 one row early, as when another phone adds one. */
+  const paged = (total: number, shift = false) => vi.fn(async (url: string) => {
+    const offset = Number(new URL(url).searchParams.get("offset") ?? 0), from = shift && offset === 100 ? 99 : offset;
+    const items = Array.from({ length: Math.max(0, Math.min(100, total - from)) }, (_, i) => contraction(from + i));
+    return Response.json({ items, total, has_more: from + items.length < total });
+  });
+  function Paged() { result = useTodayCare({ kinds: ["contraction"], pages: 5, limit: 500, child: "baby" }); return null; }
+  const read = (total: number, shift = false) => { const transport = paged(total, shift); setup(transport); return transport; };
+  it("is complete at exactly 500 when the API says there's no more", async () => {
+    const transport = read(500);
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
+    expect(transport).toHaveBeenCalledTimes(5);
+    expect(result.all).toHaveLength(500);
+    expect(result.incomplete).toBe(false);
+  });
+  it("is incomplete at 501, from the API's has_more after the last page read", async () => {
+    const transport = read(501);
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
+    expect(transport).toHaveBeenCalledTimes(5);
+    expect(result.all).toHaveLength(500);
+    expect(result.incomplete).toBe(true);
+  });
+  it("keeps one copy of a row two pages both return, and says the pages can't be trusted to be whole", async () => {
+    const transport = read(150, true);
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
+    expect(new URL(transport.mock.calls[1][0]).searchParams.get("offset")).toBe("100");
+    expect(result.all.map((row) => row.id).filter((id) => id === "c-99")).toHaveLength(1);
+    expect(new Set(result.all.map((row) => row.id)).size).toBe(result.all.length);
+    expect(result.incomplete).toBe(true);
+  });
+  it("is complete with a single short page", async () => {
+    read(12);
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
+    expect(result.incomplete).toBe(false);
+  });
+});
+
 it("doesn't carry a failed look's staleness to another baby's view", async () => {
   vi.useFakeTimers();
   try {

@@ -1,5 +1,6 @@
 import type { BabyRecord } from "./models";
-import { newestFirst } from "./feed-reducer";
+import { instant, newestFirst } from "./feed-reducer";
+import { reduceSession } from "./session-actions";
 import { friendlyTime } from "./care-format";
 
 /** A contraction nobody stopped isn't still going after this long. It stays saved, with no end. */
@@ -125,11 +126,11 @@ export const callSheetLine = ({ at, seconds, apart }: CallSheet["recent"][number
 /** What a summary of a session longer than what's loaded says instead of when timing began. */
 export const coverage = (count: number) => `Summary covers the last ${count} contractions`;
 /**
- * Whether this session may have begun before the oldest one loaded: the read came back full and the session reaches its
- * end. Its count, averages and start then cover only what's loaded.
+ * Whether this session may have begun before the oldest one loaded: the API said there was more than was read (or its
+ * pages overlapped), and the session reaches the oldest. Its count, averages and start then cover only what's loaded.
  */
-export const sessionCutOff = (newestFirst: readonly BabyRecord[], session: readonly BabyRecord[], loaded: number, limit: number) =>
-  loaded >= limit && session.length > 0 && session[session.length - 1].id === newestFirst[newestFirst.length - 1]?.id;
+export const sessionCutOff = (newestFirst: readonly BabyRecord[], session: readonly BabyRecord[], incomplete: boolean) =>
+  incomplete && session.length > 0 && session[session.length - 1].id === newestFirst[newestFirst.length - 1]?.id;
 /** The same plain text for Copy and for Share. */
 export function callSheetText(sheet: CallSheet, symptoms = "") {
   const { count, averageSeconds, averageApart } = sheet.stats;
@@ -150,6 +151,32 @@ export function callSheetText(sheet: CallSheet, symptoms = "") {
  * saved one. So its end can't be edited here yet (#887). One logged without the timer keeps its end in what's saved.
  */
 export const endFollowsStops = (record: Pick<BabyRecord, "data"> | undefined) => !!record?.data.session_actions?.length;
+/**
+ * The end a timed contraction's stops give before it's held to its start, as the API works it out: `reduce_session` in
+ * api/app/domains/baby/sessions.py, mirrored by `reduceSession` (the earliest stop still standing).
+ */
+export const stopTime = (record: Pick<BabyRecord, "data">) => reduceSession(record.data.session_actions).end_at;
+/**
+ * Whether a timed contraction's start can move without moving its end. `with_session` (sessions.py) holds an end
+ * before the start to the start, and works it out again on every save. So the start moves only while the stored end
+ * is its stop exactly (no phone's skewed clock has held it to the start), and only to before that stop. Otherwise a
+ * new start would move the end with it, on both phones.
+ */
+export function startLocked(record: Pick<BabyRecord, "data"> | undefined) {
+  if (!endFollowsStops(record)) return false;
+  const stop = stopTime(record!), end = record!.data.end_at;
+  // Every stop taken back: there's no end for a new start to move.
+  if (!stop && !end) return false;
+  return !stop || !end || instant(stop) !== instant(end);
+}
+export const timerSetTimes = "This contraction’s times are set by the timer.";
+/** Why a timed contraction's new start can't be saved, or nothing. */
+export function timedStartProblem(record: Pick<BabyRecord, "data" | "occurred_at"> | undefined, start: string) {
+  if (!endFollowsStops(record)) return "";
+  if (startLocked(record)) return instant(start) === instant(record!.occurred_at) ? "" : timerSetTimes;
+  const stop = stopTime(record!);
+  return stop && instant(start) >= instant(stop) ? "A contraction has to end after it starts." : "";
+}
 /** Why a contraction's edited times can't be saved, or nothing. */
 export function contractionEndProblem(start: string, end: string | null | undefined, now = new Date()) {
   if (!end) return "";

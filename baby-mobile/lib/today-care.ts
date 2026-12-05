@@ -63,7 +63,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     if (change.type === "save") local.current.ids.add(change.record.id);
     if (change.type === "delete") local.current.deleted.add(change.record.id);
   }
-  const [page, setPage] = useState<{ key: string; ids: string[] } | null>(null),
+  const [page, setPage] = useState<{ key: string; ids: string[]; incomplete: boolean } | null>(null),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     /** The last quiet look failed. What's on screen stays, and a panel showing a "Last" can say it may be behind. */
@@ -89,14 +89,19 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       setError("");
     }
     try {
-      const items: BabyRecord[] = [];
-      let response: RecordPage;
+      const items: BabyRecord[] = [], seen = new Set<string>();
+      let response: RecordPage, fetched = 0, overlapped = false;
       do {
-        response = await account.api.records({ kinds, child_id: childId, include_general: true, limit: Math.min(limit, glanceLimit), offset: items.length || undefined, occurred_from, occurred_to });
+        response = await account.api.records({ kinds, child_id: childId, include_general: true, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
         account.api.assertLease(lease);
         if (!valid()) return;
-        items.push(...response.items);
-      } while (response.has_more && response.items.length && items.length < pages * glanceLimit);
+        fetched += response.items.length;
+        // Another phone writing between pages shifts them, so one can come back twice (and another be skipped).
+        for (const row of response.items) {
+          if (seen.has(row.id)) overlapped = true;
+          else { seen.add(row.id); items.push(row); }
+        }
+      } while (response.has_more && response.items.length && fetched < pages * glanceLimit);
       await account.commit((state) => {
         account.api.assertLease(lease);
         if (!valid() || state.bootstrap?.generation !== generation) return state;
@@ -112,7 +117,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       if (valid()) {
         // Gone from this answer means gone: another phone deleted it, and it mustn't stay as the last dose.
         for (const id of settled) if (!queuedSave(latest.current.state, id)) local.current.ids.delete(id);
-        setPage({ key: capturedKey, ids: items.map((row) => row.id) });
+        setPage({ key: capturedKey, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped });
         setStaleFor(null);
       }
     } catch (failure) {
@@ -157,6 +162,8 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     all,
     /** The API has answered for this view. Before that, `all` is only what this phone had. */
     read: page?.key === key,
+    /** The API had more than the pages read, or its pages overlapped as another phone wrote: `all` may be missing some. */
+    incomplete: page?.key === key && page.incomplete,
     loading,
     error,
     stale,

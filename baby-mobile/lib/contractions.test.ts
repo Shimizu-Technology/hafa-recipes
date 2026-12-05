@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callSheet, callSheetText, clockWords, contractionDetail, contractionEndProblem, contractionLimit, currentSession, doctorNote, endFollowsStops, isContractionTiming, ownContractions, recentGapLimit, restBefore, runningContractions, runningGap, secondsWords, sessionCutOff, sessionGap, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps } from "./contractions";
+import { callSheet, callSheetText, clockWords, contractionDetail, contractionEndProblem, contractionLimit, currentSession, doctorNote, endFollowsStops, isContractionTiming, ownContractions, recentGapLimit, restBefore, runningContractions, runningGap, secondsWords, sessionCutOff, sessionGap, startLocked, stopTime, timedStartProblem, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps } from "./contractions";
 import { withSessionAction } from "./session-actions";
 import { contractionGuidance } from "./medical-wording";
 import { optimisticRecord, type BabyRecord } from "./models";
@@ -138,11 +138,11 @@ describe("the L&D call sheet", () => {
 
 describe("a session longer than what's loaded", () => {
   const rows = ownContractions(Array.from({ length: 6 }, (_, i) => row(`r${i}`, at(i * 5), at(i * 5, 50))), "baby");
-  it("is cut off only when the read came back full and the session reaches the oldest one loaded", () => {
-    expect(sessionCutOff(rows, rows, 6, 6)).toBe(true);
-    expect(sessionCutOff(rows, rows, 5, 6)).toBe(false);
-    expect(sessionCutOff(rows, rows.slice(0, 3), 6, 6)).toBe(false);
-    expect(sessionCutOff([], [], 6, 6)).toBe(false);
+  it("is cut off only when the API had more and the session reaches the oldest one loaded", () => {
+    expect(sessionCutOff(rows, rows, true)).toBe(true);
+    expect(sessionCutOff(rows, rows, false)).toBe(false);
+    expect(sessionCutOff(rows, rows.slice(0, 3), true)).toBe(false);
+    expect(sessionCutOff([], [], true)).toBe(false);
   });
   it("then says what it covers instead of when timing began", () => {
     const text = callSheetText(callSheet(rows, { week: 39, day: 3 }, new Date(at(40)), "UTC", true));
@@ -161,6 +161,41 @@ describe("changing a contraction's end", () => {
     expect(endFollowsStops(row("plain", start, at(1)))).toBe(false);
     expect(endFollowsStops(row("running", start))).toBe(false);
     expect(endFollowsStops(undefined)).toBe(false);
+  });
+  // As the API stores them: its reducer takes the earliest stop still standing, and an end before the start is held to it.
+  const skewed = (startAt: string, stopAt: string) => withSessionAction(row("k", startAt), { id: "stop1", action: "finish", at: stopAt });
+  it("lets a timed one's start move only to before its stop, when the stored end is that stop", () => {
+    const normal = skewed(at(0), at(1));
+    expect(stopTime(normal)).toBe(at(1));
+    expect(startLocked(normal)).toBe(false);
+    expect(timedStartProblem(normal, at(0, 30))).toBe("");
+    expect(timedStartProblem(normal, at(1))).toBe("A contraction has to end after it starts.");
+    // Earlier is fine too: the end is the stop either way.
+    expect(timedStartProblem(normal, at(-1))).toBe("");
+    expect(withSessionAction({ ...normal, occurred_at: at(0, 30), data: { ...normal.data, session_actions: [] } }, normal.data.session_actions![0]).data.end_at).toBe(at(1));
+  });
+  it("locks it when a skewed clock stopped it before its start, both ways a new start would move the end", () => {
+    // Stopped at 10:00:00 by one phone, started at 10:00:10 by another: the end is held to 10:00:10.
+    const held = skewed(at(0, 10), at(0));
+    expect(held.data.end_at).toBe(at(0, 10));
+    expect(stopTime(held)).toBe(at(0));
+    expect(startLocked(held)).toBe(true);
+    // A later-but-still-after-the-stop start would drag the end to 10:00:05, an earlier one would drop it to 10:00:00.
+    for (const moved of [at(0, 5), at(-1)]) {
+      expect(withSessionAction({ ...held, occurred_at: moved, data: { ...held.data, session_actions: [] } }, held.data.session_actions![0]).data.end_at).not.toBe(held.data.end_at);
+      expect(timedStartProblem(held, moved)).toBe("This contraction’s times are set by the timer.");
+    }
+    expect(timedStartProblem(held, at(0, 10))).toBe("");
+  });
+  it("takes the earliest stop still standing, as the API does", () => {
+    const two = withSessionAction(withSessionAction(skewed(at(0), at(2)), { id: "stop2", action: "finish", at: at(1) }), { id: "u", action: "undo", target: "stop2", at: at(3) });
+    expect(stopTime(two)).toBe(at(2));
+    expect(startLocked(two)).toBe(false);
+    const allUndone = withSessionAction(skewed(at(0), at(1)), { id: "u", action: "undo", target: "stop1", at: at(2) });
+    expect(allUndone.data.end_at).toBeUndefined();
+    expect(startLocked(allUndone)).toBe(false);
+    expect(timedStartProblem(allUndone, at(5))).toBe("");
+    expect(startLocked(row("plain", at(0), at(1)))).toBe(false);
   });
   it("must end after it starts, and not in the future", () => {
     expect(contractionEndProblem(start, at(0, 45), now)).toBe("");

@@ -6,7 +6,7 @@ import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type M
 import { pendingRecords } from "./outbox";
 
 const scope = vi.hoisted(() => ({ careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
-  careOptions: null as unknown, copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
+  careOptions: null as unknown, incomplete: false, copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Linking: { openURL: scope.open },
   Share: { share: scope.share },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
@@ -25,7 +25,7 @@ vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/feed-timer", () => import("./feed-timer"));
 vi.mock("@/lib/running-feed", () => ({ finishTimer: vi.fn() }));
-vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => (scope.careOptions = options, { all: pendingRecords(scope.account.state), rows: [], loading: false, error: scope.careError ?? "", refresh: vi.fn() }) }));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => (scope.careOptions = options, { all: pendingRecords(scope.account.state), rows: [], loading: false, error: scope.careError ?? "", incomplete: scope.incomplete, refresh: vi.fn() }) }));
 const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   fonts: {}, radii: {}, tap: () => undefined, typeScale: {}, useColors: () => ({ addFill: "clay", onAdd: "white", action: "cocoa" }), useToast: () => scope.toast }));
 vi.mock("@/components/ui", () => ui);
@@ -78,6 +78,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
+  scope.incomplete = false;
   scope.toast.mockClear(); scope.open.mockClear(); scope.push.mockClear(); scope.copy.mockClear(); scope.share.mockClear();
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -191,6 +192,7 @@ describe("a long labor", () => {
   it("says what the summary covers, not when timing began, once the session runs past what's loaded", async () => {
     const b = setup();
     b.state = { ...b.state, records: many(500) };
+    scope.incomplete = true;
     await mount();
     expect(words()).toContain("Summary covers the last 500 contractions");
     expect(words()).not.toContain("Timing began");
@@ -198,12 +200,19 @@ describe("a long labor", () => {
     expect(scope.copy.mock.lastCall![0]).toContain("Summary covers the last 500 contractions");
     expect(scope.copy.mock.lastCall![0]).not.toMatch(/Timing began|Since then/);
   });
-  it("says when timing began when the whole session is loaded", async () => {
+  it("says when timing began when the whole session is loaded, even at exactly 500", async () => {
     const b = setup();
-    b.state = { ...b.state, records: many(499) };
+    b.state = { ...b.state, records: many(500) };
     await mount();
     expect(words()).toContain("Timing began");
     expect(words()).not.toContain("Summary covers");
+  });
+  it("says when timing began when there's more, but this session started within what's loaded", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [ended("now", 2, 50), ended("then", 3 * 60, 50)] };
+    scope.incomplete = true;
+    await mount();
+    expect(words()).toContain("Timing began");
   });
 });
 

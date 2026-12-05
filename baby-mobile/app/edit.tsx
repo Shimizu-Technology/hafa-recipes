@@ -34,7 +34,7 @@ import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
 import { babiesFor, babyLabel, caregiverKeeps, choiceFor, fittingChild, stampedDraft, visibilityWord } from "../lib/spaces";
 import { useOpenJournal } from "../lib/use-open-journal";
-import { contractionEndProblem, endFollowsStops, secondsWords } from "../lib/contractions";
+import { contractionEndProblem, endFollowsStops, secondsWords, startLocked, timedStartProblem, timerSetTimes } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
   return {
     id: Crypto.randomUUID(),
@@ -267,7 +267,9 @@ export default function Edit() {
     if (d.kind === "sleep" && d.data.end_at && new Date(d.data.end_at) < new Date(d.occurred_at))
       throw Error("Sleep must end after it starts.");
     if (d.kind === "contraction") {
-      const problem = contractionEndProblem(d.occurred_at, d.data.end_at);
+      const stored = b.records.find((r) => r.id === d.id);
+      // A timed one's end isn't edited here, so only its start is checked, against its stop.
+      const problem = endFollowsStops(stored) ? timedStartProblem(stored, d.occurred_at) : contractionEndProblem(d.occurred_at, d.data.end_at);
       if (problem) throw Error(problem);
     }
     if (d.kind === "routine" && d.data.enabled && !d.data.reminder_at)
@@ -442,6 +444,8 @@ export default function Edit() {
     if (draft.log_form && opened) { try { dataFrom(opened.id, draft.log_form, draft.data); logFormProblem.current = ""; } catch (e) { logFormProblem.current = messageFor(e); } }
   }
   const log = draft ? openedAs.current?.tracker : undefined, isLog = log?.opens === "panel";
+  // A timed contraction whose start would move its end with it (see startLocked): both stay as the timer set them.
+  const timesLocked = draft?.kind === "contraction" && startLocked(b.records.find((r) => r.id === draft.id));
   const notesField = draft && ((!["feeding", "sleep", "diaper"].includes(draft.kind) || showDetails) && (
         <Field
           label={
@@ -677,7 +681,7 @@ export default function Edit() {
           onChange={(contents) => data({ contents: (contents || null) as RecordData["contents"] })}
         />
       )}
-      {draft.kind !== "collection" && (!writing || showDetails) && <DateField
+      {draft.kind !== "collection" && (!writing || showDetails) && !timesLocked && <DateField
         label={draft.kind === "sleep" ? "Sleep started" : draft.kind === "contraction" ? "Started" : "Date and time"}
         value={draft.occurred_at}
         timeZone={isCare(draft.kind) || moreKinds.includes(draft.kind) ? b.state.bootstrap!.profile.timezone : undefined}
@@ -699,9 +703,10 @@ export default function Edit() {
       {draft.kind === "contraction" && (endFollowsStops(b.records.find((r) => r.id === draft.id) ?? draft) ? (
         // Stopped with the timer: its end follows its stops, which this screen can't change safely yet (#887).
         <View style={{ gap: 4 }}>
+          {timesLocked && <Copy numeric>{`Started ${friendlyTime(draft.occurred_at, undefined, b.state.bootstrap!.profile.timezone)}`}</Copy>}
           <Copy kind="small">Ended</Copy>
           <Copy numeric>{draft.data.end_at ? `${friendlyTime(draft.data.end_at, undefined, b.state.bootstrap!.profile.timezone)} · lasted ${secondsWords((new Date(draft.data.end_at).getTime() - new Date(draft.occurred_at).getTime()) / 1000)}` : "No end time"}</Copy>
-          <Copy kind="small" tone="muted">Changing the end of a timed contraction is coming.</Copy>
+          <Copy kind="small" tone="muted">{timesLocked ? timerSetTimes : "Changing the end of a timed contraction is coming."}</Copy>
         </View>
       ) : (
         <>
