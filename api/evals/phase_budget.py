@@ -1,4 +1,4 @@
-"""Cumulative $10 phase-wide hard cap and reservation ledger for Recipes Phase 2 evals.
+"""Cumulative $20 phase-wide hard cap and reservation ledger for Recipes Phase 2 evals.
 
 Every phase-2 evaluation entry point shares one hard-coded canonical, lock-protected,
 atomically persisted ledger under ``~/.local/state/hafa-recipes/`` (never overridable
@@ -6,13 +6,33 @@ through environment variables or CLI flags for paid runs; tests inject a path st
 via the test-only ``_test_ledger_path`` constructor argument).
 
 Three durable files live side-by-side in the state directory:
-1. ``recipes-p2-eval-budget.json`` — the cumulative ledger of runs and charges.
+1. ``recipes-p2-eval-budget.json`` — the cumulative ledger of runs, charges, and any
+   audited cap adjustments.
 2. ``recipes-p2-eval-budget.json.provisioned.json`` — a write-once provisioning record
-   (phase id, created_at, initial checksum) created with ``O_CREAT | O_EXCL``. Once it
-   exists, ``--init-ledger`` refuses to run again even if the ledger is missing or renamed.
-3. ``recipes-p2-eval-budget.json.control.json`` — a durable checksum chain, halt flag,
-   and cross-process in-flight barrier. Every reservation writes an in-flight entry before
-   provider dispatch and clears it only on durable settlement/unresolved completion.
+   (phase id, created_at, initial cap, initial checksum) created with ``O_CREAT | O_EXCL``.
+   Once it exists, ``--init-ledger`` refuses to run again even if the ledger is missing or
+   renamed, and the record is never modified in place.
+3. ``recipes-p2-eval-budget.json.control.json`` — a durable checksum chain, provisioning
+   record hash, halt flag, and cross-process in-flight barrier. Every reservation writes an
+   in-flight entry before provider dispatch and clears it only on durable
+   settlement/unresolved completion.
+
+Audited cap raises (never lowering or resetting):
+An existing provisioned ledger's cap may be raised up to ``PHASE_HARD_CAP_MICROUSD`` via
+``PhaseBudgetLedger.raise_cap(...)`` or ``python -m evals.phase_budget raise-cap``. Raises
+keep ``.provisioned.json``, the hash chain, and all settled/reserved charges intact while
+recording ``old_cap_microusd``, ``new_cap_microusd``, ``raised_at``, ``reason``, and
+``sequence`` in ``cap_adjustments``.
+
+Before raising, stop every phase-2 eval process and update every worktree that uses the
+canonical ledger to code that knows the new cap. Older code rejects the raised persisted
+cap and halts the shared control record, even from ``--status``, so only updated code may
+open the ledger after a raise.
+
+Legacy ledgers created before ``provision_sha256`` existed acquire that pin on their first
+successful save after this change. The pin uses the provisioning bytes validated by that
+same load (format, phase, cap and ledger path), so it trusts the provisioning record as it
+exists at that moment; tampering after the pin is detected and fails closed.
 
 Manual reconciliation (never automatic reset):
 If the ledger is missing/replaced while a provisioning record exists, if a checksum/phase
@@ -20,9 +40,9 @@ mismatch is detected, if a leftover in-flight entry remains after a crash or fai
 or if the phase is halted, all paid dispatches fail closed. To reconcile manually:
 1. Inspect ``recipes-p2-eval-budget.json.provisioned.json``, ``*.control.json``, and any
    remaining ledger copy alongside the provider billing dashboard for the same time window.
-2. Account for all billed and unresolved spend against the $10 phase cap.
+2. Account for all billed and unresolved spend against the $20 phase cap.
 3. Never delete, move or archive the canonical ledger, provisioning or control files:
-   re-initializing after removing them would restore the full $10 and lose recorded spend.
+   re-initializing after removing them would restore the full $20 and lose recorded spend.
 4. A reconciled stop is terminal for paid phase-2 runs. There is no supported resume
    path that preserves cumulative spend, so paid evals for this phase end there unless a
    future reviewed tool carries the reconciled cumulative spend forward.
@@ -55,7 +75,7 @@ PHASE_NAME = "recipes-p2"
 LEDGER_SCHEMA_VERSION = 3
 PROVISION_SCHEMA_VERSION = 1
 CONTROL_SCHEMA_VERSION = 1
-PHASE_HARD_CAP_MICROUSD = 10_000_000  # $10.00 hard cap across all phase-2 eval runs
+PHASE_HARD_CAP_MICROUSD = 20_000_000  # $20.00 hard cap across all phase-2 eval runs
 LEDGER_FILENAME = "recipes-p2-eval-budget.json"
 LEDGER_ENV_VAR = "RECIPES_PHASE2_BUDGET_PATH"
 
@@ -1173,6 +1193,7 @@ class BudgetSnapshot:
     in_flight_reservations: int = 0
     reconciliation_required: bool = False
     phase_id: str | None = None
+    cap_adjustments_count: int = 0
 
 
 class _CallLease:
@@ -1380,7 +1401,7 @@ class PhaseBudgetLedger:
                     f"Could not fsync directory for budget file {target.name}: {exc}"
                 ) from exc
 
-    def _write_once_json(self, target: Path, obj: dict[str, Any]) -> None:
+    def _write_once_json(self, target: Path, obj: dict[str, Any]) -> str:
         payload = (json.dumps(obj, indent=2, sort_keys=True) + "\n").encode("utf-8")
         try:
             fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o444)
@@ -1408,6 +1429,7 @@ class PhaseBudgetLedger:
             _fsync_directory(target.parent)
         except OSError as exc:
             raise BudgetRecordError(f"Could not fsync provisioning directory: {exc}") from exc
+        return hashlib.sha256(payload).hexdigest()
 
     def _empty_ledger(self, *, phase_id: str, created_at: str) -> dict[str, Any]:
         return {
@@ -1425,6 +1447,7 @@ class PhaseBudgetLedger:
             "reserved_microusd": 0,
             "effective_committed_microusd": 0,
             "remaining_microusd": self.hard_cap_microusd,
+            "cap_adjustments": [],
             "runs": [],
             "charges": [],
         }
@@ -1455,7 +1478,7 @@ class PhaseBudgetLedger:
                 "created_at": created_at,
                 "initial_ledger_sha256": ledger_sha256,
             }
-            self._write_once_json(self._provision_path, provision_record)
+            prov_sha256 = self._write_once_json(self._provision_path, provision_record)
             self._atomic_write_text(self.path, ledger_payload)
             control = {
                 "schema_version": CONTROL_SCHEMA_VERSION,
@@ -1466,6 +1489,7 @@ class PhaseBudgetLedger:
                 "charge_count": 0,
                 "ledger_sha256": ledger_sha256,
                 "prev_ledger_sha256": None,
+                "provision_sha256": prov_sha256,
                 "halted": False,
                 "halt_reason": None,
                 "halted_at": None,
@@ -1504,12 +1528,18 @@ class PhaseBudgetLedger:
         phase_id = prov.get("phase_id")
         if not isinstance(phase_id, str) or not phase_id.strip():
             raise BudgetReconciliationError("Provisioning record missing phase_id")
+        ledger_path = prov.get("ledger_path")
+        if not isinstance(ledger_path, str) or not ledger_path.strip() or not Path(ledger_path).is_absolute():
+            raise BudgetReconciliationError("Provisioning record ledger_path is invalid")
         stored_cap = prov.get("hard_cap_microusd")
         if type(stored_cap) is not int or not 1 <= stored_cap <= PHASE_HARD_CAP_MICROUSD:
             raise BudgetReconciliationError("Provisioning record hard_cap_microusd is invalid")
         created_at = prov.get("created_at")
         if not isinstance(created_at, str) or not created_at.strip():
             raise BudgetReconciliationError("Provisioning record missing created_at")
+        initial_sha = prov.get("initial_ledger_sha256")
+        if not isinstance(initial_sha, str) or not _SHA256_HEX_RE.fullmatch(initial_sha):
+            raise BudgetReconciliationError("Provisioning record initial_ledger_sha256 is invalid")
         return prov
 
     def _validate_control(self, control: object, *, expected_phase_id: str) -> dict[str, Any]:
@@ -1523,6 +1553,9 @@ class PhaseBudgetLedger:
             raise BudgetReconciliationError(
                 "Budget control record phase_id mismatch; explicit manual reconciliation required"
             )
+        created_at = control.get("created_at")
+        if not isinstance(created_at, str) or not created_at.strip():
+            raise BudgetReconciliationError("Budget control record missing created_at")
         for field_name in ("sequence", "charge_count"):
             val = control.get(field_name)
             if type(val) is not int or val < 0:
@@ -1532,6 +1565,10 @@ class PhaseBudgetLedger:
         ledger_sha = control.get("ledger_sha256")
         if not isinstance(ledger_sha, str) or not _SHA256_HEX_RE.fullmatch(ledger_sha):
             raise BudgetReconciliationError("Budget control ledger_sha256 is invalid")
+        if "provision_sha256" in control:
+            prov_sha = control.get("provision_sha256")
+            if not isinstance(prov_sha, str) or not _SHA256_HEX_RE.fullmatch(prov_sha):
+                raise BudgetReconciliationError("Budget control provision_sha256 is invalid")
         halted = control.get("halted")
         if type(halted) is not bool:
             raise BudgetReconciliationError("Budget control halted flag must be a boolean")
@@ -1541,7 +1578,7 @@ class PhaseBudgetLedger:
         return control
 
     def _persist_control_halt_locked(self, control: dict[str, Any] | None, reason: str) -> None:
-        if control is None or not self._control_path.exists():
+        if control is None or not self._control_path.exists() or self._control_path.is_symlink():
             return
         now = _utc_now()
         updated = dict(control)
@@ -1553,6 +1590,16 @@ class PhaseBudgetLedger:
             json.dumps(updated, indent=2, sort_keys=True) + "\n",
         )
 
+    def _try_halt_control_locked(self, reason: str) -> None:
+        if not self._control_path.exists() or self._control_path.is_symlink():
+            return
+        try:
+            raw_control = json.loads(self._control_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return
+        if isinstance(raw_control, dict):
+            self._persist_control_halt_locked(raw_control, reason)
+
     def _validate_ledger(self, data: object) -> dict[str, Any]:
         if not isinstance(data, dict):
             raise BudgetRecordError("Budget ledger root must be a JSON object")
@@ -1563,12 +1610,54 @@ class PhaseBudgetLedger:
         phase_id = data.get("phase_id")
         if not isinstance(phase_id, str) or not phase_id.strip():
             raise BudgetRecordError("Budget ledger missing phase_id")
+        created_at = data.get("created_at")
+        if not isinstance(created_at, str) or not created_at.strip():
+            raise BudgetRecordError("Budget ledger missing created_at")
         seq = data.get("sequence")
         if type(seq) is not int or seq < 0:
             raise BudgetRecordError("Budget ledger sequence must be a non-negative integer")
         stored_cap = data.get("hard_cap_microusd")
         if type(stored_cap) is not int or not 1 <= stored_cap <= PHASE_HARD_CAP_MICROUSD:
             raise BudgetRecordError("Budget ledger hard_cap_microusd is invalid")
+
+        if "cap_adjustments" in data:
+            raw_adjustments = data["cap_adjustments"]
+            if not isinstance(raw_adjustments, list):
+                raise BudgetRecordError("Budget ledger cap_adjustments must be a list")
+            prev_new_cap: int | None = None
+            prev_seq = 0
+            for entry in raw_adjustments:
+                if not isinstance(entry, dict):
+                    raise BudgetRecordError("Budget ledger cap adjustment must be an object")
+                old_cap = entry.get("old_cap_microusd")
+                new_cap = entry.get("new_cap_microusd")
+                if type(old_cap) is not int or not 1 <= old_cap <= PHASE_HARD_CAP_MICROUSD:
+                    raise BudgetRecordError("Cap adjustment old_cap_microusd is invalid")
+                if type(new_cap) is not int or not 1 <= new_cap <= PHASE_HARD_CAP_MICROUSD:
+                    raise BudgetRecordError("Cap adjustment new_cap_microusd is invalid")
+                if new_cap <= old_cap:
+                    raise BudgetRecordError(
+                        "Cap adjustment new_cap_microusd must be greater than old_cap_microusd"
+                    )
+                raised_at = entry.get("raised_at")
+                if not isinstance(raised_at, str) or not raised_at.strip():
+                    raise BudgetRecordError("Cap adjustment must include a non-empty raised_at")
+                adj_reason = entry.get("reason")
+                if not isinstance(adj_reason, str) or not adj_reason.strip():
+                    raise BudgetRecordError("Cap adjustment must include a non-empty reason")
+                adj_seq = entry.get("sequence")
+                if type(adj_seq) is not int or adj_seq <= prev_seq or adj_seq > seq:
+                    raise BudgetRecordError("Cap adjustment sequence is invalid or out of order")
+                if prev_new_cap is not None and old_cap != prev_new_cap:
+                    raise BudgetRecordError(
+                        "Cap adjustment chain is discontinuous"
+                    )
+                prev_new_cap = new_cap
+                prev_seq = adj_seq
+            if raw_adjustments and prev_new_cap != stored_cap:
+                raise BudgetRecordError(
+                    "Budget ledger hard_cap_microusd does not match last cap adjustment"
+                )
 
         halted = data.get("halted")
         if type(halted) is not bool:
@@ -1665,11 +1754,26 @@ class PhaseBudgetLedger:
         prov_exists = self._provision_path.exists()
         control_exists = self._control_path.exists()
 
-        if not ledger_exists and not prov_exists and not control_exists:
+        if (
+            not ledger_exists
+            and not self.path.is_symlink()
+            and not prov_exists
+            and not self._provision_path.is_symlink()
+            and not control_exists
+            and not self._control_path.is_symlink()
+        ):
             raise BudgetRecordError(
                 f"Budget ledger missing at {self.path}; initialize it once with --init-ledger "
                 "before running evals"
             )
+
+        if self._provision_path.is_symlink():
+            reason = (
+                f"Provisioning record at {self._provision_path} was replaced with a symlink; "
+                "phase halted pending explicit manual reconciliation"
+            )
+            self._try_halt_control_locked(reason)
+            raise BudgetReconciliationError(reason)
 
         if not prov_exists:
             raise BudgetRecordError(
@@ -1678,27 +1782,50 @@ class PhaseBudgetLedger:
             )
 
         try:
-            prov = self._validate_provision(
-                json.loads(self._provision_path.read_text(encoding="utf-8"))
-            )
-        except BudgetReconciliationError:
+            prov_bytes = self._provision_path.read_bytes()
+            actual_prov_sha256 = hashlib.sha256(prov_bytes).hexdigest()
+            prov = self._validate_provision(json.loads(prov_bytes.decode("utf-8")))
+        except BudgetReconciliationError as exc:
+            self._try_halt_control_locked(str(exc))
             raise
-        except (OSError, json.JSONDecodeError) as exc:
-            raise BudgetReconciliationError(f"Could not read provisioning record: {exc}") from exc
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            reason = f"Could not read provisioning record: {exc}"
+            self._try_halt_control_locked(reason)
+            raise BudgetReconciliationError(reason) from exc
+
+        if self._control_path.is_symlink():
+            raise BudgetReconciliationError(
+                f"Budget control record at {self._control_path} was replaced with a symlink; "
+                "explicit manual reconciliation required"
+            )
 
         control: dict[str, Any] | None = None
         if control_exists:
+            raw_control_obj: object = None
             try:
+                raw_control_obj = json.loads(self._control_path.read_text(encoding="utf-8"))
                 control = self._validate_control(
-                    json.loads(self._control_path.read_text(encoding="utf-8")),
+                    raw_control_obj,
                     expected_phase_id=prov["phase_id"],
                 )
-            except BudgetReconciliationError:
+            except BudgetReconciliationError as exc:
+                if isinstance(raw_control_obj, dict):
+                    self._persist_control_halt_locked(raw_control_obj, str(exc))
                 raise
-            except (OSError, json.JSONDecodeError) as exc:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise BudgetReconciliationError(
                     f"Could not read budget control record: {exc}"
                 ) from exc
+
+        if control is not None and "provision_sha256" in control:
+            if control["provision_sha256"] != actual_prov_sha256:
+                reason = (
+                    "Provisioning record checksum mismatch against durable control record "
+                    "(provisioning record modified out-of-band); "
+                    "phase halted pending explicit manual reconciliation"
+                )
+                self._persist_control_halt_locked(control, reason)
+                raise BudgetReconciliationError(reason)
 
         if self.path.is_symlink():
             reason = (
@@ -1735,8 +1862,19 @@ class PhaseBudgetLedger:
             self._persist_control_halt_locked(control, reason)
             raise BudgetReconciliationError(reason) from exc
 
+        cap_adjustments = data.get("cap_adjustments") or []
+        expected_initial_cap = (
+            cap_adjustments[0]["old_cap_microusd"]
+            if cap_adjustments
+            else data["hard_cap_microusd"]
+        )
         if (
             data["phase_id"] != prov["phase_id"]
+            or data["created_at"] != prov["created_at"]
+            or control["created_at"] != prov["created_at"]
+            or _canonicalize_ledger_path(Path(prov["ledger_path"])) != self.path
+            or prov["hard_cap_microusd"] != expected_initial_cap
+            or (data["sequence"] == 0 and actual_sha256 != prov["initial_ledger_sha256"])
             or data["sequence"] != control["sequence"]
             or data["charge_count"] != control["charge_count"]
             or actual_sha256 != control["ledger_sha256"]
@@ -1753,6 +1891,10 @@ class PhaseBudgetLedger:
             data["halted"] = True
             data["halt_reason"] = control.get("halt_reason") or "control_halt"
             data["halted_at"] = control.get("halted_at") or _utc_now()
+
+        if "provision_sha256" not in control:
+            # Legacy control record: pin exactly the provisioning bytes validated above.
+            control["provision_sha256"] = actual_prov_sha256
 
         return data, control
 
@@ -1799,6 +1941,7 @@ class PhaseBudgetLedger:
             in_flight_reservations=in_flight_count,
             reconciliation_required=halted or in_flight_count > 0,
             phase_id=data.get("phase_id"),
+            cap_adjustments_count=len(data.get("cap_adjustments") or []),
         )
 
     def _save_locked(self, data: dict[str, Any], control: dict[str, Any]) -> BudgetSnapshot:
@@ -1812,9 +1955,14 @@ class PhaseBudgetLedger:
         payload = json.dumps(data, indent=2, sort_keys=True) + "\n"
         new_sha256 = hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
+        updated_control = dict(control)
+        if "provision_sha256" not in updated_control:
+            raise BudgetRecordError(
+                "Control record has no validated provisioning checksum; refusing to save"
+            )
+
         self._atomic_write_text(self.path, payload)
 
-        updated_control = dict(control)
         updated_control["prev_ledger_sha256"] = control.get("ledger_sha256")
         updated_control["ledger_sha256"] = new_sha256
         updated_control["sequence"] = data["sequence"]
@@ -1861,6 +2009,67 @@ class PhaseBudgetLedger:
         with self._locked():
             data, control = self._load_locked()
             return self._compute_snapshot(data, control)
+
+    def raise_cap(
+        self,
+        new_cap_microusd: int,
+        *,
+        reason: str,
+    ) -> BudgetSnapshot:
+        """Auditably raise the persisted hard cap on an existing provisioned ledger.
+
+        Preserves the write-once provisioning record, hash chain, sequence history, and all
+        recorded charges and runs. Only strictly upward raises up to PHASE_HARD_CAP_MICROUSD
+        with an explicit non-empty reason are accepted.
+        """
+
+        if type(new_cap_microusd) is not int or not 1 <= new_cap_microusd <= PHASE_HARD_CAP_MICROUSD:
+            raise ValueError(
+                f"new_cap_microusd must be an integer in [1, {PHASE_HARD_CAP_MICROUSD}]"
+            )
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError(
+                "reason must be a non-empty string documenting approval for the cap raise"
+            )
+        cleaned_reason = reason.strip()
+        if len(cleaned_reason) > 500:
+            raise ValueError("reason must be at most 500 characters")
+
+        with self._locked():
+            data, control = self._load_locked()
+            if control["in_flight"]:
+                pending = ", ".join(sorted(control["in_flight"]))
+                raise BudgetReconciliationError(
+                    f"Previous reservation(s) still in-flight ({pending}); refusing to raise cap "
+                    "until explicit manual reconciliation."
+                )
+            if data["halted"] or control["halted"]:
+                halt_reason = control.get("halt_reason") or data.get("halt_reason")
+                raise BudgetHaltedError(
+                    f"Phase budget ledger is halted ({halt_reason}); refusing to raise cap."
+                )
+            old_cap = data["hard_cap_microusd"]
+            if new_cap_microusd <= old_cap:
+                raise ValueError(
+                    f"new_cap_microusd ({format_usd(new_cap_microusd)}) must be strictly greater "
+                    f"than current persisted cap ({format_usd(old_cap)})"
+                )
+            now = _utc_now()
+            next_sequence = data["sequence"] + 1
+            adjustments = list(data.get("cap_adjustments") or [])
+            adjustments.append(
+                {
+                    "old_cap_microusd": old_cap,
+                    "new_cap_microusd": new_cap_microusd,
+                    "raised_at": now,
+                    "reason": cleaned_reason,
+                    "sequence": next_sequence,
+                }
+            )
+            data["cap_adjustments"] = adjustments
+            data["hard_cap_microusd"] = new_cap_microusd
+            data["sequence"] = next_sequence
+            return self._save_locked(data, control)
 
     def halt_phase(self, reason: str) -> BudgetSnapshot:
         """Durably halt the entire phase budget ledger and control record."""
@@ -2334,7 +2543,11 @@ class PhaseBudgetLedger:
             raise BudgetPricingError(reason)
 
 
-def _cli() -> None:
+def _cli(
+    argv: Sequence[str] | None = None,
+    *,
+    _test_ledger_path: Path | None = None,
+) -> None:
     parser = argparse.ArgumentParser(description="Manage the canonical Recipes Phase 2 eval budget ledger.")
     parser.add_argument(
         "--init-ledger",
@@ -2349,10 +2562,42 @@ def _cli() -> None:
     parser.add_argument(
         "--hard-cap-microusd",
         type=int,
-        default=PHASE_HARD_CAP_MICROUSD,
+        default=None,
+        help=f"Optional hard cap in micro-USD (default: {PHASE_HARD_CAP_MICROUSD}).",
     )
-    args = parser.parse_args()
-    ledger = PhaseBudgetLedger(hard_cap_microusd=args.hard_cap_microusd)
+    subparsers = parser.add_subparsers(dest="command")
+    raise_parser = subparsers.add_parser(
+        "raise-cap",
+        help="Auditably raise the persisted hard cap on the existing canonical phase ledger.",
+    )
+    raise_parser.add_argument(
+        "--new-cap-microusd",
+        type=int,
+        required=True,
+        help=f"New hard cap in micro-USD (must be strictly greater than current cap and <= {PHASE_HARD_CAP_MICROUSD}).",
+    )
+    raise_parser.add_argument(
+        "--reason",
+        type=str,
+        required=True,
+        help="Non-empty approval reason recorded in the ledger audit trail.",
+    )
+    args = parser.parse_args(argv)
+    if args.command == "raise-cap":
+        if args.init_ledger or args.status or args.hard_cap_microusd is not None:
+            parser.error("raise-cap cannot be combined with --init-ledger, --status, or --hard-cap-microusd")
+        ledger = PhaseBudgetLedger(_test_ledger_path=_test_ledger_path)
+        snap = ledger.raise_cap(args.new_cap_microusd, reason=args.reason)
+        print(
+            f"Raised canonical phase budget cap at {snap.ledger_path} "
+            f"(phase_id={snap.phase_id}, hard_cap={format_usd(snap.hard_cap_microusd)}, "
+            f"settled={format_usd(snap.settled_microusd)}, reserved={format_usd(snap.reserved_microusd)}, "
+            f"remaining={format_usd(snap.remaining_microusd)}, adjustments={snap.cap_adjustments_count}, "
+            f"reason={args.reason.strip()!r})"
+        )
+        return
+    cap = PHASE_HARD_CAP_MICROUSD if args.hard_cap_microusd is None else args.hard_cap_microusd
+    ledger = PhaseBudgetLedger(hard_cap_microusd=cap, _test_ledger_path=_test_ledger_path)
     if args.init_ledger:
         snap = ledger.init_ledger()
         print(

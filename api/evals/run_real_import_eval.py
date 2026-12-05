@@ -7,7 +7,7 @@ and inherited child subprocess streams; it does not isolate direct native C/OS w
 file descriptors 1 or 2 inside the current process.
 
 Every paid model, transcription, and vision call shares the single hard-coded canonical
-phase-wide $10 cumulative budget ledger in evals/phase_budget.py.
+phase-wide $20 cumulative budget ledger in evals/phase_budget.py.
 """
 
 from __future__ import annotations
