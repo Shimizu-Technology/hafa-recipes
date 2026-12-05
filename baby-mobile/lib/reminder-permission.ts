@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AppState, Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import type { ReminderKind } from "./models";
@@ -29,15 +29,22 @@ export type NotifyStatus = "granted" | "ask" | "denied";
 export async function notifyStatus(): Promise<NotifyStatus> {
   if (Platform.OS === "web") return "denied";
   const now = await Notifications.getPermissionsAsync();
+  // iOS's provisional and ephemeral answers come back as undetermined, so they're "ask" on purpose: this app never asks
+  // for either, and asking again is what turns one into a full answer with a Notifications switch.
   return now.granted ? "granted" : now.canAskAgain ? "ask" : "denied";
 }
 
 /** Read now and again whenever the app comes back, say from the phone's Settings. Null until it's known. */
 export function useNotifyStatus(on = true) {
-  const [status, setStatus] = useState<NotifyStatus | null>(null);
-  const look = useCallback(() => notifyStatus().then(setStatus, () => undefined), []);
+  const [status, setStatus] = useState<NotifyStatus | null>(null), live = useRef(on);
+  live.current = on;
+  const look = useCallback(() => notifyStatus().then((now) => { if (live.current) setStatus(now); }, () => undefined), []);
   useEffect(() => {
-    if (!on) return;
+    // Forgotten when it's not wanted, so turning back on can't flash what the phone allowed last time.
+    if (!on) {
+      setStatus(null);
+      return;
+    }
     void look();
     const app = AppState.addEventListener("change", (now) => { if (now === "active") void look(); });
     return () => app.remove();
@@ -55,7 +62,13 @@ export async function requestNotify(): Promise<"granted" | "denied"> {
   }
 }
 
-export async function askToNotify(kind: ReminderKind | "medicine_check" | "all", reason?: string): Promise<PermissionAnswer> {
+/** One question at a time: a second tap, or a second screen asking, waits for the first answer instead of asking again. */
+let asking: Promise<PermissionAnswer> | null = null;
+export function askToNotify(kind: ReminderKind | "medicine_check" | "all", reason?: string): Promise<PermissionAnswer> {
+  asking ??= ask(kind, reason).finally(() => { asking = null; });
+  return asking;
+}
+async function ask(kind: ReminderKind | "medicine_check" | "all", reason?: string): Promise<PermissionAnswer> {
   const now = await notifyStatus();
   if (now !== "ask") return now;
   const go = await new Promise<boolean>((answer) =>

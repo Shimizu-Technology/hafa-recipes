@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, type DeviceState } from "./models";
 
 const scope = vi.hoisted(() => ({
-  account: null as any, permissions: { granted: false, canAskAgain: true }, after: { granted: true, canAskAgain: true }, alerts: [] as any[],
+  account: null as any, permissions: { granted: false, canAskAgain: true }, hold: 0, news: null as object | null, after: { granted: true, canAskAgain: true }, alerts: [] as any[],
   app: [] as ((status: string) => void)[], openSettings: vi.fn(async () => {}), request: vi.fn(), toast: vi.fn(),
 }));
 vi.mock("react-native", () => ({
@@ -13,7 +13,9 @@ vi.mock("react-native", () => ({
   Linking: { openSettings: scope.openSettings }, Platform: { OS: "ios" },
 }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("expo-notifications", () => ({ getPermissionsAsync: async () => scope.permissions }));
+// `hold` reads that never answer, as a slow first read on a busy phone.
+vi.mock("expo-notifications", () => ({ getPermissionsAsync: () => scope.hold-- > 0 ? new Promise(() => {}) : Promise.resolve(scope.permissions) }));
+vi.mock("./news-ask", () => ({ newsAskFor: () => scope.news }));
 vi.mock("./reminders", () => ({ requestReminders: scope.request }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/reminder-permission", () => import("./reminder-permission"));
@@ -21,6 +23,7 @@ vi.mock("./ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Row: "Row
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Row: "Row", useToast: () => scope.toast }));
 import { NotificationsRow } from "../components/notifications-row";
 import { NotifyPrompt } from "../components/notify-prompt";
+import { askToNotify } from "./reminder-permission";
 
 let view: ReactTestRenderer;
 function account(extra: Partial<DeviceState> = {}) {
@@ -39,7 +42,7 @@ const row = () => view.root.findAll((n) => String(n.type) === "Row")[0];
 const buttons = () => view.root.findAll((n) => String(n.type) === "Button");
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("React", React);
-  scope.permissions = { granted: false, canAskAgain: true }; scope.after = { granted: true, canAskAgain: true }; scope.alerts = []; scope.app = [];
+  scope.permissions = { granted: false, canAskAgain: true }; scope.hold = 0; scope.news = null; scope.after = { granted: true, canAskAgain: true }; scope.alerts = []; scope.app = [];
   scope.openSettings.mockClear(); scope.toast.mockClear(); scope.request.mockReset();
   // The phone's own question: its answer is what the next read sees.
   scope.request.mockImplementation(async () => { scope.permissions = scope.after; if (!scope.after.granted) throw Error("Notifications are off."); });
@@ -158,5 +161,60 @@ it("Today: not shown before the API sends pushes", async () => {
   const b = account();
   b.state.bootstrap.reminders = undefined;
   await render(<NotifyPrompt />);
+  expect(buttons()).toHaveLength(0);
+});
+
+it("tapped before the first read lands, a never-asked phone still asks here, not in the phone's Settings", async () => {
+  account();
+  scope.hold = 1;
+  await render(<NotificationsRow onError={vi.fn()} />);
+  expect(row().props.detail).toBeUndefined();
+  await act(async () => { row().props.onPress(); });
+  expect(scope.openSettings).not.toHaveBeenCalled();
+  expect(scope.alerts).toHaveLength(1);
+  await act(async () => { await scope.alerts[0][2][0].onPress(); });
+});
+
+it("a double tap on Settings asks once", async () => {
+  account();
+  await render(<NotificationsRow onError={vi.fn()} />);
+  await act(async () => { row().props.onPress(); row().props.onPress(); });
+  expect(scope.alerts).toHaveLength(1);
+  await act(async () => { await scope.alerts[0][2][1].onPress(); });
+  expect(scope.request).toHaveBeenCalledTimes(1);
+  expect(scope.openSettings).not.toHaveBeenCalled();
+});
+
+it("two screens asking at once share one question and one answer", async () => {
+  let first: Promise<string> = Promise.resolve(""), second: Promise<string> = Promise.resolve("");
+  await act(async () => { first = askToNotify("family_news"); second = askToNotify("all"); });
+  expect(scope.alerts).toHaveLength(1);
+  await act(async () => { await scope.alerts[0][2][1].onPress(); });
+  expect(await first).toBe("granted");
+  expect(await second).toBe("granted");
+  expect(scope.request).toHaveBeenCalledTimes(1);
+  // Answered, the next one asks afresh.
+  scope.permissions = { granted: false, canAskAgain: true };
+  await act(async () => { void askToNotify("all"); });
+  expect(scope.alerts).toHaveLength(2);
+  await act(async () => { await scope.alerts[1][2][0].onPress(); });
+});
+
+it("Today: hidden while the partner's labor-news card is due, even before it's answered", async () => {
+  account();
+  scope.news = { name: "Kami", reason: "So Kami can tell you." };
+  await render(<NotifyPrompt />);
+  expect(buttons()).toHaveLength(0);
+});
+
+it("Today: refused at the phone's question, it says so, registers nothing and doesn't come back", async () => {
+  const b = account();
+  scope.after = { granted: false, canAskAgain: false };
+  await render(<NotifyPrompt />);
+  await act(async () => { await buttons()[0].props.onPress(); });
+  expect(scope.toast).toHaveBeenCalledWith(expect.stringMatching(/^Notifications are off/));
+  expect(b.registerPush).not.toHaveBeenCalled();
+  expect(b.state.notifyAskSeen).toBe(true);
+  await rerender(<NotifyPrompt />);
   expect(buttons()).toHaveLength(0);
 });
