@@ -157,25 +157,17 @@ export const endFollowsStops = (record: Pick<BabyRecord, "data"> | undefined) =>
  */
 export const stopTime = (record: Pick<BabyRecord, "data">) => reduceSession(record.data.session_actions).end_at;
 /**
- * Whether a timed contraction's start can move without moving its end. `with_session` (sessions.py) holds an end
- * before the start to the start, and works it out again on every save. So the start moves only while the stored end
- * is its stop exactly (no phone's skewed clock has held it to the start), and only to before that stop. Otherwise a
- * new start would move the end with it, on both phones.
+ * A contraction the timer touched keeps both its times as the timer set them. `with_session` (sessions.py) works the
+ * end out again from the stops on every save and holds an end before the start to the start, so any new start can move
+ * the end on both phones, including through a conflict replay (see sync.tsx). Editing a timed contraction's times
+ * comes with an atomic API action (#887).
  */
-export function startLocked(record: Pick<BabyRecord, "data"> | undefined) {
-  if (!endFollowsStops(record)) return false;
-  const stop = stopTime(record!), end = record!.data.end_at;
-  // Every stop taken back: there's no end for a new start to move.
-  if (!stop && !end) return false;
-  return !stop || !end || instant(stop) !== instant(end);
-}
+export const startLocked = (record: Pick<BabyRecord, "data"> | undefined) => endFollowsStops(record);
 export const timerSetTimes = "This contraction’s times are set by the timer.";
 /** Why a timed contraction's new start can't be saved, or nothing. */
 export function timedStartProblem(record: Pick<BabyRecord, "data" | "occurred_at"> | undefined, start: string) {
-  if (!endFollowsStops(record)) return "";
-  if (startLocked(record)) return instant(start) === instant(record!.occurred_at) ? "" : timerSetTimes;
-  const stop = stopTime(record!);
-  return stop && instant(start) >= instant(stop) ? "A contraction has to end after it starts." : "";
+  if (!startLocked(record)) return "";
+  return instant(start) === instant(record!.occurred_at) ? "" : timerSetTimes;
 }
 /** Why a contraction's edited times can't be saved, or nothing. */
 export function contractionEndProblem(start: string, end: string | null | undefined, now = new Date()) {

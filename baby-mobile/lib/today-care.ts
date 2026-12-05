@@ -156,14 +156,16 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     return () => { active.current = false; request.current++; looking.current = false; clearInterval(timer); };
   }, [key, timed]));
   const ids = page?.key === key ? page.ids : null,
-    all = todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit, kinds);
+    // One past the limit shows whether this phone's own unsent rows pushed a read row off the end.
+    merged = todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit + 1, kinds),
+    all = merged.slice(0, limit);
   return {
     rows: all.slice(0, 3),
     all,
     /** The API has answered for this view. Before that, `all` is only what this phone had. */
     read: page?.key === key,
-    /** The API had more than the pages read, or its pages overlapped as another phone wrote: `all` may be missing some. */
-    incomplete: page?.key === key && page.incomplete,
+    /** The API had more than the pages read, its pages overlapped as another phone wrote, or unsent rows pushed read ones past the limit: `all` may be missing some. */
+    incomplete: page?.key === key && (page.incomplete || merged.length > limit),
     loading,
     error,
     stale,

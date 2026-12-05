@@ -444,7 +444,7 @@ export default function Edit() {
     if (draft.log_form && opened) { try { dataFrom(opened.id, draft.log_form, draft.data); logFormProblem.current = ""; } catch (e) { logFormProblem.current = messageFor(e); } }
   }
   const log = draft ? openedAs.current?.tracker : undefined, isLog = log?.opens === "panel";
-  // A timed contraction whose start would move its end with it (see startLocked): both stay as the timer set them.
+  // A contraction the timer touched (see startLocked): both times stay as the timer set them until #887.
   const timesLocked = draft?.kind === "contraction" && startLocked(b.records.find((r) => r.id === draft.id));
   const notesField = draft && ((!["feeding", "sleep", "diaper"].includes(draft.kind) || showDetails) && (
         <Field
@@ -706,7 +706,7 @@ export default function Edit() {
           {timesLocked && <Copy numeric>{`Started ${friendlyTime(draft.occurred_at, undefined, b.state.bootstrap!.profile.timezone)}`}</Copy>}
           <Copy kind="small">Ended</Copy>
           <Copy numeric>{draft.data.end_at ? `${friendlyTime(draft.data.end_at, undefined, b.state.bootstrap!.profile.timezone)} · lasted ${secondsWords((new Date(draft.data.end_at).getTime() - new Date(draft.occurred_at).getTime()) / 1000)}` : "No end time"}</Copy>
-          <Copy kind="small" tone="muted">{timesLocked ? timerSetTimes : "Changing the end of a timed contraction is coming."}</Copy>
+          <Copy kind="small" tone="muted">{`${timerSetTimes} Changing them is coming.`}</Copy>
         </View>
       ) : (
         <>

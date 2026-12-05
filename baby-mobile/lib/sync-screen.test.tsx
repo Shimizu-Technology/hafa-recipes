@@ -16,7 +16,7 @@ vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/files", () => ({ exportFile: vi.fn() }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Notice: "Notice", Screen: "Screen", Section: "Section", useToast: () => scope.toast }));
-import Sync from "../app/sync";
+import Sync, { rebase } from "../app/sync";
 import { ApiError } from "./api";
 import { withoutHeldDraft, withoutRefusedRetry } from "./outbox";
 
@@ -339,4 +339,18 @@ it("keeps held drafts distinct from a refused source read and visible after clea
   expect(visible).toContain("Unfinished words");
   expect(visible).not.toContain("Source import");
   expect(visible).not.toContain("Everything is caught up");
+});
+
+describe("saving my version of a contraction after review", () => {
+  const save = (occurred_at: string): Mutation => ({ id: "m", generation: 1, type: "save", record: { id: "c", kind: "contraction", title: "", body: "note", child_id: null, occurred_at, revision: 1, data: {} } } as unknown as Mutation);
+  const saved = (session_actions: object[]): BabyRecord => ({ id: "c", kind: "contraction", revision: 3, occurred_at: "2026-12-06T10:00:00.000Z", data: { session_actions } }) as unknown as BabyRecord;
+  it("keeps the saved start once the timer touched it, so a replay can't move the end", () => {
+    const stop = { id: "s2", action: "finish", at: "2026-12-06T10:00:20.000Z" };
+    const rebased = rebase(save("2026-12-06T10:00:30.000Z"), saved([stop])) as Extract<Mutation, { type: "save" }>;
+    expect(rebased.record).toMatchObject({ revision: 3, occurred_at: "2026-12-06T10:00:00.000Z", body: "note" });
+  });
+  it("keeps my start when the timer never touched it", () => {
+    const rebased = rebase(save("2026-12-06T10:00:30.000Z"), saved([])) as Extract<Mutation, { type: "save" }>;
+    expect(rebased.record).toMatchObject({ revision: 3, occurred_at: "2026-12-06T10:00:30.000Z" });
+  });
 });

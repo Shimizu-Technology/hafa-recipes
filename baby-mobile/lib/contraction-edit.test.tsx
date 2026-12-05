@@ -58,29 +58,21 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new 
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const mount = () => act(async () => { renderer = create(React.createElement(Edit)); });
 
-it("shows a timed contraction's end without changing it, and saves a start or note with no title and no stops", async () => {
+it("shows a timed contraction's times without changing them, and saves a note with no title and no stops", async () => {
   const b = setup([timed]);
   await mount();
   expect(all("Field").map((n) => n.props.label)).not.toContain("Title");
+  expect(field("Started")).toBeUndefined();
   expect(field("Ended")).toBeUndefined();
   expect(all("Choice").find((n) => n.props.label === "It has ended")).toBeUndefined();
   expect(words()).toContain("lasted 1 min 20 sec");
-  expect(words()).toContain("Changing the end of a timed contraction is coming.");
-  await act(async () => field("Started")!.props.onChange(at(-10)));
+  expect(words()).toContain("This contraction’s times are set by the timer. Changing them is coming.");
+  await act(async () => all("Field").find((n) => n.props.label === "Notes")!.props.onChange("Strong one"));
   await save();
   expect(words()).not.toMatch(/Add a title/);
   expect(b.state.outbox.map((m: Mutation) => m.type)).toEqual(["save"]);
-  expect(b.records.find((r: BabyRecord) => r.id === "c1")).toMatchObject({ occurred_at: at(-10), data: { end_at: at(80) } });
+  expect(b.records.find((r: BabyRecord) => r.id === "c1")).toMatchObject({ occurred_at: timed.occurred_at, data: { end_at: at(80) } });
   expect(mock.dismissTo).toHaveBeenCalled();
-});
-
-it("won't move a timed contraction's start past its end", async () => {
-  const b = setup([timed]);
-  await mount();
-  await act(async () => field("Started")!.props.onChange(at(90)));
-  await save();
-  expect(words()).toContain("A contraction has to end after it starts.");
-  expect(b.state.outbox).toEqual([]);
 });
 
 it("keeps both times as the timer set them when a skewed clock held the end to the start", async () => {

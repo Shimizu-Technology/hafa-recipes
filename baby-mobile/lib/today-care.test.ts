@@ -340,6 +340,16 @@ describe("knowing whether the pages read were all there is", () => {
     expect(new Set(result.all.map((row) => row.id)).size).toBe(result.all.length);
     expect(result.incomplete).toBe(true);
   });
+  it("is incomplete when this phone's unsent contraction pushes the session's first read row past 500", async () => {
+    const transport = paged(500); const account = setup(transport);
+    const mine = { ...contraction(-1), id: "mine" };
+    account.state = { ...account.state, records: [mine], outbox: [{ id: "save-mine", generation: 1, type: "save" as const, record: mine, files: [] }] };
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
+    expect(result.all).toHaveLength(500);
+    expect(result.all[0].id).toBe("mine");
+    expect(result.all.some((row) => row.id === "c-499")).toBe(false);
+    expect(result.incomplete).toBe(true);
+  });
   it("is complete with a single short page", async () => {
     read(12);
     await act(async () => { renderer = TestRenderer.create(React.createElement(Paged)); });
