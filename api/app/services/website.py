@@ -10,8 +10,10 @@ import asyncio
 import json
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -23,7 +25,12 @@ from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from fastapi import HTTPException
 
 from app.http_limits import MAX_HTML_BYTES, ResponseTooLarge, get_limited
-from app.security import PublicCurlSession, PublicHTTPTransport, assert_public_http_url
+from app.security import (
+    PublicCurlSession,
+    PublicHTTPTransport,
+    _parse_public_url,
+    assert_public_http_url,
+)
 
 try:
     import extruct
@@ -107,12 +114,18 @@ class FetchDeadlineExceeded(Exception):
     """The browser-fingerprint fetch ran out of its total time budget."""
 
 
-def _impersonated_get(url: str, impersonate: str, deadline: float) -> tuple[int, str]:
+_fetch_deadline_var: ContextVar[Optional[float]] = ContextVar("website_fetch_deadline", default=None)
+
+
+def _impersonated_get_with_final_url(
+    url: str, impersonate: str, deadline: float
+) -> tuple[int, str, str]:
     """GET through a pinned public connection with a browser TLS fingerprint.
 
     Each hop is validated and pinned by ``PublicCurlSession``; the body is
     capped at ``MAX_HTML_BYTES`` exactly like the httpx path. Error pages
     return their status without reading the body, which is never used.
+    Returns ``(status_code, html_text, final_url)``.
     """
     headers = {
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -128,12 +141,12 @@ def _impersonated_get(url: str, impersonate: str, deadline: float) -> tuple[int,
             response = session.request(
                 "GET", headers=headers, data=None, timeout=min(30, remaining), impersonate=impersonate
             )
-            location = response.headers.get("Location")
+            location = response.headers.get("Location") or response.headers.get("location")
             if response.status_code in REDIRECT_STATUSES and location:
                 current = urljoin(current, location)
                 continue
             if response.status_code >= 400:
-                return response.status_code, ""
+                return response.status_code, "", current
             body = bytearray()
             for chunk in response.iter_content():
                 body.extend(chunk)
@@ -144,10 +157,19 @@ def _impersonated_get(url: str, impersonate: str, deadline: float) -> tuple[int,
                 text = body.decode(charset, errors="replace")
             except LookupError:
                 text = body.decode("utf-8", errors="replace")
-            return response.status_code, text
+            return response.status_code, text, current
         finally:
             session.close()
     raise httpx.TooManyRedirects(f"Too many redirects fetching {url}")
+
+
+def _impersonated_get(url: str, impersonate: str, deadline: float) -> tuple[int, str]:
+    """Backwards-compatible wrapper returning ``(status_code, html_text)``."""
+    status, text, _ = _impersonated_get_with_final_url(url, impersonate, deadline)
+    return status, text
+
+
+_DEFAULT_IMPERSONATED_GET = _impersonated_get
 
 
 def _get_domain(url: str) -> str:
@@ -386,24 +408,48 @@ class WebsiteService:
             )
     
     @classmethod
+    @contextmanager
+    def fetch_deadline(cls, deadline: Optional[float]) -> Iterator[None]:
+        """Bind a shared monotonic deadline across normal fetch, redirects, and browser retry."""
+        token = _fetch_deadline_var.set(deadline)
+        try:
+            yield
+        finally:
+            _fetch_deadline_var.reset(token)
+
+    @classmethod
     async def _get_with_safe_redirects(
         cls,
         client: httpx.AsyncClient,
         url: str,
         headers: dict[str, str],
         max_redirects: int = 5,
+        deadline: Optional[float] = None,
     ) -> httpx.Response:
         """GET a URL while validating each redirect target against SSRF rules."""
         current_url = url
 
         for _ in range(max_redirects + 1):
-            response = await get_limited(
+            remaining: Optional[float] = None
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise httpx.TimeoutException(f"Fetch deadline exceeded fetching {url}")
+            _parse_public_url(current_url)
+            fetch_coro = get_limited(
                 client,
                 current_url,
                 headers=headers,
                 max_bytes=MAX_HTML_BYTES,
                 max_redirects=0,
             )
+            if remaining is not None:
+                try:
+                    response = await asyncio.wait_for(fetch_coro, timeout=remaining)
+                except asyncio.TimeoutError as exc:
+                    raise httpx.TimeoutException(f"Fetch deadline exceeded fetching {url}") from exc
+            else:
+                response = await fetch_coro
 
             if not response.is_redirect:
                 return response
@@ -417,74 +463,151 @@ class WebsiteService:
         raise httpx.TooManyRedirects(f"Too many redirects fetching {url}")
 
     @classmethod
-    async def _fetch_html_with_error(cls, url: str) -> tuple[Optional[str], Optional[str]]:
+    async def _fetch_html_with_final_url(
+        cls,
+        url: str,
+        *,
+        deadline: Optional[float] = None,
+    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
         """
-        Fetch HTML content from URL with error type.
-        
-        Returns: (html_content, error_type)
-        - If successful: (html, None)
-        - If failed: (None, error_type)
+        Fetch HTML content from URL, returning (html, final_url, error_type).
+
+        Reuses the bounded PublicHTTPTransport / PublicCurlSession fetch path so
+        every redirect hop, timeout, and byte limit is enforced identically.
         """
+        effective_deadline = deadline if deadline is not None else _fetch_deadline_var.get()
         try:
+            client_timeout = 30.0
+            if effective_deadline is not None:
+                remaining = effective_deadline - time.monotonic()
+                if remaining <= 0:
+                    return None, None, "fetch_timeout"
+                client_timeout = min(30.0, remaining)
+
             # Add referer header based on domain
             parsed = urlparse(url)
             headers = cls.HEADERS.copy()
             headers["Referer"] = f"{parsed.scheme}://{parsed.netloc}/"
             headers["Origin"] = f"{parsed.scheme}://{parsed.netloc}"
-            
+
             async with httpx.AsyncClient(
-                timeout=30.0,
+                timeout=client_timeout,
                 transport=PublicHTTPTransport(),
             ) as client:
-                response = await cls._get_with_safe_redirects(client, url, headers)
+                response = await cls._get_with_safe_redirects(
+                    client, url, headers, deadline=effective_deadline
+                )
                 response.raise_for_status()
-                return response.text, None
-                
+                return response.text, str(response.url), None
+
         except httpx.HTTPStatusError as e:
             status = e.response.status_code
-            
+
             if status in BLOCKED_STATUSES:
-                return await cls._fetch_impersonated(url, status)
+                try:
+                    retry_url = str(e.response.url) if e.response is not None else url
+                except RuntimeError:
+                    retry_url = url
+                return await cls._fetch_impersonated_with_final_url(
+                    retry_url, status, deadline=effective_deadline
+                )
 
             if status == 404:
                 print(f"❌ Page not found: {url}")
-                return None, "fetch_404"
-            
+                return None, None, "fetch_404"
+
             print(f"❌ Failed to fetch {url}: HTTP {status}")
-            return None, "fetch_failed"
-            
+            return None, None, "fetch_failed"
+
         except HTTPException as e:
             print(f"❌ Blocked unsupported URL while fetching {url}: {e.detail}")
-            return None, "invalid_url"
+            return None, None, "invalid_url"
 
         except httpx.TimeoutException:
             print(f"❌ Timeout fetching {url}")
-            return None, "fetch_timeout"
+            return None, None, "fetch_timeout"
 
         except ResponseTooLarge:
             print(f"❌ Page exceeded {MAX_HTML_BYTES} bytes: {url}")
-            return None, "fetch_too_large"
-            
+            return None, None, "fetch_too_large"
+
         except Exception as e:
             print(f"❌ Failed to fetch {url}: {e}")
-            return None, "fetch_failed"
-    
+            return None, None, "fetch_failed"
+
     @classmethod
-    async def _fetch_impersonated(
-        cls, url: str, status: int
-    ) -> tuple[Optional[str], Optional[str]]:
-        """Retry a bot-walled page with browser fingerprints; see IMPERSONATION_TARGETS."""
-        deadline = time.monotonic() + IMPERSONATION_DEADLINE_SECONDS
+    async def _fetch_html_with_error(cls, url: str) -> tuple[Optional[str], Optional[str]]:
+        """
+        Fetch HTML content from URL with error type.
+
+        Returns: (html_content, error_type)
+        - If successful: (html, None)
+        - If failed: (None, error_type)
+        """
+        html, _, error = await cls._fetch_html_with_final_url(url)
+        return html, error
+
+    @classmethod
+    async def fetch_public_html(
+        cls,
+        url: str,
+        *,
+        deadline: Optional[float] = None,
+    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
+        """Validate a public HTTP(S) URL and fetch bounded HTML with SSRF checks on every hop."""
+        effective_deadline = deadline if deadline is not None else _fetch_deadline_var.get()
+        try:
+            if effective_deadline is not None:
+                remaining = effective_deadline - time.monotonic()
+                if remaining <= 0:
+                    return None, None, "fetch_timeout"
+                await asyncio.wait_for(assert_public_http_url(url), timeout=remaining)
+            else:
+                await assert_public_http_url(url)
+        except asyncio.TimeoutError:
+            return None, None, "fetch_timeout"
+        except HTTPException:
+            return None, None, "invalid_url"
+        return await cls._fetch_html_with_final_url(url, deadline=effective_deadline)
+
+    @classmethod
+    async def _fetch_impersonated_with_final_url(
+        cls,
+        url: str,
+        status: int,
+        *,
+        deadline: Optional[float] = None,
+    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
+        """Retry a bot-walled page with browser fingerprints; returns (html, final_url, error)."""
+        default_deadline = time.monotonic() + IMPERSONATION_DEADLINE_SECONDS
+        effective_deadline = (
+            min(default_deadline, deadline) if deadline is not None else default_deadline
+        )
+        getter = (
+            _impersonated_get_with_final_url
+            if _impersonated_get is _DEFAULT_IMPERSONATED_GET
+            else _impersonated_get
+        )
         answered = timed_out = False
         for target in IMPERSONATION_TARGETS:
+            remaining = effective_deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
             try:
-                attempt, html = await asyncio.to_thread(_impersonated_get, url, target, deadline)
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(getter, url, target, effective_deadline),
+                    timeout=remaining,
+                )
+            except asyncio.TimeoutError:
+                timed_out = True
+                break
             except HTTPException as e:
                 print(f"❌ Blocked unsupported URL while fetching {url}: {e.detail}")
-                return None, "invalid_url"
+                return None, None, "invalid_url"
             except ResponseTooLarge:
                 print(f"❌ Page exceeded {MAX_HTML_BYTES} bytes: {url}")
-                return None, "fetch_too_large"
+                return None, None, "fetch_too_large"
             except FetchDeadlineExceeded:
                 timed_out = True
                 break
@@ -502,19 +625,32 @@ class WebsiteService:
                 continue
             except Exception as e:  # never let the fallback turn into parse_error
                 print(f"❌ Browser-fingerprint fetch ({target}) failed unexpectedly: {type(e).__name__}")
-                return None, "fetch_failed"
+                return None, None, "fetch_failed"
+            if len(result) == 3:
+                attempt, html, final_url = result
+            else:
+                attempt, html = result
+                final_url = url
             answered, status = True, attempt
             if status < 400:
-                print(f"✅ Fetched {_get_domain(url)} with {target} fingerprint")
-                return html, None
+                print(f"✅ Fetched {_get_domain(final_url)} with {target} fingerprint")
+                return html, final_url, None
             if status == 404:
-                return None, "fetch_404"
+                return None, None, "fetch_404"
             print(f"⚠️ Browser-fingerprint fetch ({target}) got HTTP {status}")
         if timed_out and not answered:
-            return None, "fetch_timeout"  # retryable, like a plain timeout
+            return None, None, "fetch_timeout"  # retryable, like a plain timeout
         # Only a refusal means "blocked"; a 429/503 that persists is a site
         # that is down or overloaded, so say so instead.
-        return None, "fetch_403" if status == 403 else "fetch_failed"
+        return None, None, "fetch_403" if status == 403 else "fetch_failed"
+
+    @classmethod
+    async def _fetch_impersonated(
+        cls, url: str, status: int
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Retry a bot-walled page with browser fingerprints; see IMPERSONATION_TARGETS."""
+        html, _, error = await cls._fetch_impersonated_with_final_url(url, status)
+        return html, error
 
     @classmethod
     async def _fetch_html(cls, url: str) -> Optional[str]:
@@ -533,7 +669,7 @@ class WebsiteService:
                 
                 for item in jsonld_items:
                     # Handle @graph format (common in some sites)
-                    if isinstance(item, dict) and '@graph' in item:
+                    if isinstance(item, dict) and isinstance(item.get('@graph'), list):
                         for graph_item in item['@graph']:
                             if cls._is_recipe_schema(graph_item):
                                 return graph_item
@@ -546,6 +682,8 @@ class WebsiteService:
             scripts = soup.find_all('script', type='application/ld+json')
             
             for script in scripts:
+                if not script.string:
+                    continue
                 try:
                     data = json.loads(script.string)
                     
@@ -555,14 +693,14 @@ class WebsiteService:
                             if cls._is_recipe_schema(item):
                                 return item
                     # Handle @graph format
-                    elif isinstance(data, dict) and '@graph' in data:
+                    elif isinstance(data, dict) and isinstance(data.get('@graph'), list):
                         for item in data['@graph']:
                             if cls._is_recipe_schema(item):
                                 return item
                     # Direct Recipe
                     elif cls._is_recipe_schema(data):
                         return data
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, TypeError):
                     continue
             
             return None
@@ -704,34 +842,49 @@ class WebsiteService:
         location: str = "",
         notes: str = "",
         ingredient_groups: list = None,
+        *,
+        preserve_state_parentheticals: bool = False,
     ) -> dict:
         """Convert JSON-LD Recipe schema to our recipe format."""
-        # Parse ingredients from JSON-LD
+        # Parse ingredients from JSON-LD (defensive against null / non-list values)
         ingredients = []
-        raw_ingredients = jsonld.get('recipeIngredient', [])
+        raw_ingredients = jsonld.get('recipeIngredient')
+        if isinstance(raw_ingredients, str):
+            raw_ingredients = [raw_ingredients]
+        elif not isinstance(raw_ingredients, list):
+            raw_ingredients = []
         for ing in raw_ingredients:
-            if isinstance(ing, str):
-                parsed = cls._parse_ingredient_string(ing)
+            if isinstance(ing, str) and ing.strip():
+                parsed = cls._parse_ingredient_string(
+                    ing,
+                    preserve_state_parentheticals=preserve_state_parentheticals,
+                )
                 ingredients.append(parsed)
         
-        # Parse instructions/steps - normalize to plain strings
-        steps = []
-        raw_instructions = jsonld.get('recipeInstructions', [])
-        for instruction in raw_instructions:
-            if isinstance(instruction, str):
-                steps.append(instruction)
-            elif isinstance(instruction, dict):
-                # HowToStep format
-                text = instruction.get('text', instruction.get('name', ''))
-                if text:
-                    steps.append(text)
-            elif isinstance(instruction, list):
-                # Nested sections
-                for sub in instruction:
-                    if isinstance(sub, dict):
-                        text = sub.get('text', sub.get('name', ''))
-                        if text:
-                            steps.append(text)
+        # Parse instructions/steps - normalize to plain strings (defensive against null / odd types)
+        steps: list[str] = []
+
+        def _collect_steps(node: Any) -> None:
+            if isinstance(node, str):
+                cleaned = node.strip()
+                if cleaned:
+                    steps.append(cleaned)
+            elif isinstance(node, dict):
+                # HowToSection may wrap nested HowToStep items in itemListElement.
+                if isinstance(node.get('itemListElement'), list):
+                    for sub in node['itemListElement']:
+                        _collect_steps(sub)
+                else:
+                    text = node.get('text')
+                    if not isinstance(text, str) or not text.strip():
+                        text = node.get('name')
+                    if isinstance(text, str) and text.strip():
+                        steps.append(text.strip())
+            elif isinstance(node, list):
+                for sub in node:
+                    _collect_steps(sub)
+
+        _collect_steps(jsonld.get('recipeInstructions'))
         
         # If we only have 1-2 steps but they contain numbered patterns, split them
         # This handles sites like Half Baked Harvest that combine all steps into one
@@ -791,11 +944,11 @@ class WebsiteService:
         
         # Parse times
         times = {}
-        if jsonld.get('prepTime'):
+        if isinstance(jsonld.get('prepTime'), str) and jsonld['prepTime']:
             times['prep'] = cls._parse_iso_duration(jsonld['prepTime'])
-        if jsonld.get('cookTime'):
+        if isinstance(jsonld.get('cookTime'), str) and jsonld['cookTime']:
             times['cook'] = cls._parse_iso_duration(jsonld['cookTime'])
-        if jsonld.get('totalTime'):
+        if isinstance(jsonld.get('totalTime'), str) and jsonld['totalTime']:
             times['total'] = cls._parse_iso_duration(jsonld['totalTime'])
         
         # Preserve publisher nutrition, including decimal macros and unit conversions.
@@ -875,18 +1028,21 @@ class WebsiteService:
             categories = jsonld['recipeCategory']
             if isinstance(categories, str):
                 categories = [categories]
-            for cat in categories:
-                cat_lower = cat.lower()
-                if 'breakfast' in cat_lower:
-                    meal_types.append('breakfast')
-                elif 'lunch' in cat_lower:
-                    meal_types.append('lunch')
-                elif 'dinner' in cat_lower or 'main' in cat_lower:
-                    meal_types.append('dinner')
-                elif 'dessert' in cat_lower:
-                    meal_types.append('dessert')
-                elif 'snack' in cat_lower or 'appetizer' in cat_lower:
-                    meal_types.append('snack')
+            if isinstance(categories, list):
+                for cat in categories:
+                    if not isinstance(cat, str):
+                        continue
+                    cat_lower = cat.lower()
+                    if 'breakfast' in cat_lower:
+                        meal_types.append('breakfast')
+                    elif 'lunch' in cat_lower:
+                        meal_types.append('lunch')
+                    elif 'dinner' in cat_lower or 'main' in cat_lower:
+                        meal_types.append('dinner')
+                    elif 'dessert' in cat_lower:
+                        meal_types.append('dessert')
+                    elif 'snack' in cat_lower or 'appetizer' in cat_lower:
+                        meal_types.append('snack')
         
         # Build components - use ingredient groups if available
         components = []
@@ -895,7 +1051,10 @@ class WebsiteService:
             for group in ingredient_groups:
                 group_ingredients = []
                 for ing_text in group.get("ingredients", []):
-                    parsed = cls._parse_ingredient_string(ing_text)
+                    parsed = cls._parse_ingredient_string(
+                        ing_text,
+                        preserve_state_parentheticals=preserve_state_parentheticals,
+                    )
                     group_ingredients.append(parsed)
                 
                 components.append({
@@ -918,10 +1077,24 @@ class WebsiteService:
                 "steps": steps,
             }]
         
+        raw_name = jsonld.get('name')
+        if isinstance(raw_name, str) and raw_name.strip():
+            recipe_title = raw_name.strip()
+        elif isinstance(raw_name, list):
+            recipe_title = next(
+                (item.strip() for item in raw_name if isinstance(item, str) and item.strip()),
+                'Untitled Recipe',
+            )
+        else:
+            recipe_title = 'Untitled Recipe'
+
+        raw_description = jsonld.get('description')
+        recipe_description = raw_description if isinstance(raw_description, str) else ''
+
         # Build recipe object matching the expected schema
         recipe = {
-            "title": jsonld.get('name', 'Untitled Recipe'),
-            "description": jsonld.get('description', ''),
+            "title": recipe_title,
+            "description": recipe_description,
             "servings": servings,
             "times": times if times else {},
             "ingredients": ingredients,  # Keep flat list for backwards compatibility
@@ -930,7 +1103,7 @@ class WebsiteService:
             "tags": tags[:10],  # Limit to 10 tags
             "mealTypes": list(set(meal_types)),
             "nutrition": nutrition if nutrition else {"perServing": {}, "total": {}},  # Schema requires both
-            "notes": notes or jsonld.get('description', ''),
+            "notes": notes or recipe_description,
             "location": location,
             "sourceUrl": url,  # Required by RecipeExtracted schema
             "media": {
@@ -942,20 +1115,28 @@ class WebsiteService:
         if jsonld.get('author'):
             author = jsonld['author']
             if isinstance(author, dict):
-                recipe['author'] = author.get('name', '')
+                author_name = author.get('name')
+                recipe['author'] = author_name if isinstance(author_name, str) else ''
             elif isinstance(author, str):
                 recipe['author'] = author
             elif isinstance(author, list) and author:
                 first_author = author[0]
                 if isinstance(first_author, dict):
-                    recipe['author'] = first_author.get('name', '')
-                else:
-                    recipe['author'] = str(first_author)
+                    author_name = first_author.get('name')
+                    recipe['author'] = author_name if isinstance(author_name, str) else ''
+                elif isinstance(first_author, str):
+                    recipe['author'] = first_author
         
         return recipe
     
+    _MEASUREMENT_STATE_WORDS = frozenset({"cooked", "uncooked", "raw", "dry", "dried"})
+
     @staticmethod
-    def _parse_ingredient_string(ing_str: str) -> dict:
+    def _parse_ingredient_string(
+        ing_str: str,
+        *,
+        preserve_state_parentheticals: bool = False,
+    ) -> dict:
         """Parse an ingredient string into structured format."""
         # Simple parsing - AI extraction does better for complex cases
         # Format: "2 cups all-purpose flour, sifted"
@@ -999,8 +1180,22 @@ class WebsiteService:
                 name = remaining
         
         # Clean up name - remove trailing commas and notes in parentheses for name
+        stripped_parens = re.findall(r'\(([^)]*)\)', name)
         name_clean = re.sub(r'\s*\([^)]*\)\s*$', '', name)
         name_clean = name_clean.rstrip(',').strip()
+        if preserve_state_parentheticals and stripped_parens and name_clean:
+            existing_words = set(re.findall(r'[a-z]+', name_clean.lower()))
+            preserved_states: list[str] = []
+            for group in stripped_parens:
+                for word in re.findall(r'[a-z]+', group.lower()):
+                    if (
+                        word in WebsiteService._MEASUREMENT_STATE_WORDS
+                        and word not in existing_words
+                        and word not in preserved_states
+                    ):
+                        preserved_states.append(word)
+            if preserved_states:
+                name_clean = f"{name_clean} ({' '.join(preserved_states)})"
         
         return {
             "name": name_clean or ing_str,
@@ -1011,9 +1206,9 @@ class WebsiteService:
         }
     
     @staticmethod
-    def _parse_iso_duration(duration: str) -> str:
+    def _parse_iso_duration(duration: Any) -> str:
         """Parse ISO 8601 duration (PT30M) to human readable (30 min)."""
-        if not duration:
+        if not isinstance(duration, str) or not duration:
             return ""
         
         # Already human readable

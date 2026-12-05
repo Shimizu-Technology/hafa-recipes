@@ -15,6 +15,7 @@ import { fontFamily } from '@/constants/Colors';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/apiErrorMessage';
 import { buildRecipeIssueEdit, getIssueIngredient, getRecipeReviewIssues } from '@/lib/recipeReviewIssues';
+import { getLinkedSiteDomain } from '@/lib/recipeReviewPresentation';
 import type { Recipe } from '@/types/recipe';
 
 /** An optional, short review of the uncertainties on an already-saved recipe. */
@@ -44,6 +45,7 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
     return () => { mountedRef.current = false; };
   }, []);
   const issues = getRecipeReviewIssues(snapshot);
+  const linkedSiteDomain = getLinkedSiteDomain(snapshot.extraction_evidence);
   const hasChanges = Object.values(quantities).some(value => value.trim())
     || accepted.size > 0
     || dismissedEstimates.size > 0
@@ -105,6 +107,20 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
         </View>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text style={[styles.intro, { color: colors.textSecondary }]}>Your recipe is already saved. Change anything you can confirm, or leave it for later.</Text>
+          {linkedSiteDomain && (
+            <View
+              style={[styles.attribution, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}
+              accessible
+              accessibilityLabel={`Amounts filled from linked recipe site ${linkedSiteDomain}`}
+            >
+              <Ionicons name="globe-outline" size={18} color={colors.textSecondary} />
+              <Text style={[styles.attributionText, { color: colors.textSecondary }]}>
+                {'Amounts filled from '}
+                <Text style={[styles.attributionDomain, { color: colors.text }]}>{linkedSiteDomain}</Text>
+                {'.'}
+              </Text>
+            </View>
+          )}
           {issues.map((issue, index) => {
             const ingredient = getIssueIngredient(snapshot, issue.path);
             const amount = ingredient ? getIngredientAmount(ingredient) : null;
@@ -284,6 +300,9 @@ const styles = StyleSheet.create({
   close: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   content: { padding: 24, gap: 20 },
   intro: { fontSize: 16, lineHeight: 24 },
+  attribution: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 12, borderWidth: 1 },
+  attributionText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  attributionDomain: { fontWeight: '600' },
   issue: { padding: 18, borderRadius: 16, borderWidth: 1, gap: 12 },
   issueTitle: { fontSize: 19, fontWeight: '600' },
   message: { fontSize: 15, lineHeight: 22 },

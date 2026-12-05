@@ -5,6 +5,8 @@ import {
   canOpenRecipeOriginal,
   countUsableInstructions,
   getCookDraftPresentation,
+  getLinkedSiteAttribution,
+  getLinkedSiteDomain,
   getMissingQuantityLabel,
   getRecipeReviewDetails,
   getRecipeReviewLabel,
@@ -150,5 +152,35 @@ describe('recipe review presentation', () => {
     expect(canOpenRecipeOriginal('https://www.tiktok.com/@cook/video/123')).toBe(true);
     expect(canOpenRecipeOriginal('photo-upload')).toBe(false);
     expect(canOpenRecipeOriginal('manual://user-created')).toBe(false);
+  });
+
+  it('extracts and formats linked-site attribution and falls back cleanly when absent or invalid', () => {
+    const withSite = {
+      source: {
+        modalities: ['metadata', 'audio_transcript', 'linked_site'],
+        linkedSite: { domain: 'www.BudgetBytes.com.' },
+      },
+      assessment: { missingQuantityCount: 1 },
+    };
+    expect(getLinkedSiteDomain(withSite)).toBe('budgetbytes.com');
+    expect(getLinkedSiteAttribution(withSite)).toBe('Amounts filled from budgetbytes.com');
+    expect(getRecipeReviewDetails('needs_review', 1, withSite)?.sourceSummary).toBe(
+      'Checked caption and post details, spoken audio, and linked recipe site (budgetbytes.com).',
+    );
+
+    // Absent attribution (older API responses or posts without a linked site).
+    expect(getLinkedSiteDomain(null)).toBeNull();
+    expect(getLinkedSiteDomain(undefined)).toBeNull();
+    expect(getLinkedSiteDomain({ source: { modalities: ['metadata'] } })).toBeNull();
+    expect(getLinkedSiteAttribution({ source: { modalities: ['metadata'] } })).toBeNull();
+    expect(getRecipeReviewDetails('needs_review', 1, {
+      source: { modalities: ['metadata', 'linked_site'] },
+      assessment: { missingQuantityCount: 1 },
+    })?.sourceSummary).toBe('Checked caption and post details and linked recipe site.');
+
+    // Malformed / non-domain provenance values are ignored safely.
+    expect(getLinkedSiteDomain({ source: { linkedSite: { domain: 'https://evil.test/path' } } })).toBeNull();
+    expect(getLinkedSiteDomain({ source: { linkedSite: { domain: 'localhost' } } })).toBeNull();
+    expect(getLinkedSiteDomain({ source: { linkedSite: { domain: 'not a domain' } } })).toBeNull();
   });
 });

@@ -257,3 +257,46 @@ async def test_unexpected_fallback_errors_report_unavailable(monkeypatch, httpx_
     monkeypatch.setattr(website_module, "_impersonated_get", fake_get)
 
     assert await WebsiteService._fetch_html_with_error("https://example.com/r") == (None, "fetch_failed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "redirect_target",
+    [
+        "http://169.254.169.254/latest/meta-data",
+        "http://127.0.0.1:8000/internal",
+        "http://localhost/admin",
+        "file:///etc/passwd",
+        "ftp://example.com/recipe",
+    ],
+)
+async def test_get_with_safe_redirects_blocks_unsafe_redirect_targets(monkeypatch, redirect_target):
+    monkeypatch.setattr(
+        "app.services.website.PublicHTTPTransport",
+        lambda: httpx.MockTransport(
+            lambda request: httpx.Response(302, headers={"Location": redirect_target})
+        ),
+    )
+
+    assert await WebsiteService._fetch_html_with_final_url("https://example.com/short") == (
+        None,
+        None,
+        "invalid_url",
+    )
+
+
+@pytest.mark.asyncio
+async def test_browser_retry_preserves_final_url_after_redirect(monkeypatch, httpx_blocked):
+    FakeSession.reset([
+        FakeResponse(302, {"Location": "https://finalblog.example/recipes/shrimp"}),
+        FakeResponse(200, chunks=[b"<html>recipe</html>"]),
+    ])
+    monkeypatch.setattr(website_module, "PublicCurlSession", FakeSession)
+
+    html, final_url, error = await WebsiteService._fetch_html_with_final_url(
+        "https://short.example/shrimp"
+    )
+
+    assert error is None
+    assert html == "<html>recipe</html>"
+    assert final_url == "https://finalblog.example/recipes/shrimp"
