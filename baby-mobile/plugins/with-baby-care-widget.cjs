@@ -4,7 +4,9 @@ const { createRunOncePlugin, withBaseMod, withInfoPlist } = require("@expo/confi
 
 // Modeled on mobile/plugins/withHafaGroceryWidget.js. The target hosts the care widgets, the timer Live Activity
 // UI and their App Intents. Its IDs are Baby's own and never another app's.
-const TARGET_NAME = "HafaBabyCare";
+// The target's Swift module takes this name, so it must differ from the HafaBabyCare module pod: a shared name
+// makes the app's `import HafaBabyCare` find the extension and lose HafaBabyCareModule.
+const TARGET_NAME = "HafaBabyCareWidget";
 const BUNDLE_SUFFIX = ".care";
 // expo-share-intent already declares this group for the app and the share extension.
 const APP_GROUP = "group.com.shimizutechnology.hafababy";

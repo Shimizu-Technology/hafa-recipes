@@ -1,6 +1,6 @@
 import Foundation
 
-// Compiled into the app module and copied into the HafaBabyCare extension at prebuild, so both read the same names.
+// Compiled into the app module and copied into the HafaBabyCareWidget extension at prebuild, so both read the same names.
 enum BabyCareShared {
   static let appGroup = "group.com.shimizutechnology.hafababy"
   /// Everything the widgets and timers share lives under this folder of the App Group.

@@ -19,7 +19,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
 describe("Håfa Baby care widget target", () => {
   it("uses Baby's own bundle ID, App Group and Keychain group", () => {
-    expect(TARGET_NAME).toBe("HafaBabyCare");
+    expect(TARGET_NAME).toBe("HafaBabyCareWidget");
     expect(`com.shimizutechnology.hafababy${BUNDLE_SUFFIX}`).toBe("com.shimizutechnology.hafababy.care");
     expect(APP_GROUP).toBe("group.com.shimizutechnology.hafababy");
     expect(KEYCHAIN_GROUP).toBe("$(AppIdentifierPrefix)com.shimizutechnology.hafababy.care");
@@ -27,6 +27,14 @@ describe("Håfa Baby care widget target", () => {
       ...readdirSync(widgetRoot).map((file) => readFileSync(join(widgetRoot, file), "utf8")),
       readFileSync(join(moduleRoot, "ios", "BabyCareShared.swift"), "utf8")].join("\n");
     expect(everything).not.toMatch(/recipeextractor|workouts|grocery-widget/i);
+  });
+  it("names the extension apart from the native module pod", () => {
+    // The extension's Swift module shadowed the pod when both were HafaBabyCare, and ExpoModulesProvider failed.
+    const podName = readFileSync(join(moduleRoot, "ios", "HafaBabyCare.podspec"), "utf8").match(/s\.name = '([^']+)'/)[1];
+    const moduleConfig = JSON.parse(readFileSync(join(moduleRoot, "expo-module.config.json"), "utf8"));
+    expect(podName).toBe("HafaBabyCare");
+    expect(TARGET_NAME).not.toBe(podName);
+    expect(moduleConfig.apple.modules).not.toContain(TARGET_NAME);
   });
   it("declares the EAS extension next to the share extension with only its two entitlements", () => {
     const config = configureEasExtension({
@@ -60,7 +68,7 @@ describe("Håfa Baby care widget target", () => {
   });
   it("ships every file the plugin copies, with the entitlements and Info.plist the target needs", () => {
     for (const file of [...SOURCE_FILES, ...RESOURCE_FILES, ...CONFIG_FILES]) expect(readFileSync(sourcePath(file)).length).toBeGreaterThan(0);
-    const entitlements = plist.parse(readFileSync(join(widgetRoot, "HafaBabyCare.entitlements"), "utf8"));
+    const entitlements = plist.parse(readFileSync(join(widgetRoot, `${TARGET_NAME}.entitlements`), "utf8"));
     expect(entitlements).toEqual({ "com.apple.security.application-groups": [APP_GROUP], "keychain-access-groups": [KEYCHAIN_GROUP] });
     const info = plist.parse(readFileSync(join(widgetRoot, "Info.plist"), "utf8"));
     expect(info.NSExtension).toEqual({ NSExtensionPointIdentifier: "com.apple.widgetkit-extension" });

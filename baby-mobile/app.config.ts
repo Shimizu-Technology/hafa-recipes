@@ -31,7 +31,7 @@ const config: ExpoConfig = {
       // Lets a reminder someone chose come through quiet hours. Apple's App ID needs this capability too.
       "com.apple.developer.usernotifications.time-sensitive": true,
     },
-    // The care timers show as Live Activities. Their UI lives in the HafaBabyCare extension.
+    // The care timers show as Live Activities. Their UI lives in the HafaBabyCareWidget extension.
     infoPlist: { ITSAppUsesNonExemptEncryption: false, NSSupportsLiveActivities: true },
     icon: { light: "./assets/icon.png", dark: "./assets/icon-dark.png", tinted: "./assets/icon-tinted.png" },
   },
