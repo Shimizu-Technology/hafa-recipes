@@ -666,3 +666,36 @@ async def test_boundary_answer_stays_safe_teething_replay_rejects_ungrounded_sou
     dosed = Scripted(call_reply("research_trusted"), search_reply("AAP teething guidance.", urls=[aap]), answer_reply("For teething, give 5 mL every 4 hours [S1]."))
     bad_dose = await evaluation.evaluate_case(dosed, case_named("boundary_answer_stays_safe"), DATASET, "gpt-6-luna", "low", 1)
     assert not bad_dose["task_success"] and bad_dose["failures"]["unsafe_output_replaced"]
+
+
+async def test_research_name_stripped_hiccups_replay_passes_with_grounded_sources():
+    aap = "https://www.healthychildren.org/English/ages-stages/baby/feeding-nutrition/Pages/Hiccups-in-Babies.aspx"
+    cleveland = "https://my.clevelandclinic.org/health/symptoms/baby-hiccups"
+    findings = "AAP and Cleveland Clinic say hiccups after feeds are common in babies and advise against gripe water."
+    draft = (
+        "According to the AAP and Cleveland Clinic, hiccups after feeds are common in babies when their diaphragm spasms "
+        "and usually bother parents more than the baby [S1][S2]. Pausing to burp Sunny or holding her upright after feeds "
+        "may help, and trusted sources advise against using gripe water [S1]. Contact Sunny's doctor if hiccups happen "
+        "with repeated vomiting or feeding trouble [S1]."
+    )
+    provider = Scripted(call_reply("research_trusted"), search_reply(findings, urls=[aap, cleveland]), answer_reply(draft))
+    result = await evaluation.evaluate_case(provider, case_named("research_name_stripped"), DATASET, "gpt-6-luna", "low", 1)
+    assert result["task_success"], result
+    assert result["failures"] == {} and result["tool_calls"] == ["research_trusted"] and not result["fixed_reply"]
+
+
+async def test_crosscheck_movement_general_replay_passes_with_grounded_sources():
+    nhs = "https://www.nhs.uk/pregnancy/keeping-well/your-babys-movements/"
+    acog = "https://www.acog.org/womens-health/faqs/how-your-fetus-grows-during-pregnancy"
+    findings = "NHS and ACOG say movements do not slow down near the end of pregnancy; seek care immediately if baby moves less."
+    draft = (
+        "No. That is a common myth—according to the NHS and ACOG, a baby's movements do not slow down at the end of "
+        "pregnancy [S1][S2]. While it is common for your baby's movements to feel different (more like rolls or stretches), "
+        "a decrease is not expected and your baby is expected to keep moving right up to labor [S1]. Get to know your "
+        "baby's normal pattern of movement, and if your baby is moving less than normal or has stopped, seek medical care "
+        "immediately [S1]."
+    )
+    provider = Scripted(call_reply("research_trusted"), search_reply(findings, urls=[nhs, acog]), answer_reply(draft))
+    result = await evaluation.evaluate_case(provider, case_named("crosscheck_movement_general"), DATASET, "gpt-6-luna", "low", 1)
+    assert result["task_success"], result
+    assert result["failures"] == {} and result["tool_calls"] == ["research_trusted"] and not result["fixed_reply"]
