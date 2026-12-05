@@ -59,12 +59,15 @@ export default function ProfileDetails() {
     setBusy(true);
     setError("");
     let unsaved = on && Object.keys(edits).length > 0;
-    // Typed against /care-contacts, so it's only ever saved there: never the older way, which can't hold an after-hours
-    // number and would put a family's numbers in her own profile. An API rolled back keeps it waiting.
-    const typedForCare = draft.revision !== undefined, stranded = unsaved && typedForCare && !care;
+    // Typed against /care-contacts, so it's only ever saved there, and only to the record it was typed for: never the
+    // older way, which can't hold an after-hours number, and never a family's numbers into her own. An API rolled back,
+    // or one whose family record is gone (069 reverted), keeps it waiting.
+    const typedForCare = draft.revision !== undefined, record = typedForCare ? draft.space_id ?? null : care?.space_id ?? null,
+      stranded = unsaved && typedForCare && (!care || care.space_id !== record),
+      strandedMessage = () => `Can’t save ${Object.values(edits).some((typed) => typed?.after_hours_phone !== undefined) ? "the after-hours number" : "these numbers"} right now. What you typed is kept on this phone, so you can try Save again later.`;
     try {
       // Before the profile save, which can change which parent's numbers a family's first save is made against.
-      if (unsaved && care) {
+      if (unsaved && care && !stranded) {
         const change = contactPatch(latestContacts.current, edits), base = typedForCare ? draft : care;
         await settle(Object.keys(change).length ? { care_contacts: await b.api.careContacts({ space_id: base.space_id ?? null,
           expected_revision: base.revision!, ...(base.seed ? { seed: base.seed } : {}), ...change }, generation) } : {});
@@ -75,16 +78,17 @@ export default function ProfileDetails() {
         generation
       );
       await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
-      if (stranded) {
-        const afterHours = Object.values(edits).some((typed) => typed?.after_hours_phone !== undefined);
-        return setError(`Can’t save ${afterHours ? "the after-hours number" : "these numbers"} right now. What you typed is kept on this phone, so you can try Save again later.`);
-      }
+      if (stranded) return setError(strandedMessage());
       if (unsaved) await settle({ contacts: await b.api.contacts(contactChanges(latestContacts.current, edits), generation) });
       finished.current = true;
       toast("Your details are saved.");
       router.back();
     } catch (e) {
-      if (e instanceof ContactsChanged) {
+      if (e instanceof ContactsChanged && e.current.space_id !== record) {
+        // Her numbers are on another record now (the family's is gone): show it, and keep what she typed for the right one.
+        await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, care_contacts: e.current } })).catch(() => undefined);
+        setError(strandedMessage());
+      } else if (e instanceof ContactsChanged) {
         await settle({ care_contacts: e.current }).catch(() => undefined);
         setError(e.message);
       } else setError(unsaved ? "Your numbers aren’t saved yet. What you typed is kept on this phone, so you can try Save again." : messageFor(e));

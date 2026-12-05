@@ -159,6 +159,30 @@ it("keeps an after-hours draft when a refresh from an API rolled back stops offe
   expect(f.careContacts.mock.calls[0][0]).toEqual({ space_id: "f", expected_revision: 4, doctor: { after_hours_phone: "671-555-0188" } });
   expect(f.draft).toBeUndefined();
 });
+it("keeps a family draft when 069 is reverted and the 409 points at her own record, and never sends it there", async () => {
+  await open(familys(4));
+  await type(3, "671-555-0188");
+  const own = { space_id: null, revision: 0, shared: false, contacts: { doctor: { name: "Leon's own", phone: "671-555-0122" } }, seed: "own" };
+  f.careContacts.mockRejectedValue(new f.ContactsChanged(own));
+  await save();
+  expect(notice()).toContain("Can’t save the after-hours number right now");
+  expect(f.boot.care_contacts).toEqual(own);
+  expect(f.back).not.toHaveBeenCalled();
+  expect(fields()[3].props.value).toBe("671-555-0188");
+  // Saving again doesn't send the family's draft to her own record.
+  await save();
+  expect(f.careContacts).toHaveBeenCalledTimes(1);
+  expect(f.contacts).not.toHaveBeenCalled();
+  await act(async () => unmount());
+  expect(f.draft).toMatchObject({ space_id: "f", revision: 4, edits: { doctor: { after_hours_phone: "671-555-0188" } } });
+  // 069 back: it goes to the family's record, against the revision it was typed on.
+  f.boot = { ...f.boot, ...familys(4) };
+  f.careContacts.mockReset().mockResolvedValue({ space_id: "f", revision: 5, shared: true, contacts: {} });
+  await act(async () => render());
+  await save();
+  expect(f.careContacts.mock.calls[0][0]).toEqual({ space_id: "f", expected_revision: 4, doctor: { after_hours_phone: "671-555-0188" } });
+  expect(f.draft).toBeUndefined();
+});
 it("against an older API, offers no after-hours box and saves the way it always did", async () => {
   await open({ contacts: { doctor: { name: "Dr. Sheih", phone: "671-555-0100" } }, spaces: [{ id: "f", kind: "family", role: "parent" }] });
   expect(fields().map((n) => n.props.label)).not.toContain("After-hours or emergency phone (optional)");
