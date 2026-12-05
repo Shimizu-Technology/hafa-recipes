@@ -1398,6 +1398,14 @@ class BudgetedExtractorGuard:
 
         async def _instrumented_download_photo_images(slides, *p_args, **p_kwargs):
             guard.stage_channel.record("photo_slide_download", "started")
+            # The production downloader reads up to 35 slides; enforce the runtime ceiling here
+            # so estimate, guard and dispatch share it, and report omitted slides.
+            slide_cap = cfg.max_slide_count if cfg is not None else None
+            if slide_cap is not None and slides and len(slides) > slide_cap:
+                guard.stage_channel.record(
+                    "photo_slide_download", "capped", error_code="PHOTO_SLIDES_CAPPED"
+                )
+                slides = list(slides)[:slide_cap]
             try:
                 downloaded, notes = await real_download_photo_images(slides, *p_args, **p_kwargs)
             except _BudgetStopSignal:

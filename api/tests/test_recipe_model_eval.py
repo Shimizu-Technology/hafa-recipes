@@ -1629,3 +1629,24 @@ async def test_real_import_preflight_baseline_label_output_fingerprint_and_env_p
         _runtime_config_from_args(parsed)
     parsed_override = argparse.Namespace(**{**vars(parsed), "max_frame_count": 7})
     assert _runtime_config_from_args(parsed_override).max_frame_count == 7
+
+
+@pytest.mark.asyncio
+async def test_slideshow_download_capped_at_runtime_ceiling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from app.services import photo_posts
+
+    ledger = _init_ledger(tmp_path / "slide-cap.json")
+    cfg = RealImportRuntimeConfig(max_slide_count=8, video_frame_extraction_enabled=False)
+    guard = BudgetedExtractorGuard(ledger, run_id="r-slide-cap", runtime_config=cfg)
+    received: list[int] = []
+
+    async def fake_download_photo_images(slides, *args, **kwargs):
+        received.append(len(slides))
+        return [(i, "ZmFrZQ==") for i in range(len(slides))], []
+
+    monkeypatch.setattr(photo_posts, "download_photo_images", fake_download_photo_images)
+    with guard.patch_services():
+        downloaded, _notes = await photo_posts.download_photo_images([[f"u{i}"] for i in range(9)])
+    assert received == [8]
+    assert len(downloaded) == 8
+    assert any(e.get("error_code") == "PHOTO_SLIDES_CAPPED" for e in guard.stage_channel.events())
