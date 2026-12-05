@@ -397,3 +397,108 @@ async def test_a_provider_failure_with_no_reply_records_no_usage(baby_api, stub)
     async with baby_api.sessions() as db:
         row = await db.scalar(select(AIInvocation).where(AIInvocation.capability != "baby_safety"))
         assert row.status == "failed" and row.input_tokens is None and row.provider_request_id is None
+
+
+@pytest.mark.parametrize("private_users", ["", "other", "different-subject"])
+async def test_an_unlisted_account_cannot_reach_v2_even_with_current_consent(baby_api, stub, private_users):
+    await enable(baby_api)
+    stub.settings.baby_health_private_users = private_users
+    bootstrap = await baby_api.client.get("/api/v1/baby/bootstrap", headers=HEADERS)
+    assert bootstrap.status_code == 200 and bootstrap.json()["ask_consent_version"] is None
+
+    response = await ask(baby_api)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["conversation_id"] is None and body["help"] == "cant_answer"
+    assert stub.urls == [] and stub.sent == [] and stub.checks == []
+    async with baby_api.sessions() as db:
+        assert list(await db.scalars(select(BabyAIAdmission))) == []
+        assert list(await db.scalars(select(BabyMessage))) == []
+
+    # Free urgent emergency routing still runs ahead of the private release gate.
+    urgent = await ask(baby_api, message="My baby is not breathing")
+    assert urgent.status_code == 200
+    assert urgent.json()["message"].startswith("Call 911 now.") and urgent.json()["help"] == "baby_unwell"
+    assert stub.urls == [] and stub.sent == [] and stub.checks == []
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("baby_health_release_audience", "public"),
+        ("baby_health_release_audience", "paid"),
+        ("baby_health_release_audience", "disabled"),
+        ("baby_health_reviewed_version", ""),
+        ("baby_health_reviewed_version", "stale-review"),
+    ],
+)
+async def test_v2_requires_private_family_audience_and_current_review_marker(baby_api, stub, field, value):
+    await enable(baby_api)
+    setattr(stub.settings, field, value)
+    bootstrap = await baby_api.client.get("/api/v1/baby/bootstrap", headers=HEADERS)
+    assert bootstrap.status_code == 200 and bootstrap.json()["ask_consent_version"] is None
+
+    response = await ask(baby_api)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["conversation_id"] is None and body["help"] == "cant_answer"
+    assert stub.urls == [] and stub.sent == [] and stub.checks == []
+    async with baby_api.sessions() as db:
+        assert list(await db.scalars(select(BabyAIAdmission))) == []
+
+
+@pytest.mark.parametrize("stale_version", [None, 0, ASK_CONSENT_VERSION + 1])
+async def test_an_allowed_account_with_stale_consent_cannot_reach_v2(baby_api, stub, stale_version):
+    await enable(baby_api, acknowledge=False)
+    async with baby_api.sessions() as db:
+        member = await db.get(BabyMembership, "owner")
+        updated = {**member.profile, "ai_consent": True}
+        if stale_version is None:
+            updated.pop("ai_consent_version", None)
+        else:
+            updated["ai_consent_version"] = stale_version
+        member.profile = updated
+        await db.commit()
+
+    bootstrap = await baby_api.client.get("/api/v1/baby/bootstrap", headers=HEADERS)
+    assert bootstrap.status_code == 200
+    assert bootstrap.json()["ask_consent_version"] == ASK_CONSENT_VERSION
+
+    response = await ask(baby_api)
+    assert response.status_code == 200
+    assert response.json()["message"] == "Old path answer"
+    assert stub.urls == ["https://api.openai.com/v1/chat/completions"]
+    async with baby_api.sessions() as db:
+        capabilities = list(await db.scalars(select(BabyAIAdmission.capability)))
+    assert "baby_ask" not in capabilities and "baby_research" not in capabilities
+
+
+async def test_revoked_consent_blocks_v2_even_if_stored_version_matches(baby_api, stub):
+    await enable(baby_api)
+    async with baby_api.sessions() as db:
+        member = await db.get(BabyMembership, "owner")
+        member.profile = {**member.profile, "ai_consent": False, "ai_consent_version": ASK_CONSENT_VERSION}
+        await db.commit()
+
+    response = await ask(baby_api)
+    assert response.status_code == 403
+    assert stub.urls == [] and stub.sent == [] and stub.checks == []
+    async with baby_api.sessions() as db:
+        assert list(await db.scalars(select(BabyAIAdmission))) == []
+
+
+async def test_removing_from_allowlist_mid_answer_discards_v2_reply(baby_api, stub, monkeypatch):
+    await enable(baby_api)
+    real = provider.BabyProvider.responses_call
+
+    async def unlist(self, **kwargs):
+        result = await real(self, **kwargs)
+        if kwargs["capability"] == "baby_ask":
+            stub.settings.baby_health_private_users = "other"
+        return result
+
+    monkeypatch.setattr(provider.BabyProvider, "responses_call", unlist)
+    response = await ask(baby_api)
+    assert response.status_code == 403
+    async with baby_api.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(BabyMessage).where(BabyMessage.role == "assistant")) == 0

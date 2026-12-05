@@ -809,3 +809,56 @@ global SSL override. This is automated acceptance, not native UI acceptance.
 That isolated native build never reached a health screen; its requested R5 matrix
 dimensions and cold relaunch were blocked/not run, before Leon's later acceptance.
 No merge, production setting change or flag change was performed by this worker.
+
+### December 5: private-family Ask release prep (#807, part 1)
+
+Final safety, disclosure, and release-gate audit on `main` (`7f473860`, including
+#806 diaper-totals answers in PR #852 and #805 teething/safety-floor fixes in PR #853):
+
+- **Gate audit (API + app):** Ask V2 requires all five gates together across
+  `ask_gate.py`, `router.py`, `chat.py`, `budget.py`, and `baby-mobile`:
+  1. enable flag (`BABY_ASK_V2_ENABLED`);
+  2. private family audience (`BABY_HEALTH_RELEASE_AUDIENCE=private_family`,
+     normalizing `private-family`, defaulting to `public`, mapping invalid/empty
+     to `disabled`; mobile `app.config.ts` + `lib/health-release.cjs` keep
+     `production`/`public`/unset fail-closed);
+  3. current review marker (`BABY_HEALTH_REVIEWED_VERSION == HEALTH_REVIEW_VERSION`);
+  4. stable application-user allowlist (`BABY_HEALTH_PRIVATE_USERS` checked against
+     `AppUser.id`, never Clerk subject; empty denies everyone);
+  5. current per-user consent (`ai_consent == True` and `ai_consent_version == ASK_CONSENT_VERSION`),
+     rechecked on entry, before every tool read and provider call, and before final publication.
+  Free urgent emergency routing remains ahead of the private release gate, consent, and budget.
+- **Version decision — no bump required:**
+  - Keep `ASK_CONSENT_VERSION = 1`. Neither #806 (aggregated diaper `color_counts`
+    and `texture_counts` from Baby care logs already covered by `ASK_CONSENT_BODY`)
+    nor #805 (general-info prompt and code safety-floor refinements) changes the AI
+    provider (OpenAI), web-search disclosure, family/personal journal boundaries, or
+    Recipes/Workouts exclusion. App copy (`baby-mobile/lib/ai-consent.ts`, `privacy.tsx`,
+    `privacy-data.tsx`) stays aligned.
+  - Keep `HEALTH_REVIEW_VERSION = "baby-health-2026-11-07-m1-m8"`. Neither #806
+    (factual counts only, no thresholds or verdicts, consistent with
+    `medical/AGENT_REVIEW_2026-11-07.md` G6 and B1–B6) nor #805 (restoring general
+    teething education while tightening topical/oral-care dose and normalcy floors,
+    with no changes to fixed urgent replies or bundled clinical wording) invalidates
+    the November 7 private-family review marker. Keeping the marker also avoids
+    breaking production legacy Ask on auto-deploy before Render env changes.
+- **Zero-call verification (throwaway PG16, no production or shared DB):**
+  - Added end-to-end HTTP tests in `api/tests/test_baby_ask_v2.py` covering unlisted
+    accounts (empty list, other user, Clerk subject), missing/stale review marker,
+    wrong audience, stale/revoked consent, and mid-flight allowlist removal.
+  - Passing zero-call suites on the final head:
+    - `BABY_FAMILY_ENABLED=false`: 296 passed (consent, V2 gates, admission, review
+      regressions, conversations, request shape, tools, stats) + 1,738 passed (safety,
+      grounded-source research, safety checks, old-path check, medical cross-check,
+      mixed urgent, urgent recheck, Ask eval stubs, safety-check eval, context, retry,
+      rollback).
+    - `BABY_FAMILY_ENABLED=true`: 313 passed (consent, V2 gates, admission, review
+      regressions, tools, grounded-source research).
+- **Prepared paid V2 eval (not run):**
+  - Exact command (dry-run verified, zero paid calls):
+    `PYTHONPATH="$PWD/api" uv run --project "$PWD/api" python api/evals/run_chat_model_eval.py --dataset api/evals/golden/baby_ask_v1.json --models gpt-6-luna --reasoning-effort low --runs-per-case 1 --check-model gpt-6-luna --confirm-cost-usd 3`
+  - `estimate_run` for all 59 cases (`gpt-6-luna`, research defaulting to `gpt-6-luna`,
+    check `gpt-6-luna`, `runs_per_case=1`): **typical $0.21**, **heavy scenario (upper) $1.27**,
+    inside the approved **$3.00** hard cap.
+  - Waiting on the lead and Leon's API key decision before running. No production
+    flags were changed; `BABY_ASK_V2_ENABLED` stays off in production.
