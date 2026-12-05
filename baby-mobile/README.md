@@ -3,7 +3,8 @@
 Private pregnancy and baby companion for Kami, with each account owning its own
 sources, journal, care history and routines. Uses the shared Håfa API, Clerk
 identity and a separate native bundle. Product/acceptance contract:
-[ROADMAP](../docs/hafa-baby/ROADMAP.md).
+[ROADMAP](../docs/hafa-baby/ROADMAP.md). Features left out on purpose:
+[DELIBERATE-EXCLUSIONS](../docs/hafa-baby/DELIBERATE-EXCLUSIONS.md).
 
 Copy `.env.example` to an ignored `.env.local` and use the configured development
 Clerk instance and isolated local API. `npm ci`, then `npm start -- --dev-client

@@ -2,6 +2,7 @@
 
 Owner: Leon. Primary user: Kami. Implementation authorized October 20, 2026.
 Baseline: `cabe9fe` on shared API main; Recipes and Workouts remain compatible.
+Left out on purpose: [DELIBERATE-EXCLUSIONS](./DELIBERATE-EXCLUSIONS.md).
 
 ## Complete first release
 
