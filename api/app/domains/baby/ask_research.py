@@ -269,7 +269,9 @@ async def research_for(provider, count, *, query, model=None, effort=None):
 
 
 REF = r"\[(S\d+)\]"
-LINK = re.compile(r"\[(?P<label>[^\]]*)\]\((?P<url>https?://[^)\s]+)\)|https?://[^\s)\]>\"']+")
+LINK = re.compile(r"\[(?P<label>[^\]]*)\]\((?P<url>https?://[^)\s]+)\)|https?://[^\s)\]>\"']+", re.I)
+# The app makes any written-out web address tappable (any case), so none may survive in a label.
+LABEL_URL = re.compile(r"https?://[^\s)\]>\"']+", re.I)
 
 
 def invented_refs(message, offered):
@@ -288,10 +290,11 @@ def checked_answer(message, offered):
     def link(match):
         url = match.group("url") or match.group(0)
         cleaned = clean_url(url) if domain_of(url) else None
+        label = LABEL_URL.sub("", match.group("label") or "").strip()
         if cleaned in {source["url"] for source in chosen}:
             # Show the offered link itself, never the model's spelling of it.
-            return f"[{match.group('label')}]({cleaned})" if match.group("url") else cleaned
-        return match.group("label") or ""
+            return f"[{label or domain_of(cleaned)}]({cleaned})" if match.group("url") else cleaned
+        return label
 
     message = LINK.sub(link, message)
     message = re.sub(r"\[(S\d+)\]", lambda match: match.group(0) if match.group(1) in refs else "", message)

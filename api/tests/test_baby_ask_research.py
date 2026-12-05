@@ -1,6 +1,7 @@
 """Web research: what leaves, what comes back, and what happens when search is down."""
 
 import json
+import re
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -648,3 +649,23 @@ def test_an_answer_shows_the_offered_cdc_link_not_the_referrer_spelling():
     assert "CDC_AAref_Val" not in message and "utm_source" not in message
     assert "https://www.cdc.gov/mental-health/living-with/ or [CDC](https://www.cdc.gov/mental-health/living-with/)" in message
     assert sources == offered
+
+
+@pytest.mark.parametrize("label", [
+    "https://evil.example/x",
+    f"see {CDC_WITH_REFERRER}",
+    "HTTPS://EVIL.EXAMPLE/y",
+])
+def test_a_link_label_cannot_carry_a_tappable_address(label):
+    offered = [{"url": "https://www.cdc.gov/mental-health/living-with/", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
+    matched, _ = checked_answer(f"Breaks help [S1] [{label}](https://www.cdc.gov/mental-health/living-with/).", offered)
+    unmatched, _ = checked_answer(f"Breaks help [S1] [{label}](https://evil.example/z).", offered)
+    for message in (matched, unmatched):
+        assert not re.search(r"https?://(?!www\.cdc\.gov/mental-health/living-with/\))", message, re.I), message
+        assert "evil.example" not in message.lower() and "CDC_AAref_Val" not in message
+
+
+def test_an_uppercase_bare_link_is_judged_like_any_other():
+    offered = [{"url": "https://www.cdc.gov/mental-health/living-with/", "ref": "S1", "title": "CDC", "domain": "www.cdc.gov"}]
+    message, _ = checked_answer("Breaks help [S1]. HTTPS://EVIL.EXAMPLE/x", offered)
+    assert "evil" not in message.lower()
