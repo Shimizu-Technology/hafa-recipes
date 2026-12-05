@@ -376,3 +376,10 @@ Renewed exceptions in `mobile/scripts/audit-policy.mjs` (same **2027-01-15T00:00
 Reviewed mobile lock SHA-256: `0ecb2fc72e88786219224ee5ab11e26993a760d0b43e36c700f15b604c4ed5d2`.
 Fresh audit: 25 inherited findings, 14 reviewed upstream advisories, 0 critical, 0 unexpected.
 Because `mobile/` uses the `fingerprint` runtime version policy, this ships with the next Recipes native binary.
+
+### 2026-12-05: glob's minimatch 11.0.10
+
+`minimatch:1251593` ([GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w), low) hit `node_modules/glob/node_modules/minimatch` `11.0.8`. A lockfile-only update moves it to the patched `11.0.10` (still inside glob's `^11.0.5`), and the reviewed minimatch tree in `mobile/scripts/audit-policy.mjs` now pins that version and integrity. The `10.2.6` copy under `@expo/fingerprint` and its two exceptions are unchanged.
+
+Reviewed mobile lock SHA-256: `89428999395f20251a5eda605859b02650dab81b4072466cd46cb75cf9f5e3db`.
+Fresh audit: 23 inherited findings, 14 reviewed upstream advisories, 0 critical, 0 unexpected.
