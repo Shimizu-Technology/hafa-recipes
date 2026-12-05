@@ -106,26 +106,7 @@ function copyWidgetFiles(platformProjectRoot) {
   fs.copyFileSync(path.join(sharedRoot, SHARED_SOURCE), path.join(destination, SHARED_SOURCE));
 }
 
-function addWidgetTarget(project, { platformProjectRoot, bundleIdentifier, buildNumber, version }) {
-  copyWidgetFiles(platformProjectRoot);
-  const group = project.addPbxGroup([...SOURCE_FILES, ...CONFIG_FILES], TARGET_NAME, TARGET_NAME);
-  const groups = project.hash.project.objects.PBXGroup;
-  for (const key of Object.keys(groups)) {
-    const candidate = groups[key];
-    if (typeof candidate === "object" && candidate && candidate.name === undefined && candidate.path === undefined)
-      project.addToPbxGroup(group.uuid, key);
-  }
-  const objects = project.hash.project.objects;
-  objects.PBXTargetDependency ??= {};
-  objects.PBXContainerItemProxy ??= {};
-  const target = project.addTarget(TARGET_NAME, "app_extension", TARGET_NAME);
-  project.addBuildPhase(SOURCE_FILES, "PBXSourcesBuildPhase", "Sources", target.uuid);
-  const resourcesPhase = project.addBuildPhase([], "PBXResourcesBuildPhase", "Resources", target.uuid);
-  // The share extension has a PrivacyInfo.xcprivacy too. A target-scoped reference keeps node-xcode from reusing
-  // that one by basename.
-  for (const file of RESOURCE_FILES) addTargetResource(project, group, resourcesPhase, file);
-  project.addBuildPhase([], "PBXFrameworksBuildPhase", "Frameworks", target.uuid);
-
+function applyTargetBuildSettings(project, { bundleIdentifier, buildNumber, version }) {
   const developmentTeam = findDevelopmentTeam(project);
   for (const entry of Object.values(project.pbxXCBuildConfigurationSection())) {
     const settings = entry?.buildSettings;
@@ -146,10 +127,42 @@ function addWidgetTarget(project, { platformProjectRoot, bundleIdentifier, build
     settings.TARGETED_DEVICE_FAMILY = '"1"';
     if (developmentTeam) settings.DEVELOPMENT_TEAM = developmentTeam;
   }
+  return developmentTeam;
+}
+
+function addWidgetTarget(project, { platformProjectRoot, ...buildInfo }) {
+  copyWidgetFiles(platformProjectRoot);
+  const group = project.addPbxGroup([...SOURCE_FILES, ...CONFIG_FILES], TARGET_NAME, TARGET_NAME);
+  const groups = project.hash.project.objects.PBXGroup;
+  for (const key of Object.keys(groups)) {
+    const candidate = groups[key];
+    if (typeof candidate === "object" && candidate && candidate.name === undefined && candidate.path === undefined)
+      project.addToPbxGroup(group.uuid, key);
+  }
+  const objects = project.hash.project.objects;
+  objects.PBXTargetDependency ??= {};
+  objects.PBXContainerItemProxy ??= {};
+  const target = project.addTarget(TARGET_NAME, "app_extension", TARGET_NAME);
+  project.addBuildPhase(SOURCE_FILES, "PBXSourcesBuildPhase", "Sources", target.uuid);
+  const resourcesPhase = project.addBuildPhase([], "PBXResourcesBuildPhase", "Resources", target.uuid);
+  // The share extension has a PrivacyInfo.xcprivacy too. A target-scoped reference keeps node-xcode from reusing
+  // that one by basename.
+  for (const file of RESOURCE_FILES) addTargetResource(project, group, resourcesPhase, file);
+  project.addBuildPhase([], "PBXFrameworksBuildPhase", "Frameworks", target.uuid);
+
+  const developmentTeam = applyTargetBuildSettings(project, buildInfo);
   if (developmentTeam) {
     project.addTargetAttribute("DevelopmentTeam", developmentTeam);
     project.addTargetAttribute("DevelopmentTeam", developmentTeam, target);
   }
+}
+
+function updateWidgetTarget(project, options) {
+  // node-xcode names a new target in quotes, and only CocoaPods rewrites it without them.
+  if (!project.pbxTargetByName(TARGET_NAME) && !project.pbxTargetByName(`"${TARGET_NAME}"`)) return addWidgetTarget(project, options);
+  // An in-place run without --clean keeps the target, so refresh its Swift and its version and build number.
+  copyWidgetFiles(options.platformProjectRoot);
+  applyTargetBuildSettings(project, options);
 }
 
 function withWidgetTarget(config) {
@@ -160,12 +173,7 @@ function withWidgetTarget(config) {
     isProvider: false,
     action: async (mod) => {
       mod = await mod.modRequest.nextMod(mod);
-      // Keep the copied Swift current even when the target already exists (an in-place run without --clean).
-      if (mod.modResults.pbxTargetByName(TARGET_NAME)) {
-        copyWidgetFiles(mod.modRequest.platformProjectRoot);
-        return mod;
-      }
-      addWidgetTarget(mod.modResults, {
+      updateWidgetTarget(mod.modResults, {
         platformProjectRoot: mod.modRequest.platformProjectRoot,
         bundleIdentifier: `${mod.ios.bundleIdentifier}${BUNDLE_SUFFIX}`,
         buildNumber: mod.ios.buildNumber ?? "1",
@@ -193,5 +201,6 @@ plugin._testing = {
   TARGET_NAME,
   configureEasExtension,
   mainAppKeychainGroups,
+  updateWidgetTarget,
 };
 module.exports = plugin;

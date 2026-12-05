@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -8,14 +8,46 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 const plist = require("@expo/plist").default;
+const { IOSConfig } = require("@expo/config-plugins");
 const plugin = require("./with-baby-care-widget.cjs");
-const { APP_GROUP, BUNDLE_SUFFIX, CONFIG_FILES, KEYCHAIN_GROUP, RESOURCE_FILES, SOURCE_FILES, TARGET_NAME, configureEasExtension, mainAppKeychainGroups } =
+const { APP_GROUP, BUNDLE_SUFFIX, CONFIG_FILES, KEYCHAIN_GROUP, RESOURCE_FILES, SOURCE_FILES, TARGET_NAME, configureEasExtension, mainAppKeychainGroups,
+  updateWidgetTarget } =
   plugin._testing;
 const widgetRoot = fileURLToPath(new URL("../widget/ios/", import.meta.url));
 const moduleRoot = fileURLToPath(new URL("../modules/hafa-baby-care/", import.meta.url));
 const sourcePath = (file) => (file === "BabyCareShared.swift" ? join(moduleRoot, "ios", file) : join(widgetRoot, file));
 const shareGroup = "$(AppIdentifierPrefix)com.shimizutechnology.hafababy.share";
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
+
+// The smallest project node-xcode can add an extension to: the app target, its project and the empty sections it writes into.
+const sections = ["PBXBuildFile", "PBXCopyFilesBuildPhase", "PBXFileReference", "PBXFrameworksBuildPhase", "PBXResourcesBuildPhase", "PBXSourcesBuildPhase"];
+const emptyProject = `// !$*UTF8*$!
+{ archiveVersion = 1; classes = { }; objectVersion = 54;
+  objects = {
+${sections.map((name) => `/* Begin ${name} section */\n/* End ${name} section */`).join("\n")}
+/* Begin PBXGroup section */
+    A00000000000000000000001 = { isa = PBXGroup; children = ( ); sourceTree = "<group>"; };
+/* End PBXGroup section */
+/* Begin PBXNativeTarget section */
+    A00000000000000000000004 = { isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000005; buildPhases = ( ); dependencies = ( ); name = App;
+      productName = App; productType = "com.apple.product-type.application"; };
+/* End PBXNativeTarget section */
+/* Begin PBXProject section */
+    A00000000000000000000000 = { isa = PBXProject; attributes = { TargetAttributes = { }; }; buildConfigurationList = A00000000000000000000002;
+      compatibilityVersion = "Xcode 12.0"; mainGroup = A00000000000000000000001; projectDirPath = ""; projectRoot = ""; targets = ( A00000000000000000000004 /* App */, ); };
+/* End PBXProject section */
+/* Begin XCBuildConfiguration section */
+    A00000000000000000000003 = { isa = XCBuildConfiguration; buildSettings = { }; name = Debug; };
+    A00000000000000000000006 = { isa = XCBuildConfiguration; buildSettings = { DEVELOPMENT_TEAM = TEAM123; PRODUCT_NAME = App; }; name = Debug; };
+/* End XCBuildConfiguration section */
+/* Begin XCConfigurationList section */
+    A00000000000000000000002 = { isa = XCConfigurationList; buildConfigurations = ( A00000000000000000000003 /* Debug */, ); defaultConfigurationName = Debug; };
+    A00000000000000000000005 = { isa = XCConfigurationList; buildConfigurations = ( A00000000000000000000006 /* Debug */, ); defaultConfigurationName = Debug; };
+/* End XCConfigurationList section */
+  };
+  rootObject = A00000000000000000000000;
+}
+`;
 
 describe("Håfa Baby care widget target", () => {
   it("uses Baby's own bundle ID, App Group and Keychain group", () => {
@@ -65,6 +97,37 @@ describe("Håfa Baby care widget target", () => {
     expect(mainAppKeychainGroups([KEYCHAIN_GROUP, shareGroup])).toEqual([shareGroup, KEYCHAIN_GROUP]);
     expect(() => mainAppKeychainGroups(undefined)).toThrow(/own Keychain group must come first/);
     expect(() => mainAppKeychainGroups([KEYCHAIN_GROUP])).toThrow(/own Keychain group must come first/);
+  });
+  it("refreshes the version and build number when the target already exists", () => {
+    // A prebuild without --clean keeps the target, and used to keep its old MARKETING_VERSION and CURRENT_PROJECT_VERSION.
+    const directory = mkdtempSync(join(tmpdir(), "Håfa care target "));
+    try {
+      const platformProjectRoot = join(directory, "ios");
+      const projectFile = join(platformProjectRoot, "App.xcodeproj", "project.pbxproj");
+      mkdirSync(join(platformProjectRoot, "App.xcodeproj"), { recursive: true });
+      writeFileSync(projectFile, emptyProject);
+      const options = { platformProjectRoot, bundleIdentifier: "com.shimizutechnology.hafababy.care", buildNumber: "7", version: "1.2.0" };
+      // Each prebuild reads the project from disk, runs the plugin and writes it back.
+      const prebuild = (overrides) => {
+        const project = IOSConfig.XcodeUtils.getPbxproj(directory);
+        updateWidgetTarget(project, { ...options, ...overrides });
+        writeFileSync(projectFile, project.writeSync());
+        return project;
+      };
+      const versions = (project) => Object.values(project.pbxXCBuildConfigurationSection())
+        .map((entry) => entry?.buildSettings).filter((settings) => settings?.PRODUCT_NAME === `"${TARGET_NAME}"`)
+        .map(({ MARKETING_VERSION, CURRENT_PROJECT_VERSION }) => [MARKETING_VERSION, CURRENT_PROJECT_VERSION]);
+      const targetNames = (project) => Object.values(project.pbxNativeTargetSection()).filter((target) => target?.isa)
+        .map((target) => target.name.replaceAll('"', ""));
+
+      expect(versions(prebuild())).toEqual([['"1.2.0"', '"7"'], ['"1.2.0"', '"7"']]);
+      const refreshed = prebuild({ buildNumber: "8", version: "1.3.0" });
+      expect(targetNames(refreshed)).toEqual(["App", TARGET_NAME]);
+      expect(versions(refreshed)).toEqual([['"1.3.0"', '"8"'], ['"1.3.0"', '"8"']]);
+      expect(readFileSync(join(platformProjectRoot, TARGET_NAME, "HafaBabyCareBundle.swift")).length).toBeGreaterThan(0);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
   it("ships every file the plugin copies, with the entitlements and Info.plist the target needs", () => {
     for (const file of [...SOURCE_FILES, ...RESOURCE_FILES, ...CONFIG_FILES]) expect(readFileSync(sourcePath(file)).length).toBeGreaterThan(0);
