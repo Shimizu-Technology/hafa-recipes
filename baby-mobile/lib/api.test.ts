@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { sourceRefusalMessages } from "./import-status";
-import { ApiError, createBabyApi } from "./api";
+import { ApiError, ContactsChanged, createBabyApi } from "./api";
 import { optimisticRecord } from "./models";
 const row = optimisticRecord({
   id: "record",
@@ -573,11 +573,40 @@ describe("a 409 that says where a row went", () => {
       .rejects.toMatchObject({ readiness: { phones: [{ id: "p" }] } });
     await expect(on(409, { detail: { code: "family_exit_required" } }).erase(1)).rejects.toMatchObject({ message: expect.stringContaining("Leave your family") });
   });
+  it("hands back the newest contacts when another phone saved them first", async () => {
+    const current = { code: "contacts_changed", space_id: "f", epoch: "e1", revision: 5, shared: true, contacts: { doctor: { phone: "671-555-0111" } } };
+    const failure = await on(409, { detail: current }).careContacts({ space_id: "f", expected_epoch: "e1", expected_revision: 4, doctor: { phone: "671-555-0100" } }, 1).catch((e) => e);
+    expect(failure).toBeInstanceOf(ContactsChanged);
+    expect(failure.current).toMatchObject({ epoch: "e1", revision: 5, contacts: { doctor: { phone: "671-555-0111" } } });
+  });
   it("leaves an ordinary conflict as it was", async () => {
     const failure = await on(409, { detail: "This entry changed" }).save(row, 1).catch((e) => e);
     expect(failure.status).toBe(409);
     expect(failure.moved).toBeUndefined();
     expect(failure.message).toMatch(/changed elsewhere/);
+  });
+});
+
+describe("the doctor and delivery contacts", () => {
+  it("name the record an older save's draft was typed for, so an API rolled forward since saves it only there", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ doctor: { phone: "671-555-0100" } })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await api.contacts({ doctor: { phone: "671-555-0100" } }, 1, "personal");
+    await api.contacts({ doctor: { phone: "671-555-0100" } }, 1, "f");
+    const sent = transport.mock.calls.map(([url, init]) => [String(url), (init!.headers as Record<string, string>)["X-Baby-Contacts-Destination"], JSON.parse(String(init!.body))]);
+    expect(sent).toEqual([
+      ["https://service.example/api/v1/baby/profile/contacts", "personal", { doctor: { phone: "671-555-0100" } }],
+      ["https://service.example/api/v1/baby/profile/contacts", "f", { doctor: { phone: "671-555-0100" } }],
+    ]);
+  });
+  it("send an after-hours number only to /care-contacts, which an API rolled back doesn't have, so it turns the save down", async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ detail: "Not Found" }, { status: 404 })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.careContacts({ space_id: null, expected_epoch: null, expected_revision: 0, doctor: { after_hours_phone: "671-555-0199" } }, 1)).rejects.toMatchObject({ status: 404 });
+    const [url, init] = transport.mock.calls[0];
+    expect(String(url)).toMatch(/\/baby\/care-contacts$/);
+    expect(init!.method).toBe("PATCH");
+    expect(JSON.parse(String(init!.body))).toEqual({ space_id: null, expected_epoch: null, expected_revision: 0, doctor: { after_hours_phone: "671-555-0199" } });
   });
 });
 
