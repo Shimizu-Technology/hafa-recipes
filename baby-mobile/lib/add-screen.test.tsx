@@ -98,7 +98,7 @@ describe("Add", () => {
     expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep",
       "Keep", ...keepItems.map((item) => item.label),
       "For Mia", "Pumping", "Medicine", "Temperature", "Growth", "Note", "Custom", "Shots", "Milestones",
-      "For you", "How I’m feeling", "My weight", "Blood pressure", "Vitamins & medicine", "What shows"]);
+      "For you", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "What shows"]);
   });
   it("makes Keep the same tiles, saying more to VoiceOver as a hint", async () => {
     setup([newborn]);
@@ -126,7 +126,7 @@ describe("Add", () => {
   it("while expecting, leaves feeds, diapers and sleep out, and has no empty heading", async () => {
     setup([expected]);
     await mount();
-    expect(shown()).toEqual(["Track", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "Vitamins & medicine",
+    expect(shown()).toEqual(["Track", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine",
       "Keep", ...keepItems.map((item) => item.label), "What shows"]);
   });
   it("brings in a tracker from another stage only when it's on, and What shows still has it", async () => {

@@ -41,7 +41,7 @@ export const trackers: readonly Tracker[] = [
   { id: "feeling", label: "How I’m feeling", icon: "happy-outline", kind: "custom", dataLabel: "How I'm feeling", defaultOn: expecting, offeredIn: both, about: "her", opens: "panel" },
   { id: "my_weight", label: "My weight", icon: "scale-outline", kind: "custom", dataLabel: "My weight", defaultOn: expecting, offeredIn: both, about: "her", opens: "panel" },
   { id: "blood_pressure", label: "Blood pressure", icon: "heart-outline", kind: "custom", dataLabel: "Blood pressure", defaultOn: expecting, offeredIn: both, about: "her", opens: "panel" },
-  { id: "vitamins", label: "Vitamins & medicine", icon: "nutrition-outline", kind: "custom", dataLabel: "Vitamins and medicine", defaultOn: expecting, offeredIn: both, about: "her", opens: "panel" },
+  { id: "vitamins", label: "My vitamins & medicine", icon: "nutrition-outline", kind: "custom", dataLabel: "Vitamins and medicine", defaultOn: expecting, offeredIn: both, about: "her", opens: "panel" },
   { id: "shot", label: "Shots", icon: "medkit-outline", kind: "custom", dataLabel: "Shot", defaultOn: none, offeredIn: born, about: "baby", opens: "/well-visits", detail: "Suggested visits, and the shots you record" },
   { id: "milestone", label: "Milestones", icon: "ribbon-outline", kind: "milestone", defaultOn: none, offeredIn: born, about: "baby", opens: "/milestones", detail: "CDC’s list, and your keepsakes" },
 ];

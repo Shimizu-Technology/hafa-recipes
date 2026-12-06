@@ -344,14 +344,16 @@ it.each(["", undefined, "A useful subtitle"])("keeps optional subtitle %j inside
 });
 
 
-it.each(["Today", "Tracker", "Saved", "Ask"])("leaves Add to the tab bar and shows %s's account as initials", async title => {
+it.each(["Today", "Tracker", "Saved", "Ask"])("leaves Add to the tab bar and shows Help and %s's account as initials", async title => {
   mock.baby = { ...mock.baby, state: { ...mock.baby.state, bootstrap: { profile: { display_name: "Kami Shimizu" } } } as any };
   await mount(<TabStack title={title} />);
   expect(mock.options).toEqual([]);
   const controls = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
-  expect(controls.map(c => c.props.accessibilityLabel)).toEqual(["Settings and profiles"]);
+  expect(controls.map(c => c.props.accessibilityLabel)).toEqual(["Help", "Settings and profiles"]);
   expect(renderer!.root.findAllByType("Text" as React.ElementType).map(node => node.props.children)).toEqual(["KS"]);
   await act(async () => controls[0].props.onPress());
+  expect(mock.push).toHaveBeenLastCalledWith("/help");
+  await act(async () => controls[1].props.onPress());
   expect(mock.push).toHaveBeenLastCalledWith("/settings");
 });
 it.each([["Kami", "K"], ["  kami  shimizu ", "KS"], ["Mary Jane Watson", "MW"], ["Éowyn", "É"], ["", ""], ["🍼", ""]])("reads initials from %j", (name, expected) => {

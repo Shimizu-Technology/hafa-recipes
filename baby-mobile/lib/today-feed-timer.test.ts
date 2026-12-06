@@ -267,8 +267,8 @@ it("leads with the pregnancy and saved tips while pregnant, then switches to car
   await act(async () => (find("Row", p => p.title === "Journal")[0].props.onPress as () => void)());
   expect(scope.push).toHaveBeenCalledWith(expect.objectContaining({ pathname: "/journal", params: expect.objectContaining({ filter: "all" }) }));
   scope.push.mockClear();
-  const order = renderer!.root.findAll((n) => ["PregnancyHero", "Row", "WeekDetails"].includes(String(n.type)) || String(n.props.accessibilityLabel) === "Vitamins & medicine").map((n) => String(n.type) === "Row" ? n.props.title : n.props.accessibilityLabel ?? String(n.type));
-  expect([...new Set(order)].slice(0, 4)).toEqual(["PregnancyHero", "Vitamins & medicine", "Baby’s here?", "WeekDetails"]);
+  const order = renderer!.root.findAll((n) => ["PregnancyHero", "Row", "WeekDetails"].includes(String(n.type)) || String(n.props.accessibilityLabel) === "My vitamins & medicine").map((n) => String(n.type) === "Row" ? n.props.title : n.props.accessibilityLabel ?? String(n.type));
+  expect([...new Set(order)].slice(0, 4)).toEqual(["PregnancyHero", "My vitamins & medicine", "Baby’s here?", "WeekDetails"]);
   await act(async () => (find("Row", p => p.title === "Baby’s here?")[0].props.onPress as () => void)());
   child.birth_date = "2026-11-02"; await render();
   expect(find("PregnancyHero", () => true)).toHaveLength(1);
@@ -475,7 +475,7 @@ describe("Today follows the trackers", () => {
     await render();
     const seen = renderer!.root.findAll((n) => ["PregnancyHero", "WeekDetails", "NextEvent", "TipSection"].includes(String(n.type)) || (String(n.type) === "Pressable" && !!n.props.accessibilityLabel))
       .map((n) => n.props.accessibilityLabel ?? String(n.type));
-    expect(seen).toEqual(["PregnancyHero", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "Vitamins & medicine", "WeekDetails", "NextEvent", "TipSection"]);
+    expect(seen).toEqual(["PregnancyHero", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "WeekDetails", "NextEvent", "TipSection"]);
   });
   it("takes a tracker off expecting Today when it's off, and adds one when it's on", async () => {
     expecting({ tracking: { expecting_my_weight: false, expecting_diaper: true } });
@@ -579,7 +579,7 @@ describe("Today follows the trackers", () => {
   it("offers what she'd log about herself while she's expecting", async () => {
     expecting();
     await render();
-    for (const label of ["How I’m feeling", "My weight", "Blood pressure", "Vitamins & medicine"]) expect(tiles()).toContain(label);
+    for (const label of ["How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine"]) expect(tiles()).toContain(label);
     expect(tiles()).not.toContain("Pumping");
   });
   it("leaves the docked log alone once the baby's here: these are off Today by default", async () => {

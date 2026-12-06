@@ -94,6 +94,7 @@ import Journal, { JournalContent } from "../app/journal";
 import RecordDetail from "../app/record/[id]";
 import { Grouped, Screen } from "../components/ui";
 import AskEntry from "../app/ask-entry";
+import AskTab from "../app/(tabs)/ask/index";
 import { ApiError } from "./api";
 import { emptyState, optimisticRecord } from "./models";
 import { getDockedFooterHeight } from "./bottom-overlay";
@@ -455,6 +456,13 @@ it("has no general scope chips on Ask, and keeps New chat beside History in ever
 });
 it("reaches Help from Ask's header, in one tap", async () => {
   await mount(<AskEntry />);
+  await press("Help");
+  expect(mock.stack.at(-1)).toBe("/help");
+});
+it("shows Help once on the Ask tab, where the shared tab header already leads with it", async () => {
+  await mount(<AskTab />);
+  const helps = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).filter(n => n.props.accessibilityLabel === "Help");
+  expect(helps).toHaveLength(1);
   await press("Help");
   expect(mock.stack.at(-1)).toBe("/help");
 });

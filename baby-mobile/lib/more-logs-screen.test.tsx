@@ -128,11 +128,11 @@ it("offers each stage its own trackers, from the list", async () => {
   setup();
   await mount();
   // Hers stay available after the birth, after the baby's.
-  expect(labels()).toEqual(["Pumping", "Medicine", "Temperature", "Growth", "Note", "Custom", "How I’m feeling", "My weight", "Blood pressure", "Vitamins & medicine"]);
+  expect(labels()).toEqual(["Pumping", "Medicine", "Temperature", "Growth", "Note", "Custom", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine"]);
   await act(async () => renderer!.unmount());
   setup();
   await mount(undefined, "expecting");
-  expect(labels()).toEqual(["How I’m feeling", "My weight", "Blood pressure", "Vitamins & medicine"]);
+  expect(labels()).toEqual(["How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine"]);
 });
 it("shows nothing with nothing to show, and sends a tile with no panel where it goes", async () => {
   setup();
@@ -176,15 +176,15 @@ it("logs what she says about herself with no baby on it, and adds nothing to her
   await save("Save blood pressure");
   expect(saved()[2]).toMatchObject({ kind: "custom", child_id: null, title: "190/120", data: { label: "Blood pressure" } });
   expect(JSON.stringify(renderer!.toJSON())).not.toMatch(/high|normal|low\b|call|doctor|worry|range|hospital/i);
-  await press("Vitamins & medicine");
+  await press("My vitamins & medicine");
   await type("What you took", "Prenatal");
-  await save("Save vitamins & medicine");
+  await save("Save my vitamins & medicine");
   expect(saved()[3]).toMatchObject({ kind: "custom", child_id: null, title: "Prenatal", data: { label: "Vitamins and medicine" } });
-  await press("Vitamins & medicine");
+  await press("My vitamins & medicine");
   await press("Prenatal");
   // It can hold a medicine, so the chip only fills the form.
   expect(saved()).toHaveLength(4);
-  await save("Save vitamins & medicine");
+  await save("Save my vitamins & medicine");
   expect(saved()[4]).toMatchObject({ title: "Prenatal", child_id: null });
 });
 

@@ -87,7 +87,7 @@ export function BabyTabBar({ state, navigation, insets }: BottomTabBarProps) {
       {item(shown[0])}
       {item(shown[1])}
       <PressTarget testID="tab-add" accessibilityRole="button" accessibilityLabel="Add" accessibilityShowsLargeContentViewer accessibilityLargeContentTitle="Add"
-        accessibilityHint="Save a video or link, write in your journal, keep a doctor question, or make a list"
+        accessibilityHint="Log a feed, diaper, sleep or medicine, or save a video, journal entry, doctor question or list"
         onPress={() => { tap(); router.push("/add"); }} style={styles.slot}>
         <View style={[styles.add, { backgroundColor: c.addFill }]}><Icon name="add" size={26} color={c.onAdd} /></View>
         <Text allowFontScaling={false} style={[styles.label, { color: c.muted, fontFamily: fonts.semibold }]}>Add</Text>
