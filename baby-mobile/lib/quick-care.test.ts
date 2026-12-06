@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, pumpStart, pumpStep, stepAmount, updateCare } from "./quick-care";
+import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, pumpStart, pumpStep, removeCare, stepAmount, updateCare } from "./quick-care";
 import { advancePending, pendingRecords } from "./outbox";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 
@@ -122,5 +122,48 @@ describe("which unit an amount starts in", () => {
     const stepped = { amount: stepAmount(there, 1), unit: there.unit };
     expect(stepped).toEqual({ amount: 1, unit: "oz" });
     expect(changeUnit(stepped)).toMatchObject({ amount: 30, unit: "ml" });
+  });
+});
+
+describe("deleting a log with Undo", () => {
+  const deletes = (state: DeviceState) => state.outbox.filter((m) => m.type === "delete") as Extract<Mutation, { type: "delete" }>[];
+  it("removes an unsynced log at once, held while Undo shows, and Undo puts it back with its save still queued", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-04T17:00:00.000Z") });
+    const b = account(), write = careWrite("diaper", "baby", { type: "wet" });
+    await logCare(b, write);
+    const local = pendingRecords(b.state)[0];
+    const undo = await removeCare(b, local, 6500);
+    expect(pendingRecords(b.state)).toEqual([]);
+    expect(deletes(b.state)[0].hold_until).toBe("2026-11-04T17:00:06.500Z");
+    vi.advanceTimersByTime(6000);
+    await undo();
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save"]);
+    expect(pendingRecords(b.state)).toEqual([expect.objectContaining({ id: write.id, data: { type: "wet" } })]);
+    vi.useRealTimers();
+  });
+  it("removes a synced shared log the same way, and Undo restores it untouched without asking the API", async () => {
+    const b = account(), shared = { ...careWrite("feeding", "baby", { method: "bottle", amount: 3, unit: "oz" }), revision: 4, created_at: "", updated_at: "", space_id: "family" } as BabyRecord;
+    b.state = { ...b.state, records: [shared] };
+    const undo = await removeCare(b, shared, 6500);
+    expect(pendingRecords(b.state)).toEqual([]);
+    expect(deletes(b.state)[0].record.revision).toBe(4);
+    await undo();
+    expect(b.state.outbox).toEqual([]);
+    expect(pendingRecords(b.state)).toEqual([shared]);
+  });
+  it("won't take back a delete whose request has begun or whose hold has ended, so nothing comes back that the API removed", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-04T17:00:00.000Z") });
+    const b = account(), row = { ...careWrite("sleep", "baby", {}), revision: 2, created_at: "", updated_at: "" } as BabyRecord;
+    b.state = { ...b.state, records: [row] };
+    const sent = await removeCare(b, row, 6500);
+    b.state = { ...b.state, outbox: b.state.outbox.map((m) => (m.type === "delete" ? { ...m, sent: true } : m)) };
+    await expect(sent()).rejects.toThrow("already deleted");
+    expect(deletes(b.state)).toHaveLength(1);
+    b.state = { ...b.state, outbox: [] };
+    const late = await removeCare(b, row, 6500);
+    vi.advanceTimersByTime(6500);
+    await expect(late()).rejects.toThrow("already deleted");
+    expect(deletes(b.state)).toHaveLength(1);
+    vi.useRealTimers();
   });
 });

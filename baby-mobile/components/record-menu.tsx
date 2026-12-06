@@ -1,10 +1,14 @@
 import { useState } from "react";
-import { Alert, Platform, Share } from "react-native";
+import { AccessibilityInfo, Alert, Platform, Share } from "react-native";
 import { Stack, router } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { replaceRecord } from "@/lib/outbox";
+import { isCare } from "../lib/care-format";
+import { moreKinds } from "../lib/more-logs";
+import { removeCare } from "../lib/quick-care";
+import { undoShown, undoWindow } from "../lib/running-feed";
 import { sourceTitle } from "../lib/source-title";
 import { CategoryPicker } from "@/components/category-picker";
 import { useToast } from "@/components/ui";
@@ -37,13 +41,28 @@ export function recordMenuKeys(record: BabyRecord): ("category" | "edit" | "shar
   ];
 }
 
+/** A feed, diaper, sleep or other log. Deleting one goes at once, with Undo, as logging it did. */
+export const undoableDelete = (record: Pick<BabyRecord, "kind">) => isCare(record.kind) || moreKinds.includes(record.kind);
+
 /**
  * An entry's actions, in the ⋯ menu at the top right instead of a pile at the bottom of the page:
- * organize, edit, share and delete. Delete still asks first, with the same words as before.
+ * organize, edit, share and delete. A log is deleted at once with Undo; anything else still asks first.
  */
 export function RecordMenu({ record, title, onError }: { record: BabyRecord; title: string; onError: (message: string) => void }) {
   const b = useBaby(), toast = useToast(), [open, setOpen] = useState(false), [organizing, setOrganizing] = useState(false);
+  async function removeLog() {
+    try {
+      const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
+        until = Date.now() + undoShown(reader),
+        undo = await removeCare(b, record, undoWindow(reader));
+      router.back();
+      toast(`${title} deleted.`, { label: "Undo", until, onPress: async () => {
+        try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
+      } });
+    } catch (e) { onError(messageFor(e)); }
+  }
   function remove() {
+    if (undoableDelete(record)) return void removeLog();
     Alert.alert(
       "Delete this entry?",
       "This removes the saved entry from your Baby history. This action cannot be undone after syncing.",

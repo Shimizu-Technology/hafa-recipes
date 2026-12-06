@@ -927,6 +927,76 @@ describe("the running card", () => {
   });
 });
 
+describe("the running-sleep card", () => {
+  const sleep = (id: string, at: string, data = {}) => ({ id, kind: "sleep", title: "Sleep", body: "", child_id: "baby", occurred_at: at, data, revision: 3, created_at: at, updated_at: at }) as BabyRecord;
+  const card = () => targets().find((n) => /^Asleep since|sleeps running, the newest/.test(String(n.props.accessibilityLabel)));
+  it("shows how long, ends in one tap at now without moving the start, and Undo brings the card back", async () => {
+    const b = setup();
+    await mount();
+    expect(card()).toBeUndefined();
+    await press("Sleep");
+    await press("Start");
+    vi.setSystemTime(start.getTime() + 75 * 60_000 - 1000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await refresh();
+    expect(card()!.props.accessibilityLabel).toMatch(/^Asleep since 3:00.AM$/);
+    expect(texts().some((t) => /^Sleeping · since 3:00.AM$/.test(t))).toBe(true);
+    expect(texts()).toContain("1:15:00");
+    expect(target("End")!.props.accessibilityHint).toBe("Records that this sleep ended just now");
+    await press("End");
+    const ended = pendingRecords(b.state)[0];
+    expect(ended).toMatchObject({ kind: "sleep", occurred_at: start.toISOString(), data: { end_at: new Date(start.getTime() + 75 * 60_000).toISOString() } });
+    expect(card()).toBeUndefined();
+    // The saved row offers Undo, and no time chip that would move when it began.
+    expect(target("Change time")).toBeUndefined();
+    await press("Undo Slept 1 h 15 min");
+    expect(pendingRecords(b.state)[0].data.end_at).toBeUndefined();
+    expect(pendingRecords(b.state)[0].occurred_at).toBe(start.toISOString());
+    expect(card()).toBeDefined();
+  });
+  it("ends through the outbox with no connection, as one ordinary save", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [sleep("nap", "2026-11-04T16:00:00.000Z")] };
+    await mount();
+    await press("End");
+    expect(b.state.outbox).toHaveLength(1);
+    expect(lastSave()).toMatchObject({ id: "nap", revision: 3, occurred_at: "2026-11-04T16:00:00.000Z", data: { end_at: start.toISOString() } });
+  });
+  it("two phones: ends the other phone's sleep, ends both when each started one, and goes when the other phone ends it", async () => {
+    const b = setup(), theirs = sleep("theirs", "2026-11-04T16:30:00.000Z"), mine = sleep("mine", "2026-11-04T16:40:00.000Z");
+    b.state = { ...b.state, records: [mine, theirs] };
+    await mount();
+    expect(card()!.props.accessibilityLabel).toMatch(/^2 sleeps running, the newest since 2:40.AM$/);
+    expect(texts()).toContain("2 sleeps running");
+    await press("End both");
+    expect(pendingRecords(b.state).filter((row) => row.kind === "sleep").map((row) => [row.id, row.occurred_at, row.data.end_at])).toEqual([
+      ["mine", mine.occurred_at, start.toISOString()], ["theirs", theirs.occurred_at, start.toISOString()]]);
+    await press("Undo 2 sleeps ended");
+    expect(pendingRecords(b.state).filter((row) => row.kind === "sleep" && !row.data.end_at)).toHaveLength(2);
+    // The other phone ends both before this one does: the card goes, with nothing left to end here.
+    b.state = { ...b.state, outbox: [], records: [sleep("mine", mine.occurred_at, { end_at: start.toISOString() }), sleep("theirs", theirs.occurred_at, { end_at: start.toISOString() })] };
+    await refresh();
+    expect(card()).toBeUndefined();
+    expect(target("End both")).toBeUndefined();
+  });
+  it("opens the sleep, and sits in the status area above the page in large text", async () => {
+    scope.thumbReach = true; scope.fontScale = 1.6;
+    const b = setup();
+    b.state = { ...b.state, records: [sleep("nap", "2026-11-04T16:00:00.000Z")] };
+    await mount();
+    const status = renderer!.root.findByProps({ testID: "today-content" });
+    expect(status.findAll((n) => String(n.props.accessibilityLabel).startsWith("Asleep since")).length).toBeGreaterThan(0);
+    await act(async () => card()!.props.onPress());
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "nap" } });
+  });
+  it("isn't shown while logging another day", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [sleep("nap", "2026-11-04T16:00:00.000Z")] };
+    await act(async () => { renderer = create(<QuickLog child={child} rows={pendingRecords(b.state)} now={new Date()} pastDay={{ key: "2026-11-01", timezone: "Pacific/Guam" }} />); });
+    expect(card()).toBeUndefined();
+  });
+});
+
 describe("the Undo window", () => {
   const running = async () => { const b = setup(); await mount(); await press("Breastfeed"); await press("Left"); return b; };
   const held = () => Date.parse(feedActions()[0].hold_until!) - Date.now();

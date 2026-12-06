@@ -9,7 +9,7 @@ vi.mock("expo-router", async () => {
   return { useFocusEffect: (fn: () => void) => useEffect(fn, [fn]) };
 });
 vi.mock("./context", () => ({ useBaby: () => mock.baby }));
-import { useCareSummary, summaryPollMs } from "./use-care-summary";
+import { useCareSummary, useDeleted, summaryPollMs } from "./use-care-summary";
 
 const day = (feeds: number) => ({ days: [{ date: "2026-11-05", feeding: { count: feeds }, diapers: { count: 0, pee: 0, poo: 0, dry: 0 }, sleep: { total_minutes: 0 }, dots: [] }] });
 function Probe() { mock.days = useCareSummary("baby", "2026-11-05", "2026-11-05", { poll: true }); return null; }
@@ -51,4 +51,18 @@ it("reads when changes arrive instead of on a timer, once the app fetches change
   mock.baby = { ...mock.baby, changeTick: 1 };
   await act(async () => { renderer!.update(<Probe />); });
   expect(careSummary).toHaveBeenCalledTimes(2);
+});
+
+it("forgets a delete taken back with Undo, but remembers one that synced", async () => {
+  let gone!: ReadonlySet<string>;
+  function Deleted() { gone = useDeleted(); return null; }
+  const row = { id: "nap" }, other = { id: "diaper" },
+    remove = (record: { id: string }) => ({ id: `d-${record.id}`, type: "delete", record });
+  mock.baby = { state: { records: [row, other], outbox: [remove(row), remove(other)] } };
+  await act(async () => { renderer = create(<Deleted />); });
+  expect([...gone]).toEqual(["nap", "diaper"]);
+  // Undo takes the nap's delete out of the queue and the entry is still here; the diaper's synced, which removes the entry too.
+  mock.baby = { state: { records: [row], outbox: [] } };
+  await act(async () => { renderer!.update(<Deleted />); });
+  expect([...gone]).toEqual(["diaper"]);
 });

@@ -3,7 +3,7 @@ import type { useBaby } from "./context";
 import type { BabyRecord, Child, DeviceState, Kind, Mutation, RecordData, RecordWrite, SessionAction } from "./models";
 import { kindName } from "./models";
 import { newestFirst } from "./feed-reducer";
-import { addMutation, pendingRecords, withoutBirth } from "./outbox";
+import { addMutation, heldUntil, pendingRecords, withoutBirth, withoutChain } from "./outbox";
 
 type Account = Pick<ReturnType<typeof useBaby>, "commit" | "queue" | "state" | "sync">;
 
@@ -74,6 +74,25 @@ export async function updateCare(b: Account, record: BabyRecord, data: RecordDat
       record: { ...record, data: record.data, revision: currentRevision(state, record.id, record.revision) },
       files: [],
     }), undone);
+}
+
+/**
+ * Delete a log, held on this phone while Undo is offered, whether or not it has synced. The sync loop leaves a held
+ * change alone and marks a delete sent before its request begins, so until then nothing has reached the API and Undo
+ * only takes the delete out of the queue: the entry is back exactly as it was, with anything still queued for it.
+ */
+export async function removeCare(b: Account, record: BabyRecord, hold: number) {
+  const id = Crypto.randomUUID();
+  await b.queue({ id, generation: b.state.bootstrap!.generation, type: "delete", record, hold_until: new Date(Date.now() + hold).toISOString() });
+  return async () => {
+    let undone = false;
+    await b.commit((state) => {
+      const queued = state.outbox.find((m) => m.id === id);
+      undone = queued?.type === "delete" && !queued.sent && !!heldUntil(queued);
+      return undone ? withoutChain(state, queued!) : state;
+    });
+    if (!undone) throw Error("This entry was already deleted.");
+  };
 }
 
 /**

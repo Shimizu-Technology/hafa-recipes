@@ -49,9 +49,13 @@ export function useOtherDays(childId: string | null, from: string, to: string) {
   return answer?.key === key ? answer.days : undefined;
 }
 
-/** Everything deleted while this screen has been up. A delete leaves the queue before the next answer comes back, and its dot goes with it. */
+/**
+ * Everything deleted while this screen has been up. A delete leaves the queue before the next answer comes back, and its
+ * dot goes with it. One taken back with Undo leaves the queue too, but its entry is still here, so its dot stays.
+ */
 export function useDeleted() {
-  const b = useBaby(), gone = useRef(new Set<string>());
-  for (const change of b.state.outbox) if (change.type === "delete") gone.current.add(change.record.id);
+  const b = useBaby(), gone = useRef(new Set<string>()), deleting = new Set<string>();
+  for (const change of b.state.outbox) if (change.type === "delete") { gone.current.add(change.record.id); deleting.add(change.record.id); }
+  for (const row of b.state.records) if (gone.current.has(row.id) && !deleting.has(row.id)) gone.current.delete(row.id);
   return gone.current;
 }

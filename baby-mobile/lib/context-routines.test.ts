@@ -88,6 +88,7 @@ import { unavailableMessage } from "./spaces";
 import { clearFiles, uploadFile, removeLocal } from "./files";
 import { runningFeed } from "./feed-reducer";
 import { switchFeed } from "./running-feed";
+import { removeCare } from "./quick-care";
 import { reminderNotificationData } from "./notification-route";
 import { routineSchedule } from "./routine-report";
 let baby!: ReturnType<typeof useBaby>, renderer: ReactTestRenderer | undefined;
@@ -486,6 +487,45 @@ afterEach(async () => {
   renderer = undefined;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+describe("a deleted log's Undo window in the sync loop", () => {
+  const row = { ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { type: "wet" } }), revision: 3, space_id: undefined },
+    flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap, records: [row] } as DeviceState;
+  });
+  it("keeps the delete on this phone while Undo shows, so Undo restores the entry and the API never hears of it", async () => {
+    await mount(); await flush();
+    let undo!: () => Promise<void>;
+    await act(async () => { undo = await removeCare(baby, row, 6500); await settle(); });
+    await flush();
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); await settle(); });
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    await act(async () => { await undo(); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); await baby.sync(); await settle(); });
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toEqual(row);
+  });
+  it("marks the delete sent before its request, so a late Undo can't bring back what the API removed", async () => {
+    let finish!: () => void;
+    mock.api.remove = vi.fn(() => new Promise<void>((done) => { finish = done; }));
+    await mount(); await flush();
+    let undo!: () => Promise<void>;
+    await act(async () => { undo = await removeCare(baby, row, 6500); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(6600); await settle(); });
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(baby.state.outbox[0]).toMatchObject({ type: "delete", sent: true });
+    let refused: unknown;
+    await act(async () => { await undo().catch((e) => { refused = e; }); });
+    expect(String(refused)).toContain("already deleted");
+    await act(async () => { finish(); await settle(); });
+    await flush();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
 });
 describe("feed actions in the sync loop", () => {
   const start = { id: "s", action: "start" as const, at: "2026-11-04T12:00:00.000Z", side: "left" as const },

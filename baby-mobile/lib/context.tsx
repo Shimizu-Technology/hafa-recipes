@@ -506,6 +506,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
               }) }));
             continue;
           } else if (next.type === "delete") {
+            // As for a tap: once the request begins the API may have it, and Undo sees this before it can take it back.
+            let taken = false;
+            await commit((s) => {
+              taken = s.outbox.some((m) => m.id === next.id);
+              return { ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "delete" ? { ...m, sent: true } : m)) };
+            });
+            if (!taken) continue;
             await api.remove(next.record, fenceOf(next));
           } else if (next.type === "child_birth") {
             const server = serverChildren.find((child) => child.id === next.child_id), step = birthStep(server, next);
