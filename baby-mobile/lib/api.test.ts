@@ -551,6 +551,34 @@ describe("the client level", () => {
       await api.bootstrap();
       expect(api.lease()).toBe(lease + 1);
     });
+    it("of two bootstraps, drops the earlier-sent one's answer if it lands after the later one's, so a taken-back grant can't return", async () => {
+      const pending: ((response: Response) => void)[] = [];
+      const api = createBabyApi("https://api.test", async () => "token", () => true, () => new Promise<Response>((resolve) => pending.push(resolve)), () => live as never);
+      const first = api.bootstrap(), second = api.bootstrap();
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
+      // Same family, same generation: the later answer has her as a caregiver now.
+      pending[1](Response.json(answer([{ ...familySpace(), role: "caregiver" }])));
+      const newer = await second;
+      expect(newer.spaces?.find((one) => one.id === family)?.role).toBe("caregiver");
+      pending[0](Response.json(answer([familySpace()])));
+      await expect(first).rejects.toMatchObject({ status: 410, local: true });
+      expect(api.bootstrapOrder(newer)).toBe(2);
+      // In order, both are answers, each newer than the last.
+      const third = api.bootstrap();
+      await vi.waitFor(() => expect(pending).toHaveLength(3));
+      pending[2](Response.json(answer([familySpace()])));
+      expect(api.bootstrapOrder(await third)).toBe(3);
+    });
+    it("refuses an answer naming a space at an older access_version than one already seen at that generation", async () => {
+      const { api, answers } = wire(() => live);
+      answers(answer([{ ...familySpace(), role: "caregiver", access_version: 3 }]));
+      await api.bootstrap();
+      answers(answer([{ ...familySpace(), access_version: 2 }]));
+      await expect(api.bootstrap()).rejects.toMatchObject({ status: 410, local: true });
+      // A new generation of the family counts its own.
+      answers(answer([{ ...familySpace(2), access_version: 1 }]));
+      await expect(api.bootstrap()).resolves.toMatchObject({ generation: 1 });
+    });
     it("refuses an older answer for any one space", async () => {
       const { api, answers } = wire(() => live);
       answers(answer([familySpace(3)]));

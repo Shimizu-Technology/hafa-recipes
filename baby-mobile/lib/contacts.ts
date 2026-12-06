@@ -98,14 +98,23 @@ export function withTypedSince(base: ContactEdits, snapshot: ContactEdits, lates
  * Where a save goes: the family's record or her own, by /care-contacts with the epoch and revision this phone read (and
  * before a first save, the seed it was shown), or, at an API without /care-contacts, her own the older way (`revision` null).
  */
-export interface ContactDestination { kind: "family" | "personal"; space_id: string | null; epoch: string | null; revision: number | null; seed?: string }
+/** A family's also names its space's `generation` (`space_generation`): a family erased and begun again under the same id is another family. */
+export interface ContactDestination { kind: "family" | "personal"; space_id: string | null; epoch: string | null; revision: number | null; seed?: string; space_generation?: number }
+type Holding = Pick<Bootstrap, "contacts" | "care_contacts"> & Partial<Pick<Bootstrap, "spaces" | "active">>;
+const spaceGeneration = (bootstrap: Partial<Pick<Bootstrap, "spaces">> | null | undefined, space: string | null | undefined) =>
+  bootstrap?.spaces?.find((one) => one.id === space)?.generation;
 /** The one place that says where a save from this phone goes now. Null while the API doesn't keep contacts. */
-export function contactDestination(bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined): ContactDestination | null {
+export function contactDestination(bootstrap: Holding | null | undefined): ContactDestination | null {
   if (!contactsOn(bootstrap)) return null;
   const care = bootstrap!.care_contacts;
   if (!care) return { kind: "personal", space_id: null, epoch: null, revision: null };
-  return { kind: care.space_id ? "family" : "personal", space_id: care.space_id ?? null, epoch: care.epoch ?? null, revision: care.revision, ...(care.seed ? { seed: care.seed } : {}) };
+  const generation = care.space_id ? spaceGeneration(bootstrap, care.space_id) : undefined;
+  return { kind: care.space_id ? "family" : "personal", space_id: care.space_id ?? null, epoch: care.epoch ?? null, revision: care.revision,
+    ...(care.seed ? { seed: care.seed } : {}), ...(generation !== undefined ? { space_generation: generation } : {}) };
 }
+/** Whether two destinations are the same record: same kind and space, and for a family the same generation where both know it. */
+const sameRecord = (a: ContactDestination, b: ContactDestination) => a.kind === b.kind && a.space_id === b.space_id
+  && (a.space_generation === undefined || b.space_generation === undefined || a.space_generation === b.space_generation);
 /**
  * What she typed, kept on this phone until it's saved, with where it was typed for (`to`) and the saved numbers she typed
  * over there (`base`), both fixed by the first box she typed in. It's only ever saved there, and only ever built from
@@ -129,7 +138,7 @@ export function draftDestination(draft: ContactDraft & { space_id?: string | nul
  */
 export type ContactRoute = { via: "care"; to: ContactDestination } | { via: "older" } | { via: "stale"; now: ContactDestination } | { via: "stranded" };
 export function contactRoute(typedFor: ContactDestination, now: ContactDestination | null): ContactRoute {
-  if (!now || now.kind !== typedFor.kind || now.space_id !== typedFor.space_id) return { via: "stranded" };
+  if (!now || !sameRecord(now, typedFor)) return { via: "stranded" };
   if (typedFor.revision === null) return now.revision === null ? { via: "older" } : { via: "stale", now };
   return now.revision === null ? { via: "stranded" } : { via: "care", to: typedFor };
 }
@@ -137,20 +146,27 @@ export function contactRoute(typedFor: ContactDestination, now: ContactDestinati
 export const destinationHeader = (typedFor: ContactDestination) => typedFor.kind === "family" && typedFor.space_id ? typedFor.space_id : "personal";
 /**
  * A family's contacts are only ever on this phone while she's one of its active parents, as this phone's bootstrap
- * says right now: anything naming a family she isn't (she left, was removed, or is a caregiver there) is neither kept
- * nor written. Her own record (`space_id` null) always is.
+ * says right now, the way the API decides it (`active_parent` in contacts.py): her Baby membership active (`active`),
+ * and her place a parent's in that family, active (bootstrap lists only active places in active spaces). Anything naming
+ * a family she isn't (she left, was removed, is a caregiver there, erased on an older build) is neither kept nor
+ * written, and nor is anything from another `generation` of it, where one's known. Her own record (`space_id` null) always is.
  */
-export const mayHold = (bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, space: string | null | undefined) =>
-  !space || !!bootstrap?.spaces?.some((one) => one.id === space && one.kind === "family" && one.role === "parent");
+export const mayHold = (bootstrap: Partial<Pick<Bootstrap, "spaces" | "active">> | null | undefined, space: string | null | undefined, generation?: number) =>
+  !space || (bootstrap?.active === true && !!bootstrap.spaces?.some((one) => one.id === space && one.kind === "family" && one.role === "parent"
+    && (generation === undefined || one.generation === generation)));
 /** Only into the account generation that typed it, so a late write can't bring it back after her data was cleared, and only for a record she may hold (`mayHold`). */
 export function withContactDraft(state: DeviceState, draft: ContactDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;
   const { contactDraft: _, ...rest } = state;
-  return draft && Object.keys(draft.edits).length && mayHold(state.bootstrap, draftDestination(draft).space_id) ? { ...rest, contactDraft: draft } : rest;
+  const to = draft && draftDestination(draft);
+  return draft && to && Object.keys(draft.edits).length && mayHold(state.bootstrap, to.space_id, to.space_generation) ? { ...rest, contactDraft: draft } : rest;
 }
-/** What's saved now, onto this phone, unless it's a family's she isn't an active parent of by then: that write is dropped. */
-export const withCareContacts = (state: DeviceState, care: CareContactsState): DeviceState =>
-  state.bootstrap && mayHold(state.bootstrap, care.space_id) ? { ...state, bootstrap: { ...state.bootstrap, care_contacts: care } } : state;
+/**
+ * What's saved now, onto this phone, unless it's a family's she isn't an active parent of by then, or, for the answer to
+ * a save, of the `generation` that save was for: that write is dropped.
+ */
+export const withCareContacts = (state: DeviceState, care: CareContactsState, generation?: number): DeviceState =>
+  state.bootstrap && mayHold(state.bootstrap, care.space_id, generation) ? { ...state, bootstrap: { ...state.bootstrap, care_contacts: care } } : state;
 /** Everything of a family's contacts this phone holds: what bootstrap read of its record, and any draft for it. */
 export function purgeFamilyContacts(state: DeviceState, space: string): DeviceState {
   const { peopleDraft, contactDraft, ...rest } = state, { care_contacts: care, ...bootstrap } = state.bootstrap ?? {} as Bootstrap;
@@ -161,8 +177,13 @@ export function purgeFamilyContacts(state: DeviceState, space: string): DeviceSt
 }
 /** Each family this phone holds contacts for that she's no longer an active parent of, by its bootstrap now, purged. */
 export function purgeEndedFamilies(state: DeviceState): DeviceState {
-  const held = [state.bootstrap?.care_contacts?.space_id, state.peopleDraft?.to.space_id, state.contactDraft && draftDestination(state.contactDraft).space_id];
-  return [...new Set(held)].filter((space): space is string => !!space && !mayHold(state.bootstrap, space)).reduce(purgeFamilyContacts, state);
+  const care = state.bootstrap?.care_contacts?.space_id,
+    next = care && !mayHold(state.bootstrap, care) ? purgeFamilyContacts(state, care) : state,
+    // A draft for another generation of a family she's still in goes on its own, leaving that family's record as it is.
+    { peopleDraft, contactDraft, ...rest } = next, to = contactDraft && draftDestination(contactDraft);
+  return { ...rest,
+    ...(peopleDraft && mayHold(next.bootstrap, peopleDraft.to.space_id, peopleDraft.to.space_generation) ? { peopleDraft } : {}),
+    ...(contactDraft && to && mayHold(next.bootstrap, to.space_id, to.space_generation) ? { contactDraft } : {}) };
 }
 
 /** People she added. The entries standing for the doctor's and delivery's numbers (`role`) don't count. */
@@ -259,9 +280,9 @@ export const peopleDestination = (bootstrap: Pick<Bootstrap, "contacts" | "care_
  * A draft is only ever shown on the record it was started for: once that isn't where she saves (she left the family, or
  * a different one), what it holds is someone else's, so it's neither shown nor saved, and the next change starts again.
  */
-export const draftHere = (draft: PeopleDraft | null | undefined, bootstrap: Pick<Bootstrap, "contacts" | "care_contacts" | "generation" | "spaces"> | null | undefined): draft is PeopleDraft => {
+export const draftHere = (draft: PeopleDraft | null | undefined, bootstrap: (Holding & Pick<Bootstrap, "generation">) | null | undefined): draft is PeopleDraft => {
   const now = contactDestination(bootstrap);
-  return !!draft && draft.generation === bootstrap?.generation && !!now && now.kind === draft.to.kind && now.space_id === draft.to.space_id && mayHold(bootstrap, draft.to.space_id);
+  return !!draft && draft.generation === bootstrap?.generation && !!now && sameRecord(now, draft.to) && mayHold(bootstrap, draft.to.space_id, draft.to.space_generation);
 };
 /** Only into the account generation that started it, only while it's for the record she saves to (`draftHere`), and only while it differs from where it started. */
 export function withPeopleDraft(state: DeviceState, draft: PeopleDraft | null, generation: number): DeviceState {

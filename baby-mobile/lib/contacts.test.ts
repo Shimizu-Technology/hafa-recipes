@@ -74,7 +74,7 @@ describe("an after-hours number", () => {
     expect(afterHoursOn(account({ care_contacts: { space_id: null, revision: 0, shared: false } }))).toBe(true);
   });
   it("is kept on this phone until it's saved, and only in the account generation that typed it", () => {
-    const state = { bootstrap: { generation: 2, spaces: [{ id: "f", kind: "family", role: "parent" }] }, records: [] } as never, draft = { generation: 2, revision: 3, space_id: "f", edits: { doctor: { phone: "671" } } };
+    const state = { bootstrap: { generation: 2, active: true, spaces: [{ id: "f", kind: "family", role: "parent" }] }, records: [] } as never, draft = { generation: 2, revision: 3, space_id: "f", edits: { doctor: { phone: "671" } } };
     expect(withContactDraft(state, draft, 2).contactDraft).toEqual(draft);
     // A family's draft is only kept for an active parent there (#905).
     for (const role of ["caregiver", undefined]) {

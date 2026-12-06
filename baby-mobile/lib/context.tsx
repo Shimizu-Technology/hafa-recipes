@@ -191,6 +191,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     [unreachable, setUnreachable] = useState(false),
     [changeTick, setChangeTick] = useState(0);
   const ref = useRef(state),
+    // The newest bootstrap merged, by when this client sent it (api.bootstrapOrder). A new client counts afresh.
+    mergedBootstrap = useRef<{ api?: BabyApi; order: number }>({ order: 0 }),
     vault = useRef<ReturnType<typeof createDeviceVault> | null>(null),
     serialized = useRef<Promise<unknown>>(Promise.resolve()),
     busy = useRef(false),
@@ -282,7 +284,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
         return new Set([...localFileUris(ref.current)].filter((uri) => !keep.has(uri)));
       });
     }
+    // Merges wait on files and reminders before they write, so two can finish out of order: an answer to a bootstrap sent
+    // before the one this phone already merged is older, and isn't merged over it.
+    const order = api.bootstrapOrder?.(bootstrap) ?? 0;
+    let older = false;
     await commit((s) => {
+      if (mergedBootstrap.current.api === api && order < mergedBootstrap.current.order) {
+        older = true;
+        return s;
+      }
+      mergedBootstrap.current = { api, order };
       const fenced = fencedState(s, bootstrap),
         grew = familySpaces(bootstrap).some((space) => !familySpaces(s.bootstrap).some((known) => known.id === space.id)),
         // With no spaces listed the API has stopped saying, which isn't the same as this account being out of one.
@@ -300,7 +311,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           : bootstrap.children.some((child) => child.id === next.selectedChild) ? next.selectedChild : null,
       }));
     }, lease);
-    if (!current() || closing.current || deleting.current) return false;
+    if (older || !current() || closing.current || deleting.current) return false;
     setReady(true);
     return true;
   }

@@ -136,6 +136,13 @@ export function createBabyApi(
     knownGeneration: number | undefined;
   /** By space, so joining one takes nothing away and only that space's own change ends what's under way. */
   const knownGenerations = new Map<string, number>();
+  /**
+   * Bootstraps answer in any order, and an older one can carry a grant that's since been taken away (a parent made a
+   * caregiver, same space and generation). Each is numbered as it's sent; one answering after a later-sent one has, or
+   * naming a space at an `access_version` below one already seen at its generation, is stopped like an older account.
+   */
+  let bootstrapsSent = 0, newestBootstrap = 0;
+  const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
   const lease = () => epoch;
   const assertLease = (captured: number) => {
     if (captured !== epoch)
@@ -153,7 +160,7 @@ export function createBabyApi(
     extraHeaders?: Record<string, string>
   ): Promise<T> {
     check();
-    const captured = epoch,
+    const captured = epoch, sent = path === "/bootstrap" ? ++bootstrapsSent : 0,
       generation = typeof fence === "object" ? fence.generation : fence,
       held = known(),
       live = spacesLive(held),
@@ -299,6 +306,13 @@ export function createBabyApi(
       if (path === "/bootstrap" || path === "/enroll") {
         const answer = value as Bootstrap, generation = answer.generation, stale = new ApiError("An older account response was stopped.", 410, true);
         if (knownGeneration !== undefined && generation < knownGeneration) throw stale;
+        if (path === "/bootstrap") {
+          if (sent < newestBootstrap) throw stale;
+          for (const { id, generation: now, access_version: version } of answer.spaces ?? []) {
+            const before = accessVersions.get(`${id}:${now}`);
+            if (before !== undefined && version < before) throw stale;
+          }
+        }
         let ended = generation !== knownGeneration;
         for (const { id, generation: now } of answer.spaces ?? []) {
           const before = knownGenerations.get(id);
@@ -306,6 +320,9 @@ export function createBabyApi(
           ended ||= before !== undefined && before !== now;
         }
         if (path === "/bootstrap") {
+          newestBootstrap = sent;
+          bootstrapOrder.set(answer, sent);
+          for (const { id, generation: now, access_version: version } of answer.spaces ?? []) accessVersions.set(`${id}:${now}`, version);
           ended ||= !![...knownGenerations.keys()].some((id) => !answer.spaces?.some((space) => space.id === id));
           knownGenerations.clear();
           for (const { id, generation: now } of answer.spaces ?? []) knownGenerations.set(id, now);
@@ -338,6 +355,8 @@ export function createBabyApi(
     onboard: (installationId: string) => request<{ status: "created" | "existing"; app_user_id: string }>(
       "/api/auth/clerk-transition/onboard", "POST", { installation_id: installationId, intent: "create_account" }),
     bootstrap: () => request<Bootstrap>("/bootstrap", "POST", {}),
+    /** When a bootstrap was sent, among this client's: a later one's answer is newer. 0 for one this client didn't fetch. */
+    bootstrapOrder: (answer: Bootstrap) => bootstrapOrder.get(answer) ?? 0,
     enroll: (g: number) => {
       epoch++;
       return request<Bootstrap>("/enroll", "POST", {}, g);

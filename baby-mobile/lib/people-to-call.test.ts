@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_PEOPLE, addPerson, callLines, callSheetLines, canAddPerson, changePerson, contactRoute, draftHere, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination,
   peopleOn, peopleProblem, peopleToSend, removePerson, samePeople, savedPeople, toggleOnSheet, withPeopleDraft,
+  mayHold, purgeEndedFamilies, withCareContacts, withContactDraft,
 } from "./contacts";
+import { fencedState } from "./outbox";
 import type { Bootstrap, DeviceState, People, Person } from "./models";
 
 // Leon's list, Dec 6 (#905).
@@ -11,7 +13,7 @@ const sheih: Person = { id: "s", name: "Dr. Sheih", phone: "671-555-0199", note:
 const hospital: Person = { id: "g", name: "Guam Memorial", phone: "671-555-0103", note: "Where we’re delivering", call: false, role: "delivery" };
 const list = (entries: Person[], call_sheet: string[] = []): People => ({ entries, call_sheet });
 const today = new Date(2026, 11, 6);
-const account = (extra: Partial<Bootstrap> = {}) => ({ contacts: {}, children: [{ id: "e", name: "Noa", revision: 1, due_date: "2027-02-01" }], spaces: [], personal_space_id: "p", ...extra }) as Bootstrap;
+const account = (extra: Partial<Bootstrap> = {}) => ({ active: true, contacts: {}, children: [{ id: "e", name: "Noa", revision: 1, due_date: "2027-02-01" }], spaces: [], personal_space_id: "p", ...extra }) as Bootstrap;
 const withList = (people: People, care: object = {}) => account({ spaces: [{ id: "f", kind: "family", role: "parent", generation: 1, access_version: 1 }], care_contacts: { space_id: "f", epoch: "e1", revision: 3, shared: true, people, ...care } } as Partial<Bootstrap>);
 
 describe("which API keeps a list", () => {
@@ -139,10 +141,62 @@ describe("when someone else saved first", () => {
     expect(mergedPeople(base, changePerson(base, "s", { phone: "671-555-0177" }), theirs).entries.map((one) => [one.id, one.phone])).toEqual(
       [["c", "671-555-0100"], ["g", "671-555-0103"], ["s", "671-555-0177"]]);
   });
+  it("keeps her reorder of people they both have, with their additions after, in their order", () => {
+    const a: Person = { id: "a", name: "A", call: false }, b: Person = { id: "b", name: "B", call: false }, c: Person = { id: "c", name: "C", call: false }, d: Person = { id: "d", name: "D", call: false };
+    expect(mergedPeople(list([a, b]), list([b, a]), list([a, b, c])).entries.map((one) => one.id)).toEqual(["b", "a", "c"]);
+    expect(mergedPeople(list([a, b]), list([b, a, d]), list([a, b, c])).entries.map((one) => one.id)).toEqual(["b", "a", "d", "c"]);
+    expect(mergedPeople(list([a, b]), list([b, a]), list([c, a, b])).entries.map((one) => one.id)).toEqual(["b", "a", "c"]);
+    // Without a reorder of hers, theirs stands, and her additions follow.
+    expect(mergedPeople(list([a, b]), list([a, b, d]), list([b, a, c])).entries.map((one) => one.id)).toEqual(["b", "a", "c", "d"]);
+  });
   it("someone she removed comes back if they changed them since, and stays gone if not", () => {
     const mine = removePerson(removePerson(base, "g"), "s");
     const merged = mergedPeople(base, mine, list([clinic, sheih, { ...hospital, phone: "671-555-0333" }], ["c"]));
     expect(merged.entries.map((one) => one.id)).toEqual(["c", "g"]);
+  });
+});
+
+describe("whose contacts this phone holds", () => {
+  const parent = { id: "f", kind: "family" as const, role: "parent" as const, generation: 1, access_version: 1 };
+  const draftFor = (space_generation?: number) => ({ generation: 2, to: { kind: "family" as const, space_id: "f", epoch: "e1", revision: 3, ...(space_generation ? { space_generation } : {}) },
+    base: list([clinic]), people: list([{ ...clinic, note: "Secret" }]) });
+  const legacyFor = (space_generation?: number) => ({ generation: 2, to: { kind: "family" as const, space_id: "f", epoch: "e1", revision: 3, ...(space_generation ? { space_generation } : {}) }, edits: { doctor: { phone: "671-555-0111" } } });
+  const holding = (bootstrap: object) => ({ bootstrap: { ...withList(list([clinic])), generation: 2, ...bootstrap }, peopleDraft: draftFor(1), contactDraft: legacyFor(1), records: [] }) as unknown as DeviceState;
+  it("mirrors the API: an active membership, and an active parent's place in that family", () => {
+    expect(mayHold({ active: true, spaces: [parent] }, "f")).toBe(true);
+    expect(mayHold({ active: true, spaces: [parent] }, null)).toBe(true);
+    expect(mayHold({ active: false, spaces: [parent] }, "f")).toBe(false);
+    expect(mayHold({ spaces: [parent] }, "f")).toBe(false);
+    expect(mayHold({ active: true, spaces: [{ ...parent, role: "caregiver" }] }, "f")).toBe(false);
+    expect(mayHold({ active: true, spaces: [parent] }, "f", 2)).toBe(false);
+  });
+  it("with her membership inactive (erased on an older build) and a parent's place still listed, holds and shows none of the family's", () => {
+    const erased = purgeEndedFamilies(holding({ active: false, spaces: [parent] }));
+    expect(erased.bootstrap?.care_contacts).toBeUndefined();
+    expect(erased.peopleDraft).toBeUndefined();
+    expect(erased.contactDraft).toBeUndefined();
+    expect(callLines(erased.bootstrap, today).concat(callSheetLines(erased.bootstrap, today)).map((line) => line.heading)).not.toContain("Dr. Sheih’s clinic");
+    const later = withCareContacts(erased, withList(list([clinic])).care_contacts!);
+    expect(later.bootstrap?.care_contacts).toBeUndefined();
+    expect(withContactDraft(erased, legacyFor(1), 2).contactDraft).toBeUndefined();
+  });
+  it("treats the same family id at a new generation as another family: its drafts go, and its record stays", () => {
+    const next = purgeEndedFamilies(holding({ spaces: [{ ...parent, generation: 2 }] }));
+    expect(next.peopleDraft).toBeUndefined();
+    expect(next.contactDraft).toBeUndefined();
+    expect(next.bootstrap?.care_contacts?.space_id).toBe("f");
+    expect(draftHere(draftFor(1), { ...withList(list([clinic])), generation: 2, spaces: [{ ...parent, generation: 2 }] } as Bootstrap)).toBe(false);
+    expect(draftHere(draftFor(1), { ...withList(list([clinic])), generation: 2, spaces: [parent] } as Bootstrap)).toBe(true);
+    // A save answered for generation 1 isn't written over generation 2.
+    expect(withCareContacts(next, { ...next.bootstrap!.care_contacts!, revision: 9 }, 1).bootstrap?.care_contacts?.revision).toBe(3);
+    // And the bootstrap merge that sees the new generation takes everything of the old one.
+    const fenced = fencedState({ ...holding({ spaces: [parent] }), drafts: {}, outbox: [], imports: [], changes: undefined } as DeviceState,
+      { generation: 2, spaces: [{ ...parent, generation: 2 }] } as Bootstrap);
+    expect(fenced.peopleDraft).toBeUndefined();
+    expect(fenced.contactDraft).toBeUndefined();
+  });
+  it("records the family's generation in where a draft is for", () => {
+    expect(peopleDestination(withList(list([clinic])))?.space_generation).toBe(1);
   });
 });
 

@@ -21,7 +21,7 @@ export default function ProfileDetails() {
     [edited, setEdited] = useState<string | null>(null),
     // Numbers she typed and hasn't saved are kept on this phone, with the record she typed them for, and only while that's
     // her own or a family she's an active parent of (mayHold): otherwise they're the family's, and aren't shown or kept.
-    ours = (one: ContactDraft | undefined) => !!one && one.generation === generation && mayHold(b.state.bootstrap, draftDestination(one).space_id),
+    ours = (one: ContactDraft | undefined) => !!one && one.generation === generation && mayHold(b.state.bootstrap, draftDestination(one).space_id, draftDestination(one).space_generation),
     [draft, setDraft] = useState<ContactDraft>(() => ours(b.state.contactDraft) ? b.state.contactDraft! : { generation, edits: {} }),
     edits = ours(draft) ? draft.edits : {},
     // The people to call as she's changing them, with the record and list she started from (lib/contacts.ts). One started
@@ -82,10 +82,10 @@ export default function ProfileDetails() {
     });
   };
   /** Moves the draft on (`next`, from the newest one) and keeps it on this phone with `care` as what's saved now. */
-  const movePeople = async (next: (latest: PeopleDraft | null) => PeopleDraft | null, care: CareContactsState) => {
+  const movePeople = async (next: (latest: PeopleDraft | null) => PeopleDraft | null, care: CareContactsState, spaceGeneration?: number) => {
     latestPeople.current = next(latestPeople.current);
     setPeopleDraft(next);
-    await b.commit((s) => withPeopleDraft(withCareContacts(s, care), latestPeople.current, generation)).catch(() => undefined);
+    await b.commit((s) => withPeopleDraft(withCareContacts(s, care, spaceGeneration), latestPeople.current, generation)).catch(() => undefined);
   };
   /**
    * The list, sent whole, only to the record it was started for and against the revision it was started on (contactRoute).
@@ -101,9 +101,10 @@ export default function ProfileDetails() {
     const { space_id, epoch, revision, seed } = route.to;
     try {
       const saved = await b.api.careContacts({ space_id, expected_epoch: epoch, expected_revision: revision!, ...(seed ? { seed } : {}), people: peopleToSend(sent) }, generation),
-        to = contactDestination({ contacts: {}, care_contacts: saved })!;
+        // The answer is for the family generation the save was made in, whatever this phone has heard since.
+        to = { ...contactDestination({ contacts: {}, care_contacts: saved })!, ...(route.to.space_generation !== undefined ? { space_generation: route.to.space_generation } : {}) };
       // Anything changed while it saved stays, over what was just saved.
-      await movePeople((latest) => latest && latest.people !== sent ? { generation, to, base: saved.people!, people: mergedPeople(sent, latest.people, saved.people!) } : null, saved);
+      await movePeople((latest) => latest && latest.people !== sent ? { generation, to, base: saved.people!, people: mergedPeople(sent, latest.people, saved.people!) } : null, saved, route.to.space_generation);
       return latestPeople.current && !samePeople(latestPeople.current.base, latestPeople.current.people) ? "Saved. What you changed while it was saving is kept here. Tap Save again to save it too." : "";
     } catch (e) {
       if (!(e instanceof ContactsChanged)) return "The people to call aren’t saved yet. Your changes are kept on this phone, so you can try Save again.";
@@ -117,7 +118,7 @@ export default function ProfileDetails() {
         await b.commit((s) => withCareContacts(s, e.current)).catch(() => undefined);
         return stranded;
       }
-      await movePeople((latest) => ({ generation, to: now!, base: theirs, people: mergedPeople(started.base, (latest ?? started).people, theirs) }), e.current);
+      await movePeople((latest) => ({ generation, to: now!, base: theirs, people: mergedPeople(started.base, (latest ?? started).people, theirs) }), e.current, started.to.space_generation);
       return "Someone else just changed the people to call. Their changes are in, with yours kept. Check the list, then save again.";
     }
   }
@@ -141,12 +142,13 @@ export default function ProfileDetails() {
    * which a refresh during the save can have moved. True if that's no longer where a save goes, so it waits.
    */
   const settle = async (next: Pick<Bootstrap, "contacts" | "care_contacts">, sent: ContactEdits, typedFor: ContactDestination, typedOver: CareContacts | undefined) => {
-    const to = next.care_contacts ? contactDestination({ contacts: {}, care_contacts: next.care_contacts })! : typedFor, base = savedContacts(next) ?? typedOver ?? {},
+    const to = next.care_contacts ? { ...contactDestination({ contacts: {}, care_contacts: next.care_contacts })!, ...(typedFor.space_generation !== undefined ? { space_generation: typedFor.space_generation } : {}) } : typedFor,
+      base = savedContacts(next) ?? typedOver ?? {},
       left = (): ContactDraft => ({ generation, to, base, edits: typedSince(sent, latestDraft.current.edits) });
     // Set before the write, so a draft kept while it's under way can't bring back what was just saved.
     latestDraft.current = left();
     await b.commit((s) => {
-      const saved = next.care_contacts ? withCareContacts(s, next.care_contacts) : s;
+      const saved = next.care_contacts ? withCareContacts(s, next.care_contacts, typedFor.space_generation) : s;
       return withContactDraft(next.contacts ? { ...saved, bootstrap: { ...saved.bootstrap!, contacts: next.contacts } } : saved, left(), generation);
     });
     advance(to, base, {}, sent);
@@ -155,7 +157,7 @@ export default function ProfileDetails() {
   /** What she typed stays, over `base`, the newest numbers there, and moves onto `now` so her next Save sends just her fields. */
   const rebase = async (now: ContactDestination, base: CareContacts | undefined, current?: CareContactsState) => {
     const snapshot = latestDraft.current.edits;
-    await b.commit((s) => withContactDraft(current ? withCareContacts(s, current) : s, { generation, to: now, base: base ?? {}, edits: snapshot }, generation)).catch(() => undefined);
+    await b.commit((s) => withContactDraft(current ? withCareContacts(s, current, now.space_generation) : s, { generation, to: now, base: base ?? {}, edits: snapshot }, generation)).catch(() => undefined);
     advance(now, base, snapshot, snapshot);
   };
   async function save() {

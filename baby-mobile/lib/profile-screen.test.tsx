@@ -33,7 +33,7 @@ const opened = () => view.root.findAll((n) => String(n.type) === "Disclosure" &&
 const type = (index: number, text: string) => act(async () => fields()[index].props.onChange(text));
 const save = () => act(async () => view.root.findByType("Button" as React.ElementType).props.onPress());
 const open = async (extra: object) => {
-  f.boot = { generation: 2, profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }], ...extra };
+  f.boot = { generation: 2, active: true, profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }], ...extra };
   await act(async () => render());
 };
 afterEach(async () => {

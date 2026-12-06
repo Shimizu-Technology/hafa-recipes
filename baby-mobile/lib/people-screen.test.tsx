@@ -36,7 +36,7 @@ const type = (label: string, index: number, text: string) => act(async () => fie
 const notice = () => view.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children);
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  f.boot = { generation: 2, profile: { display_name: "Leon", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }],
+  f.boot = { generation: 2, active: true, profile: { display_name: "Leon", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }],
     spaces: [{ id: "f", kind: "family", role: "parent" }], contacts: {}, care_contacts: care(3, { entries: [clinic, late, hospital], call_sheet: ["doctor", "doctor-after-hours"] }) };
   f.latest = undefined; f.people = undefined;
   f.profile.mockReset().mockResolvedValue(f.boot.profile); f.careContacts.mockReset(); f.toast.mockClear(); f.back.mockClear();
@@ -160,6 +160,31 @@ it("made a caregiver in the same family: both drafts go, and nothing of the fami
   expect(merged.contactDraft).toBeUndefined();
   f.boot = merged.bootstrap; f.people = undefined;
   await showsNothingOfTheFamily();
+});
+
+it("with her membership inactive and a parent's place still listed, nothing of the family's is held or shown", async () => {
+  await type("When to call", 1, "Only if bleeding");
+  await act(async () => view.unmount());
+  const erased = purgeEndedFamilies(device({ bootstrap: { ...f.boot, active: false } }));
+  expect(erased.peopleDraft).toBeUndefined();
+  expect(erased.bootstrap!.care_contacts).toBeUndefined();
+  f.boot = erased.bootstrap; f.people = erased.peopleDraft;
+  await showsNothingOfTheFamily();
+});
+
+it("the same family id at a new generation is another family: the draft isn't shown and goes", async () => {
+  await act(async () => view.unmount());
+  f.boot = { ...f.boot, spaces: [{ id: "f", kind: "family", role: "parent", generation: 1 }] };
+  await act(async () => { view = create(<ProfileDetails />); });
+  await type("When to call", 1, "Only if bleeding");
+  await act(async () => view.unmount());
+  expect(f.people.to.space_generation).toBe(1);
+  f.boot = { ...f.boot, spaces: [{ id: "f", kind: "family", role: "parent", generation: 2 }] };
+  await act(async () => { view = create(<ProfileDetails />); });
+  expect(JSON.stringify(values())).not.toContain("Only if bleeding");
+  await act(async () => view.unmount());
+  expect(f.people).toBeUndefined();
+  await act(async () => { view = create(<ProfileDetails />); });
 });
 
 it("a save that answers after she's left reinstalls nothing of the family's", async () => {

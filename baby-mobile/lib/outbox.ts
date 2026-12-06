@@ -162,7 +162,8 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
     };
   }
   if (retired.size) {
-    const { heldDrafts, ...rest } = state;
+    // A family erased and begun again under the same id is another family: none of its contacts stay either.
+    const { heldDrafts, ...rest } = [...retired].reduce(purgeFamilyContacts, state);
     const gone = (id?: string) => !!id && retired.has(id);
     return {
       ...rest,
