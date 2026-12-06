@@ -32,8 +32,9 @@ function Track({ child, now, stage, scroller, opening }: { opening?: string; chi
     // With two babies she can log for either from here, so it says which.
     who = b.state.bootstrap!.children.length > 1 ? babyLabel(child, b.state.bootstrap) : undefined,
     care = useTodayCare({ child: child.id }),
-    afterSave = ({ label, undo, until }: Saved, current: boolean) => {
-      toast(`Saved: ${label}`, { label: "Undo", until, onPress: async () => {
+    afterSave = ({ label, undo, until, held }: Saved, current: boolean) => {
+      // A Done or End's Undo takes back a held change, so it goes if leaving the app sends that change.
+      toast(`Saved: ${label}`, { label: "Undo", until, held: !!held?.length, onPress: async () => {
         try { await undo?.(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
       } });
       // She's moved on since she tapped, to the other baby or off this sheet altogether, so it stays where she is.

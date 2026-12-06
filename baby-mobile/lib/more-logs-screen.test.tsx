@@ -12,7 +12,12 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: { isScreenReaderEnabled: async () => false, announceForAccessibility() {} },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start(done?: (result: { finished: boolean }) => void) { done?.({ finished: true }); } }) },
 }));
-vi.mock("expo-router", () => ({ router: { push: scope.push }, useFocusEffect: (effect: () => () => void) => { scope.focus = effect; } }));
+// Every screen effect registered, run together as one focus, with their blurs together as its cleanup.
+vi.mock("expo-router", () => {
+  const effects = new Set<() => (() => void) | void>();
+  scope.focus = () => { const blurs = [...effects].map((effect) => effect()); return () => blurs.forEach((blur) => blur?.()); };
+  return { router: { push: scope.push }, useFocusEffect: (effect: () => () => void) => { effects.add(effect); } };
+});
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { scope.options.push(options); return { all: [...pendingRecords(scope.account.state), ...scope.rows], rows: [], loading: false, error: "", stale: false, refresh: vi.fn(), ...scope.care }; } }));

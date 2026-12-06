@@ -34,7 +34,7 @@ export function SavedLog({ flow, now, day, timeZone }: { flow: Flow; now: Date; 
   usePlaceBackOnLeaving(setSaved, () => setNotice(null));
   const fever = !!notice && readingFever(notice, b.state);
   return <>
-    {saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={day} timeZone={timeZone} onUndo={() => void undo()} onArm={flow.arm}
+    {saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={day} timeZone={timeZone} onUndo={() => void undo()} onArm={flow.arm} onFix={flow.fix}
       // The tiles sit right under this one.
       onGone={() => setSaved(keepPlace(saved))}
       onMove={(iso) => {

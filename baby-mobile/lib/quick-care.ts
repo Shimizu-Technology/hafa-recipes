@@ -43,6 +43,13 @@ export async function holdCreate(b: Pick<Account, "commit" | "state"> & { latest
   await b.commit((state) => (state.outbox.some(longer) ? { ...state, outbox: state.outbox.map((m) => (longer(m) ? { ...m, hold_until: new Date(until).toISOString() } : m)) } : state));
 }
 
+/** A held log goes now, though its Undo still shows: she's fixing it, and what she saves would otherwise wait behind it. */
+export async function releaseCreate(b: Pick<Account, "commit" | "sync">, recordId: string) {
+  await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => (m.type === "save" && m.held_create && m.record.id === recordId && !m.sent && heldUntil(m)
+    ? { ...m, hold_until: new Date().toISOString() } : m)) }));
+  void b.sync();
+}
+
 /** Undo takes back a held save (`held`) that hasn't gone yet. Otherwise it queues an ordinary delete after the save. The outbox
  * applies them in order, so an unsynced save and its undo cancel locally and a synced one is removed at its current revision. */
 export function undoSaved(b: Account, record: BabyRecord | RecordWrite, alongside?: (state: DeviceState) => DeviceState, held?: string) {
@@ -145,8 +152,9 @@ export async function takeBack(b: Pick<Account, "commit">, ids: readonly string[
  */
 export async function holdLonger(b: Pick<Account, "commit">, ids: readonly string[], until: number) {
   await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => {
-    if (!ids.includes(m.id) || m.type === "import" || !m.hold_until || ("sent" in m && m.sent) || ("attempts" in m && m.attempts)) return m;
-    return { ...m, hold_until: new Date(Math.max(until, new Date(m.hold_until).getTime())).toISOString() };
+    // A hold already over (or released on leaving the app) isn't started again.
+    if (!ids.includes(m.id) || m.type === "import" || !heldUntil(m) || ("sent" in m && m.sent) || ("attempts" in m && m.attempts)) return m;
+    return { ...m, hold_until: new Date(Math.max(until, heldUntil(m))).toISOString() };
   }) }));
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, holdLonger, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
 import { addMutation, advancePending, fencedState, pendingRecords, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { purgeEndedFamilies } from "./contacts";
 import { sanitizeFamilyAccess } from "./family-access";
@@ -392,5 +392,14 @@ it("undoing an End leaves alone a change queued before it, even one with the sam
   ] };
   expect(await takeBack(b, ["end"])).toBe(true);
   expect((b.state.outbox[0] as Extract<Mutation, { type: "save" }>).record.data.end_at).toBe(end);
+  vi.useRealTimers();
+});
+
+it("doesn't hold again what's no longer held, say once leaving the app released it", async () => {
+  vi.useFakeTimers({ now: new Date("2026-10-20T10:00:00.000Z") });
+  const b = account(), released = new Date().toISOString();
+  b.state = { ...b.state, outbox: [{ id: "end", generation: 3, type: "feed_action", record_id: "feed", action: { id: "end", action: "finish", at: released }, hold_until: released }] as Mutation[] };
+  await holdLonger(b, ["end"], Date.now() + 8500);
+  expect((b.state.outbox[0] as { hold_until?: string }).hold_until).toBe(released);
   vi.useRealTimers();
 });

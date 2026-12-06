@@ -7,7 +7,7 @@ import { pendingRecords, undoable } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
-import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, holdLonger, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, finishFeed, startFeed, switchFeed, undoGrace, undoShown, undoWindow } from "@/lib/running-feed";
@@ -28,6 +28,8 @@ const other = (side: FeedSide): FeedSide => (side === "left" ? "right" : "left")
 export const quickTarget = 56;
 /** How often a log held open while she edits it is held a little longer. */
 const holdRefresh = 2000;
+/** How long a row held open with nothing typed or chosen keeps holding. */
+export const holdIdle = 30_000;
 /** The least space between Undo and anything else on its row that takes a tap. */
 export const undoClearance = 16;
 const rowGap = 10;
@@ -184,7 +186,10 @@ function SleepCard({ sleeps, timeZone, onEnd, onStart }: { sleeps: BabyRecord[];
 }
 
 /** The optional row after a diaper: colour for a poo, and a note. Skipping it costs nothing. */
-function Follow({ colors, color, texture, textureNote, undone, onColor, onTexture, onTextureNote, onNote, onFocusChange }: TextureFollow & { colors: boolean; color?: PoopColor; undone: { current: boolean }; onColor: (value?: PoopColor) => void; onNote: (note: string) => void; onFocusChange: (holding: boolean) => void }) {
+function Follow({ colors, color, texture, textureNote, undone, flush, onColor, onTexture, onTextureNote, onNote, onFocusChange, onTyping }: TextureFollow & { colors: boolean; color?: PoopColor; undone: { current: boolean };
+  /** Set here to what sends whatever she's written so far, for the row to call when she leaves. */
+  flush: { current?: () => void };
+  onColor: (value?: PoopColor) => void; onNote: (note: string) => void; onFocusChange: (holding: boolean) => void; onTyping: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [note, setNote] = useState(""), [other, setOther] = useState(false),
     [typedTexture, setTypedTexture] = useState(textureNote ?? ""),
     latest = useRef({ note: "", sent: "", onNote, textureNote: textureNote ?? "", sentTexture: textureNote ?? "", onTextureNote });
@@ -195,7 +200,8 @@ function Follow({ colors, color, texture, textureNote, undone, onColor, onTextur
     const text = latest.current.note.trim();
     if (text !== latest.current.sent) { latest.current.sent = text; latest.current.onNote(text); }
   };
-  const sendTexture = () => {
+  flush.current = () => { send(); sendTexture(); };
+  function sendTexture() {
     const text = latest.current.textureNote.trim();
     if (text !== latest.current.sentTexture) {
       latest.current.sentTexture = text;
@@ -235,10 +241,10 @@ function Follow({ colors, color, texture, textureNote, undone, onColor, onTextur
       }} />
       {texture === "other" && <TextInput accessibilityLabel="Texture note" value={typedTexture} placeholder="Texture note (optional)"
         placeholderTextColor={c.muted} selectionColor={c.accentText} returnKeyType="done" maxLength={textureNoteLimit} maxFontSizeMultiplier={0}
-        onChangeText={(text) => { latest.current.textureNote = text; setTypedTexture(text); }} onFocus={() => onFocusChange(true)}
+        onChangeText={(text) => { latest.current.textureNote = text; setTypedTexture(text); onTyping(); }} onFocus={() => onFocusChange(true)}
         onBlur={() => { sendTexture(); onFocusChange(false); }} style={noteStyle} />}
     </>}
-    <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={setNote} placeholder={other ? "What colour? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
+    <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={(text) => { setNote(text); onTyping(); }} placeholder={other ? "What colour? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
       returnKeyType="done" maxLength={1000} maxFontSizeMultiplier={0} onFocus={() => onFocusChange(true)}
       onBlur={() => { send(); onFocusChange(false); }}
       style={noteStyle} />
@@ -246,7 +252,9 @@ function Follow({ colors, color, texture, textureNote, undone, onColor, onTextur
 }
 
 /** What just saved, with Undo. It fades on its own; nothing here needs an answer. */
-export function SavedRow({ saved, compact, color, texture, textureNote, now, day, timeZone, onUndo, onGone, onArm, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+export function SavedRow({ saved, compact, color, texture, textureNote, now, day, timeZone, onUndo, onGone, onArm, onFix, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+  /** She's opening it to fix it: what's held for it goes now, so the fix doesn't wait behind it. */
+  onFix?: () => void;
   /** Undo is on screen until this moment, counted again whenever she changes something here. */
   onArm?: (until: number) => void;
   /** Another log is open: one line with Undo, so the dock never buries the page. */
@@ -262,8 +270,15 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     appeared = useRef(Date.now()),
     /** The second tap of a double tap on Done or End lands here. Nothing on the row answers it. */
     settled = () => Date.now() - appeared.current >= undoSettle,
-    touch = () => setTouched((value) => value + 1);
+    touch = () => setTouched((value) => value + 1),
+    /** What she has written so far, sent (`Follow`). */
+    flush = useRef<() => void>(undefined),
+    /** When she last chose, typed or opened something here. Held open with nothing happening, it stops holding. */
+    lastInput = useRef(Date.now()),
+    /** She's leaving this row: what she wrote is kept, and it goes back to fading, so nothing waits on a screen she can't see. */
+    letGo = () => { flush.current?.(); setHolding(false); setChoosing(false); };
   arm.current = onArm;
+  useFocusEffect(useCallback(() => letGo, []));
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
     let active = true, timer: ReturnType<typeof setTimeout> | undefined, keeping: ReturnType<typeof setInterval> | undefined;
@@ -275,7 +290,12 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       // never goes mid-change. Leaving the app still sends it.
       if ((holding || choosing) && !compact) {
         if (!saved.until && arm.current) {
-          const keep = () => arm.current?.(Date.now() + undoShown(reader));
+          lastInput.current = Date.now();
+          const keep = () => {
+            // Open but untouched for a while: she's put the phone down. It's sent, and Undo still deletes it.
+            if (Date.now() - lastInput.current > holdIdle) return clearInterval(keeping);
+            arm.current?.(Date.now() + undoShown(reader));
+          };
           keep();
           keeping = setInterval(keep, holdRefresh);
         }
@@ -312,7 +332,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       {saved.undoLeft && undo}
       {saved.recordId && !saved.faded
         ? <PressTarget accessibilityRole="button" accessibilityLabel={`Saved: ${saved.label}`} accessibilityHint="Opens it so you can fix it"
-          onPress={() => { if (!settled()) return; tap(); router.push({ pathname: "/edit", params: { id: saved.recordId! } }); }} style={{ flex: 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
+          onPress={() => { if (!settled()) return; tap(); letGo(); onFix?.(); router.push({ pathname: "/edit", params: { id: saved.recordId! } }); }} style={{ flex: 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
           {said("Saved · Tap to fix")}
         </PressTarget>
         : <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>}
@@ -324,7 +344,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     {choosing && !compact && !!saved.at && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />
     </View>}
-    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} textureNote={textureNote} undone={undone} onFocusChange={setHolding}
+    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} textureNote={textureNote} undone={undone} flush={flush} onFocusChange={setHolding}
+      onTyping={() => { lastInput.current = Date.now(); setHolding(true); }}
       onTexture={(value) => { onTexture?.(value); touch(); }} onTextureNote={(note) => { onTextureNote?.(note); touch(); }}
       onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { onNote(note); touch(); }} />}
   </Animated.View>;
@@ -439,6 +460,10 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
   useEffect(() => {
     void Promise.resolve().then(() => AccessibilityInfo.isScreenReaderEnabled()).then((on) => { reader.current = on; }).catch(() => undefined);
   }, []);
+  /** She's opening it to fix it: the held log goes now, so her fix doesn't queue behind it. */
+  function fix() {
+    if (saved?.recordId) void releaseCreate(b, saved.recordId).catch(() => undefined);
+  }
   /** Undo shows until `until`, so what it would take back waits that long too. */
   function arm(until: number) {
     if (saved?.recordId) void holdCreate(b, saved.recordId, until + undoGrace).catch(() => undefined);
@@ -499,7 +524,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     setNeedTime(false);
     setSaved(placeBack);
   }
-  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, side, hold, arm };
+  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, side, hold, arm, fix };
 }
 
 type QuickProps = {
@@ -627,7 +652,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     panel = section === "status" ? null : flow.panel,
     showStatus = section !== "panel";
   return <>
-    {showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined} onArm={flow.arm}
+    {showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined} onArm={flow.arm} onFix={flow.fix}
       texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {

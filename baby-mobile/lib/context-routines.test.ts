@@ -607,6 +607,17 @@ describe("leaving the app inside an Undo window", () => {
     expect(server.has("nap")).toBe(false);
     expect(baby.state.outbox).toEqual([]);
   });
+  it("releases nothing while the phone is still starting up, since nothing could send yet", async () => {
+    const hold = new Date(Date.now() + 8500).toISOString();
+    mock.saved = { ...emptyState(), bootstrap, records: [nap], outbox: [{ id: "gone", generation: 1, type: "delete", record: nap, label: "Diaper", hold_until: hold }] } as DeviceState;
+    // Start-up waits on the account's first read.
+    mock.api.bootstrap = vi.fn(() => new Promise(() => undefined));
+    await mount(); await flush();
+    expect(baby.state.outbox).toHaveLength(1);
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(baby.state.outbox[0]).toMatchObject({ id: "gone", hold_until: hold });
+  });
   it("does nothing on leaving when nothing is held: no write, no extra pass", async () => {
     await mount(); await flush();
     const before = baby.state, passes = mock.api.bootstrap.mock.calls.length;

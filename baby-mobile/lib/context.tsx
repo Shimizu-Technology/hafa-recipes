@@ -1006,7 +1006,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
   async function release() {
     // Offline, or before this phone knows its account, nothing could go now: the holds stay, and so does every Undo. With
     // nothing held there's nothing to do.
-    if (!onlineRef.current || !ref.current.bootstrap || withHeldReleased(ref.current) === ref.current) return;
+    // Mid-start-up the pass below wouldn't run, so releasing would only take Undo away.
+    if (!onlineRef.current || !ref.current.bootstrap || initializing.current || withHeldReleased(ref.current) === ref.current) return;
     await commit((s) => withHeldReleased(s));
     heldReleased();
     await pass(true);

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false }));
+const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>() }));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667, width: scope.width }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
@@ -12,7 +12,15 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: { isScreenReaderEnabled: () => scope.readerAnswer ?? Promise.resolve(scope.reader), announceForAccessibility: (text: string) => scope.announced.push(text) },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start(done?: (result: { finished: boolean }) => void) { done?.({ finished: true }); } }) },
 }));
-vi.mock("expo-router", () => ({ router: { push: vi.fn() }, useFocusEffect: () => undefined }));
+// Each screen's blur handler, kept so a test can leave the screen (`leave`).
+vi.mock("expo-router", async () => {
+  const React = await import("react");
+  return { router: { push: vi.fn() }, useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(() => {
+    const blur = effect();
+    if (blur) scope.blurs.add(blur);
+    return () => { if (blur) scope.blurs.delete(blur); };
+  }, [effect]) };
+});
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 // As the provider does it: each render gets its own state, fixed at that render, and `latest` reads what the phone holds now.
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.snapshots
@@ -83,7 +91,7 @@ const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0; scope.snapshots = false;
+  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0; scope.snapshots = false; scope.blurs.clear();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -1496,6 +1504,8 @@ describe("with the provider's render-time state, as on a phone", () => {
     const note = renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
     await act(async () => note.props.onFocus());
     for (let second = 0; second < 40; second += 2) {
+      // Still writing: a word every ten seconds.
+      if (second % 10 === 0) await act(async () => renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!.props.onChangeText(`word ${second}`));
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       expect(Date.parse(saves()[0].hold_until!)).toBeGreaterThan(Date.now());
     }
@@ -1512,5 +1522,52 @@ describe("with the provider's render-time state, as on a phone", () => {
     b.state = { ...b.state, outbox: b.state.outbox.map((m: Mutation) => (m.type === "feed_action" ? { ...m, hold_until: new Date().toISOString() } : m)) };
     await refresh();
     expect(targets().some((n) => String(n.props.accessibilityLabel).startsWith("Undo"))).toBe(false);
+  });
+});
+
+describe("a log held open, and she leaves", () => {
+  const held = () => Date.parse(saves()[0].hold_until!) > Date.now();
+  const leave = () => act(async () => { [...scope.blurs].forEach((blur) => blur()); });
+  it("stops holding when she leaves the screen with the time choices open, and closes them", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Pee");
+    await press("Change time");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(held()).toBe(true);
+    await leave();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(held()).toBe(false);
+    expect(target("15 min ago")).toBeUndefined();
+  });
+  it("sends what she wrote and lets the log go when she taps its words to fix it, so her fix doesn't wait behind it", async () => {
+    const b = setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    const note = () => renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
+    await act(async () => note().props.onFocus());
+    await act(async () => note().props.onChangeText("seedy"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    const fix = targets().find((n) => String(n.props.accessibilityLabel).startsWith("Saved: Poo"))!;
+    await act(async () => fix.props.onPress());
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: saves()[0].record.id } });
+    expect(held()).toBe(false);
+    expect(pendingRecords(b.state)[0].body).toBe("seedy");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(held()).toBe(false);
+  });
+  it("stops holding a note left open with nothing typed for 30 seconds", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    const note = () => renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
+    await act(async () => note().props.onFocus());
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(held()).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(25_000); });
+    expect(held()).toBe(false);
   });
 });
