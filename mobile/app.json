@@ -63,7 +63,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#FFF7EC"
+        "backgroundColor": "#EBE0D5"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.shimizutechnology.recipeextractor",
