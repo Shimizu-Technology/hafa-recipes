@@ -201,15 +201,13 @@ describe("leaving a family, or being removed", () => {
     expect(kept).toHaveLength(1);
     expect(left.heldDrafts![0].draft.body).toBe("unsaved");
   });
-  it("holds ambiguous saves stopped by the old build for an explicit personal save", () => {
+  it("blocks copying an ambiguous family save to personal", () => {
     const old = state({ version: 2, outbox: [{ ...queued, base: undefined, left_space: family, error: notSentMessage }] });
     const next = rejoined(upgradedState(old), boot());
     expect(next.outbox).toEqual([]);
     expect(next.heldDrafts![0].draft.body).toBe("words");
     const kept = keepHeldDraft(next, next.heldDrafts![0].id, uuid);
-    expect(kept.outbox[0].space_id).toBe(personal);
-    expect(kept.outbox[0].error).toBeUndefined();
-    expect(kept.heldDrafts).toEqual([]);
+    expect(kept).toBe(next);
     expect(upgradedState(upgradedState(old))).toEqual(upgradedState(old));
   });
   it("takes a new draft's lost baby off it, and leaves the words", () => {
@@ -234,7 +232,7 @@ describe("leaving a family, or being removed", () => {
 
 describe("Keep in my personal space", () => {
   const stopped = (over: Partial<Extract<Mutation, { type: "save" }>> = {}): Extract<Mutation, { type: "save" }> =>
-    ({ id: "q", generation: 1, space_id: family, left_space: family, error: notSentMessage, type: "save", files: [], record: write("q", "custom", "baby", { label: "Note", attachment_ids: ["gone-upload"], event_id: "event" }), ...over });
+    ({ id: "q", generation: 2, space_id: personal, error: "Save refused", type: "save", files: [], record: write("q", "custom", "baby", { label: "Note", attachment_ids: ["gone-upload"], event_id: "event" }), ...over });
   it("copies it under a new id, in the personal space, with the words she wrote", () => {
     const next = keepInPersonal(state({ outbox: [stopped()] }), stopped(), uuid);
     expect(next.outbox).toHaveLength(1);
@@ -337,25 +335,23 @@ describe("unfinished work stays outside the queue", () => {
     expect(back.heldDrafts![0].draft.files[0].name).toBe("private.jpg");
   });
   it("keeps exactly one of two shown drafts, retaining the other's different words and files", () => {
-    const left = withoutFamily(state({ drafts: { a: draft("long unsaved words"), b: draft("original words") } }), family, uuid);
+    const left = state({ heldDrafts: [{ id: "a", draft: { ...draft("long unsaved words"), space_id: personal } }, { id: "b", draft: { ...draft("original words"), space_id: personal } }] });
     const first = keepHeldDraft(left, left.heldDrafts![0].id, uuid);
     expect((first.outbox[0] as any).record.body).toBe("long unsaved words");
     expect(first.heldDrafts![0].draft.body).toBe("original words");
     expect(keepHeldDraft(first, left.heldDrafts![0].id, uuid)).toBe(first);
     expect(heldDraftWarning(2)).toContain("2 later saved changes");
   });
-  it.each(["event", "feeding", "question", "journal"] as const)("keeps a held %s personal after rejoin without a baby link that could move it back", (kind) => {
+  it.each(["event", "feeding", "question", "journal"] as const)("cannot copy a held family %s to personal after rejoin", (kind) => {
     const left = withoutFamily(state({ drafts: { d: { ...draft("only my words"), kind } } }), family, uuid),
       back = { ...rejoined(left, boot()), bootstrap: boot() },
       kept = keepHeldDraft(back, back.heldDrafts![0].id, uuid);
-    expect(kept.outbox).toHaveLength(1);
-    expect(kept.outbox[0]).toMatchObject({ space_id: personal, generation: 2, record: { kind, child_id: null, body: "only my words" } });
+    expect(kept).toBe(back);
   });
-  it.each([undefined, "a-former-family"])("never gives a personal non-journal copy a family baby, even with origin %s", (left_space) => {
-    const change: Mutation = { id: "stopped", generation: 1, type: "save", space_id: family, left_space, files: [], record: write("entry", "event", "baby") };
-    expect(keepInPersonal(state({ outbox: [change] }), change, uuid).outbox[0]).toMatchObject({ space_id: personal, record: { child_id: null } });
-    const mine = { ...change, record: { ...change.record, child_id: "mine" } };
-    expect(keepInPersonal(state({ outbox: [mine] }), mine, uuid).outbox[0]).toMatchObject({ space_id: personal, record: { child_id: "mine" } });
+  it.each([undefined, "a-former-family"])("rejects copying a record carrying a family space, even with left_space %s", (left_space) => {
+    const change: Mutation = { id: "stopped", generation: 1, type: "save", space_id: personal, left_space, files: [], record: { ...write("entry", "event", "baby"), space_id: family } };
+    const before = state({ outbox: [change] });
+    expect(keepInPersonal(before, change, uuid)).toBe(before);
   });
   it.each(["event", "journal"] as const)("keeps only a personal baby on a held %s copy even if an older origin is missing", (kind) => {
     const held = { id: "held", draft: { ...draft("my words"), kind, space_id: undefined } };
@@ -366,7 +362,7 @@ describe("unfinished work stays outside the queue", () => {
     const stopped: Mutation = { id: "old-save", generation: 1, type: "save", files: [], space_id: undefined, left_space: family, record: write("entry", "event", "baby") },
       upgraded = upgradedState(state({ version: 3, outbox: [stopped] }));
     expect(upgraded.heldDrafts![0].draft.space_id).toBe(family);
-    expect(keepHeldDraft(upgraded, stopped.id, uuid).outbox[0]).toMatchObject({ space_id: personal, record: { child_id: null } });
+    expect(keepHeldDraft(upgraded, stopped.id, uuid)).toBe(upgraded);
   });
   it("migrates uncertain stopped ancestors with every follow-up, but releases a provably saved base", () => {
     const saved = { ...edit("saved", 2), base: { after: [] }, left_space: family, space_id: family, draft_only: true },
@@ -468,10 +464,10 @@ describe("shipped build39/40 queue migration", () => {
     expect(next.heldDrafts![0]).toEqual(departure);
     expect(next.heldDrafts![1].draft.body).toBe("latest 24");
   });
-  it("can keep the shown latest based Save instead of the earlier unfinished words", () => {
+  it("cannot copy the later saved family version to personal", () => {
     const first = { ...edit("entry"), space_id: family, localOnly: false }, later = { ...first, id: "real-save", base: { after: [first.id] }, record: { ...(first as any).record, body: "the real saved words" } };
     const next = upgradedState(state({ outbox: [first, later] }));
-    expect(keepHeldDraft(next, first.id, uuid, true).outbox[0]).toMatchObject({ record: { body: "the real saved words" } });
+    expect(keepHeldDraft(next, first.id, uuid, true)).toBe(next);
   });
 });
 

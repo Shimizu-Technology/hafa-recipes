@@ -43,7 +43,7 @@ let renderer: ReactTestRenderer | undefined;
 function setup(records: BabyRecord[], online = true) {
   const account: any = {
     owner: "o", online, state: { ...emptyState(), records, bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "baby", name: "Noa", revision: 1 }], profile: { display_name: "", timezone: guam, ai_consent: false } } } as DeviceState,
-    get records() { return account.state.records; }, current: () => true, sync: vi.fn(), api: { record: vi.fn() },
+    get records() { return account.state.records; }, latest: () => account.state, current: () => true, sync: vi.fn(), api: { record: vi.fn() },
     commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
     queue: vi.fn(async (change: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, change] }; }),
     saveDraft: vi.fn(async (key: string, draft: EditorDraft | null) => { const drafts = { ...account.state.drafts }; if (draft) drafts[key] = draft; else delete drafts[key]; account.state = { ...account.state, drafts }; }),
@@ -793,14 +793,23 @@ it("hides medical fields when a caregiver creates a family appointment without a
   await press("Button", "Save event");
   expect(b.state.outbox[0]).toMatchObject({ space_id: "fam", record: { child_id: "baby" } });
 });
-it.each([true, false])("saves a private follow-up with a valid child link (family child: %s)", async (familyChild) => {
+it.each([true, false])("saves a follow-up in the original space with a valid child link (family child: %s)", async (familyChild) => {
   const row = { ...event({ category: "appointment", recurrence: null, follow_up: "Bring the report" }, "followup-visit"), child_id: "baby", space_id: familyChild ? "fam" : "personal" };
   const b = setup([row]);b.state.bootstrap.personal_space_id = "personal";
   b.state.bootstrap.spaces = [{ id: "personal", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }];
   b.state.bootstrap.children = [{ id: "baby", name: "Noa", revision: 1, space_id: row.space_id }];
   mock.params = { id: row.id };await mount(EventDetail);await menu("Make a follow-up calendar item");
   const target = mock.push.mock.calls.at(-1)![0];await act(async () => renderer!.unmount());mock.params = target.params;await mount(Edit);await press("Button", "Save event");
-  expect(b.state.outbox[0]).toMatchObject({ space_id: "personal", record: { body: "Bring the report", child_id: familyChild ? null : "baby", data: { reminder_minutes: [] } } });
+  expect(b.state.outbox[0]).toMatchObject({ space_id: row.space_id, record: { body: "Bring the report", child_id: "baby", data: { reminder_minutes: [] } } });
+});
+
+it("hides follow-up when the event's family is no longer held", async () => {
+  const row = { ...event({ category: "appointment", follow_up: "Private instructions" }), space_id: "former", generation: 2 };
+  setup([row]);
+  mock.params = { id: row.id };
+  await mount(EventDetail);
+  await act(async () => { await sheetItem("More actions").props.onPress(); });
+  expect(renderer!.root.findAll((node) => node.props.accessibilityLabel === "Make a follow-up calendar item")).toHaveLength(0);
 });
 
 it.each([false, true])("hides postpartum weeks on an unattached shared visit and clears its old snapshot (%s)", async (stored) => {

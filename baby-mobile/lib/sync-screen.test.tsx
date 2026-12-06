@@ -46,6 +46,13 @@ it("reads the record before discarding a sent tap, so a finished feed can't reap
   expect(b.discardQueued).toHaveBeenCalledWith("end", expect.objectContaining({ data: { state: "finished" } }));
 });
 
+it("discards a sent tap from a former family without a reread", async () => {
+  const b = setup([action({ sent: true, space_id: "f", left_space: "f" })]);
+  await discard();
+  expect(b.api.record).not.toHaveBeenCalled();
+  expect(b.discardQueued).toHaveBeenCalledWith("end");
+});
+
 it("does the same for a kick tap or contraction stop", async () => {
   const b = setup([{ id: "t", generation: 1, type: "session_action", record_id: "feed", action: { id: "t", action: "tap", at: "2026-11-05T02:00:00.000Z" }, error: "Needs review", sent: true }]);
   await discard();
@@ -256,7 +263,7 @@ it("keeps unfinished work separate, never offers Retry, and confirms exact-row K
 
 it("confirms Keep and Discard for the selected snapshot, retains the other, and releases only removed uploads", async () => {
   const b = setup([]), file = (id: string) => ({ id, uri: `file:///${id}`, uploaded_id: `upload-${id}`, name: `${id}.jpg`, mime_type: "image/jpeg" }),
-    held = (id: string) => ({ id, draft: { ...(save(id) as any).record, title: id, body: `${id} words`, space_id: "family", files: [file(id)] } });
+    held = (id: string) => ({ id, draft: { ...(save(id) as any).record, title: id, body: `${id} words`, space_id: "personal", files: [file(id)] } });
   b.state.bootstrap = { generation: 1, personal_space_id: "personal", children: [] };
   b.state.heldDrafts = [held("one"), held("two")];
   b.commit.mockImplementation(async (change: (s: DeviceState) => DeviceState) => { b.state = change(b.state); });
@@ -313,8 +320,12 @@ it("offers an explicit confirmed Send to family for ambiguous old work", async (
 it.each([false, true])("only offers confirmed Send for ambiguous work, never a true unfinished draft (uncertain %s)", async (uncertain) => {
   const b = setup([]);
   b.state.bootstrap = { generation: 1, children: [], personal_space_id: "p", spaces: [{ id: "f", kind: "family", role: "parent", generation: 1 }] };
-  b.state.heldDrafts = [{ id: "h", uncertain, draft: { id: "row", kind: "journal", title: "My words", body: "Unfinished", child_id: null, occurred_at: "2026-11-07T00:00:00Z", data: {}, files: [], space_id: "f", generation: 1 } }];
+  b.state.heldDrafts = [{ id: "h", uncertain, followups: [save("later")], draft: { id: "row", kind: "journal", title: "My words", body: "Unfinished", child_id: null, occurred_at: "2026-11-07T00:00:00Z", data: {}, files: [], space_id: "f", generation: 1 } }];
   await act(async () => { renderer = create(<Sync />); });
+  const titles = renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title);
+  expect(titles).not.toContain("Keep this draft in my personal space");
+  expect(titles).not.toContain("Keep the later saved version privately");
+  expect(titles).toContain("Discard this unfinished draft");
   const send = renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Send to family");
   expect(send).toHaveLength(uncertain ? 1 : 0);
   if (uncertain) { send[0].props.onPress(); expect(b.commit).not.toHaveBeenCalled(); expect(scope.alerts.at(-1)!.buttons.map((b) => b.text)).toContain("Keep reviewing"); }

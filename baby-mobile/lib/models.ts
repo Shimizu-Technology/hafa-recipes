@@ -91,6 +91,7 @@ export interface ChildEdits {
 export interface ChildDraft extends ChildEdits {
   creation_id: string;
   generation: number;
+  space_generation?: number;
 }
 export interface Child {
   id: string;
@@ -142,6 +143,7 @@ export interface Bootstrap {
 /** Whose record the contacts are (a family's, or null for her own), its epoch and the revision this phone read, and what's on it. */
 export interface CareContactsState {
   space_id: string | null;
+  space_generation?: number;
   /** A family record's, set by its first save. Revisions start over if 069 is reverted and run again; this doesn't come back. */
   epoch?: string | null;
   revision: number;
@@ -365,6 +367,8 @@ export interface BabyRecord {
 }
 export type RecordWrite = Pick<BabyRecord, "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
   revision?: number;
+  space_id?: string;
+  generation?: number;
 };
 export interface RecordPage {
   items: BabyRecord[];

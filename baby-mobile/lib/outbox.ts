@@ -1,10 +1,12 @@
+import { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-chain";
+export { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-chain";
 import { importFinished } from "./import-status";
 import { instant, reduceFeed, withRecordAction } from "./feed-reducer";
 import { withSessionAction } from "./session-actions";
 import { deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
-import { draftDestination, purgeFamilyContacts } from "./contacts";
+import { purgeFamilyContacts } from "./contacts";
 import type { BabyRecord, BabySpace, Bootstrap, Child, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordWrite, SaveBase, SettledChange } from "./models";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
@@ -76,16 +78,6 @@ export function withSettled(state: DeviceState, id: string, outcome: SettledChan
   return { ...state, settled: Object.fromEntries(rows.filter(([key], at) => at >= rows.length - 50 || needed.has(key))) };
 }
 /** A queued change and all that's queued after it on the same record. Each was built on the one before, so they go together. */
-export function queuedChain(outbox: Mutation[], change: Mutation) {
-  const at = outbox.findIndex((m) => m.id === change.id), ids = new Set(mutationRecordIds(change));
-  return at < 0 ? [] : outbox.slice(at).filter((m, index) => {
-    const mine = mutationRecordIds(m);
-    if (index && !mine.some((id) => ids.has(id))) return false;
-    // A split takes both events along, so what follows on either goes with it.
-    mine.forEach((id) => ids.add(id));
-    return true;
-  });
-}
 export const laterChangesNotice = (later: number) =>
   later ? `This also removes ${later} later ${later === 1 ? "change" : "changes"} to this entry.` : "";
 /**
@@ -268,7 +260,8 @@ export function retryVisitLinks(state: DeviceState, before: DeviceState): Device
 }
 /** Only personal-space writes can be recovered as private copies. */
 export function personalRecovery(state: DeviceState, change: Mutation) {
-  return !change.left_space && (!change.space_id || change.space_id === state.bootstrap?.personal_space_id);
+  const personal = (space?: string) => !space || space === state.bootstrap?.personal_space_id;
+  return !change.left_space && personal(change.space_id) && (!("record" in change) || personal(change.record.space_id));
 }
 /** An explicit Save from personal recovery replaces the stopped chain with one private journal. */
 export function keepVisitInPersonal(state: DeviceState, change: Mutation, uuid: () => string) {
@@ -387,7 +380,7 @@ export const promotedInFamily = (before: Pick<Bootstrap, "spaces"> | undefined, 
  */
 export function keepInPersonal(state: DeviceState, change: Mutation, uuid: () => string): DeviceState {
   const chain = queuedChain(state.outbox, change), last = [...chain].reverse().find((m): m is Extract<Mutation, { type: "save" }> => m.type === "save"), bootstrap = state.bootstrap;
-  if (!last || !bootstrap) return state;
+  if (!last || !bootstrap || !personalRecovery(state, change) || chain.some((m) => !personalRecovery(state, m))) return state;
   const { attachment_ids, event_id: _, record_ids: __, suggested_category: ___, just_me: ____, ...data } = last.record.data,
     held = new Set(last.files.map((file) => file.uploaded_id ?? state.fileUploads[file.id])),
     missing = (attachment_ids ?? []).filter((id) => !held.has(id)).length,
@@ -401,30 +394,7 @@ export function keepInPersonal(state: DeviceState, change: Mutation, uuid: () =>
   const next: DeviceState = { ...state, fileUploads, outbox: [...state.outbox.filter((m) => !gone.has(m.id)), kept] };
   return missing ? withNotice(next, `Saved to your own space. Add its ${missing === 1 ? "file" : `${missing} files`} again.`) : next;
 }
-/**
- * What a device text backup may take off this phone: only what it holds now. Records, drafts and queued work for a family
- * it no longer holds at that generation stay out, and so does anything held as Not sent for a family she's left.
- */
-export function backupState(state: DeviceState): DeviceState {
-  const personal = state.bootstrap?.personal_space_id,
-    held = (space?: string | null, generation?: number) => !space || space === personal ||
-      (state.bootstrap?.active === true && familySpaces(state.bootstrap).some((one) => one.id === space && (generation === undefined || one.generation === generation)));
-  const { bootstrap, contactDraft, peopleDraft, ...rest } = state;
-  const contactTo = contactDraft && draftDestination(contactDraft);
-  const care = bootstrap?.care_contacts;
-  return { ...rest,
-    ...(bootstrap ? { bootstrap: { ...bootstrap, children: bootstrap.children.filter((child) => held(child.space_id, child.generation)),
-      care_contacts: held(care?.space_id) ? care : undefined } } : {}),
-    ...(contactDraft && held(contactTo?.space_id, contactTo?.space_generation) ? { contactDraft } : {}),
-    ...(peopleDraft && held(peopleDraft.to.space_id, peopleDraft.to.space_generation) ? { peopleDraft } : {}),
-    ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((row) => held(row.space_id)) } : {}),
-    ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((row) => held(row.space_id)) } : {}),
-    records: state.records.filter((row) => held(row.space_id, row.generation)),
-    drafts: Object.fromEntries(Object.entries(state.drafts).filter(([, draft]) => held(draft.space_id, draft.generation))),
-    ...(state.heldDrafts ? { heldDrafts: state.heldDrafts.filter((one) => held(one.draft.space_id, one.draft.generation)) } : {}),
-    outbox: state.outbox.filter((m) => !m.left_space && held(m.space_id, m.space_id ? m.generation : undefined)),
-    imports: state.imports.filter((job) => held(job.space_id)) };
-}
+export { backupState } from "./family-access";
 export { deviceVersion } from "./models";
 /** Shipped builds omit base on fresh saves, but old Retry always adds localOnly, even false.
  * Only stopped/retried unbased family writes are ambiguous. Never quarantine a fresh saved create. */
@@ -479,9 +449,11 @@ export function keepHeldDraft(state: DeviceState, id: string, uuid: () => string
   const { kind, title, body, child_id, occurred_at, data } = draft,
     personal = state.bootstrap.personal_space_id,
     ownChild = state.bootstrap.children.some((child) => child.id === child_id && child.space_id === personal) ? child_id : null,
-    change: Mutation = { id, type: "save", generation: held.draft.generation ?? state.bootstrap?.generation ?? 1, space_id: held.draft.space_id, left_space: held.draft.space_id,
+    change: Mutation = { id, type: "save", generation: held.draft.generation ?? state.bootstrap?.generation ?? 1, space_id: held.draft.space_id,
       files: draft.files, record: { id: draft.id, kind, title, body, child_id: ownChild, occurred_at, data } },
-    copied = keepInPersonal({ ...state, outbox: [change] }, change, uuid);
+    copySource = { ...state, outbox: [change] };
+  if (!personalRecovery(state, change) || held.followups?.some((m) => !personalRecovery(state, m))) return state;
+  const copied = keepInPersonal(copySource, change, uuid);
   return queueRemovedUploads(state, { ...copied, heldDrafts: state.heldDrafts!.filter((one) => one.id !== id), outbox: [...state.outbox, ...copied.outbox] });
 }
 /** The later saved words stay separately reviewable, without guessing which snapshot she wants. */
@@ -490,7 +462,7 @@ export const withoutHeldDraft = (state: DeviceState, id: string) => state.heldDr
 /** A caregiver may recover care, but not a question, journal, source or import they cannot share. */
 export function canSendHeldToFamily(state: DeviceState, held: NonNullable<DeviceState["heldDrafts"]>[number]) {
   const family = state.bootstrap?.spaces?.find((one) => one.id === held.draft.space_id && one.kind === "family");
-  return !!held.uncertain && !!family && family.generation === held.draft.generation && (family.role === "parent" ||
+  return state.bootstrap?.active !== false && !!held.uncertain && !!family && family.generation === held.draft.generation && (family.role === "parent" ||
     family.role === "caregiver" && caregiverCanWrite(held.draft.kind) && (held.followups ?? []).every((m) =>
       m.type === "save" ? caregiverCanWrite(m.record.kind) : ["feed_action", "session_action", "delete", "event_split"].includes(m.type)));
 }
@@ -656,18 +628,6 @@ export const unresolvedAttempts = 5;
 
 /** All operations on a record share one durable order, including source imports.
  * An unresolved ancestor holds only its own record, never the entire outbox. */
-export function mutationRecordId(change: Mutation) {
-  if (change.type === "child_birth" || change.type === "child_tracking") return change.child_id;
-  if (change.type === "reminder_prefs") return change.id;
-  if (change.type === "event_split") return change.series.id;
-  return change.type === "save" || change.type === "delete" ? change.record.id : change.record_id;
-}
-/** Every record a change touches. Only a split has two, and each waits on what's before it. */
-export function mutationRecordIds(change: Mutation) {
-  if (change.type === "event_split") return [change.series.id, change.event.id];
-  const id = mutationRecordId(change);
-  return id ? [id] : [];
-}
 /** A log's delete the other phone got to first: it shows again until she says whether to still delete it. */
 export const askingAgain = (change: Mutation) => change.type === "delete" && !!change.changed_elsewhere && !!change.conflict;
 export const changedElsewhereMessage = "Changed on the other phone. Still delete?";

@@ -1,3 +1,4 @@
+import { holdsSpace } from "../../lib/family-access";
 import { estimatedAge, pregnancyVisit, medicalVisit, pregnancyForVisit } from "../../lib/prenatal";
 import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
@@ -72,17 +73,25 @@ export default function EventDetail() {
     { text: "Keep it", style: "cancel" },
     { text: "Delete event", style: "destructive", onPress: () => void remove(deleteAll, "Event removed.") },
   ]);
-  async function followUp() {
+  async function followUp(row: BabyRecord) {
     const id = Crypto.randomUUID(), slot = `follow-up:${id}`;
-    await b.commit((state) => ({ ...state, drafts: { ...state.drafts, [slot]: { id, kind: "event", title: "Follow up", body: row!.data.follow_up!, child_id: child?.space_id && child.space_id !== b.state.bootstrap!.personal_space_id ? null : row!.child_id, occurred_at: zonedInstant(today, 0, 0, timezone).toISOString(), files: [], shared: false,
-      data: { timezone, category: "reminder", all_day: true, reminder_minutes: [] } } } }));
+    await b.commit((state) => {
+      if (!holdsSpace(state.bootstrap, row.space_id, row.generation)) return state;
+      return { ...state, drafts: { ...state.drafts, [slot]: {
+        id, kind: "event", title: "Follow up", body: row.data.follow_up!, child_id: row.child_id,
+        space_id: row.space_id, generation: row.generation, shared: !!row.space_id && row.space_id !== state.bootstrap?.personal_space_id,
+        occurred_at: zonedInstant(today, 0, 0, timezone).toISOString(), files: [],
+        data: { timezone, category: "reminder", all_day: true, reminder_minutes: [] },
+      } } };
+    });
+    if (!b.latest().drafts[slot]) return;
     router.push({ pathname: "/edit", params: { draft: slot, kind: "event" } });
   }
   // Everything that used to wait at the bottom of the page, in the ⋯ menu at the top right. Book next stays on the page.
   const actions: MenuAction[] = [
     { title: "Edit event", icon: "pencil-outline", onPress: () => repeating ? setAsking("edit") : edit() },
     ...(phoneCalendarAvailable() ? [{ title: "Add to my phone’s calendar", icon: "phone-portrait-outline" as const, detail: phoneEventLine(row, shown, today), onPress: () => void addToPhone() }] : []),
-    ...(medical && row.data.follow_up ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp().catch((e) => setError(messageFor(e))) }] : []),
+    ...(medical && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => setError(messageFor(e))) }] : []),
     { title: "Delete event", icon: "trash-outline", destructive: true, onPress: removeEvent },
   ];
   const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);

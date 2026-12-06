@@ -1,3 +1,4 @@
+import { sanitizeFamilyAccess } from "./family-access";
 import {
   installRoutineSnapshot,
   readAllRoutines,
@@ -125,7 +126,6 @@ interface BabyContext {
   api: BabyApi;
   owner: string;
   state: DeviceState;
-  readState: () => DeviceState;
   records: BabyRecord[];
   ready: boolean;
   error: string;
@@ -230,9 +230,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
           throw Error("Restore your private device data before saving. Existing files have not been overwritten.");
         api.assertLease(lease);
         const before = ref.current;
-        const value = withPendingTracking(withPendingBirths(trackRoutineIntents(before, change(before), ownerRef.current)));
+        const candidate = change(before);
+        const clean = sanitizeFamilyAccess(candidate, before.bootstrap);
+        const value = withPendingTracking(withPendingBirths(trackRoutineIntents(before, clean, ownerRef.current)));
         if (deleting.current && value.bootstrap) throw Error("Baby data deletion is in progress.");
-        // A space this account has left answers nothing here: its work waits to be kept or discarded.
         if (value.outbox.some((m) => { const known = generationOf(value.bootstrap, m.space_id); return known !== undefined && m.generation !== known && !(m.space_id && !spacesLive(value.bootstrap)); }) || (!value.bootstrap && value.outbox.length))
           throw Error("Older changes cannot be saved after Baby data is cleared.");
         // A family's own work can wait here while the personal space is started again.
@@ -244,6 +245,20 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (routineStateChanged(before, value)) routineVersion.current++;
         ref.current = value;
         setState(value);
+        // Clean files displaced by the access fence, including files in a late write.
+        const staying = localFileUris(value);
+        const purged = new Set([...localFileUris(candidate)].filter((uri) => !staying.has(uri)));
+        if (before.bootstrap && before.bootstrap.spaces !== value.bootstrap?.spaces) {
+          const previousAccess = sanitizeFamilyAccess({
+            ...before,
+            bootstrap: { ...before.bootstrap, spaces: value.bootstrap?.spaces, active: value.bootstrap?.active },
+          });
+          const stillAllowed = localFileUris(previousAccess);
+          for (const uri of localFileUris(before)) {
+            if (!stillAllowed.has(uri) && !staying.has(uri)) purged.add(uri);
+          }
+        }
+        await Promise.allSettled([...purged].map((uri) => removeLocal(ownerRef.current, uri)));
       });
     serialized.current = next;
     return next;
@@ -315,7 +330,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       // Whatever this says she's no longer an active parent of, same family id or not (a parent made a caregiver), its contacts go.
       return purgeEndedFamilies(withoutReturned(upgradedState({
         ...next,
-        bootstrap,
+        bootstrap: { ...bootstrap, personal_space_id: bootstrap.personal_space_id ?? s.bootstrap?.personal_space_id },
         selectedChild: grew && familyBaby && !familySpaces(bootstrap).some((space) => space.id === bootstrap.children.find((child) => child.id === next.selectedChild)?.space_id)
           // Joining: what she logs next is for the family's baby. Her own stays, and queued work and drafts keep their destinations.
           ? familyBaby.id
@@ -348,7 +363,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         const saved = await vault.current.read<DeviceState>();
         if (!current() || closing.current || deleting.current) return;
         if (saved) {
-          const upgraded = upgradedState(saved);
+          const upgraded = sanitizeFamilyAccess(upgradedState(saved));
           ref.current = upgraded;
           setState(upgraded);
         }
@@ -760,7 +775,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 },
                 fenceOf(next)
               );
-              await commit((s) => ({ ...s, imports: [{ ...job, baseline, automatic: next.automatic, reconciled: false },
+              await commit((s) => ({ ...s, imports: [{ ...job, space_id: job.space_id ?? next.space_id, generation: job.generation ?? next.generation, baseline, automatic: next.automatic, reconciled: false },
                 ...s.imports.filter((j) => j.id !== job.id)] }));
             }
           }
@@ -825,7 +840,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               m.space_id === next.space_id && m.generation === next.generation) || !heldAsBefore(s, next, beforeWrite))) return s;
             return {
               ...s,
-              ...(gone ? { records: s.records.filter((r) => r.id !== next.record.id) } : {}),
+              ...(gone ? { records: s.records.filter((r) => r.id !== next.record.id || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
               outbox: s.outbox.map((m) =>
                 m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && ["journal", "question"].includes(next.record.kind) && next.record.data.event_id ? visitLinkMessage : messageFor(e), conflict: status === 409, ...(gone ? { gone: true } : {}) } : m
               ),
@@ -862,7 +877,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       for (const job of [...ref.current.imports])
         if (job.status !== "deferred" && (!importFinished(job.status) || !job.reconciled)) {
           try {
-            const fresh = importFinished(job.status) ? job : { ...await api.job(job.id), baseline: job.baseline, automatic: job.automatic };
+            const fresh = importFinished(job.status) ? job : { ...job, ...await api.job(job.id), baseline: job.baseline, automatic: job.automatic };
             let row: BabyRecord | undefined;
             if (fresh.record_id) {
               try { row = await api.record(fresh.record_id); }
@@ -959,7 +974,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         storageReady.current = true;
         closing.current = false;
         if (saved) {
-          const upgraded = upgradedState(saved);
+          const upgraded = sanitizeFamilyAccess(upgradedState(saved));
           ref.current = upgraded;
           setState(upgraded);
         }
@@ -1082,7 +1097,6 @@ export function BabyProvider({ children }: PropsWithChildren) {
         api,
         owner,
         state,
-        readState: () => ref.current,
         records: pendingRecords(state),
         ready,
         error,
@@ -1102,14 +1116,17 @@ export function BabyProvider({ children }: PropsWithChildren) {
           return current() && !reauthenticating.current ? result : null;
         },
         discardQueued: async (id, server, child) => {
+          let discardedHeld = false;
           await commit((s) => {
             if (busy.current) throw Error("Wait for the current sync to finish before discarding a queued change.");
             const removed = s.outbox.find((m) => m.id === id);
             if (!removed) return s;
-            const left = withoutChain(s, removed, server);
+            discardedHeld = !!removed.left_space;
+            const left = withoutChain(s, removed, discardedHeld ? undefined : server);
+            if (discardedHeld) return left;
             return removed.type === "child_birth" ? withoutBirth(left, removed, child) : removed.type === "child_tracking" ? withoutTracking(left, removed, child) : left;
           });
-          void funcs.current.sync();
+          if (!discardedHeld) void funcs.current.sync();
         },
         discardHeld: async (id) => {
           let removed: string[] = [];

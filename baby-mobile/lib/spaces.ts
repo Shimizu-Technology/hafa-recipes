@@ -79,7 +79,7 @@ const choosable = new Set<Kind>(["source", "journal", "question", "routine", "ev
  * choose Shared. Only a parent in a family has anything to choose.
  */
 export function choiceFor(bootstrap: Bootstrap | undefined, draft: Pick<EditorDraft, "kind" | "existing" | "shared" | "space_id"> & { child_id?: string | null }) {
-  const family = familySpaces(bootstrap)[0];
+  const families = familySpaces(bootstrap), family = families.find((space) => space.id === draft.space_id) ?? families[0];
   if (draft.existing || family?.role !== "parent") return null;
   const held = !!draft.space_id, personalBaby = draft.kind === "event" && bootstrap!.children.some((child) => child.id === draft.child_id && child.space_id === bootstrap!.personal_space_id);
   if (held ? !choosable.has(draft.kind) : draft.kind !== "source" && draft.kind !== "journal" && draft.kind !== "event") return null;

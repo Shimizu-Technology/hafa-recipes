@@ -48,6 +48,7 @@ export default function Sync() {
     if (b.syncing) throw Error("Wait for the current sync to finish before discarding a queued change.");
     // Once sent, the API may already have it, so this phone asks before forgetting it and showing the old copy again.
     const unread = Error("This change may already be saved. Reconnect to check it before discarding.");
+    if (m.left_space) { await b.discardQueued(m.id); return; }
     if ((m.type === "feed_action" || m.type === "session_action") && m.sent) {
       const row = await b.api.record(m.record_id).catch((e) => {
         if (e instanceof ApiError && !e.local && e.status === 404) return null;
@@ -92,20 +93,24 @@ export default function Sync() {
         onPress={() => void run(b.sync)}
       />}
       {!!b.state.heldDrafts?.length && <Section title="Unfinished drafts · not sent">
-        {b.state.heldDrafts.map((held) => { const latest = latestHeldSave(held); return <Card key={held.id}>
+        {b.state.heldDrafts.map((held) => { const latest = latestHeldSave(held),
+          personal = personalRecovery(b.state, { id: held.id, type: "save", generation: held.draft.generation ?? 1,
+            space_id: held.draft.space_id, record: held.draft, files: held.draft.files }) &&
+            (held.followups ?? []).every((m) => personalRecovery(b.state, m));
+          return <Card key={held.id}>
           <Copy kind="heading">{held.draft.title || "Untitled draft"}</Copy>
           <Copy>{held.draft.body || "Your unfinished details and files are kept here."}</Copy>
-          <Copy kind="small" tone="muted">{held.draft.files.length ? `${held.draft.files.length} local file(s). ` : ""}{held.uncertain ? "This may be unfinished. Nothing here will be sent without your choice." : "This draft won’t sync."} Keeping it saves a personal copy, without the family baby or visit link.</Copy>
-          <Button secondary title="Keep this draft in my personal space" disabled={busy || b.syncing} onPress={() => Alert.alert("Keep this draft?", heldDraftWarning(held.followups?.length), [
+          <Copy kind="small" tone="muted">{held.draft.files.length ? `${held.draft.files.length} local file(s). ` : ""}{held.uncertain ? "This may be unfinished. Nothing here will be sent without your choice." : "This draft won’t sync."}{personal && " Keeping it saves a personal copy, without the family baby or visit link."}</Copy>
+          {personal && <Button secondary title="Keep this draft in my personal space" disabled={busy || b.syncing} onPress={() => Alert.alert("Keep this draft?", heldDraftWarning(held.followups?.length), [
             { text: "Cancel", style: "cancel" }, { text: "Keep this draft", onPress: () => void run(async () => {
               await b.commit((s) => keepHeldDraft(s, held.id, Crypto.randomUUID)); await b.sync();
             }) },
-          ])} />
+          ])} />}
           {latest && <>
             <Copy kind="label">Later saved version</Copy><Copy>{latest.record.body || latest.record.title}</Copy>
-            <Button secondary title="Keep the later saved version privately" disabled={busy || b.syncing} onPress={() => Alert.alert("Keep the later version?", heldDraftWarning(held.followups?.length), [
+            {personal && <Button secondary title="Keep the later saved version privately" disabled={busy || b.syncing} onPress={() => Alert.alert("Keep the later version?", heldDraftWarning(held.followups?.length), [
               { text: "Cancel", style: "cancel" }, { text: "Keep later version", onPress: () => void run(async () => { await b.commit((s) => keepHeldDraft(s, held.id, Crypto.randomUUID, true)); await b.sync(); }) },
-            ])} />
+            ])} />}
           </>}
           {canSendHeldToFamily(b.state, held) && <Button title="Send to family" disabled={busy || b.syncing} onPress={() => Alert.alert("Send to family?", `This shares the draft shown above${held.followups?.length ? " and its later saved changes" : ""} with your family.`, [
             { text: "Keep reviewing", style: "cancel" }, { text: "Send to family", onPress: () => void run(async () => { await b.commit((s) => sendHeldToFamily(s, held.id)); await b.sync(); }) },
@@ -329,7 +334,7 @@ export default function Sync() {
         busy={busy}
         onPress={() =>
           void run(async () => {
-            await exportDeviceBackup(b.readState, b.owner);
+            await exportDeviceBackup(b.latest, b.owner);
             toast("Device text backup shared.");
           })
         }

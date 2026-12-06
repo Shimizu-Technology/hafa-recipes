@@ -32,6 +32,23 @@ it("writes nothing if family access is purged while preparing the backup directo
   expect(native.write).not.toHaveBeenCalled();
 });
 
+it("deletes a backup whose family role changed during the file write", async () => {
+  let written!: () => void;
+  native.write.mockImplementationOnce(() => new Promise<void>((resolve) => { written = resolve; }));
+  native.share.mockClear();
+  native.remove.mockClear().mockResolvedValue(undefined);
+  const family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 };
+  let state = { bootstrap: { active: true, spaces: [family], children: [] },
+    records: [], drafts: {}, outbox: [], imports: [] } as unknown as DeviceState;
+  const exporting = exportDeviceBackup(() => state, "owner");
+  await Promise.resolve();
+  state = { ...state, bootstrap: { ...state.bootstrap!, spaces: [{ ...state.bootstrap!.spaces![0], role: "caregiver" }] } };
+  written();
+  await expect(exporting).rejects.toThrow("Access changed");
+  expect(native.remove).toHaveBeenCalledWith(native.write.mock.calls.at(-1)![0], { idempotent: true });
+  expect(native.share).not.toHaveBeenCalled();
+});
+
 describe("sharing a one-page PDF", () => {
   beforeEach(() => { native.print.mockReset(); native.move.mockReset(); native.remove.mockReset().mockResolvedValue(undefined); native.share.mockReset().mockResolvedValue(undefined); });
   it("gives up detail, level by level, until the page fits, and shares only that one", async () => {
