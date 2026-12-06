@@ -47,7 +47,7 @@ import { QuickLog, quickTarget } from "../components/quick-log";
 import type { Tracker } from "./trackers";
 import { amendCare, careWrite } from "./quick-care";
 import { router } from "expo-router";
-import { boundFeed, feedWrite, finishFeed, finishTimer, startFeed, switchFeed, undoWindow } from "./running-feed";
+import { boundFeed, couldntCheckLockScreen, feedWrite, finishFeed, finishTimer, startFeed, stoppedOutsideApp, switchFeed, undoWindow } from "./running-feed";
 import { CareGlance } from "../components/care-glance";
 import { runningFeed, runningLimit } from "./feed-reducer";
 
@@ -910,6 +910,23 @@ describe("a timer from an older build", () => {
     expect(pendingRecords(b.state).find((row) => row.id === theirs.id)?.data.state).toBe("running");
     expect(b.state.feedTimer).toBeUndefined();
   });
+  it("doesn't finish the record it names when the Lock Screen already stopped it", async () => {
+    const b = setup(), started = feedWrite("baby", "right", new Date(start.getTime() + 60_000)), named = { ...timer(), record_id: started.id };
+    b.state = { ...b.state, feedTimer: named, outbox: [{ id: "create", generation: 2, type: "save", record: started, files: [] }] };
+    const stopped = Object.assign(b, { careStopped: (id: string) => id === started.id });
+    await expect(finishTimer(stopped as never, named, new Date(start.getTime() + 300_000))).rejects.toThrow(stoppedOutsideApp);
+    expect(feedActions()).toEqual([]);
+    expect(b.state.feedTimer).toEqual(named);
+  });
+  it("doesn't save a second feed when the Lock Screen's Stop has already reached the rows", async () => {
+    // The named feed shows as finished now, so it isn't "bound" any more; without the check this would save a new feed.
+    const b = setup(), started = feedWrite("baby", "right", new Date(start.getTime() + 60_000)), named = { ...timer(), record_id: started.id };
+    const finished = { ...started, data: { ...started.data, actions: [...started.data.actions!, { id: "lock-stop", action: "finish" as const, at: new Date(start.getTime() + 120_000).toISOString() }] } };
+    b.state = { ...b.state, feedTimer: named, outbox: [{ id: "create", generation: 2, type: "save", record: finished, files: [] }] };
+    const stopped = Object.assign(b, { careStopped: (id: string) => id === started.id });
+    await expect(finishTimer(stopped as never, named, new Date(start.getTime() + 300_000))).rejects.toThrow(stoppedOutsideApp);
+    expect(saves()).toHaveLength(1);
+  });
   it("finishes against the record it names, never a second log", async () => {
     const b = setup(), started = feedWrite("baby", "right", new Date(start.getTime() + 60_000)), named = { ...timer(), record_id: started.id };
     b.state = { ...b.state, feedTimer: named, outbox: [{ id: "create", generation: 2, type: "save", record: started, files: [] }] };
@@ -1138,6 +1155,22 @@ describe("the Undo window", () => {
     b.state = { ...b.state, outbox: b.state.outbox.map((m: Mutation) => (m.id === id ? { ...m, sent: true } : m)) };
     await expect(undoDone()).rejects.toThrow("already finished");
     expect(feedActions().map((m) => m.id)).toEqual([id]);
+  });
+  it("doesn't finish or switch a feed already stopped from the Lock Screen, which the rows don't show yet", async () => {
+    const b = await running(), feed = runningFeed(pendingRecords(b.state), "baby", new Date())!;
+    const stopped = Object.assign(b, { careStopped: (id: string) => id === feed.record.id });
+    await expect(finishFeed(stopped as never, feed)).rejects.toThrow(stoppedOutsideApp);
+    await expect(switchFeed(stopped as never, feed)).rejects.toThrow(stoppedOutsideApp);
+    expect(feedActions()).toEqual([]);
+    // The Lock Screen's taps couldn't be read: neither goes, and she's asked to try again.
+    stopped.careStopped = (() => null) as never;
+    await expect(finishFeed(stopped as never, feed)).rejects.toThrow(couldntCheckLockScreen);
+    await expect(switchFeed(stopped as never, feed)).rejects.toThrow(couldntCheckLockScreen);
+    expect(feedActions()).toEqual([]);
+    // Another feed, or no Stop from there: Done goes as always.
+    stopped.careStopped = () => false;
+    await finishFeed(stopped as never, feed);
+    expect(feedActions().map((m) => m.action.action)).toEqual(["finish"]);
   });
   it("answers a switch already on its way with the opposite switch", async () => {
     const b = await running(), feed = runningFeed(pendingRecords(b.state), "baby", new Date())!;

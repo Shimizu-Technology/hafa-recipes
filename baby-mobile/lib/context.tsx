@@ -156,6 +156,8 @@ interface BabyContext {
   /** After she's allowed notifications: this phone goes on the list now, not on the next pass. */
   registerPush: () => Promise<boolean>;
   refreshPrefs: () => Promise<void>;
+  /** A Stop from the widget or Lock Screen for this feed, queued or just sent, that the rows may not show yet (M4). Null: couldn't check. */
+  careStopped: (recordId: string) => boolean | null;
 }
 const Context = createContext<BabyContext | null>(null);
 export function useBaby() {
@@ -1128,6 +1130,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
       cancelled = true;
     };
   }, [state, owner, ready]);
+  // This phone's feed Live Activities follow every change to her rows: a feed started, switched or finished here (the
+  // queued change is in pendingRecords at once), or a sync that merged another phone's change (M4).
+  useEffect(() => {
+    if (!ready || !owner || closing.current || deleting.current || !storageReady.current) return;
+    void care.current.activities(state, pendingRecords(state), owner);
+  }, [state, owner, ready]);
   const offlineNow = !online || (unreachable && !!error);
   useEffect(() => {
     // Off, with nothing kept, is a phone that has never heard of any of this: it doesn't even look.
@@ -1204,6 +1212,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         sync,
         commit,
         latest: () => ref.current,
+        careStopped: (recordId) => care.current.stopped(recordId),
         current,
         getToken: async () => {
           if (!current() || reauthenticating.current) return null;

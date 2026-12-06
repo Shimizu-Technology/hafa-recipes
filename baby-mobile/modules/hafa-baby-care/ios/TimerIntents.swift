@@ -1,0 +1,303 @@
+import AppIntents
+import Foundation
+import WidgetKit
+#if !HAFA_BABY_CARE_EXTENSION
+import UIKit
+#endif
+
+// Start, Switch, Stop and Undo for a breastfeed, from the medium widget and the feed Live Activity (design 2e, ticket M4).
+// LiveActivityIntents run in the app's process, launched in the background without opening the app, so perform() is
+// plain Swift: the store queues the tap (held for Undo, exactly once, in order, for this account), the activity and the
+// widget redraw, and perform() returns. The send follows once the Undo has run out. The extension compiles these too,
+// because its buttons name them, with HAFA_BABY_CARE_EXTENSION set; perform() never runs there.
+
+struct StartFeedIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Start a feed"
+  static let description = IntentDescription("Starts a breastfeed on the side to offer next.")
+  static let isDiscoverable = false
+  // Locked-phone taps should work without opening the app (design 2e; checked on devices in Q1).
+  static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+  /// The baby the widget drew the button for. A widget still showing another baby starts nothing.
+  @Parameter(title: "Space") var spaceId: String?
+  @Parameter(title: "Baby") var childId: String?
+  @Parameter(title: "Generation") var generation: Int?
+
+  init() {}
+  init(binding: BabyCareBinding?) {
+    spaceId = binding?.spaceId
+    childId = binding?.childId
+    generation = binding?.generation
+  }
+
+  var binding: BabyCareBinding? {
+    guard let spaceId, let childId, let generation else { return nil }
+    return BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation)
+  }
+
+  func perform() async throws -> some IntentResult {
+    #if !HAFA_BABY_CARE_EXTENSION
+    await BabyTimerTaps.start(expected: binding)
+    #endif
+    return .result()
+  }
+}
+
+struct SwitchFeedSideIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Switch sides"
+  static let isDiscoverable = false
+  static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+  @Parameter(title: "Feed")
+  var recordId: String
+
+  init() {}
+  init(recordId: String) { self.recordId = recordId }
+
+  func perform() async throws -> some IntentResult {
+    #if !HAFA_BABY_CARE_EXTENSION
+    await BabyTimerTaps.switchSide(recordId)
+    #endif
+    return .result()
+  }
+}
+
+struct StopFeedIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Stop the feed"
+  static let isDiscoverable = false
+  static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+  @Parameter(title: "Feed")
+  var recordId: String
+
+  init() {}
+  init(recordId: String) { self.recordId = recordId }
+
+  func perform() async throws -> some IntentResult {
+    #if !HAFA_BABY_CARE_EXTENSION
+    await BabyTimerTaps.stop(recordId)
+    #endif
+    return .result()
+  }
+}
+
+/// "Undo" on the Live Activity and the medium widget for `BabyCareShared.undoShown` after a Start, Switch or Stop.
+struct UndoFeedTapIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Undo the feed tap"
+  static let isDiscoverable = false
+  static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+  @Parameter(title: "Tap")
+  var tapId: String
+
+  init() {}
+  init(tapId: String) { self.tapId = tapId }
+
+  func perform() async throws -> some IntentResult {
+    #if !HAFA_BABY_CARE_EXTENSION
+    await BabyTimerTaps.undo(tapId)
+    #endif
+    return .result()
+  }
+}
+
+#if !HAFA_BABY_CARE_EXTENSION
+/// So the app's App Intents metadata includes these from this module, which is a static framework.
+public struct HafaBabyCareIntents: AppIntentsPackage {}
+
+/// What the intents do in the app's process, on the timer actor so a tap and the app's reconcile take turns. Each returns
+/// as soon as the tap is queued and drawn (#938: a tap redraws at once); `afterHold` sends it once its Undo has run out.
+@BabyTimerActor
+enum BabyTimerTaps {
+  static let reconnect = BabyCareError.reconnectRequired.errorDescription
+  static let tooLate = "Too late to undo. Fix it in Håfa Baby."
+  static let otherBaby = "Finish this feed in Håfa Baby."
+  static let waiting = "Waiting to sync"
+
+  private static func reload() { WidgetCenter.shared.reloadAllTimelines() }
+
+  private static func label(_ store: BabyCareStore) -> String {
+    guard let snapshot = (try? store.state())?.snapshot, snapshot.showChildName else { return "" }
+    return snapshot.childLabel
+  }
+
+  private static func until(_ now: Date) -> Date { now.addingTimeInterval(BabyCareShared.undoShown) }
+
+  /// A running feed on the side to offer next, held for Undo. Nothing when one is running already (a double tap
+  /// included), the baby isn't born, or the widget can't log (signed out, or its token refused: the widget says so).
+  static func start(expected: BabyCareBinding? = nil, now: Date = Date()) async {
+    let store = BabyCareStore.shared
+    guard let started = (try? store.enqueueFeedStart(expected: expected, now: now)) ?? nil else { return reload() }
+    let tap = started.tap
+    let attributes = BabyTimerAttributes(recordId: started.recordId, kind: "feeding", spaceId: tap.spaceId, childId: tap.childId, generation: tap.generation)
+    let fresh = BabyTimerRequests.startContent(side: started.side, at: now, childLabel: label(store))
+    await BabyTimerActivities.start(attributes, fresh.undoable(tap.id, action: "start", until: until(now), before: fresh))
+    reload()
+    await afterHold(started.recordId)
+  }
+
+  static func switchSide(_ recordId: String, now: Date = Date()) async {
+    let store = BabyCareStore.shared, current = BabyTimerActivities.state(for: recordId)
+    if current?.endedAt != nil { return }
+    let side = current.map { other($0.side) } ?? runningSide(store, recordId).flatMap(other)
+    guard let side else { return reload() }
+    let tap: BabyCarePendingTap?
+    do {
+      tap = try store.enqueueFeedAction(recordId: recordId, action: "switch", side: side, expected: BabyTimerActivities.binding(for: recordId), now: now)
+    } catch BabyCareError.notBorn {
+      return reload()
+    } catch BabyCareError.wrongBinding {
+      return await noteOtherBaby(recordId, current)
+    } catch {
+      return await noteReconnect(recordId, current)
+    }
+    guard let tap else { return }
+    if let current {
+      await BabyTimerActivities.update(recordId, current.switched(at: now).undoable(tap.id, action: "switch", until: until(now), before: current))
+    }
+    reload()
+    await afterHold(recordId)
+  }
+
+  /// The activity shows the ended feed with Undo; it ends once the Undo has run out and the Stop has gone.
+  static func stop(_ recordId: String, now: Date = Date()) async {
+    let store = BabyCareStore.shared, current = BabyTimerActivities.state(for: recordId)
+    if current?.endedAt != nil { return }
+    let tap: BabyCarePendingTap?
+    do {
+      tap = try store.enqueueFeedAction(recordId: recordId, action: "finish", expected: BabyTimerActivities.binding(for: recordId), now: now)
+    } catch BabyCareError.notBorn {
+      return reload()
+    } catch BabyCareError.wrongBinding {
+      return await noteOtherBaby(recordId, current)
+    } catch {
+      return await noteReconnect(recordId, current)
+    }
+    guard let tap else { return }
+    if let current {
+      await BabyTimerActivities.update(recordId, current.ended(at: now).undoable(tap.id, action: "finish", until: until(now), before: current))
+    }
+    reload()
+    await afterHold(recordId)
+  }
+
+  /// Takes the tap back while it's still held: an undone Start ends its activity at once, an undone Switch or Stop puts
+  /// the feed back as it was. Too late (it has gone to the API), the activity says to fix it in the app.
+  static func undo(_ tapId: String, now: Date = Date()) async {
+    let store = BabyCareStore.shared
+    guard let taken = (try? store.undoFeedTap(id: tapId, now: now)) ?? nil, let tap = taken.first else {
+      if let record = BabyTimerActivities.recordOffering(tapId), var current = BabyTimerActivities.state(for: record) {
+        current.undo = nil
+        current.note = tooLate
+        await BabyTimerActivities.update(record, current)
+      }
+      return reload()
+    }
+    if let start = tap.feedStart {
+      await BabyTimerActivities.end(start.recordId, immediately: true)
+    } else if let action = tap.feedAction, let current = BabyTimerActivities.state(for: action.recordId), current.undo?.tapId == tapId {
+      await BabyTimerActivities.update(action.recordId, current.restored())
+    }
+    reload()
+  }
+
+  private static func other(_ side: String) -> String? { side == "left" ? "right" : side == "right" ? "left" : nil }
+
+  private static func runningSide(_ store: BabyCareStore, _ recordId: String) -> String? {
+    (try? store.state())?.snapshot?.running.first { $0.recordId == recordId }?.currentSide
+  }
+
+  /// The tap couldn't be queued (no usable token): the activity says to open the app, rather than seeming to take it.
+  private static func noteReconnect(_ recordId: String, _ current: BabyTimerAttributes.ContentState?) async {
+    if var current {
+      current.note = reconnect
+      await BabyTimerActivities.update(recordId, current)
+    }
+    reload()
+  }
+
+  /// The card is for a baby the widget isn't set up for (the app moved the widget to another baby): nothing is queued,
+  /// and the card says to finish it in the app rather than seeming to stop it.
+  private static func noteOtherBaby(_ recordId: String, _ current: BabyTimerAttributes.ContentState?) async {
+    if var current {
+      current.note = otherBaby
+      await BabyTimerActivities.update(recordId, current)
+    }
+    reload()
+  }
+
+  /// Once the hold is over: send, then settle the activity. The background time is asked for before perform() returns,
+  /// since the app was launched in the background just for the tap and may be suspended as soon as it does. If iOS
+  /// stops it early anyway, the tap waits in the queue for the widget's timeline or the app, and the activity's Undo goes
+  /// stale on its own.
+  private static func afterHold(_ recordId: String) async {
+    let background = await BackgroundTime.begin()
+    Task.detached {
+      try? await Task.sleep(nanoseconds: UInt64((BabyCareShared.undoShown + 0.5) * 1_000_000_000))
+      await settle(recordId)
+      await background.end()
+    }
+  }
+
+  /// Send what's queued and fetch the snapshot, then: a token the API revoked ends every card (the family may be gone);
+  /// one refused says to reconnect. An Undo that's run out goes (a stopped feed's activity ends, showing the feed for a
+  /// while). A feed the server no longer has running (stopped on the other phone, or a tap it refused) with nothing from
+  /// here still queued ends, at its real end when the snapshot knows it, and at once for a baby no longer born.
+  private static func settle(_ recordId: String) async {
+    let store = BabyCareStore.shared
+    let fetched = await BabyCareSyncClient.shared.refreshSnapshot()
+    defer { reload() }
+    let state = try? store.state()
+    if BabyTimerPlan.revoked(state) { return await BabyTimerActivities.endAll() }
+    guard var current = BabyTimerActivities.state(for: recordId) else { return }
+    let now = Date()
+    // A newer tap's Undo is still open: its own afterHold settles it.
+    if current.undoOpen(at: now) { return }
+    let read = try? store.feedTaps(), taps = read ?? []
+    if current.endedAt != nil {
+      // Still queued (offline): the card stays stopped, saying so, and the app's reconcile ends it once the Stop goes.
+      // Refused by the API while the fresh snapshot still shows the feed running: the card runs again. A queue that
+      // couldn't be read decides nothing. Otherwise it ends.
+      switch BabyTimerPlan.afterStop(read, recordId: recordId, fetched: fetched, snapshot: state?.snapshot) {
+      case nil: return
+      case .end?: return await BabyTimerActivities.end(recordId, final: current)
+      case .restore?: return await BabyTimerActivities.update(recordId, current.running())
+      case .wait?:
+        current.undo = nil
+        current.note = waiting
+        return await BabyTimerActivities.update(recordId, current)
+      }
+    }
+    let note = state?.requiresReconnect == true ? reconnect : current.note
+    if current.undo != nil || current.note != note {
+      current.undo = nil
+      current.note = note
+      await BabyTimerActivities.update(recordId, current)
+    }
+    // A queue that couldn't be read counts as queued: a Start still waiting to go mustn't have its card ended.
+    let queued = read.map { $0.contains { $0.recordId == recordId && $0.queued } } ?? true
+    if fetched, let snapshot = state?.snapshot, !queued, !snapshot.running.contains(where: { $0.recordId == recordId }) {
+      await BabyTimerActivities.end(recordId, at: BabyTimerRequests.endedAt(of: recordId, in: snapshot) ?? now, immediately: !snapshot.isBorn)
+    }
+  }
+}
+
+/// Background time from iOS for one tap's send. Ends itself if iOS calls time first.
+@MainActor
+private final class BackgroundTime {
+  private var identifier = UIBackgroundTaskIdentifier.invalid
+
+  static func begin() -> BackgroundTime {
+    let time = BackgroundTime()
+    // iOS calls this on the main thread.
+    time.identifier = UIApplication.shared.beginBackgroundTask(withName: "Håfa Baby feed tap") { MainActor.assumeIsolated { time.end() } }
+    return time
+  }
+
+  func end() {
+    guard identifier != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(identifier)
+    identifier = .invalid
+  }
+}
+#endif

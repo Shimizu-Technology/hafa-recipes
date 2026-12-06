@@ -13,8 +13,13 @@ const APP_GROUP = "group.com.shimizutechnology.hafababy";
 const KEYCHAIN_GROUP = "$(AppIdentifierPrefix)com.shimizutechnology.hafababy.care";
 const ENTITLEMENTS_FILE = `${TARGET_NAME}.entitlements`;
 const SHARED_SOURCE = "BabyCareShared.swift";
+// Compiled into the module (app process) and copied into the extension, so both name the same types.
+const SHARED_SOURCES = [SHARED_SOURCE, "BabyTimerAttributes.swift", "TimerIntents.swift"];
 const SOURCE_FILES = ["HafaBabyCareBundle.swift", "BabyCareWidgetBundle.swift", "BabyCareWidget.swift", "BabyCareGlance.swift",
-  "BabyCarePalette.swift", "LogDiaperIntent.swift", SHARED_SOURCE];
+  "BabyCarePalette.swift", "LogDiaperIntent.swift", "BabyTimerWidgetBundle.swift", "BabyTimerActivity.swift", "BabyTimerWords.swift",
+  ...SHARED_SOURCES];
+// Set on the extension only: the timer intents' perform() and ActivityKit's app-only calls are left out there.
+const EXTENSION_CONDITION = "HAFA_BABY_CARE_EXTENSION";
 const RESOURCE_FILES = ["PrivacyInfo.xcprivacy"];
 const CONFIG_FILES = ["Info.plist", ENTITLEMENTS_FILE];
 const widgetRoot = path.join(__dirname, "../widget/ios");
@@ -102,9 +107,9 @@ function addTargetResource(project, group, resourcesPhase, fileName) {
 function copyWidgetFiles(platformProjectRoot) {
   const destination = path.join(platformProjectRoot, TARGET_NAME);
   fs.mkdirSync(destination, { recursive: true });
-  for (const file of [...SOURCE_FILES.filter((name) => name !== SHARED_SOURCE), ...RESOURCE_FILES, ...CONFIG_FILES])
+  for (const file of [...SOURCE_FILES.filter((name) => !SHARED_SOURCES.includes(name)), ...RESOURCE_FILES, ...CONFIG_FILES])
     fs.copyFileSync(path.join(widgetRoot, file), path.join(destination, file));
-  fs.copyFileSync(path.join(sharedRoot, SHARED_SOURCE), path.join(destination, SHARED_SOURCE));
+  for (const file of SHARED_SOURCES) fs.copyFileSync(path.join(sharedRoot, file), path.join(destination, file));
 }
 
 function applyTargetBuildSettings(project, { bundleIdentifier, buildNumber, version }) {
@@ -124,6 +129,7 @@ function applyTargetBuildSettings(project, { bundleIdentifier, buildNumber, vers
     settings.MARKETING_VERSION = `"${version}"`;
     settings.PRODUCT_BUNDLE_IDENTIFIER = `"${bundleIdentifier}"`;
     settings.SKIP_INSTALL = "YES";
+    settings.SWIFT_ACTIVE_COMPILATION_CONDITIONS = `"$(inherited) ${EXTENSION_CONDITION}"`;
     settings.SWIFT_EMIT_LOC_STRINGS = "YES";
     settings.SWIFT_VERSION = "5.0";
     settings.TARGETED_DEVICE_FAMILY = '"1"';
@@ -159,11 +165,41 @@ function addWidgetTarget(project, { platformProjectRoot, ...buildInfo }) {
   }
 }
 
+/**
+ * A target made by an older build lists only the Swift it had then. Each source this build adds (the feed timer's,
+ * M4) goes into the target's group and Sources phase, once; a file already listed is left as it is.
+ */
+function addMissingSources(project, target) {
+  const objects = project.hash.project.objects;
+  const phaseID = target.buildPhases.find((phase) => objects.PBXSourcesBuildPhase?.[phase.value])?.value;
+  const groupID = Object.keys(objects.PBXGroup).find((key) => {
+    const group = objects.PBXGroup[key];
+    return typeof group === "object" && [group.name, group.path].some((name) => name?.replaceAll('"', "") === TARGET_NAME);
+  });
+  if (!phaseID || !groupID) throw Error(`The ${TARGET_NAME} target has no Sources phase or group. Run prebuild with --clean.`);
+  const phase = objects.PBXSourcesBuildPhase[phaseID], group = objects.PBXGroup[groupID];
+  // node-xcode quotes some names in its comments; CocoaPods writes them bare.
+  const listed = new Set(phase.files.map((file) => file.comment?.replaceAll('"', "").replace(/ in Sources$/, "")));
+  for (const fileName of SOURCE_FILES.filter((name) => !listed.has(name))) {
+    const fileReferenceID = project.generateUuid(), buildFileID = project.generateUuid();
+    objects.PBXFileReference[fileReferenceID] = { isa: "PBXFileReference", includeInIndex: 0, lastKnownFileType: "sourcecode.swift",
+      name: fileName, path: fileName, sourceTree: '"<group>"' };
+    objects.PBXFileReference[`${fileReferenceID}_comment`] = fileName;
+    objects.PBXBuildFile[buildFileID] = { isa: "PBXBuildFile", fileRef: fileReferenceID, fileRef_comment: fileName };
+    objects.PBXBuildFile[`${buildFileID}_comment`] = `${fileName} in Sources`;
+    group.children.push({ value: fileReferenceID, comment: fileName });
+    phase.files.push({ value: buildFileID, comment: `${fileName} in Sources` });
+  }
+}
+
 function updateWidgetTarget(project, options) {
   // node-xcode names a new target in quotes, and only CocoaPods rewrites it without them.
-  if (!project.pbxTargetByName(TARGET_NAME) && !project.pbxTargetByName(`"${TARGET_NAME}"`)) return addWidgetTarget(project, options);
-  // An in-place run without --clean keeps the target, so refresh its Swift and its version and build number.
+  const target = project.pbxTargetByName(TARGET_NAME) ?? project.pbxTargetByName(`"${TARGET_NAME}"`);
+  if (!target) return addWidgetTarget(project, options);
+  // An in-place run without --clean keeps the target, so refresh its Swift, add any source it didn't have, and refresh
+  // its version and build number.
   copyWidgetFiles(options.platformProjectRoot);
+  addMissingSources(project, target);
   applyTargetBuildSettings(project, options);
 }
 
@@ -198,7 +234,9 @@ plugin._testing = {
   BUNDLE_SUFFIX,
   CONFIG_FILES,
   KEYCHAIN_GROUP,
+  EXTENSION_CONDITION,
   RESOURCE_FILES,
+  SHARED_SOURCES,
   SOURCE_FILES,
   TARGET_NAME,
   configureEasExtension,

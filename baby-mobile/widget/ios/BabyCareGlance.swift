@@ -50,6 +50,22 @@ struct BabyCareGlance: Equatable {
   var childLabel: String
   /// A diaper logged from the widget in the last `BabyCareShared.undoShown` seconds: "Wet logged · Undo".
   var undo: BabyCareRecentLog? = nil
+  /// The running feed's record, for the medium widget's Stop. Nil when no feed is running.
+  var feedingRecordId: String? = nil
+  /// A feed Start, Switch or Stop tapped here moments ago and still held on this phone: "Feed stopped · Undo" (M4).
+  var feedUndo: BabyCareFeedUndo? = nil
+  /// The baby this glance is for, so the widget's Start names it and a widget left showing another baby starts nothing.
+  var binding: BabyCareBinding? = nil
+}
+
+/// A feed tap the widget can still take back, because it hasn't left this phone.
+struct BabyCareFeedUndo: Equatable {
+  var tapId: String
+  /// "start", "switch" or "finish".
+  var action: String
+  /// The side a Switch went to.
+  var side: String?
+  var at: Date
 }
 
 enum BabyCareTimeline {
@@ -84,16 +100,22 @@ enum BabyCareTimeline {
     case "unknown": return .addDates("Add a due date or birth date in Håfa Baby")
     default: return .openApp
     }
-    let feed = snapshot.running.first { $0.kind == "feeding" }
+    let sent = state.session.map { BabyCareStore.sent(state, $0, now: date) } ?? []
+    let feed = runningFeed(snapshot: snapshot, pending: mine, sent: sent)
     let (wet, dirty) = diaperCounts(at: date, snapshot: snapshot, pending: mine, undone: logs.filter(\.undone))
-    let undo = logs.last { log in
+    var undo = logs.last { log in
       !log.undone && log.refusedAt == nil
         && instant(log.at).map { date.timeIntervalSince($0) >= 0 && date.timeIntervalSince($0) < BabyCareShared.undoShown } == true
+    }
+    var feedUndo = Self.feedUndo(at: date, pending: mine)
+    // One Undo at a time: the newer tap's.
+    if let diaper = undo.flatMap({ instant($0.at) }), let feed = feedUndo {
+      if diaper > feed.at { feedUndo = nil } else { undo = nil }
     }
     return .glance(BabyCareGlance(
       date: date,
       lastFeedAt: snapshot.lastFeed.flatMap { instant($0.at) },
-      feedingSide: feed?.currentSide,
+      feedingSide: feed?.side,
       feeding: feed != nil,
       nextSide: snapshot.nextSide,
       wet: wet,
@@ -102,7 +124,10 @@ enum BabyCareTimeline {
       staleSince: staleSince,
       note: note,
       childLabel: label,
-      undo: undo
+      undo: undo,
+      feedingRecordId: feed?.recordId,
+      feedUndo: feedUndo,
+      binding: snapshot.binding
     ))
   }
 
@@ -146,6 +171,28 @@ enum BabyCareTimeline {
     return utc.dateComponents([.day], from: from, to: to).day
   }
 
+  /// The newest feed tap still held for Undo at `date`, that no sender has touched.
+  static func feedUndo(at date: Date, pending: [BabyCarePendingTap]) -> BabyCareFeedUndo? {
+    pending.filter { $0.heldForUndo(at: date) && $0.claim == nil && $0.attempts == 0 }.compactMap { tap -> BabyCareFeedUndo? in
+      guard let feed = tap.feedTap, let at = instant(tap.createdAt) else { return nil }
+      return BabyCareFeedUndo(tapId: tap.id, action: feed.action, side: tap.feedAction?.side, at: at)
+    }.last
+  }
+
+  /// The running feed as this phone knows it now: the snapshot's, one started here and not yet sent, or one the API took
+  /// from here before the snapshot caught up (`sent`), with any Switch queued here applied, and none once its Stop is
+  /// queued or sent. So a Start, Switch or Stop shows at once, offline too, and a Start that went keeps showing Stop.
+  static func runningFeed(snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap], sent: [BabyCareSentFeedTap] = []) -> (recordId: String, side: String?)? {
+    let actions = pending.compactMap(\.feedAction)
+    let stopped = Set(actions.filter { $0.action == "finish" }.map(\.recordId) + sent.filter { $0.action == "finish" }.map(\.recordId))
+    let known = snapshot.running.first { $0.kind == "feeding" && !stopped.contains($0.recordId) }.map { ($0.recordId, $0.currentSide) }
+    let started = pending.compactMap(\.feedStart).last { !stopped.contains($0.recordId) }.map { ($0.recordId, Optional($0.side)) }
+    let accepted = BabyCareStore.acceptedStarts(sent, snapshot: snapshot).last { !stopped.contains($0) }.map { ($0, String?.none) }
+    guard let (record, side) = known ?? started ?? accepted else { return nil }
+    return (record, actions.last { $0.recordId == record && $0.action == "switch" }?.side ?? side)
+  }
+
+
   /// Wet and dirty for the profile's day that holds `date`. A both counts once in each. Taps still queued count until a
   /// snapshot has them, so a Wet tapped offline shows at once and isn't counted twice once it's sent.
   static func diaperCounts(at date: Date, snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap],
@@ -180,7 +227,7 @@ enum BabyCareTimeline {
 
   /// Every minute for the first hour so "2h 10m" stays true, then every 5 minutes to 6 hours and every 15 to a day. Also the
   /// moments the content changes: stale, access lapsed, and each profile midnight (where the counts go back to 0).
-  static func entryDates(from now: Date, state: BabyCareState?) -> [Date] {
+  static func entryDates(from now: Date, state: BabyCareState?, pending: [BabyCarePendingTap] = []) -> [Date] {
     // Signed out or never set up: "Open Håfa Baby" doesn't change until the app writes a snapshot and reloads.
     guard state?.snapshot != nil else { return [now] }
     let minute = floor(now.timeIntervalSince1970 / 60) * 60
@@ -197,6 +244,8 @@ enum BabyCareTimeline {
         if let at = instant(log.at) { dates.insert(at.addingTimeInterval(BabyCareShared.undoShown)) }
         if let refused = log.refusedAt.flatMap(instant) { dates.insert(refused.addingTimeInterval(BabyCareShared.tooLateShown)) }
       }
+      // A held feed tap's Undo goes when its hold does.
+      for tap in pending { if let until = tap.holdUntil.flatMap(instant) { dates.insert(until) } }
       if let last = snapshot.contractions.flatMap({ instant($0.lastAt) }) { dates.insert(last.addingTimeInterval(contractionSession + 1)) }
       let (_, end) = day(containing: now, snapshot: snapshot)
       dates.insert(end)
@@ -212,7 +261,10 @@ enum BabyCareTimeline {
   static func needsFetch(_ state: BabyCareState?, pending: [BabyCarePendingTap], now: Date) -> Bool {
     guard let state, let session = state.session else { return false }
     if state.requiresReconnect && state.snapshot == nil { return false }
-    if !state.requiresReconnect && pending.contains(where: { $0.identity == session.identity && $0.binding == session.binding }) { return true }
+    // Waiting taps are a reason to fetch only when the first can go now: one held for its Undo holds the rest behind it,
+    // so a fetch would send nothing and reload the timeline for nothing (M4).
+    if !state.requiresReconnect, let head = pending.first(where: { $0.identity == session.identity && $0.binding == session.binding }),
+      !head.heldForUndo(at: now) { return true }
     guard let asOf = state.snapshot.flatMap({ instant($0.asOf) }) else { return true }
     return now.timeIntervalSince(asOf) > fetchAfter
   }
@@ -395,6 +447,23 @@ enum BabyCareWords {
 
   static func spokenUndo(_ log: BabyCareRecentLog) -> String {
     log.type == "both" ? "Undo the wet and dirty diaper" : log.type == "dirty" ? "Undo the dirty diaper" : "Undo the wet diaper"
+  }
+
+  /// "Feed started", "Switched to Left", "Feed stopped".
+  static func fed(_ undo: BabyCareFeedUndo) -> String {
+    switch undo.action {
+    case "start": return "Feed started"
+    case "switch": return side(undo.side).map { "Switched to \($0)" } ?? "Switched sides"
+    default: return "Feed stopped"
+    }
+  }
+
+  static func spokenUndo(_ undo: BabyCareFeedUndo) -> String {
+    switch undo.action {
+    case "start": return "Undo starting the feed"
+    case "switch": return "Undo the switch"
+    default: return "Undo stopping the feed"
+    }
   }
 
   /// The circular Lock Screen widget: the next side, big. With no side to suggest, the time since the last feed.

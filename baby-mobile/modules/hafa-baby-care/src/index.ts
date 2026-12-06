@@ -37,6 +37,8 @@ const bridge = requireOptionalNativeModule<{
   sessionState(): CareSessionState;
   pendingTaps(owner: string): PendingCareTap[];
   flushPending(owner: string): Promise<CareFlushResult>;
+  reconcileFeedActivities(desired: string): Promise<boolean>;
+  feedTaps(): { record_id: string; action: string; queued: boolean }[];
   evictForeign(owner: string): boolean;
   purgeSpace(spaceId: string, keepGeneration: number | null, owner: string): number;
   dropSession(owner: string): void;
@@ -73,6 +75,45 @@ export function careSessionState(): CareSessionState | null {
 export function pendingCareTaps(owner: string): PendingCareTap[] | null {
   if (!bridge) return [];
   try { return bridge.pendingTaps(owner); } catch { return null; }
+}
+/**
+ * A feed timer this phone started and a born baby's (lib/care-widget.ts `feedActivities`): where it belongs, the
+ * running fields its Live Activity shows, and the IDs of the actions the app's rows have.
+ */
+export interface FeedActivity {
+  record_id: string;
+  space_id: string;
+  child_id: string;
+  generation: number;
+  side: "left" | "right";
+  started_at: string;
+  side_started_at: string;
+  left_seconds: number;
+  right_seconds: number;
+  stale_at: string;
+  child_label: string;
+  action_ids: string[];
+}
+/** The running feeds, and every recent feed the app has rows for, so a Lock Screen tap the rows don't have yet stays. */
+export interface FeedActivities {
+  feeds: FeedActivity[];
+  known: string[];
+}
+/**
+ * Starts, updates or ends this phone's feed Live Activities to match. False when a card it asked for couldn't start
+ * (Live Activities off, or the app not in front), so the caller sends the list again next time. True without the module.
+ */
+export async function reconcileFeedActivities(desired: FeedActivities): Promise<boolean> {
+  return bridge ? bridge.reconcileFeedActivities(JSON.stringify(desired)) : true;
+}
+/**
+ * A Stop from the widget or Lock Screen for this feed that's queued here or the API took moments ago, which the app's
+ * rows may not have yet. The app's Done and Switch check it, so the feed isn't finished twice. False without the module
+ * (no widget, so no Stop from it); null when the queue couldn't be read, which isn't the same as no Stop.
+ */
+export function feedStoppedOutsideApp(recordId: string): boolean | null {
+  if (!bridge) return false;
+  try { return bridge.feedTaps().some((tap) => tap.record_id === recordId && tap.action === "finish"); } catch { return null; }
 }
 /** Sends what the extension queued, each tap once across the app and the extension. */
 export async function flushCareTaps(owner: string): Promise<CareFlushResult | null> {

@@ -2,7 +2,7 @@ import * as Native from "../modules/hafa-baby-care/src";
 import type { PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
 import { careGlance, glanceChild, nextSide } from "./care-glance";
-import { newestFirst, runningFeed } from "./feed-reducer";
+import { feedActivityState, newestFirst, runningFeed } from "./feed-reducer";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { accessConfirmed, holdsSpace } from "./family-access";
 import { spacesLive } from "./spaces";
@@ -69,7 +69,8 @@ interface Saved {
   failed?: CareBinding & { owner: string; attempts: number; retry_after: string };
 }
 type CareNative = Pick<typeof Native, "nativeCareAvailable" | "careSessionState" | "configureCareSession" | "publishCareSnapshot"
-  | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession" | "evictForeignCare">;
+  | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession" | "evictForeignCare"
+  | "reconcileFeedActivities" | "feedStoppedOutsideApp">;
 
 const sameBinding = (a?: Partial<CareBinding> | null, b?: Partial<CareBinding> | null) =>
   !!a && !!b && a.space_id === b.space_id && a.child_id === b.child_id && a.generation === b.generation;
@@ -140,6 +141,29 @@ function stageOf(child: Child | undefined, rows: BabyRecord[], childId: string, 
   return { stage, pregnancy, contractions: session.length ? { count: session.length, last_at: session[0].occurred_at } : null };
 }
 
+/** How far back the app's feeds are listed as known to it, for a Lock Screen tap it hasn't heard of yet. */
+const knownFeedsFor = day;
+
+/**
+ * This phone's running feed for the baby the care widget is set up for (`careBinding`), as its Live Activity shows it.
+ * Only that baby: the care token, snapshot and Lock Screen taps are bound to one baby, so another baby's card would send
+ * its Stop with the wrong token and lose it. Stage 1: another parent's feed never gets one here. A feed still queued here
+ * counts as this phone's. Before birth there's none (#938), whatever the rows say. The first name only with the setting
+ * on. `known` is every feed of the last day the rows have, running or not, sorted so an unchanged list sends nothing.
+ */
+export function feedActivities(state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[],
+                               options: { owner: string; now: Date; showChildName: boolean }): Native.FeedActivities {
+  const bootstrap = state.bootstrap, binding = careBinding(state), { now } = options;
+  const known = rows.filter((row) => row.kind === "feeding" && now.getTime() - Date.parse(row.occurred_at) < knownFeedsFor).map((row) => row.id).sort();
+  const child = bootstrap?.children.find((one) => one.id === binding?.child_id);
+  if (!bootstrap || !binding || !child || careStage(child, now, bootstrap.profile.timezone).stage !== "born") return { feeds: [], known };
+  const mine = (row: BabyRecord) => row.created_by === undefined || row.created_by === options.owner;
+  const feed = runningFeed(rows, child.id, now);
+  if (!feed || !mine(feed.record)) return { feeds: [], known };
+  const label = options.showChildName ? child.name.trim().split(/\s+/)[0] ?? "" : "";
+  return { feeds: [{ ...feedActivityState(feed, label), ...binding }], known };
+}
+
 /**
  * Due with no token, a token for another binding, account or installation (another parent signed in on this phone), one
  * the extension lost or holds a stranger to, or within the renewal window of its end.
@@ -188,6 +212,11 @@ export function createCareWidget(env: CareWidgetEnvironment) {
   const native = env.native ?? Native, key = storageKey("care:" + env.account), nameKey = storageKey("care-name:" + env.account),
     clock = () => env.now?.() ?? new Date();
   let chain: Promise<unknown> = Promise.resolve(), retired = false, published = { content: "", at: 0 },
+    // The feed activities last sent, so an unchanged list isn't sent again on every state change.
+    activitiesSent = "",
+    // The Live Activities' own queue, one reconcile at a time: never behind the publish chain, whose token request can
+    // take up to 45 s, so a feed started during a renewal gets its card before she locks the phone.
+    activityChain: Promise<unknown> = Promise.resolve(),
     // Moved by erase(): a publish that began before it writes nothing after it.
     epoch = 0,
     // A token request still out. Sign-out waits for it, so the revocation is the last thing the API hears.
@@ -259,6 +288,35 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     if (evicted) await env.revoke(await installation()).catch(() => undefined);
   }
 
+  /**
+   * After every change to her rows (a feed started, switched or finished here, or a sync): this phone's feed Live
+   * Activities follow (M4). One at a time on their own queue, and taken at the epoch it was asked in: nothing after
+   * sign-out or an erase, checked again after each wait, so a late call can't bring one back. A card the system
+   * wouldn't start (the app not in front, say) is asked for again on the next call. A card for a baby the native session
+   * isn't set up for yet waits; the publish queues another call once it has set the session up.
+   */
+  function queueActivities(state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) {
+    if (!native.nativeCareAvailable || retired || !owner) return Promise.resolve();
+    const at = epoch, live = () => !retired && epoch === at;
+    const next = activityChain.catch(() => undefined).then(async () => {
+      if (!live()) return;
+      const showChildName = (await env.secret.getItemAsync(nameKey)) === "on";
+      if (!live()) return;
+      const desired = feedActivities(state, rows, { owner, now: clock(), showChildName }), sent = JSON.stringify(desired);
+      // A card for a baby the native session isn't set up for yet (the widget moving to another baby, as the publish
+      // waits for): its Switch and Stop would be refused, so it waits. A revoked session goes through, so its cards end.
+      const card = desired.feeds[0], session = native.careSessionState();
+      const revoked = !!session?.requires_reconnect && !session.has_snapshot;
+      if (card && !revoked && !(session?.has_token && sameBinding(session, card))) return;
+      if (sent === activitiesSent) return;
+      activitiesSent = sent;
+      const started = await native.reconcileFeedActivities(desired).catch(() => false);
+      if (!started && activitiesSent === sent) activitiesSent = "";
+    });
+    activityChain = next;
+    return next.catch(() => undefined);
+  }
+
   async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null, started: number) {
     const live = () => !retired && epoch === started && alive();
     // Before any early return: nothing of another account's survives a sync by this one, however that sync ends.
@@ -327,6 +385,8 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         return;
       }
       configured++;
+      // The session is this baby's now: a card that waited for it goes (a twin switch, a sign-in, a renewal after a 401).
+      if (live()) void queueActivities(state, rows, owner);
       // Just written: the same content isn't published again inside republishAfter.
       published = { content: contentKey, at: now.getTime() };
       await writeSaved({ token: { ...binding, credential_id: issued.credential_id, expires_at: issued.expires_at } });
@@ -360,6 +420,8 @@ export function createCareWidget(env: CareWidgetEnvironment) {
    * longer is revoked again once it answers.
    */
   async function wipe() {
+    // Sign-out and erase end the activities natively; the next list is sent afresh.
+    activitiesSent = "";
     const pending = issuing, written = configured;
     let saved: Saved = {}, failure: unknown;
     try { saved = await readSaved(); } catch { /* Revoke anyway below: a token may exist. */ }
@@ -413,18 +475,25 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       return Promise.race([native.flushCareTaps(owner).catch(() => null), new Promise<null>((done) => { timer = setTimeout(() => done(null), flushWait); })])
         .finally(() => clearTimeout(timer));
     },
+    /** After every change to her rows: see `queueActivities`. */
+    activities: (state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) => queueActivities(state, rows, owner),
     /**
-     * Sign-out, after her decision about unsent work: the snapshot, token and taps go at once, then the revocation. A
-     * publish still in flight sees `retired` and writes nothing. A token request still out is waited for (up to
-     * `issueWait`) before revoking, so the API never issues a token after it heard the revocation; one that takes longer is
-     * revoked again once it answers.
+     * A Stop from the widget or Lock Screen for this feed, queued or just sent: the app's Done and Switch check it. Null
+     * when the queue couldn't be read; false without the module or once signed out.
      */
+    stopped: (recordId: string): boolean | null => (!native.nativeCareAvailable || retired ? false : native.feedStoppedOutsideApp(recordId)),
     /** As soon as the signed-in account is known (opening, offline too): another account's widget state goes. */
     adopt: (owner: string) => {
       const next = chain.catch(() => undefined).then(() => adopt(owner));
       chain = next;
       return next.catch(() => undefined);
     },
+    /**
+     * Sign-out, after her decision about unsent work: the snapshot, token and taps go at once, then the revocation. A
+     * publish still in flight sees `retired` and writes nothing. A token request still out is waited for (up to
+     * `issueWait`) before revoking, so the API never issues a token after it heard the revocation; one that takes longer is
+     * revoked again once it answers.
+     */
     async clear() {
       retired = true;
       if (!native.nativeCareAvailable) return;
@@ -441,6 +510,10 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     },
     /** M6's Settings row: "Show baby's name on Lock Screen and widgets", off unless she turns it on, per phone. */
     showChildName: async () => (await env.secret.getItemAsync(nameKey)) === "on",
+    /**
+     * The next `activities` call sends the cards with or without the name (the label is in what it compares). Nothing
+     * calls it on its own: M6's Settings row should call `activities` after this.
+     */
     setShowChildName: (on: boolean) => (on ? env.secret.setItemAsync(nameKey, "on") : env.secret.deleteItemAsync(nameKey)),
   };
 }

@@ -53,22 +53,46 @@ public final class HafaBabyCareModule: Module {
     AsyncFunction("flushPending") { (owner: String) async -> [String: Any] in
       let result = await BabyCareSyncClient.shared.flushPending(owner: owner)
       if result.sent + result.dropped > 0 || result.reconnect { WidgetCenter.shared.reloadAllTimelines() }
+      // A token the API revoked while sending (the family may be gone): the feed cards go too, not only the widget.
+      if result.reconnect, BabyTimerPlan.revoked(try? BabyCareStore.shared.state()) { await BabyTimerActivities.endAll() }
       return ["sent": result.sent, "dropped": result.dropped, "reconnect": result.reconnect, "remaining": result.remaining]
     }
     Function("purgeSpace") { (spaceId: String, keepGeneration: Int?, owner: String) -> Int in
       let dropped = try BabyCareStore.shared.purge(spaceId: spaceId, keepGeneration: keepGeneration, owner: owner)
       WidgetCenter.shared.reloadAllTimelines()
+      // That family's feed timers go from the Lock Screen at once too.
+      Task { await BabyTimerActivities.endWhere { $0.spaceId == spaceId && $0.generation != keepGeneration } }
       return dropped
     }
     // Another account's session, queue or taps go; true if anything did.
     Function("evictForeign") { (owner: String) -> Bool in
       let evicted = try BabyCareStore.shared.evictForeign(owner: owner)
-      if evicted { WidgetCenter.shared.reloadAllTimelines() }
+      if evicted {
+        WidgetCenter.shared.reloadAllTimelines()
+        // Another account's feed timers go from the Lock Screen at once too.
+        Task { await BabyTimerActivities.endAll() }
+      }
       return evicted
     }
+    // The feeds this phone started that are running, from the app's rows after every change: activities start, update
+    // or end to match. A feed with a tap from here the app's rows don't have yet (held for Undo, unsent, or sent moments
+    // ago) keeps its activity as this phone drew it.
+    // True when every card it asked for started; false asks the app to send the list again next time.
+    AsyncFunction("reconcileFeedActivities") { (desired: String) async -> Bool in
+      await BabyTimerActivities.reconcile(BabyTimerDesired.decode(Data(desired.utf8)))
+    }
+    // The signed-in session's feed taps from the widget and Lock Screen: queued, or sent in the last few minutes. The
+    // app's Done and Switch check them, so a feed stopped from the Lock Screen isn't finished twice.
+    // A queue that can't be read throws, so the app never takes "couldn't check" for "no Stop".
+    Function("feedTaps") { () -> [[String: Any]] in
+      try BabyCareStore.shared.feedTaps().map { ["record_id": $0.recordId, "action": $0.action, "queued": $0.queued] }
+    }
     Function("dropSession") { (owner: String) in
+      let child = (try? BabyCareStore.shared.state())?.session.flatMap { $0.identity.owner == owner ? $0.binding.childId : nil }
       try BabyCareStore.shared.dropSession(owner: owner)
       WidgetCenter.shared.reloadAllTimelines()
+      // The removed baby's feed timer goes too.
+      if let child { Task { await BabyTimerActivities.endWhere { $0.childId == child } } }
     }
     Function("discardTaps") { (ids: [String], owner: String) -> Int in
       let dropped = try BabyCareStore.shared.discard(ids, owner: owner)
@@ -76,6 +100,9 @@ public final class HafaBabyCareModule: Module {
       return dropped
     }
     Function("clearSession") {
+      // Sign-out and erase end every feed timer at once (design section 3). The store is cleared first, so a reconcile
+      // resuming meanwhile finds no session and starts nothing; the cards end after, whether or not the clear succeeded.
+      defer { Task { await BabyTimerActivities.endAll() } }
       try BabyCareStore.shared.clearSession()
       WidgetCenter.shared.reloadAllTimelines()
     }
