@@ -18,6 +18,28 @@ enum BabyCareShared {
   static let claimLease: TimeInterval = 60
   static let maxRunning = 3
   static let maxSegments = 10
+  /// Access nobody has confirmed for this long shows nothing but "Open Håfa Baby".
+  static let accessLapse: TimeInterval = 24 * 60 * 60
+  /// How far ahead of this phone's clock a confirmation may be (the API's clock, or a phone set slightly behind).
+  static let accessClockSkew: TimeInterval = 5 * 60
+
+  /// Reads the JS app's "…000Z", the API's "…123456+00:00" and whole seconds alike. Nil for anything else.
+  static func instant(_ text: String) -> Date? {
+    let plain = ISO8601DateFormatter()
+    if let date = plain.date(from: text) { return date }
+    guard let dot = text.firstIndex(of: ".") else { return nil }
+    let digits = text[text.index(after: dot)...].prefix { $0.isNumber }
+    guard !digits.isEmpty, let whole = plain.date(from: String(text[..<dot]) + String(text[digits.endIndex...])) else { return nil }
+    return whole.addingTimeInterval(Double("0." + digits) ?? 0)
+  }
+
+  /// Whether the snapshot's access was confirmed within the last day at `date`. Missing, malformed or far-future
+  /// confirmations fail closed.
+  static func accessFresh(_ snapshot: BabyCareSnapshot?, at date: Date) -> Bool {
+    guard let text = snapshot?.accessConfirmedAt, let confirmed = instant(text) else { return false }
+    let age = date.timeIntervalSince(confirmed)
+    return age >= -accessClockSkew && age <= accessLapse
+  }
 
   /// This boot of the phone. A claim made in another boot has lapsed, whatever the clocks say.
   static func bootSession() -> String {
@@ -514,7 +536,8 @@ final class BabyCareStore: @unchecked Sendable {
   @discardableResult
   func enqueue(kind: BabyCarePendingTap.Kind, recordId: String?, body: BabyCareJSON, now: Date = Date()) throws -> BabyCarePendingTap {
     try withFileLock {
-      guard let session = try readState().session else { throw BabyCareError.wrongBinding }
+      // Only for a session whose own token is here and hasn't been refused: a tap after a 401 or 403 would only wait for ever.
+      guard let (state, session, _) = try readSession(), !state.requiresReconnect else { throw BabyCareError.wrongBinding }
       let binding = session.binding
       let tap = BabyCarePendingTap(id: UUID().uuidString.lowercased(), kind: kind, recordId: recordId, body: body,
                                    createdAt: ISO8601DateFormatter().string(from: now), attempts: 0, lastError: nil,
@@ -567,6 +590,7 @@ final class BabyCareStore: @unchecked Sendable {
   /// Not sent this time. It stays, unheld, for the next intent, timeline refresh or app foreground.
   func release(_ id: String, claim: String, error: String?) throws {
     try withFileLock {
+      var released: BabyCarePendingTap?
       try writePending(try readPending().map { tap in
         guard tap.id == id, tap.claim == claim else { return tap }
         var tap = tap
@@ -575,25 +599,28 @@ final class BabyCareStore: @unchecked Sendable {
         tap.claimUptime = nil
         tap.attempts += 1
         tap.lastError = error
+        released = tap
         return tap
       })
-      if let error {
-        var state = try readState()
-        guard state.session != nil else { return }
-        state.lastError = error
-        try write(state, BabyCareShared.stateFile)
-      }
+      if let error, let released { try noteError(error, for: released) }
     }
+  }
+
+  /// The session's last error, only from one of its own taps: a stale sender's answer never lands on a newer session.
+  private func noteError(_ error: String, for tap: BabyCarePendingTap) throws {
+    var state = try readState()
+    guard let session = state.session, session.identity == tap.identity else { return }
+    state.lastError = error
+    try write(state, BabyCareShared.stateFile)
   }
 
   /// The API refused it for good (gone, conflicting or invalid). Sending it again would only be refused again.
   func drop(_ id: String, error: String) throws {
     try withFileLock {
-      try writePending(try readPending().filter { $0.id != id })
-      var state = try readState()
-      guard state.session != nil else { return }
-      state.lastError = error
-      try write(state, BabyCareShared.stateFile)
+      let pending = try readPending()
+      guard let dropped = pending.first(where: { $0.id == id }) else { return }
+      try writePending(pending.filter { $0.id != id })
+      try noteError(error, for: dropped)
     }
   }
 

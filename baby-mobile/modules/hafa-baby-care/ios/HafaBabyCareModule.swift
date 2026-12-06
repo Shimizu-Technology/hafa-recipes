@@ -20,11 +20,17 @@ public final class HafaBabyCareModule: Module {
     }
     Function("sessionState") { () -> [String: Any] in
       let state = (try? BabyCareStore.shared.state()) ?? BabyCareState()
+      // A token only counts when it's the one this session was configured with.
+      let current = (try? BabyCareStore.shared.currentSession()) ?? nil
       var result: [String: Any] = [
-        "has_token": BabyCareStore.shared.tokens.read() != nil,
+        "has_token": current != nil,
         "requires_reconnect": state.requiresReconnect,
         "has_snapshot": state.snapshot != nil,
       ]
+      if let identity = state.session?.identity {
+        result["owner"] = identity.owner
+        result["installation"] = identity.installation
+      }
       if let binding = state.session?.binding ?? state.snapshot?.binding {
         result["space_id"] = binding.spaceId
         result["child_id"] = binding.childId

@@ -415,6 +415,87 @@ struct BabyCareSharedTests {
     }
 
     do {
+      // No tap is queued for a session that can't send it: after a 401, after a 403, or with a token that isn't its own.
+      let (root, store) = try fixture("enqueue-refused")
+      try store.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
+      do { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap after a 403") }
+      catch BabyCareError.wrongBinding { count += 1 }
+      try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
+      try check(try store.pending().count == 1, "a renewed session queues again")
+      try FileTokens(root).write("hfbc_v1.stranger.secret")
+      try check(try store.currentSession() == nil, "a stranger token isn't this session's")
+      do { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap with a stranger token") }
+      catch BabyCareError.wrongBinding { count += 1 }
+      try FileTokens(root).write("hfbc_v1.one.secret")
+      try store.requireReconnect(revoked: true, token: "hfbc_v1.one.secret")
+      do { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap after a 401") }
+      catch BabyCareError.wrongBinding { count += 1 }
+      try check(try store.pending().isEmpty, "and the 401 took the one queued before")
+    }
+
+    do {
+      // A stale sender's answer, for a tap of a session that's gone, never sets the new session's error.
+      let (_, store) = try fixture("stale-error")
+      let old = try store.enqueue(kind: .log, recordId: nil, body: diaperBody("old"))
+      guard case .tap = try store.claimNext(claim: "old-sender", now: .now()) else { return try check(false, "claimed") }
+      try store.configure(token: "hfbc_v1.bee.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: "bee", installation: installation)
+      try store.release(old.id, claim: "old-sender", error: "Waiting to sync")
+      try store.drop(old.id, error: "Something changed in Håfa Baby. Open it to check.")
+      try store.drop("unknown", error: "Something changed in Håfa Baby. Open it to check.")
+      try check(try store.state().lastError == nil, "B's error untouched by A's stale answers")
+      // A tap of another identity still in the file (a writer that raced the switch) doesn't set it either.
+      let (root2, store2) = try fixture("stale-error-file")
+      let foreign = try store2.enqueue(kind: .log, recordId: nil, body: diaperBody("foreign"))
+      let file = root2.appendingPathComponent(BabyCareShared.pendingFile)
+      let text = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\"owner\":\"leon\"", with: "\"owner\":\"someone-else\"")
+      try text.write(to: file, atomically: true, encoding: .utf8)
+      try store2.drop(foreign.id, error: "Something changed in Håfa Baby. Open it to check.")
+      try check(try store2.state().lastError == nil && store2.pending().isEmpty, "another identity's drop doesn't set this session's error")
+      // Its own tap's answer still lands.
+      let mine = try store.enqueue(kind: .log, recordId: nil, body: diaperBody("mine"))
+      guard case .tap = try store.claimNext(claim: "b-sender", now: .now()) else { return try check(false, "claimed B") }
+      try store.release(mine.id, claim: "b-sender", error: "Waiting to sync")
+      try check(try store.state().lastError == "Waiting to sync", "B's own tap sets it")
+    }
+
+    do {
+      // In order, a refused first tap doesn't hold the next one back: 422 drops it, and the second goes.
+      let (root, store) = try fixture("fifo-refused")
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("refused"))
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("accepted"))
+      let log = root.appendingPathComponent("order")
+      let result = await BabyCareSyncClient(store: store, transport: { request in
+        let id = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })?["id"] as? String ?? "-"
+        let previous = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        try (previous + id + "\n").write(to: log, atomically: true, encoding: .utf8)
+        return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: id == "refused" ? 422 : 200, httpVersion: nil, headerFields: nil)!)
+      }).flushPending()
+      try check(result == BabyCareFlushResult(sent: 1, dropped: 1, reconnect: false, remaining: 0), "one dropped, one sent")
+      try check(try String(contentsOf: log, encoding: .utf8) == "refused\naccepted\n", "in order")
+    }
+
+    do {
+      // Access is fresh for a day after its confirmation, and anything missing or malformed fails closed.
+      let (_, store) = try fixture("access")
+      var snapshot = try store.state().snapshot!
+      let base = BabyCareShared.instant("2026-12-06T03:12:00Z")!
+      try check(!BabyCareShared.accessFresh(nil, at: base), "no snapshot")
+      snapshot.accessConfirmedAt = nil
+      try check(!BabyCareShared.accessFresh(snapshot, at: base), "no confirmation")
+      for bad in ["", "yesterday", "2026-12-06", "2026-12-06T03:12:00.Z", "2026-13-06T03:12:00Z"] {
+        snapshot.accessConfirmedAt = bad
+        try check(!BabyCareShared.accessFresh(snapshot, at: base), "malformed \(bad)")
+      }
+      snapshot.accessConfirmedAt = "2026-12-06T03:12:00.123456+00:00"
+      try check(BabyCareShared.accessFresh(snapshot, at: base.addingTimeInterval(BabyCareShared.accessLapse)), "a day later")
+      try check(!BabyCareShared.accessFresh(snapshot, at: base.addingTimeInterval(BabyCareShared.accessLapse + 1)), "a day and a second later")
+      try check(BabyCareShared.accessFresh(snapshot, at: base.addingTimeInterval(-60)), "a minute of clock skew")
+      try check(!BabyCareShared.accessFresh(snapshot, at: base.addingTimeInterval(-86_400)), "a day in the future")
+      try check(BabyCareShared.accessLapse == 86_400, "24 hours")
+    }
+
+    do {
       // Sign-out clears the token, the snapshot and the queue, and a tap after it is refused rather than kept.
       let (root, store) = try fixture("sign-out")
       try store.enqueue(kind: .log, recordId: nil, body: diaperBody())

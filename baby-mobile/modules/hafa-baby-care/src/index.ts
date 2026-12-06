@@ -2,12 +2,16 @@ import { requireOptionalNativeModule } from "expo-modules-core";
 
 /** What the App Group holds for the token, as the native store reports it. */
 export interface CareSessionState {
+  /** Only when the Keychain token is the one this session was configured with. */
   has_token: boolean;
   requires_reconnect: boolean;
   has_snapshot: boolean;
   space_id?: string;
   child_id?: string;
   generation?: number;
+  /** The account and installation the session was configured for. */
+  owner?: string;
+  installation?: string;
 }
 /** A widget or Live Activity tap the extension queued and hasn't had confirmed. The JS outbox never sends these. */
 export interface PendingCareTap {
