@@ -89,7 +89,8 @@ export default function Settings() {
         <Row title="About the health information" detail="Private family use · Sources & limits" icon="information-circle-outline" onPress={() => router.push("/health-information")} />
         <Row title="Privacy & data" detail={`AI is ${profile.ai_consent ? "on" : "off"} · Export · Recovery · Delete`} icon="shield-checkmark-outline" onPress={() => router.push("/privacy-data")} />
       </Grouped>
-      <Button secondary title="Sign in again" busy={busy} onPress={() => void run(b.signInAgain)} />
+      {/* Sessions last a year now, so this only appears when sync actually needs it. */}
+      {b.needsSignIn && <Button secondary title="Sign in again" busy={busy} onPress={() => void run(b.signInAgain)} />}
       <Button
         secondary
         title="Sign out"

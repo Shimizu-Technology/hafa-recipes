@@ -146,6 +146,11 @@ async function pressSignInAgain() {
   expect(button).toBeDefined();
   await act(async () => button.props.onPress());
 }
+async function needSignIn() {
+  refused = { path: recordsPath, method: "POST" };
+  await setNetwork(true);
+  expect(account.needsSignIn).toBe(true);
+}
 async function setNetwork(online: boolean) {
   await act(async () => {
     mobile.online = online;
@@ -263,13 +268,15 @@ it("keeps a separate queued log through passive expiry", async () => {
   await returnAndSyncOnce("passive-expiry-log");
 });
 
-it("keeps a queued log and unfinished draft through planned sign-in from Settings", async () => {
+it("keeps a queued log and unfinished draft through sign-in from Settings once sign-in is needed", async () => {
   screen = "settings";
   await render();
   await queue("planned-sign-in-log");
   const draft = { id: "draft", kind: "journal" as const, title: "", body: "Unfinished note", child_id: null,
     occurred_at: new Date(0).toISOString(), data: {}, files: [] };
   await act(async () => account.saveDraft("journal", draft));
+  expect(control("Button", "Sign in again")).toBeUndefined();
+  await needSignIn();
   await pressSignInAgain();
   expect(mobile.clerkSignOut).toHaveBeenCalledOnce();
   expectVaultKept();
@@ -282,6 +289,7 @@ it("keeps the first user's queue private and holds work for the family they left
   await render();
   await queue("private-log");
   await queue("former-family-log", family.id);
+  await needSignIn();
   // Check that recovery reuses the existing on-device namespace, including the
   // issuer and Clerk user, with the stable application ID on the data vault.
   const vault = createVault(secrets, "data:app-first:development:pk_test_instance:first", randomUUID);
