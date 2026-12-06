@@ -61,7 +61,7 @@ describe('shared controls', () => {
     expect(chip.props.accessibilityRole).toBe(role);
     expect(chip.props.accessibilityState).toEqual({ selected: true, checked: true });
     const surface = r.container.queryAll(n => n.type === 'View')[0];
-    expect(surface.props.style[0]).toMatchObject({ minHeight: 44, backgroundColor: Colors.dark.text });
+    expect(surface.props.style[0]).toMatchObject({ minHeight: 44, backgroundColor: Colors.dark.ink });
     await act(async () => chip.props.onPress());
     expect(press).toHaveBeenCalledOnce();
     await act(async () => r.unmount());

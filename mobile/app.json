@@ -95,9 +95,9 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#F7F7F5",
+          "backgroundColor": "#F6F0EA",
           "dark": {
-            "backgroundColor": "#101211"
+            "backgroundColor": "#14100E"
           }
         }
       ],
@@ -158,7 +158,7 @@
         "expo-notifications",
         {
           "icon": "./assets/images/icon.png",
-          "color": "#155C52",
+          "color": "#5B3827",
           "sounds": [
             "./assets/sounds/timer_complete.mp3",
             "./assets/sounds/timer_bell.mp3",

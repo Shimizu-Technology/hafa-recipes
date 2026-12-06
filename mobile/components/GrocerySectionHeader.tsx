@@ -62,11 +62,12 @@ export function GrocerySectionHeader({ section, isCollapsed, isCollapsible = tru
   const label = <View style={[styles.labelRow, stacked && styles.labelStacked]}>
     {/* A long word at the largest sizes wraps instead of truncating. */}
     <Text numberOfLines={stacked ? undefined : 2} style={[styles.title, { color: colors.text }]}>{title}</Text>
-    <Text numberOfLines={1} style={[styles.count, { color: colors.textSecondary }, !stacked && styles.countInline]}>{progress}</Text>
+    <Text numberOfLines={1} style={[styles.count, { color: colors.accent, backgroundColor: colors.accentSoft }, !stacked && styles.countInline]}>{progress}</Text>
   </View>;
 
-  return <View style={[styles.row, { backgroundColor: colors.backgroundElevated },
+  return <View style={[styles.row, { backgroundColor: colors.sectionBand },
     first ? styles.firstRow : { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.hairline },
+    !(last && folded) && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.hairline },
     last && folded && styles.lastFoldedRow]}>
     {isCollapsible
       ? <Pressable onPress={onToggle} onLongPress={hasMenu ? openMenu : undefined} delayLongPress={350}
@@ -101,11 +102,11 @@ const styles = StyleSheet.create({
   toggle: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingVertical: 8, paddingLeft: 6 },
   // Same 44pt column and 60pt text inset as the item checkboxes below.
   chevron: { width: 44, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
-  labelRow: { flex: 1, flexDirection: 'row', alignItems: 'baseline' },
-  labelStacked: { flexDirection: 'column', alignItems: 'flex-start' },
+  labelRow: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  labelStacked: { flexDirection: 'column', alignItems: 'flex-start', gap: 4 },
   title: { flexShrink: 1, fontSize: 17, lineHeight: 22, fontWeight: '600' },
-  count: { fontSize: 15, lineHeight: 20, fontWeight: '500' },
-  countInline: { marginLeft: 'auto', paddingLeft: 12, flexShrink: 0 },
+  count: { fontSize: 13, lineHeight: 18, fontWeight: '600', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
+  countInline: { marginLeft: 'auto', flexShrink: 0 },
   // Tall accessibility-size headers keep their controls beside the first line.
   pinTop: { alignSelf: 'flex-start', minHeight: 44 },
   menu: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
