@@ -32,6 +32,16 @@ async def chosen_default_visibility(db: AsyncSession, user_id: str) -> Visibilit
     return await db.scalar(select(app_users.c.default_recipe_visibility).where(app_users.c.id == user_id))
 
 
+async def account_default_visibility(db: AsyncSession, user_id: str) -> tuple[bool, Visibility | None]:
+    """Whether the account exists, and its saved choice (None when unset or before 071), in one query."""
+    if not await supports_default_visibility(db):
+        return await db.scalar(select(app_users.c.id).where(app_users.c.id == user_id)) is not None, None
+    row = (await db.execute(
+        select(app_users.c.id, app_users.c.default_recipe_visibility).where(app_users.c.id == user_id)
+    )).one_or_none()
+    return row is not None, row.default_recipe_visibility if row else None
+
+
 async def save_default_visibility(
     db: AsyncSession, user_id: str, visibility: Visibility, *, only_if_unset: bool = False
 ) -> Visibility | None:

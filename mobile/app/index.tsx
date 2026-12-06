@@ -106,15 +106,27 @@ function ExtractScreenContent() {
     return () => { captureOwner.current.mounted = false; };
   }, []);
   const [selectedLocation, setSelectedLocation] = useState('Guam');
-  const [isPublic, setIsPublic] = useState(true);
+  // Private until the account default is known. Until the person picks a visibility for this draft, it follows
+  // Settings, even while this screen stays open; a pick lasts until the draft is submitted, cleared or the account changes.
+  const [isPublic, setIsPublic] = useState(false);
+  const visibilityTouched = useRef(false);
+  const chooseVisibility = (value: boolean) => { visibilityTouched.current = true; setIsPublic(value); };
+  const resetVisibility = () => {
+    visibilityTouched.current = false;
+    setIsPublic(latestPreferences.current.ready && latestPreferences.current.isPublic);
+  };
+  useEffect(() => {
+    if (!visibilityTouched.current) setIsPublic(preferences.ready && preferences.isPublic);
+  }, [inbox.ownerId, preferences.ready, preferences.isPublic]);
   const initializedPreferencesOwner = useRef<string | null>(null);
   useEffect(() => {
     if (preferences.ready && initializedPreferencesOwner.current !== inbox.ownerId) {
       initializedPreferencesOwner.current = inbox.ownerId;
+      visibilityTouched.current = false;
       setIsPublic(preferences.isPublic); setSelectedLocation(preferences.location);
       setUrl(''); setNotes('');
     }
-    if (!inbox.ownerId) initializedPreferencesOwner.current = null;
+    if (!inbox.ownerId) { initializedPreferencesOwner.current = null; visibilityTouched.current = false; }
   }, [inbox.ownerId, preferences.ready, preferences.isPublic, preferences.location]);
   // Visibility here applies to this recipe only; the default lives in Settings → New recipes start as.
   const rememberImportSettings = (patch: { location?: string }) => {
@@ -123,7 +135,7 @@ function ExtractScreenContent() {
   const restoreComposerPreferences = () => {
     const latest = latestPreferences.current;
     initializedPreferencesOwner.current = latest.ready ? captureOwner.current.ownerId : null;
-    setIsPublic(latest.isPublic); setSelectedLocation(latest.location);
+    resetVisibility(); setSelectedLocation(latest.location);
   };
   const currentDraft = useRef({ url, notes, isPublic, selectedLocation, ownerId: inbox.ownerId });
   currentDraft.current = { url, notes, isPublic, selectedLocation, ownerId: inbox.ownerId };
@@ -142,7 +154,7 @@ function ExtractScreenContent() {
     setSelectedImages([]); setShowImageGallery(false); setSelectedInboxId(null);
   }, [inbox.ownerId]);
   const scanDraft = usePrivateRecipeDraft(inbox.ownerId, 'scan', { selectedImages, isPublic, selectedLocation, selectedInboxId }, selectedImages.length > 0, saved => {
-    setSelectedImages(saved.selectedImages); setIsPublic(saved.isPublic); setSelectedLocation(saved.selectedLocation);
+    setSelectedImages(saved.selectedImages); chooseVisibility(saved.isPublic); setSelectedLocation(saved.selectedLocation);
     setSelectedInboxId(saved.selectedInboxId); setShowImageGallery(true);
   });
   const recoveryDraft = usePrivateRecipeDraft<any>(inbox.ownerId, 'recovery', null, false, saved => {
@@ -262,7 +274,7 @@ function ExtractScreenContent() {
     } else {
       initializedPreferencesOwner.current = owner;
       setSelectedInboxId(entry.id);
-      setIsPublic(entry.preferences?.isPublic ?? false);
+      chooseVisibility(entry.preferences?.isPublic ?? false);
       setSelectedLocation(entry.preferences?.location || 'Guam');
       const captureToken = stagePendingShareCapture(entry.capture, owner);
       router.setParams({ captureToken });
@@ -339,7 +351,7 @@ function ExtractScreenContent() {
 
   const pickImage = async (source: 'camera' | 'library') => {
     const imageOwner = inbox.ownerId;
-    if (!imageOwner || !scanDraft.ready || !recoveryDraft.ready) return;
+    if (!imageOwner || !latestPreferences.current.ready || !scanDraft.ready || !recoveryDraft.ready) return;
     if (scanDraft.available) {
       Alert.alert('Finish or discard your previous scan', 'Use Resume draft or Discard draft below before selecting new pages.');
       return;
@@ -398,11 +410,11 @@ function ExtractScreenContent() {
   const openedEntry = useRef<string | null>(null);
   useEffect(() => {
     if (entry !== 'scan' && entry !== 'photos') { openedEntry.current = null; return; }
-    if (Platform.OS === 'web' || !isAuthLoaded || !isSignedIn || !inbox.ownerId || !scanDraft.ready || !recoveryDraft.ready || openedEntry.current === entry) return;
+    if (Platform.OS === 'web' || !isAuthLoaded || !isSignedIn || !inbox.ownerId || !preferences.ready || !scanDraft.ready || !recoveryDraft.ready || openedEntry.current === entry) return;
     openedEntry.current = entry;
     router.setParams({ entry: undefined });
     void pickImage(entry === 'scan' ? 'camera' : 'library');
-  }, [entry, isAuthLoaded, isSignedIn, inbox.ownerId, scanDraft.ready, recoveryDraft.ready]);
+  }, [entry, isAuthLoaded, isSignedIn, inbox.ownerId, preferences.ready, scanDraft.ready, recoveryDraft.ready]);
 
 
   const moveImage = (index: number, direction: -1 | 1) => setSelectedImages((pages) => {
@@ -571,6 +583,7 @@ function ExtractScreenContent() {
       if (JSON.stringify({ ...currentDraft.current, isPublic: draft.isPublic }) === JSON.stringify(draft)) {
         setUrl('');
         setNotes('');
+        resetVisibility();
       }
 
     } catch (error: any) {
@@ -806,13 +819,13 @@ function ExtractScreenContent() {
           <RecipeVisibilitySelector
             compact
             value={isPublic ? 'public' : 'private'}
-            onChange={(value) => setIsPublic(value === 'public')}
-            disabled={!isSignedIn || isLoading || isCheckingDisclosure}
+            onChange={(value) => chooseVisibility(value === 'public')}
+            disabled={!isSignedIn || !preferences.ready || isLoading || isCheckingDisclosure}
           />
 
           <RNView style={[styles.galleryBottomBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
             <Button title={`Import Recipe from ${selectedImages.length} ${selectedImages.length === 1 ? 'Image' : 'Images'}`}
-              onPress={extractFromImages} disabled={!isSignedIn || isLoading || isCheckingDisclosure} size="lg" />
+              onPress={extractFromImages} disabled={!isSignedIn || !preferences.ready || isLoading || isCheckingDisclosure} size="lg" />
           </RNView>
         </RNView>
       </RNView>
@@ -862,7 +875,7 @@ function ExtractScreenContent() {
               <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Cost estimates: {selectedLocation}{notes.trim() ? ' · Notes added' : ''}</Text>
             </TouchableOpacity>
             <RecipeVisibilitySelector compact value={isPublic ? 'public' : 'private'}
-              onChange={(value) => setIsPublic(value === 'public')}
+              onChange={(value) => chooseVisibility(value === 'public')}
               disabled={!preferences.ready || isLoading || isCheckingDisclosure} />
             <Button title={!isSignedIn ? 'Sign In to Import' : isPreparingImports ? 'Preparing Imports...' : isChecking ? 'Checking...' : extraction.isExtracting ? 'Add to Queue' : 'Import Recipe'}
               onPress={!isSignedIn ? signInToImport : () => { Keyboard.dismiss(); return handleExtract(); }}
@@ -876,7 +889,7 @@ function ExtractScreenContent() {
           {preferences.error && <Text style={{ color: colors.error }}>{preferences.error}</Text>}
 
 
-          {Platform.OS === 'web' && (entry === 'photos' || entry === 'scan') && <Button title={entry === 'photos' ? 'Choose photos' : 'Take photo'} onPress={() => { void pickImage(entry === 'scan' ? 'camera' : 'library'); }} disabled={!scanDraft.ready || !recoveryDraft.ready || !!scanDraft.available || !!recoveryDraft.available} />}
+          {Platform.OS === 'web' && (entry === 'photos' || entry === 'scan') && <Button title={entry === 'photos' ? 'Choose photos' : 'Take photo'} onPress={() => { void pickImage(entry === 'scan' ? 'camera' : 'library'); }} disabled={!preferences.ready || !scanDraft.ready || !recoveryDraft.ready || !!scanDraft.available || !!recoveryDraft.available} />}
           <Text style={[styles.otherWaysLabel, { color: colors.text }]}>Other ways to add</Text>
           <RNView style={[styles.alternateMethods, { backgroundColor: colors.backgroundElevated, borderColor: colors.hairline }]}>
             {([
@@ -1042,7 +1055,7 @@ function ExtractScreenContent() {
         </ScrollView>
       </KeyboardAvoidingView>
       <ImportSettingsPanel visible={panel === 'settings'} onClose={() => setPanel(null)}
-        isPublic={isPublic} onVisibilityChange={setIsPublic} location={selectedLocation}
+        isPublic={isPublic} onVisibilityChange={chooseVisibility} location={selectedLocation}
         locations={locationsData?.locations || []} onLocationChange={(value) => { setSelectedLocation(value); rememberImportSettings({ location: value }); }}
         notes={notes} onNotesChange={setNotes} disabled={!preferences.ready || isLoading || isCheckingDisclosure} />
       <ImportHelpPanel visible={panel === 'help'} onClose={() => setPanel(null)} onWebsiteSupport={handleWebsiteSupportPress} />

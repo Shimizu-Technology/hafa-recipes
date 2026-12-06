@@ -144,10 +144,9 @@ export function useHandleShareIntent() {
           createdAt: Date.now(),
           state: submitted ? 'accepted' : captureOwner && action.kind === 'url' && native?.confirmed !== false ? 'ready' : 'waiting',
           jobId: native?.jobId ?? undefined, recipeId: native?.recipeId ?? undefined,
+          // No per-recipe approval here, even for Public picked on the card: the inbox processor checks the
+          // publishing agreement, submitting if it's accepted and parking the share for the agreement otherwise.
           preferences: capturedPreferences,
-          // Public tapped on the share card and Saved is this recipe's confirmation.
-          ...(action.kind === 'url' && capturedPreferences.isPublic && native?.confirmed === true &&
-            native.visibilityFromCard === true && !native.publicNeedsApp ? { publicConfirmed: true } : {}),
           ...(action.kind === 'url' ? { request: {
             url: action.url, location: capturedPreferences.location, notes: action.notes || '',
             is_public: capturedPreferences.isPublic,

@@ -546,7 +546,6 @@ async def extract_recipe(
     
     If the user already has a recipe with this URL, returns the existing recipe.
     """
-    request = request.model_copy(update={"is_public": await new_recipe_is_public(db, user.id, request.is_public)})
     original_url = request.url.strip()
     url = await video_service.normalize_url(original_url)
     canonical_source = canonicalize_source(url)
@@ -582,6 +581,13 @@ async def extract_recipe(
             status_code=404,
             detail="Recipe not found"
         )
+
+    request = request.model_copy(update={"is_public": await new_recipe_is_public(db, user.id, request.is_public)})
+    if request.is_public:
+        # Refuse before spending quota or extraction time, as /extract/async does. The save
+        # below checks again under the account lock; release it while the extraction runs.
+        await require_current_publishing_disclosure(db, user.id)
+        await db.commit()
 
     await consume_extraction_quota(user)
 

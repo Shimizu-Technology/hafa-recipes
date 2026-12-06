@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { importPreferences } from '@/lib/importPreferences';
@@ -18,14 +18,20 @@ export function useRecipeDefaults(ownerId: string | null) {
     retry: false,
   });
   const mutation = useMutation({
-    mutationFn: ({ visibility, onlyIfUnset }: { visibility: DefaultVisibility; onlyIfUnset?: boolean }) =>
+    mutationFn: ({ visibility, onlyIfUnset }: { visibility: DefaultVisibility; onlyIfUnset?: boolean; owner: string | null }) =>
       api.updateRecipeDefaults(visibility, { onlyIfUnset }),
-    onSuccess: (defaults) => queryClient.setQueryData(recipeDefaultsKey(ownerId), defaults),
+    // The account that asked, even if another one signed in before the reply.
+    onSuccess: (defaults, { owner }) => queryClient.setQueryData(recipeDefaultsKey(owner), defaults),
   });
+  const { mutateAsync } = mutation;
+  const save = useCallback(
+    (input: { visibility: DefaultVisibility; onlyIfUnset?: boolean }) => mutateAsync({ ...input, owner: ownerId }),
+    [mutateAsync, ownerId],
+  );
   return {
     defaults: query.data,
     settled: !ownerId || query.isSuccess || query.isError,
-    save: mutation.mutateAsync,
+    save,
     isSaving: mutation.isPending,
   };
 }

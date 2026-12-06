@@ -218,6 +218,14 @@ describe('SettingsScreen accessibility', () => {
     expect(mocks.saveRecipeDefaults).toHaveBeenCalledExactlyOnceWith({ visibility: 'private' });
   });
 
+  it('keeps the setting disabled until the account default has loaded', async () => {
+    mocks.recipePreferences = { ready: false, isPublic: false };
+    const renderer = await renderSettings();
+    expect(byLabel(renderer, 'New recipes start as Public')!.props.disabled).toBe(true);
+    await act(async () => byLabel(renderer, 'New recipes start as Public')!.props.onPress());
+    expect(mocks.saveRecipeDefaults).not.toHaveBeenCalled();
+  });
+
   it('marks Private when the account chose it', async () => {
     mocks.recipePreferences = { ready: true, isPublic: false };
     const renderer = await renderSettings();

@@ -11,7 +11,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: {
   setItem: async (key: string, value: string) => { mocks.storage.set(key, value); },
 } }));
 vi.mock('@/lib/api', () => ({ api: { getRecipeDefaults: mocks.getDefaults, updateRecipeDefaults: mocks.updateDefaults } }));
-import { useSyncRecipeDefaults } from './useRecipeDefaults';
+import { useRecipeDefaults, useSyncRecipeDefaults } from './useRecipeDefaults';
 import { useImportPreferences } from './useImportPreferences';
 
 const owner = 'owner-a';
@@ -92,4 +92,22 @@ describe('the account default on this phone', () => {
     await render(id);
     expect(preferences).toMatchObject({ ready: true, isPublic: false });
   });
+});
+
+it('writes a saved setting to the account that asked, even if the owner changes before the reply', async () => {
+  mocks.getDefaults.mockResolvedValue({ default_visibility: 'public', chosen: true });
+  let finish!: (value: unknown) => void;
+  mocks.updateDefaults.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const first = nextOwner();
+  let saveFor!: ReturnType<typeof useRecipeDefaults>['save'];
+  function Saver({ ownerId }: { ownerId: string }) { saveFor = useRecipeDefaults(ownerId).save; return null; }
+  client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><Saver ownerId={first} /></QueryClientProvider>); });
+  let pending!: Promise<unknown>;
+  await act(async () => { pending = saveFor({ visibility: 'private' }); });
+  const second = nextOwner();
+  await act(async () => renderer!.update(<QueryClientProvider client={client}><Saver ownerId={second} /></QueryClientProvider>));
+  await act(async () => { finish({ default_visibility: 'private', chosen: true }); await pending; });
+  expect(client.getQueryData(['recipeDefaults', first])).toEqual({ default_visibility: 'private', chosen: true });
+  expect(client.getQueryData(['recipeDefaults', second])).not.toEqual({ default_visibility: 'private', chosen: true });
 });

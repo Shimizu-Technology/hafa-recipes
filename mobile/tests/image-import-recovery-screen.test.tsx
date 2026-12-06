@@ -465,6 +465,24 @@ describe('classified image recovery', () => {
     } finally { await act(async () => renderer.unmount()); }
   });
 
+  it('follows a Settings change to Private while Import stays open, but keeps a pick for this draft', async () => {
+    mocks.realInbox = true;
+    await importInbox.hydrate();
+    for (const entry of importInbox.snapshot()) await importInbox.remove(entry.id);
+    mocks.extraction.startExtraction.mockResolvedValue({ jobId: 'settings-job' });
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<><ExtractScreen /><InboxProcessor /></>); });
+    try {
+      mocks.preferences.isPublic = false;
+      await act(async () => renderer.update(<><ExtractScreen /><InboxProcessor /></>));
+      await act(async () => renderer.root.findByProps({ placeholder: 'Paste a recipe link' }).props.onChangeText('https://example.com/private'));
+      await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import Recipe')!.props.onPress());
+      expect(mocks.requestPublishing).not.toHaveBeenCalled();
+      expect(mocks.extraction.startExtraction).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ url: 'https://example.com/private', is_public: false }), expect.any(String));
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
   it('does not carry composer approval to a changed request', async () => {
     let approve!: (value: boolean) => void;
     mocks.requestPublishing.mockImplementationOnce(() => new Promise<boolean>(resolve => { approve = resolve; }));
@@ -1042,6 +1060,19 @@ it('clears a Keep private link after asynchronous inbox persistence', async () =
       expect(mocks.setParams).toHaveBeenCalledWith({ entry: undefined });
       expect(preserveDraftImage).not.toHaveBeenCalled();
       expect(mocks.alert.mock.calls.some(([title]) => title === 'Permission Required')).toBe(false);
+    } finally { await act(async () => renderer.unmount()); mocks.params.entry = undefined; }
+  });
+
+  it('waits for the account default before opening the scan entry', async () => {
+    mocks.params.entry = 'photos'; mocks.preferences.ready = false;
+    mocks.launchLibrary.mockResolvedValueOnce({ canceled: true, assets: null } as any);
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(<ExtractScreen />); });
+      expect(mocks.launchLibrary).not.toHaveBeenCalled();
+      mocks.preferences.ready = true;
+      await act(async () => renderer.update(<ExtractScreen />));
+      expect(mocks.launchLibrary).toHaveBeenCalledOnce();
     } finally { await act(async () => renderer.unmount()); mocks.params.entry = undefined; }
   });
 

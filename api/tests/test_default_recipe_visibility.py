@@ -1,20 +1,25 @@
 """Account default visibility for new recipes: column, endpoints, create default, disclosure, migration 071."""
 
 import importlib
+import json
 import os
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from app.auth import ClerkUser
+from app.auth import ClerkUser, get_current_user
+from app.db import get_db
 from app.models.identity import AppUser
-from app.models.recipe import Recipe
+from app.models.recipe import ExtractionJob, Recipe
 from app.publishing import PUBLISHING_DISCLOSURE_VERSION, PublishingDisclosureRequired
 from app.recipe_visibility import chosen_default_visibility, new_recipe_is_public
+from app.routers import extract, recipes, users
 from app.routers.extract import ExtractRequest
 from app.routers.recipes import (
     CaptureRecipeCreate,
@@ -43,6 +48,7 @@ async def database():
         async with engine.begin() as connection:
             await connection.run_sync(AppUser.__table__.create)
             await connection.run_sync(Recipe.__table__.create)
+            await connection.run_sync(ExtractionJob.__table__.create)
             await connection.execute(text("CREATE TABLE schema_migrations (version integer PRIMARY KEY, name text)"))
             await connection.execute(AppUser.__table__.insert(), [
                 {"id": "agreed", "publishing_disclosure_version": PUBLISHING_DISCLOSURE_VERSION},
@@ -249,3 +255,109 @@ async def test_migration_requires_a_production_restore_point_and_stops_on_drift(
         await connection.execute(text("ALTER TABLE app_users ADD COLUMN default_recipe_visibility text NOT NULL DEFAULT 'x'"))
     with pytest.raises(RuntimeError, match="schema drift"):
         await migration.run_migration(configured=SimpleNamespace(environment="test"), migration_engine=database)
+
+
+@pytest.fixture
+def no_providers(monkeypatch):
+    """Keep entry points off the network and AI providers; everything else, including the database, is real."""
+    passthrough = AsyncMock(side_effect=lambda recipe, **_: recipe)
+    monkeypatch.setattr(recipes, "enrich_nutrition", passthrough)
+    monkeypatch.setattr(extract, "enrich_nutrition", passthrough)
+    monkeypatch.setattr(extract.video_service, "normalize_url", AsyncMock(side_effect=lambda url: url))
+    monkeypatch.setattr("app.services.video.VideoService.normalize_url", AsyncMock(side_effect=lambda url: url))
+    monkeypatch.setattr(extract.video_service, "detect_platform", lambda _url: "web")
+    monkeypatch.setattr(extract.job_worker, "wake", lambda: None)
+    quota = AsyncMock()
+    monkeypatch.setattr(extract, "consume_extraction_quota", quota)
+    site = AsyncMock(return_value=SimpleNamespace(
+        success=True, recipe=_capture().extracted | {"sourceUrl": "https://example.com/rice"}, raw_text="Rice",
+        thumbnail_url=None, extraction_method="website-jsonld", extraction_quality="good",
+    ))
+    monkeypatch.setattr("app.services.website.website_service.extract", site)
+    return SimpleNamespace(quota=quota, site=site)
+
+
+async def _manual(engine, owner):
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        payload = {"title": "Rice", "ingredients": [{"name": "rice", "quantity": "1", "unit": "cup"}], "steps": ["Cook."]}
+        return await recipes.create_manual_recipe(recipe_data=json.dumps(payload), image=None, db=db, user=_user(owner))
+
+
+async def _extract(engine, owner, url):
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        return await extract.extract_recipe(ExtractRequest(url=url), db=db, user=_user(owner))
+
+
+async def _start(engine, owner, url):
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        result = await extract.start_extraction_job(ExtractRequest(url=url), db=db, user=_user(owner))
+        return await db.scalar(select(ExtractionJob.requested_is_public).where(ExtractionJob.id == result["job_id"]))
+
+
+async def _visibility(engine, recipe_id):
+    async with AsyncSession(engine) as db:
+        return await db.scalar(select(Recipe.is_public).where(Recipe.id == recipe_id))
+
+
+@needs_database
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved, expected", [(None, True), ("private", False)])
+async def test_entry_points_without_visibility_take_the_account_default(database, no_providers, saved, expected):
+    await _set_default(database, "agreed", saved)
+    assert await _visibility(database, (await _manual(database, "agreed")).id) is expected
+    assert await _visibility(database, (await _extract(database, "agreed", "https://example.com/rice")).id) is expected
+    assert await _start(database, "agreed", "https://example.com/beans") is expected
+
+
+@needs_database
+@pytest.mark.asyncio
+async def test_entry_points_refuse_a_default_public_save_without_the_agreement(database, no_providers):
+    for attempt in (
+        _manual(database, "new_cook"),
+        _extract(database, "new_cook", "https://example.com/rice"),
+        _start(database, "new_cook", "https://example.com/beans"),
+    ):
+        with pytest.raises(PublishingDisclosureRequired):
+            await attempt
+    # The sync import is refused before it spends quota or reads the site.
+    no_providers.quota.assert_not_awaited()
+    no_providers.site.assert_not_awaited()
+    async with AsyncSession(database) as db:
+        assert (await db.execute(select(Recipe.id))).all() == []
+        assert (await db.execute(select(ExtractionJob.id))).all() == []
+
+
+@needs_database
+@pytest.mark.asyncio
+async def test_a_quick_check_never_reads_the_account_default(database, no_providers, monkeypatch):
+    monkeypatch.setattr(extract, "new_recipe_is_public", AsyncMock(side_effect=AssertionError("resolved visibility")))
+    async with AsyncSession(database) as db:
+        with pytest.raises(HTTPException) as error:
+            await extract.extract_recipe(
+                ExtractRequest(url="https://example.com/rice", quick_check=True), db=db, user=_user("new_cook"))
+    assert error.value.status_code == 404
+
+
+def _http(authenticated):
+    app = FastAPI()
+    app.include_router(users.router)
+    app.dependency_overrides[get_db] = lambda: AsyncMock()
+    if authenticated:
+        app.dependency_overrides[get_current_user] = lambda: _user("agreed")
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+def test_recipe_defaults_require_sign_in(method):
+    with _http(authenticated=False) as client:
+        response = client.request(method, "/api/users/me/recipe-defaults", json={"default_visibility": "private"})
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"default_visibility": "friends"}, {"default_visibility": "private", "only_if_unset": "maybe"},
+])
+def test_recipe_defaults_reject_an_unknown_choice(body):
+    with _http(authenticated=True) as client:
+        response = client.put("/api/users/me/recipe-defaults", json=body)
+    assert response.status_code == 422

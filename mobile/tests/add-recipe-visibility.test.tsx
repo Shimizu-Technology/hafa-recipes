@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
-  ownerId: 'owner-a',
+  ownerId: 'owner-a' as string | null,
   accountDefault: { ready: true, isPublic: true },
   alert: vi.fn(),
   isPending: false,
@@ -309,6 +309,52 @@ describe('AddRecipeScreen visibility', () => {
     expect(mocks.createManualRecipe).toHaveBeenCalledWith(expect.objectContaining({ is_public: true }), null, expect.any(Function));
     expect(mocks.alert).not.toHaveBeenCalled();
     expect(mocks.replace).toHaveBeenCalledWith('/recipe/recipe-1');
+  });
+
+  describe('opened from Discover without a visibility', () => {
+    beforeEach(() => {
+      mocks.params.isPublic = undefined as unknown as string;
+      mocks.params.initialData = undefined as unknown as string;
+    });
+    const save = (renderer: ReactTestRenderer) => headerAction(renderer, 'Save private') ?? headerAction(renderer, 'Publish');
+
+    it('waits for the signed-in owner and then takes their Private default', async () => {
+      mocks.ownerId = null;
+      mocks.accountDefault = { ready: true, isPublic: true };
+      try {
+        const renderer = await renderRecipe();
+        expect(visibilityOption(renderer, 'Private').props.accessibilityState).toMatchObject({ checked: true, disabled: true });
+        expect(save(renderer).props.disabled).toBe(true);
+        mocks.ownerId = 'owner-a';
+        mocks.accountDefault = { ready: true, isPublic: false };
+        await act(async () => renderer.update(<AddRecipeScreen />));
+        expect(visibilityOption(renderer, 'Private').props.accessibilityState).toMatchObject({ checked: true, disabled: false });
+        expect(save(renderer).props.disabled).toBe(false);
+      } finally { mocks.ownerId = 'owner-a'; mocks.accountDefault = { ready: true, isPublic: true }; }
+    });
+
+    it('keeps Save disabled and starts Private while the default is loading', async () => {
+      mocks.accountDefault = { ready: false, isPublic: true };
+      try {
+        const renderer = await renderRecipe();
+        expect(visibilityOption(renderer, 'Private').props.accessibilityState.checked).toBe(true);
+        expect(save(renderer).props.disabled).toBe(true);
+        await act(async () => save(renderer).props.onPress());
+        expect(mocks.createManualRecipe).not.toHaveBeenCalled();
+      } finally { mocks.accountDefault = { ready: true, isPublic: true }; }
+    });
+
+    it('never overwrites a choice made before the default arrives', async () => {
+      mocks.accountDefault = { ready: false, isPublic: false };
+      try {
+        const renderer = await renderRecipe();
+        await act(async () => visibilityOption(renderer, 'Public in Discover').props.onPress());
+        mocks.accountDefault = { ready: true, isPublic: false };
+        await act(async () => renderer.update(<AddRecipeScreen />));
+        expect(visibilityOption(renderer, 'Public in Discover').props.accessibilityState.checked).toBe(true);
+        expect(save(renderer).props.disabled).toBe(false);
+      } finally { mocks.accountDefault = { ready: true, isPublic: true }; }
+    });
   });
 
   it('starts from an account default of Private when opened without a visibility', async () => {

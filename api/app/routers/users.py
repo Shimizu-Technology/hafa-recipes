@@ -30,7 +30,7 @@ from app.models.recipe import (
 from app.publishing import PUBLISHING_DISCLOSURE_VERSION
 from app.recipe_visibility import (
     Visibility,
-    chosen_default_visibility,
+    account_default_visibility,
     save_default_visibility,
     supports_default_visibility,
 )
@@ -134,9 +134,10 @@ async def get_recipe_defaults(
     db: AsyncSession = Depends(get_db),
     user: ClerkUser = Depends(get_current_user),
 ):
-    if await db.scalar(select(AppUser.id).where(AppUser.id == user.id)) is None:
+    exists, visibility = await account_default_visibility(db, user.id)
+    if not exists:
         raise HTTPException(status_code=404, detail="Account not found")
-    return _recipe_defaults(await chosen_default_visibility(db, user.id))
+    return _recipe_defaults(visibility)
 
 
 @router.put("/me/recipe-defaults", response_model=RecipeDefaults)

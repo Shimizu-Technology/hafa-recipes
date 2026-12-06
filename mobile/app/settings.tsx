@@ -52,7 +52,7 @@ function NewRecipeVisibilityRow({ colors, sheet }: { colors: ReturnType<typeof u
   const { save, isSaving } = useRecipeDefaults(ownerId);
   const current: DefaultVisibility = preferences.isPublic ? 'public' : 'private';
   const choose = (visibility: DefaultVisibility) => {
-    if (!ownerId || isSaving) return;
+    if (!ownerId || !preferences.ready || isSaving) return;
     void save({ visibility }).catch(() => Alert.alert('Couldn’t save this setting', 'Please check your connection and try again.'));
   };
   const options = [{ key: 'public', label: 'Public' }, { key: 'private', label: 'Private' }] as const;
@@ -65,10 +65,10 @@ function NewRecipeVisibilityRow({ colors, sheet }: { colors: ReturnType<typeof u
             <Pressable
               key={option.key}
               onPress={() => choose(option.key)}
-              disabled={!preferences.ready || isSaving}
+              disabled={!ownerId || !preferences.ready || isSaving}
               accessibilityRole="radio"
               accessibilityLabel={`New recipes start as ${option.label}`}
-              accessibilityState={{ checked: current === option.key, disabled: !preferences.ready || isSaving }}
+              accessibilityState={{ checked: current === option.key, disabled: !ownerId || !preferences.ready || isSaving }}
               style={[
                 styles.segmentedOption,
                 current === option.key && { backgroundColor: colors.chromeSegment },

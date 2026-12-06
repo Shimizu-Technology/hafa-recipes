@@ -146,15 +146,20 @@ function ManualRecipeForm() {
   const [totalTime, setTotalTime] = useState('');
   const [notes, setNotes] = useState('');
   const [tags, setTags] = useState('');
-  const [isPublic, setIsPublic] = useState(isPublicParam === undefined ? !initialImageUri : isPublicParam !== 'false');
-  // Opened without a visibility (Discover's empty-library prompt): start from the account default once it's known.
+  // Opened without a visibility (Discover's empty-library prompt): start Private, then take this owner's account
+  // default once it's known. Anything the person chose (or a resumed draft) is final.
+  const needsAccountDefault = isPublicParam === undefined && !initialImageUri;
+  const [isPublic, setIsPublic] = useState(needsAccountDefault ? false : isPublicParam !== 'false');
+  const [visibilityTouched, setVisibilityTouched] = useState(false);
+  const [defaultAppliedFor, setDefaultAppliedFor] = useState<string | null>(null);
   const accountDefault = useImportPreferences(inbox.ownerId);
-  const appliedAccountDefault = useRef(isPublicParam !== undefined || Boolean(initialImageUri));
   useEffect(() => {
-    if (appliedAccountDefault.current || !accountDefault.ready) return;
-    appliedAccountDefault.current = true;
+    if (!needsAccountDefault || visibilityTouched || !inbox.ownerId || !accountDefault.ready || defaultAppliedFor === inbox.ownerId) return;
+    setDefaultAppliedFor(inbox.ownerId);
     setIsPublic(accountDefault.isPublic);
-  }, [accountDefault.ready, accountDefault.isPublic]);
+  }, [needsAccountDefault, visibilityTouched, inbox.ownerId, accountDefault.ready, accountDefault.isPublic, defaultAppliedFor]);
+  const defaultPending = needsAccountDefault && !visibilityTouched && (!inbox.ownerId || defaultAppliedFor !== inbox.ownerId);
+  const chooseVisibility = (value: 'public' | 'private') => { setVisibilityTouched(true); setIsPublic(value === 'public'); };
   const recoveredImageUri = initialImageUri?.trim() || null;
   const [imageUri, setImageUri] = useState<string | null>(recoveredImageUri);
   
@@ -273,7 +278,7 @@ function ManualRecipeForm() {
     sourceNutrition, estimatedNutrition, estimatedNutritionTotal, nutritionBasis, nutritionAssumptions, nutritionFingerprint,
   }, !!(title.trim() || imageUri || ingredients.some(i => i.name.trim()) || steps.some(s => s.text.trim())), saved => {
     setTitle(saved.title); setServings(saved.servings); setPrepTime(saved.prepTime); setCookTime(saved.cookTime);
-    setTotalTime(saved.totalTime); setNotes(saved.notes); setTags(saved.tags); setIsPublic(saved.isPublic);
+    setTotalTime(saved.totalTime); setNotes(saved.notes); setTags(saved.tags); setVisibilityTouched(true); setIsPublic(saved.isPublic);
     setImageUri(saved.imageUri); setIngredients(saved.ingredients); setSteps(saved.steps);
     setSourceNutrition(saved.sourceNutrition); setEstimatedNutrition(saved.estimatedNutrition); setEstimatedNutritionTotal(saved.estimatedNutritionTotal);
     setNutritionBasis(saved.nutritionBasis); setNutritionAssumptions(saved.nutritionAssumptions); setNutritionFingerprint(saved.nutritionFingerprint);
@@ -494,6 +499,7 @@ function ManualRecipeForm() {
   };
 
   const handleSubmit = () => {
+    if (defaultPending) return;
     if (!draft.ready || draft.available) { Alert.alert('Private draft', 'Resume or discard the saved draft before saving a new recipe.'); return; }
     if (!title.trim()) {
       Alert.alert('Missing Title', 'Please enter a recipe title.');
@@ -892,15 +898,15 @@ function ManualRecipeForm() {
           </ScrollView>
           <RNView style={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.sm }}>
             <RecipeVisibilitySelector compact value={isPublic ? 'public' : 'private'}
-              onChange={(value) => setIsPublic(value === 'public')}
-              disabled={createMutation.isPending || isCheckingDisclosure || isRecoveredIncompleteDraft} />
+              onChange={chooseVisibility}
+              disabled={createMutation.isPending || isCheckingDisclosure || isRecoveredIncompleteDraft || defaultPending} />
             <TouchableOpacity
               onPress={handleSubmit}
-              disabled={createMutation.isPending}
+              disabled={createMutation.isPending || defaultPending}
               style={styles.saveButton}
               accessibilityRole="button"
               accessibilityLabel={createMutation.isPending ? 'Saving recipe' : undefined}
-              accessibilityState={{ disabled: createMutation.isPending, busy: createMutation.isPending }}
+              accessibilityState={{ disabled: createMutation.isPending || defaultPending, busy: createMutation.isPending }}
             >
               {createMutation.isPending ? (
                 <ActivityIndicator size="small" color={colors.actionText} />
