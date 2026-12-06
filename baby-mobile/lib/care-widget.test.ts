@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CareSessionState, PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
-import { backoffBase, backoffMax, buildCareSnapshot, careBinding, careTapLabel, createCareWidget, renewalDue, renewalWindow, type CareBinding, type IssuedCareToken } from "./care-widget";
+import { accessConfirmed } from "./family-access";
+import { backoffBase, backoffMax, buildCareSnapshot, careBinding, careSpaceLive, careTapLabel, createCareWidget, renewalDue, renewalWindow, type CareBinding, type IssuedCareToken } from "./care-widget";
 import { emptyState, type BabyRecord, type Bootstrap, type DeviceState } from "./models";
 import { storageKey } from "./vault";
 
@@ -384,6 +385,32 @@ describe("losing a family or a generation (#908, #920)", () => {
     await widget.publish(state(), rows, "leon", alive, now);
     expect(native.discardCareTaps).toHaveBeenCalledWith(["gone"]);
     expect(store.taps.map((one) => one.id)).toEqual(["kept"]);
+  });
+  it("touches nothing for an inactive account that doesn't list its spaces: unknown is never loss (#923)", async () => {
+    const { native, store } = fakeNative({ session: liveSession(binding), taps: [tap("one")] });
+    const { widget, issue, revoke, secrets } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    await widget.publish(state({ active: false, spaces: undefined }), rows, "leon", alive, now);
+    expect(native.purgeCareSpace).not.toHaveBeenCalled();
+    expect(store.taps).toHaveLength(1);
+    expect(store.session).not.toBeNull();
+    expect(issue).not.toHaveBeenCalled();
+    expect(revoke).not.toHaveBeenCalled();
+    expect(secrets.has(tokenKey)).toBe(true);
+  });
+  it("holds a space by the sanitizer's rule, and a token only at its space's generation", () => {
+    const held = bootstrap();
+    expect(accessConfirmed(held)).toBe(true);
+    expect(accessConfirmed({ ...held, spaces: undefined })).toBe(false);
+    expect(accessConfirmed({ ...held, active: false, spaces: undefined })).toBe(false);
+    expect(accessConfirmed({ ...held, active: false, spaces: [] })).toBe(true);
+    expect(careSpaceLive(held, "family", 4)).toBe(true);
+    expect(careSpaceLive(held, "family", 3)).toBe(false);
+    expect(careSpaceLive({ ...held, spaces: [personal] }, "family", 4)).toBe(false);
+    expect(careSpaceLive(held, "personal", 1)).toBe(true);
+    expect(careSpaceLive(held, "personal", 0)).toBe(false);
+    // The personal space is always hers (holdsSpace), listed or not.
+    expect(careSpaceLive({ ...held, spaces: [family] }, "personal", 1)).toBe(true);
+    expect(careSpaceLive({ ...held, active: false }, "family", 4)).toBe(false);
   });
   it("touches nothing while the API isn't listing spaces, which isn't the same as being out of one", async () => {
     const { native, store } = fakeNative({ session: liveSession(binding), taps: [tap("one")] });
