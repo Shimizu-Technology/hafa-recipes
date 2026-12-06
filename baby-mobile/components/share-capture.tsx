@@ -151,11 +151,14 @@ export function ShareCapture() {
             const after = baby.latest ? baby.latest() : account.current.state;
             const persisted = after.outbox.some(m => m.id === save.id) || after.records.some(r => r.id === id);
             if (leftFamily || !persisted) {
+              let acknowledged = false;
               if (native?.claimed) await returnClaim(native.token, owner).catch(() => undefined);
+              else if (native) acknowledged = acknowledge(native.token);
               settle("failed");
               if (alive) Alert.alert("Share not saved",
                 leftFamily ? "You’re no longer in this family, so this share wasn’t saved."
                   : "This share couldn’t be saved because your family access changed.");
+              if (native && !native.claimed && acknowledged) continue;
               return;
             }
             committed = true;

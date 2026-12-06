@@ -809,7 +809,65 @@ it.each([true, false])("saves a follow-up in the original space with a valid chi
   b.state.bootstrap.children = [{ id: "baby", name: "Noa", revision: 1, space_id: row.space_id }];
   mock.params = { id: row.id };await mount(EventDetail);await menu("Make a follow-up calendar item");
   const target = mock.push.mock.calls.at(-1)![0];await act(async () => renderer!.unmount());mock.params = target.params;await mount(Edit);await press("Button", "Save event");
-  expect(b.state.outbox[0]).toMatchObject({ space_id: row.space_id, record: { body: "Bring the report", child_id: "baby", data: { reminder_minutes: [] } } });
+  expect(b.state.outbox[0]).toMatchObject({ space_id: row.space_id, record: { title: "Follow up: Class", body: "", child_id: "baby", data: { reminder_minutes: [] } } });
+});
+
+it("keeps follow_up off the reminder draft and out of caregiver backups", async () => {
+  const { backupState } = await import("./family-access");
+  const row = { ...event({ category: "appointment", recurrence: null, follow_up: "Private biopsy results" }, "med-visit"), title: "OB checkup", child_id: "baby", space_id: "fam", generation: 1 };
+  const b = setup([row]);
+  b.state.bootstrap.personal_space_id = "personal";
+  b.state.bootstrap.spaces = [{ id: "personal", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }];
+  b.state.bootstrap.children = [{ id: "baby", name: "Noa", revision: 1, space_id: "fam" }];
+  mock.params = { id: row.id };
+  await mount(EventDetail);
+  await menu("Make a follow-up calendar item");
+  const draft = Object.values(b.state.drafts)[0] as EditorDraft;
+  expect(draft).toMatchObject({ title: "Follow up: OB checkup", body: "", space_id: "fam", generation: 1 });
+  // Demoted to caregiver: backup must carry no follow_up text on either the visit or the follow-up reminder draft.
+  const demoted: DeviceState = {
+    ...b.state,
+    bootstrap: {
+      ...b.state.bootstrap,
+      spaces: [{ id: "personal", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }],
+    },
+  };
+  expect(JSON.stringify(backupState(demoted))).not.toContain("Private biopsy results");
+});
+
+it("drops Book next with a notice when the source family ends before the source read resolves or before Save, never falling back to family B", async () => {
+  const famA = { id: "fam-a", kind: "family" as const, role: "parent" as const, generation: 1, access_version: 1 };
+  const famB = { id: "fam-b", kind: "family" as const, role: "parent" as const, generation: 1, access_version: 1 };
+  const own = { id: "personal", kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 };
+  const sourceVisit = { ...event({ category: "appointment", recurrence: null, doctor: "Dr. A" }, "visit-a"), title: "Pediatrician A", space_id: "fam-a", generation: 1 };
+
+  // Case 1: source read resolves after access to family A ended and phone holds family B.
+  let resolveRecord!: (row: BabyRecord) => void;
+  const b = setup([]);
+  b.state.bootstrap.personal_space_id = "personal";
+  b.state.bootstrap.spaces = [own, famA];
+  b.api.record = vi.fn(() => new Promise<BabyRecord>((resolve) => { resolveRecord = resolve; }));
+  mock.params = { kind: "event", from: "visit-a" };
+  await mount(Edit);
+  // Access switches from family A to family B while api.record is in flight.
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap, spaces: [own, famB] } };
+  await act(async () => { resolveRecord(sourceVisit); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(JSON.stringify(renderer!.toJSON())).toMatch(/no longer in this family/i);
+  expect(b.state.drafts).toEqual({});
+  expect(b.state.outbox).toEqual([]);
+  await act(async () => renderer!.unmount());
+
+  // Case 2: Book next draft opened while in family A, then family A ends and family B is held before Save.
+  const b2 = setup([sourceVisit]);
+  b2.state.bootstrap.personal_space_id = "personal";
+  b2.state.bootstrap.spaces = [own, famA];
+  mock.params = { kind: "event", from: "visit-a" };
+  await mount(Edit);
+  b2.state = { ...b2.state, bootstrap: { ...b2.state.bootstrap, spaces: [own, famB] } };
+  await press("Button", "Save next visit");
+  expect(b2.state.outbox).toEqual([]);
+  expect(b2.state.drafts).toEqual({});
+  expect(JSON.stringify(renderer!.toJSON())).toMatch(/no longer in this family/i);
 });
 
 it("hides follow-up when the event's family is no longer held", async () => {

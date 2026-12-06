@@ -417,4 +417,16 @@ describe("#920: what Sync copies or exports of a family's", () => {
     expect(backup.outbox).toEqual([]);
     expect(backup.bootstrap?.children).toEqual([]);
   });
+  it.each(["feeding", "journal"] as const)("offers Discard only for a personal gone %s save, hiding local recovery and retry", async (kind) => {
+    const gone = save("gone-edit", "entry", {
+      space_id: "p",
+      error: "This item is no longer available.",
+      gone: true,
+      record: { ...(save("gone-edit", "entry") as any).record, kind, space_id: "p" },
+    });
+    family([gone], [], held);
+    await render();
+    expect(titles().filter((title) => !["Sync now", "Export a private device text backup"].includes(title)))
+      .toEqual(["Discard this queued change"]);
+  });
 });

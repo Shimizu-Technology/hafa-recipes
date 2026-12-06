@@ -741,6 +741,8 @@ export interface DeviceState {
   routine_sync?: { owner: string; generation: number; complete: boolean; managed_ids: string[] };
   fileUploads: Record<string, string>;
   fileReleases?: string[];
+  /** Local attachment URIs whose delete failed after access ended; retried on later commits/launches. */
+  pendingFileDeletes?: string[];
   bootstrap?: Bootstrap;
   records: BabyRecord[];
   outbox: Mutation[];

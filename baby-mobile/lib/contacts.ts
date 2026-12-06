@@ -209,7 +209,9 @@ export function purgeFamilyContacts(state: DeviceState, space: string): DeviceSt
  * are pending deletes and Ends (`purgeFamilyPending`) for any family bootstrap no longer lists her in, once the API lists spaces at all.
  */
 export function purgeEndedFamilies(state: DeviceState): DeviceState {
-  const listed = (space: string) => !spacesLive(state.bootstrap) || space === state.bootstrap?.personal_space_id
+  const confirmed = spacesLive(state.bootstrap) || (state.bootstrap?.active === false && Array.isArray(state.bootstrap.spaces));
+  if (!confirmed) return state;
+  const listed = (space: string) => space === state.bootstrap?.personal_space_id
       || (state.bootstrap?.active === true && !!state.bootstrap.spaces?.some((one) => one.id === space)),
     ended = new Set((state.outbox ?? []).flatMap((m) => (pendingOn(m) ? [m.space_id, rowSpace(m.record)] : []))
       .filter((space): space is string => !!space && !listed(space))),

@@ -78,8 +78,17 @@ const choosable = new Set<Kind>(["source", "journal", "question", "routine", "ev
  * the family starts private, whatever its kind, since pending work is never published on its own, and she can still
  * choose Shared. Only a parent in a family has anything to choose.
  */
-export function choiceFor(bootstrap: Bootstrap | undefined, draft: Pick<EditorDraft, "kind" | "existing" | "shared" | "space_id"> & { child_id?: string | null }) {
-  const families = familySpaces(bootstrap), family = families.find((space) => space.id === draft.space_id) ?? families[0];
+const spaceHeld = (bootstrap: Bootstrap | undefined, space?: string | null, generation?: number) => {
+  if (!space || space === bootstrap?.personal_space_id) return true;
+  const family = familySpaces(bootstrap).find((one) => one.id === space);
+  return !!family && (generation === undefined || family.generation === generation);
+};
+export function choiceFor(bootstrap: Bootstrap | undefined, draft: Pick<EditorDraft, "kind" | "existing" | "shared" | "space_id"> & { child_id?: string | null; generation?: number }) {
+  const families = familySpaces(bootstrap);
+  const isFamilyDraft = !!draft.space_id && draft.space_id !== bootstrap?.personal_space_id;
+  const family = isFamilyDraft
+    ? families.find((space) => space.id === draft.space_id && (draft.generation === undefined || space.generation === draft.generation))
+    : families[0];
   if (draft.existing || family?.role !== "parent") return null;
   const held = !!draft.space_id, personalBaby = draft.kind === "event" && bootstrap!.children.some((child) => child.id === draft.child_id && child.space_id === bootstrap!.personal_space_id);
   if (held ? !choosable.has(draft.kind) : draft.kind !== "source" && draft.kind !== "journal" && draft.kind !== "event") return null;
@@ -89,15 +98,20 @@ export function choiceFor(bootstrap: Bootstrap | undefined, draft: Pick<EditorDr
 /**
  * Where a new draft is going, written down each time it's saved, so erasure and removal can tell whose it is. Its choice
  * moves it, and so does changing to a baby in another space. A late write from an editor opened before a family arrived
- * doesn't know where joining put its draft, so the destination already held wins.
+ * doesn't know where joining put its draft, so the destination already held wins. Returns null if the draft targets a
+ * space or generation the phone no longer holds.
  */
-export function stampedDraft(state: Pick<DeviceState, "bootstrap">, held: EditorDraft | undefined, draft: EditorDraft): EditorDraft {
+export function stampedDraft(state: Pick<DeviceState, "bootstrap">, held: EditorDraft | undefined, draft: EditorDraft): EditorDraft | null {
   const { bootstrap } = state;
-  if (draft.existing || !spacesLive(bootstrap)) return draft;
+  const confirmed = spacesLive(bootstrap) || (bootstrap?.active === false && Array.isArray(bootstrap.spaces));
+  if (!confirmed) return draft;
   // What it was saved with stands until she says otherwise: the form on screen may not have heard it.
-  const placed = held?.space_id ? { ...draft, space_id: held.space_id, generation: held.generation, shared: draft.shared ?? held.shared } : draft,
-    choice = choiceFor(bootstrap, placed),
+  const placed = !draft.existing && held?.space_id ? { ...draft, space_id: held.space_id, generation: held.generation, shared: draft.shared ?? held.shared } : draft;
+  if (placed.space_id && !spaceHeld(bootstrap, placed.space_id, placed.generation)) return null;
+  if (draft.existing || !spacesLive(bootstrap)) return draft;
+  const choice = choiceFor(bootstrap, placed),
     space = choice?.space_id ?? (placed.space_id && (!held || placed.child_id === held.child_id) ? placed.space_id : spaceForNew(state, placed)!);
+  if (space && !spaceHeld(bootstrap, space, placed.space_id === space ? placed.generation : undefined)) return null;
   return { ...placed, ...(choice ? { shared: choice.shared } : {}), space_id: space, generation: bootstrap!.spaces!.find((one) => one.id === space)?.generation ?? bootstrap!.generation };
 }
 type ChoosingBaby = Pick<Bootstrap, "children" | "spaces" | "personal_space_id"> & Partial<Bootstrap>;

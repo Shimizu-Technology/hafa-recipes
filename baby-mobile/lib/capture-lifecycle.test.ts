@@ -712,6 +712,41 @@ describe("captures from an older build, after the update and after Create family
     expect(account.state.outbox).toEqual([]);
     expect(scope.acknowledge).not.toHaveBeenCalled();
   });
+  it("acknowledges a rejected unclaimed former-family capture so later captures in the native queue proceed", async () => {
+    const account = setup();
+    const familyB = "22222222-2222-4222-8222-222222222222";
+    Object.assign(account.state.bootstrap!, shared([{ id: familyB, kind: "family", role: "parent", generation: 1, access_version: 1 }]));
+    const former = capture({
+      token: "capture-a:hash",
+      capture_id: "capture-a",
+      record_id: "capture-a",
+      scope: `disposable-local-parent:1:${family}`,
+      claimed: false,
+      files: [{ path: "file:///shared/a.jpg", fileName: "a.jpg", mimeType: "image/jpeg" }],
+    });
+    const allowed = capture({
+      token: "capture-b:hash",
+      capture_id: "capture-b",
+      record_id: "capture-b",
+      scope: `disposable-local-parent:1:${familyB}`,
+      claimed: false,
+      text: "Allowed family B post",
+    });
+    const queue = [former, allowed];
+    scope.pending.mockImplementation(async () => queue[0] ?? null);
+    scope.acknowledge.mockImplementation((token: string) => {
+      const idx = queue.findIndex((item) => item.token === token);
+      if (idx >= 0) queue.splice(idx, 1);
+      return true;
+    });
+    await drain(account);
+    expect(scope.acknowledge).toHaveBeenCalledWith("capture-a:hash");
+    expect(scope.acknowledge).toHaveBeenCalledWith("capture-b:hash");
+    expect(scope.remove).toHaveBeenCalledWith("disposable-local-parent", "file:///private/a.jpg");
+    expect(scope.alerts.some((a) => a.title === "Share not saved" && /no longer in this family/i.test(a.message ?? ""))).toBe(true);
+    expect(account.state.outbox.map((m) => m.id)).toEqual(["share-save:capture-b"]);
+    expect(account.state.outbox[0]).toMatchObject({ space_id: familyB });
+  });
 });
 
 it("uses a recovered capture’s fresh record identity instead of its erased id", async () => {

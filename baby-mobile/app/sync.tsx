@@ -174,7 +174,7 @@ export default function Sync() {
                 <Copy>{m.record.body || "Care details and attachments are saved with this change."}</Copy>
               )}
               {m.error && <Notice error>{m.error}</Notice>}
-              {m.type === "save" && !!m.error && (m.record.kind === "journal" || m.record.kind === "question" && !!m.record.data.event_id) && personalRecovery(b.state, m) && <>
+              {m.type === "save" && !m.gone && !!m.error && (m.record.kind === "journal" || m.record.kind === "question" && !!m.record.data.event_id) && personalRecovery(b.state, m) && <>
                 <Notice>This keeps one private Journal entry without unavailable baby or visit links. Stopped changes to this entry are combined.</Notice>
                 <Button secondary title="Save privately in Journal" disabled={b.syncing || busy} onPress={() => void run(async () => {
                   let kept = false;
@@ -261,7 +261,7 @@ export default function Sync() {
                   )}
                 </>
               )}
-              {personalRecovery(b.state, m) && m.conflict && m.type === "save" && (
+              {personalRecovery(b.state, m) && m.conflict && m.type === "save" && !m.gone && (
                 <Button
                   secondary
                   title="Keep my version as a new entry"
@@ -293,13 +293,13 @@ export default function Sync() {
                   }
                 />
               )}
-              {personalRecovery(b.state, m) && !m.localOnly && (m.error || m.conflict) && (
+              {personalRecovery(b.state, m) && !m.localOnly && (m.error || m.conflict) && !(m.type === "save" && m.gone) && (
                 <Button secondary title="Keep on this phone" disabled={b.syncing || busy}
                   onPress={() => void run(async () => {
-                    await b.commit(s => ({ ...s, outbox: s.outbox.map(row => row.id === m.id && personalRecovery(s, row) ? { ...row, localOnly: true } : row) }));
+                    await b.commit(s => ({ ...s, outbox: s.outbox.map(row => row.id === m.id && personalRecovery(s, row) && !(row.type === "save" && row.gone) ? { ...row, localOnly: true } : row) }));
                   })} />
               )}
-              {!m.left_space && !m.conflict && (m.error || m.localOnly) && (
+              {!m.left_space && !m.conflict && !(m.type === "save" && m.gone) && (m.error || m.localOnly) && (
                 <Button secondary title="Retry" busy={busy} onPress={() => void run(() => retry(m))} />
               )}
               <Button

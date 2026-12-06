@@ -6,8 +6,8 @@ import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
-import { kindWord, messageFor, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
-import { addMutation, baseOf, inheritedFiles, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { kindWord, messageFor, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
+import { addMutation, baseOf, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { preserveFile, removeLocal } from "@/lib/files";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
@@ -32,7 +32,8 @@ import { LogFields } from "../components/log-fields";
 import { ComposerOpening, JournalComposer } from "../components/journal-composer";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
-import { babiesFor, babyLabel, caregiverKeeps, choiceFor, fittingChild, generationOf, stampedDraft, visibilityWord } from "../lib/spaces";
+import { babiesFor, babyLabel, caregiverKeeps, choiceFor, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
+import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { contractionEndProblem, endFollowsStops, secondsWords, startLocked, timedStartProblem, timerSetTimes } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
@@ -109,10 +110,18 @@ export default function Edit() {
         const timezone = b.state.bootstrap!.profile.timezone;
         if (!d && params.from) {
           const from = b.records.find((r) => r.id === params.from) ?? await b.api.record(params.from);
+          const live = b.latest ? b.latest() : b.state;
+          const boot = live.bootstrap ?? b.state.bootstrap!;
+          const confirmed = spacesLive(boot) || (boot.active === false && Array.isArray(boot.spaces));
+          if (confirmed && !holdsSpace(boot, from.space_id, from.generation)) {
+            retired.current = true;
+            if (active) setError("You’re no longer in this family, so this visit can’t be booked.");
+            return;
+          }
           d = nextVisitDraft(Crypto.randomUUID(), from, occurrenceAt(from, params.at));
-          const space = from.space_id, spaceGen = from.generation ?? generationOf(b.state.bootstrap, space);
+          const space = from.space_id, spaceGen = from.generation ?? generationOf(boot, space);
           // The next visit starts in the same space as the visit it came from.
-          if (space) d = { ...d, space_id: space, ...(spaceGen !== undefined ? { generation: spaceGen } : {}), shared: space !== b.state.bootstrap!.personal_space_id };
+          if (space) d = { ...d, space_id: space, ...(spaceGen !== undefined ? { generation: spaceGen } : {}), shared: space !== boot.personal_space_id };
         }
         d ??= kind === "event" ? newEvent(Crypto.randomUUID(), child, params.day ?? dayKey(profileToday(new Date(), timezone)), timezone)
           : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : {});
@@ -307,22 +316,25 @@ export default function Edit() {
       const id = Crypto.randomUUID();
       const splitId = Crypto.randomUUID();
       // Everything saved from this draft, including the second half of a split, goes with the baby it shows.
-      const fit = (given: EditorDraft) => ({ ...given, child_id: fittingChild(b.state.bootstrap!, given, b.records.find((row) => row.id === given.id)) });
-      const build = (given: EditorDraft): Extract<Mutation, { type: "save" }> => {
-        const scope = choiceFor(b.state.bootstrap, given)?.space_id ?? given.space_id,
-          pregnancy = pregnancyForVisit(given, b.state.bootstrap!.children, scope),
+      const build = (given: EditorDraft, state: DeviceState): Extract<Mutation, { type: "save" }> | null => {
+        const boot = state.bootstrap ?? b.state.bootstrap!;
+        const records = state === b.state ? b.records : pendingRecords(state);
+        const fit = (item: EditorDraft) => ({ ...item, child_id: fittingChild(boot, item, records.find((row) => row.id === item.id)) });
+        const scope = choiceFor(boot, given)?.space_id ?? given.space_id,
+          pregnancy = pregnancyForVisit(given, boot.children, scope),
           fitted = snapshotVisit(fit(given), pregnancy?.due_date, pregnancy?.birth_date),
-          from = stampedDraft(b.state, b.state.drafts[slot], fitted.kind === "event" ? eventWrite(fitted) : withFittingVisit(fitted, b.records));
+          from = stampedDraft(state, state.drafts[slot], fitted.kind === "event" ? eventWrite(fitted) : withFittingVisit(fitted, records));
+        if (!from) return null;
         const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, ...record } = from,
-          choice = choiceFor(b.state.bootstrap, from),
+          choice = choiceFor(boot, from),
           data = choice?.just_me ? { ...from.data, just_me: true } : from.data;
         const diaperData = from.kind === "diaper"
           ? withDiaperTexture(data, data.texture, data.texture_note)
           : data;
         return {
-          id, generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
+          id, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
           // A title changes only when she changes it. What's stored goes back byte for byte, whatever the body now says.
-          record: { ...record, title: from.title === (from.kind === "journal" ? b.records.find((row) => row.id === from.id)?.title : undefined) ? from.title
+          record: { ...record, title: from.title === (from.kind === "journal" ? records.find((row) => row.id === from.id)?.title : undefined) ? from.title
             : from.title.trim() || firstLine(from) || (from.kind === "source" ? "Saved source" : kindWord(from.kind)),
             data: from.kind === "source" ? { ...data, source_text: data.source_text || from.body || undefined } : diaperData,
             ...(revision ? { revision } : {}) }, files,
@@ -330,18 +342,36 @@ export default function Edit() {
           ...(base ?? from.existing ? { base: base ?? { after: [] } } : {}),
         };
       };
-      const mutation = build(d);
+      const liveState = b.latest ? b.latest() : b.state;
+      const mutation = build(d, liveState);
+      if (!mutation) {
+        retired.current = true;
+        await b.commit((s) => {
+          const drafts = { ...s.drafts };
+          delete drafts[slot];
+          return queueRemovedUploads(s, { ...s, drafts });
+        });
+        latest.current = null;
+        setDraft(null);
+        setError("You’re no longer in this family, so this draft was removed.");
+        return;
+      }
       const importMutation: Mutation | undefined = shouldProcess ? {
         id: Crypto.randomUUID(), generation, type: "import", record_id: d.id,
         ...(automatic && !process ? { automatic: true, automatic_epoch: b.state.bootstrap!.profile.auto_process_epoch ?? 0 } : {}), files: [],
       } : undefined;
       retired.current = true;
+      let dropped = false;
       try {
         await b.commit((s) => {
           const drafts = { ...s.drafts };
           delete drafts[slot];
           // Built here, from what has landed by the time this write runs: the tap can land after she pressed Save.
-          const settled = build(settledDraft(d, s));
+          const settled = build(settledDraft(d, s), s);
+          if (!settled) {
+            dropped = true;
+            return queueRemovedUploads(s, { ...s, drafts });
+          }
           const prepared: Mutation = {
             ...settled,
             record: {
@@ -352,15 +382,29 @@ export default function Edit() {
             },
             files: settled.files.map((f) => ({ ...f, uploaded_id: f.uploaded_id ?? s.fileUploads?.[f.id] })),
           };
-          const splitChild = pregnancyForVisit(d, b.state.bootstrap!.children, prepared.space_id);
+          const boot = s.bootstrap ?? b.state.bootstrap!;
+          const records = pendingRecords(s);
+          const fit = (item: EditorDraft) => ({ ...item, child_id: fittingChild(boot, item, records.find((row) => row.id === item.id)) });
+          const splitChild = pregnancyForVisit(d, boot.children, prepared.space_id);
           const split = d.kind === "event" ? splitEvent(snapshotVisit(fit(d), prepared.record.data.due_date_snapshot ?? splitChild?.due_date, splitChild?.birth_date), splitId) : undefined;
           // One change holding both parts: this series can't end unless the next one starts.
-          const saved = addMutation(s, split ? { id: splitId, generation, type: "event_split", series: prepared.record, event: split, from_start: d.event_edit!.original_start, files: [], ...(prepared.base ? { base: prepared.base } : {}) } : prepared);
+          const targetMutation: Mutation = split ? { id: splitId, generation: prepared.generation, ...(prepared.space_id ? { space_id: prepared.space_id } : {}), type: "event_split", series: prepared.record, event: split, from_start: d.event_edit!.original_start, files: [], ...(prepared.base ? { base: prepared.base } : {}) } : prepared;
+          const saved = addMutation(s, targetMutation);
+          if (saved === s) {
+            dropped = true;
+            return queueRemovedUploads(s, { ...s, drafts });
+          }
           return queueRemovedUploads(s, { ...(importMutation ? addMutation(saved, importMutation) : saved), drafts });
         });
       } catch (failure) {
         retired.current = false;
         throw failure;
+      }
+      if (dropped) {
+        latest.current = null;
+        setDraft(null);
+        setError("You’re no longer in this family, so this draft was removed.");
+        return;
       }
       latest.current = null;
       if (d.kind === "event") {

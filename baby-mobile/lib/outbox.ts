@@ -21,7 +21,11 @@ export function pendingRecords(state: DeviceState) {
     if (change.left_space) continue;
     // An edit the API answered 404: its log was deleted, or isn't hers to see now. Neither it nor what's queued after it shows it again.
     if (change.type === "save" && change.gone) gone.add(change.record.id);
-    if (mutationRecordIds(change).some((id) => gone.has(id))) continue;
+    const ids = mutationRecordIds(change);
+    if (ids.some((id) => gone.has(id))) {
+      ids.forEach((id) => gone.add(id));
+      continue;
+    }
     if (change.type === "save") {
       const prior = rows.find((r) => r.id === change.record.id);
       rows = replaceRecord(rows, {
@@ -58,9 +62,20 @@ function targetOf(state: DeviceState, m: Mutation) {
 }
 export function addMutation(state: DeviceState, mutation: Mutation) {
   if (state.outbox.some((m) => m.id === mutation.id)) return state;
+  const confirmed = spacesLive(state.bootstrap) || (state.bootstrap?.active === false && Array.isArray(state.bootstrap.spaces));
+  const space = spacesLive(state.bootstrap) ? mutation.space_id ?? targetOf(state, mutation) : undefined;
+  if (confirmed) {
+    const carried = mutation.type === "event_split" ? [mutation.series, mutation.event] : "record" in mutation ? [mutation.record] : [];
+    const allowed = (id?: string | null, generation?: number) => {
+      if (!id || id === state.bootstrap?.personal_space_id) return true;
+      const family = familySpaces(state.bootstrap).find((one) => one.id === id);
+      return !!family && (generation === undefined || family.generation === generation);
+    };
+    if (!allowed(space ?? mutation.space_id) || !allowed(mutation.left_space) || carried.some((row) => !allowed(row.space_id, row.generation)))
+      return state;
+  }
   const { heldDrafts: _, ...rest } = state;
-  const space = spacesLive(state.bootstrap) ? mutation.space_id ?? targetOf(state, mutation) : undefined,
-    stamped = space ? { ...mutation, space_id: space, generation: generationOf(state.bootstrap, space) ?? mutation.generation } : mutation,
+  const stamped = space ? { ...mutation, space_id: space, generation: generationOf(state.bootstrap, space) ?? mutation.generation } : mutation,
     unbased = stamped.type === "save" && !stamped.base;
   const queued = unbased && stamped.type === "save" ? { ...stamped, base: baseOf(state, stamped.record.id) } : stamped,
     heldDrafts = queued.type === "save" ? state.heldDrafts?.filter((held) => held.followups?.length || held.draft.space_id !== space ||
@@ -268,7 +283,9 @@ export function personalRecovery(state: DeviceState, change: Mutation) {
 export function keepVisitInPersonal(state: DeviceState, change: Mutation, uuid: () => string) {
   if (change.type !== "save" || !state.outbox.some((m) => m.id === change.id) || !personalRecovery(state, change)) return state;
   const first = state.outbox.find((m) => mutationRecordIds(m).includes(change.record.id))!;
-  const ids = new Set(queuedChain(state.outbox, first).map((m) => m.id));
+  const chain = queuedChain(state.outbox, first);
+  if (chain.some((m) => !personalRecovery(state, m))) return state;
+  const ids = new Set(chain.map((m) => m.id));
   const last = [...state.outbox].reverse().find((m): m is Extract<Mutation, { type: "save" }> => ids.has(m.id) && m.type === "save"), attachments = new Set(last?.record.data.attachment_ids ?? []),
     earlier = state.outbox.flatMap((m) => ids.has(m.id) && m.type === "save" ? m.files : []).filter((file) => attachments.has(file.uploaded_id ?? state.fileUploads[file.id]));
   return keepInPersonal({ ...state, outbox: state.outbox.map((m) => ids.has(m.id) && m.type === "save" ? { ...m,
@@ -665,7 +682,7 @@ export function heldAsBefore(state: DeviceState, row: Pick<BabyRecord, "space_id
  */
 export function rereadHeld(state: DeviceState, id: string, row: BabyRecord | null | undefined, before?: readonly BabySpace[]) {
   const still = state.outbox.find((m) => m.id === id);
-  return !!still && !still.left_space && (!row || heldAsBefore(state, row, before));
+  return !!still && !still.left_space && heldAsBefore(state, row ?? still, before);
 }
 /**
  * A delete's reread row, installed only if the delete is still queued and the row may come onto this phone

@@ -489,11 +489,15 @@ it("explicitly sends ambiguous shipped work once with its dependent import and s
   const former = { ...held, bootstrap: { ...boot(), spaces: boot().spaces!.filter((space) => space.id === personal) } };
   expect(sendHeldToFamily(former, "save-shared-source")).toBe(former);
 });
-it("deduplicates an identical departure snapshot only after an explicit late Save", () => {
+it("rejects a late Save for an unheld family and deduplicates an identical held snapshot when held", () => {
   const draft = { ...write("entry"), space_id: family, files: [] }, left = withoutFamily(state({ drafts: { d: draft } }), family, uuid);
-  const saved = addMutation(left, { id: "late-save", type: "save", space_id: family, generation: 1, record: write("entry"), files: [] });
+  // While the family is no longer held, addMutation refuses saves targeting it.
+  expect(addMutation(left, { id: "late-save", type: "save", space_id: family, generation: 1, record: write("entry"), files: [] })).toBe(left);
+  // When the family is held, an explicit Save matching a held snapshot deduplicates it.
+  const held = { ...left, bootstrap: boot() };
+  const saved = addMutation(held, { id: "late-save", type: "save", space_id: family, generation: 1, record: write("entry"), files: [] });
   expect(saved.heldDrafts).toEqual([]);expect(saved.outbox.map((m) => m.id)).toEqual(["late-save"]);
-  expect(addMutation(left, { id: "different-save", type: "save", space_id: family, generation: 1, record: { ...write("entry"), body: "different" }, files: [] }).heldDrafts).toHaveLength(1);
+  expect(addMutation(held, { id: "different-save", type: "save", space_id: family, generation: 1, record: { ...write("entry"), body: "different" }, files: [] }).heldDrafts).toHaveLength(1);
 });
 
 it("does not duplicate a held row re-added by older-build recovery, or its import", () => {
