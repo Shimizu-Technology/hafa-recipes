@@ -70,6 +70,8 @@ vi.mock("./device-vault", () => ({
   }),
 }));
 vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: (...args: unknown[]) => mock.clearShares(...args) }));
+const care = vi.hoisted(() => ({ order: [] as string[], publish: vi.fn<(state: DeviceState, rows: BabyRecord[], owner: string) => Promise<void>>(async () => {}), flush: vi.fn(async () => null), clear: vi.fn(async () => {}) }));
+vi.mock("./care-widget", () => ({ createCareWidget: () => care }));
 vi.mock("./files", () => ({ clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
 vi.mock("./reminders", () => ({
   clearReminders: (...args: unknown[]) => mock.clear(...args),
@@ -2696,4 +2698,33 @@ it.each(["journal", "event"] as const)("automatically delivers an attributed %s 
   expect(baby.state.records.find((row) => row.id === record.id)?.body).toBe(text);
   const writes = transport.mock.calls.filter(([url, init]) => String(url).endsWith("/records") && init?.method === "POST");
   expect(writes).toHaveLength(2);expect(writes[0][1]?.body).toBe(writes[1][1]?.body);
+});
+describe("the care widgets' hooks", () => {
+  beforeEach(() => {
+    care.order = [];
+    care.publish.mockReset().mockImplementation(async (state: DeviceState) => { care.order.push(`publish ${state.bootstrap ? "merged" : "empty"}`); });
+    care.flush.mockReset().mockImplementation(async () => { care.order.push("flush"); return null; });
+    care.clear.mockReset().mockImplementation(async () => { care.order.push("clear"); });
+    const read = mock.api.bootstrap;
+    mock.api.bootstrap = vi.fn(async () => { care.order.push("bootstrap"); return read(); });
+    mock.signOut.mockImplementation(async () => { care.order.push("clerk sign-out"); });
+  });
+  it("sends what the extension queued before the first sync, and publishes what that sync merged", async () => {
+    await mount();
+    expect(care.order.indexOf("flush")).toBeGreaterThan(-1);
+    expect(care.order.slice(care.order.indexOf("flush"))).toEqual(["flush", "bootstrap", "publish merged"]);
+    expect(care.publish.mock.calls[0][2]).toBe("owner");
+  });
+  it("sends widget taps before syncing when the app comes back to the foreground", async () => {
+    await mount();
+    care.order = [];
+    await act(async () => { mock.foreground!("active"); await settle(); });
+    expect(care.order.slice(0, 2)).toEqual(["flush", "bootstrap"]);
+  });
+  it("clears the widgets at sign-out, before Clerk signs out", async () => {
+    await mount();
+    care.order = [];
+    await act(async () => { await baby.signOut(); });
+    expect(care.order).toEqual(["clear", "clerk sign-out"]);
+  });
 });

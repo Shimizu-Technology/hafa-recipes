@@ -1,8 +1,41 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
+
+/** What the App Group holds for the token, as the native store reports it. */
+export interface CareSessionState {
+  has_token: boolean;
+  requires_reconnect: boolean;
+  has_snapshot: boolean;
+  space_id?: string;
+  child_id?: string;
+  generation?: number;
+}
+/** A widget or Live Activity tap the extension queued and hasn't had confirmed. The JS outbox never sends these. */
+export interface PendingCareTap {
+  id: string;
+  kind: "log" | "feed_action" | "session_action";
+  record_id?: string;
+  body: Record<string, unknown>;
+  created_at: string;
+  attempts: number;
+  last_error?: string;
+  space_id: string;
+  child_id: string;
+  generation: number;
+}
+export interface CareFlushResult { sent: number; dropped: number; reconnect: boolean; remaining: number }
+
 // iOS only. Android, web and builds made before the widget target get nothing, and every call is a safe no-op.
 const bridge = requireOptionalNativeModule<{
   areActivitiesEnabled(): boolean;
   reloadWidgets(): void;
+  configureSession(token: string, apiBaseURL: string, snapshot: string): void;
+  publishSnapshot(snapshot: string): boolean;
+  sessionState(): CareSessionState;
+  pendingTaps(): PendingCareTap[];
+  flushPending(): Promise<CareFlushResult>;
+  purgeSpace(spaceId: string, keepGeneration: number | null): number;
+  discardTaps(ids: string[]): number;
+  clearSession(): void;
 }>("HafaBabyCare");
 export const nativeCareAvailable = !!bridge;
 /** Whether this phone lets the app show Live Activities. False wherever the module is missing. */
@@ -12,4 +45,34 @@ export function liveActivitiesEnabled(): boolean {
 /** Asks WidgetKit to redraw the care widgets. */
 export function reloadCareWidgets(): void {
   try { bridge?.reloadWidgets(); } catch { /* A missed redraw catches up on the widget's own timeline. */ }
+}
+/** The token, where to send, and the first snapshot, written together. Throws if the native store refuses them. */
+export function configureCareSession(token: string, apiBaseURL: string, snapshot: object): void {
+  bridge?.configureSession(token, apiBaseURL, JSON.stringify(snapshot));
+}
+/** False when there's no token for this snapshot's space, child and generation. */
+export function publishCareSnapshot(snapshot: object): boolean {
+  return bridge?.publishSnapshot(JSON.stringify(snapshot)) ?? false;
+}
+export function careSessionState(): CareSessionState | null {
+  try { return bridge?.sessionState() ?? null; } catch { return null; }
+}
+export function pendingCareTaps(): PendingCareTap[] {
+  try { return bridge?.pendingTaps() ?? []; } catch { return []; }
+}
+/** Sends what the extension queued, each tap once across the app and the extension. */
+export async function flushCareTaps(): Promise<CareFlushResult | null> {
+  return bridge ? bridge.flushPending() : null;
+}
+/** A space this phone lost, or its old generations: their taps, and the token and snapshot if they were for it. */
+export function purgeCareSpace(spaceId: string, keepGeneration?: number): number {
+  return bridge?.purgeSpace(spaceId, keepGeneration ?? null) ?? 0;
+}
+/** Taps she chose to discard in Sync & recovery, or ones for a baby that's gone. */
+export function discardCareTaps(ids: string[]): number {
+  return bridge?.discardTaps(ids) ?? 0;
+}
+/** Sign-out: the token, the snapshot and every queued tap. */
+export function clearCareSession(): void {
+  bridge?.clearSession();
 }

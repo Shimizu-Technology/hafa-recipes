@@ -176,4 +176,19 @@ describe("Håfa Baby care widget target", () => {
     },
     120_000
   );
+  it.skipIf(process.platform !== "darwin")(
+    "runs the shared store and tap queue against crashes between persisting and removing",
+    () => {
+      const directory = mkdtempSync(join(tmpdir(), "Håfa care store ")), executable = join(directory, "care-store-tests");
+      try {
+        execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
+          sourcePath("BabyCareShared.swift"), fileURLToPath(new URL("./__tests__/BabyCareSharedTests.swift", import.meta.url)), "-o", executable],
+        { timeout: 110_000, stdio: "pipe" });
+        expect(execFileSync(executable, { encoding: "utf8", timeout: 60_000 })).toContain("native care store cases passed");
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    180_000
+  );
 });

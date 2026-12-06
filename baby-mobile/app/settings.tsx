@@ -12,6 +12,7 @@ import { initials } from "@/components/tab-stack";
 import { removedWarning, waitingShareCount, useWaitingShareCount } from "@/lib/waiting-shares";
 import { peopleEditable } from "../lib/contacts";
 import { babyDetailLine } from "@/lib/child-setup";
+import { careTapCount } from "@/lib/care-widget";
 import { babyLabel, canAddBaby, canChangeBaby, familyOpen, familySpaces, remindersOn } from "../lib/spaces";
 
 /** Her initials, in the same blush tile as the icons on the rows under it. */
@@ -79,7 +80,7 @@ export default function Settings() {
         {remindersOn(b.state.bootstrap) && <Row title="Reminders" detail="Feed, calendar and timers, and quiet hours" icon="alarm-outline" onPress={() => router.push("/reminders")} />}
         <NotificationsRow onError={setError} />
         {/* Waiting changes shouldn't need finding. Otherwise this lives on Privacy & data. */}
-        {(b.needsSignIn || deviceWorkCount(b.state) > 0 || waiting > 0) && <Row
+        {(b.needsSignIn || deviceWorkCount(b.state) + careTapCount() > 0 || waiting > 0) && <Row
           title="Saved changes & recovery"
           numericDetail
           detail={`${recoverySummary(b.state)}${waiting ? ` · ${waiting} ${waiting === 1 ? "share" : "shares"} waiting` : ""} · ${b.online ? "Online" : "Offline"}`}
@@ -96,7 +97,7 @@ export default function Settings() {
         title="Sign out"
         busy={busy}
         onPress={async () => {
-          const waiting = await waitingShareCount(), work = deviceWorkCount(b.state);
+          const waiting = await waitingShareCount(), work = deviceWorkCount(b.state) + careTapCount();
           if (work > 0 || waiting)
             Alert.alert(
               waiting ? "Sign out and clear this phone?" : "You have changes on this device",

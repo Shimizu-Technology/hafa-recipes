@@ -73,6 +73,9 @@ vi.mock("@/lib/waiting-shares", () => ({
   useWaitingShareCount: () => 0, waitingShareCount: async () => 0, removedWarning: vi.fn(), confirmSignOut: vi.fn(),
 }));
 vi.mock("@/components/waiting-shares", () => ({ WaitingShares: "WaitingShares" }));
+vi.mock("@/components/widget-taps", () => ({ WidgetTaps: "WidgetTaps" }));
+vi.mock("@/lib/care-widget", () => ({ careTapCount: () => 0 }));
+vi.mock("../modules/hafa-baby-care/src", () => ({ nativeCareAvailable: false, pendingCareTaps: () => [] }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("@/components/settings-group", () => ({ SettingsGroup: "SettingsGroup" }));
 vi.mock("@/components/notifications-row", () => ({ NotificationsRow: "NotificationsRow" }));

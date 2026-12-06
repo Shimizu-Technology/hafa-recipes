@@ -1,4 +1,5 @@
 import { WaitingShares } from "@/components/waiting-shares";
+import { WidgetTaps } from "@/components/widget-taps";
 import { useState } from "react";
 import { Alert } from "react-native";
 import * as Crypto from "expo-crypto";
@@ -76,6 +77,7 @@ export default function Sync() {
       back
     >
       <WaitingShares />
+      <WidgetTaps />
       {!!error && <Notice error>{error}</Notice>}
       {!b.needsSignIn && !!b.error && b.error !== error && <Notice error>{b.error}</Notice>}
       <Notice>

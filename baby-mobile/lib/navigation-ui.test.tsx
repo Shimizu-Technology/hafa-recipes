@@ -7,6 +7,7 @@ const mock = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/weekly-content", () => import("./weekly-content"));
 vi.mock("@/lib/waiting-shares", () => ({ confirmSignOut: (signOut: () => void) => signOut(), waitingShareCount: async () => 0, removedWarning: () => "" }));
+vi.mock("@/lib/care-widget", () => ({ careTapCount: () => 0 }));
 vi.mock("@/lib/share-session-state", () => ({ revokeShareSession: vi.fn() }));
 vi.mock("@/lib/account-deletion", () => ({ confirmAccountDeletion: vi.fn() }));
 vi.mock("react-native", () => ({

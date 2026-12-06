@@ -7,5 +7,60 @@ public final class HafaBabyCareModule: Module {
     Name("HafaBabyCare")
     Function("areActivitiesEnabled") { () -> Bool in ActivityAuthorizationInfo().areActivitiesEnabled }
     Function("reloadWidgets") { WidgetCenter.shared.reloadAllTimelines() }
+
+    Function("configureSession") { (token: String, apiBaseURL: String, snapshot: String) in
+      try BabyCareStore.shared.configure(token: token, apiBaseURL: apiBaseURL, snapshot: Data(snapshot.utf8))
+      WidgetCenter.shared.reloadAllTimelines()
+    }
+    // False when the token is missing or bound elsewhere: the app issues one for this binding first.
+    Function("publishSnapshot") { (snapshot: String) -> Bool in
+      do { try BabyCareStore.shared.publish(Data(snapshot.utf8)) } catch BabyCareError.wrongBinding { return false }
+      WidgetCenter.shared.reloadAllTimelines()
+      return true
+    }
+    Function("sessionState") { () -> [String: Any] in
+      let state = (try? BabyCareStore.shared.state()) ?? BabyCareState()
+      var result: [String: Any] = [
+        "has_token": BabyCareStore.shared.tokens.read() != nil,
+        "requires_reconnect": state.requiresReconnect,
+        "has_snapshot": state.snapshot != nil,
+      ]
+      if let binding = state.session?.binding ?? state.snapshot?.binding {
+        result["space_id"] = binding.spaceId
+        result["child_id"] = binding.childId
+        result["generation"] = binding.generation
+      }
+      return result
+    }
+    Function("pendingTaps") { () -> [[String: Any]] in
+      ((try? BabyCareStore.shared.pending()) ?? []).map { tap in
+        var row: [String: Any] = [
+          "id": tap.id, "kind": tap.kind.rawValue, "body": tap.body.foundation, "created_at": tap.createdAt,
+          "attempts": tap.attempts, "space_id": tap.spaceId, "child_id": tap.childId, "generation": tap.generation,
+        ]
+        if let recordId = tap.recordId { row["record_id"] = recordId }
+        if let lastError = tap.lastError { row["last_error"] = lastError }
+        return row
+      }
+    }
+    AsyncFunction("flushPending") { () async -> [String: Any] in
+      let result = await BabyCareSyncClient.shared.flushPending()
+      if result.sent + result.dropped > 0 || result.reconnect { WidgetCenter.shared.reloadAllTimelines() }
+      return ["sent": result.sent, "dropped": result.dropped, "reconnect": result.reconnect, "remaining": result.remaining]
+    }
+    Function("purgeSpace") { (spaceId: String, keepGeneration: Int?) -> Int in
+      let dropped = try BabyCareStore.shared.purge(spaceId: spaceId, keepGeneration: keepGeneration)
+      WidgetCenter.shared.reloadAllTimelines()
+      return dropped
+    }
+    Function("discardTaps") { (ids: [String]) -> Int in
+      let dropped = try BabyCareStore.shared.discard(ids)
+      if dropped > 0 { WidgetCenter.shared.reloadAllTimelines() }
+      return dropped
+    }
+    Function("clearSession") {
+      try BabyCareStore.shared.clearSession()
+      WidgetCenter.shared.reloadAllTimelines()
+    }
   }
 }

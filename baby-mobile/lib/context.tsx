@@ -94,6 +94,7 @@ import { heldRoutines } from "./routine-report";
 import { applyChanges, changePagesPerPass, removedFrom } from "./changes";
 import { forgetInvite } from "./family";
 import { nativePushDevice } from "./push-native";
+import { createCareWidget } from "./care-widget";
 import { refreshDue, refreshUpcoming, sendDismissals } from "./reminder-due";
 import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
@@ -187,6 +188,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
   ), [binding, sessionId]);
   const identityVault = useMemo(() => createVault(secret, "identity:" + binding, Crypto.randomUUID), [binding]);
   const pushDevice = useMemo(() => nativePushDevice(api, secret, binding, () => onlineRef.current, Crypto.randomUUID), [binding]);
+  // The care widgets' token and snapshot (care-widget.ts). The token is asked for as this account, for the widget's space.
+  const careWidget = useMemo(() => createCareWidget({
+    secret, account: binding, apiBase: configuration.apiBase, uuid: Crypto.randomUUID,
+    issue: (installation, to) => api.request("/care/credentials", "POST", { installation_id: installation, child_id: to.child_id }, { generation: to.generation, space_id: to.space_id }),
+    revoke: (installation) => api.request(`/care/credentials/${encodeURIComponent(installation)}`, "DELETE"),
+  }), [binding, api]),
+    care = useRef(careWidget);
+  care.current = careWidget;
   const [owner, setOwner] = useState(""),
     [state, setState] = useState<DeviceState>(emptyState),
     [ready, setReady] = useState(false),
@@ -882,6 +891,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
           if (current()) setError(messageFor(e));
         }
       }
+      // Whatever this pass merged, a family lost or a generation moved on included, the widgets follow it.
+      if (current() && !closing.current && !reauthenticating.current && storageReady.current)
+        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current, () => current() && !closing.current);
       busy.current = false;
       if (alive.current) setSyncing(false);
       // Come back for anything still inside its Undo window, not only on the next 15-second pass.
@@ -916,6 +928,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           await pushDevice.end();
           await revokeShareSession();
           clearPendingShares();
+          await care.current.clear();
           await clearReminders(cleaning);
           await clearFiles(cleaning);
           await createDeviceVault(secret, "data:" + cleaning + ":" + binding, Crypto.randomUUID).clear();
@@ -955,12 +968,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
       } finally {
         initializing.current = false;
       }
+      // What the extension queued goes before the first sync reads the rows back.
+      await care.current.flush();
       await funcs.current.sync();
     };
     initializer.current = initialize;
     void initialize();
     const app = AppState.addEventListener("change", (status) => {
-      if (status === "active") void funcs.current.sync();
+      if (status === "active") void care.current.flush().then(() => funcs.current.sync());
     });
     const net = NetInfo.addEventListener((network) => {
       const on = network.isConnected !== false && network.isInternetReachable !== false;
@@ -1023,6 +1038,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     forgetInvite();
     await revokeShareSession();
     clearPendingShares();
+    // After her decision about unsent work, which counts widget taps too (careTapCount).
+    await care.current.clear();
     await clearReminders(ownerRef.current);
     await clearFiles(ownerRef.current);
     await vault.current?.clear();
