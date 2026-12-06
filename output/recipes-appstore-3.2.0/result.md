@@ -41,3 +41,7 @@ No pricing, availability, TestFlight group or EAS variable changes, no new build
 ## Teardown
 
 The App Store Connect key was read from EAS into memory and written only to ephemeral `0600` files in a `0700` temp directory outside the repo, deleted in a `finally`; it was never printed. Scratch request and response files were deleted. No processes, servers or devices were left running.
+
+## Demo account password rotated (2026-12-06)
+
+The review demo account's password was rotated on Dec 6 after an earlier read echoed it into a session's output. It was set on the production Clerk user, and the 3.2.0 review detail was updated while the version stayed `WAITING_FOR_REVIEW` (the submission was not pulled). Clerk's password check returned `verified: true`, and the review detail still shows the same username. The new password is stored in a private file (mode 600, outside any repo): `~/.local/state/hafa-recipes/app-review-demo-account.txt`. The value is not recorded here.
