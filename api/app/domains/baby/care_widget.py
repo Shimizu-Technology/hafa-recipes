@@ -17,12 +17,25 @@ from pydantic import AwareDatetime, Field, ValidationError, model_validator
 from sqlalchemy import select
 
 from app.domains.baby.care_credentials import CARE_SCOPES, CareContext, care_token
-from app.domains.baby.care_glance import care_glance, next_side, running_feed, today_range
+from app.domains.baby.care_glance import (
+    care_glance,
+    care_stage,
+    contraction_session,
+    next_side,
+    running_feed,
+    today_range,
+)
 from app.domains.baby.dependencies import Database
 from app.domains.baby.feeds import instant
 from app.domains.baby.lifecycle import FEED_START_TOLERANCE, now
 from app.domains.baby.models import BabyChild, BabyRecord
-from app.domains.baby.router import add_feed_action, add_session_action, save_record, tapped_row
+from app.domains.baby.router import (
+    add_feed_action,
+    add_session_action,
+    delete_record,
+    save_record,
+    tapped_row,
+)
 from app.domains.baby.schemas import (
     DomainModel,
     FeedActionRequest,
@@ -31,13 +44,20 @@ from app.domains.baby.schemas import (
     SessionActionRequest,
 )
 from app.domains.baby.security import BabyRoute
-from app.domains.baby.stats import care_query
+from app.domains.baby.stats import care_query, kind_query
 
 router = APIRouter(prefix="/api/v1/baby/care", tags=["baby"], route_class=BabyRoute)
 GLANCE_KINDS = tuple(sorted(CARE_SCOPES["care:read_glance"]))
 # The app's titles for what a widget logs (kindName in baby-mobile/lib/models.ts).
 TITLES = {"feeding": "Feeding", "diaper": "Diaper"}
 MAX_RUNNING, MAX_SEGMENTS = 3, 10
+# How long after logging a diaper the widget can still take it back: under 15 minutes (its Undo shows for about 10
+# seconds; a queued undo may reach the API later than that). The phone stops at the same mark (BabyCareShared.undoReach).
+UNDO_WINDOW = timedelta(minutes=15)
+# What a diaper logged from the widget carries in its data, so Undo can never reach one logged in the app.
+WIDGET_SOURCE = "widget"
+NOT_BORN = {"code": "child_not_born",
+            "message": "Diapers and feeds start once the baby is born. Add the birth date in Håfa Baby."}
 # What a widget answer keeps of each kind's data.
 WIDGET_DATA = {
     "feeding": ("method", "side", "state", "actions", "end_at", "duration_minutes"),
@@ -125,6 +145,29 @@ async def bound_row(db, context, access, identifier):
     return row
 
 
+async def bound_child(db, context):
+    """The token's child, read again under its binding. None for one removed or moved since the token was checked."""
+    access, credential = context.access, context.credential
+    return await db.scalar(select(BabyChild).where(
+        BabyChild.id == credential.child_id, BabyChild.space_id == access.target.id,
+        BabyChild.generation == credential.generation, access.condition(BabyChild), BabyChild.deleted_at.is_(None)))
+
+
+def profile_zone(context):
+    name = Profile.model_validate(context.access.member.profile).timezone
+    return name, ZoneInfo(name)
+
+
+async def require_born(db, context):
+    """Diapers and feeds are a born baby's (#938): a child with no birth date, or one still ahead on the profile's
+    calendar, gets a 409 with code child_not_born, whatever the phone believes."""
+    child, (_, zone) = await bound_child(db, context), profile_zone(context)
+    if child is None:
+        raise HTTPException(404, "Item unavailable")
+    if care_stage(child.birth_date, child.due_date, now().astimezone(zone).date())["stage"] != "born":
+        raise HTTPException(409, NOT_BORN)
+
+
 def glance_row(row):
     return {"id": row.id, "kind": row.kind, "child_id": row.child_id, "occurred_at": row.occurred_at,
             "data": row.data if isinstance(row.data, dict) else {}, "app_user_id": row.app_user_id}
@@ -150,6 +193,16 @@ async def glance_rows(db, context, moment, start):
     return list({row.id: glance_row(row) for row in rows if row is not None}.values())
 
 
+async def contraction_rows(db, context, moment):
+    """The last day's contractions, for the expecting widget's session. They aren't care rows (the totals never count
+    them), so they're read on their own, and only before birth."""
+    credential, access = context.credential, context.access
+    query = kind_query(access, credential.generation, ("contraction",), BabyRecord).where(
+        BabyRecord.child_id == credential.child_id, BabyRecord.space_id == access.target.id,
+        BabyRecord.occurred_at >= moment - timedelta(days=1))
+    return [glance_row(row) for row in await db.scalars(query)]
+
+
 def running_entries(glance, feed, actor):
     """Up to three timers, newest first: the running feed and every open sleep."""
     entries = [{"record_id": sleep["id"], "kind": "sleep", "started_at": sleep["occurred_at"],
@@ -165,24 +218,27 @@ def running_entries(glance, feed, actor):
 
 @router.get("/snapshot")
 async def snapshot(context: Glance, db: Database, show_child_name: bool = False):
-    """The widget snapshot: time since the last feed, the next side, today's diapers and what's running."""
+    """The widget snapshot: the child's stage, and for a born baby the time since the last feed, the next side, today's
+    diapers and what's running; for one expected, the week, day and days to go and any contraction session."""
     credential, access = context.credential, context.access
     moment = now()
-    zone_name = Profile.model_validate(access.member.profile).timezone
-    zone = ZoneInfo(zone_name)
+    zone_name, zone = profile_zone(context)
     start, end = today_range(moment, zone)
     rows = await glance_rows(db, context, moment, start)
     glance = care_glance(rows, credential.child_id, moment, zone)
     last = glance["last_feed"]
+    # Read again under the binding, so a child moved or removed since the token was checked shows no name or stage.
+    child = await bound_child(db, context)
+    stage = care_stage(child.birth_date, child.due_date, moment.astimezone(zone).date()) if child else {
+        "stage": "unknown", "pregnancy": None}
     label = ""
-    if show_child_name:
+    if show_child_name and child is not None:
         # The first name only.
-        # Read again under the binding, so a child moved or removed since the token was checked shows no name.
-        words = (await db.scalar(select(BabyChild.name).where(
-            BabyChild.id == credential.child_id, BabyChild.space_id == access.target.id,
-            BabyChild.generation == credential.generation, access.condition(BabyChild),
-            BabyChild.deleted_at.is_(None))) or "").split()
+        words = (child.name or "").split()
         label = words[0] if words else ""
+    session = None
+    if stage["stage"] == "expecting":
+        session = contraction_session(await contraction_rows(db, context, moment), credential.child_id, moment)
     result = {
         "as_of": moment,
         "signed_in": True,
@@ -205,6 +261,9 @@ async def snapshot(context: Glance, db: Database, show_child_name: bool = False)
                                    credential.app_user_id),
         "show_child_name": show_child_name,
         "child_label": label,
+        "stage": stage["stage"],
+        "pregnancy": stage["pregnancy"],
+        "contractions": session,
     }
     # Keeps the token's last-used time; the glance wrote nothing else.
     await db.commit()
@@ -213,20 +272,24 @@ async def snapshot(context: Glance, db: Database, show_child_name: bool = False)
 
 @router.post("/records")
 async def log_record(body: CareRecordCreate, context: Log, db: Database):
-    """Start a breastfeed or log a diaper now, idempotent by the client's ID, as the token's person."""
+    """Start a breastfeed or log a diaper now, idempotent by the client's ID, as the token's person. Only for a born baby.
+    A diaper is marked as the widget's, the only kind its Undo takes back."""
     credential = context.credential
+    await require_born(db, context)
+    data = {**body.data, "source": WIDGET_SOURCE} if body.kind == "diaper" else body.data
     try:
         record = RecordCreate(id=body.id, kind=body.kind, title=TITLES[body.kind], child_id=credential.child_id,
-                              occurred_at=body.occurred_at, data=body.data)
+                              occurred_at=body.occurred_at, data=data)
     except ValidationError:
         raise HTTPException(422, "Enter valid details for this entry") from None
     reply = await save_record(db, record, credential.app_user_id, credential.generation, "3", as_app(context),
-                              bound_child=credential.child_id)
+                              bound_child=credential.child_id, widget=True)
     return widget_record(reply)
 
 
 @router.post("/records/{identifier}/feed-action")
 async def feed_action(identifier: UUID, body: FeedTapInput, context: FeedTap, db: Database):
+    await require_born(db, context)
     access = as_app(context)
     row = await bound_row(db, context, access, identifier)
     tap = FeedActionRequest.model_validate(
@@ -239,3 +302,19 @@ async def session_action(identifier: UUID, body: SessionActionRequest, context: 
     access = as_app(context)
     row = await bound_row(db, context, access, identifier)
     return widget_record(await add_session_action(db, access, row, body))
+
+
+@router.post("/records/{identifier}/undo", status_code=204)
+async def undo_log(identifier: UUID, context: Log, db: Database):
+    """The widget's Undo: takes back a diaper logged from the widget moments ago. Only a diaper of the token's child
+    that the widget logged (data.source "widget") as the token's person, unedited and under UNDO_WINDOW old. A diaper
+    logged in the app, even the same person's, is a 404: it may carry notes, a color or attachments, and is the app's to
+    change. One already gone is a 404 too, so a repeated undo changes nothing."""
+    access, credential = as_app(context), context.credential
+    row = await bound_row(db, context, access, identifier)
+    if (row.kind != "diaper" or row.app_user_id != credential.app_user_id
+            or (row.data or {}).get("source") != WIDGET_SOURCE):
+        raise HTTPException(404, "Item unavailable")
+    if row.revision != 1 or now() - row.created_at >= UNDO_WINDOW:
+        raise HTTPException(409, {"code": "undo_expired", "message": "This entry changed. Open Håfa Baby to change it."})
+    return await delete_record(identifier, None, db, credential.generation, row.revision, "3", access)

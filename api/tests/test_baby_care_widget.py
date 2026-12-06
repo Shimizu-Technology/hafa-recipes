@@ -1,7 +1,8 @@
 """The widget's care routes (A2): the snapshot, logging a feed or diaper, and timer taps, all with a care token."""
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import update
@@ -32,6 +33,9 @@ async def care(widget):
     async with widget.api.sessions() as db:
         member = await db.get(BabyMembership, "other")
         member.profile = {**(member.profile or {}), "timezone": zone}
+        # Born yesterday: diapers and feeds are a born baby's. The expecting tests change the dates.
+        child = await db.get(BabyChild, UUID(widget.child["id"]))
+        child.birth_date = now().astimezone(ZoneInfo(zone)).date() - timedelta(days=1)
         await db.commit()
     bearer = {"Authorization": "Bearer " + issued["token"]}
     client = widget.api.client
@@ -52,8 +56,18 @@ async def care(widget):
         return await client.post(f"{API}/records/{record_id}/{kind}", headers=records.headers(widget.family, owner),
                                  json=body)
 
-    return SimpleNamespace(**vars(widget), credential=issued, zone=zone, snapshot=snapshot, log=log, tap=tap,
-                           app_save=app_save, app_tap=app_tap)
+    async def dates(birth_date=None, due_date=None):
+        async with widget.api.sessions() as db:
+            child = await db.get(BabyChild, UUID(widget.child["id"]))
+            child.birth_date, child.due_date = birth_date, due_date
+            await db.commit()
+
+    async def undo(record_id):
+        return await client.post(f"{CARE}/records/{record_id}/undo", headers=bearer)
+
+    today = now().astimezone(ZoneInfo(zone)).date()
+    return SimpleNamespace(**vars(widget), credential=issued, zone=zone, today=today, snapshot=snapshot, log=log, tap=tap,
+                           app_save=app_save, app_tap=app_tap, dates=dates, undo=undo)
 
 
 def at(minutes_ago=0):
@@ -236,6 +250,7 @@ async def test_each_write_needs_its_own_scope(care):
         await db.commit()
     assert (await care.snapshot()).status_code == 200
     assert (await care.log(diaper())).status_code == 403
+    assert (await care.undo(uuid4())).status_code == 403
     for kind in ("feed-action", "session-action"):
         assert (await care.tap(uuid4(), kind, {"action_id": str(uuid4()), "action": "finish", "at": at()})).status_code == 403
 
@@ -297,3 +312,155 @@ async def test_no_name_shows_for_a_child_removed_or_moved_after_the_token_was_ch
     shown = await care.snapshot(show_child_name="true")
     assert shown.status_code == 200, shown.text
     assert shown.json()["child_label"] == ""
+
+
+@pytest.mark.parametrize("dates", [
+    {"due_date": "in four days"},
+    {},
+    {"birth_date": "tomorrow", "due_date": "in four days"},
+], ids=["expecting", "no dates", "birth date still ahead"])
+async def test_diapers_and_feeds_are_refused_for_a_baby_not_born_yet(care, dates):
+    """#938: build 53's widget logged real diapers for an unborn baby. The API refuses, whatever the phone shows."""
+    days = {"in four days": 4, "tomorrow": 1}
+    await care.dates(**{key: care.today + timedelta(days=days[value]) for key, value in dates.items()})
+    for body in (diaper("wet"), feed("left")):
+        refused = await care.log(body)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "child_not_born"
+        async with care.api.sessions() as db:
+            assert await db.get(BabyRecord, UUID(body["id"])) is None
+    # A feed the app already has (from before this rule) takes no widget taps either.
+    started = await care.app_save(app_record(care.child["id"], "feeding", feed("left", minutes_ago=5)["data"]))
+    assert started.status_code == 200, started.text
+    tap = await care.tap(started.json()["id"], "feed-action",
+                         {"action_id": str(uuid4()), "action": "switch", "at": at(), "side": "right"})
+    assert tap.status_code == 409 and tap.json()["detail"]["code"] == "child_not_born"
+    # Contractions and kicks are a pregnancy's: their taps still go.
+    contraction = await care.app_save(app_record(care.child["id"], "contraction", {}, occurred_at=at(2)))
+    stop = await care.tap(contraction.json()["id"], "session-action", {"action_id": str(uuid4()), "action": "finish", "at": at()})
+    assert stop.status_code == 200, stop.text
+
+
+@pytest.mark.parametrize(("zone", "frozen", "birth_day", "allowed"), [
+    # Guam is already Dec 6 at 20:00Z on Dec 5: born today there, though not yet in UTC.
+    ("Pacific/Guam", "2026-12-05T20:00:00+00:00", 6, True),
+    ("Pacific/Guam", "2026-12-05T20:00:00+00:00", 7, False),
+    # Honolulu is still Dec 5 at 05:00Z on Dec 6: a birth date of Dec 6 is still ahead there.
+    ("Pacific/Honolulu", "2026-12-06T05:00:00+00:00", 6, False),
+    ("Pacific/Honolulu", "2026-12-06T05:00:00+00:00", 5, True),
+])
+async def test_the_refusal_reads_the_birth_date_on_the_profiles_calendar(care, monkeypatch, zone, frozen, birth_day, allowed):
+    async with care.api.sessions() as db:
+        member = await db.get(BabyMembership, "other")
+        member.profile = {**(member.profile or {}), "timezone": zone}
+        await db.commit()
+    monkeypatch.setattr(care_widget, "now", lambda: datetime.fromisoformat(frozen))
+    await care.dates(birth_date=date(2026, 12, birth_day))
+    logged = await care.log(diaper())
+    assert logged.status_code == (200 if allowed else 409), logged.text
+
+
+async def test_the_birth_date_switches_logging_on(care):
+    await care.dates(due_date=care.today + timedelta(days=4))
+    assert (await care.log(diaper())).status_code == 409
+    await care.dates(birth_date=care.today, due_date=care.today + timedelta(days=4))
+    assert (await care.log(diaper())).status_code == 200
+
+
+async def test_the_snapshot_says_the_stage_with_the_week_day_and_days_to_go(care):
+    born = (await care.snapshot()).json()
+    assert born["stage"] == "born" and born["pregnancy"] is None and born["contractions"] is None
+    await care.dates(due_date=care.today + timedelta(days=4))
+    shown = (await care.snapshot()).json()
+    assert shown["stage"] == "expecting"
+    assert shown["pregnancy"] == {"due_date": (care.today + timedelta(days=4)).isoformat(), "week": 39, "day": 3, "days_to_go": 4}
+    assert shown["contractions"] is None
+    # Contractions timed in the app show as a session: how many, and when the last began.
+    for minutes in (25, 15, 5):
+        made = await care.app_save(app_record(care.child["id"], "contraction", {}, occurred_at=at(minutes)))
+        assert made.status_code == 200, made.text
+    timed = (await care.snapshot()).json()
+    assert timed["contractions"]["count"] == 3
+    assert instant(timed["contractions"]["last_at"]) == instant(made.json()["occurred_at"])
+    for private in ("Baby", "notes", "body"):
+        assert private not in str(timed["pregnancy"]) + str(timed["contractions"]), private
+    await care.dates()
+    assert (await care.snapshot()).json()["stage"] == "unknown"
+    await care.dates(due_date=care.today - timedelta(days=200))
+    assert (await care.snapshot()).json()["stage"] == "needs_birth"
+
+
+async def test_undo_takes_back_the_widgets_own_diaper_and_nothing_else(care):
+    logged = (await care.log(diaper("wet"))).json()
+    async with care.api.sessions() as db:
+        saved = await db.get(BabyRecord, UUID(logged["id"]))
+        # Marked as the widget's when it's made; the widget's answers still carry only the type.
+        assert saved.data == {"type": "wet", "source": "widget"} and logged["data"] == {"type": "wet"}
+        sequence = saved.change_seq
+    undone = await care.undo(logged["id"])
+    assert undone.status_code == 204, undone.text
+    async with care.api.sessions() as db:
+        gone = await db.get(BabyRecord, UUID(logged["id"]))
+        # Deleted as the app deletes: a new revision and change for every phone to sync, and nothing of it kept.
+        assert gone.deleted_at is not None and gone.revision == 2 and gone.change_seq > sequence
+        assert (gone.title, gone.body, gone.data, gone.child_id) == ("", "", {}, None)
+    # Again: it's gone, so nothing changes.
+    assert (await care.undo(logged["id"])).status_code == 404
+    # A diaper logged in the app, even by the token's own person, another person's, or a feed: not the widget's to take
+    # back.
+    for owner in ("other", "owner"):
+        app_diaper = await care.app_save(app_record(care.child["id"], "diaper", {"type": "wet"}), owner=owner)
+        assert app_diaper.status_code == 200, app_diaper.text
+        assert (await care.undo(app_diaper.json()["id"])).status_code == 404, owner
+        async with care.api.sessions() as db:
+            assert (await db.get(BabyRecord, UUID(app_diaper.json()["id"]))).deleted_at is None
+    started = (await care.log(feed("left"))).json()
+    assert (await care.undo(started["id"])).status_code == 404
+    # Edited since, or logged too long ago: the app's to change.
+    edited = (await care.log(diaper("dirty"))).json()
+    async with care.api.sessions() as db:
+        row = await db.get(BabyRecord, UUID(edited["id"]))
+        row.revision = 2
+        old = await db.get(BabyRecord, UUID((await care.log(diaper("both"))).json()["id"]))
+        old.created_at = now() - timedelta(minutes=16)
+        await db.commit()
+        old_id = old.id
+    for record_id in (edited["id"], old_id):
+        late = await care.undo(record_id)
+        assert late.status_code == 409 and late.json()["detail"]["code"] == "undo_expired"
+
+
+async def test_the_app_can_never_mark_a_diaper_as_the_widgets(care):
+    """Only the widget's log sets data.source; the app's routes drop it on a create, a replay and an edit."""
+    forged = app_record(care.child["id"], "diaper", {"type": "wet", "source": "widget"}, title="Diaper")
+    for attempt in range(2):
+        saved = await care.app_save(forged, owner="other")
+        assert saved.status_code == 200, (attempt, saved.text)
+        async with care.api.sessions() as db:
+            assert (await db.get(BabyRecord, UUID(forged["id"]))).data == {"type": "wet"}, attempt
+    assert (await care.undo(forged["id"])).status_code == 404
+    # The widget's own diaper, edited in the app: the mark goes whether the edit sends it back or leaves data out.
+    logged = (await care.log(diaper("wet"))).json()
+    for revision, change in ((1, {"data": {"type": "dirty", "source": "widget"}}), (2, {"title": "Diaper change"})):
+        edited = await care.api.client.patch(f"{API}/records/{logged['id']}", headers=records.headers(care.family, "other"),
+                                             json={**change, "revision": revision})
+        assert edited.status_code == 200, edited.text
+        async with care.api.sessions() as db:
+            assert "source" not in (await db.get(BabyRecord, UUID(logged["id"]))).data, change
+    untouched = (await care.log(diaper("both"))).json()
+    titled = await care.api.client.patch(f"{API}/records/{untouched['id']}", headers=records.headers(care.family, "other"),
+                                         json={"title": "Diaper change", "revision": 1})
+    assert titled.status_code == 200, titled.text
+    async with care.api.sessions() as db:
+        assert (await db.get(BabyRecord, UUID(untouched["id"]))).data == {"type": "both"}
+    assert (await care.undo(untouched["id"])).status_code == 404
+
+
+@pytest.mark.parametrize(("age", "status"), [(timedelta(minutes=14, seconds=59), 204), (timedelta(minutes=15), 409)])
+async def test_undo_reaches_back_just_under_fifteen_minutes(care, monkeypatch, age, status):
+    """The phone stops offering it at the same mark (BabyCareShared.undoReach)."""
+    logged = (await care.log(diaper("wet"))).json()
+    async with care.api.sessions() as db:
+        created = (await db.get(BabyRecord, UUID(logged["id"]))).created_at
+    monkeypatch.setattr(care_widget, "now", lambda: created + age)
+    assert (await care.undo(logged["id"])).status_code == status

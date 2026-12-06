@@ -1,6 +1,8 @@
 """What a parent checks at a glance, for widgets. No database, so it can mirror the app exactly.
 
-Mirrors ``careGlance`` and ``nextSide`` in baby-mobile/lib/care-glance.ts and ``runningFeed`` in feed-reducer.ts.
+Mirrors ``careGlance`` and ``nextSide`` in baby-mobile/lib/care-glance.ts, ``runningFeed`` in feed-reducer.ts,
+``careStage`` in care-glance.ts (the app's ``todayStage`` and ``pregnancyProgress`` on the profile's calendar) and
+``currentSession`` in contractions.ts.
 baby-mobile/lib/fixtures/care-glance.json holds the cases both sides are tested against. Rows are dicts with
 ``id``, ``kind``, ``child_id``, ``occurred_at`` (an aware datetime) and ``data``.
 """
@@ -12,6 +14,10 @@ from app.domains.baby.lifecycle import FEED_START_TOLERANCE
 from app.domains.baby.stats import day_start
 
 DAY = timedelta(days=1)
+# Past 44 weeks 6 days without a birth date the due date is stale, not late pregnancy (queries.LATEST_PREGNANCY_DAYS).
+LATEST_PREGNANCY_DAYS = 44 * 7 + 6
+# Over 2 hours from one contraction's start to the next, she stopped timing: a new session (contractions.ts).
+SESSION_GAP = timedelta(hours=2)
 EPOCH, MILLISECOND = datetime(1970, 1, 1, tzinfo=UTC), timedelta(milliseconds=1)
 
 
@@ -75,3 +81,36 @@ def running_feed(rows, child_id, now):
     if reduced["finished"] or not reduced["segments"] or not reduced["started_at"]:
         return None
     return {**reduced, "record": newest}
+
+
+def care_stage(birth_date, due_date, today):
+    """Where the widget's child is on the profile's calendar today.
+
+    "born" from the birth date on; "expecting" with a due date up to 44 weeks 6 days, with completed weeks and days and
+    the days to go; "needs_birth" past that with no birth date; "unknown" with neither date. Only "born" logs care.
+    """
+    if birth_date is not None and birth_date <= today:
+        return {"stage": "born", "pregnancy": None}
+    if due_date is None:
+        return {"stage": "unknown", "pregnancy": None}
+    days_to_go = (due_date - today).days
+    days = 280 - days_to_go
+    if days > LATEST_PREGNANCY_DAYS:
+        return {"stage": "needs_birth", "pregnancy": None}
+    days = max(0, days)
+    return {"stage": "expecting", "pregnancy": {"due_date": due_date.isoformat(), "week": days // 7, "day": days % 7,
+                                                 "days_to_go": days_to_go}}
+
+
+def contraction_session(rows, child_id, now):
+    """The contraction session still going: its newest start at most 2 hours ago, and every start chained to it at
+    most 2 hours from the next (contractions.ts, both inclusive). None between sessions. Times and a count only."""
+    mine = newest_first(row for row in rows if row["kind"] == "contraction" and row["child_id"] == child_id)
+    if not mine or now - mine[0]["occurred_at"] > SESSION_GAP:
+        return None
+    count = 1
+    for later, earlier in zip(mine, mine[1:]):
+        if not timedelta(0) <= later["occurred_at"] - earlier["occurred_at"] <= SESSION_GAP:
+            break
+        count += 1
+    return {"count": count, "last_at": mine[0]["occurred_at"]}

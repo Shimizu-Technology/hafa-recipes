@@ -4,6 +4,8 @@ import { runningFeed } from "./feed-reducer";
 import fixture from "./fixtures/care-glance.json";
 import type { BabyRecord } from "./models";
 import { dayRange, recordDay } from "./tracker";
+import { careStage } from "./timing";
+import { currentSession, ownContractions } from "./contractions";
 
 const now = new Date(2026, 9, 20, 18, 30);
 const at = (date: number, hour: number) => new Date(2026, 9, date, hour).toISOString();
@@ -134,4 +136,14 @@ it.each(fixture.cases)("reads the glance as the API's widget snapshot does: $nam
   expect(feed ? { id: feed.record.id, started_at: feed.started_at,
     segments: feed.segments.map((segment) => ({ ...segment, ended_at: segment.ended_at ?? null })) } : null)
     .toEqual(fixed.expected.running_feed);
+});
+
+it.each(fixture.stage_cases)("reads the widget's stage as the API does: $name", (fixed) => {
+  expect(careStage({ birth_date: fixed.birth_date, due_date: fixed.due_date }, new Date(fixed.now), fixed.time_zone)).toEqual(fixed.expected);
+});
+
+it.each(fixture.contraction_cases)("reads the contraction session as the API does: $name", (fixed) => {
+  const rows = fixed.records.map((record) => ({ ...record, title: "", body: "", revision: 1, created_at: record.occurred_at, updated_at: record.occurred_at })) as BabyRecord[];
+  const session = currentSession(ownContractions(rows, fixed.child_id), new Date(fixed.now));
+  expect(session.length ? { count: session.length, last_at: session[0].occurred_at } : null).toEqual(fixed.expected);
 });

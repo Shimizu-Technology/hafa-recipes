@@ -20,6 +20,12 @@ enum BabyCareShared {
   static let maxSegments = 10
   /// Access nobody has confirmed for this long shows nothing but "Open Håfa Baby".
   static let accessLapse: TimeInterval = 24 * 60 * 60
+  /// How long the widget offers Undo after a diaper (#938).
+  static let undoShown: TimeInterval = 10
+  /// How long after a diaper an undo can still reach the API (care_widget.UNDO_WINDOW).
+  static let undoReach: TimeInterval = 15 * 60
+  /// How long the widget says "Too late to undo" after the API refused an undo.
+  static let tooLateShown: TimeInterval = 60
   /// A second widget tap of the same diaper type this soon after one is a double tap, not another diaper.
   static let diaperRepeatWindow: TimeInterval = 5
   /// How far ahead of this phone's clock a confirmation may be (the API's clock, or a phone set slightly behind).
@@ -91,6 +97,8 @@ enum BabyCareError: Error, Equatable {
   case invalidToken
   /// The session's token is missing, isn't its own, or was refused: nothing can be sent until the app renews it.
   case reconnectRequired
+  /// #938: diapers and feeds are a born baby's. The widget refuses them before birth, as the API does.
+  case notBorn
 }
 
 /// What an intent shows if one of these reaches the system.
@@ -99,6 +107,7 @@ extension BabyCareError: LocalizedError {
     switch self {
     case .reconnectRequired, .keychain, .keychainGroupUnavailable: return "Open Håfa Baby to reconnect."
     case .wrongBinding, .invalidSnapshot, .invalidBaseURL, .appGroupUnavailable, .invalidToken: return "Open Håfa Baby."
+    case .notBorn: return "Diapers and feeds start once the baby is born."
     case .unprotected: return "Håfa Baby couldn't save this. Open Håfa Baby."
     }
   }
@@ -209,6 +218,40 @@ struct BabyCareRunning: Codable, Hashable {
   var mine: Bool
 }
 
+/// While expecting: the due date (YYYY-MM-DD), and the week, day and days to go on the profile's calendar when it was made.
+struct BabyCarePregnancy: Codable, Hashable {
+  var dueDate: String
+  var week: Int
+  var day: Int
+  var daysToGo: Int
+}
+
+/// The contraction session still going: how many, and when the last began. Times and a count only.
+struct BabyCareContractions: Codable, Hashable {
+  var count: Int
+  var lastAt: String
+}
+
+/// A diaper this phone logged from the widget moments ago, for its Undo. `undone` once she took it back, so a snapshot
+/// fetched before the API heard the undo doesn't count it again.
+struct BabyCareRecentLog: Codable, Hashable {
+  var recordId: String
+  var type: String
+  var at: String
+  var undone: Bool
+  /// The session and baby it was logged for: another account's or another baby's never shows, counts or undoes here.
+  var identity: BabyCareIdentity
+  var binding: BabyCareBinding
+  /// When the API refused its undo (too late, or changed in the app). It counts again, and the widget says so briefly.
+  var refusedAt: String?
+
+  /// The same diaper as one in a snapshot: its type, at the same second.
+  func matches(_ diaper: BabyCareDiaper) -> Bool {
+    guard diaper.type == type, let mine = BabyCareShared.instant(at), let theirs = BabyCareShared.instant(diaper.at) else { return false }
+    return abs(mine.timeIntervalSince(theirs)) < 1
+  }
+}
+
 struct BabyCareSnapshot: Codable, Hashable {
   var asOf: String
   var signedIn: Bool
@@ -227,6 +270,13 @@ struct BabyCareSnapshot: Codable, Hashable {
   /// When the app last had this phone's access confirmed by the API (a bootstrap that succeeded), or the extension by a
   /// fetch the token was accepted for. The widgets stop showing anything a day after it.
   var accessConfirmedAt: String?
+  /// #938: "born", "expecting", "needs_birth" or "unknown". Only "born" shows care and logs. Nil (a snapshot from before
+  /// stages) shows only "Open Håfa Baby" until the app publishes one that says.
+  var stage: String?
+  var pregnancy: BabyCarePregnancy?
+  var contractions: BabyCareContractions?
+
+  var isBorn: Bool { stage == "born" }
 
   var binding: BabyCareBinding { BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation) }
 
@@ -265,6 +315,8 @@ struct BabyCareState: Codable, Hashable {
   /// The account and installation whose taps are queued, kept when a lost space takes the session but taps for another
   /// held space stay, so configuring that space again finds them. Sign-out and another account retire it.
   var queueIdentity: BabyCareIdentity?
+  /// The last few diapers logged from the widget, for "Wet logged · Undo" and to keep an undone one uncounted.
+  var recentLogs: [BabyCareRecentLog]?
 }
 
 /// One entry of `care-pending-v1.json`. The body carries the client ID the API is idempotent by, so sending it again
@@ -274,6 +326,8 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
     case log
     case feedAction = "feed_action"
     case sessionAction = "session_action"
+    /// The widget's Undo of a diaper the API already has.
+    case undo
   }
 
   var id: String
@@ -293,6 +347,12 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
   var claimUptime: Double?
 
   var binding: BabyCareBinding { BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation) }
+
+  /// A queued log's client ID, the record ID the API saves it under. Nil for any other tap.
+  var clientId: String? {
+    guard kind == .log, case .object(let body) = body, case .string(let id)? = body["id"] else { return nil }
+    return id
+  }
 
   /// A queued diaper log's time and type. Nil for any other tap.
   var diaper: BabyCareDiaper? {
@@ -314,6 +374,7 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
     case .log: return records
     case .feedAction: return "\(records)/\(recordId ?? "")/feed-action"
     case .sessionAction: return "\(records)/\(recordId ?? "")/session-action"
+    case .undo: return "\(records)/\(recordId ?? "")/undo"
     }
   }
 }
@@ -558,9 +619,12 @@ final class BabyCareStore: @unchecked Sendable {
         try remove(BabyCareShared.stateFile)
       }
       try tokens.write(token)
+      // A renewal keeps the widget's recent diapers for this baby, so an Undo, or one already undone, survives it.
+      let recentLogs = held == identity ? current.recentLogs?.filter { $0.identity == identity && $0.binding == snapshot.binding } : nil
       try write(BabyCareState(snapshot: snapshot, session: BabyCareSession(apiBaseUrl: apiBaseURL, binding: snapshot.binding, identity: identity,
                                                                             credential: credential, tokenVersion: BabyCareShared.version(of: token),
-                                                                            showChildName: snapshot.showChildName)), BabyCareShared.stateFile)
+                                                                            showChildName: snapshot.showChildName),
+                              recentLogs: recentLogs), BabyCareShared.stateFile)
     }
   }
 
@@ -602,6 +666,12 @@ final class BabyCareStore: @unchecked Sendable {
       snapshot = snapshot.sanitized()
       // The API accepted the token for this answer, which confirms access as of now.
       snapshot.accessConfirmedAt = snapshot.asOf
+      // An API from before stages says nothing about one: the stage the app last published stays.
+      if snapshot.stage == nil, let held = state.snapshot, held.binding == snapshot.binding {
+        snapshot.stage = held.stage
+        snapshot.pregnancy = held.pregnancy
+        snapshot.contractions = held.contractions
+      }
       state.snapshot = snapshot
       // A refused token (a 403 on a tap) still reads; only the app's new token clears the refusal, so the refused tap
       // isn't sent again on every refresh.
@@ -650,14 +720,84 @@ final class BabyCareStore: @unchecked Sendable {
   @discardableResult
   func enqueueDiaper(type: String, now: Date = Date()) throws -> BabyCarePendingTap? {
     try withFileLock {
-      let session = try sendableSession(), state = try readState()
-      let queued = try readPending().filter { $0.identity == session.identity && $0.binding == session.binding }.compactMap(\.diaper)
-      let shown = state.snapshot.flatMap { $0.binding == session.binding ? $0.today.diapers : nil } ?? []
+      let session = try sendableSession()
+      var state = try readState()
+      // #938: never for a baby not born yet (or a snapshot that doesn't say), whatever an old timeline still draws.
+      guard let snapshot = state.snapshot, snapshot.binding == session.binding, snapshot.isBorn else { throw BabyCareError.notBorn }
+      // One she took back doesn't make the next tap of its type a double tap.
+      let undone = Self.logs(state, session).filter(\.undone)
+      let pending = try readPending()
+      let queued = pending.filter { tap in
+        tap.identity == session.identity && tap.binding == session.binding && !undone.contains { $0.recordId == tap.clientId }
+      }.compactMap(\.diaper)
+      let shown = snapshot.today.diapers.filter { diaper in !undone.contains { $0.matches(diaper) } }
       let repeated = (queued + shown).contains { diaper in
         diaper.type == type && BabyCareShared.instant(diaper.at).map { abs($0.timeIntervalSince(now)) < BabyCareShared.diaperRepeatWindow } == true
       }
       if repeated { return nil }
-      return try append(kind: .log, recordId: nil, body: Self.diaperBody(type: type, at: now), now: now, session: session)
+      let recordId = UUID().uuidString.lowercased()
+      let tap = try append(kind: .log, recordId: nil, body: Self.diaperBody(type: type, id: recordId, at: now), now: now, session: session)
+      let log = BabyCareRecentLog(recordId: recordId, type: type, at: tap.diaper!.at, undone: false, identity: session.identity, binding: session.binding)
+      state.recentLogs = Self.recent((state.recentLogs ?? []) + [log], pending: pending, now: now)
+      try write(state, BabyCareShared.stateFile)
+      return tap
+    }
+  }
+
+  /// Recent logs kept as long as an undo can still reach the API, five at most, and an undone one while its undo still
+  /// waits to be sent, so it stays uncounted until the API has it.
+  private static func recent(_ logs: [BabyCareRecentLog], pending: [BabyCarePendingTap], now: Date) -> [BabyCareRecentLog] {
+    let waiting = logs.filter { log in log.undone && pending.contains { $0.kind == .undo && $0.recordId == log.recordId } }
+    let young = logs.filter { log in
+      !waiting.contains(log) && BabyCareShared.instant(log.at).map { now.timeIntervalSince($0) < BabyCareShared.undoReach } == true
+    }
+    return waiting + Array(young.suffix(5))
+  }
+
+  /// The session's recent logs for its own baby.
+  static func logs(_ state: BabyCareState, _ session: BabyCareSession?) -> [BabyCareRecentLog] {
+    guard let session else { return [] }
+    return (state.recentLogs ?? []).filter { $0.identity == session.identity && $0.binding == session.binding }
+  }
+
+  enum Undo: Equatable {
+    /// Still on this phone: taken out of the queue, nothing sent.
+    case removed
+    /// The API has it (or may): an undo is queued after it, in order.
+    case queued
+    /// Not one of the widget's recent logs, already undone, refused, or too old (`undoReach`) to take back.
+    case nothing
+  }
+
+  /// The widget's Undo for a diaper it logged moments ago. Under the lock: a tap no sender ever claimed is just removed.
+  /// One in flight, already sent, ever tried (its answer may have been lost after the API saved it) or claimed by a
+  /// sender that crashed gets an undo queued behind it (FIFO, so it never overtakes the log): the log replays by its ID,
+  /// then the undo deletes it. The count drops at
+  /// once either way (BabyCareTimeline leaves undone logs out).
+  func undoDiaper(recordId: String, now: Date = Date()) throws -> Undo {
+    try withFileLock {
+      // A refused or missing token can't send the undo, any more than a tap: the widget says to reconnect.
+      let session = try sendableSession()
+      var state = try readState()
+      guard var logs = state.recentLogs,
+        let index = logs.firstIndex(where: { $0.recordId == recordId && $0.identity == session.identity && $0.binding == session.binding }),
+        !logs[index].undone, logs[index].refusedAt == nil,
+        BabyCareShared.instant(logs[index].at).map({ now.timeIntervalSince($0) < BabyCareShared.undoReach }) == true else { return .nothing }
+      var pending = try readPending()
+      var result = Undo.queued
+      if let queued = pending.firstIndex(where: { $0.identity == session.identity && $0.clientId == recordId }),
+        pending[queued].attempts == 0, pending[queued].claim == nil {
+        pending.remove(at: queued)
+        try writePending(pending)
+        result = .removed
+      } else {
+        _ = try append(kind: .undo, recordId: recordId, body: .object([:]), now: now, session: session)
+      }
+      // Marked undone: the widget leaves it out of the count from now on, whichever snapshot still lists it.
+      logs[index].undone = true
+      state.recentLogs = logs
+      try write(state, BabyCareShared.stateFile)
+      return result
     }
   }
 
@@ -760,12 +900,20 @@ final class BabyCareStore: @unchecked Sendable {
   }
 
   /// The API refused it for good (gone, conflicting or invalid). Sending it again would only be refused again.
-  func drop(_ id: String, error: String) throws {
+  func drop(_ id: String, error: String, now: Date = Date()) throws {
     try withFileLock {
       let pending = try readPending()
       guard let dropped = pending.first(where: { $0.id == id }) else { return }
       try writePending(pending.filter { $0.id != id })
       try noteError(error, for: dropped)
+      // An undo refused (too late, or changed in the app): the diaper is still there, so it counts again and the widget
+      // says it was too late, rather than hiding a real diaper for good.
+      guard dropped.kind == .undo else { return }
+      var state = try readState()
+      guard let index = state.recentLogs?.firstIndex(where: { $0.recordId == dropped.recordId && $0.identity == dropped.identity }) else { return }
+      state.recentLogs?[index].undone = false
+      state.recentLogs?[index].refusedAt = ISO8601DateFormatter().string(from: now)
+      try write(state, BabyCareShared.stateFile)
     }
   }
 
@@ -835,10 +983,17 @@ final class BabyCareStore: @unchecked Sendable {
       let pending = try readPending()
       let kept = pending.filter { $0.identity.owner != owner || $0.spaceId != spaceId || $0.generation == keepGeneration }
       try writePending(kept)
-      let state = try readState()
+      var state = try readState()
       let mine = (state.session?.identity ?? state.queueIdentity)?.owner == owner
       if mine, let binding = state.session?.binding ?? state.snapshot?.binding, binding.spaceId == spaceId, binding.generation != keepGeneration {
         try retireSession(state)
+      } else if let logs = state.recentLogs {
+        // The widget's recent diapers for that family go too, whichever baby the session shows now.
+        let recent = logs.filter { $0.identity.owner != owner || $0.binding.spaceId != spaceId || $0.binding.generation == keepGeneration }
+        if recent.count != logs.count {
+          state.recentLogs = recent.isEmpty ? nil : recent
+          try write(state, BabyCareShared.stateFile)
+        }
       }
       return pending.count - kept.count
     }
@@ -856,6 +1011,15 @@ final class BabyCareStore: @unchecked Sendable {
     try withFileLock {
       let pending = try readPending(), kept = pending.filter { !(ids.contains($0.id) && $0.identity.owner == owner) }
       try writePending(kept)
+      // A discarded undo: the diaper stays on the API, so it counts again. No "too late" note: she chose this.
+      let undos = pending.filter { tap in tap.kind == .undo && !kept.contains { $0.id == tap.id } }
+      var state = try readState(), changed = false
+      for undo in undos {
+        guard let index = state.recentLogs?.firstIndex(where: { $0.recordId == undo.recordId && $0.identity == undo.identity }) else { continue }
+        state.recentLogs?[index].undone = false
+        changed = true
+      }
+      if changed { try write(state, BabyCareShared.stateFile) }
       return pending.count - kept.count
     }
   }
@@ -985,10 +1149,25 @@ actor BabyCareSyncClient {
     return result
   }
 
-  /// The extension's own fetch, for its timeline. Taps go first, so the answer includes them.
+  /// The extension's own fetch, for its timeline. Taps go first, so the answer includes them. True if a snapshot was written.
   @discardableResult
   func refreshSnapshot() async -> Bool {
     _ = await flushPending()
+    return await fetchSnapshot()
+  }
+
+  /// The timeline's refresh. True when the widget has something new to draw: a tap sent or dropped, the token refused or
+  /// taken, or a snapshot written. A send or fetch that only failed changes nothing, so it mustn't reload the timeline,
+  /// or a slow failure would reload it again and again until WidgetKit's budget is gone.
+  func refresh() async -> Bool {
+    let access = { (try? self.store.state()).map { [$0.requiresReconnect, $0.snapshot == nil] } }
+    let before = access()
+    let flushed = await flushPending()
+    let written = await fetchSnapshot()
+    return written || flushed.sent > 0 || flushed.dropped > 0 || access() != before
+  }
+
+  private func fetchSnapshot() async -> Bool {
     guard let (session, token) = try? store.currentSession(),
       let request = request(session.apiBaseUrl, "api/v1/baby/care/snapshot", method: "GET", token: token,
                             query: [URLQueryItem(name: "show_child_name", value: session.showChildName ? "true" : "false")])

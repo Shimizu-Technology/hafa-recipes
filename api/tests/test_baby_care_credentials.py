@@ -273,6 +273,7 @@ CARE_TOKEN_ROUTES = {
     ("POST", CARE + "/records"),
     ("POST", CARE + "/records/{identifier}/feed-action"),
     ("POST", CARE + "/records/{identifier}/session-action"),
+    ("POST", CARE + "/records/{identifier}/undo"),
 }
 
 

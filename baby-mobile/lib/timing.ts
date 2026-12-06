@@ -56,6 +56,23 @@ export function pregnancyProgress(dueDate: string, now = new Date()) {
   return { week: Math.floor(days / 7), day: days % 7, daysLeft: left };
 }
 
+export type CareStage = "born" | "expecting" | "needs_birth" | "unknown";
+/**
+ * The widget's stage for a child on the profile's calendar, as the API's care_stage reads it: born from the birth date
+ * on, expecting with a due date up to 44w6d (its weeks, days and days to go), needs_birth past that, unknown with
+ * neither date. Only "born" logs diapers or feeds.
+ */
+export function careStage(child: Pick<Child, "birth_date" | "due_date">, now = new Date(), timeZone?: string | null) {
+  const today = profileToday(now, timeZone), birth = localDay(child.birth_date), due = localDay(child.due_date);
+  if (birth && birth.getTime() <= today.getTime()) return { stage: "born" as CareStage, pregnancy: null };
+  if (!due) return { stage: "unknown" as CareStage, pregnancy: null };
+  const daysToGo = Math.round((due.getTime() - today.getTime()) / day), days = 280 - daysToGo;
+  if (days > latestPregnancyDays) return { stage: "needs_birth" as CareStage, pregnancy: null };
+  const done = Math.max(0, days);
+  return { stage: "expecting" as CareStage,
+    pregnancy: { due_date: child.due_date!, week: Math.floor(done / 7), day: done % 7, days_to_go: daysToGo } };
+}
+
 /** Whose timing "now" means, like the API: the selected child, else the one ongoing pregnancy, else the one dated child. */
 export function timingChild(state: Pick<DeviceState, "bootstrap" | "selectedChild">, now = new Date()) {
   const children = state.bootstrap?.children ?? [], selected = children.find((child) => child.id === state.selectedChild);

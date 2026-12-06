@@ -523,6 +523,11 @@ class DiaperData(DomainModel):
     texture_note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # Logged from the widget (care_widget.log_record): its Undo takes back only these. App writes drop it
+    # (router.app_record_data).
+    source: Literal["widget"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def details_need_poo(self):

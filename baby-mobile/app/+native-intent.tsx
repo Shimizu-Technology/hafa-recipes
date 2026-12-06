@@ -1,5 +1,7 @@
 import { holdJoinLink, joinLink } from "../lib/join-link";
 
+const widgetScreens = new Set(["contractions", "kicks"]);
+
 /** OAuth and share receipt links are consumed by their native bridges. Keeping
  * them on the index route avoids an unmatched screen during foreground intake. */
 export function redirectSystemPath({ path }: { path: string; initial: boolean }) {
@@ -13,6 +15,9 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
     decodeURIComponent(path);
     const url = new URL(path, "hafababy://app");
     if (url.hostname === "oauth-callback" || url.hostname.startsWith("dataUrl=")) return "/";
+    // The expecting widget's buttons (#938): straight to the contraction timer or the kick counter, and nothing else.
+    if (url.protocol === "hafababy:" && widgetScreens.has(url.hostname) && (url.pathname === "" || url.pathname === "/") && !url.search)
+      return `/${url.hostname}`;
     if (path.startsWith("/") && !path.includes("%") && !path.startsWith("//")) return path;
     if (url.protocol === "hafababy:") return "/";
     return path;

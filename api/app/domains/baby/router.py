@@ -337,6 +337,14 @@ def user_timing(relevance):
     return {**relevance, "origin": "user", "quote": None}
 
 
+def app_record_data(kind, data):
+    """A diaper's data as the app may write it: never with the care widget's mark (data.source "widget"), which only the
+    widget's log sets and its Undo checks. Dropped on every app create, replay and edit alike."""
+    if kind != "diaper" or not isinstance(data, dict):
+        return data
+    return {key: value for key, value in data.items() if key != "source"}
+
+
 def source_patch_data(current, patch):
     data = kept_additions(current, patch, SOURCE_ADDITIONS)
     stored, relevance = current.get("relevance"), data.get("relevance")
@@ -1197,11 +1205,12 @@ async def create_record(
     return await save_record(db, body, user.id, generation, client, access)
 
 
-async def save_record(db, body, actor, generation, client, access, bound_child=None):
+async def save_record(db, body, actor, generation, client, access, bound_child=None, widget=False):
     """A new record, idempotent by its ID. The care token's log route saves through this too.
 
     A care token passes its child: a retry then returns the row only while it is still that child's and the token
-    person's, so a moved entry or another person's identical save is the conflict, not their row.
+    person's, so a moved entry or another person's identical save is the conflict, not their row. Only it passes
+    widget, which keeps its diaper's mark; any other save drops one.
     """
     can_create(body.kind, client)
     no_event_link_from_legacy(client, body.data)
@@ -1210,6 +1219,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     member = access.member
     if body.kind == "source" and body.data.get("relevance") is not None:
         body.data["relevance"] = user_timing(body.data["relevance"])
+    if not widget:
+        body.data = app_record_data(body.kind, body.data)
     fingerprint = digest(body.model_dump(mode="json"))
     if not access.enabled:
         access.check_generation(generation)
@@ -1279,6 +1290,8 @@ async def patch_record(
         values["data"] = feed_patch_data(row.data, body.data)
     elif row.kind in SESSION_KINDS and isinstance(body.data, dict):
         values["data"] = session_patch_data(row.data, body.data)
+    # Edited in the app: no longer the widget's to take back, whatever the edit sent or left out.
+    values["data"] = app_record_data(row.kind, values["data"])
     if (
         row.kind == "feeding"
         and body.occurred_at

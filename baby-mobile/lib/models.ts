@@ -323,6 +323,8 @@ export interface RecordData {
   color?: "black" | "green" | "yellow" | "brown" | "red" | "white" | null;
   texture?: "runny" | "seedy" | "soft" | "formed" | "hard" | "sticky" | "other" | null;
   texture_note?: string | null;
+  /** A diaper logged from the widget: the only kind its Undo takes back. */
+  source?: "widget";
   routine_type?: "checklist" | "schedule";
   items?: RoutineItem[];
   reminder_at?: string;
