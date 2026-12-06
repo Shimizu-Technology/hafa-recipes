@@ -63,11 +63,9 @@ import {
   feedEdit,
   finishedFeedNotice,
   matchesDiaperEdit,
-  plainFeedNotice,
   rejectedAction,
-  removedFeedNotice,
+  rejectedNotice,
   producedRevision,
-  removedSessionNotice,
   retriedSave,
   retryLater,
   switchTooLate,
@@ -712,7 +710,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 ? await api.feedAction(next.record_id, next.action, fenceOf(next))
                 : await api.sessionAction(next.record_id, next.action, fenceOf(next));
             } catch (failure) {
-              if (failure instanceof MovedError || !(failure instanceof ApiError && !failure.local && (failure.status === 404 || failure.status === 409)) || !current()) throw failure;
+              // A new end the API refuses outright never will go in: it's dropped like a stale one, and what waits behind it goes on.
+              const refusedEnd = next.type === "session_action" && next.action.action === "set_end" && failure instanceof ApiError && !failure.local && failure.status === 422;
+              if (failure instanceof MovedError || !(failure instanceof ApiError && !failure.local && (failure.status === 404 || failure.status === 409 || refusedEnd)) || !current()) throw failure;
               // A purge while this read is out can't be undone by its answer (`rereadHeld`).
               const before = ref.current.bootstrap?.spaces;
               let row: BabyRecord | null = null;
@@ -737,7 +737,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                     : tries >= unresolvedAttempts ? { ...m, error: stuckTapMessage } : retryLater(m)) }));
                 continue;
               }
-              await commit((s) => !rereadHeld(s, next.id, row, before) ? s : ({ ...(outcome === "applied" ? s : withNotice(s, outcome === "plain" ? plainFeedNotice : next.type === "feed_action" ? removedFeedNotice : removedSessionNotice)),
+              await commit((s) => !rereadHeld(s, next.id, row, before) ? s : ({ ...(outcome === "applied" ? s : withNotice(s, rejectedNotice(next, outcome, refusedEnd))),
                 settled: withSettled(s, next.id, outcome === "applied" && row ? { made: producedRevision(next, row) } : {}).settled,
                 records: row ? replaceRecord(s.records, row) : s.records.filter((r) => r.id !== next.record_id),
                 outbox: s.outbox.filter((m) => m.id !== next.id).map((m) => (row && outcome === "applied" ? advancePending(m, next, row) : m)),

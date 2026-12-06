@@ -1,4 +1,4 @@
-import type { BabyRecord } from "./models";
+import type { BabyRecord, RecordData } from "./models";
 import { instant, newestFirst } from "./feed-reducer";
 import { reduceSession } from "./session-actions";
 import { friendlyTime } from "./care-format";
@@ -147,23 +147,44 @@ export function callSheetText(sheet: CallSheet, symptoms = "") {
 }
 
 /**
- * Once stopped with the timer, a contraction's end follows only its stops: the API keeps the end they give over a
- * saved one. So its end can't be edited here yet (#887). One logged without the timer keeps its end in what's saved.
+ * Once stopped with the timer, a contraction's end follows only its stops, or an end set by hand after (`end_set`): the
+ * API keeps that over a saved one. So its end changes only through its own action (`setEndChange`, #887). One logged
+ * without the timer keeps its end in what's saved.
  */
 export const endFollowsStops = (record: Pick<BabyRecord, "data"> | undefined) => !!record?.data.session_actions?.length;
+/** A timed contraction that has stopped, so its end can be set by hand. One reopened by an undone stop has none to change. */
+export const endSettable = (record: Pick<BabyRecord, "data"> | undefined) => endFollowsStops(record) && !!record!.data.end_at;
+/**
+ * The end she chose in Edit for a timed contraction, or nothing if it's still the one its stops (or end set before) give,
+ * held to its start as the API holds it. Worked out from the copy the draft opened with, so a change from the other phone
+ * since isn't mistaken for hers.
+ */
+export function chosenEnd(draft: Pick<BabyRecord, "data" | "occurred_at">) {
+  const given = reduceSession(draft.data.session_actions, draft.data.end_set).end_at, end = draft.data.end_at;
+  if (!endFollowsStops(draft) || !end || !given) return undefined;
+  return instant(end) === Math.max(instant(given), instant(draft.occurred_at)) ? undefined : end;
+}
+/**
+ * What an edit of a timed contraction saves: the end, stops and set end as they are on this phone, whatever the draft
+ * shows. Its new end goes by its own action instead, so an Undo of that shows the end it had at once.
+ */
+export function withTimerEnd(data: RecordData, stored: Pick<BabyRecord, "data"> | undefined): RecordData {
+  if (!endFollowsStops(stored)) return data;
+  const { end_set: _, ...rest } = data, { session_actions, end_at, end_set } = stored!.data;
+  return { ...rest, session_actions, end_at, ...(end_set ? { end_set } : {}) };
+}
 /**
  * The end a timed contraction's stops give before it's held to its start, as the API works it out: `reduce_session` in
  * api/app/domains/baby/sessions.py, mirrored by `reduceSession` (the earliest stop still standing).
  */
 export const stopTime = (record: Pick<BabyRecord, "data">) => reduceSession(record.data.session_actions).end_at;
 /**
- * A contraction the timer touched keeps both its times as the timer set them. `with_session` (sessions.py) works the
- * end out again from the stops on every save and holds an end before the start to the start, so any new start can move
- * the end on both phones, including through a conflict replay (see sync.tsx). Editing a timed contraction's times
- * comes with an atomic API action (#887).
+ * A contraction the timer touched keeps the start the timer set. `with_session` (sessions.py) works the end out again
+ * on every save and holds an end before the start to the start, so any new start can move the end on both phones,
+ * including through a conflict replay (see sync.tsx). Its end changes by its own action (`endSettable`).
  */
 export const startLocked = (record: Pick<BabyRecord, "data"> | undefined) => endFollowsStops(record);
-export const timerSetTimes = "This contraction’s times are set by the timer.";
+export const timerSetTimes = "This contraction’s start is set by the timer.";
 /** Why a timed contraction's new start can't be saved, or nothing. */
 export function timedStartProblem(record: Pick<BabyRecord, "data" | "occurred_at"> | undefined, start: string) {
   if (!startLocked(record)) return "";

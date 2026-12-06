@@ -94,7 +94,11 @@ import { clearFiles, uploadFile, removeLocal } from "./files";
 import { runningFeed } from "./feed-reducer";
 import { switchFeed } from "./running-feed";
 import { AppState } from "react-native";
-import { careWrite, deleteAnyway, logCare, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete } from "./quick-care";
+import { careWrite, deleteAnyway, logCare, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete, withNewEnd } from "./quick-care";
+import { withTimerEnd } from "./contractions";
+import { addMutation, changedEndNotice, refusedEndNotice } from "./outbox";
+import { endSetKnows, withSessionAction } from "./session-actions";
+import type { SessionAction } from "./models";
 import { reminderNotificationData } from "./notification-route";
 import { routineSchedule } from "./routine-report";
 let baby!: ReturnType<typeof useBaby>, renderer: ReactTestRenderer | undefined;
@@ -579,6 +583,218 @@ describe("a new log held while its Undo shows, with the other phone reading the 
     await flush();
     expect(mock.api.remove).toHaveBeenCalledOnce();
     expect(server.size).toBe(0);
+  });
+});
+describe("a contraction's new end through the sync loop, with the other phone reading the API", () => {
+  let server: Map<string, BabyRecord>;
+  const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
+    start = "2026-11-04T12:00:00.000Z", at = (seconds: number) => new Date(Date.parse(start) + seconds * 1000).toISOString(),
+    timed = { ...withSessionAction({ ...optimisticRecord({ id: "c", kind: "contraction", title: "Contraction", body: "", child_id: null, occurred_at: start, data: {} }), revision: 2 },
+      { id: "stop", action: "finish", at: at(60), revision: 2 }), space_id: undefined },
+    shown = () => baby.records.find((r) => r.id === "c")!.data.end_at,
+    // Every end the contraction has had here or on the API, to show it was never open.
+    seen = new Set<string | null | undefined>(),
+    /**
+     * Exactly what Edit queues for a timed contraction (`withNewEnd`, as edit.tsx calls it): its save, built from the row as
+     * this phone shows it with what she changed and the end fields this phone has, and the new end. Then a sync, as Edit does.
+     */
+    change = (id: string, seconds: number, base: string | null, body?: string) => act(async () => {
+      await baby.commit((s) => {
+        const { created_at: _, updated_at: __, cache_partial: ___, ...row } = s.records.find((one) => one.id === "c")!;
+        return withNewEnd(s, { id: `save-${id}`, generation: 1, type: "save", files: [], base: { after: [] },
+          record: { ...row, ...(body === undefined ? {} : { body }), data: withTimerEnd({ ...row.data, end_at: at(seconds) }, row) } }, { id, at: at(seconds), base, hold: 8500 });
+      });
+      void baby.sync(); await settle();
+    }),
+    later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); await settle(); seen.add(shown()); });
+  /** The API's rules for a new end (`set_session_end` in router.py): in once by its id, refused if built on an end since replaced. */
+  function apply(id: string, action: SessionAction) {
+    const row = server.get(id)!;
+    if (endSetKnows(row.data, action.id)) return row;
+    if ((row.data.end_set?.id ?? null) !== (action.base ?? null)) throw new ApiError("This contraction’s end was changed on another phone", 409);
+    const next = withSessionAction({ ...row, revision: row.revision + 1 }, action),
+      stored = { ...next, data: { ...next.data, end_set: { ...next.data.end_set!, revision: next.revision } } };
+    server.set(id, stored);
+    seen.add(stored.data.end_at);
+    return stored;
+  }
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap, records: [timed] } as DeviceState;
+    server = new Map([["c", timed]]);
+    seen.clear();
+    mock.api.records = vi.fn(async () => page([...server.values()]));
+    mock.api.record = vi.fn(async (id: string) => server.get(id));
+    mock.api.sessionAction = vi.fn(async (id: string, action: SessionAction) => apply(id, action));
+    // A PATCH as the API takes it: at its own revision, and the end only ever as the actions give it (`session_patch_data`).
+    mock.api.save = vi.fn(async (r: BabyRecord) => {
+      const row = server.get(r.id)!;
+      if (r.revision !== row.revision) throw new ApiError("This entry changed on another device.", 409);
+      const { session_actions, end_at, end_set } = row.data, { end_set: _, ...sent } = r.data,
+        saved = { ...row, body: r.body, revision: row.revision + 1, data: { ...sent, session_actions, end_at, ...(end_set ? { end_set } : {}) } };
+      server.set(r.id, saved);
+      return saved;
+    });
+  });
+  afterEach(() => expect(seen.has(null) || seen.has(undefined)).toBe(false));
+  it("waits while Undo shows, then goes once, from one end straight to the next", async () => {
+    await mount(); await flush();
+    await change("e1", 90, null);
+    expect(shown()).toBe(at(90));
+    await later(8000);
+    expect(mock.api.sessionAction).not.toHaveBeenCalled();
+    expect(server.get("c")!.data.end_at).toBe(at(60));
+    await later(600);
+    expect(mock.api.sessionAction).toHaveBeenCalledOnce();
+    expect(mock.api.sessionAction.mock.calls[0][1]).toMatchObject({ id: "e1", action: "set_end", at: at(90), base: null });
+    expect(server.get("c")).toMatchObject({ revision: 3, data: { end_at: at(90), end_set: { id: "e1", revision: 3 } } });
+    // Only the end changed, so nothing else went: one change, once.
+    expect(mock.api.save).not.toHaveBeenCalled();
+    expect(baby.state.outbox).toEqual([]);
+    expect(shown()).toBe(at(90));
+  });
+  it("with a note too: nothing goes inside Undo's window, then the end and the note land, each once, in that order", async () => {
+    await mount(); await flush();
+    await change("e1", 90, null, "Strong one");
+    expect(baby.state.outbox.map((m) => m.type)).toEqual(["session_action", "save"]);
+    await later(8000);
+    expect(mock.api.sessionAction).not.toHaveBeenCalled();
+    expect(mock.api.save).not.toHaveBeenCalled();
+    await later(600);
+    await flush();
+    expect(mock.api.sessionAction).toHaveBeenCalledOnce();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(mock.api.sessionAction.mock.invocationCallOrder[0]).toBeLessThan(mock.api.save.mock.invocationCallOrder[0]);
+    // The note followed the end's revision, so it went in rather than asking for review.
+    expect(server.get("c")).toMatchObject({ revision: 4, body: "Strong one", data: { end_at: at(90), end_set: { id: "e1" } } });
+    expect(baby.state.outbox).toEqual([]);
+    expect(shown()).toBe(at(90));
+  });
+  it("with a note too, when the other phone's end came first: hers is refused and theirs shows, and the end never waits behind the note", async () => {
+    await mount(); await flush();
+    await change("mine", 90, null, "Strong one");
+    apply("c", { id: "theirs", action: "set_end", at: at(70), base: null });
+    await later(8600);
+    await flush();
+    expect(mock.api.sessionAction).toHaveBeenCalledOnce();
+    expect(baby.state.outbox.some((m) => m.id === "mine")).toBe(false);
+    expect(baby.state.feedNotices).toContain(changedEndNotice);
+    expect(server.get("c")!.data).toMatchObject({ end_at: at(70), end_set: { id: "theirs" } });
+    // Her note was written over a row the other phone changed: kept for her to review, as any edit is.
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "save-mine", conflict: true })]);
+    // Theirs is what shows, under the notice that says so, and what Edit would build on next.
+    expect(shown()).toBe(at(70));
+    expect(baby.records.find((r) => r.id === "c")!.data.end_set).toMatchObject({ id: "theirs" });
+  });
+  it("with a note too, a lost answer whose retry comes back with the other phone's newer end shows theirs", async () => {
+    mock.api.sessionAction.mockImplementationOnce(async (id: string, action: SessionAction) => {
+      apply(id, action);
+      apply(id, { id: "theirs", action: "set_end", at: at(70), base: action.id });
+      throw new ApiError("Could not connect. You’re offline.", 0);
+    });
+    await mount(); await flush();
+    await change("mine", 90, null, "Strong one");
+    await later(8600);
+    await later(6000);
+    await act(async () => { await baby.sync(); await settle(); });
+    await flush();
+    expect(mock.api.sessionAction).toHaveBeenCalledTimes(2);
+    expect(server.get("c")!.data).toMatchObject({ end_at: at(70), end_set: { id: "theirs" } });
+    expect(baby.state.outbox.some((m) => m.id === "mine")).toBe(false);
+    expect(shown()).toBe(at(70));
+    expect(baby.records.find((r) => r.id === "c")!.data.end_set).toMatchObject({ id: "theirs" });
+  });
+  it("refused outright (an API without set_end answers 422), it's dropped with a notice and keeps the end it had", async () => {
+    mock.api.sessionAction.mockImplementation(async () => { throw new ApiError("Enter valid details for this entry", 422); });
+    await mount(); await flush();
+    await change("e1", 90, null);
+    await later(8600);
+    await flush();
+    expect(mock.api.sessionAction).toHaveBeenCalledOnce();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.feedNotices).toContain(refusedEndNotice);
+    expect(shown()).toBe(at(60));
+  });
+  it("refused outright with a note too, the note isn't left waiting behind it: it goes and lands, with the end it had", async () => {
+    mock.api.sessionAction.mockImplementation(async () => { throw new ApiError("Enter valid details for this entry", 422); });
+    let land!: () => void;
+    const save = mock.api.save;
+    mock.api.save = vi.fn((r: BabyRecord) => new Promise((done) => { land = () => done(save(r)); }));
+    await mount(); await flush();
+    await change("e1", 90, null, "Strong one");
+    await later(8600);
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    // While the note is on its way, the refused end isn't what shows.
+    expect(shown()).toBe(at(60));
+    expect(baby.records.find((r) => r.id === "c")!.body).toBe("Strong one");
+    await act(async () => { land(); await settle(); });
+    await flush();
+    expect(server.get("c")).toMatchObject({ revision: 3, body: "Strong one", data: { end_at: at(60) } });
+    // The refused end went nowhere, not even in the note's copy.
+    expect(server.get("c")!.data.end_set).toBeUndefined();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.feedNotices).toContain(refusedEndNotice);
+    expect(shown()).toBe(at(60));
+  });
+  it("leaving the app sends a held new end at once, with what it replaces", async () => {
+    await mount(); await flush();
+    await change("e1", 90, null);
+    await flush();
+    expect(mock.api.sessionAction).not.toHaveBeenCalled();
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(mock.api.sessionAction).toHaveBeenCalledOnce();
+    expect(server.get("c")!.data).toMatchObject({ end_at: at(90), end_set: { id: "e1", base: null } });
+    expect(baby.state.outbox).toEqual([]);
+    expect(shown()).toBe(at(90));
+  });
+  it("lands on the API though its answer is lost on the way back, and its retry by the same id changes nothing", async () => {
+    mock.api.sessionAction.mockImplementationOnce(async (id: string, action: SessionAction) => { apply(id, action); throw new ApiError("Could not connect. You’re offline.", 0); });
+    await mount(); await flush();
+    await change("e1", 90, null);
+    await later(8600);
+    expect(mock.api.sessionAction).toHaveBeenCalledOnce();
+    // Still here, and marked as begun: Undo can't take back what the API may have.
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "e1", sent: true })]);
+    expect(shown()).toBe(at(90));
+    await later(6000);
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(mock.api.sessionAction).toHaveBeenCalledTimes(2);
+    expect(mock.api.sessionAction.mock.calls[1][1].id).toBe("e1");
+    expect(server.get("c")).toMatchObject({ revision: 3, data: { end_at: at(90) } });
+    expect(baby.state.outbox).toEqual([]);
+    expect(shown()).toBe(at(90));
+  });
+  it("replayed after the other phone built a newer end on it, it's a no-op and the newer end shows", async () => {
+    mock.api.sessionAction.mockImplementationOnce(async (id: string, action: SessionAction) => {
+      apply(id, action);
+      apply(id, { id: "theirs", action: "set_end", at: at(70), base: action.id });
+      throw new ApiError("Could not connect. You’re offline.", 0);
+    });
+    await mount(); await flush();
+    await change("e1", 90, null);
+    await later(8600);
+    await later(6000);
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(mock.api.sessionAction).toHaveBeenCalledTimes(2);
+    expect(server.get("c")).toMatchObject({ revision: 4, data: { end_at: at(70), end_set: { id: "theirs", earlier: [{ id: "e1", at: at(90), base: null }] } } });
+    expect(baby.state.outbox).toEqual([]);
+    expect(shown()).toBe(at(70));
+    expect(baby.state.feedNotices ?? []).not.toContain(changedEndNotice);
+  });
+  it("two phones changing it at once: the one built on an end already replaced is refused, and the newer end shows", async () => {
+    await mount(); await flush();
+    // Both chose from the stopped end. The other phone's lands while this one's still waits on its Undo.
+    await change("mine", 90, null);
+    apply("c", { id: "theirs", action: "set_end", at: at(70), base: null });
+    await later(8600);
+    expect(mock.api.sessionAction).toHaveBeenCalledOnce();
+    expect(mock.api.record).toHaveBeenCalledWith("c");
+    expect(server.get("c")).toMatchObject({ revision: 3, data: { end_at: at(70), end_set: { id: "theirs" } } });
+    expect(baby.state.outbox).toEqual([]);
+    expect(shown()).toBe(at(70));
+    expect(baby.state.feedNotices).toContain(changedEndNotice);
   });
 });
 describe("leaving the app inside an Undo window", () => {

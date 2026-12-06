@@ -456,7 +456,7 @@ export function createBabyApi(
         { action_id: value.id, action: value.action, at: value.at, ...(value.side ? { side: value.side } : {}) }, g),
     sessionAction: (recordId: string, value: SessionAction, g: Fence) =>
       request<BabyRecord>(`/records/${recordId}/session-action`, "POST",
-        { action_id: value.id, action: value.action, at: value.at, ...(value.target ? { target: value.target } : {}) }, g),
+        { action_id: value.id, action: value.action, at: value.at, ...(value.target ? { target: value.target } : {}), ...(value.base ? { base: value.base } : {}) }, g),
     /** Accept or dismiss suggested categories; each item reports its own result. */
     decideSuggestions: (items: { record_id: string; revision: number }[], g: Fence, action: "accept" | "dismiss" = "accept") =>
       request<SuggestionResult>("/suggested-categories", "POST", { action, items }, g),

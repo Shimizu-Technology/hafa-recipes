@@ -463,6 +463,17 @@ describe("feed actions on the wire", () => {
     await api.feedAction("feed", { id: "end", action: "finish", at: "2026-11-04T12:09:00Z" }, 2);
     expect(calls[1].body).toEqual({ action_id: "end", action: "finish", at: "2026-11-04T12:09:00Z" });
   });
+  it("sends a contraction's new end with the end it replaces, and a stop with neither", async () => {
+    const { api, calls } = capture();
+    await api.sessionAction("c", { id: "e2", action: "set_end", at: "2026-11-04T12:01:30Z", base: "e1" }, 2);
+    expect(calls[0]).toMatchObject({ url: "https://api.test/api/v1/baby/records/c/session-action", method: "POST" });
+    expect(calls[0].body).toEqual({ action_id: "e2", action: "set_end", at: "2026-11-04T12:01:30Z", base: "e1" });
+    // Replacing the timer's stops: nothing to name.
+    await api.sessionAction("c", { id: "e1", action: "set_end", at: "2026-11-04T12:01:30Z", base: null }, 2);
+    expect(calls[1].body).toEqual({ action_id: "e1", action: "set_end", at: "2026-11-04T12:01:30Z" });
+    await api.sessionAction("c", { id: "s", action: "finish", at: "2026-11-04T12:01:00Z" }, 2);
+    expect(calls[2].body).toEqual({ action_id: "s", action: "finish", at: "2026-11-04T12:01:00Z" });
+  });
   it("creates a feed with its start, and never sends actions back on an ordinary edit", async () => {
     const { api, calls } = capture(), data = { method: "breast" as const, side: "left" as const, state: "running" as const, actions: [{ id: "s", action: "start" as const, at: "2026-11-04T12:00:00Z", side: "left" as const }] },
       write = { id: "feed", kind: "feeding" as const, title: "Feeding", body: "", child_id: "baby", occurred_at: "2026-11-04T12:00:00Z", data };

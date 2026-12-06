@@ -1,13 +1,13 @@
 import { snapshotVisit, pregnancyForVisit } from "../lib/prenatal";
 import { useEffect, useRef, useState } from "react";
-import { Alert, AppState, Image, View } from "react-native";
+import { AccessibilityInfo, Alert, AppState, Image, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
-import { addMutation, baseOf, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { preserveFile, removeLocal } from "@/lib/files";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
@@ -20,7 +20,8 @@ import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
 import { careSummary, colorWords, contentWords, defaultChild, diaperWords, friendlyTime, hasPoo, isCare, textureNoteLimit, textureOptions, withDiaperTexture } from "@/lib/care-format";
 import { nextFeed } from "@/lib/care-glance";
-import { undoSaved } from "@/lib/quick-care";
+import { holdLonger, releaseEnd, undoSaved, undoSetEnd, withNewEnd } from "@/lib/quick-care";
+import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { CollectionSources } from "@/components/collection-sources";
 import { keepDraft } from "../lib/draft-content";
 import { sharedDetail, writingWhere } from "../lib/writing-places";
@@ -35,7 +36,7 @@ import { tooLong, titleLimit } from "../lib/text-limits";
 import { babiesFor, babyLabel, caregiverKeeps, choiceFor, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
-import { contractionEndProblem, endFollowsStops, secondsWords, startLocked, timedStartProblem, timerSetTimes } from "../lib/contractions";
+import { chosenEnd, contractionEndProblem, endFollowsStops, endSettable, secondsWords, startLocked, timedStartProblem, timerSetTimes, withTimerEnd } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
   return {
     id: Crypto.randomUUID(),
@@ -61,6 +62,8 @@ function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): Edit
 }
 /** An untitled question is listed by its first words. A journal entry has no title stored, and a source's placeholder stays for a processed title. */
 const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body) : "");
+/** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
+let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
   const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string }>(),
     b = useBaby(),
@@ -89,6 +92,10 @@ export default function Edit() {
     let active = true;
     void (async () => {
       try {
+        // A new end still held for this entry goes now, and its Undo with it: what she edits here builds on that end. If it
+        // can't be sent, Edit doesn't open, since an Undo of it would leave the draft built on an end that never was.
+        if (params.id && (await releaseEnd(b, params.id)) && endUndo?.recordId === params.id) { endUndo.dismiss(); endUndo = undefined; }
+        if (!active) return;
         let d = b.state.drafts[slot] && settledDraft(b.state.drafts[slot], b.state);
         restored.current = !!d;
         if (!d && params.id) {
@@ -278,8 +285,9 @@ export default function Edit() {
       throw Error("Sleep must end after it starts.");
     if (d.kind === "contraction") {
       const stored = b.records.find((r) => r.id === d.id);
-      // A timed one's end isn't edited here, so only its start is checked, against its stop.
-      const problem = endFollowsStops(stored) ? timedStartProblem(stored, d.occurred_at) : contractionEndProblem(d.occurred_at, d.data.end_at);
+      // A timed one keeps its start. Its end is checked only if she changed it: an end the timer held to the start stays.
+      const problem = endFollowsStops(stored) ? timedStartProblem(stored, d.occurred_at) || (chosenEnd(d) ? contractionEndProblem(d.occurred_at, d.data.end_at) : "")
+        : contractionEndProblem(d.occurred_at, d.data.end_at);
       if (problem) throw Error(problem);
     }
     if (d.kind === "routine" && d.data.enabled && !d.data.reminder_at)
@@ -328,9 +336,10 @@ export default function Edit() {
         const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, ...record } = from,
           choice = choiceFor(boot, from),
           data = choice?.just_me ? { ...from.data, just_me: true } : from.data;
+        // A timed contraction's end goes by its own action, so what's saved keeps the end this phone has now.
         const diaperData = from.kind === "diaper"
           ? withDiaperTexture(data, data.texture, data.texture_note)
-          : data;
+          : from.kind === "contraction" ? withTimerEnd(data, records.find((row) => row.id === from.id)) : data;
         return {
           id, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
           // A title changes only when she changes it. What's stored goes back byte for byte, whatever the body now says.
@@ -360,6 +369,10 @@ export default function Edit() {
         id: Crypto.randomUUID(), generation, type: "import", record_id: d.id,
         ...(automatic && !process ? { automatic: true, automatic_epoch: b.state.bootstrap!.profile.auto_process_epoch ?? 0 } : {}), files: [],
       } : undefined;
+      // A timed contraction's new end, held while its Undo shows. VoiceOver needs longer to reach Undo.
+      const newEnd = d.kind === "contraction" && d.existing ? chosenEnd(d) : undefined, endId = Crypto.randomUUID(),
+        reader = newEnd ? await (async () => AccessibilityInfo.isScreenReaderEnabled())().catch(() => false) : false;
+      let ended = false;
       retired.current = true;
       let dropped = false;
       try {
@@ -389,11 +402,15 @@ export default function Edit() {
           const split = d.kind === "event" ? splitEvent(snapshotVisit(fit(d), prepared.record.data.due_date_snapshot ?? splitChild?.due_date, splitChild?.birth_date), splitId) : undefined;
           // One change holding both parts: this series can't end unless the next one starts.
           const targetMutation: Mutation = split ? { id: splitId, generation: prepared.generation, ...(prepared.space_id ? { space_id: prepared.space_id } : {}), type: "event_split", series: prepared.record, event: split, from_start: d.event_edit!.original_start, files: [], ...(prepared.base ? { base: prepared.base } : {}) } : prepared;
-          const saved = addMutation(s, targetMutation);
+          // A timed contraction's new end goes by its own held action, and the save only if she changed more (`withNewEnd`).
+          const saved = newEnd && targetMutation.type === "save"
+            ? withNewEnd(s, targetMutation, { id: endId, at: newEnd, base: d.data.end_set?.id ?? null, hold: undoWindow(reader) })
+            : addMutation(s, targetMutation);
           if (saved === s) {
             dropped = true;
             return queueRemovedUploads(s, { ...s, drafts });
           }
+          ended = saved.outbox.some((m) => m.id === endId);
           return queueRemovedUploads(s, { ...(importMutation ? addMutation(saved, importMutation) : saved), drafts });
         });
       } catch (failure) {
@@ -433,6 +450,26 @@ export default function Edit() {
         });
         void b.sync();
         router.dismissTo("/(tabs)/(today)");
+        return;
+      }
+      if (ended) {
+        // Undo's time starts once it's written, and the new end waits that long too, so Undo never reaches the other phone.
+        const timezone = b.state.bootstrap!.profile.timezone;
+        let until = Date.now() + undoShown(reader);
+        // The end is queued and the draft gone by now, so a failed write here still leaves, with the Undo the hold it has allows.
+        await holdLonger(b, [endId], until + undoGrace).catch(() => {
+          const queued = (b.latest ? b.latest() : b.state).outbox.find((m) => m.id === endId);
+          until = Math.min(until, (queued ? heldUntil(queued) : 0) - undoGrace);
+        });
+        endUndo = { recordId: d.id, dismiss: toast(`Ends ${friendlyTime(newEnd!, undefined, timezone)} · lasted ${secondsWords((new Date(newEnd!).getTime() - new Date(d.occurred_at).getTime()) / 1000)}`, {
+          label: "Undo", until, held: true,
+          onPress: async () => {
+            endUndo = undefined;
+            try { await undoSetEnd(b, endId); toast("Undone."); } catch (e) { toast(messageFor(e)); }
+          },
+        }) };
+        void b.sync();
+        router.dismissTo({ pathname: "/record/[id]", params: { id: d.id } });
         return;
       }
       toast(
@@ -489,7 +526,7 @@ export default function Edit() {
     if (draft.log_form && opened) { try { dataFrom(opened.id, draft.log_form, draft.data); logFormProblem.current = ""; } catch (e) { logFormProblem.current = messageFor(e); } }
   }
   const log = draft ? openedAs.current?.tracker : undefined, isLog = log?.opens === "panel";
-  // A contraction the timer touched (see startLocked): both times stay as the timer set them until #887.
+  // A contraction the timer touched (see startLocked): its start stays as the timer set it; its end has its own action.
   const timesLocked = draft?.kind === "contraction" && startLocked(b.records.find((r) => r.id === draft.id));
   const notesField = draft && ((!["feeding", "sleep", "diaper"].includes(draft.kind) || showDetails) && (
         <Field
@@ -749,16 +786,25 @@ export default function Edit() {
           )}
         </>
       )}
-      {draft.kind === "contraction" && (endFollowsStops(b.records.find((r) => r.id === draft.id) ?? draft) ? (
-        // Stopped with the timer: its end follows its stops, which this screen can't change safely yet (#887).
-        <View style={{ gap: 4 }}>
-          {timesLocked && <Copy numeric>{`Started ${friendlyTime(draft.occurred_at, undefined, b.state.bootstrap!.profile.timezone)}`}</Copy>}
-          <Copy kind="small">Ended</Copy>
-          <Copy numeric>{draft.data.end_at ? `${friendlyTime(draft.data.end_at, undefined, b.state.bootstrap!.profile.timezone)} · lasted ${secondsWords((new Date(draft.data.end_at).getTime() - new Date(draft.occurred_at).getTime()) / 1000)}` : "No end time"}</Copy>
-          <Copy kind="small" tone="muted">{`${timerSetTimes} Changing them is coming.`}</Copy>
-        </View>
-      ) : (
-        <>
+      {draft.kind === "contraction" && (() => {
+        const stored = b.records.find((r) => r.id === draft.id) ?? draft, timezone = b.state.bootstrap!.profile.timezone;
+        const endField = draft.data.end_at && (() => {
+          const end = new Date(draft.data.end_at).getTime(), seconds = (end - new Date(draft.occurred_at).getTime()) / 1000,
+            nudge = (by: number) => data({ end_at: new Date(end + by * 1000).toISOString() }),
+            // An end the timer held to the start (a phone's clock behind) stays as it is until she changes it.
+            wrong = seconds <= 0 && (!endFollowsStops(stored) || !!chosenEnd(draft));
+          // The time picker moves by the minute; a stop tapped a little late is seconds out.
+          return <>
+            <DateField label="Ended" value={draft.data.end_at} timeZone={timezone} onChange={(end_at) => data({ end_at })}
+              nudges={() => ({ earliest: new Date(new Date(draft.occurred_at).getTime() + 1000), latest: new Date() })} />
+            <Copy numeric kind="small" tone={wrong ? "error" : undefined}>{wrong ? "It ends before it starts." : `Lasted ${secondsWords(seconds)}`}</Copy>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              <Button secondary numeric title="10 sec shorter" onPress={() => nudge(-10)} />
+              <Button secondary numeric title="10 sec longer" onPress={() => nudge(10)} />
+            </View>
+          </>;
+        })();
+        if (!endFollowsStops(stored)) return <>
           <Choice
             label="It has ended"
             detail="Leave off if it has no end time."
@@ -766,22 +812,18 @@ export default function Edit() {
             onPress={() => data({ end_at: draft.data.end_at ? null
               : new Date(Math.min(Date.now(), new Date(draft.occurred_at).getTime() + 60_000)).toISOString() })}
           />
-          {draft.data.end_at && (() => {
-            const end = new Date(draft.data.end_at).getTime(), seconds = (end - new Date(draft.occurred_at).getTime()) / 1000,
-              nudge = (by: number) => data({ end_at: new Date(end + by * 1000).toISOString() });
-            // The time picker moves by the minute; a stop tapped a little late is seconds out.
-            return <>
-              <DateField label="Ended" value={draft.data.end_at} timeZone={b.state.bootstrap!.profile.timezone} onChange={(end_at) => data({ end_at })}
-                nudges={() => ({ earliest: new Date(new Date(draft.occurred_at).getTime() + 1000), latest: new Date() })} />
-              <Copy numeric kind="small" tone={seconds > 0 ? undefined : "error"}>{seconds > 0 ? `Lasted ${secondsWords(seconds)}` : "It ends before it starts."}</Copy>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                <Button secondary numeric title="10 sec shorter" onPress={() => nudge(-10)} />
-                <Button secondary numeric title="10 sec longer" onPress={() => nudge(10)} />
-              </View>
-            </>;
-          })()}
-        </>
-      ))}
+          {endField}
+        </>;
+        // Stopped with the timer: its start stays, and a new end goes by its own action, from one end straight to the next.
+        return <View style={{ gap: 8 }}>
+          {timesLocked && <Copy numeric>{`Started ${friendlyTime(draft.occurred_at, undefined, timezone)}`}</Copy>}
+          {endSettable(stored) && draft.data.end_at ? endField : <>
+            <Copy kind="small">Ended</Copy>
+            <Copy numeric>No end time</Copy>
+          </>}
+          <Copy kind="small" tone="muted">{timerSetTimes}</Copy>
+        </View>;
+      })()}
       {draft.kind === "routine" && (
         <>
           <Chips

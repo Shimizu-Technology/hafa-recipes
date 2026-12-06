@@ -8,7 +8,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import AwareDatetime, ValidationError
+from pydantic import AwareDatetime, Field, ValidationError
 from sqlalchemy import func, or_, select
 
 from app.domains.baby.access import (
@@ -45,7 +45,7 @@ from app.domains.baby.dependencies import (
 )
 from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_default
 from app.domains.baby.events import router as events_router
-from app.domains.baby.feeds import retimed, same_action
+from app.domains.baby.feeds import instant, retimed, same_action
 from app.domains.baby.imports import router as imports_router
 from app.domains.baby.lifecycle import (
     digest,
@@ -82,6 +82,7 @@ from app.domains.baby.queries import (
     timing_filter,
 )
 from app.domains.baby.schemas import (
+    END_SET_EARLIER,
     MAX_TRACKERS,
     NEW_KINDS,
     SERVER_PROFILE_FIELDS,
@@ -100,12 +101,13 @@ from app.domains.baby.schemas import (
     RecordCreate,
     RecordPatch,
     SessionActionRequest,
+    SetEndRequest,
     SourceRelevance,
     Stage,
     contact_fields,
 )
 from app.domains.baby.security import BabyRoute, new_kinds_enabled, push_enabled
-from app.domains.baby.sessions import SESSION_KINDS
+from app.domains.baby.sessions import SESSION_KINDS, known_end
 from app.domains.baby.stats import (
     MAX_CUSTOM_DAYS,
     care_stats,
@@ -1398,16 +1400,56 @@ async def add_feed_action(db, access, generation, row, body):
 @router.post("/records/{identifier}/session-action")
 async def session_action(
     identifier: UUID,
-    body: SessionActionRequest,
+    body: Annotated[SessionActionRequest | SetEndRequest, Field(discriminator="action")],
     user: User,
     db: Database,
     generation: Generation,
     client: Client = None,
     access: Access = None,
 ):
-    """A kick session's tap or a contraction's stop. Idempotent by its ID, and needs no revision."""
+    """A kick session's tap or a contraction's stop, idempotent by its ID and needing no revision. Or a stopped
+    contraction's new end (`set_end`), which names what it replaces. Only here: a widget can stop, never change an end."""
     access.check_generation(generation)
-    return await add_session_action(db, access, visible_to(await tapped_row(db, access, generation, identifier), client), body)
+    row = visible_to(await tapped_row(db, access, generation, identifier), client)
+    if isinstance(body, SetEndRequest):
+        return await set_session_end(db, access, row, body)
+    return await add_session_action(db, access, row, body)
+
+
+async def set_session_end(db, access, row, body):
+    """One commit from one end to the next, so the contraction never looks open on the other phone.
+
+    A retry of this end, or of one a later end replaced, changes nothing. One based on an end that's since been
+    replaced is refused with 409, so the phone shows the newer end rather than overwrite it.
+    """
+    current = row.data.get("end_set")
+    if row.kind != "contraction" or not row.data.get("session_actions"):
+        raise HTTPException(409, "Only a contraction the timer stopped has its end changed this way")
+    action = body.model_dump(mode="json", exclude={"action"})
+    prior = known_end(row.data, action["id"])
+    if prior:
+        if instant(prior["at"]) != instant(action["at"]) or prior.get("base") != action["base"]:
+            raise HTTPException(409, "This save identity was already used with different content")
+        return record_response(row, access)
+    if (current or {}).get("id") != action["base"]:
+        raise HTTPException(409, "This contraction’s end was changed on another phone")
+    if not row.data.get("end_at"):
+        raise HTTPException(409, "This contraction hasn’t stopped")
+    if instant(action["at"]) <= row.occurred_at:
+        raise HTTPException(422, "A contraction has to end after it starts")
+    replaced = {key: current.get(key) for key in ("id", "at", "base")} if current else None
+    earlier = [*current.get("earlier", []), replaced][-END_SET_EARLIER:] if current else []
+    values = {key: deepcopy(getattr(row, key)) for key in RecordCreate.model_fields}
+    values["data"]["end_set"] = {**action, "revision": row.revision + 1, "earlier": earlier}
+    try:
+        valid = RecordCreate.model_validate(values)
+    except ValidationError:
+        raise HTTPException(422, "Enter valid details for this entry") from None
+    row.data = valid.data
+    row.revision, row.updated_at = row.revision + 1, now()
+    await touch(row, access.target)
+    await db.commit()
+    return record_response(row, access)
 
 
 async def add_session_action(db, access, row, body):

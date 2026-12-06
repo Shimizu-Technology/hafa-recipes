@@ -1,5 +1,6 @@
 """Kick taps and contraction stops: one identity each, so phones add up and never conflict."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from itertools import permutations
 from uuid import uuid4
@@ -254,3 +255,119 @@ async def test_a_set_end_follows_its_start_as_an_end_at_does(baby_api):
     assert read["revision"] == 1 and instant(read["occurred_at"]) == instant(at(3))
     assert instant(read["data"]["end_at"]) == instant(at(7))
 
+
+def set_end(minute, base=None):
+    return {"id": str(uuid4()), "action": "set_end", "at": at(minute), **({"base": base} if base else {})}
+
+
+@needs_database
+async def test_a_set_end_replaces_a_stopped_end_in_one_commit_and_its_retry_changes_nothing(baby_api):
+    row = await stopped_contraction(baby_api)
+    edit = set_end(7)
+    first = await send(baby_api, row["id"], edit)
+    assert first.status_code == 200, first.text
+    data = first.json()["data"]
+    # One revision, straight from one end to the next: never open in between.
+    assert first.json()["revision"] == row["revision"] + 1 and data["end_at"] == at(7)
+    assert data["end_set"]["id"] == edit["id"] and data["end_set"]["revision"] == first.json()["revision"]
+    assert data["session_actions"] == row["data"]["session_actions"]
+    # Delivered twice (the first answer lost on the way back): the same row, no new revision.
+    replay = await send(baby_api, row["id"], edit)
+    assert replay.status_code == 200 and replay.json() == first.json()
+    assert (await send(baby_api, row["id"], {**edit, "at": at(8)})).status_code == 409
+    # A stop from the other phone that arrives late, or a take-back of the stop, leaves the end she chose.
+    late = await send(baby_api, row["id"], item("finish", 4))
+    assert late.status_code == 200 and late.json()["data"]["end_at"] == at(7)
+    stop = row["data"]["session_actions"][0]["id"]
+    undone = await send(baby_api, row["id"], item("undo", 9, stop))
+    assert undone.status_code == 200 and undone.json()["data"]["end_at"] == at(7)
+    # An older build editing the note sends the end it last saw; the saved end stands, and it reads that end.
+    old = await baby_api.client.patch(f"{API}/records/{row['id']}", headers=GEN, json={
+        "revision": undone.json()["revision"], "body": "Strong one", "data": {"end_at": at(5)},
+    })
+    assert old.status_code == 200, old.text
+    assert old.json()["data"]["end_at"] == at(7) and old.json()["data"]["end_set"]["id"] == edit["id"]
+    read = await baby_api.client.get(f"{API}/records/{row['id']}", headers=GEN)
+    assert read.json()["data"]["end_at"] == at(7) and read.json()["body"] == "Strong one"
+
+
+@needs_database
+async def test_two_phones_setting_an_end_at_once_never_silently_keep_the_earlier(baby_api):
+    row = await stopped_contraction(baby_api)
+    mine, theirs = set_end(7), set_end(6)
+    assert (await send(baby_api, row["id"], mine)).status_code == 200
+    # The other phone chose its end from the stopped one, which is gone now: refused, and the row says which stands.
+    stale = await send(baby_api, row["id"], theirs)
+    assert stale.status_code == 409, stale.text
+    read = (await baby_api.client.get(f"{API}/records/{row['id']}", headers=GEN)).json()
+    assert read["data"]["end_at"] == at(7) and read["data"]["end_set"]["id"] == mine["id"]
+    # Chosen again from the newer end, it lands. Then the first one's lost answer is retried: it was in, so it's a no-op.
+    again = await send(baby_api, row["id"], {**set_end(6, base=mine["id"])})
+    assert again.status_code == 200 and again.json()["data"]["end_at"] == at(6)
+    assert [item["id"] for item in again.json()["data"]["end_set"]["earlier"]] == [mine["id"]]
+    replay = await send(baby_api, row["id"], mine)
+    assert replay.status_code == 200 and replay.json()["revision"] == again.json()["revision"]
+    assert replay.json()["data"]["end_at"] == at(6)
+    # Its id reused with another time is no retry, replaced or not.
+    assert (await send(baby_api, row["id"], {**mine, "at": at(8)})).status_code == 409
+
+
+@needs_database
+async def test_a_set_end_is_bounded_and_only_for_a_stopped_timed_contraction(baby_api):
+    row = await stopped_contraction(baby_api)
+    for bad, status in (
+        (set_end(0), 422),  # Not after the start.
+        (set_end(7, base=str(uuid4())), 409),  # Based on an end that was never set.
+        ({**set_end(7), "at": (datetime.now(UTC) + timedelta(days=2)).isoformat()}, 422),
+        ({**set_end(7), "target": str(uuid4())}, 422),
+    ):
+        assert (await send(baby_api, row["id"], bad)).status_code == status, bad
+    open_one = await create(baby_api, "contraction")
+    stop = item("finish", 3)
+    assert (await send(baby_api, open_one["id"], stop)).status_code == 200
+    assert (await send(baby_api, open_one["id"], item("undo", 4, stop["id"]))).json()["data"]["end_at"] is None
+    never_timed = await create(baby_api, "contraction", end_at=at(4))
+    kicks = await create(baby_api, count=1, session_actions=[item("tap", 0)])
+    for other in (open_one, never_timed, kicks):
+        assert (await send(baby_api, other["id"], set_end(7))).status_code == 409
+    # Many edits in a row never touch the stops' cap, and keep a bounded list of what they replaced.
+    base = None
+    for minute in range(6, 36):
+        edit = set_end(minute, base)
+        response = await send(baby_api, row["id"], edit)
+        assert response.status_code == 200, response.text
+        base = edit["id"]
+    data = response.json()["data"]
+    assert data["end_at"] == at(35) and len(data["session_actions"]) == 1 and len(data["end_set"]["earlier"]) == 20
+
+
+@needs_database
+async def test_four_phones_setting_an_end_at_once_leave_exactly_one(baby_api):
+    row = await stopped_contraction(baby_api)
+    edits = [set_end(6 + number) for number in range(4)]
+    answers = await asyncio.gather(*(send(baby_api, row["id"], edit) for edit in edits))
+    statuses = [answer.status_code for answer in answers]
+    assert sorted(statuses) == [200, 409, 409, 409], [answer.text for answer in answers]
+    winner = edits[statuses.index(200)]
+    read = (await baby_api.client.get(f"{API}/records/{row['id']}", headers=GEN)).json()
+    assert read["data"]["end_set"]["id"] == winner["id"] and read["data"]["end_at"] == winner["at"]
+    assert read["revision"] == row["revision"] + 1
+
+
+@needs_database
+async def test_a_set_end_racing_a_late_stop_and_a_take_back_keeps_the_end_she_chose(baby_api):
+    row = await stopped_contraction(baby_api)
+    stop = row["data"]["session_actions"][0]["id"]
+    # A second stop still standing, so in whatever order the three land, taking back the first never reopens it.
+    other = await send(baby_api, row["id"], item("finish", 6))
+    assert other.status_code == 200
+    edit = set_end(7)
+    answers = await asyncio.gather(
+        send(baby_api, row["id"], edit), send(baby_api, row["id"], item("finish", 4)),
+        send(baby_api, row["id"], item("undo", 9, stop)),
+    )
+    assert [answer.status_code for answer in answers] == [200, 200, 200], [answer.text for answer in answers]
+    read = (await baby_api.client.get(f"{API}/records/{row['id']}", headers=GEN)).json()
+    # None of the three was lost to another: each made its own revision.
+    assert read["revision"] == other.json()["revision"] + 3 and len(read["data"]["session_actions"]) == 4
+    assert read["data"]["end_at"] == at(7) and read["data"]["end_set"]["id"] == edit["id"]
