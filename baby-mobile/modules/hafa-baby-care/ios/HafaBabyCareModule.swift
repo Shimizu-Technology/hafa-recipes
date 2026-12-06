@@ -7,5 +7,77 @@ public final class HafaBabyCareModule: Module {
     Name("HafaBabyCare")
     Function("areActivitiesEnabled") { () -> Bool in ActivityAuthorizationInfo().areActivitiesEnabled }
     Function("reloadWidgets") { WidgetCenter.shared.reloadAllTimelines() }
+
+    Function("configureSession") { (token: String, apiBaseURL: String, snapshot: String, owner: String, installation: String) in
+      try BabyCareStore.shared.configure(token: token, apiBaseURL: apiBaseURL, snapshot: Data(snapshot.utf8), owner: owner, installation: installation)
+      WidgetCenter.shared.reloadAllTimelines()
+    }
+    // False when the token is missing or for another account, installation or binding: the app issues one first.
+    Function("publishSnapshot") { (snapshot: String, owner: String, installation: String) -> Bool in
+      do { try BabyCareStore.shared.publish(Data(snapshot.utf8), owner: owner, installation: installation) } catch BabyCareError.wrongBinding { return false }
+      WidgetCenter.shared.reloadAllTimelines()
+      return true
+    }
+    Function("sessionState") { () -> [String: Any] in
+      // One read under one lock. A token only counts when it's the one this session was configured with.
+      let (state, hasToken) = (try? BabyCareStore.shared.status()) ?? (BabyCareState(), false)
+      var result: [String: Any] = [
+        "has_token": hasToken,
+        "requires_reconnect": state.requiresReconnect,
+        "has_snapshot": state.snapshot != nil,
+      ]
+      if let identity = state.session?.identity {
+        result["owner"] = identity.owner
+        result["installation"] = identity.installation
+      }
+      if let binding = state.session?.binding ?? state.snapshot?.binding {
+        result["space_id"] = binding.spaceId
+        result["child_id"] = binding.childId
+        result["generation"] = binding.generation
+      }
+      return result
+    }
+    // This account's taps only. A queue that can't be read throws, so the app never takes it for an empty one.
+    Function("pendingTaps") { (owner: String) -> [[String: Any]] in
+      try BabyCareStore.shared.pending(owner: owner).map { tap in
+        var row: [String: Any] = [
+          "id": tap.id, "kind": tap.kind.rawValue, "body": tap.body.foundation, "created_at": tap.createdAt,
+          "attempts": tap.attempts, "space_id": tap.spaceId, "child_id": tap.childId, "generation": tap.generation,
+        ]
+        if let recordId = tap.recordId { row["record_id"] = recordId }
+        if let lastError = tap.lastError { row["last_error"] = lastError }
+        return row
+      }
+    }
+    // Only the signed-in account's session sends from the app.
+    AsyncFunction("flushPending") { (owner: String) async -> [String: Any] in
+      let result = await BabyCareSyncClient.shared.flushPending(owner: owner)
+      if result.sent + result.dropped > 0 || result.reconnect { WidgetCenter.shared.reloadAllTimelines() }
+      return ["sent": result.sent, "dropped": result.dropped, "reconnect": result.reconnect, "remaining": result.remaining]
+    }
+    Function("purgeSpace") { (spaceId: String, keepGeneration: Int?, owner: String) -> Int in
+      let dropped = try BabyCareStore.shared.purge(spaceId: spaceId, keepGeneration: keepGeneration, owner: owner)
+      WidgetCenter.shared.reloadAllTimelines()
+      return dropped
+    }
+    // Another account's session, queue or taps go; true if anything did.
+    Function("evictForeign") { (owner: String) -> Bool in
+      let evicted = try BabyCareStore.shared.evictForeign(owner: owner)
+      if evicted { WidgetCenter.shared.reloadAllTimelines() }
+      return evicted
+    }
+    Function("dropSession") { (owner: String) in
+      try BabyCareStore.shared.dropSession(owner: owner)
+      WidgetCenter.shared.reloadAllTimelines()
+    }
+    Function("discardTaps") { (ids: [String], owner: String) -> Int in
+      let dropped = try BabyCareStore.shared.discard(ids, owner: owner)
+      if dropped > 0 { WidgetCenter.shared.reloadAllTimelines() }
+      return dropped
+    }
+    Function("clearSession") {
+      try BabyCareStore.shared.clearSession()
+      WidgetCenter.shared.reloadAllTimelines()
+    }
   }
 }

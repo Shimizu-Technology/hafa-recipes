@@ -98,6 +98,7 @@ import { heldRoutines } from "./routine-report";
 import { applyChanges, changePagesPerPass, removedFrom } from "./changes";
 import { forgetInvite } from "./family";
 import { nativePushDevice } from "./push-native";
+import { createCareWidget } from "./care-widget";
 import { refreshDue, refreshUpcoming, sendDismissals } from "./reminder-due";
 import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
@@ -191,6 +192,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
   ), [binding, sessionId]);
   const identityVault = useMemo(() => createVault(secret, "identity:" + binding, Crypto.randomUUID), [binding]);
   const pushDevice = useMemo(() => nativePushDevice(api, secret, binding, () => onlineRef.current, Crypto.randomUUID), [binding]);
+  // The care widgets' token and snapshot (care-widget.ts). The token is asked for as this account, for the widget's space.
+  const careWidget = useMemo(() => createCareWidget({
+    secret, account: binding, apiBase: configuration.apiBase, uuid: Crypto.randomUUID,
+    issue: (installation, to) => api.request("/care/credentials", "POST", { installation_id: installation, child_id: to.child_id }, { generation: to.generation, space_id: to.space_id }),
+    revoke: (installation) => api.request(`/care/credentials/${encodeURIComponent(installation)}`, "DELETE"),
+  }), [binding, api]),
+    care = useRef(careWidget);
+  care.current = careWidget;
   const [owner, setOwner] = useState(""),
     [state, setState] = useState<DeviceState>(emptyState),
     [ready, setReady] = useState(false),
@@ -400,7 +409,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
       if (!(await mergeBootstrap(fresh))) return;
       setError("");
       if (old !== undefined && old !== fresh.generation) await clearReminders(ownerRef.current);
-      if (fresh.active === false) return;
+      if (fresh.active === false) {
+        // Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot.
+        if (storageReady.current && !reauthenticating.current)
+          void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
+            () => current() && !closing.current && !deleting.current, new Date());
+        return;
+      }
       const lease = api.lease(), access = accessKey(fresh);
       const page = await api.records({ limit: 100 });
       const recent = page.items.filter((r) => r.kind !== "routine");
@@ -521,9 +536,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
     busy.current = true;
     setSyncing(true);
     let restoreAfterSync = false;
+    // Set once this pass's bootstrap answered and merged: only then do the widgets learn anything from it.
+    let confirmedAt: Date | null = null;
     try {
+      // Widget taps the extension still holds go first, every online pass (foreground, back online, the 15-second timer
+      // and Sync now), so a tap a 503 released is retried once the service is back, and the rows read below include it.
+      await care.current.flush(onlineRef.current, ownerRef.current);
       const latest = await api.bootstrap();
       if (!(await mergeBootstrap(latest))) return;
+      confirmedAt = new Date();
       if (alive.current) setError("");
       if (latest.active === false) return;
       if (latest.reminders?.push) {
@@ -950,6 +971,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
           if (current()) setError(messageFor(e));
         }
       }
+      // Whatever this pass merged, a family lost or a generation moved on included, the widgets follow it. A pass whose
+      // bootstrap failed publishes nothing from the cache, and the widget's snapshot ages out instead.
+      if (confirmedAt && current() && !closing.current && !deleting.current && !reauthenticating.current && storageReady.current)
+        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
+          () => current() && !closing.current && !deleting.current, confirmedAt);
       busy.current = false;
       if (alive.current) setSyncing(false);
       // Come back for anything still inside its Undo window, not only on the next 15-second pass.
@@ -984,6 +1010,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           await pushDevice.end();
           await revokeShareSession();
           clearPendingShares();
+          await care.current.clear();
           await clearReminders(cleaning);
           await clearFiles(cleaning);
           await createDeviceVault(secret, "data:" + cleaning + ":" + binding, Crypto.randomUUID).clear();
@@ -1005,6 +1032,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (!identity) throw Error("Connect once to open your private Baby account.");
         ownerRef.current = identity.id;
         setOwner(identity.id);
+        // Another account's widget state, left by a sign-in as someone else, goes now, offline or not.
+        void care.current.adopt(identity.id);
         vault.current = createDeviceVault(secret, "data:" + identity.id + ":" + binding, Crypto.randomUUID);
         const saved = await vault.current.read<DeviceState>();
         if (cancelled || !current()) return;
@@ -1024,6 +1053,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       } finally {
         initializing.current = false;
       }
+      // sync() sends what the extension queued before it reads the rows back.
       await funcs.current.sync();
     };
     initializer.current = initialize;
@@ -1035,6 +1065,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       const on = network.isConnected !== false && network.isInternetReachable !== false;
       onlineRef.current = on;
       setOnline(on);
+      // Back online: the sync sends the widget taps that waited first.
       if (on) void funcs.current.sync();
     });
     const timer = setInterval(() => {
@@ -1092,6 +1123,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     forgetInvite();
     await revokeShareSession();
     clearPendingShares();
+    // After her decision about unsent work, which counts widget taps too (careTapCount).
+    await care.current.clear();
     await clearReminders(ownerRef.current);
     await clearFiles(ownerRef.current);
     await vault.current?.clear();
@@ -1217,6 +1250,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await api.erase(g);
             removed = true;
             clearPendingShares();
+            // The widgets show none of the erased data, and their token goes with it.
+            await care.current.erase();
             await clearReminders(ownerRef.current);
             await clearFiles(ownerRef.current);
             await commit(() => emptyState());

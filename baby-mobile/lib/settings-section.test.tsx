@@ -20,6 +20,8 @@ vi.mock("@/components/tab-stack", () => ({ initials: (name: string) => name.slic
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/child-setup", () => ({ babyDetailLine() {} }));
+const care = vi.hoisted(() => ({ taps: 0 as number | null, owners: [] as string[] }));
+vi.mock("@/lib/care-widget", () => ({ careTapCount: (owner: string) => { care.owners.push(owner); return care.taps; } }));
 import Settings from "../app/settings";
 import PrivacyData from "../app/privacy-data";
 let view: ReactTestRenderer;
@@ -202,4 +204,30 @@ it.each([2, -1])("passes the share-removal warning to Delete account (%s)", asyn
   f.waiting = count; await open(<PrivacyData />);
   await act(async () => { await view.root.findAll(n => String(n.type) === "Button" && n.props.title === "Delete my entire Håfa account")[0].props.onPress(); });
   expect(f.confirmDelete).toHaveBeenCalledExactlyOnceWith(expect.any(Function), count < 0 ? "Any shares waiting on this phone will be removed." : "2 shares waiting here will be removed.");
+});
+it("counts widget taps that haven't sent as work to review before sign-out", async () => {
+  care.taps = 1; await open();
+  expect(rows().some((n) => n.props.title === "Saved changes & recovery")).toBe(true);
+  const before = f.signOut.mock.calls.length;
+  await act(async () => { await view.root.findAll(n => String(n.type) === "Button" && n.props.title === "Sign out")[0].props.onPress(); });
+  expect(f.signOut.mock.calls).toHaveLength(before);
+  expect(f.alert.mock.calls.at(-1)![0]).toBe("You have changes on this device");
+  expect(f.alert.mock.calls.at(-1)![2].some((b: any) => b.text === "Review changes")).toBe(true);
+  care.taps = 0;
+});
+it("says how many widget taps wait in the recovery row, not \"0 pending changes\"", async () => {
+  care.taps = 1; await open();
+  const detail = rows().find((n) => n.props.title === "Saved changes & recovery")!.props.detail;
+  expect(detail).toMatch(/^1 widget tap · /);
+  expect(detail).not.toContain("0 pending changes");
+  care.taps = 0;
+});
+it("warns at sign-out when the widget queue couldn't be checked, rather than counting it as empty", async () => {
+  care.taps = null; await open();
+  expect(rows().find((n) => n.props.title === "Saved changes & recovery")!.props.detail).toContain("couldn't check widget taps");
+  const before = f.signOut.mock.calls.length;
+  await act(async () => { await view.root.findAll(n => String(n.type) === "Button" && n.props.title === "Sign out")[0].props.onPress(); });
+  expect(f.signOut.mock.calls).toHaveLength(before);
+  expect(f.alert.mock.calls.at(-1)![1]).toContain("couldn't check widget taps");
+  care.taps = 0;
 });

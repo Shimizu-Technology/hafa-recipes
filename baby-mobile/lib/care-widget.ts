@@ -1,0 +1,430 @@
+import * as Native from "../modules/hafa-baby-care/src";
+import type { PendingCareTap } from "../modules/hafa-baby-care/src";
+import { ApiError } from "./api";
+import { careGlance, glanceChild, nextSide } from "./care-glance";
+import { newestFirst, runningFeed } from "./feed-reducer";
+import type { BabyRecord, Bootstrap, DeviceState } from "./models";
+import { accessConfirmed, holdsSpace } from "./family-access";
+import { spacesLive } from "./spaces";
+import { dayRange, recordDay } from "./tracker";
+import { storageKey, type SecretStorage } from "./vault";
+
+/**
+ * The care widgets' half in the app (design 2b–2d): the snapshot the Lock Screen reads, built from this phone's rows with
+ * the same rules as Today, and the care token behind it. The extension sends its own taps; the JS outbox never does.
+ */
+
+const day = 24 * 60 * 60_000;
+/** A token this close to its end is renewed on the next sync. Clerk sessions last a year now, so sign-in alone won't. */
+export const renewalWindow = 7 * day;
+/** A role or a flag that refused a token is asked again after this, or as soon as the binding changes. */
+export const refusalPause = day;
+/** After a token that couldn't be issued, written or used, the next try waits this long, doubling up to `backoffMax`. */
+export const backoffBase = 60_000;
+export const backoffMax = 60 * 60_000;
+/** An unchanged snapshot is written again after this, so its "as of" stays true without a write every 15-second sync. */
+export const republishAfter = 5 * 60_000;
+/** How long the app's own sync waits on the flush before it. A send that's still out finishes on its own. */
+export const flushWait = 5000;
+/** How long sign-out waits for a token request still out, so its revocation comes after the token, not before. */
+export const issueWait = 5000;
+/** One per phone, kept through sign-outs, as push's is: it's the phone the API binds the token to. */
+const installationKey = "hb.care.installation";
+
+export interface CareBinding { space_id: string; child_id: string; generation: number }
+export interface CareSnapshot {
+  as_of: string;
+  signed_in: true;
+  space_id: string;
+  child_id: string;
+  generation: number;
+  time_zone: string;
+  today_start: string;
+  next_midnight: string;
+  last_feed: { record_id: string; at: string; method: string | null; side: string | null; duration_minutes: number | null } | null;
+  next_side: "left" | "right" | null;
+  today: { feeds: number; total: number; wet: number; dirty: number; diapers: { at: string; type: string | null }[] };
+  running: {
+    record_id: string; kind: "feeding" | "sleep"; started_at: string; mine: boolean;
+    segments?: { side: string; started_at: string; ended_at: string | null }[]; current_side?: string;
+  }[];
+  show_child_name: boolean;
+  child_label: string;
+  /** When this sync's bootstrap confirmed she still has access. The widgets show only "Open Håfa Baby" a day after it. */
+  access_confirmed_at: string;
+}
+export interface IssuedCareToken { credential_id: string; token: string; space_id: string; child_id: string; generation: number; expires_at: string }
+interface Saved {
+  token?: CareBinding & { credential_id: string; expires_at: string };
+  refused?: CareBinding & { retry_after: string };
+  /** Tokens that failed in a row for this binding and account, and when the next may be asked for. */
+  failed?: CareBinding & { owner: string; attempts: number; retry_after: string };
+}
+type CareNative = Pick<typeof Native, "nativeCareAvailable" | "careSessionState" | "configureCareSession" | "publishCareSnapshot"
+  | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession" | "evictForeignCare">;
+
+const sameBinding = (a?: Partial<CareBinding> | null, b?: Partial<CareBinding> | null) =>
+  !!a && !!b && a.space_id === b.space_id && a.child_id === b.child_id && a.generation === b.generation;
+
+/** The baby the widget shows, Today's, in the space and generation its token is bound to. Null with nothing to show. */
+export function careBinding(state: Pick<DeviceState, "bootstrap" | "selectedChild">): CareBinding | null {
+  const bootstrap = state.bootstrap, child = glanceChild(state);
+  if (!bootstrap || bootstrap.active === false || !spacesLive(bootstrap) || !child) return null;
+  const space = bootstrap.spaces!.find((one) => one.id === (child.space_id ?? bootstrap.personal_space_id));
+  return space ? { space_id: space.id, child_id: child.id, generation: space.generation } : null;
+}
+
+/**
+ * Whether this phone may still hold a space's widget data and taps, by the same rule as sanitizeFamilyAccess
+ * (#920/#923): her account active, and the space held (`holdsSpace`). A token is bound to its space's generation, so a
+ * listed space at another generation is over too, the personal one included. Only asked once `accessConfirmed`.
+ */
+export const careSpaceLive = (bootstrap: Pick<Bootstrap, "active" | "spaces" | "personal_space_id">, space: string, generation: number) => {
+  if (bootstrap.active === false || !holdsSpace(bootstrap, space, generation)) return false;
+  const listed = bootstrap.spaces?.find((one) => one.id === space);
+  return !listed || listed.generation === generation;
+};
+
+/** The design's snapshot (2c) and nothing more: times, sides and counts, and the first name only with the setting on. */
+export function buildCareSnapshot(state: Pick<DeviceState, "bootstrap">, rows: BabyRecord[], binding: CareBinding,
+                                  options: { owner: string; now: Date; showChildName: boolean; confirmedAt: Date }): CareSnapshot {
+  const bootstrap = state.bootstrap!, zone = bootstrap.profile.timezone, { now } = options,
+    child = bootstrap.children.find((one) => one.id === binding.child_id),
+    glance = careGlance(rows, binding.child_id, now, zone),
+    { from, to } = dayRange(recordDay(now.toISOString(), zone), zone),
+    diapers = rows.filter((row) => row.kind === "diaper" && row.child_id === binding.child_id
+      && Date.parse(row.occurred_at) >= Date.parse(from) && Date.parse(row.occurred_at) < Date.parse(to)).sort(newestFirst),
+    feed = runningFeed(rows, binding.child_id, now),
+    // Still queued here is this phone's own.
+    mine = (row: BabyRecord) => row.created_by === undefined || row.created_by === options.owner,
+    last = glance.lastFeed,
+    running: CareSnapshot["running"] = [
+      ...glance.openSleeps.map((sleep) => ({ record_id: sleep.id, kind: "sleep" as const, started_at: sleep.occurred_at, mine: mine(sleep) })),
+      ...(feed ? [{
+        record_id: feed.record.id, kind: "feeding" as const, started_at: feed.started_at, mine: mine(feed.record),
+        segments: feed.segments.slice(-10).map((segment) => ({ side: segment.side, started_at: segment.started_at, ended_at: segment.ended_at ?? null })),
+        current_side: feed.segments[feed.segments.length - 1].side,
+      }] : []),
+    ].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at) || (a.record_id < b.record_id ? 1 : -1)).slice(0, 3);
+  return {
+    as_of: now.toISOString(),
+    signed_in: true,
+    ...binding,
+    time_zone: zone,
+    today_start: from,
+    next_midnight: to,
+    last_feed: last ? { record_id: last.id, at: last.occurred_at, method: last.data.method ?? null, side: last.data.side ?? null,
+      duration_minutes: last.data.duration_minutes ?? null } : null,
+    next_side: nextSide(rows, binding.child_id) ?? null,
+    today: { feeds: glance.feeds, ...glance.diapers, diapers: diapers.map((row) => ({ at: row.occurred_at, type: row.data.type ?? null })) },
+    running,
+    show_child_name: options.showChildName,
+    child_label: options.showChildName ? child?.name.trim().split(/\s+/)[0] ?? "" : "",
+    access_confirmed_at: options.confirmedAt.toISOString(),
+  };
+}
+
+/**
+ * Due with no token, a token for another binding, account or installation (another parent signed in on this phone), one
+ * the extension lost or holds a stranger to, or within the renewal window of its end.
+ */
+export function renewalDue(saved: Saved["token"], binding: CareBinding, session: Native.CareSessionState | null, now: Date,
+                           who: { owner: string; installation: string }) {
+  if (!saved || !sameBinding(saved, binding)) return true;
+  if (!session?.has_token || session.requires_reconnect || !sameBinding(session, binding)) return true;
+  if (session.owner !== who.owner || session.installation !== who.installation) return true;
+  return Date.parse(saved.expires_at) - now.getTime() <= renewalWindow;
+}
+
+/** What the sign-out warning and Sync & recovery count: widget taps the API hasn't confirmed. */
+export const careTapCount = (owner: string): number | null => {
+  if (!Native.nativeCareAvailable) return 0;
+  return Native.pendingCareTaps(owner)?.length ?? null;
+};
+
+
+/** "Wet diaper", "Feed started", "Switched sides": what a queued widget tap was, without its details. */
+export function careTapLabel(tap: Pick<PendingCareTap, "kind" | "body">) {
+  const body = tap.body as { kind?: string; data?: { type?: string }; action?: string };
+  if (tap.kind === "log") {
+    if (body.kind === "feeding") return "Feed started";
+    const type = body.data?.type;
+    return type === "both" ? "Wet and dirty diaper" : type === "dirty" ? "Dirty diaper" : "Wet diaper";
+  }
+  if (tap.kind === "feed_action") return body.action === "switch" ? "Switched sides" : "Feed finished";
+  return "Timer tap";
+}
+
+export interface CareWidgetEnvironment {
+  native?: CareNative;
+  secret: SecretStorage;
+  /** The account's storage binding: the token record is this account's on this phone. */
+  account: string;
+  apiBase: string;
+  issue: (installation: string, binding: CareBinding) => Promise<IssuedCareToken>;
+  revoke: (installation: string) => Promise<unknown>;
+  uuid: () => string;
+  now?: () => Date;
+}
+
+export function createCareWidget(env: CareWidgetEnvironment) {
+  const native = env.native ?? Native, key = storageKey("care:" + env.account), nameKey = storageKey("care-name:" + env.account),
+    clock = () => env.now?.() ?? new Date();
+  let chain: Promise<unknown> = Promise.resolve(), retired = false, published = { content: "", at: 0 },
+    // Moved by erase(): a publish that began before it writes nothing after it.
+    epoch = 0,
+    // A token request still out. Sign-out waits for it, so the revocation is the last thing the API hears.
+    issuing: Promise<unknown> | null = null,
+    // Tokens written so far: a late revocation for an old request is skipped once a newer one has been written.
+    configured = 0;
+  const readSaved = async (): Promise<Saved> => {
+    try { return JSON.parse((await env.secret.getItemAsync(key)) ?? "{}"); } catch { return {}; }
+  };
+  const writeSaved = (saved: Saved) => (saved.token || saved.refused || saved.failed ? env.secret.setItemAsync(key, JSON.stringify(saved)) : env.secret.deleteItemAsync(key));
+  async function installation() {
+    const held = await env.secret.getItemAsync(installationKey);
+    if (held) return held;
+    const made = env.uuid();
+    await env.secret.setItemAsync(installationKey, made);
+    return made;
+  }
+
+  /**
+   * #908 and #920's rule for what this phone holds: a family it's no longer in, or a generation that's over, keeps nothing.
+   * Its taps go, and the token and snapshot with them if they were for it. Unknown isn't out: with no spaces listed, nothing
+   * goes. Only `owner`'s session and taps are touched, and nothing after this publish stopped being current.
+   */
+  async function purgeLost(bootstrap: Bootstrap, owner: string, live: () => boolean) {
+    const saved = await readSaved();
+    // Another account configured, or erase or sign-out happened, while that was read: none of theirs is purged here.
+    if (!live()) return;
+    const state = native.careSessionState(), session = state?.owner === owner ? state : null, taps = native.pendingCareTaps(owner),
+      held = new Map<string, number[]>(), children = new Set(bootstrap.children.map((child) => child.id));
+    // The queue couldn't be read: nothing is purged this time, rather than purging on a guess.
+    if (taps === null) return;
+    const hold = (space?: string, generation?: number) => {
+      if (space && generation !== undefined) held.set(space, [...(held.get(space) ?? []), generation]);
+    };
+    hold(saved.token?.space_id, saved.token?.generation);
+    hold(session?.space_id, session?.generation);
+    for (const tap of taps) hold(tap.space_id, tap.generation);
+    for (const [space, generations] of held) {
+      if (generations.every((generation) => careSpaceLive(bootstrap, space, generation))) continue;
+      const live = bootstrap.active === false ? undefined : bootstrap.spaces?.find((one) => one.id === space)?.generation;
+      native.purgeCareSpace(space, live, owner);
+    }
+    // A baby removed from a space that's still here: its taps would be refused, and wait forever otherwise.
+    const gone = (native.pendingCareTaps(owner) ?? []).filter((tap) => !children.has(tap.child_id)).map((tap) => tap.id);
+    if (gone.length) native.discardCareTaps(gone, owner);
+    // The widget's own baby removed: its snapshot and token go, so nothing of that baby stays on the Lock Screen.
+    if (session?.child_id && careSpaceLive(bootstrap, session.space_id!, session.generation!) && !children.has(session.child_id))
+      native.dropCareSession(owner);
+    if (saved.token && (!careSpaceLive(bootstrap, saved.token.space_id, saved.token.generation) || !children.has(saved.token.child_id))) {
+      if (!live()) return;
+      // The API revoked it already when the membership ended, the generation moved or the baby went. Saying so again
+      // costs nothing.
+      await env.revoke(await installation()).catch(() => undefined);
+      await writeSaved({});
+    }
+  }
+
+  /**
+   * Another account's widget state on this phone (a sign-in as someone else without a sign-out): its session, snapshot,
+   * token and taps go before anything else, and this installation's credential is revoked as this account. `owner`'s own
+   * state is left as it is, so signing back in as the same person keeps everything.
+   */
+  async function adopt(owner: string) {
+    if (!native.nativeCareAvailable || retired || !owner) return;
+    let evicted = false;
+    try { evicted = native.evictForeignCare(owner); } catch { return; }
+    // The API revokes by installation for the signed-in person only; the other account's token is gone from this phone
+    // and expires on its own (its own sign-out or account deletion revokes it on the server).
+    if (evicted) await env.revoke(await installation()).catch(() => undefined);
+  }
+
+  async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null, started: number) {
+    const live = () => !retired && epoch === started && alive();
+    // Before any early return: nothing of another account's survives a sync by this one, however that sync ends.
+    if (!live()) return;
+    await adopt(owner);
+    if (!confirmedAt || !live()) return;
+    const bootstrap = state.bootstrap;
+    // Unknown is never loss: with no confirmed spaces (#923's rule), nothing is purged, issued or published.
+    if (!native.nativeCareAvailable || retired || !bootstrap || !owner || !accessConfirmed(bootstrap)) return;
+    await purgeLost(bootstrap, owner, live);
+    const binding = careBinding(state);
+    if (!binding || !live()) return;
+    let session = native.careSessionState();
+    // Another baby, in this space or another she still holds: the first one's taps go first, under the token they were
+    // queued with. While they can't go, the widget waits rather than stranding them behind another baby's token.
+    const previous = session?.has_token && session.owner === owner && session.space_id && session.child_id && session.generation !== undefined
+      ? { space_id: session.space_id, child_id: session.child_id, generation: session.generation } : null;
+    if (previous && !sameBinding(previous, binding) && careSpaceLive(bootstrap, previous.space_id, previous.generation)
+      && bootstrap.children.some((child) => child.id === previous.child_id)) {
+      const waiting = () => (native.pendingCareTaps(owner) ?? []).some((tap) => sameBinding(tap, previous));
+      if (waiting()) await native.flushCareTaps(owner).catch(() => null);
+      if (waiting() || !live()) return;
+    }
+    const now = clock(), saved = await readSaved(),
+      snapshot = buildCareSnapshot(state, rows, binding, { owner, now, confirmedAt, showChildName: (await env.secret.getItemAsync(nameKey)) === "on" }),
+      phone = await installation(),
+      // "As of" and the confirmation move every sync; only a change in what the widget shows writes before republishAfter.
+      { as_of: _, access_confirmed_at: __, ...content } = snapshot, contentKey = JSON.stringify(content),
+      // A failure streak counts only for this baby and this account; another one starts afresh.
+      failed = sameBinding(saved.failed, binding) && saved.failed!.owner === owner ? saved.failed : undefined;
+    // Signed out, erased, or another account while those were read: no token is asked for, and nothing is written.
+    if (!live()) return;
+    const failing = async () => {
+      if (!live()) return;
+      const attempts = (failed?.attempts ?? 0) + 1,
+        wait = Math.min(backoffBase * 2 ** (attempts - 1), backoffMax);
+      const current = await readSaved();
+      if (!live()) return;
+      await writeSaved({ ...current, failed: { ...binding, owner, attempts, retry_after: new Date(now.getTime() + wait).toISOString() } });
+    };
+    /** `unhealthy`: a token is asked for because the one on this phone isn't working, which counts toward the backoff. */
+    const issue = async (unhealthy: boolean) => {
+      if (sameBinding(saved.refused, binding) && Date.parse(saved.refused!.retry_after) > now.getTime()) return;
+      if (failed && Date.parse(failed.retry_after) > now.getTime()) return;
+      let issued: IssuedCareToken;
+      try {
+        const request = env.issue(phone, binding);
+        issuing = request;
+        try { issued = await request; } finally { if (issuing === request) issuing = null; }
+      } catch (failure) {
+        if (!live()) return;
+        // This role can't use widgets, or the flag is off: asked again tomorrow, or with a new binding. Offline asks next
+        // sync. Anything else the API says (429, 5xx, 400, 422) backs off.
+        if (failure instanceof ApiError && !failure.local && [403, 404, 409].includes(failure.status))
+          await writeSaved({ ...saved, refused: { ...binding, retry_after: new Date(now.getTime() + refusalPause).toISOString() } });
+        else if (failure instanceof ApiError && (failure.local || failure.status === 0)) { /* Offline: asked again next sync, no backoff. */ }
+        else await failing();
+        return;
+      }
+      // Signed out, erased, or the account changed while the request was out: nothing is written for it.
+      if (!live() || !sameBinding(issued, binding)) return;
+      try {
+        native.configureCareSession(issued.token, env.apiBase, snapshot, owner, phone);
+      } catch {
+        await failing();
+        return;
+      }
+      configured++;
+      // Just written: the same content isn't published again inside republishAfter.
+      published = { content: contentKey, at: now.getTime() };
+      await writeSaved({ token: { ...binding, credential_id: issued.credential_id, expires_at: issued.expires_at } });
+      if (unhealthy) await failing();
+    };
+    // Read again just before deciding: the flush above may have changed it.
+    session = native.careSessionState();
+    if (renewalDue(saved.token, binding, session, now, { owner, installation: phone })) {
+      // Due though this baby's token is current: the one on this phone isn't usable (another account's, a stranger, refused).
+      const unhealthy = !!saved.token && sameBinding(saved.token, binding) && Date.parse(saved.token.expires_at) - now.getTime() > renewalWindow;
+      return issue(unhealthy);
+    }
+    if (!sameBinding(session, binding) || (contentKey === published.content && now.getTime() - published.at < republishAfter)) return;
+    if (!live()) return;
+    if (native.publishCareSnapshot(snapshot, owner, phone)) {
+      published = { content: contentKey, at: now.getTime() };
+      // It works: the next failure starts the backoff from the beginning.
+      if (saved.failed) {
+        const current = await readSaved();
+        if (live()) await writeSaved({ ...current, failed: undefined });
+      }
+    }
+    // Refused: the native session isn't this account's, installation's or token's after all. A new token fixes it, at
+    // most as often as the backoff allows.
+    else return issue(true);
+  }
+
+  /**
+   * Sign-out and erase share this: the snapshot, taps and token go at once, then the revocation. A token request still
+   * out is waited for (up to `issueWait`) so the API never issues one after it heard the revocation; one that takes
+   * longer is revoked again once it answers.
+   */
+  async function wipe() {
+    const pending = issuing, written = configured;
+    let saved: Saved = {}, failure: unknown;
+    try { saved = await readSaved(); } catch { /* Revoke anyway below: a token may exist. */ }
+    const had = !!saved.token || !!native.careSessionState()?.has_token || !!pending;
+    // The server revocation runs even if local cleanup fails part-way; the local failure is still reported after it.
+    try { native.clearCareSession(); } catch (error) { failure = error; }
+    published = { content: "", at: 0 };
+    try { await env.secret.deleteItemAsync(key); } catch (error) { failure ??= error; }
+    if (had) {
+      let late = false;
+      if (pending) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        late = await Promise.race([pending.then(() => false, () => false), new Promise<boolean>((done) => { timer = setTimeout(() => done(true), issueWait); })])
+          .finally(() => clearTimeout(timer));
+      }
+      const phone = await installation(), revoke = () => env.revoke(phone).catch(() => undefined);
+      await revoke();
+      // The API revokes by installation only, so a late DELETE landing after a newer token's POST would revoke that one.
+      // It goes into the publish chain, so the next token request waits for it; and it's skipped if a newer token was
+      // written or asked for meanwhile (that renewal rotated the old secret already).
+      if (late) chain = chain.catch(() => undefined).then(async () => {
+        await pending!.then(() => undefined, () => undefined);
+        // Checked when its turn comes, after every publish queued before it.
+        if (configured === written && !issuing) await revoke();
+      });
+    }
+    if (failure) throw failure;
+  }
+
+  return {
+    /**
+     * After a sync whose bootstrap succeeded (`confirmedAt`): purge what this phone lost, renew the token if due, and publish
+     * the snapshot. One at a time. A sync that couldn't reach the API passes null and changes nothing: not knowing isn't
+     * a loss, and a cached state isn't proof of access, so the snapshot ages until the widget says "Open Håfa Baby".
+     */
+    publish(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null) {
+      // Taken now, not when its turn comes: a publish queued before an erase writes nothing after it.
+      const at = epoch;
+      const next = chain.catch(() => undefined).then(() => reconcile(state, rows, owner, alive, confirmedAt, at));
+      chain = next;
+      return next.catch(() => undefined);
+    },
+    /**
+     * On becoming active, before the app's own sync, so the synced rows include what the extension sent. Offline, the sync
+     * doesn't wait on it at all; the app flushes again when it's back online.
+     */
+    flush: (online: boolean, owner: string) => {
+      // Only the signed-in account's session sends (checked natively under the lock too).
+      if (!native.nativeCareAvailable || retired || !online || !owner) return Promise.resolve(null);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return Promise.race([native.flushCareTaps(owner).catch(() => null), new Promise<null>((done) => { timer = setTimeout(() => done(null), flushWait); })])
+        .finally(() => clearTimeout(timer));
+    },
+    /**
+     * Sign-out, after her decision about unsent work: the snapshot, token and taps go at once, then the revocation. A
+     * publish still in flight sees `retired` and writes nothing. A token request still out is waited for (up to
+     * `issueWait`) before revoking, so the API never issues a token after it heard the revocation; one that takes longer is
+     * revoked again once it answers.
+     */
+    /** As soon as the signed-in account is known (opening, offline too): another account's widget state goes. */
+    adopt: (owner: string) => {
+      const next = chain.catch(() => undefined).then(() => adopt(owner));
+      chain = next;
+      return next.catch(() => undefined);
+    },
+    async clear() {
+      retired = true;
+      if (!native.nativeCareAvailable) return;
+      await wipe();
+    },
+    /**
+     * Erasing her Baby data: the widget's snapshot, taps and token go, and the token is revoked. Unlike sign-out the account
+     * stays, so the next sync after she starts again issues a new token. A publish already under way writes nothing.
+     */
+    async erase() {
+      epoch++;
+      if (!native.nativeCareAvailable) return;
+      await wipe();
+    },
+    /** M6's Settings row: "Show baby's name on Lock Screen and widgets", off unless she turns it on, per phone. */
+    showChildName: async () => (await env.secret.getItemAsync(nameKey)) === "on",
+    setShowChildName: (on: boolean) => (on ? env.secret.setItemAsync(nameKey, "on") : env.secret.deleteItemAsync(nameKey)),
+  };
+}
+export type CareWidget = ReturnType<typeof createCareWidget>;

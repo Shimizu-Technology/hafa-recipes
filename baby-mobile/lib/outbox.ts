@@ -495,6 +495,8 @@ export function sendHeldToFamily(state: DeviceState, id: string): DeviceState {
   return { ...state, heldDrafts: state.heldDrafts!.filter((one) => one.id !== id), outbox: [...state.outbox, save, ...(held.followups ?? []).map(retryMutation)] };
 }
 export const deviceWorkCount = (state: Pick<DeviceState, "outbox" | "heldDrafts">) => state.outbox.length + (state.heldDrafts?.length ?? 0);
+/** "2 widget taps", "couldn't check widget taps" (the queue couldn't be read), or nothing, for the recovery summaries. */
+export const widgetTapSummary = (count: number | null) => (count === null ? "couldn't check widget taps" : count ? `${count} widget ${count === 1 ? "tap" : "taps"}` : "");
 export const recoverySummary = (state: Pick<DeviceState, "outbox" | "heldDrafts">) => [state.outbox.length || !state.heldDrafts?.length ? pendingChanges(state.outbox.length) : "", state.heldDrafts?.length ? `${state.heldDrafts.length} unfinished draft${state.heldDrafts.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
 export const heldDraftWarning = (count = 0) => count ? `This also removes ${count} later saved ${count === 1 ? "change" : "changes"} that depended on this draft. Export a text backup first if you need them.` : "Other drafts stay here.";
 export function shouldRetry(status: number) {
