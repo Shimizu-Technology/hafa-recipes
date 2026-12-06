@@ -15,7 +15,7 @@ vi.mock("expo-crypto", () => ({ randomUUID: () => "copy-id" }));
 vi.mock("expo-sharing", () => ({ shareAsync: native.share, isAvailableAsync: async () => true }));
 vi.mock("expo-print", () => ({ printToFileAsync: native.print }));
 import { readdirSync, readFileSync } from "node:fs";
-import { clearFiles, directory, exportDeviceBackup, exportOnePagePdf, openAttachment, preserveFile, uploadFile } from "./files";
+import { clearFiles, directory, exportDeviceBackup, exportFile, exportOnePagePdf, openAttachment, preserveFile, uploadFile } from "./files";
 
 it("writes nothing if family access is purged while preparing the backup directory", async () => {
   let finishDirectory!: () => void;
@@ -49,12 +49,44 @@ it("deletes a backup whose family role changed during the file write", async () 
   expect(native.share).not.toHaveBeenCalled();
 });
 
+describe("sharing a server export", () => {
+  const family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 } as const;
+  const phone = () => ({ bootstrap: { active: true, spaces: [family], children: [] }, records: [], drafts: {}, outbox: [], imports: [] }) as unknown as DeviceState;
+  beforeEach(() => { native.write.mockReset().mockResolvedValue(undefined); native.share.mockReset().mockResolvedValue(undefined); native.remove.mockReset().mockResolvedValue(undefined); });
+  it("writes and shares nothing when the family is purged while the server data loads", async () => {
+    let state = phone(), loaded!: (value: unknown) => void;
+    const exporting = exportFile(() => new Promise((resolve) => { loaded = resolve; }), () => state, "owner");
+    state = { ...state, bootstrap: { ...state.bootstrap!, spaces: [] } };
+    loaded({ records: ["Family note"] });
+    await expect(exporting).rejects.toThrow("Access changed");
+    expect(native.write).not.toHaveBeenCalled();
+    expect(native.share).not.toHaveBeenCalled();
+  });
+  it("deletes the file, unshared, when her role changes while it's written", async () => {
+    let state = phone(), written!: () => void;
+    native.write.mockImplementationOnce(() => new Promise<void>((resolve) => { written = resolve; }));
+    const exporting = exportFile(async () => ({ records: ["Family note"] }), () => state, "owner");
+    await vi.waitFor(() => expect(native.write).toHaveBeenCalled());
+    state = { ...state, bootstrap: { ...state.bootstrap!, spaces: [{ ...family, role: "caregiver" }] } };
+    written();
+    await expect(exporting).rejects.toThrow("Access changed");
+    expect(native.remove).toHaveBeenCalledWith(native.write.mock.calls[0][0], { idempotent: true });
+    expect(native.share).not.toHaveBeenCalled();
+  });
+  it("shares what loaded when access holds", async () => {
+    const state = phone();
+    await exportFile(async () => ({ records: [] }), () => state, "owner");
+    expect(native.share).toHaveBeenCalledTimes(1);
+    expect(native.remove).toHaveBeenCalledWith(native.share.mock.calls[0][0], { idempotent: true });
+  });
+});
+
 describe("sharing a one-page PDF", () => {
   beforeEach(() => { native.print.mockReset(); native.move.mockReset(); native.remove.mockReset().mockResolvedValue(undefined); native.share.mockReset().mockResolvedValue(undefined); });
   it("gives up detail, level by level, until the page fits, and shares only that one", async () => {
     native.print.mockResolvedValueOnce({ uri: "file:///cache/a.pdf", numberOfPages: 2 }).mockResolvedValueOnce({ uri: "file:///cache/b.pdf", numberOfPages: 1 });
     const html = vi.fn((level: number) => `level ${level}`);
-    await expect(exportOnePagePdf(html, 3, "owner", "s.pdf")).resolves.toEqual({ level: 1, fits: true });
+    await expect(exportOnePagePdf(html, 3, "owner", "s.pdf", () => {})).resolves.toEqual({ level: 1, fits: true });
     expect(html.mock.calls.map(([level]) => level)).toEqual([0, 1]);
     expect(native.share).toHaveBeenCalledTimes(1);
     expect(native.share.mock.calls[0][1]).toEqual({ mimeType: "application/pdf", UTI: "com.adobe.pdf" });
@@ -62,7 +94,7 @@ describe("sharing a one-page PDF", () => {
   });
   it("shares nothing when even the last level runs over, and keeps none of the tries", async () => {
     native.print.mockResolvedValueOnce({ uri: "file:///cache/a.pdf", numberOfPages: 2 }).mockResolvedValueOnce({ uri: "file:///cache/b.pdf", numberOfPages: 2 });
-    await expect(exportOnePagePdf(() => "x", 1, "owner", "s.pdf")).resolves.toEqual({ level: 1, fits: false });
+    await expect(exportOnePagePdf(() => "x", 1, "owner", "s.pdf", () => {})).resolves.toEqual({ level: 1, fits: false });
     expect(native.share).not.toHaveBeenCalled();
     expect(native.move).not.toHaveBeenCalled();
     for (const uri of ["file:///cache/a.pdf", "file:///cache/b.pdf"]) expect(native.remove).toHaveBeenCalledWith(uri, { idempotent: true });
@@ -70,7 +102,7 @@ describe("sharing a one-page PDF", () => {
   it("leaves nothing in the print cache when the move fails", async () => {
     native.print.mockResolvedValue({ uri: "file:///cache/a.pdf", numberOfPages: 1 });
     native.move.mockRejectedValue(Error("disk full"));
-    await expect(exportOnePagePdf(() => "x", 0, "owner", "s.pdf")).rejects.toThrow("disk full");
+    await expect(exportOnePagePdf(() => "x", 0, "owner", "s.pdf", () => {})).rejects.toThrow("disk full");
     expect(native.remove).toHaveBeenCalledWith("file:///cache/a.pdf", { idempotent: true });
     expect(native.remove.mock.calls.some(([uri]) => String(uri).endsWith("s.pdf"))).toBe(true);
     expect(native.share).not.toHaveBeenCalled();
@@ -79,13 +111,33 @@ describe("sharing a one-page PDF", () => {
     native.print.mockResolvedValue({ uri: "file:///cache/a.pdf", numberOfPages: 1 });
     native.share.mockRejectedValue(Error("cancelled"));
     native.remove.mockImplementation(async (uri: string) => { if (uri.endsWith("a.pdf")) throw Error("locked"); });
-    await expect(exportOnePagePdf(() => "x", 0, "owner", "s.pdf")).rejects.toThrow("cancelled");
+    await expect(exportOnePagePdf(() => "x", 0, "owner", "s.pdf", () => {})).rejects.toThrow("cancelled");
+    expect(native.remove.mock.calls.some(([uri]) => String(uri).endsWith("s.pdf"))).toBe(true);
+  });
+  it("shares nothing, and keeps no copy, when access changes while it prints", async () => {
+    let changed = false, printed!: () => void;
+    native.print.mockImplementationOnce(() => new Promise((resolve) => { printed = () => resolve({ uri: "file:///cache/a.pdf", numberOfPages: 1 }); }));
+    const sharing = exportOnePagePdf(() => "x", 0, "owner", "s.pdf", () => { if (changed) throw Error("Access changed, so nothing was shared. Try again."); });
+    await vi.waitFor(() => expect(native.print).toHaveBeenCalled());
+    changed = true;
+    printed();
+    await expect(sharing).rejects.toThrow("Access changed");
+    expect(native.share).not.toHaveBeenCalled();
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/a.pdf", { idempotent: true });
+    expect(native.remove.mock.calls.some(([uri]) => String(uri).endsWith("s.pdf"))).toBe(true);
+  });
+  it("checks access once more after the move, right before sharing", async () => {
+    native.print.mockResolvedValue({ uri: "file:///cache/a.pdf", numberOfPages: 1 });
+    let moved = false;
+    native.move.mockImplementation(async () => { moved = true; });
+    await expect(exportOnePagePdf(() => "x", 0, "owner", "s.pdf", () => { if (moved) throw Error("Access changed"); })).rejects.toThrow("Access changed");
+    expect(native.share).not.toHaveBeenCalled();
     expect(native.remove.mock.calls.some(([uri]) => String(uri).endsWith("s.pdf"))).toBe(true);
   });
   it("keeps no private copy, even when sharing fails", async () => {
     native.print.mockResolvedValue({ uri: "file:///cache/a.pdf", numberOfPages: 1 });
     native.share.mockRejectedValue(Error("cancelled"));
-    await expect(exportOnePagePdf(() => "x", 0, "owner", "s.pdf")).rejects.toThrow("cancelled");
+    await expect(exportOnePagePdf(() => "x", 0, "owner", "s.pdf", () => {})).rejects.toThrow("cancelled");
     expect(native.remove.mock.calls.at(-1)![0]).toContain("s.pdf");
   });
 });

@@ -5,7 +5,7 @@ import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import type { BabyApi, Fence } from "./api";
-import { backupState } from "./family-access";
+import { accessFence, backupState } from "./family-access";
 import type { DeviceState, LocalFile } from "./models";
 import { storageKey } from "./vault";
 import { fileExtension, supportedFileMime } from "./file-type";
@@ -110,18 +110,17 @@ export async function openAttachment(
     await removeLocal(owner, target);
   }
 }
-export function exportFile(value: unknown, owner: string) {
-  return writeExport(() => value, owner);
+/** Server data, fenced from the tap: access that changes while it loads or writes shares nothing. */
+export async function exportFile(load: () => Promise<unknown>, readState: () => DeviceState, owner: string) {
+  const check = accessFence(readState);
+  const value = await load();
+  return writeExport(() => {
+    check();
+    return value;
+  }, owner, check);
 }
 export function exportDeviceBackup(readState: () => DeviceState, owner: string) {
-  const access = ({ bootstrap }: DeviceState) => JSON.stringify([
-    bootstrap?.active, bootstrap?.personal_space_id, bootstrap?.generation,
-    bootstrap?.spaces?.map(({ id, kind, role, generation, access_version }) => [id, kind, role, generation, access_version]).sort(),
-  ]);
-  const before = access(readState());
-  const check = (state = readState()) => {
-    if (access(state) !== before) throw Error("Access changed. Try exporting again.");
-  };
+  const check = accessFence(readState);
   return writeExport(() => {
     const state = readState();
     check(state);
@@ -132,21 +131,24 @@ export function exportDeviceBackup(readState: () => DeviceState, owner: string) 
     };
   }, owner, check);
 }
-async function writeExport(value: () => unknown, owner: string, check?: () => void) {
+async function writeExport(value: () => unknown, owner: string, check: () => void) {
   if (Platform.OS === "web") throw Error("Export your private data from the iPhone or Android app.");
   await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
   const json = JSON.stringify(value(), null, 2);
-  const target = directory(owner) + (check ? `hafa-baby-export-${Crypto.randomUUID()}.json` : "hafa-baby-export.json");
+  const target = directory(owner) + `hafa-baby-export-${Crypto.randomUUID()}.json`;
   try {
     await FileSystem.writeAsStringAsync(target, json);
-    check?.();
+    check();
     await Sharing.shareAsync(target, { mimeType: "application/json", UTI: "public.json" });
   } finally {
     await removeLocal(owner, target);
   }
 }
-/** Prints each level in turn until it fits one page and shares that. One that never fits isn't shared. Keeps no copy of any try. */
-export async function exportOnePagePdf(html: (level: number) => string, lastLevel: number, owner: string, name: string) {
+/**
+ * Prints each level in turn until it fits one page and shares that. One that never fits isn't shared. Keeps no copy of any try.
+ * `check` throws when access changed since the tap; it runs after each file write and right before sharing.
+ */
+export async function exportOnePagePdf(html: (level: number) => string, lastLevel: number, owner: string, name: string, check: () => void) {
   if (Platform.OS === "web") throw Error("Share your summary from the installed app.");
   await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
   const target = directory(owner) + name, printed: string[] = [];
@@ -155,6 +157,7 @@ export async function exportOnePagePdf(html: (level: number) => string, lastLeve
     for (;;) {
       const page = await Print.printToFileAsync({ html: html(level), width: 612, height: 792, margins: { top: 36, bottom: 36, left: 36, right: 36 } });
       printed.push(page.uri);
+      check();
       if (page.numberOfPages > 1) {
         if (level === lastLevel) return { level, fits: false };
         level++;
@@ -162,6 +165,7 @@ export async function exportOnePagePdf(html: (level: number) => string, lastLeve
       }
       await FileSystem.deleteAsync(target, { idempotent: true });
       await FileSystem.moveAsync({ from: page.uri, to: target });
+      check();
       await Sharing.shareAsync(target, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
       return { level, fits: true };
     }

@@ -43,6 +43,17 @@ export function holdsSpace(bootstrap: Pick<Bootstrap, "personal_space_id" | "spa
   return !!family && (generation === undefined || family.generation === generation);
 }
 
+/** Holds the access she had when she tapped Export. A check throws if her spaces, generations, access versions or role changed since. */
+export function accessFence(readState: () => DeviceState) {
+  const access = ({ bootstrap }: DeviceState) => JSON.stringify([
+    bootstrap?.active, bootstrap?.personal_space_id, bootstrap?.generation,
+    bootstrap?.spaces?.map(({ id, kind, role, generation, access_version }) => [id, kind, role, generation, access_version]).sort(),
+  ]);
+  const before = access(readState());
+  return (state = readState()) => {
+    if (access(state) !== before) throw Error("Access changed, so nothing was shared. Try again.");
+  };
+}
 /** Filter the proposed state before any caller can publish or persist it. */
 export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptions): DeviceState {
   const { bootstrap, feedTimer, organizeRun, ...rest } = state;
@@ -125,7 +136,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   const keepsReminder = (row: { space_id?: string }) =>
     held(row.space_id, row.space_id ? previouslyHeld.get(row.space_id)?.generation : undefined);
 
-  return purgeUnheldContacts({
+  return purgeUnheldContacts(withoutParentOnly({
     ...rest,
     ...(bootstrap ? { bootstrap: { ...bootstrap, children } } : {}),
     records: state.records.filter(keeps),
@@ -144,7 +155,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(feedTimer && keepsChild(feedTimer.child_id) ? { feedTimer } : {}),
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter(keepsReminder) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter(keepsReminder) } : {}),
-  });
+  }));
 }
 
 function stripVisitData(data: RecordData): RecordData {
@@ -176,85 +187,93 @@ function redactCaregiverDraft(draft: EditorDraft, caregiverSpaces: ReadonlySet<s
   return redacted;
 }
 
+/**
+ * A caregiver's view of each family she's a caregiver in: care kinds only, visits without their private fields, and none of
+ * a parent's visit defaults, news, baby drafts or reminders. Only a listed role decides it, so an unknown one keeps everything.
+ */
+function withoutParentOnly(state: DeviceState): DeviceState {
+  const caregiverSpaces = new Set(familySpaces(state.bootstrap).filter((space) => space.role === "caregiver").map((space) => space.id));
+  if (!caregiverSpaces.size) return state;
+  const { bootstrap, heldDrafts, visitDefaults, pendingNews, childDrafts, dueReminders, upcomingReminders } = state;
+  const childSpaces = new Map((bootstrap?.children ?? []).map((child) => [child.id, child.space_id]));
+  const recordSpaces = new Map(state.records.map((row) => [row.id, row.space_id]));
+  const inCaregiverSpace = (space?: string | null) => !!space && caregiverSpaces.has(space);
+  const caregiverKeepsKind = (kind: Kind, space?: string | null) => !inCaregiverSpace(space) || caregiverCanWrite(kind);
+  const caregiverKeepsImport = (job: ImportJob) =>
+    !inCaregiverSpace(job.space_id) && !inCaregiverSpace(job.baseline?.space_id) &&
+    !(job.record_id && inCaregiverSpace(recordSpaces.get(job.record_id)));
+  const caregiverKeepsMutation = (m: Mutation) => {
+    const space = m.space_id ?? m.left_space;
+    if (m.type === "import") {
+      return !inCaregiverSpace(space) && !inCaregiverSpace(m.baseline?.space_id) &&
+        !(m.record_id && inCaregiverSpace(recordSpaces.get(m.record_id)));
+    }
+    if (m.type === "save" || m.type === "delete") {
+      return caregiverKeepsKind(m.record.kind, space ?? m.record.space_id) && caregiverKeepsKind(m.record.kind, m.record.space_id) &&
+        caregiverKeepsKind(m.record.kind, m.left_space);
+    }
+    return true;
+  };
+  const redactMutation = (m: Mutation): Mutation => {
+    const space = m.space_id ?? m.left_space;
+    if (m.type === "save") return { ...m, record: redactCaregiverVisit(m.record, caregiverSpaces, space ?? m.record.space_id) };
+    if (m.type === "delete") return { ...m, record: redactCaregiverVisit(m.record, caregiverSpaces, space ?? m.record.space_id) };
+    if (m.type === "event_split") {
+      return {
+        ...m,
+        series: redactCaregiverVisit(m.series, caregiverSpaces, space ?? m.series.space_id),
+        event: redactCaregiverVisit(m.event, caregiverSpaces, space ?? m.event.space_id),
+      };
+    }
+    return m;
+  };
+  // A change queued after one that goes, goes with it.
+  const dropped = new Set<string>();
+  const outbox = state.outbox.filter((m) => {
+    if (caregiverKeepsMutation(m) && !("base" in m && m.base?.after.some((id) => dropped.has(id)))) return true;
+    dropped.add(m.id);
+    return false;
+  });
+  const caregiverHearsReminder = (item: { kind: string; space_id?: string }) => !inCaregiverSpace(item.space_id) || stillHers(bootstrap, item);
+
+  return {
+    ...state,
+    records: state.records
+      .filter((row) => caregiverKeepsKind(row.kind, row.space_id))
+      .map((row) => redactCaregiverVisit(row, caregiverSpaces)),
+    drafts: Object.fromEntries(
+      Object.entries(state.drafts)
+        .filter(([, draft]) => caregiverKeepsKind(draft.kind, draft.space_id ?? recordSpaces.get(draft.id)))
+        .map(([slot, draft]) => [slot, redactCaregiverDraft(draft, caregiverSpaces, draft.space_id ?? recordSpaces.get(draft.id))]),
+    ),
+    ...(heldDrafts ? { heldDrafts: heldDrafts
+      .filter((held) => caregiverKeepsKind(held.draft.kind, held.draft.space_id ?? recordSpaces.get(held.draft.id)) && (held.followups ?? []).every(caregiverKeepsMutation))
+      .map((held) => ({
+        ...held,
+        draft: redactCaregiverDraft(held.draft, caregiverSpaces, held.draft.space_id ?? recordSpaces.get(held.draft.id)),
+        ...(held.followups ? { followups: held.followups.map(redactMutation) } : {}),
+      })) } : {}),
+    outbox: outbox.map(redactMutation),
+    imports: state.imports.filter(caregiverKeepsImport),
+    ...(visitDefaults ? { visitDefaults: Object.fromEntries(Object.entries(visitDefaults).filter(([key]) => {
+      const separator = key.lastIndexOf(":"), space = separator > 0 ? key.slice(0, separator) : key;
+      return !inCaregiverSpace(space);
+    })) } : {}),
+    ...(pendingNews ? { pendingNews: pendingNews.filter((item) => !inCaregiverSpace(childSpaces.get(item.child_id))) } : {}),
+    ...(childDrafts ? { childDrafts: Object.fromEntries(Object.entries(childDrafts).filter(([id]) => !inCaregiverSpace(childSpaces.get(id)))) } : {}),
+    ...(dueReminders ? { dueReminders: dueReminders.filter(caregiverHearsReminder) } : {}),
+    ...(upcomingReminders ? { upcomingReminders: upcomingReminders.filter(caregiverHearsReminder) } : {}),
+  };
+}
+
 /** Text backup fields are opt-in. Device bookkeeping and future fields stay out. */
 export function backupState(state: DeviceState) {
   const clean = sanitizeFamilyAccess(state, { strict: true });
-  const caregiverSpaces = new Set(familySpaces(clean.bootstrap).filter((space) => space.role === "caregiver").map((space) => space.id));
-  const { bootstrap, medicineChecks, feedTimer, contactDraft, peopleDraft, selectedChild } = clean;
-  let { records, drafts, heldDrafts, childDrafts, imports, outbox, visitDefaults, pendingNews, dueReminders, upcomingReminders } = clean;
-
-  if (caregiverSpaces.size) {
-    const childSpaces = new Map((bootstrap?.children ?? []).map((child) => [child.id, child.space_id]));
-    const recordSpaces = new Map(records.map((row) => [row.id, row.space_id]));
-    const inCaregiverSpace = (space?: string | null) => !!space && caregiverSpaces.has(space);
-    const caregiverKeepsKind = (kind: Kind, space?: string | null) => !inCaregiverSpace(space) || caregiverCanWrite(kind);
-    const caregiverKeepsImport = (job: ImportJob) =>
-      !inCaregiverSpace(job.space_id) && !inCaregiverSpace(job.baseline?.space_id) &&
-      !(job.record_id && inCaregiverSpace(recordSpaces.get(job.record_id)));
-    const caregiverKeepsMutation = (m: Mutation) => {
-      const space = m.space_id ?? m.left_space;
-      if (m.type === "import") {
-        return !inCaregiverSpace(space) && !inCaregiverSpace(m.baseline?.space_id) &&
-          !(m.record_id && inCaregiverSpace(recordSpaces.get(m.record_id)));
-      }
-      if (m.type === "save" || m.type === "delete") {
-        return caregiverKeepsKind(m.record.kind, space ?? m.record.space_id) && caregiverKeepsKind(m.record.kind, m.record.space_id);
-      }
-      return true;
-    };
-    const redactMutation = (m: Mutation): Mutation => {
-      const space = m.space_id ?? m.left_space;
-      if (m.type === "save") return { ...m, record: redactCaregiverVisit(m.record, caregiverSpaces, space ?? m.record.space_id) };
-      if (m.type === "delete") return { ...m, record: redactCaregiverVisit(m.record, caregiverSpaces, space ?? m.record.space_id) };
-      if (m.type === "event_split") {
-        return {
-          ...m,
-          series: redactCaregiverVisit(m.series, caregiverSpaces, space ?? m.series.space_id),
-          event: redactCaregiverVisit(m.event, caregiverSpaces, space ?? m.event.space_id),
-        };
-      }
-      return m;
-    };
-
-    records = records
-      .filter((row) => caregiverKeepsKind(row.kind, row.space_id))
-      .map((row) => redactCaregiverVisit(row, caregiverSpaces));
-    drafts = Object.fromEntries(
-      Object.entries(drafts)
-        .filter(([, draft]) => caregiverKeepsKind(draft.kind, draft.space_id ?? recordSpaces.get(draft.id)))
-        .map(([slot, draft]) => [slot, redactCaregiverDraft(draft, caregiverSpaces, draft.space_id ?? recordSpaces.get(draft.id))]),
-    );
-    if (heldDrafts) {
-      heldDrafts = heldDrafts
-        .filter((held) => caregiverKeepsKind(held.draft.kind, held.draft.space_id ?? recordSpaces.get(held.draft.id)) && (held.followups ?? []).every(caregiverKeepsMutation))
-        .map((held) => ({
-          ...held,
-          draft: redactCaregiverDraft(held.draft, caregiverSpaces, held.draft.space_id ?? recordSpaces.get(held.draft.id)),
-          ...(held.followups ? { followups: held.followups.map(redactMutation) } : {}),
-        }));
-    }
-    outbox = outbox.filter(caregiverKeepsMutation).map(redactMutation);
-    imports = imports.filter(caregiverKeepsImport);
-    if (visitDefaults) {
-      visitDefaults = Object.fromEntries(
-        Object.entries(visitDefaults).filter(([key]) => {
-          const separator = key.lastIndexOf(":"), space = separator > 0 ? key.slice(0, separator) : key;
-          return !inCaregiverSpace(space);
-        }),
-      );
-    }
-    if (pendingNews) {
-      pendingNews = pendingNews.filter((item) => !inCaregiverSpace(childSpaces.get(item.child_id)));
-    }
-    if (childDrafts) {
-      childDrafts = Object.fromEntries(
-        Object.entries(childDrafts).filter(([id]) => id !== "new" && !inCaregiverSpace(childSpaces.get(id))),
-      );
-    }
-    if (dueReminders) dueReminders = dueReminders.filter((item) => stillHers(bootstrap, item));
-    if (upcomingReminders) upcomingReminders = upcomingReminders.filter((item) => stillHers(bootstrap, item));
-  }
-
+  const { bootstrap, records, drafts, heldDrafts, imports, outbox, visitDefaults, medicineChecks, pendingNews, feedTimer, contactDraft, peopleDraft,
+    dueReminders, upcomingReminders, selectedChild } = clean;
+  // A baby not made yet names no space, so a caregiver's backup leaves it out.
+  const caregiver = familySpaces(bootstrap).some((space) => space.role === "caregiver");
+  const childDrafts = caregiver && clean.childDrafts ? Object.fromEntries(Object.entries(clean.childDrafts).filter(([id]) => id !== "new")) : clean.childDrafts;
   const account = bootstrap && {
     profile: bootstrap.profile, children: bootstrap.children, generation: bootstrap.generation,
     personal_space_id: bootstrap.personal_space_id, contacts: bootstrap.contacts, care_contacts: bootstrap.care_contacts,
