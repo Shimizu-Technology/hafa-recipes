@@ -3,6 +3,7 @@ export { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-cha
 import { importFinished } from "./import-status";
 import { instant, reduceFeed, withRecordAction } from "./feed-reducer";
 import { endSetKnows, withSessionAction } from "./session-actions";
+import { withTimerEnd } from "./contractions";
 import { deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
@@ -362,7 +363,7 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
 }
 /** What a notice is about. Most are a tap, and these aren't. */
 export const noticeTitle = (notice: string) => (notice === heldUpgradeNotice ? "Drafts kept on this phone" : notice === recoveredNotice ? "Back on this phone" : notice === leftFamilyNotice ? "Your family" : notice.startsWith("Saved to your own space") ? "Kept in your space"
-  : notice === changedEndNotice || notice === removedEndNotice ? "Contraction end not changed" : "A tap wasn’t added");
+  : [changedEndNotice, removedEndNotice, refusedEndNotice].includes(notice) ? "Contraction end not changed" : "A tap wasn’t added");
 export const heldUpgradeNotice = "This phone kept some older changes for you. Open Sync & recovery to choose what to send or keep.";
 export const notSentMessage = "Not sent: you’re no longer in this family.";
 /** Still in the family, but without the access this needs, such as a caregiver with a saved post. */
@@ -646,6 +647,14 @@ export function rejectedAction(row: BabyRecord | null, action: { id: string; act
   if ([...(row.data.actions ?? []), ...(row.data.session_actions ?? [])].some((known) => known.id === action.id)) return "applied";
   return row.data.actions?.length || row.data.session_actions?.length || row.data.state === "running" || row.data.state === "unknown_end" ? "unresolved" : "plain";
 }
+/**
+ * A save Edit queued behind a new end that didn't go in (`withNewEnd`): it no longer waits on it, and it carries the end the
+ * row read back has, so it doesn't show the refused end until it lands.
+ */
+export function afterDroppedEnd(m: Mutation, dropped: Mutation, row: BabyRecord): Mutation {
+  if (m.type !== "save" || dropped.type !== "session_action" || dropped.action.action !== "set_end" || !m.base?.after.includes(dropped.id)) return m;
+  return { ...m, base: { ...m.base, after: m.base.after.filter((id) => id !== dropped.id) }, record: { ...m.record, data: withTimerEnd(m.record.data, row) } };
+}
 /** Added once each, oldest first, so one can't hide another. */
 export function withNotice(state: DeviceState, notice: string): DeviceState {
   return state.feedNotices?.includes(notice) ? state : { ...state, feedNotices: [...(state.feedNotices ?? []), notice] };
@@ -654,9 +663,13 @@ export const removedFeedNotice = "This feed was removed.";
 export const removedSessionNotice = "This entry was removed, so the tap wasn’t added.";
 export const removedEndNotice = "This contraction was removed, so its new end wasn’t saved.";
 export const changedEndNotice = "This contraction’s end was changed on the other phone, so theirs stands.";
-/** What she's told when a tap, a stop or a new end didn't go in, once its record has been read again. */
-export function rejectedNotice(change: Extract<Mutation, { type: "feed_action" | "session_action" }>, outcome: "removed" | "plain") {
-  if (change.type === "session_action" && change.action.action === "set_end") return outcome === "plain" ? changedEndNotice : removedEndNotice;
+export const refusedEndNotice = "This contraction’s new end couldn’t be saved, so it keeps the end it had.";
+/**
+ * What she's told when a tap, a stop or a new end didn't go in, once its record has been read again. A new end the API
+ * refused outright (`refused`: a 422, say from an API that no longer takes `set_end`) keeps the end it had.
+ */
+export function rejectedNotice(change: Extract<Mutation, { type: "feed_action" | "session_action" }>, outcome: "removed" | "plain", refused = false) {
+  if (change.type === "session_action" && change.action.action === "set_end") return outcome === "removed" ? removedEndNotice : refused ? refusedEndNotice : changedEndNotice;
   return outcome === "plain" ? plainFeedNotice : change.type === "feed_action" ? removedFeedNotice : removedSessionNotice;
 }
 export const plainFeedNotice = "This feed was changed, and the saved one stands.";

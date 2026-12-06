@@ -96,7 +96,7 @@ import { switchFeed } from "./running-feed";
 import { AppState } from "react-native";
 import { careWrite, deleteAnyway, logCare, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete, withNewEnd } from "./quick-care";
 import { withTimerEnd } from "./contractions";
-import { addMutation, changedEndNotice } from "./outbox";
+import { addMutation, changedEndNotice, refusedEndNotice } from "./outbox";
 import { endSetKnows, withSessionAction } from "./session-actions";
 import type { SessionAction } from "./models";
 import { reminderNotificationData } from "./notification-route";
@@ -682,6 +682,37 @@ describe("a contraction's new end through the sync loop, with the other phone re
     expect(server.get("c")!.data).toMatchObject({ end_at: at(70), end_set: { id: "theirs" } });
     // Her note was written over a row the other phone changed: kept for her to review, as any edit is.
     expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "save-mine", conflict: true })]);
+  });
+  it("refused outright (an API without set_end answers 422), it's dropped with a notice and keeps the end it had", async () => {
+    mock.api.sessionAction.mockImplementation(async () => { throw new ApiError("Enter valid details for this entry", 422); });
+    await mount(); await flush();
+    await change("e1", 90, null);
+    await later(8600);
+    await flush();
+    expect(mock.api.sessionAction).toHaveBeenCalledOnce();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.feedNotices).toContain(refusedEndNotice);
+    expect(shown()).toBe(at(60));
+  });
+  it("refused outright with a note too, the note isn't left waiting behind it: it goes and lands, with the end it had", async () => {
+    mock.api.sessionAction.mockImplementation(async () => { throw new ApiError("Enter valid details for this entry", 422); });
+    let land!: () => void;
+    const save = mock.api.save;
+    mock.api.save = vi.fn((r: BabyRecord) => new Promise((done) => { land = () => done(save(r)); }));
+    await mount(); await flush();
+    await change("e1", 90, null, "Strong one");
+    await later(8600);
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    // While the note is on its way, the refused end isn't what shows.
+    expect(shown()).toBe(at(60));
+    expect(baby.records.find((r) => r.id === "c")!.body).toBe("Strong one");
+    await act(async () => { land(); await settle(); });
+    await flush();
+    expect(server.get("c")).toMatchObject({ revision: 3, body: "Strong one", data: { end_at: at(60) } });
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.feedNotices).toContain(refusedEndNotice);
+    expect(shown()).toBe(at(60));
   });
   it("leaving the app sends a held new end at once, with what it replaces", async () => {
     await mount(); await flush();

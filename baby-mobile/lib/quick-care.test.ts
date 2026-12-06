@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 import { amendCare, bottleStart, careWrite, changeUnit, endAlreadySaved, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, setEndChange, stepAmount, takeBack, undoSetEnd, withNewEnd } from "./quick-care";
-import { addMutation, advancePending, changedEndNotice, fencedState, noticeTitle, pendingRecords, producedRevision, rejectedAction, rejectedNotice, removedEndNotice, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { addMutation, advancePending, changedEndNotice, fencedState, noticeTitle, pendingRecords, producedRevision, rejectedAction, rejectedNotice, refusedEndNotice, removedEndNotice, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { withSessionAction } from "./session-actions";
 import { purgeEndedFamilies } from "./contacts";
 import { sanitizeFamilyAccess } from "./family-access";
@@ -476,6 +476,8 @@ describe("a stopped contraction's new end, queued from Edit", () => {
     // Sync's row names it for what it is, not as a tap.
     expect(noticeTitle(changedEndNotice)).toBe("Contraction end not changed");
     expect(noticeTitle(removedEndNotice)).toBe("Contraction end not changed");
+    expect(rejectedNotice(change, "plain", true)).toBe(refusedEndNotice);
+    expect(noticeTitle(refusedEndNotice)).toBe("Contraction end not changed");
     expect(noticeTitle(rejectedNotice({ ...change, type: "session_action", action: { id: "t", action: "tap", at: at(1) } }, "removed"))).toBe("A tap wasn’t added");
   });
 });
