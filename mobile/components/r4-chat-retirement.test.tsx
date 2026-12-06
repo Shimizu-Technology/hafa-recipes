@@ -128,8 +128,8 @@ vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleC
     text: '#111',
     textMuted: '#666',
     textSecondary: '#444',
-    tint: '#5DD3B6', actionText: '#8CCFBE', chromeIndicator: 'rgba(236,238,236,0.08)', hairline: '#2A2E2C',
-    onTint: '#00261F', onError: '#00261F',
+    tint: '#CA855C', actionText: '#EDA376', chromeIndicator: 'rgba(237,163,118,0.10)', hairline: '#302621',
+    onTint: '#1D110B', onError: '#14100E',
   }),
 }));
 vi.mock('@/constants/Colors', () => ({
@@ -291,7 +291,7 @@ describe('RecipeChatModal conversation isolation', () => {
     try {
       await act(async () => root.render(<ChatComposer conversationKey="fixture" text="" attachedImageUri="file:///fixture.jpg" isListening={false} isSending isUnavailable={false} isGeneralMode={false} onChangeText={noop} onSend={noop} onCancel={noop} onTakePhoto={noop} onPickImage={noop} onRemoveImage={noop} onMicPress={noop} onNativePaste={noop} onFallbackPaste={noop} />));
       for (const name of ['close', 'stop']) {
-        expect(root.container.queryAll(n => n.type === 'Ionicons' && n.props.name === name)[0].props.color).toBe('#00261F');
+        expect(root.container.queryAll(n => n.type === 'Ionicons' && n.props.name === name)[0].props.color).toBe('#14100E');
       }
     } finally { await act(async () => root.unmount()); }
   });
@@ -303,10 +303,10 @@ describe('RecipeChatModal conversation isolation', () => {
       await renderModal(root, 'recipe');
       const mark = root.container.queryAll(node => node.type === 'Ionicons' && node.props.name === 'sparkles' && node.props.size === 20);
       expect(mark).toHaveLength(1);
-      expect(mark[0].props.color).toBe('#8CCFBE');
+      expect(mark[0].props.color).toBe('#EDA376');
       const input = root.container.queryAll(n => n.type === 'TextInput')[0];
       await act(async () => input.props.onChangeText('How much salt?'));
-      expect(root.container.queryAll(n => n.type === 'Ionicons' && n.props.name === 'arrow-up')[0].props.color).toBe('#00261F');
+      expect(root.container.queryAll(n => n.type === 'Ionicons' && n.props.name === 'arrow-up')[0].props.color).toBe('#1D110B');
       await sendText(root, 'How much salt?');
       const userText = root.container.queryAll(node => node.type === 'Text' && node.props.children === 'How much salt?');
       expect(userText).toHaveLength(1);

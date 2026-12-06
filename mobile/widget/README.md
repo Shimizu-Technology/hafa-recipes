@@ -7,9 +7,10 @@ EAS builds.
 
 ## Product behavior
 
-- The widget follows the app's Calm look: a white sheet (dark: #1A1D1C), the
-  deep-reef accent, 1pt hairlines and Figtree, which the config plugin copies
-  from `@expo-google-fonts/figtree` into the extension at prebuild.
+- The widget follows the app's Coffee & Cinnamon look: a white sheet (dark:
+  #221B17), dark-roast coffee controls, spiced-cinnamon accents, warm 1pt
+  hairlines and Figtree, which the config plugin copies from
+  `@expo-google-fonts/figtree` into the extension at prebuild.
 - Small: items left, plus a preview of the next few. Tapping opens the list.
 - Medium/large: what is left to buy comes first, in the app's recipe order,
   under recipe headers like the app's sections. Tapping anywhere on a row
