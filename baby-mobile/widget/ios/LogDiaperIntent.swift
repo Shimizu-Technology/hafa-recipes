@@ -40,7 +40,8 @@ struct LogDiaperIntent: AppIntent {
     do {
       try BabyCareStore.shared.enqueue(kind: .log, recordId: nil, body: Self.body(type: type, at: Date()))
     } catch {
-      // Signed out or not set up: there's nothing to log against, and the widget already says "Open Håfa Baby".
+      // Signed out, not set up, or its token refused: nothing is queued that couldn't be sent, and the widget already
+      // says "Open Håfa Baby" (or "to reconnect").
       WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
       return .result()
     }

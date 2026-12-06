@@ -36,16 +36,15 @@ enum BabyCareTimeline {
   static let widgetKind = "HafaBabyCare"
   /// Older than this, every widget says "as of …" (design section 4, stale widget).
   static let staleAfter: TimeInterval = 30 * 60
-  /// Access nobody has confirmed for this long shows only "Open Håfa Baby".
-  static let accessLapse: TimeInterval = 24 * 60 * 60
   /// How often the timeline asks for a fresh snapshot, budget permitting.
   static let reloadAfter: TimeInterval = 15 * 60
   /// The extension fetches its own snapshot when the one on disk is older than this, or taps are waiting.
   static let fetchAfter: TimeInterval = 10 * 60
 
   static func content(at date: Date, state: BabyCareState?, pending: [BabyCarePendingTap]) -> BabyCareContent {
+    // Access nobody has confirmed within a day (or a confirmation that's missing or unreadable) shows only "Open Håfa Baby".
     guard let state, let snapshot = state.snapshot, snapshot.signedIn, let asOf = instant(snapshot.asOf),
-      let confirmed = accessConfirmedAt(state), date.timeIntervalSince(confirmed) <= accessLapse else { return .openApp }
+      BabyCareShared.accessFresh(snapshot, at: date) else { return .openApp }
     // Only this session's taps for this baby: another account's, or one from before a sign-out, never shows here.
     let mine = pending.filter { $0.identity == state.session?.identity && $0.binding == snapshot.binding }
     let feed = snapshot.running.first { $0.kind == "feeding" }
@@ -65,11 +64,6 @@ enum BabyCareTimeline {
     ))
   }
 
-  /// When the API last confirmed this phone's access: the app's last successful bootstrap, or the extension's last
-  /// accepted fetch. A snapshot that doesn't say is treated as unconfirmed.
-  static func accessConfirmedAt(_ state: BabyCareState) -> Date? {
-    state.snapshot?.accessConfirmedAt.flatMap(instant)
-  }
 
   /// Wet and dirty for the profile's day that holds `date`. A both counts once in each. Taps still queued count until a
   /// snapshot has them, so a Wet tapped offline shows at once and isn't counted twice once it's sent.
@@ -107,13 +101,13 @@ enum BabyCareTimeline {
     for step in stride(from: 375, through: 1440, by: 15) { dates.insert(Date(timeIntervalSince1970: minute + Double(step) * 60)) }
     if let state, let snapshot = state.snapshot, let asOf = instant(snapshot.asOf) {
       dates.insert(asOf.addingTimeInterval(staleAfter + 1))
-      if let confirmed = accessConfirmedAt(state) { dates.insert(confirmed.addingTimeInterval(accessLapse + 1)) }
+      if let confirmed = snapshot.accessConfirmedAt.flatMap(instant) { dates.insert(confirmed.addingTimeInterval(BabyCareShared.accessLapse + 1)) }
       if let midnight = instant(snapshot.nextMidnight) { dates.insert(midnight) }
       let (_, end) = day(containing: now, snapshot: snapshot)
       dates.insert(end)
       dates.insert(day(containing: end, snapshot: snapshot).1)
     }
-    let last = now.addingTimeInterval(2 * accessLapse)
+    let last = now.addingTimeInterval(2 * BabyCareShared.accessLapse)
     return dates.filter { $0 >= now && $0 <= last }.sorted()
   }
 
@@ -124,15 +118,7 @@ enum BabyCareTimeline {
     return now.timeIntervalSince(asOf) > fetchAfter
   }
 
-  /// Reads the JS app's "…000Z", the API's "…123456+00:00" and the intents' whole seconds alike.
-  static func instant(_ text: String) -> Date? {
-    let plain = ISO8601DateFormatter()
-    if let date = plain.date(from: text) { return date }
-    guard let dot = text.firstIndex(of: ".") else { return nil }
-    let digits = text[text.index(after: dot)...].prefix { $0.isNumber }
-    guard !digits.isEmpty, let whole = plain.date(from: String(text[..<dot]) + String(text[digits.endIndex...])) else { return nil }
-    return whole.addingTimeInterval(Double("0." + digits) ?? 0)
-  }
+  static func instant(_ text: String) -> Date? { BabyCareShared.instant(text) }
 }
 
 /// The words, in one place, so the views, VoiceOver and the tests agree. Plain and short: these get read at 3 a.m.

@@ -83,6 +83,10 @@ struct BabyCareGlanceTests {
       // It's the confirmation that counts, not how new the snapshot is.
       let old = try store("lapse-confirmed", glanceSnapshot(asOf: "2026-12-07T03:00:00Z", confirmed: "2026-12-06T03:00:00Z"))
       try check(BabyCareTimeline.content(at: at("2026-12-07T03:00:01Z"), state: try old.state(), pending: []) == .openApp, "a fresh snapshot with day-old access opens the app")
+      let garbled = try store("lapse-garbled", glanceSnapshot(confirmed: "not a time"))
+      try check(BabyCareTimeline.content(at: at("2026-12-06T03:13:00Z"), state: try garbled.state(), pending: []) == .openApp, "an unreadable confirmation opens the app")
+      let ahead = try store("lapse-ahead", glanceSnapshot(confirmed: "2026-12-06T03:15:00Z"))
+      try check(try glance(ahead, at: at("2026-12-06T03:13:00Z")) != nil, "a confirmation a couple of minutes ahead (clock skew) still shows")
       let unsaid = try store("lapse-unsaid", glanceSnapshot(confirmed: nil))
       try check(BabyCareTimeline.content(at: at("2026-12-06T03:13:00Z"), state: try unsaid.state(), pending: []) == .openApp, "unconfirmed access opens the app")
       // An accepted fetch by the extension confirms it again.
