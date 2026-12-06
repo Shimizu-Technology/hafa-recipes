@@ -7,7 +7,7 @@ import { pendingRecords } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
-import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, endSleep, logCare, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, queueSleepEnds, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, finishFeed, startFeed, switchFeed, undoShown } from "@/lib/running-feed";
@@ -364,12 +364,14 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
       return null;
     },
     change = (iso: string | null) => { setAt(iso); setNeedTime(false); };
-  async function save(label: string, action: () => Promise<() => Promise<unknown>>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature"> = {}) {
+  /** `action` answers null when, by the time it ran, there was nothing it could do: then nothing shows as saved. */
+  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature"> = {}) {
     if (writing.current) return;
     writing.current = true;
     const view = views.current;
     try {
       const undo = await action(), current = view === views.current;
+      if (!undo) return;
       tap("success");
       if (current) {
         setPanel(null);
@@ -482,13 +484,15 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
   /** Ends every running sleep at `time` by setting when it ended. When it began never moves. */
   function endSleeps(time: Date) {
     if (!openSleep) return;
-    // A sleep can't end before it began, even if the chosen time says so.
-    const ending = openSleeps.map((row) => ({ row, data: { ...row.data, end_at: new Date(Math.max(time.getTime(), new Date(row.occurred_at).getTime())).toISOString() } }));
+    // The family as it is when she taps. If her place there changes while the screen reader is asked, nothing ends, nothing
+    // says it did, and the card stays as it was.
+    const before = b.state.bootstrap?.spaces,
+      // A sleep can't end before it began, even if the chosen time says so.
+      first = { ...openSleep.data, end_at: new Date(Math.max(time.getTime(), new Date(openSleep.occurred_at).getTime())).toISOString() };
     // Held while Undo shows, like a feed's Done, so Undo only takes it back. Once the other phone's end has stood instead, there's nothing to undo.
-    return heldTap(ending.length > 1 ? `${ending.length} sleeps ended` : careSummary("sleep", ending[0].data, openSleep.occurred_at), async (hold) => {
-      const ids: string[] = [];
-      for (const { row, data } of ending) ids.push(await endSleep(b, row, data.end_at, hold));
-      return async () => { if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker."); };
+    return heldTap(openSleeps.length > 1 ? `${openSleeps.length} sleeps ended` : careSummary("sleep", first, openSleep.occurred_at), async (hold) => {
+      const ids = await queueSleepEnds(b, openSleeps.map((row) => row.id), time, hold, before);
+      return ids && (async () => { if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker."); });
     });
   }
   function sleep() {
@@ -499,7 +503,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     return save("Sleep started", () => logCare(b, record), { recordId: record.id, at: record.occurred_at });
   }
   /** A Switch or Done waits on this phone as long as Undo is offered, however long that is for her. */
-  async function heldTap(label: string, action: (hold: number) => Promise<() => Promise<unknown>>) {
+  async function heldTap(label: string, action: (hold: number) => Promise<(() => Promise<unknown>) | null>) {
     const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
     return save(label, () => action(shown + 500), { until: Date.now() + shown });
   }

@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ reader: false, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false }));
+const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false }));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667 }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   Alert: { alert() {} },
-  AccessibilityInfo: { isScreenReaderEnabled: async () => scope.reader, announceForAccessibility: (text: string) => scope.announced.push(text) },
+  AccessibilityInfo: { isScreenReaderEnabled: () => scope.readerAnswer ?? Promise.resolve(scope.reader), announceForAccessibility: (text: string) => scope.announced.push(text) },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start(done?: (result: { finished: boolean }) => void) { done?.({ finished: true }); } }) },
 }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() }, useFocusEffect: () => undefined }));
@@ -80,7 +80,7 @@ const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false;
+  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -988,6 +988,26 @@ describe("the running-sleep card", () => {
     expect(status.findAll((n) => String(n.props.accessibilityLabel).startsWith("Asleep since")).length).toBeGreaterThan(0);
     await act(async () => card()!.props.onPress());
     expect(router.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "nap" } });
+  });
+  it.each([["End", 1], ["End both", 2]] as const)("%s queues nothing, says nothing, and leaves the card when her access to the family changes while the screen reader is asked", async (label, count) => {
+    const b = setup(), spaces = [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }];
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, active: true, personal_space_id: "p", spaces } as any,
+      records: ["nap", "nap2"].slice(0, count).map((id, at) => ({ ...sleep(id, `2026-11-04T1${5 + at}:00:00.000Z`), space_id: "f", generation: 2, body: "The other parent's note" }) as BabyRecord) };
+    await mount();
+    let answer!: (reader: boolean) => void;
+    scope.readerAnswer = new Promise((done) => { answer = done; });
+    const end = target(label)!;
+    let ending!: Promise<void>;
+    await act(async () => { ending = end.props.onPress(); });
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, spaces: [spaces[0], { ...spaces[1], access_version: 2 }] } as any };
+    await act(async () => { answer(false); await ending; });
+    await refresh();
+    expect(b.state.outbox).toEqual([]);
+    expect(targets().some((n) => String(n.props.accessibilityLabel).startsWith("Undo"))).toBe(false);
+    expect(texts()).not.toContain("Saved");
+    expect(scope.toast).not.toHaveBeenCalled();
+    expect(scope.taps).not.toContain("success");
+    expect(card()).toBeDefined();
   });
   it("isn't shown while logging another day", async () => {
     const b = setup();

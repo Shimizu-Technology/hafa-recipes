@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, deleteAnyway, endSleep, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
+import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
 import { addMutation, advancePending, fencedState, pendingRecords, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { purgeEndedFamilies } from "./contacts";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
@@ -34,7 +34,7 @@ it("ends a sleep with only end_at, held while Undo shows, and Undo takes it back
   const b = account(),
     open = { ...careWrite("sleep", "baby", {}, new Date("2026-10-20T08:00:00.000Z")), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
   b.state = { ...b.state, records: [open] };
-  const id = await endSleep(b, open, "2026-10-20T10:00:00.000Z", 6500);
+  const [id] = (await queueSleepEnds(b, [open.id], new Date("2026-10-20T10:00:00.000Z"), 6500))!;
   expect(b.state.outbox[0]).toMatchObject({ id, type: "save", sleep_end: true, hold_until: "2026-10-20T10:00:06.500Z", generation: 3,
     record: { revision: 4, occurred_at: "2026-10-20T08:00:00.000Z", data: { end_at: "2026-10-20T10:00:00.000Z" } } });
   expect(await takeBack(b, [id])).toBe(true);
@@ -46,7 +46,7 @@ it("ends a sleep with only end_at, held while Undo shows, and Undo takes it back
 it("won't take back an End once it's sent, refused, or the other phone's end stood instead, and queues nothing behind it", async () => {
   const b = account(), open = { ...careWrite("sleep", "baby", {}), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
   b.state = { ...b.state, records: [open] };
-  const id = await endSleep(b, open, "2026-10-20T10:00:00.000Z", 6500);
+  const [id] = (await queueSleepEnds(b, [open.id], new Date("2026-10-20T10:00:00.000Z"), 6500))!;
   for (const change of [{ sent: true }, { conflict: true, error: "Changed" }]) {
     const before = b.state.outbox;
     b.state = { ...b.state, outbox: before.map((m) => ({ ...m, ...change })) };

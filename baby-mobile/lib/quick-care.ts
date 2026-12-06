@@ -62,14 +62,26 @@ export async function logCare(b: Account, record: RecordWrite, alongside?: (stat
 }
 
 /**
- * End a running sleep: the same save as any change to it, with only `end_at` set, so when it began never moves. It waits
- * on this phone as long as Undo is offered, so Undo takes it back from the queue and nothing ever queues behind it.
+ * End running sleeps at `time`, each no earlier than it began: the same save as any change to it, with only `end_at` set,
+ * so when it began never moves. Each waits on this phone as long as Undo is offered, so Undo takes it back from the queue
+ * and nothing ever queues behind it. All or none, read as they are when they're queued: every one must still be running,
+ * in a space still held as it was when she tapped (`before`). Otherwise nothing is queued, and the answer is null.
  */
-export async function endSleep(b: Account, record: BabyRecord, endAt: string, hold: number) {
-  const id = Crypto.randomUUID();
-  await b.queue({ id, generation: b.state.bootstrap!.generation, type: "save", record: { ...record, data: { ...record.data, end_at: endAt } }, files: [],
-    sleep_end: true, hold_until: new Date(Date.now() + hold).toISOString() });
-  return id;
+export async function queueSleepEnds(b: Account, ids: readonly string[], time: Date, hold: number, before = b.state.bootstrap?.spaces) {
+  const queued: string[] = [];
+  await b.commit((state) => {
+    const rows = ids.map((id) => pendingRecords(state).find((row) => row.id === id));
+    if (rows.some((row) => !row || row.data.end_at || !heldAsBefore(state, row, before))) return state;
+    return (rows as BabyRecord[]).reduce((next, row) => {
+      const id = Crypto.randomUUID(), end_at = new Date(Math.max(time.getTime(), Date.parse(row.occurred_at))).toISOString();
+      queued.push(id);
+      return addMutation(next, { id, generation: state.bootstrap!.generation, type: "save", record: { ...row, data: { ...row.data, end_at } }, files: [],
+        sleep_end: true, hold_until: new Date(Date.now() + hold).toISOString() });
+    }, state);
+  });
+  if (!queued.length) return null;
+  void b.sync();
+  return queued;
 }
 
 /**
