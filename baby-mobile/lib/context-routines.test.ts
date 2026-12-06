@@ -580,6 +580,33 @@ describe("a new log held while its Undo shows, with the other phone reading the 
     expect(server.size).toBe(0);
   });
 });
+describe("leaving the app inside an Undo window", () => {
+  let server: Map<string, BabyRecord>;
+  const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
+    nap = { ...optimisticRecord({ id: "nap", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { type: "wet" } }), revision: 3, space_id: undefined };
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap, records: [nap] } as DeviceState;
+    server = new Map([[nap.id, nap]]);
+    mock.api.save = vi.fn(async (r: BabyRecord) => { const row = { ...r, revision: (r.revision ?? 0) + 1, created_at: r.occurred_at, updated_at: r.occurred_at }; server.set(row.id, row); return row; });
+    mock.api.remove = vi.fn(async (r: BabyRecord) => { server.delete(r.id); });
+  });
+  it("sends a held new log and a held delete as the phone locks, so the other phone isn't kept waiting", async () => {
+    await mount(); await flush();
+    await act(async () => { await logCare(baby, { ...careWrite("diaper", null, { type: "dirty" }), id: "new" }, undefined, undefined, 8500); await settle(); });
+    await act(async () => { await removeCare(baby, nap, 8500, "Diaper", "gone"); await settle(); });
+    await flush();
+    expect(mock.api.save).not.toHaveBeenCalled();
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(server.has("new")).toBe(true);
+    expect(server.has("nap")).toBe(false);
+    expect(baby.state.outbox).toEqual([]);
+  });
+});
 describe("a deleted log that the API answers awkwardly", () => {
   const row = { ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { type: "wet" } }), revision: 3, space_id: undefined },
     theirs = { ...row, revision: 4, data: { type: "both" } },

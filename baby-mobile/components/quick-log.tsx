@@ -26,6 +26,8 @@ const word = { left: "Left", right: "Right", both: "Both" } as const;
 const other = (side: FeedSide): FeedSide => (side === "left" ? "right" : "left");
 /** Every night target is at least this tall. */
 export const quickTarget = 56;
+/** How often a log held open while she edits it is held a little longer. */
+const holdRefresh = 2000;
 /** The least space between Undo and anything else on its row that takes a tap. */
 export const undoClearance = 16;
 const rowGap = 10;
@@ -94,6 +96,8 @@ function Tile({ icon, label, hint, primary, open, many, twoColumns, onPress }: {
  */
 function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; timeZone?: string | null; onSwitch: () => void; onDone: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), now = useSecondClock(true),
+    // "Ended earlier…" open at the hour carries on as "It ended at…", with what she'd chosen.
+    ending = useState<string | null>(null), [, setEnding] = ending,
     open = feed.segments[feed.segments.length - 1], side = open.side,
     earlier = feed.segments.slice(0, -1)
       .map((s) => `${word[s.side]} ${clockText(new Date(s.ended_at!).getTime() - new Date(s.started_at).getTime())}`).join(", "),
@@ -107,6 +111,8 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
     opens = { accessibilityRole: "button" as const, accessibilityHint: "Opens this feed", onPress: () => router.push({ pathname: "/record/[id]", params: { id: feed.record.id } }) },
     eyebrow = (text: string) => <Text key={`e:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>,
     switchSide = <Option label="Switch" detail={`to ${word[other(side)]}`} spoken={`Switch to ${word[other(side)]}`} height={quickTarget} onPress={onSwitch} />;
+  // Another feed's card starts closed.
+  useEffect(() => setEnding(null), [feed.record.id]);
   if (overdue) return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 12, gap: 10, borderWidth: 2, borderColor: c.accent }}>
     <PressTarget {...opens} accessibilityLabel={`Still feeding? ${word[side]} side, started ${began}, ${length} ago`}
       style={{ paddingHorizontal: 4, gap: 2 }}>
@@ -118,7 +124,7 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
       {switchSide}
       <Option label="Done — ended now" detail={`${length} feed`} strong={recent} height={quickTarget} hint="Records that this feed ended just now" onPress={onDone} />
     </View>
-    <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} strong={!recent} />
+    <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} strong={!recent} ending={ending} />
   </View>;
   return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 10, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
     {/* Read as one line, and not again every second. */}
@@ -133,7 +139,7 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
     </View>
     {/* The timer ran on after the feed: say when it really ended, without waiting for the hour. */}
     <View style={{ flexBasis: "100%", gap: 8 }}>
-      <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} label="Ended earlier…" quiet />
+      <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} label="Ended earlier…" quiet ending={ending} />
     </View>
   </View>;
 }
@@ -255,13 +261,21 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     touch = () => setTouched((value) => value + 1);
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
-    let active = true, timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true, timer: ReturnType<typeof setTimeout> | undefined, keeping: ReturnType<typeof setInterval> | undefined;
     fade.setValue(1);
     void AccessibilityInfo.isScreenReaderEnabled().then((reader) => {
       if (!active) return;
       if (reader && !touched) AccessibilityInfo.announceForAccessibility(`${saved.label} saved.${saved.undo ? " Undo available." : ""}`);
-      // Never fade while she is choosing a time or writing a note.
-      if ((holding || choosing) && !compact) return;
+      // Never fade while she is choosing a time or writing a note, and what Undo takes back keeps waiting meanwhile, so it
+      // never goes mid-change. Leaving the app still sends it.
+      if ((holding || choosing) && !compact) {
+        if (!saved.until && onArm) {
+          const keep = () => onArm(Date.now() + undoShown(reader));
+          keep();
+          keeping = setInterval(keep, holdRefresh);
+        }
+        return;
+      }
       const shown = saved.until ? Math.max(0, saved.until - Date.now()) : undoShown(reader);
       if (!saved.until) onArm?.(Date.now() + shown);
       timer = setTimeout(() => {
@@ -269,7 +283,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
         Animated.timing(fade, { toValue: 0, duration: 240, easing: easeOut, useNativeDriver: true }).start(({ finished }) => { if (finished) onGone(); });
       }, shown);
     });
-    return () => { active = false; if (timer) clearTimeout(timer); fade.stopAnimation(); };
+    return () => { active = false; if (timer) clearTimeout(timer); if (keeping) clearInterval(keeping); fade.stopAnimation(); };
   }, [saved.key, saved.faded, holding, choosing, touched, compact]);
   const said = (detail: string) => <>
       <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: c.addFill }}>

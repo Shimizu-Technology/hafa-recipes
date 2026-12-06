@@ -6,7 +6,8 @@ import { pendingRecords } from "./outbox";
 import { withSessionAction } from "./session-actions";
 
 const mock = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string, string>, dismissTo: vi.fn(), toast: vi.fn(), ids: 0 }));
-vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: vi.fn() }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" } }));
+vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: vi.fn() }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, Modal: "Modal", useColorScheme: () => "light" }));
+vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-router", () => ({ useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: vi.fn(), back: vi.fn(), dismissTo: mock.dismissTo } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
 vi.mock("expo-document-picker", () => ({}));
@@ -26,7 +27,7 @@ vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
 vi.mock("@/components/collection-sources", () => ({ CollectionSources: "CollectionSources" }));
 vi.mock("@/components/event-fields", () => ({ EventFields: "EventFields" }));
 vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening" }));
-vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
+vi.mock("@/components/date-field", () => import("../components/date-field"));
 const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => undefined, Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Loading: "Loading", Notice: "Notice", Section: "Section",
   Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useToast: () => mock.toast, useColors: () => ({}) }));
 vi.mock("@/components/ui", () => ui);
@@ -50,7 +51,9 @@ function setup(records: BabyRecord[]) {
   return account;
 }
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
-const field = (label: string) => all("DateField").find((n) => n.props.label === label);
+const field = (label: string) => renderer!.root.findAll((n) => (n.type as { name?: string })?.name === "DateField").find((n) => n.props.label === label);
+/** A minute fix under one of the times. */
+const nudge = (label: string, spoken: string) => field(label)!.findAll((n) => String(n.type) === "Button").find((n) => n.props.accessibilityLabel === spoken)!;
 const save = () => act(async () => { await all("Button").find((n) => n.props.title === "Save changes")!.props.onPress(); });
 const words = () => all("Copy").concat(all("Notice")).map((n) => [n.props.children].flat().join("")).join(" | ");
 
@@ -129,9 +132,30 @@ it("adds an end to one nobody stopped, kept in what's saved", async () => {
   expect((b.state.outbox[0] as Extract<Mutation, { type: "save" }>).record.data.end_at).toBe(at(60));
 });
 
-it("offers minute fixes on both times, keeping the start before the end and the end after the start and not past now", async () => {
-  setup([logged]);
+it("moves the end with the minute fixes, never to before a second after the start, and never past now", async () => {
+  const b = setup([logged]);
   await mount();
-  expect(field("Started")!.props.nudges).toEqual({ latest: new Date(logged.data.end_at!) });
-  expect(field("Ended")!.props.nudges).toEqual({ earliest: new Date(start), latest: new Date(at(600)) });
+  // Already 80 seconds after the start: 5 minutes earlier stops a second after it.
+  await act(async () => nudge("Ended", "5 minutes earlier").props.onPress());
+  expect(field("Ended")!.props.value).toBe(at(1));
+  expect(words()).toContain("Lasted 1 sec");
+  // Nothing earlier is left, so none of the earlier fixes is offered.
+  expect(nudge("Ended", "30 minutes earlier").props.disabled).toBe(true);
+  expect(nudge("Ended", "5 minutes earlier").props.disabled).toBe(true);
+  await act(async () => nudge("Ended", "5 minutes later").props.onPress());
+  expect(field("Ended")!.props.value).toBe(at(301));
+  await save();
+  expect((b.state.outbox[0] as Extract<Mutation, { type: "save" }>).record.data.end_at).toBe(at(301));
+});
+
+it("moves the start with the minute fixes, never to within a second of the end", async () => {
+  const b = setup([logged]);
+  await mount();
+  await act(async () => nudge("Started", "5 minutes later").props.onPress());
+  expect(field("Started")!.props.value).toBe(at(79));
+  expect(nudge("Started", "5 minutes later").props.disabled).toBe(true);
+  await act(async () => nudge("Started", "15 minutes earlier").props.onPress());
+  expect(field("Started")!.props.value).toBe(at(79 - 900));
+  await save();
+  expect((b.state.outbox[0] as Extract<Mutation, { type: "save" }>).record.occurred_at).toBe(at(79 - 900));
 });

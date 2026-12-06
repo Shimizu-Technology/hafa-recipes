@@ -8,7 +8,7 @@ vi.mock("react-native", () => ({ Modal: "Modal", Platform: os, View: "View", use
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", useColors: () => ({}) }));
-import { DateField, nudged } from "../components/date-field";
+import { DateField, nudgeWorks, nudged } from "../components/date-field";
 
 describe("a new day keeps the time she chose", () => {
   it("on the family's clock, whatever time the picker hands back", () => {
@@ -106,5 +106,19 @@ describe("minute fixes on a log's time", () => {
     expect(nudge("5 minutes earlier")).toBeUndefined();
     await act(async () => { view!.update(<DateField label="Day" dateOnly value="2026-12-08" onChange={vi.fn()} nudges={{}} />); });
     expect(nudge("5 minutes earlier")).toBeUndefined();
+  });
+});
+
+describe("minute fixes on a time that's already wrong", () => {
+  it("bring a time ahead of now back to now, never further ahead, even when its start is ahead too", () => {
+    const now = new Date("2026-12-08T13:40:00.000Z"), ahead = new Date(now.getTime() + 10 * 60_000);
+    expect(nudged(new Date(now.getTime() + 20 * 60_000).toISOString(), -5, { earliest: ahead, latest: now })).toBe(now.toISOString());
+  });
+  it("aren't offered when they can't move the time, or would leave it before what it follows", () => {
+    const at = "2026-12-08T13:40:00.000Z", now = new Date(at), before = new Date(Date.parse(at) - 3 * 60_000);
+    expect(nudgeWorks(at, 5, { latest: now })).toBe(false);
+    expect(nudgeWorks(at, -5, { earliest: new Date(at) })).toBe(false);
+    expect(nudgeWorks(at, -5, { earliest: before })).toBe(true);
+    expect(nudgeWorks(at, -5, { earliest: new Date(Date.parse(at) + 60_000), latest: now })).toBe(false);
   });
 });

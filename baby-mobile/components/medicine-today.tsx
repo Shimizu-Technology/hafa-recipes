@@ -3,7 +3,7 @@ import { AccessibilityInfo, Alert, Platform, View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type Child, type RecordData } from "@/lib/models";
-import { careWrite, logCare } from "@/lib/quick-care";
+import { careWrite, holdCreate, logCare } from "@/lib/quick-care";
 import { againData, checkWords, medicineDetail, medicineLines, type MedicineLine } from "@/lib/medicine-checks";
 import { timeAgo } from "@/lib/care-format";
 import { undoGrace, undoShown } from "../lib/running-feed";
@@ -42,9 +42,12 @@ export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRe
       const at = new Date();
       if (line.last && at.getTime() - new Date(line.last.occurred_at).getTime() < doseRecheck && !(await anotherDose(line, line.last, at))) return;
       // Held on this phone while Undo shows, so an Undo never reaches the other phone.
-      const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)), until = Date.now() + shown,
+      const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)),
         record = { ...careWrite("medicine", child.id, againData(line) as unknown as RecordData), title: line.name },
-        undo = await logCare(b, record, undefined, undefined, shown + undoGrace);
+        undo = await logCare(b, record, undefined, undefined, shown + undoGrace),
+        // Undo's time starts when its toast shows, and the dose waits that long too.
+        until = Date.now() + shown;
+      await holdCreate(b, record.id, until + undoGrace);
       tap("success");
       toast(`${line.name} logged`, { label: "Undo", until, onPress: async () => {
         try { await undo(); toast("Undone."); } catch (failure) { toast(messageFor(failure)); }

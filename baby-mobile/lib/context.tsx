@@ -49,6 +49,7 @@ import {
   withoutFamily,
   withoutReturned,
   heldUntil,
+  withHeldReleased,
   mutationRecordId,
   settledSplit,
   pendingRecords,
@@ -220,6 +221,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     reportAgain = useRef(false),
     lastReport = useRef(""),
     rerun = useRef(false),
+    /** Leaving the app: the next pass runs though the app is in the background, so held changes still go. */
+    leaving = useRef(false),
     onlineRef = useRef(true),
     ownerRef = useRef(""),
     storageReady = useRef(false),
@@ -525,7 +528,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       busy.current ||
       !current() ||
       !onlineRef.current ||
-      AppState.currentState === "background"
+      (AppState.currentState === "background" && !leaving.current)
     )
       return;
     if (!ref.current.bootstrap) {
@@ -987,10 +990,19 @@ export function BabyProvider({ children }: PropsWithChildren) {
         rerun.current = false;
         void funcs.current.sync();
       }
+      // A rerun has already begun by now, past the background check.
+      leaving.current = false;
     }
   }
-  const funcs = useRef({ refresh, sync });
-  funcs.current = { refresh, sync };
+  /** Leaving the app: held changes go now, in one last pass the background doesn't stop (`withHeldReleased`). */
+  async function release() {
+    await commit((s) => withHeldReleased(s));
+    // A pass already running picks this up as its rerun; either way the flag ends with that pass.
+    leaving.current = true;
+    await sync();
+  }
+  const funcs = useRef({ refresh, sync, release });
+  funcs.current = { refresh, sync, release };
   useLayoutEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
@@ -1060,6 +1072,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     void initialize();
     const app = AppState.addEventListener("change", (status) => {
       if (status === "active") void funcs.current.sync();
+      else if (status === "background") void funcs.current.release().catch(() => undefined);
     });
     const net = NetInfo.addEventListener((network) => {
       const on = network.isConnected !== false && network.isInternetReachable !== false;

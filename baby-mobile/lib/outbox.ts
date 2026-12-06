@@ -747,6 +747,19 @@ export function sleepEndRefused(state: DeviceState, change: Extract<Mutation, { 
 export function withoutQueued(state: DeviceState, ids: readonly string[]): DeviceState {
   return ids.reduce((next, id) => withSettled(next, id, { discarded: true }), { ...state, outbox: state.outbox.filter((m) => !ids.includes(m.id)) });
 }
+/**
+ * She left the app: what waits only for an Undo she can no longer see goes now, so a phone locked inside the window
+ * doesn't keep the other phone waiting. A retry's wait, and anything already on its way, stay as they are.
+ */
+export function withHeldReleased(state: DeviceState, now = Date.now()): DeviceState {
+  let released = false;
+  const outbox = state.outbox.map((m) => {
+    if (m.type === "import" || !heldUntil(m, now) || ("attempts" in m && m.attempts) || ("sent" in m && m.sent)) return m;
+    released = true;
+    return { ...m, hold_until: new Date(now).toISOString() };
+  });
+  return released ? { ...state, outbox } : state;
+}
 /** Still inside its Undo window; the sync loop comes back for it. */
 export function heldUntil(change: Mutation, now = Date.now()) {
   if (change.type === "import" || !change.hold_until) return 0;

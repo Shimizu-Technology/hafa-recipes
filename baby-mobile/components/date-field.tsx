@@ -10,9 +10,15 @@ export type NudgeBounds = { earliest?: Date; latest?: Date };
 /** `iso` moved by `minutes`, never outside its bounds: not before what it must follow, not after what it must precede or now. */
 export function nudged(iso: string, minutes: number, { earliest, latest }: NudgeBounds = {}) {
   let time = new Date(iso).getTime() + minutes * 60_000;
-  if (latest) time = Math.min(time, latest.getTime());
   if (earliest) time = Math.max(time, earliest.getTime());
+  // Last, so a time already ahead of now comes back to now, never further ahead.
+  if (latest) time = Math.min(time, latest.getTime());
   return new Date(time).toISOString();
+}
+/** Whether a fix does something she can save: it moves the time, and not to before what it must follow. */
+export function nudgeWorks(iso: string, minutes: number, bounds: NudgeBounds = {}) {
+  const to = nudged(iso, minutes, bounds);
+  return Date.parse(to) !== Date.parse(iso) && (!bounds.earliest || Date.parse(to) >= bounds.earliest.getTime());
 }
 export function DateField({
   label,
@@ -36,8 +42,8 @@ export function DateField({
   maximumDate?: Date;
   /** Something that belongs on the same row, as All day does. */
   trailing?: React.ReactNode;
-  /** Offer the minute fixes, kept inside these bounds. A care time only. */
-  nudges?: NudgeBounds;
+  /** Offer the minute fixes, kept inside these bounds, read when one is pressed (now moves on). A care time only. */
+  nudges?: NudgeBounds | (() => NudgeBounds);
 }) {
   const [mode, setMode] = useState<"date" | "time" | null>(null),
     [draft, setDraft] = useState(new Date()),
@@ -82,11 +88,15 @@ export function DateField({
         {trailing}
       </View>
       {nudges && !dateOnly && !!value && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {nudgeSteps.map((minutes) => <View key={minutes} style={{ flexGrow: 1, flexBasis: 64 }}>
-          <Button secondary numeric title={`${minutes < 0 ? "−" : "+"}${Math.abs(minutes)} min`}
-            accessibilityLabel={`${Math.abs(minutes)} minutes ${minutes < 0 ? "earlier" : "later"}`}
-            onPress={() => onChange(nudged(valid.toISOString(), minutes, nudges))} />
-        </View>)}
+        {nudgeSteps.map((minutes) => {
+          const bounds = () => (typeof nudges === "function" ? nudges() : nudges);
+          // One that can't move the time, or would make it one she can't save, isn't offered.
+          return <View key={minutes} style={{ flexGrow: 1, flexBasis: 64 }}>
+            <Button secondary numeric title={`${minutes < 0 ? "−" : "+"}${Math.abs(minutes)} min`} disabled={!nudgeWorks(value, minutes, bounds())}
+              accessibilityLabel={`${Math.abs(minutes)} minutes ${minutes < 0 ? "earlier" : "later"}`}
+              onPress={() => { const now = bounds(); if (nudgeWorks(value, minutes, now)) onChange(nudged(value, minutes, now)); }} />
+          </View>;
+        })}
       </View>}
       {mode && Platform.OS === "android" && (
         <DateTimePicker

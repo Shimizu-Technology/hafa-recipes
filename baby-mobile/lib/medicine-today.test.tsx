@@ -12,7 +12,7 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/medicine-checks", () => import("./medicine-checks"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 
-vi.mock("@/lib/quick-care", () => ({ careWrite: (kind: string, child_id: string, data: unknown) => ({ id: "new", kind, title: "Medicine", body: "", child_id, occurred_at: new Date().toISOString(), data }), logCare: scope.logCare }));
+vi.mock("@/lib/quick-care", () => ({ careWrite: (kind: string, child_id: string, data: unknown) => ({ id: "new", kind, title: "Medicine", body: "", child_id, occurred_at: new Date().toISOString(), data }), logCare: scope.logCare, holdCreate: async () => undefined }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", PressTarget: "PressTarget", tap: vi.fn(), useToast: () => scope.toast }));
 import { MedicineToday } from "../components/medicine-today";
 

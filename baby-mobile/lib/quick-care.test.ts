@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
-import { addMutation, advancePending, fencedState, pendingRecords, settledDraft, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { addMutation, advancePending, fencedState, pendingRecords, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { purgeEndedFamilies } from "./contacts";
 import { sanitizeFamilyAccess } from "./family-access";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
@@ -364,5 +364,20 @@ describe("undoing an End that something else was built on", () => {
     expect(settledDraft(draft({ end_at: end }), b.state).data.end_at).toBeUndefined();
     expect(settledDraft(draft({ end_at: "2026-10-20T09:40:00.000Z" }), b.state).data.end_at).toBe("2026-10-20T09:40:00.000Z");
     vi.useRealTimers();
+  });
+});
+
+describe("leaving the app releases what waits only for Undo", () => {
+  it("sends held new logs, deletes and Ends now, and leaves a retry's wait and anything already on its way", () => {
+    const now = Date.parse("2026-10-20T10:00:00.000Z"), later = new Date(now + 8000).toISOString(), record = careWrite("diaper", "baby", { type: "wet" });
+    const state = { ...account().state, outbox: [
+      { id: "create", generation: 3, type: "save", files: [], record, held_create: true, hold_until: later },
+      { id: "end", generation: 3, type: "save", files: [], record: careWrite("sleep", "baby", { end_at: "x" }), sleep_end: true, hold_until: later },
+      { id: "delete", generation: 3, type: "delete", record: { ...record, id: "other", revision: 1, created_at: "", updated_at: "" }, hold_until: later },
+      { id: "retry", generation: 3, type: "save", files: [], record: careWrite("pumping", "baby", {}), attempts: 2, hold_until: later },
+      { id: "sent", generation: 3, type: "save", files: [], record: careWrite("diaper", "baby", {}), held_create: true, sent: true, hold_until: later },
+    ] } as DeviceState;
+    const released = withHeldReleased(state, now).outbox.map((m) => [m.id, (m as { hold_until?: string }).hold_until]);
+    expect(released).toEqual([["create", new Date(now).toISOString()], ["end", new Date(now).toISOString()], ["delete", new Date(now).toISOString()], ["retry", later], ["sent", later]]);
   });
 });

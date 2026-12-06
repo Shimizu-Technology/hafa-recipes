@@ -1420,3 +1420,65 @@ describe("It ended at…, saved once", () => {
     expect(Date.parse(feedActions()[0].hold_until!)).toBe(action.until + 500);
   });
 });
+
+describe("a new log held open while she changes it", () => {
+  it("keeps waiting while she writes a note, so it never goes mid-note", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    const note = renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
+    await act(async () => note.props.onFocus());
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(Date.parse(saves()[0].hold_until!)).toBeGreaterThan(Date.now());
+  });
+  it("keeps waiting while she chooses a time", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Pee");
+    await press("Change time");
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(Date.parse(saves()[0].hold_until!)).toBeGreaterThan(Date.now());
+  });
+});
+
+describe("Ended earlier… at the hour", () => {
+  it("stays open with the time she'd chosen when the card turns into Still feeding?", async () => {
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    vi.setSystemTime(start.getTime() + 50 * 60_000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await refresh();
+    const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+    await act(async () => button("Ended earlier…").props.onPress());
+    const picker = () => renderer!.root.findAll((node) => String(node.type) === "DateField")[0];
+    const chosen = new Date(start.getTime() + 12 * 60_000).toISOString();
+    await act(async () => picker().props.onChange(chosen));
+    vi.setSystemTime(start.getTime() + runningLimit + 60_000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await refresh();
+    expect(texts()).toContain("Still feeding?");
+    expect(button("Save end time")).toBeDefined();
+    expect(picker().props.value).toBe(chosen);
+  });
+});
+
+describe("a running sleep's start, moved from its card", () => {
+  it("never moves past now, even when a later time is picked", async () => {
+    setup();
+    await mount();
+    await press("Sleep");
+    await press("Start");
+    await act(async () => { vi.advanceTimersByTime(9000); });
+    await refresh();
+    await act(async () => targets().find((n) => /^Change time, since/.test(n.props.accessibilityLabel))!.props.onPress());
+    await refresh();
+    await press("Pick a time");
+    const picker = renderer!.root.findAll((node) => String(node.type) === "DateField").at(-1)!;
+    await act(async () => picker.props.onChange(new Date(Date.now() + 60 * 60_000).toISOString()));
+    expect(lastSave()).toMatchObject({ kind: "sleep", occurred_at: new Date().toISOString() });
+  });
+});
