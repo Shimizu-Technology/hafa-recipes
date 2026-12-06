@@ -115,9 +115,13 @@ enum BabyCareTimeline {
     return dates.filter { $0 >= now && $0 <= last }.sorted()
   }
 
+  /// Only this session's taps for its baby count, and only while its token hasn't been refused: a refused or foreign tap
+  /// can't be sent, so it mustn't spend the refresh budget on every reload. A revoked token (no snapshot, reconnect) has
+  /// nothing to fetch with until the app renews it.
   static func needsFetch(_ state: BabyCareState?, pending: [BabyCarePendingTap], now: Date) -> Bool {
-    guard let state, state.session != nil else { return false }
-    if !pending.isEmpty { return true }
+    guard let state, let session = state.session else { return false }
+    if state.requiresReconnect && state.snapshot == nil { return false }
+    if !state.requiresReconnect && pending.contains(where: { $0.identity == session.identity && $0.binding == session.binding }) { return true }
     guard let asOf = state.snapshot.flatMap({ instant($0.asOf) }) else { return true }
     return now.timeIntervalSince(asOf) > fetchAfter
   }

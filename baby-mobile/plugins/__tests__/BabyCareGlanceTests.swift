@@ -356,6 +356,22 @@ struct BabyCareGlanceTests {
       try care.enqueue(kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:20:00Z"))
       try check(BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: at("2026-12-06T03:13:00Z")), "taps waiting: fetch")
       try check(!BabyCareTimeline.needsFetch(BabyCareState(), pending: [], now: Date()), "no session: no fetch")
+      // Only this session's taps for this baby, and only while the token isn't refused.
+      let session = try care.state().session!
+      var stranger = session.identity
+      stranger.owner = "bee"
+      let foreign = BabyCarePendingTap(id: "f", kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:20:00Z"), createdAt: "", attempts: 0,
+                                       spaceId: "space-a", childId: "child-a", generation: 1, identity: stranger)
+      let otherBaby = BabyCarePendingTap(id: "o", kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:20:00Z"), createdAt: "", attempts: 0,
+                                         spaceId: "space-a", childId: "child-b", generation: 1, identity: session.identity)
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: [foreign, otherBaby], now: at("2026-12-06T03:13:00Z")), "foreign or other-baby taps don't fetch")
+      let refused = try store("fetch-refused")
+      try refused.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z"))
+      try refused.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
+      try check(!BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: at("2026-12-06T03:21:00Z")), "a refused token's taps don't fetch")
+      try check(BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: at("2026-12-06T03:40:00Z")), "but an old snapshot still refreshes (reads work)")
+      try refused.requireReconnect(revoked: true, token: "hfbc_v1.one.secret")
+      try check(!BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: at("2026-12-06T05:00:00Z")), "revoked: nothing to fetch with")
     }
 
     do {
