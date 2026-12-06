@@ -192,6 +192,24 @@ describe("Håfa Baby care widget target", () => {
     },
     240_000
   );
+  it("never puts Undo under the finger that just tapped, and lets VoiceOver read the running timer", () => {
+    const activity = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8"), widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
+    const section = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+    // Lock Screen and Island: Stop is the right half, so Undo takes the left half (first in the row) and the right is words.
+    const undoRow = section(activity, "if let undo = context.state.undo, undoOpen(context)", "} else if");
+    expect(undoRow.indexOf("UndoFeedTapIntent")).toBeGreaterThan(-1);
+    expect(undoRow.indexOf("UndoFeedTapIntent")).toBeLessThan(undoRow.indexOf("BabyTimerWords.undoLine(undo)"));
+    expect(undoRow).not.toMatch(/Text\([^)]*\)[\s\S]*Button\(intent: UndoFeedTapIntent/);
+    // Medium widget: Start/Stop is bottom right, so Undo is the top half and the words below it.
+    const panel = section(widget, "private struct FeedUndoPanel", "\n}\n");
+    expect(panel.indexOf("UndoFeedTapIntent")).toBeGreaterThan(-1);
+    expect(panel.indexOf("UndoFeedTapIntent")).toBeLessThan(panel.indexOf("BabyCareWords.fed(undo)"));
+    // The running timer speaks for itself; only the ended length gets words.
+    const timer = section(activity, "private struct TimerText", "\n}\n");
+    expect(timer).not.toContain('"Elapsed time"');
+    expect(timer).toMatch(/BabyTimerWords\.length[\s\S]*accessibilityLabel\(BabyTimerWords\.spokenLength/);
+    expect(timer.match(/accessibilityLabel/g)).toHaveLength(1);
+  });
   it("sets the extension-only condition on the widget target and copies every shared source", () => {
     expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);
     for (const file of SHARED_SOURCES) expect(SOURCE_FILES).toContain(file);

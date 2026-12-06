@@ -70,7 +70,7 @@ interface Saved {
 }
 type CareNative = Pick<typeof Native, "nativeCareAvailable" | "careSessionState" | "configureCareSession" | "publishCareSnapshot"
   | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession" | "evictForeignCare"
-  | "reconcileFeedActivities">;
+  | "reconcileFeedActivities" | "feedStoppedOutsideApp">;
 
 const sameBinding = (a?: Partial<CareBinding> | null, b?: Partial<CareBinding> | null) =>
   !!a && !!b && a.space_id === b.space_id && a.child_id === b.child_id && a.generation === b.generation;
@@ -145,26 +145,23 @@ function stageOf(child: Child | undefined, rows: BabyRecord[], childId: string, 
 const knownFeedsFor = day;
 
 /**
- * The feeds this phone started that are running, one per born baby in a live space, as their Live Activities show them.
- * Stage 1: another parent's feed never gets one here. A feed still queued here counts as this phone's. Before birth
- * there's none (#938), whatever the rows say. The first name only with the setting on. `known` is every feed of the
- * last day the rows have, running or not.
+ * This phone's running feed for the baby the care widget is set up for (`careBinding`), as its Live Activity shows it.
+ * Only that baby: the care token, snapshot and Lock Screen taps are bound to one baby, so another baby's card would send
+ * its Stop with the wrong token and lose it. Stage 1: another parent's feed never gets one here. A feed still queued here
+ * counts as this phone's. Before birth there's none (#938), whatever the rows say. The first name only with the setting
+ * on. `known` is every feed of the last day the rows have, running or not, sorted so an unchanged list sends nothing.
  */
-export function feedActivities(state: Pick<DeviceState, "bootstrap">, rows: BabyRecord[],
+export function feedActivities(state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[],
                                options: { owner: string; now: Date; showChildName: boolean }): Native.FeedActivities {
-  const bootstrap = state.bootstrap, { now } = options;
-  if (!bootstrap || bootstrap.active === false || !spacesLive(bootstrap)) return { feeds: [], known: [] };
+  const bootstrap = state.bootstrap, binding = careBinding(state), { now } = options;
+  const known = rows.filter((row) => row.kind === "feeding" && now.getTime() - Date.parse(row.occurred_at) < knownFeedsFor).map((row) => row.id).sort();
+  const child = bootstrap?.children.find((one) => one.id === binding?.child_id);
+  if (!bootstrap || !binding || !child || careStage(child, now, bootstrap.profile.timezone).stage !== "born") return { feeds: [], known };
   const mine = (row: BabyRecord) => row.created_by === undefined || row.created_by === options.owner;
-  const feeds = bootstrap.children.flatMap((child) => {
-    if (careStage(child, now, bootstrap.profile.timezone).stage !== "born") return [];
-    const space = bootstrap.spaces?.find((one) => one.id === (child.space_id ?? bootstrap.personal_space_id));
-    const feed = runningFeed(rows, child.id, now);
-    if (!space || !feed || !mine(feed.record)) return [];
-    const label = options.showChildName ? child.name.trim().split(/\s+/)[0] ?? "" : "";
-    return [{ ...feedActivityState(feed, label), space_id: space.id, child_id: child.id, generation: space.generation }];
-  });
-  const known = rows.filter((row) => row.kind === "feeding" && now.getTime() - Date.parse(row.occurred_at) < knownFeedsFor).map((row) => row.id);
-  return { feeds, known };
+  const feed = runningFeed(rows, child.id, now);
+  if (!feed || !mine(feed.record)) return { feeds: [], known };
+  const label = options.showChildName ? child.name.trim().split(/\s+/)[0] ?? "" : "";
+  return { feeds: [{ ...feedActivityState(feed, label), ...binding }], known };
 }
 
 /**
@@ -445,29 +442,39 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         .finally(() => clearTimeout(timer));
     },
     /**
-     * Sign-out, after her decision about unsent work: the snapshot, token and taps go at once, then the revocation. A
-     * publish still in flight sees `retired` and writes nothing. A token request still out is waited for (up to
-     * `issueWait`) before revoking, so the API never issues a token after it heard the revocation; one that takes longer is
-     * revoked again once it answers.
-     */
-    /**
      * After every change to her rows (a feed started, switched or finished here, or a sync): this phone's feed Live
-     * Activities follow (M4). Nothing after sign-out, so a late call can't bring one back.
+     * Activities follow (M4). In the publish chain, one at a time, and taken at the epoch it was asked in: nothing after
+     * sign-out or an erase, checked again after each wait, so a late call can't bring one back.
      */
-    async activities(state: Pick<DeviceState, "bootstrap">, rows: BabyRecord[], owner: string) {
-      if (!native.nativeCareAvailable || retired || !owner) return;
-      const desired = feedActivities(state, rows, { owner, now: clock(), showChildName: (await env.secret.getItemAsync(nameKey)) === "on" }),
-        sent = JSON.stringify(desired);
-      if (retired || sent === activitiesSent) return;
-      activitiesSent = sent;
-      await native.reconcileFeedActivities(desired).catch(() => { activitiesSent = ""; });
+    activities(state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) {
+      if (!native.nativeCareAvailable || retired || !owner) return Promise.resolve();
+      const at = epoch, live = () => !retired && epoch === at;
+      const next = chain.catch(() => undefined).then(async () => {
+        if (!live()) return;
+        const showChildName = (await env.secret.getItemAsync(nameKey)) === "on";
+        if (!live()) return;
+        const desired = feedActivities(state, rows, { owner, now: clock(), showChildName }), sent = JSON.stringify(desired);
+        if (sent === activitiesSent) return;
+        activitiesSent = sent;
+        await native.reconcileFeedActivities(desired).catch(() => { activitiesSent = ""; });
+      });
+      chain = next;
+      return next.catch(() => undefined);
     },
+    /** A Stop from the widget or Lock Screen for this feed, queued or just sent: the app's Done and Switch check it. */
+    stopped: (recordId: string) => !!native.nativeCareAvailable && !retired && native.feedStoppedOutsideApp(recordId),
     /** As soon as the signed-in account is known (opening, offline too): another account's widget state goes. */
     adopt: (owner: string) => {
       const next = chain.catch(() => undefined).then(() => adopt(owner));
       chain = next;
       return next.catch(() => undefined);
     },
+    /**
+     * Sign-out, after her decision about unsent work: the snapshot, token and taps go at once, then the revocation. A
+     * publish still in flight sees `retired` and writes nothing. A token request still out is waited for (up to
+     * `issueWait`) before revoking, so the API never issues a token after it heard the revocation; one that takes longer is
+     * revoked again once it answers.
+     */
     async clear() {
       retired = true;
       if (!native.nativeCareAvailable) return;
@@ -484,6 +491,10 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     },
     /** M6's Settings row: "Show baby's name on Lock Screen and widgets", off unless she turns it on, per phone. */
     showChildName: async () => (await env.secret.getItemAsync(nameKey)) === "on",
+    /**
+     * The next `activities` call sends the cards with or without the name (the label is in what it compares). Nothing
+     * calls it on its own: M6's Settings row should call `activities` after this.
+     */
     setShowChildName: (on: boolean) => (on ? env.secret.setItemAsync(nameKey, "on") : env.secret.deleteItemAsync(nameKey)),
   };
 }

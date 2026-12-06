@@ -8,7 +8,10 @@ import { addMutation, laterChangesNotice, queuedChain, withoutChain } from "./ou
 import { careSummary } from "./care-format";
 import { careWrite, logCare } from "./quick-care";
 
-type Account = Pick<ReturnType<typeof useBaby>, "commit" | "queue" | "state" | "sync" | "records">;
+type Account = Pick<ReturnType<typeof useBaby>, "commit" | "queue" | "state" | "sync" | "records"> & Partial<Pick<ReturnType<typeof useBaby>, "careStopped">>;
+
+/** Said when the feed was already stopped from the Lock Screen or widget, but the app's rows don't show it yet. */
+export const stoppedOutsideApp = "This feed was already stopped from the Lock Screen. It'll show here in a moment.";
 
 /** How long the saved row offers Undo. VoiceOver needs longer to reach it and read it. */
 export const undoShown = (reader: boolean) => (reader ? 20_000 : 8000);
@@ -71,6 +74,7 @@ export function startFeed(b: Account, record: ReturnType<typeof careWrite>, hold
 }
 
 export async function switchFeed(b: Account, feed: RunningFeed, now = new Date(), hold = undoWindow(false)) {
+  if (b.careStopped?.(feed.record.id)) throw Error(stoppedOutsideApp);
   const from = feed.segments[feed.segments.length - 1].side,
     id = await queueAction(b, feed.record.id, { action: "switch", at: now.toISOString(), side: from === "left" ? "right" : "left" }, hold);
   return async () => {
@@ -85,6 +89,8 @@ export async function finishFeed(b: Account, feed: RunningFeed, now = new Date()
 
 /** "It ended at…": the same held finish as Done, at the time she chose, so Undo takes it back the same way. `id` is the finish. */
 export async function endFeedAt(b: Account, recordId: string, at: string, hold = undoWindow(false)) {
+  // A widget or Lock Screen Stop that's queued or just sent: a second finish would race it, and its Undo would undo nothing.
+  if (b.careStopped?.(recordId)) throw Error(stoppedOutsideApp);
   const id = await queueAction(b, recordId, { action: "finish", at }, hold);
   return { id, undo: async () => {
     if (!(await cancelAction(b, id))) throw Error("This feed is already finished. You can change it in Tracker.");

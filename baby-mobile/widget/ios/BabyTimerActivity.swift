@@ -10,7 +10,6 @@ struct BabyTimerActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: BabyTimerAttributes.self) { context in
       BabyTimerLockScreen(context: context)
-        .activitySystemActionForegroundColor(BabyCarePalette.text)
         .widgetURL(timerTodayURL)
     } dynamicIsland: { context in
       DynamicIsland {
@@ -34,7 +33,11 @@ struct BabyTimerActivity: Widget {
           .foregroundStyle(BabyCarePalette.accentText)
           .accessibilityLabel("\(BabyTimerWords.side(context.state.side)) side")
       } compactTrailing: {
-        TimerText(state: context.state).font(.subheadline.weight(.semibold)).frame(maxWidth: 52)
+        TimerText(state: context.state)
+          .font(.subheadline.weight(.semibold))
+          .lineLimit(1)
+          .minimumScaleFactor(0.7)
+          .frame(maxWidth: 52)
       } minimal: {
         Text(String(BabyTimerWords.side(context.state.side).prefix(1)))
           .font(.headline)
@@ -56,7 +59,8 @@ private func stillFeeding(_ context: ActivityViewContext<BabyTimerAttributes>) -
   context.isStale && context.state.undo == nil && context.state.endedAt == nil
 }
 
-/// The elapsed time, counting with no updates while running, and the feed's length once it's ended.
+/// The elapsed time, counting with no updates while running, and the feed's length once it's ended. VoiceOver reads the
+/// running timer itself (a label would replace the time); the ended length is spoken as "Feed length, 14 minutes".
 private struct TimerText: View {
   let state: BabyTimerAttributes.ContentState
 
@@ -64,6 +68,7 @@ private struct TimerText: View {
     Group {
       if let ended = state.endedAt {
         Text(BabyTimerWords.length(ended.timeIntervalSince(state.startedAt)))
+          .accessibilityLabel(BabyTimerWords.spokenLength(ended.timeIntervalSince(state.startedAt)))
       } else {
         Text(timerInterval: state.startedAt...Date.distantFuture, countsDown: false)
       }
@@ -71,7 +76,6 @@ private struct TimerText: View {
     .monospacedDigit()
     .multilineTextAlignment(.trailing)
     .foregroundStyle(BabyCarePalette.text)
-    .accessibilityLabel(state.endedAt == nil ? "Elapsed time" : "Feed length")
   }
 }
 
@@ -107,30 +111,32 @@ private struct BabyTimerLockScreen: View {
     }
     .padding(16)
     .activityBackgroundTint(BabyCarePalette.background(scheme))
+    .activitySystemActionForegroundColor(BabyCarePalette.text(scheme))
   }
 }
 
-/// Switch and Stop: whole-tile buttons at least 44 points tall. For 10 seconds after a tap here, "Feed stopped" and one
-/// big Undo instead. Gone once it's ended or asks "Still feeding?", where the fix is in the app.
+/// Switch and Stop: whole-tile buttons at least 44 points tall. For 10 seconds after a tap here, Undo instead, on the
+/// left half where Switch was: never under the finger that just tapped Stop, so a sleepy double tap can't undo it. The
+/// right half is words, or nothing, and takes no tap. Gone once it's ended or asks "Still feeding?", where the fix is in
+/// the app.
 private struct TimerControls: View {
   let context: ActivityViewContext<BabyTimerAttributes>
 
   var body: some View {
     if let undo = context.state.undo, undoOpen(context) {
       HStack(spacing: 10) {
-        if let line = BabyTimerWords.undoLine(undo) {
-          Text(line)
-            .font(.headline)
-            .foregroundStyle(BabyCarePalette.text)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
         Button(intent: UndoFeedTapIntent(tapId: undo.tapId)) {
           TimerButtonFace(title: "Undo", strong: true)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(BabyTimerWords.spokenUndo(undo))
+        Text(BabyTimerWords.undoLine(undo) ?? "")
+          .font(.headline)
+          .foregroundStyle(BabyCarePalette.text)
+          .lineLimit(1)
+          .minimumScaleFactor(0.7)
+          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+          .accessibilityHidden(BabyTimerWords.undoLine(undo) == nil)
       }
     } else if context.state.endedAt == nil && !stillFeeding(context) {
       HStack(spacing: 10) {

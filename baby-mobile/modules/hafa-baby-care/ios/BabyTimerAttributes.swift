@@ -143,6 +143,14 @@ enum BabyTimerRequests {
     return .object(body)
   }
 
+  /// When a feed that's no longer running ended, if the snapshot says: its last feed, by record, from its start and
+  /// length. Nil when the snapshot's last feed is another one or has no length.
+  static func endedAt(of recordId: String, in snapshot: BabyCareSnapshot) -> Date? {
+    guard let last = snapshot.lastFeed, last.recordId == recordId, let minutes = last.durationMinutes,
+      let start = BabyCareShared.instant(last.at) else { return nil }
+    return start.addingTimeInterval(minutes * 60)
+  }
+
   /// The content a new activity starts with.
   static func startContent(side: String, at: Date, childLabel: String = "") -> BabyTimerAttributes.ContentState {
     .init(side: side, startedAt: at, sideStartedAt: at, leftSeconds: 0, rightSeconds: 0,

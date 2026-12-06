@@ -1,9 +1,16 @@
 import ActivityKit
 import Foundation
 
+/// One actor for every feed-activity change in the app's process: the app's reconcile and the Lock Screen intents (which
+/// iOS may run at the same time) take turns, so a tap's update and a reconcile never interleave mid-step.
+@globalActor actor BabyTimerActor {
+  static let shared = BabyTimerActor()
+}
+
 /// The app's side of the feed Live Activity. ActivityKit starts activities only in the app's process, so this lives in
 /// the module and never in the extension: it starts one for a feed this phone started, updates it from syncs and Lock
 /// Screen taps, and ends it when the feed ends here or on another phone (seen at the next sync).
+@BabyTimerActor
 enum BabyTimerActivities {
   /// False when she's turned Live Activities off for Håfa Baby. Nothing starts then; the feed itself is unaffected.
   static var enabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
@@ -12,8 +19,21 @@ enum BabyTimerActivities {
     Activity<BabyTimerAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
   }
 
-  static func activity(for recordId: String) -> Activity<BabyTimerAttributes>? {
-    live().first { $0.attributes.recordId == recordId }
+  /// Every live activity for the record: normally one, but a race outside this process (or an older build) could leave two.
+  private static func all(for recordId: String) -> [Activity<BabyTimerAttributes>] {
+    live().filter { $0.attributes.recordId == recordId }
+  }
+
+  static func activity(for recordId: String) -> Activity<BabyTimerAttributes>? { all(for: recordId).first }
+
+  /// The space, baby and generation a record's activity is for: a Lock Screen tap is checked against the care binding.
+  static func binding(for recordId: String) -> BabyCareBinding? {
+    activity(for: recordId).map { BabyCareBinding(spaceId: $0.attributes.spaceId, childId: $0.attributes.childId, generation: $0.attributes.generation) }
+  }
+
+  /// The record whose activity offers Undo of `tapId`.
+  static func recordOffering(_ tapId: String) -> String? {
+    live().first { $0.content.state.undo?.tapId == tapId }?.attributes.recordId
   }
 
   /// The system marks it stale when its Undo runs out, and past `staleAt` while running, where the views ask "Still
@@ -25,8 +45,8 @@ enum BabyTimerActivities {
   /// Starts one, or updates the one there. False when Live Activities are off or the system refused.
   @discardableResult
   static func start(_ attributes: BabyTimerAttributes, _ state: BabyTimerAttributes.ContentState) async -> Bool {
-    if let existing = activity(for: attributes.recordId) {
-      await existing.update(content(state))
+    if activity(for: attributes.recordId) != nil {
+      await update(attributes.recordId, state)
       return true
     }
     guard enabled else { return false }
@@ -39,41 +59,38 @@ enum BabyTimerActivities {
   }
 
   static func update(_ recordId: String, _ state: BabyTimerAttributes.ContentState) async {
-    await activity(for: recordId)?.update(content(state))
-  }
-
-  /// The record whose activity offers Undo of `tapId`.
-  static func recordOffering(_ tapId: String) -> String? {
-    live().first { $0.content.state.undo?.tapId == tapId }?.attributes.recordId
+    for activity in all(for: recordId) { await activity.update(content(state)) }
   }
 
   /// The current content, as the views draw it, for a tap to build on.
   static func state(for recordId: String) -> BabyTimerAttributes.ContentState? { activity(for: recordId)?.content.state }
 
-  /// Ends it with its last content, so the Lock Screen shows the finished feed for `endedShown`. An Undo of a Start, a
-  /// purge or sign-out ends at once.
+  /// Ends every activity for the record with its last content, so the Lock Screen shows the finished feed for
+  /// `endedShown`. `endedAt` is when the feed ended, if known (on the other phone, say); otherwise `date`. An Undo of a
+  /// Start, a purge, sign-out, or a baby no longer born ends at once.
   static func end(_ recordId: String, final: BabyTimerAttributes.ContentState? = nil, at date: Date = Date(), immediately: Bool = false) async {
-    guard let activity = activity(for: recordId) else { return }
-    var last = final ?? (activity.content.state.endedAt == nil ? activity.content.state.ended(at: date) : activity.content.state)
-    last.undo = nil
-    let policy: ActivityUIDismissalPolicy = immediately ? .immediate : .after((last.endedAt ?? date).addingTimeInterval(BabyTimerRequests.endedShown))
-    await activity.end(ActivityContent(state: last, staleDate: nil), dismissalPolicy: policy)
+    for activity in all(for: recordId) {
+      var last = final ?? (activity.content.state.endedAt == nil ? activity.content.state.ended(at: date) : activity.content.state)
+      last.undo = nil
+      let policy: ActivityUIDismissalPolicy = immediately ? .immediate : .after((last.endedAt ?? date).addingTimeInterval(BabyTimerRequests.endedShown))
+      await activity.end(ActivityContent(state: last, staleDate: nil), dismissalPolicy: policy)
+    }
   }
 
-  /// Sign-out, an erase, or another account on this phone: every activity goes at once.
+  /// Sign-out, an erase, another account on this phone, or a token the API revoked: every activity goes at once.
   static func endAll() async {
     for activity in Activity<BabyTimerAttributes>.activities { await activity.end(nil, dismissalPolicy: .immediate) }
   }
 
   /// A lost family (or an older generation of it) or a removed baby: its timers go at once.
-  static func endWhere(_ matches: (BabyTimerAttributes) -> Bool) async {
+  static func endWhere(_ matches: @Sendable (BabyTimerAttributes) -> Bool) async {
     for activity in Activity<BabyTimerAttributes>.activities where matches(activity.attributes) {
       await activity.end(nil, dismissalPolicy: .immediate)
     }
   }
 
   /// The app's view of which feeds this phone started are running, applied: see BabyTimerPlan. Records with a tap from
-  /// here the app's rows don't have yet stay as this phone drew them.
+  /// here the app's rows don't have yet stay as this phone drew it.
   static func reconcile(_ desired: (feeds: [String: BabyTimerWanted], known: Set<String>), taps: [BabyTimerTap]) async {
     let current = Dictionary(live().map { ($0.attributes.recordId, $0.content.state) }, uniquingKeysWith: { first, _ in first })
     let keep = BabyTimerPlan.held(taps: taps, feeds: desired.feeds, known: desired.known)

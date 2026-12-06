@@ -79,6 +79,11 @@ public final class HafaBabyCareModule: Module {
       let taps = (try? BabyCareStore.shared.feedTaps()) ?? []
       await BabyTimerActivities.reconcile(BabyTimerDesired.decode(Data(desired.utf8)), taps: taps)
     }
+    // The signed-in session's feed taps from the widget and Lock Screen: queued, or sent in the last few minutes. The
+    // app's Done and Switch check them, so a feed stopped from the Lock Screen isn't finished twice.
+    Function("feedTaps") { () -> [[String: Any]] in
+      ((try? BabyCareStore.shared.feedTaps()) ?? []).map { ["record_id": $0.recordId, "action": $0.action, "queued": $0.queued] }
+    }
     Function("dropSession") { (owner: String) in
       let child = (try? BabyCareStore.shared.state())?.session.flatMap { $0.identity.owner == owner ? $0.binding.childId : nil }
       try BabyCareStore.shared.dropSession(owner: owner)

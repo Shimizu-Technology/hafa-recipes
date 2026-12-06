@@ -190,13 +190,19 @@ private struct UndoPanel: View {
   }
 }
 
-/// "Feed stopped" over a big Undo, the same way, after a feed Start, Switch or Stop from here (M4). The tap waits on this
-/// phone meanwhile, so Undo takes it back before anyone else sees it.
+/// A big Undo over "Feed stopped", after a feed Start, Switch or Stop from here (M4). Undo is in the top half: Start
+/// and Stop are bottom right, so the finger that tapped them never lands on Undo. The tap waits on this phone meanwhile,
+/// so Undo takes it back before anyone else sees it.
 private struct FeedUndoPanel: View {
   let undo: BabyCareFeedUndo
 
   var body: some View {
     VStack(spacing: 8) {
+      Button(intent: UndoFeedTapIntent(tapId: undo.tapId)) {
+        ButtonFace(title: "Undo", strong: true)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(BabyCareWords.spokenUndo(undo))
       Text(BabyCareWords.fed(undo))
         .font(.headline)
         .foregroundStyle(BabyCarePalette.text)
@@ -204,11 +210,6 @@ private struct FeedUndoPanel: View {
         .lineLimit(2)
         .minimumScaleFactor(0.7)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-      Button(intent: UndoFeedTapIntent(tapId: undo.tapId)) {
-        ButtonFace(title: "Undo", strong: true)
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(BabyCareWords.spokenUndo(undo))
     }
   }
 }

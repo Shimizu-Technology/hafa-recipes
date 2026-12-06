@@ -254,7 +254,10 @@ enum BabyCareTimeline {
   static func needsFetch(_ state: BabyCareState?, pending: [BabyCarePendingTap], now: Date) -> Bool {
     guard let state, let session = state.session else { return false }
     if state.requiresReconnect && state.snapshot == nil { return false }
-    if !state.requiresReconnect && pending.contains(where: { $0.identity == session.identity && $0.binding == session.binding }) { return true }
+    // Waiting taps are a reason to fetch only when the first can go now: one held for its Undo holds the rest behind it,
+    // so a fetch would send nothing and reload the timeline for nothing (M4).
+    if !state.requiresReconnect, let head = pending.first(where: { $0.identity == session.identity && $0.binding == session.binding }),
+      !head.heldForUndo(at: now) { return true }
     guard let asOf = state.snapshot.flatMap({ instant($0.asOf) }) else { return true }
     return now.timeIntervalSince(asOf) > fetchAfter
   }

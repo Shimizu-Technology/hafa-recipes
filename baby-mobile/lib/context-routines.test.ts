@@ -73,7 +73,8 @@ vi.mock("./device-vault", () => ({
 vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: (...args: unknown[]) => mock.clearShares(...args) }));
 const care = vi.hoisted(() => ({ order: [] as string[], publish: vi.fn<(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null) => Promise<void>>(async () => {}),
   flush: vi.fn(async (_online?: boolean, _owner?: string) => null), clear: vi.fn(async () => {}), erase: vi.fn(async () => {}),
-  adopt: vi.fn(async (_owner: string) => {}), activities: vi.fn(async (_state: DeviceState, _rows: BabyRecord[], _owner: string) => {}) }));
+  adopt: vi.fn(async (_owner: string) => {}), activities: vi.fn(async (_state: DeviceState, _rows: BabyRecord[], _owner: string) => {}),
+  stopped: vi.fn((_recordId: string) => false) }));
 vi.mock("./care-widget", () => ({ createCareWidget: () => care }));
 vi.mock("./files", () => ({ clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
 vi.mock("./reminders", () => ({
@@ -3403,6 +3404,19 @@ describe("the care widgets' hooks", () => {
     expect(care.activities).toHaveBeenCalled();
     expect(care.activities.mock.calls.at(-1)![2]).toBe("owner");
     expect(care.publish.mock.calls[0][4]).toBeInstanceOf(Date);
+  });
+  it("sends no feed cards while signing out, or while an erase is under way", async () => {
+    await mount();
+    // The erase empties the state while it runs: a card sent for that would end or start activities mid-erase.
+    const emptied: unknown[] = [];
+    care.activities.mockReset().mockImplementation(async (state: DeviceState) => { if (!state.bootstrap) emptied.push(state); });
+    mock.api.bootstrap.mockResolvedValue({ ...bootstrap, generation: 2, active: false });
+    await act(async () => { await baby.erase(); });
+    expect(care.erase).toHaveBeenCalled();
+    expect(emptied).toEqual([]);
+    care.activities.mockClear();
+    await act(async () => { await baby.signOut(); await settle(); });
+    expect(care.activities).not.toHaveBeenCalled();
   });
   it("tells the widgets when another phone erased the account", async () => {
     await mount();

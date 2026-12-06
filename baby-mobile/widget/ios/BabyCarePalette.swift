@@ -17,6 +17,8 @@ enum BabyCarePalette {
   /// while its ink does, so the Lock Screen (dark) needs the dark sand named outright.
   static func background(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? 0x1C1714 : 0xF8F3EE) }
   static let text = colour(0x5A4740, 0xF3E9E2)
+  /// `text` for one scheme, as a fixed colour, for the Live Activity's system controls beside the card.
+  static func text(_ scheme: ColorScheme) -> Color { Color(hex: scheme == .dark ? 0xF3E9E2 : 0x5A4740) }
   static let muted = colour(0x725F56, 0xB5A39A)
   static let action = colour(0x5A4740, 0xEBD7CA)
   static let onAction = colour(0xF8F3EE, 0x2D2420)

@@ -28,7 +28,12 @@ final class FakeAPI: @unchecked Sendable {
   private let lock = NSLock()
   var transport: BabyCareSyncClient.Transport {
     { [self] request in
-      lock.lock(); defer { lock.unlock() }
+      let status = answer(request)
+      return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+  }
+  private func answer(_ request: URLRequest) -> Int {
+    lock.withLock {
       let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
       let path = request.url?.path ?? ""
       var status = 201
@@ -39,7 +44,7 @@ final class FakeAPI: @unchecked Sendable {
       } else if body["kind"] as? String == "feeding" {
         log.append("start \(body["id"] as? String ?? "?")")
       }
-      return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+      return status
     }
   }
 }
@@ -407,8 +412,122 @@ struct BabyTimerTests {
       _ = await BabyCareSyncClient(store: care, transport: FakeAPI().transport, now: { clock.instant }).flushPending(owner: "leon")
       try check(try care.state().sentFeedTaps?.count == 1, "remembered")
       try care.purge(spaceId: "space-b", keepGeneration: nil, owner: "leon")
-      try check(try care.state().sentFeedTaps == nil, "purged with a family")
+      try check(try care.state().sentFeedTaps?.count == 1, "another family's purge keeps them")
+      try care.purge(spaceId: "space-a", keepGeneration: 2, owner: "leon")
+      try check(try care.state().sentFeedTaps == nil, "purged with their own family")
     }
+
+    do {
+      // Twins, with the widget set up for one: a Lock Screen tap on the other's card queues nothing (its Stop would go
+      // with this baby's token, be refused and dropped, while the card showed it stopped).
+      let care = try store("other-baby")
+      let other = BabyCareBinding(spaceId: "space-a", childId: "child-b", generation: 1)
+      for action in ["switch", "finish"] {
+        do { _ = try care.enqueueFeedAction(recordId: "r-b", action: action, side: action == "switch" ? "left" : nil, expected: other, now: Date())
+             try check(false, "another baby's \(action) refused") }
+        catch BabyCareError.wrongBinding { count += 1 }
+      }
+      try check(BabyCareBinding(spaceId: "space-a", childId: "child-a", generation: 2) != BabyCareBinding(spaceId: "space-a", childId: "child-a", generation: 1),
+                "a generation is part of it")
+      do { _ = try care.enqueueFeedAction(recordId: "r-a", action: "finish", expected: BabyCareBinding(spaceId: "space-a", childId: "child-a", generation: 2), now: Date())
+           try check(false, "another generation's refused") }
+      catch BabyCareError.wrongBinding { count += 1 }
+      try check(try care.pending().isEmpty, "nothing queued for another baby")
+      try check(try care.enqueueFeedAction(recordId: "r-a", action: "finish", expected: BabyCareBinding(spaceId: "space-a", childId: "child-a", generation: 1),
+                                          now: Date()) != nil, "its own baby's goes")
+    }
+
+    do {
+      // What the API already has from here: no Switch or second Stop behind a sent Stop, no second Start while a sent one
+      // runs, and a renewal keeps them.
+      let clock = TestClock(at("2026-12-06T03:20:00Z"))
+      let care = try store("sent-guards", snapshot(running: #"{"record_id":"r1","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#))
+      try care.enqueueFeedAction(recordId: "r1", action: "finish", now: clock.date.addingTimeInterval(-20))
+      let api = FakeAPI()
+      api.log = ["start r1"]
+      _ = await BabyCareSyncClient(store: care, transport: api.transport, now: { clock.instant }).flushPending(owner: "leon")
+      try check(try care.pending().isEmpty, "the Stop went")
+      try check(try care.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", now: clock.date) == nil, "no Switch behind a sent Stop")
+      try check(try care.enqueueFeedAction(recordId: "r1", action: "finish", now: clock.date.addingTimeInterval(30)) == nil, "nor a second Stop")
+      // A Start that went, with the snapshot on disk from before it reached the API: still running, so no second feed.
+      let fresh = try store("sent-start", snapshot())
+      guard let started = try fresh.enqueueFeedStart(now: clock.date.addingTimeInterval(-20)) else { return try check(false, "started") }
+      _ = await BabyCareSyncClient(store: fresh, transport: FakeAPI().transport, now: { clock.instant }).flushPending(owner: "leon")
+      try check(try fresh.enqueueFeedStart(now: clock.date.addingTimeInterval(30)) == nil, "no second Start while the sent one runs")
+      // A renewal for the same person and baby carries them; one for another baby doesn't.
+      try fresh.configure(token: "hfbc_v1.one.secret2", apiBaseURL: "https://api.example.test", snapshot: snapshot(), owner: "leon", installation: "install-1")
+      try check(try fresh.state().sentFeedTaps?.map(\.recordId) == [started.recordId], "kept across a renewal")
+      try check(try fresh.enqueueFeedStart(now: clock.date.addingTimeInterval(31)) == nil, "and still guards the Start")
+      // A snapshot newer than the Start that doesn't show it running (stopped in the app): a new Start goes.
+      let newer = String(data: snapshot(), encoding: .utf8)!.replacingOccurrences(of: "2026-12-06T03:12:00Z", with: "2026-12-06T03:25:00Z")
+      try fresh.publish(Data(newer.utf8), owner: "leon", installation: "install-1")
+      try check(try fresh.enqueueFeedStart(now: clock.date.addingTimeInterval(60)) != nil, "a Start after a newer snapshot shows it stopped")
+      let otherBaby = String(data: snapshot(), encoding: .utf8)!.replacingOccurrences(of: "child-a", with: "child-b")
+      try fresh.configure(token: "hfbc_v1.one.secret3", apiBaseURL: "https://api.example.test", snapshot: Data(otherBaby.utf8), owner: "leon", installation: "install-1")
+      try check((try fresh.state().sentFeedTaps ?? []).isEmpty, "not carried to another baby")
+    }
+
+    do {
+      // During the hold the widget has no reason to fetch: the held head sends nothing, so a fetch would only reload.
+      let care = try store("needs-fetch")
+      let now = at("2026-12-06T03:13:00Z")
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: now), "a fresh snapshot and nothing waiting: no fetch")
+      try care.enqueueFeedAction(recordId: "r1", action: "finish", now: now)
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: now.addingTimeInterval(5)), "the head held for Undo: no fetch")
+      try check(BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: now.addingTimeInterval(10)), "once the hold is over, it fetches")
+      let diaper = try store("needs-fetch-diaper")
+      try diaper.enqueueDiaper(type: "wet", now: now)
+      try check(BabyCareTimeline.needsFetch(try diaper.state(), pending: try diaper.pending(), now: now), "an unheld tap fetches at once")
+    }
+
+    do {
+      // Sync & recovery: discarding a held Start takes its Switch and Stop, as its Undo does, and leaves the rest.
+      let care = try store("discard")
+      guard let started = try care.enqueueFeedStart(now: Date()) else { return try check(false, "started") }
+      try care.enqueueFeedAction(recordId: started.recordId, action: "switch", side: "left", now: Date().addingTimeInterval(6))
+      try care.enqueueDiaper(type: "dirty", now: Date().addingTimeInterval(7))
+      try check(try care.discard([started.tap.id], owner: "leon") == 2, "the Start and its Switch")
+      try check(try care.pending().compactMap(\.diaper).count == 1 && care.pending().count == 1, "the diaper stays")
+    }
+
+    do {
+      // care.lock is protected like the data, once per store, and a failure is tried again rather than failing the tap.
+      final class Recording: BabyCareFileProtector {
+        var seen: [String] = []
+        var failLock = true
+        func protect(_ url: URL) throws {
+          seen.append(url.lastPathComponent)
+          if failLock && url.lastPathComponent == BabyCareShared.lockFile { failLock = false; throw BabyCareError.unprotected }
+          try BabyCareStandardProtector().protect(url)
+        }
+      }
+      let root = folder.appendingPathComponent("lock-protect")
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      let recording = Recording()
+      let care = BabyCareStore(directory: root, tokens: Tokens(), protector: recording)
+      try care.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshot(), owner: "leon", installation: "install-1")
+      _ = try care.state()
+      _ = try care.pending()
+      try check(recording.seen.filter { $0 == BabyCareShared.lockFile }.count == 2, "a failed protection is tried again on the next lock: \(recording.seen)")
+      _ = try care.state()
+      try check(recording.seen.filter { $0 == BabyCareShared.lockFile }.count == 2, "and then not again")
+      let attributes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(BabyCareShared.lockFile).path)
+      try check((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600, "the lock is 0600 (its class C is only checkable on a phone)")
+    }
+
+    do {
+      // A feed that ended on the other phone ends at its real end when the snapshot has it as the last feed.
+      let last = Data(String(data: snapshot(), encoding: .utf8)!.replacingOccurrences(of: #""last_feed":null"#,
+        with: #""last_feed":{"record_id":"r1","at":"2026-12-06T03:00:00Z","method":"breast","side":"left","duration_minutes":14}"#).utf8)
+      let care = try store("ended-at", last)
+      guard let shown = try care.state().snapshot else { return try check(false, "snapshot") }
+      try check(BabyTimerRequests.endedAt(of: "r1", in: shown) == at("2026-12-06T03:14:00Z"), "start plus its length")
+      try check(BabyTimerRequests.endedAt(of: "r2", in: shown) == nil, "nothing for another feed")
+      try check(BabyTimerWords.spokenLength(14 * 60) == "Feed length, 14 minutes" && BabyTimerWords.spokenLength(60) == "Feed length, 1 minute",
+                "VoiceOver's ended length")
+    }
+
+    print("feed timer cases passed: \(count)")
 
     print("feed timer cases passed: \(count)")
   }

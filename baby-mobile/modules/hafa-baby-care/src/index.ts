@@ -38,6 +38,7 @@ const bridge = requireOptionalNativeModule<{
   pendingTaps(owner: string): PendingCareTap[];
   flushPending(owner: string): Promise<CareFlushResult>;
   reconcileFeedActivities(desired: string): Promise<void>;
+  feedTaps(): { record_id: string; action: string; queued: boolean }[];
   evictForeign(owner: string): boolean;
   purgeSpace(spaceId: string, keepGeneration: number | null, owner: string): number;
   dropSession(owner: string): void;
@@ -101,6 +102,14 @@ export interface FeedActivities {
 /** Starts, updates or ends this phone's feed Live Activities to match. Nothing without the native module or with them off. */
 export async function reconcileFeedActivities(desired: FeedActivities): Promise<void> {
   await bridge?.reconcileFeedActivities(JSON.stringify(desired));
+}
+/**
+ * A Stop from the widget or Lock Screen for this feed that's queued here or the API took moments ago, which the app's
+ * rows may not have yet. The app's Done and Switch check it, so the feed isn't finished twice. False without the module.
+ */
+export function feedStoppedOutsideApp(recordId: string): boolean {
+  if (!bridge) return false;
+  try { return bridge.feedTaps().some((tap) => tap.record_id === recordId && tap.action === "finish"); } catch { return false; }
 }
 /** Sends what the extension queued, each tap once across the app and the extension. */
 export async function flushCareTaps(owner: string): Promise<CareFlushResult | null> {

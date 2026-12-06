@@ -93,6 +93,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
     pendingCareTaps: vi.fn((owner: string): PendingCareTap[] | null => (store.unreadable ? null : store.taps.filter((tap) => tap.owner === owner))),
     flushCareTaps: vi.fn(async (_owner: string) => { calls.push("flush"); return null; }),
     // As the Swift store: another account's session, queue and taps go; this account's stay.
+    feedStoppedOutsideApp: vi.fn((recordId: string) => recordId === "stopped-on-lock-screen"),
     reconcileFeedActivities: vi.fn(async (desired: FeedActivities) => { calls.push(`activities ${desired.feeds.map((one) => one.record_id).join(",")}`); }),
     evictForeignCare: vi.fn((owner: string) => {
       let evicted = false;
@@ -449,9 +450,21 @@ describe("the feed Live Activity (M4)", () => {
       side_started_at: "2026-12-06T03:09:00Z", left_seconds: 240, right_seconds: 0, stale_at: "2026-12-06T04:05:00.000Z", child_label: "",
       action_ids: ["c1", "c2"] }]);
   });
-  it("lists every feed of the last day the rows have as known, running or not, so a Lock Screen tap they lack stays", () => {
+  it("lists every feed of the last day the rows have as known, running or not, sorted, so a Lock Screen tap they lack stays", () => {
     const old = row("f0", "feeding", "2026-12-05T03:11:00Z", { method: "breast", side: "left" });
-    expect(feedActivities(state(), [...rows, old, mineRunning("leon")], options).known.sort()).toEqual(["f1", "f2", "f3"]);
+    // In an order that isn't sorted: the list still comes back sorted, so the same rows always send the same list.
+    expect(feedActivities(state(), [mineRunning("leon"), old, ...rows], options).known).toEqual(["f1", "f2", "f3"]);
+  });
+  it("shows only the baby the care widget is set up for: another baby's card would send its Stop with the wrong token", () => {
+    const twins = (selected: string) => state({ children: [
+      { id: "baby", name: "Mia Rose", revision: 1, space_id: "family", generation: 4, birth_date: "2026-11-20" },
+      { id: "twin", name: "Ana", revision: 1, space_id: "family", generation: 4, birth_date: "2026-11-20" },
+    ] }, selected);
+    const twinRunning = row("t3", "feeding", "2026-12-06T03:07:00Z", { method: "breast", side: "right", state: "running",
+      actions: [{ id: "d1", action: "start", at: "2026-12-06T03:07:00Z", side: "right" }] }, { child_id: "twin" });
+    const both = [...rows, mineRunning("leon"), twinRunning];
+    expect(feedActivities(twins("baby"), both, options).feeds.map((one) => [one.record_id, one.child_id])).toEqual([["f3", "baby"]]);
+    expect(feedActivities(twins("twin"), both, options).feeds.map((one) => [one.record_id, one.child_id])).toEqual([["t3", "twin"]]);
   });
   it("never starts one for the other parent's feed (stage 1), and counts one still queued here as this phone's", () => {
     expect(feedActivities(state(), rows, options).feeds).toEqual([]);
@@ -486,6 +499,53 @@ describe("the feed Live Activity (M4)", () => {
     await widget.clear();
     await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
     expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(2);
+  });
+  it("sends nothing when sign-out or an erase lands while it waits, even after its wait", async () => {
+    for (const end of ["clear", "erase"] as const) {
+      const { native } = fakeNative({ session: liveSession(binding) });
+      let release!: () => void;
+      const gate = new Promise<void>((done) => { release = done; });
+      const { widget } = fixture(native, { slowName: () => gate });
+      const pending = widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+      // Let it reach its wait (reading the name setting) before the sign-out or erase lands.
+      await new Promise((done) => setTimeout(done, 0));
+      const ending = end === "clear" ? widget.clear() : widget.erase();
+      release();
+      await pending;
+      await ending;
+      expect(native.reconcileFeedActivities, end).not.toHaveBeenCalled();
+    }
+  });
+  it("takes turns with the publish chain, one at a time", async () => {
+    const { native, calls } = fakeNative({ session: liveSession(binding) });
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    const { widget } = fixture(native);
+    native.reconcileFeedActivities.mockImplementationOnce(async () => { calls.push("activities first"); await gate; calls.push("first done"); });
+    const first = widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    const second = widget.activities(state(), rows, "leon");
+    await new Promise((done) => setTimeout(done, 0));
+    expect(calls.filter((call) => call.startsWith("activities") || call === "first done")).toEqual(["activities first"]);
+    release();
+    await Promise.all([first, second]);
+    expect(calls.filter((call) => call.startsWith("activities") || call === "first done")).toEqual(["activities first", "first done", "activities "]);
+  });
+  it("sends the cards again after the name setting changes", async () => {
+    const { native } = fakeNative({ session: liveSession(binding) });
+    const { widget } = fixture(native);
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    await widget.setShowChildName(true);
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(native.reconcileFeedActivities).mock.calls[1][0].feeds[0].child_label).toBe("Mia");
+  });
+  it("tells the app's Done and Switch about a Stop from the Lock Screen, and nothing once signed out", async () => {
+    const { native } = fakeNative({ session: liveSession(binding) });
+    const { widget } = fixture(native);
+    expect(widget.stopped("stopped-on-lock-screen")).toBe(true);
+    expect(widget.stopped("f3")).toBe(false);
+    await widget.clear();
+    expect(widget.stopped("stopped-on-lock-screen")).toBe(false);
   });
   it("sends it afresh after an erase, which ended the activities natively", async () => {
     const { native } = fakeNative({ session: liveSession(binding) });

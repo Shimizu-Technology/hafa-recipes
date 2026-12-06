@@ -69,6 +69,9 @@ enum BabyTimerWords {
     return "\(name)Feeding, \(side(state.side).lowercased()) side, started \(started).\(note)"
   }
 
+  /// "Feed length, 14 minutes": what VoiceOver says for an ended feed's length.
+  static func spokenLength(_ seconds: Double) -> String { "Feed length, \(minutes(seconds))" }
+
   private static func minutes(_ seconds: Double) -> String {
     let count = max(0, Int(seconds / 60))
     return "\(count) minute\(count == 1 ? "" : "s")"
