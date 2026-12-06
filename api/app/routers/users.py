@@ -28,6 +28,12 @@ from app.models.recipe import (
     SavedRecipe,
 )
 from app.publishing import PUBLISHING_DISCLOSURE_VERSION
+from app.recipe_visibility import (
+    Visibility,
+    chosen_default_visibility,
+    save_default_visibility,
+    supports_default_visibility,
+)
 from app.routers.grocery import _ensure_household_manager
 from app.services.storage import storage_service
 
@@ -45,6 +51,19 @@ class PublishingDisclosureStatus(BaseModel):
 
 class PublishingDisclosureAcceptance(BaseModel):
     version: int = Field(ge=1)
+
+
+class RecipeDefaults(BaseModel):
+    """What a new recipe starts as. `chosen` is false until the person picks, and unset means public."""
+
+    default_visibility: Visibility
+    chosen: bool
+
+
+class RecipeDefaultsUpdate(BaseModel):
+    default_visibility: Visibility
+    # A phone moving its old on-device choice to the account never overwrites a choice made elsewhere.
+    only_if_unset: bool = False
 
 
 class CurrentUserIdentity(BaseModel):
@@ -104,6 +123,38 @@ async def accept_publishing_disclosure(
     )
     await db.commit()
     return _publishing_disclosure_status(app_user)
+
+
+def _recipe_defaults(visibility: Visibility | None) -> RecipeDefaults:
+    return RecipeDefaults(default_visibility=visibility or "public", chosen=visibility is not None)
+
+
+@router.get("/me/recipe-defaults", response_model=RecipeDefaults)
+async def get_recipe_defaults(
+    db: AsyncSession = Depends(get_db),
+    user: ClerkUser = Depends(get_current_user),
+):
+    if await db.scalar(select(AppUser.id).where(AppUser.id == user.id)) is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return _recipe_defaults(await chosen_default_visibility(db, user.id))
+
+
+@router.put("/me/recipe-defaults", response_model=RecipeDefaults)
+async def update_recipe_defaults(
+    update_request: RecipeDefaultsUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: ClerkUser = Depends(get_current_user),
+):
+    if not await supports_default_visibility(db):
+        raise HTTPException(status_code=503, detail="This setting isn't available yet. Please try again later.")
+    if await db.scalar(select(AppUser.id).where(AppUser.id == user.id).with_for_update()) is None:
+        await db.rollback()
+        raise HTTPException(status_code=404, detail="Account not found")
+    visibility = await save_default_visibility(
+        db, user.id, update_request.default_visibility, only_if_unset=update_request.only_if_unset
+    )
+    await db.commit()
+    return _recipe_defaults(visibility)
 
 
 def _account_cleanup_response(job: DeletionCleanupJob, recipe_count: int = 0) -> dict:

@@ -217,11 +217,14 @@ def test_detail_response_normalizes_legacy_ingredient_quantities(monkeypatch):
     ]
 
 
-def test_recipe_creation_defaults_are_private(monkeypatch):
+def test_recipe_creation_defers_to_the_account_default(monkeypatch):
     extract, recipes = _load_recipe_routers(monkeypatch)
 
-    assert extract.ExtractRequest.model_fields["is_public"].default is False
-    assert recipes.ManualRecipeCreate.model_fields["is_public"].default is False
+    # Omitted visibility takes the account's default (public unless the person chose private).
+    assert extract.ExtractRequest.model_fields["is_public"].default is None
+    assert recipes.ManualRecipeCreate.model_fields["is_public"].default is None
+    assert recipes.CaptureRecipeCreate.model_fields["is_public"].default is None
+    # The legacy photo endpoint keeps the private default its older clients were built for.
     assert recipes.OCRRecipeCreate.model_fields["is_public"].default is False
 
 

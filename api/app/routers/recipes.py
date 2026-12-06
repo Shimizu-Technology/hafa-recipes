@@ -80,6 +80,7 @@ from app.recipe_review import (
     reviewable_recipe_paths,
     validate_resolved_issue_ids,
 )
+from app.recipe_visibility import new_recipe_is_public
 from app.services.extraction_confidence import normalize_extraction_confidence
 from app.services.nutrition import (
     NutritionUnavailable,
@@ -553,7 +554,8 @@ class ManualRecipeCreate(BaseModel):
     steps: List[str]
     notes: Optional[str] = None
     tags: Optional[List[str]] = None
-    is_public: bool = False
+    # Omitted: the account's default for new recipes applies.
+    is_public: Optional[bool] = None
     nutrition: Optional[ManualNutrition] = None
     nutrition_total: Optional[ManualNutrition] = None
     nutrition_serving_basis: Optional[Literal["source", "recipe_servings", "whole_recipe"]] = None
@@ -992,7 +994,7 @@ async def create_manual_recipe(
         has_audio_transcript=False,
         user_id=user.id,
         extractor_display_name=user.recipe_display_name,  # Store display name for attribution
-        is_public=recipe_input.is_public,
+        is_public=await new_recipe_is_public(db, user.id, recipe_input.is_public),
         total_minutes=compute_total_minutes(extracted),  # Compute for SQL filtering
     )
     apply_recipe_review(new_recipe, extracted, user_reviewed=True)
@@ -1026,7 +1028,7 @@ class CaptureRecipeCreate(BaseModel):
     """Request to save a recipe draft extracted from a capture input."""
 
     extracted: dict
-    is_public: bool = False
+    is_public: bool | None = None
     source_type: Literal["photo", "text"] = "photo"
     capture_id: UUID | None = None
 
@@ -1035,6 +1037,7 @@ class OCRRecipeCreate(BaseModel):
     """Backward-compatible request for older photo-import clients."""
 
     extracted: dict
+    # Older clients that omit it keep the private behavior they were built for.
     is_public: bool = False
 
 
@@ -1120,7 +1123,7 @@ async def _save_captured_recipe(
         capture_id=capture_data.capture_id,
         capture_request_hash=request_hash,
         extractor_display_name=user.recipe_display_name,  # Store display name for attribution
-        is_public=capture_data.is_public,
+        is_public=await new_recipe_is_public(db, user.id, capture_data.is_public),
         total_minutes=compute_total_minutes(extracted),  # Compute for SQL filtering
     )
     apply_recipe_review(new_recipe, extracted)

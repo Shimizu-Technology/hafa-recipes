@@ -320,11 +320,6 @@ def test_account_delete_remains_202_with_retryable_cleanup_response():
 @pytest.mark.parametrize(
     "model,payload",
     [
-        (extract.ExtractRequest, {"url": "https://example.test/recipe"}),
-        (
-            recipes.ManualRecipeCreate,
-            {"title": "Synthetic", "ingredients": [{"name": "Rice"}], "steps": ["Cook."]},
-        ),
         (recipes.OCRRecipeCreate, {"extracted": RECIPE_INPUTS["component_recipe"]}),
         (share_import.CredentialRequest, {"installation_id": str(JOB_ID)}),
     ],
@@ -332,6 +327,25 @@ def test_account_delete_remains_202_with_retryable_cleanup_response():
 def test_old_capture_requests_do_not_gain_required_fields_or_public_defaults(model, payload):
     parsed = model.model_validate(payload)
     assert parsed.is_public is False
+
+
+@pytest.mark.parametrize(
+    "model,payload",
+    [
+        (extract.ExtractRequest, {"url": "https://example.test/recipe"}),
+        (
+            recipes.ManualRecipeCreate,
+            {"title": "Synthetic", "ingredients": [{"name": "Rice"}], "steps": ["Cook."]},
+        ),
+        (recipes.CaptureRecipeCreate, {"extracted": RECIPE_INPUTS["component_recipe"]}),
+    ],
+)
+def test_requests_omitting_visibility_take_the_account_default(model, payload):
+    # Every released app since 1.1 sends is_public explicitly (2.6.4 included), so only
+    # non-app callers omit it. They get the account default, and a public default still
+    # needs the current publishing agreement (tests/test_default_recipe_visibility.py).
+    parsed = model.model_validate(payload)
+    assert parsed.is_public is None and "is_public" not in parsed.model_fields_set
 
 
 def test_old_native_share_request_omitting_new_intent_fields_remains_valid():
