@@ -719,6 +719,21 @@ struct BabyCareGlanceTests {
     }
 
     do {
+      // Undo is never where the finger was (#953): Wet and Dirty are the top row, so Undo goes under the words; Both is
+      // bottom left, so Undo goes over them.
+      for (type, top) in [("wet", false), ("dirty", false), ("both", true)] {
+        let care = try store("undo-place-\(type)")
+        let tapped = at("2026-12-06T03:20:00Z")
+        _ = try care.enqueueDiaper(type: type, now: tapped)
+        guard case .glance(let shown) = BabyCareTimeline.content(at: tapped.addingTimeInterval(1), state: try care.state(), pending: try care.pending()),
+              let undo = shown.undo else {
+          return try check(false, "\(type): Undo shown")
+        }
+        try check(undo.type == type && BabyCareWords.undoOnTop(undo) == top, "\(type): Undo \(top ? "top" : "bottom") half")
+      }
+    }
+
+    do {
       // Every way the app, the API and the intents write a time.
       let base = at("2026-12-06T03:12:00Z")
       try check(at("2026-12-06T03:12:00.000Z") == base && at("2026-12-06T03:12:00+00:00") == base && at("2026-12-06T13:12:00+10:00") == base, "same instant")

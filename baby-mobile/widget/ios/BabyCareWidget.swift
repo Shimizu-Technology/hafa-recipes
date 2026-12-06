@@ -167,26 +167,41 @@ private struct GlanceText: View {
   }
 }
 
-/// "Wet logged" over a big Undo, in place of the diaper and feed buttons for about ten seconds after a tap: a wrong tap
-/// at 3 a.m. should be one tap to fix, and the button area has room for "Wet and dirty logged" on an SE.
+/// "Wet logged" and a big Undo, in place of the diaper and feed buttons for about ten seconds after a tap: a wrong tap
+/// at 3 a.m. should be one tap to fix, and the button area has room for "Wet and dirty logged" on an SE. Undo goes in
+/// the half the tap wasn't on (#953): under the words after Wet or Dirty (top row), over them after Both (bottom left),
+/// so a sleepy double tap never lands on it.
 private struct UndoPanel: View {
   let log: BabyCareRecentLog
 
   var body: some View {
     VStack(spacing: 8) {
-      Text(BabyCareWords.logged(log))
-        .font(.headline)
-        .foregroundStyle(BabyCarePalette.text)
-        .multilineTextAlignment(.center)
-        .lineLimit(2)
-        .minimumScaleFactor(0.7)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      Button(intent: UndoDiaperIntent(recordId: log.recordId)) {
-        ButtonFace(title: "Undo", strong: true)
+      if BabyCareWords.undoOnTop(log) {
+        undo
+        words
+      } else {
+        words
+        undo
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel(BabyCareWords.spokenUndo(log))
     }
+  }
+
+  private var words: some View {
+    Text(BabyCareWords.logged(log))
+      .font(.headline)
+      .foregroundStyle(BabyCarePalette.text)
+      .multilineTextAlignment(.center)
+      .lineLimit(2)
+      .minimumScaleFactor(0.7)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  private var undo: some View {
+    Button(intent: UndoDiaperIntent(recordId: log.recordId)) {
+      ButtonFace(title: "Undo", strong: true)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(BabyCareWords.spokenUndo(log))
   }
 }
 

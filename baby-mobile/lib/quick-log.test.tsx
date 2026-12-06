@@ -1743,4 +1743,37 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     expect(opened).toEqual(["seedy"]);
     vi.mocked(router.push).mockReset();
   });
+  it("opens Edit anyway after 3 seconds when what it writes first never settles, and a later tap still opens it (#946)", async () => {
+    const b = setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    await act(async () => note().props.onFocus());
+    await act(async () => note().props.onChangeText("seedy"));
+    // A vault or keychain promise that never answers.
+    b.commit.mockImplementation(() => new Promise<void>(() => undefined));
+    vi.mocked(router.push).mockClear();
+    const fix = targets().find((n) => String(n.props.accessibilityLabel).startsWith("Saved: Poo"))!;
+    await act(async () => { void fix.props.onPress(); await vi.advanceTimersByTimeAsync(2900); });
+    expect(router.push).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(router.push).toHaveBeenCalledOnce();
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: saves()[0].record.id } });
+    await act(async () => { void fix.props.onPress(); await vi.advanceTimersByTimeAsync(3000); });
+    expect(router.push).toHaveBeenCalledTimes(2);
+  });
+  it("doesn't open Edit when she taps Undo while Tap to fix is still writing (#946)", async () => {
+    const b = setup(), commit = b.commit.getMockImplementation()!;
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    await act(async () => note().props.onFocus());
+    await act(async () => note().props.onChangeText("seedy"));
+    b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await new Promise((done) => setTimeout(done, 50)); await commit(change); });
+    vi.mocked(router.push).mockClear();
+    const fix = targets().find((n) => String(n.props.accessibilityLabel).startsWith("Saved: Poo"))!, undo = target("Undo Poo")!;
+    await act(async () => { void fix.props.onPress(); void undo.props.onPress(); await vi.advanceTimersByTimeAsync(500); });
+    expect(router.push).not.toHaveBeenCalled();
+    expect(saves()).toHaveLength(0);
+  });
 });

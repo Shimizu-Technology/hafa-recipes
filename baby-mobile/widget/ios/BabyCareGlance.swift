@@ -449,6 +449,9 @@ enum BabyCareWords {
     log.type == "both" ? "Undo the wet and dirty diaper" : log.type == "dirty" ? "Undo the dirty diaper" : "Undo the wet diaper"
   }
 
+  /// Whether the medium widget's diaper Undo goes in the top half: Both is bottom left, Wet and Dirty are the top row.
+  static func undoOnTop(_ log: BabyCareRecentLog) -> Bool { log.type == "both" }
+
   /// "Feed started", "Switched to Left", "Feed stopped".
   static func fed(_ undo: BabyCareFeedUndo) -> String {
     switch undo.action {

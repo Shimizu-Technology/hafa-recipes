@@ -30,6 +30,8 @@ export const quickTarget = 56;
 const holdRefresh = 2000;
 /** How long a row held open with nothing typed or chosen keeps holding. */
 export const holdIdle = 30_000;
+/** The longest Tap to fix waits for what it writes first: a write that never settles still opens Edit, on what's there. */
+export const fixWait = 3000;
 /** The least space between Undo and anything else on its row that takes a tap. */
 export const undoClearance = 16;
 /**
@@ -347,9 +349,14 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
           if (!settled() || opening.current) return;
           opening.current = true;
           tap();
-          // What she wrote, and the log itself, are written first, so Edit opens on both.
-          try { await letGo(); await onFix?.(); } catch { /* Edit still opens, on what's there. */ }
+          // What she wrote, and the log itself, are written first, so Edit opens on both, but never after more than `fixWait`.
+          let waited: ReturnType<typeof setTimeout> | undefined;
+          const written = (async () => { await letGo(); await onFix?.(); })().catch(() => { /* Edit still opens, on what's there. */ });
+          await Promise.race([written, new Promise((done) => { waited = setTimeout(done, fixWait); })]);
+          clearTimeout(waited);
           opening.current = false;
+          // She undid it while it was being written: there's nothing left to fix.
+          if (undone.current) return;
           router.push({ pathname: "/edit", params: { id: saved.recordId! } });
         }} style={{ flex: stacked ? undefined : 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
         {said("Saved · Tap to fix")}
