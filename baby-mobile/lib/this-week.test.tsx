@@ -38,10 +38,22 @@ describe("before the birth", () => {
     expect(todoDone({ id: "baby_doctor", label: "", link: "baby_doctor" }, null, child)).toBe(true);
     expect(todoDone({ id: "delivery", label: "", link: "delivery" }, { contacts: { delivery: null } }, child)).toBe(false);
     expect(todoDone({ id: "delivery", label: "", link: "delivery" }, { contacts: { delivery: { name: "GMH", phone: "671" } } }, child)).toBe(true);
-    // The baby's doctor goes in People to call now: anyone she added there with a number counts, the doctor and delivery entries don't.
-    const care = (entries: object[]) => ({ contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people: { entries, call_sheet: [] } } }) as never;
-    expect(todoDone({ id: "baby_doctor", label: "", link: "baby_doctor" }, care([{ id: "doctor", name: "Dr. Sheih", phone: "671-555-0100", call: true, role: "doctor" }]), {} as Child)).toBe(false);
-    expect(todoDone({ id: "baby_doctor", label: "", link: "baby_doctor" }, care([{ id: "p", name: "Dr. Lee", phone: "671-555-0102", call: true }]), {} as Child)).toBe(true);
+  });
+  it("counts the baby's doctor done only once that baby's own doctor has a number to call, whatever the list holds", () => {
+    const care = (entries: object[]) => ({ contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people: { entries, call_sheet: [] } } }) as never,
+      todo = { id: "baby_doctor", label: "", link: "baby_doctor" } as const, listed = care([{ id: "p", name: "Dr. Lee", phone: "671-555-0102", call: true }]);
+    expect(todoDone(todo, listed, {} as Child)).toBe(false);
+    expect(todoDone(todo, listed, { details: { doctor: { name: "Dr. Lee" } } } as Child)).toBe(false);
+    expect(todoDone(todo, listed, { details: { doctor: { name: "Dr. Lee", phone: "call her" } } } as Child)).toBe(false);
+    expect(todoDone(todo, null, { details: { doctor: { phone: "671-555-0102" } } } as Child)).toBe(true);
+  });
+  it("counts where she delivers done once the list has its entry by name, with or without a number", () => {
+    const care = (entries: object[]) => ({ contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people: { entries, call_sheet: [] } } }) as never,
+      todo = { id: "delivery", label: "", link: "delivery" } as const, child = {} as Child;
+    expect(todoDone(todo, care([{ id: "delivery", name: "Guam Memorial", call: false, role: "delivery" }]), child)).toBe(true);
+    expect(todoDone(todo, care([{ id: "delivery", phone: "671-555-0103", call: true, role: "delivery" }]), child)).toBe(false);
+    expect(todoDone(todo, care([{ id: "g", name: "Guam Memorial", call: false }]), child)).toBe(false);
+    expect(todoDone(todo, care([]), child)).toBe(false);
   });
 });
 
@@ -100,7 +112,7 @@ describe("on Today", () => {
     expect(m.push).toHaveBeenLastCalledWith("/people");
     m.push.mockClear();
     await act(async () => rows.find((row) => row.props.title.startsWith("Choose your baby"))!.props.onPress());
-    expect(m.push).toHaveBeenLastCalledWith("/people");
+    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/people", params: { doctor: "c" } });
   });
   it("on her partner's phone, reads about Kami, not \"you\", and says so plainly when it isn't settled", async () => {
     const kami = { ...expecting, space_id: "fam", details: { expecting_member: "kami", expecting_confirmed: true } } as unknown as Child;

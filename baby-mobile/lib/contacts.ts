@@ -5,8 +5,8 @@ import { todayStage, trackerStage } from "./timing";
 type Account = Pick<Bootstrap, "contacts" | "care_contacts" | "children" | "spaces" | "personal_space_id"> | null | undefined;
 /** A number to show: its heading, what she wrote about when to call, and whether it gets a call button (it does unless `dial` is false). */
 export interface CallLine { key: string; heading: string; contact: CareLine; note?: string; dial?: boolean }
-/** A quiet line on Help that opens People to call. */
-export interface ContactPrompt { title: string }
+/** A quiet line on Help that opens People to call, at a baby's doctor when it names the baby (`child`). */
+export interface ContactPrompt { title: string; child?: string }
 
 /** Only an API that keeps them says it has them. Older ones drop them, so until then nothing here is asked for or shown. */
 export const contactsOn = (bootstrap: Pick<Bootstrap, "contacts"> | null | undefined) => !!bootstrap?.contacts;
@@ -361,37 +361,32 @@ export const peopleEditable = (bootstrap: Account) => {
   const people = savedPeople(bootstrap);
   return !!people && (herDoctorMatters(bootstrap) || people.entries.length > 0);
 };
-/**
- * Someone she added to the list herself, with a number. A baby's doctor goes there now, not on the baby's profile, and the
- * list doesn't say who's who, so anyone she added counts as having one.
- */
-export const addedSomeone = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) =>
-  !!savedPeople(bootstrap)?.entries.some((one) => !one.role && !!one.phone?.trim());
+/** A baby's doctor with a number to call, kept on the baby (`details.doctor`), where the fever line and caregivers read it. */
+export const babyDoctorSaved = (child: Pick<Child, "details">) => !!dialUrl(child.details?.doctor?.phone);
+/** Where she plans to deliver is on the list, by name: the entry standing for it (`role`). A number isn't needed, since it may have no call button. */
+export const deliveryListed = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) =>
+  !!savedPeople(bootstrap)?.entries.some((one) => (one.role === "delivery" || one.role === "delivery_after_hours") && !!one.name?.trim());
 /**
  * The one thing worth adding next, as a single quiet line, opening People to call: the list while it's empty, and once a
- * baby's here, their doctor, unless one's saved on their profile or she's added someone. Nothing to a caregiver, and
- * nothing before the API keeps a list, since that's the only place to add one.
+ * baby's here, their doctor (its Baby's doctor section) until one with a number is saved. Nothing to a caregiver, and
+ * nothing before the API keeps a list, since People to call is the only place to add either.
  */
 export function nextContactPrompt(bootstrap: Account, today: Date, canChange: (child: Child) => boolean): ContactPrompt | null {
   if (!peopleEditable(bootstrap) || isCaregiver(bootstrap)) return null;
   const people = savedPeople(bootstrap)!,
-    baby = bootstrap!.children.filter(canChange).find((child) => trackerStage(child, today) === "born" && !child.details?.doctor?.phone);
-  if (baby && !addedSomeone(bootstrap)) return { title: `Add ${babyLabel(baby, bootstrap)}’s doctor` };
+    baby = bootstrap!.children.filter(canChange).find((child) => trackerStage(child, today) === "born" && !babyDoctorSaved(child));
+  if (baby) return { title: `Add ${babyLabel(baby, bootstrap)}’s doctor`, child: baby.id };
   return people.entries.length ? null : { title: "Add people to call" };
 }
 /**
- * Who the fever line offers to call: the doctor saved on the profile of the baby the reading belongs to, and with none
- * there, the people she added to the list herself with a call button, in her order and her words, since a baby's doctor
- * goes in that list now. Never the entries standing for her own doctor or where she delivers (`role`). The reading
- * already qualified on the family's calendar (`feverCall`), so nothing here asks the phone's clock whether the baby is
- * born. With neither, the line opens Help. After-hours first is #893.
+ * The one number the fever line calls: the doctor of the baby the reading belongs to, and never the parent's own or the
+ * people to call. The reading already qualified on the family's calendar (`feverCall`), so nothing here asks the phone's
+ * clock whether the baby is born. Help has every number when the baby has none saved. After-hours first is #893.
  */
-export function feverCallLines(child: Pick<Child, "name" | "space_id" | "details"> | null | undefined, bootstrap: Account): CallLine[] {
-  if (!child) return [];
+export function feverCallNumber(child: Pick<Child, "name" | "space_id" | "details"> | null | undefined, bootstrap: Parameters<typeof babyLabel>[1]): CallLine | null {
   // Built from this baby's own contact, not Help's list, which merges babies who share a number under one name.
-  const doctor = child.details?.doctor;
-  if (doctor?.phone && dialUrl(doctor.phone)) return [{ key: "baby-fever", heading: `${babyLabel(child, bootstrap)}’s doctor`, contact: doctor }];
-  return (savedPeople(bootstrap)?.entries ?? []).filter((one) => !one.role && one.call && !!dialUrl(one.phone)).map(personLine);
+  const doctor = child?.details?.doctor;
+  return child && doctor?.phone && dialUrl(doctor.phone) ? { key: "baby-fever", heading: `${babyLabel(child, bootstrap)}’s doctor`, contact: doctor } : null;
 }
 /** Who a summary's page is for: the baby's doctor once they're here, and before that hers. A caregiver has only the baby's. */
 export function summaryDoctor(child: Pick<Child, "birth_date" | "details"> | null, bootstrap: Account, today = new Date()): CareContact | null {

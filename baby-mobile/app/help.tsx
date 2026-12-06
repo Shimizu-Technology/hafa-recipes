@@ -36,7 +36,7 @@ export default function Help() {
           {editable && <Button variant="ghost" title="Edit" accessibilityLabel="Edit people to call" onPress={() => router.push("/people")} />}
         </View>
         {calls.map((call) => <CallContact key={call.key} line={call} />)}
-        {!!prompt && <QuietRow title={prompt.title} onPress={() => router.push("/people")} />}
+        {!!prompt && <QuietRow title={prompt.title} onPress={() => router.push(prompt.child ? { pathname: "/people", params: { doctor: prompt.child } } : "/people")} />}
       </View>}
       {others.map(line)}
     </View>

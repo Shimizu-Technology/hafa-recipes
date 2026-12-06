@@ -1,18 +1,20 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => {
   class ContactsChanged extends Error { constructor(readonly current: any) { super("These numbers were just changed on another phone."); } }
-  return { boot: {} as any, latest: undefined as any, people: undefined as any, contact: undefined as any, profile: vi.fn(), careContacts: vi.fn(), toast: vi.fn(), back: vi.fn(), ContactsChanged };
+  class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
+  return { boot: {} as any, latest: undefined as any, people: undefined as any, contact: undefined as any, params: {} as { doctor?: string }, profile: vi.fn(), careContacts: vi.fn(), child: vi.fn(), refresh: vi.fn(async () => undefined),
+    toast: vi.fn(), back: vi.fn(), ContactsChanged, ApiError };
 });
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
-vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => ({}) }));
+vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => f.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-person" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact }, latest: () => ({ bootstrap: f.latest ?? f.boot, contactDraft: f.contact }),
-  api: { profile: f.profile, careContacts: f.careContacts },
+  api: { profile: f.profile, careContacts: f.careContacts, child: f.child }, refresh: f.refresh,
   commit: async (change: (s: any) => any) => { const next = change({ bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact }); f.boot = next.bootstrap; f.people = next.peopleDraft; f.contact = next.contactDraft; } }) }));
-vi.mock("./api", () => ({ ContactsChanged: f.ContactsChanged }));
+vi.mock("./api", () => ({ ContactsChanged: f.ContactsChanged, ApiError: f.ApiError }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Notice: "Notice",
@@ -20,7 +22,7 @@ vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Cho
 import PeopleScreen from "../app/people";
 import { withoutFamily } from "./outbox";
 import { applyChanges } from "./changes";
-import { callLines, callSheetLines, purgeEndedFamilies } from "./contacts";
+import { callLines, callSheetLines, purgeEndedFamilies, summaryDoctor } from "./contacts";
 
 // Leon's list as the API made it from his old doctor and delivery, before anyone changed it.
 const clinic = { id: "doctor", name: "Dr. Sheih", phone: "671-555-0100", note: "Office hours", call: true, role: "doctor" };
@@ -39,14 +41,14 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   f.boot = { generation: 2, active: true, profile: { display_name: "Leon", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }],
     spaces: [{ id: "f", kind: "family", role: "parent" }], contacts: {}, care_contacts: care(3, { entries: [clinic, late, hospital], call_sheet: ["doctor", "doctor-after-hours"] }) };
-  f.latest = undefined; f.people = undefined; f.contact = undefined;
+  f.latest = undefined; f.people = undefined; f.contact = undefined; f.params = {}; f.child.mockReset(); f.refresh.mockClear();
   f.profile.mockReset().mockResolvedValue(f.boot.profile); f.careContacts.mockReset(); f.toast.mockClear(); f.back.mockClear();
   await act(async () => { view = create(<PeopleScreen />); });
 });
 afterEach(async () => { await act(async () => view.unmount()); vi.unstubAllGlobals(); });
 
 it("shows the list on its own, with no doctor or delivery boxes, saying which an older build shows", () => {
-  expect(view.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toEqual(["Name", "Phone", "When to call", "Name", "Phone", "When to call", "Name", "Phone", "When to call"]);
+  expect(view.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toEqual(["Name", "Phone", "When to call", "Name", "Phone", "When to call", "Name", "Phone", "When to call", "Doctor’s name", "Office phone"]);
   expect(fields("Name").map((n) => n.props.value)).toEqual(["Dr. Sheih", "Dr. Sheih", "Guam Memorial"]);
   const words = view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
   expect(words).toContain("Older versions of the app show this as where you plan to deliver.");
@@ -324,4 +326,71 @@ it("keeps the changes on this phone and sends nothing once the API no longer kee
   f.latest.care_contacts = { ...f.latest.care_contacts, space_id: null, epoch: null, shared: false };
   await press("Save");
   expect(f.careContacts).not.toHaveBeenCalled();
+});
+
+describe("each baby's doctor, kept on the baby", () => {
+  const kai = { id: "k", name: "Kai", revision: 4, birth_date: "2026-11-01", space_id: "f", details: { sex: "boy" } };
+  const reopen = async () => { await act(async () => view.unmount()); await act(async () => { view = create(<PeopleScreen />); }); };
+  beforeEach(async () => {
+    f.boot = { ...f.boot, children: [kai] };
+    f.child.mockImplementation(async (write: any) => ({ ...kai, revision: kai.revision + 1, details: { ...kai.details, ...write.details } }));
+    await reopen();
+  });
+  it("saves only details.doctor, through the baby's own update, and caregiver Help and the summary read it", async () => {
+    await type("Doctor’s name", 0, "Dr. Lee");
+    await type("Office phone", 0, "671-555-0102");
+    await press("Save");
+    expect(f.careContacts).not.toHaveBeenCalled();
+    expect(f.child).toHaveBeenCalledTimes(1);
+    const [write, fence] = f.child.mock.calls[0];
+    expect(write).toEqual({ id: "k", details: { doctor: { name: "Dr. Lee", phone: "671-555-0102" } }, revision: 4 });
+    expect(fence).toBeDefined();
+    const saved = f.boot.children[0];
+    expect(saved.details).toEqual({ sex: "boy", doctor: { name: "Dr. Lee", phone: "671-555-0102" } });
+    expect(f.toast).toHaveBeenCalledWith("People to call are saved.");
+    expect(f.back).toHaveBeenCalled();
+    // A caregiver in Kai's family: Help has the doctor, and so does the summary's page.
+    const caregiver = { ...f.boot, spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], personal_space_id: "p", care_contacts: undefined };
+    expect(callLines(caregiver, new Date(2026, 11, 6)).map((line) => [line.heading, line.contact.phone])).toEqual([["Kai’s doctor", "671-555-0102"]]);
+    expect(summaryDoctor(saved, caregiver, new Date(2026, 11, 6))).toEqual({ name: "Dr. Lee", phone: "671-555-0102" });
+  });
+  it("won't save a doctor's number that can't be dialled, and sends nothing", async () => {
+    await type("Office phone", 0, "soon");
+    await press("Save");
+    expect(f.child).not.toHaveBeenCalled();
+    expect(notice()[0]).toMatch(/digits/);
+  });
+  it("re-reads the profile when another phone changed it, keeping what she typed", async () => {
+    f.child.mockRejectedValueOnce(new f.ApiError("changed", 409));
+    await type("Doctor’s name", 0, "Dr. Lee");
+    await press("Save");
+    expect(notice()[0]).toMatch(/Kai’s profile just changed on another phone/);
+    expect(f.refresh).toHaveBeenCalled();
+    expect(fields("Doctor’s name")[0].props.value).toBe("Dr. Lee");
+    expect(f.back).not.toHaveBeenCalled();
+  });
+  it("opened for a baby's doctor, puts it first and in focus", async () => {
+    f.params = { doctor: "k" };
+    await reopen();
+    const labels = view.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label);
+    expect(labels[0]).toBe("Doctor’s name");
+    expect(fields("Doctor’s name")[0].props.autoFocus).toBe(true);
+  });
+  it("gives a caregiver no doctor boxes, as the baby's profile doesn't", async () => {
+    f.boot = { ...f.boot, spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], personal_space_id: "p" };
+    await reopen();
+    expect(fields("Doctor’s name")).toHaveLength(0);
+  });
+});
+
+it("keeps what she typed when she goes straight Back and opens it again from the other way in, with nothing sent", async () => {
+  // Opened from Help's Edit: she changes a note and leaves at once, before the draft's timer runs.
+  await type("When to call", 1, "Only if bleeding");
+  await act(async () => view.unmount());
+  // Opened again from Settings → People to call: the same screen, the same draft.
+  await act(async () => { view = create(<PeopleScreen />); });
+  expect(fields("When to call")[1].props.value).toBe("Only if bleeding");
+  expect(f.careContacts).not.toHaveBeenCalled();
+  expect(f.profile).not.toHaveBeenCalled();
+  expect(f.child).not.toHaveBeenCalled();
 });

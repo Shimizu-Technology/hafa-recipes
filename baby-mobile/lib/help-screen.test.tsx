@@ -138,11 +138,11 @@ it("asks for nothing before the API keeps a list, since the doctor and delivery 
   await signedIn({ contacts: {}, children: [expecting] });
   expect(quiet()).toEqual([]);
 });
-it("takes a parent to People to call for the baby's doctor", async () => {
+it("takes a parent to the baby's doctor in People to call", async () => {
   await signedIn({ contacts: {}, care_contacts: { space_id: null, revision: 2, shared: false, people: { entries: [listed.entries[0]], call_sheet: [] } }, children: [{ id: "b", name: "Noa", birth_date: "2026-01-01" }] });
   expect(quiet()).toEqual(["Add Noa’s doctor"]);
   await act(async () => renderer!.root.findByType("QuietRow" as React.ElementType).props.onPress());
-  expect(mock.push).toHaveBeenLastCalledWith("/people");
+  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/people", params: { doctor: "b" } });
 });
 it("lets a caregiver call the baby's doctor, and asks them for nothing", async () => {
   await signedIn({ contacts: {}, personal_space_id: "p", spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }],

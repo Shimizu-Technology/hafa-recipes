@@ -76,18 +76,19 @@ export function AccountButton() {
 
 /**
  * Help, the word in a pill: easier to spot half asleep than an icon. At large text it folds to the medkit circle, as
- * Saved's Select does, so the bar doesn't crowd.
+ * Saved's Select does, so the bar doesn't crowd. `icon` keeps the circle at every size, for a header that has no room
+ * for one more pill on an SE (Ask's, beside New chat and History).
  */
-export function HelpButton() {
+export function HelpButton({ icon = false }: { icon?: boolean }) {
   const { fontScale } = useWindowDimensions(), open = () => router.push("/help");
-  return fontScale >= 1.5 ? <HeaderIconButton icon="medkit-outline" label="Help" onPress={open} /> : <HeaderPill title="Help" onPress={open} />;
+  return icon || fontScale >= 1.5 ? <HeaderIconButton icon="medkit-outline" label="Help" onPress={open} /> : <HeaderPill title="Help" onPress={open} />;
 }
 
 /** Help on every tab, then a screen's contextual action, then the account circle; Add lives in the tab bar. */
-export function TabActions({ action }: { action?: ViewProps["children"] }) {
+export function TabActions({ action, helpIcon = false }: { action?: ViewProps["children"]; helpIcon?: boolean }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
     {/* One tap to 911 and the numbers to call from any tab, half asleep or mid-contraction. */}
-    <HelpButton />
+    <HelpButton icon={helpIcon} />
     {action}
     <AccountButton />
   </View>;

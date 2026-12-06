@@ -10,7 +10,7 @@ import { dayKey } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import {
   changesAnything, changeUnit, childWrite, chooseDue, dueSaid, formFor, measureProblem, noEdits, progressProblem, sameSpace, saveProblem, shownForm,
-  startingUnit, touch, typeProgress, withChildDraft, type ChildForm,
+  startingUnit, touch, typeProgress, withChildDraft, withoutRetired, type ChildForm,
 } from "@/lib/child-setup";
 import { Button, Chips, Copy, Field, Notice, Row, Screen, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
@@ -39,7 +39,8 @@ export default function ChildEditor() {
     asked = param === "expecting" || param === "here" ? param : null,
     [restored] = useState(() => {
       const saved = b.state.childDrafts?.[slot];
-      return saved?.generation === generation && Array.isArray(saved.touched) ? saved : undefined;
+      // Without the baby's doctor boxes an older build had: never sent from here (withoutRetired).
+      return saved?.generation === generation && Array.isArray(saved.touched) ? withoutRetired(saved) : undefined;
     }),
     [edits, setEdits] = useState<ChildEdits>(() => {
       // Today's choice is hers: she tapped it there.

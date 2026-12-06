@@ -45,7 +45,7 @@ import { CareGlance } from "../components/care-glance";
 import { optimisticRecord } from "./models";
 import { HeaderSearch } from "../components/header-search";
 import * as uiForIcon from "../components/ui";
-import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabStack, headerActions, initials } from "../components/tab-stack";
+import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
 import { Copy, PressTarget, Row, Chips, ToastProvider, Button, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 let renderer: ReactTestRenderer | undefined;
@@ -392,6 +392,18 @@ it.each([[1, "pill"], [1.35, "pill"], [1.5, "icon"], [3.1, "icon"]] as const)("s
   }
   await act(async () => control.props.onPress());
   expect(mock.push).toHaveBeenLastCalledWith("/help");
+});
+it("keeps Help the circle at every size where a header asks for it, as Ask's does", async () => {
+  await mount(<HelpButton icon />);
+  const [control] = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
+  expect(control.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Help" });
+  expect(control.findAllByType("Text" as React.ElementType)).toHaveLength(0);
+  expect(control.findAllByType("Icon" as React.ElementType).map((icon) => icon.props.name)).toEqual(["medkit-outline"]);
+  mock.baby = { ...mock.baby, state: { ...mock.baby.state, bootstrap: { profile: { display_name: "Kami Shimizu" } } } as any };
+  // The Ask tab's header (help-header.test.ts checks Ask passes helpIcon): Help as the circle, then the initials.
+  await mount(<TabActions helpIcon />);
+  expect(renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).map((c) => c.props.accessibilityLabel)).toEqual(["Help", "Settings and profiles"]);
+  expect(renderer!.root.findAllByType("Text" as React.ElementType).map((node) => node.props.children)).toEqual(["KS"]);
 });
 it("leads a pushed care page's header with one Help, then the page's own action", async () => {
   await mount(<CareActions action={<HeaderIconButton icon="ellipsis-horizontal" label="More actions" onPress={() => {}} />} />);

@@ -1,16 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactDestination, contactRoute, contactsShared, draftHere, mayHold, mergedPeople, peopleDestination, peopleProblem, peopleToSend, purgeEndedFamilies, samePeople, savedPeople, withCareContacts, withPeopleDraft, type PeopleDraft } from "../lib/contacts";
-import { ContactsChanged } from "../lib/api";
-import type { CareContactsState, People, PersonRole } from "@/lib/models";
-import { Button, Copy, Notice, Screen, useToast } from "@/components/ui";
+import { contactDestination, contactFrom, contactProblem, contactRoute, contactsShared, draftHere, mayHold, mergedPeople, peopleDestination, peopleProblem, peopleToSend, purgeEndedFamilies, samePeople, savedPeople, withCareContacts, withPeopleDraft, type PeopleDraft } from "../lib/contacts";
+import { ApiError, ContactsChanged } from "../lib/api";
+import { messageFor, type CareContactsState, type Child, type People, type PersonRole } from "@/lib/models";
+import { sameSpace } from "../lib/child-setup";
+import { babyLabel, canChangeBaby, rowFence } from "../lib/spaces";
+import { Button, Card, Copy, Field, Notice, Screen, useToast } from "@/components/ui";
 import { PeopleToCall } from "../components/people-to-call";
 
-/** The one list of people to call, opened from Help's Edit and from Settings. Help and the contraction call sheet read it. */
+type TypedDoctor = { name: string; phone: string };
+/** What a baby's doctor shows: what she typed, or what's saved on the baby. */
+const shownDoctor = (child: Child, typed: Record<string, TypedDoctor>) =>
+  typed[child.id] ?? { name: child.details?.doctor?.name ?? "", phone: child.details?.doctor?.phone ?? "" };
+
+/**
+ * Everyone she'd call, in one place, opened from Help's Edit and from Settings: the list Help and the contraction call
+ * sheet read, and each baby's doctor, kept on the baby (`details.doctor`) so caregivers, the fever alert and the doctor
+ * summary have it too. Opened for one baby's doctor (`doctor`), that comes first.
+ */
 export default function PeopleScreen() {
   const b = useBaby(), toast = useToast(), generation = b.state.bootstrap!.generation,
+    { doctor: forDoctor } = useLocalSearchParams<{ doctor?: string }>(),
+    // Only babies she can change; a caregiver doesn't get the boxes, as on the baby's profile.
+    babies = b.state.bootstrap!.children.filter((child) => canChangeBaby(b.state.bootstrap, child)),
+    [doctors, setDoctors] = useState<Record<string, TypedDoctor>>({}),
     // The people to call as she's changing them, with the record and list she started from (lib/contacts.ts). One started
     // for a record she no longer saves to holds someone else's list: it isn't shown, and the next write drops it.
     people = savedPeople(b.state.bootstrap),
@@ -21,7 +36,8 @@ export default function PeopleScreen() {
     [error, setError] = useState(""),
     working = useRef(false);
   const shared = contactsShared(b.state.bootstrap),
-    problem = (livePeople && peopleProblem(livePeople.people, livePeople.base)) || "",
+    problem = (livePeople && peopleProblem(livePeople.people, livePeople.base))
+      || babies.map((child) => doctors[child.id] && contactProblem(doctors[child.id].name, doctors[child.id].phone)).find(Boolean) || "",
     shownPeople = livePeople?.people ?? people,
     roles = Object.fromEntries((people?.entries ?? []).flatMap((one) => one.role ? [[one.id, one.role]] : [])) as Record<string, PersonRole>,
     // Who else sees these, said the way this API keeps them.
@@ -89,6 +105,37 @@ export default function PeopleScreen() {
       return "Someone else just changed the people to call. Their changes are in, with yours kept. Check the list, then save again.";
     }
   }
+  const latestDoctors = useRef(doctors);
+  latestDoctors.current = doctors;
+  const typeDoctor = (child: Child, field: keyof TypedDoctor) => (value: string) => {
+    setError("");
+    setDoctors((current) => ({ ...current, [child.id]: { ...shownDoctor(child, current), [field]: value } }));
+  };
+  /**
+   * Each baby's doctor she changed, through the baby's own update (only `details.doctor`, against the revision this phone
+   * holds). What she tells her is returned, or "" once they're saved. A profile changed elsewhere is read again first.
+   */
+  async function saveDoctors() {
+    for (const [id, typed] of Object.entries(latestDoctors.current)) {
+      const child = b.latest().bootstrap?.children.find((one) => one.id === id), doctor = contactFrom(typed.name, typed.phone);
+      if (!child) return "That baby’s profile isn’t on this phone now, so their doctor wasn’t saved.";
+      if (JSON.stringify(doctor) !== JSON.stringify(contactFrom(child.details?.doctor?.name ?? "", child.details?.doctor?.phone ?? ""))) {
+        try {
+          const result = await b.api.child({ id, details: { doctor }, revision: child.revision }, rowFence(child, generation));
+          await b.commit((s) => sameSpace(s, generation) ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === id ? result : one) } } : s);
+        } catch (e) {
+          if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
+            void Promise.resolve(b.refresh()).catch(() => undefined);
+            return `${babyLabel(child, b.state.bootstrap)}’s profile just changed on another phone. Check their doctor, then save again.`;
+          }
+          return `${babyLabel(child, b.state.bootstrap)}’s doctor isn’t saved yet. ${messageFor(e)}`;
+        }
+      }
+      latestDoctors.current = Object.fromEntries(Object.entries(latestDoctors.current).filter(([key]) => key !== id));
+      setDoctors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
+    }
+    return "";
+  }
   async function save() {
     if (working.current) return;
     if (problem) return setError(problem);
@@ -96,7 +143,8 @@ export default function PeopleScreen() {
     setBusy(true);
     setError("");
     try {
-      const changed = !!livePeople && !samePeople(livePeople.base, livePeople.people), listed = await savePeople();
+      const changed = (!!livePeople && !samePeople(livePeople.base, livePeople.people)) || Object.keys(latestDoctors.current).length > 0,
+        listed = await savePeople() || await saveDoctors();
       if (listed) return setError(listed);
       if (changed) toast("People to call are saved.");
       router.back();
@@ -105,14 +153,25 @@ export default function PeopleScreen() {
       setBusy(false);
     }
   }
-  const { fontScale } = useWindowDimensions(), action = shownPeople && <View style={{ gap: 8 }}>
+  const babyDoctors = babies.length > 0 && <View style={{ gap: 12 }}>
+    <Copy kind="label">Baby’s doctor</Copy>
+    <Copy kind="small" tone="muted">Kept with the baby, so anyone helping with them sees it on Help, and the fever alert calls it.</Copy>
+    {babies.map((child) => <Card key={child.id} tone="soft">
+      <Copy kind="label">{`${babyLabel(child, b.state.bootstrap)}’s doctor`}</Copy>
+      <Field label="Doctor’s name" capitalize="words" value={shownDoctor(child, doctors).name} maxLength={120} autoFocus={forDoctor === child.id} onChange={typeDoctor(child, "name")} />
+      <Field label="Office phone" purpose="phone" value={shownDoctor(child, doctors).phone} maxLength={40} onChange={typeDoctor(child, "phone")} />
+    </Card>)}
+  </View>;
+  const { fontScale } = useWindowDimensions(), action = (shownPeople || babies.length > 0) && <View style={{ gap: 8 }}>
     {!!error && <Notice error>{error}</Notice>}
     <Button title="Save" size="lg" busy={busy} onPress={() => void save()} />
   </View>;
   // Docked, in reach of a thumb. At large text it would take half the screen, so it goes at the end.
   return <Screen title="People to call" back footer={fontScale < 1.5 ? action : undefined}>
+    {!!forDoctor && babyDoctors}
     {shownPeople ? <PeopleToCall people={shownPeople} roles={roles} change={changePeople} whoSees={whoSees} />
       : <Notice>The people to call can’t be changed right now. Help still shows the numbers saved before.</Notice>}
+    {!forDoctor && babyDoctors}
     {fontScale >= 1.5 && action}
   </Screen>;
 }

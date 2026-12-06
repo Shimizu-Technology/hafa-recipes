@@ -26,6 +26,9 @@ it("shows it on Care history and a pushed Day only, so Journal and the Tracker t
 it.each(["app/edit.tsx", "app/add.tsx", "app/child.tsx", "app/birth.tsx", "app/profile.tsx", "app/people.tsx"])("leaves Help off the form %s", (file) => {
   expect(helps(source(file))).toBe(0);
 });
-it("gives the pushed Ask its own Help and the Ask tab only the tab header's", () => {
-  expect(source("components/ask-screen.tsx")).toContain("{back && <HelpButton />}");
+it("gives the pushed Ask its own Help and the Ask tab only the tab header's, both the circle at every size (no room on an SE)", () => {
+  const ask = source("components/ask-screen.tsx");
+  expect(ask).toContain("{back && <HelpButton icon />}");
+  expect(ask).toContain("<TabActions helpIcon action={actions} />");
+  expect(count(ask, "HelpButton") + count(ask, "TabActions")).toBe(2);
 });
