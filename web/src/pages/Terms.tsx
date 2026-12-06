@@ -3,7 +3,7 @@ export default function Terms() {
     <div className="page">
       <div className="container">
         <h1>Terms of Use</h1>
-        <p><em>Last updated: November 24, 2026</em></p>
+        <p><em>Last updated: December 6, 2026</em></p>
 
         <h2>Overview</h2>
         <p>
@@ -18,7 +18,7 @@ export default function Terms() {
 
         <h2>Your recipes</h2>
         <p>
-          Recipes you import, write or scan are yours. They are private unless you choose to make them public. A private link you send lets the people who have it view that recipe, and you can turn the link off in Settings.
+          Recipes you import, write or scan are yours. New recipes are public by default, so others can find them in Discover with credit to you and the original source. You can make any recipe private, and change your default in Settings → Sharing. A private link you send lets the people who have it view that recipe, and you can turn the link off in Settings.
         </p>
         <p>
           When you make a recipe public, it can appear in Discover and search, and anyone can view it. You allow us to show it, and the details listed when you publish, inside Håfa Recipes and on hafa-recipes.com for as long as it stays public. You can make it private again at any time.
