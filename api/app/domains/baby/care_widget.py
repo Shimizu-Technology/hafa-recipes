@@ -283,7 +283,7 @@ async def log_record(body: CareRecordCreate, context: Log, db: Database):
     except ValidationError:
         raise HTTPException(422, "Enter valid details for this entry") from None
     reply = await save_record(db, record, credential.app_user_id, credential.generation, "3", as_app(context),
-                              bound_child=credential.child_id)
+                              bound_child=credential.child_id, widget=True)
     return widget_record(reply)
 
 

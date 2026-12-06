@@ -484,6 +484,43 @@ struct BabyCareGlanceTests {
     }
 
     do {
+      // A family left (purge): its recent diapers go, even with the session showing another family's baby. Another
+      // account's, and a generation still kept, stay.
+      let care = try store("purge-logs")
+      let tapped = at("2026-12-06T03:20:00Z")
+      guard let tap = try care.enqueueDiaper(type: "wet", now: tapped), let current = tap.clientId else { return try check(false, "logged") }
+      var state = try care.state()
+      let identity = state.session!.identity
+      var stranger = identity
+      stranger.owner = "bee"
+      func log(_ id: String, _ space: String, generation: Int, _ who: BabyCareIdentity) -> BabyCareRecentLog {
+        BabyCareRecentLog(recordId: id, type: "wet", at: "2026-12-06T03:19:00Z", undone: true, identity: who,
+                          binding: BabyCareBinding(spaceId: space, childId: "child-old", generation: generation), refusedAt: nil)
+      }
+      state.recentLogs = (state.recentLogs ?? []) + [log("left", "space-old", generation: 1, identity), log("kept", "space-old", generation: 2, identity),
+                                                     log("theirs", "space-old", generation: 1, stranger)]
+      let encoder = JSONEncoder()
+      encoder.keyEncodingStrategy = .convertToSnakeCase
+      try encoder.encode(state).write(to: folder.appendingPathComponent("purge-logs").appendingPathComponent(BabyCareShared.stateFile))
+      try care.purge(spaceId: "space-old", keepGeneration: 2, owner: "leon")
+      try check(try care.state().recentLogs?.map(\.recordId) == [current, "kept", "theirs"], "the left family's go: \(try care.state().recentLogs?.map(\.recordId) ?? [])")
+    }
+
+    do {
+      // Discarding a queued undo from Sync & recovery: the diaper stays on the API, so it counts again, with no note.
+      let care = try store("discard-undo")
+      let tapped = at("2026-12-06T03:20:00Z")
+      guard let tap = try care.enqueueDiaper(type: "wet", now: tapped), let record = tap.clientId else { return try check(false, "logged") }
+      try care.complete(tap.id)
+      try check(try care.undoDiaper(recordId: record, now: tapped.addingTimeInterval(3)) == .queued, "queued")
+      try check(try glance(care, at: tapped.addingTimeInterval(4))!.wet == 2, "uncounted while it waits")
+      try check(try care.discard([care.pending()[0].id], owner: "leon") == 1 && care.pending().isEmpty, "discarded")
+      let log = try care.state().recentLogs!.first { $0.recordId == record }!
+      let back = try glance(care, at: tapped.addingTimeInterval(20))!
+      try check(!log.undone && log.refusedAt == nil && back.wet == 3 && back.note == nil, "it counts again, with no note")
+    }
+
+    do {
       // Sent, but the answer was lost (a timeout): the API may have saved it, so Undo keeps the log, which replays by its
       // ID, and queues the undo behind it. The count drops at once all the same.
       let care = try store("undo-lost-answer")
@@ -552,6 +589,7 @@ struct BabyCareGlanceTests {
       try care.configure(token: "hfbc_v1.one.renewed", apiBaseURL: "https://api.example.test", snapshot: Data(other.utf8), owner: "leon", installation: "install-1")
       try check(try glance(care, at: tapped.addingTimeInterval(3))!.undo == nil, "another baby's widget doesn't offer it")
       try check(try care.undoDiaper(recordId: record, now: tapped.addingTimeInterval(4)) == .nothing, "nor undo it")
+      try check(try care.state().recentLogs?.isEmpty ?? true, "configuring another baby keeps none of the first one's")
       // Another account: gone.
       try care.configure(token: "hfbc_v1.bee.secret", apiBaseURL: "https://api.example.test", snapshot: glanceSnapshot(), owner: "bee", installation: "install-1")
       try check(try care.state().recentLogs == nil, "another account starts with none")

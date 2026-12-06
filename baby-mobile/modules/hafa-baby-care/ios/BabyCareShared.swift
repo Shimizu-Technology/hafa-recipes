@@ -619,8 +619,8 @@ final class BabyCareStore: @unchecked Sendable {
         try remove(BabyCareShared.stateFile)
       }
       try tokens.write(token)
-      // A renewal keeps the widget's recent diapers, so an Undo, or one already undone, survives it.
-      let recentLogs = held == identity ? current.recentLogs?.filter { $0.identity == identity } : nil
+      // A renewal keeps the widget's recent diapers for this baby, so an Undo, or one already undone, survives it.
+      let recentLogs = held == identity ? current.recentLogs?.filter { $0.identity == identity && $0.binding == snapshot.binding } : nil
       try write(BabyCareState(snapshot: snapshot, session: BabyCareSession(apiBaseUrl: apiBaseURL, binding: snapshot.binding, identity: identity,
                                                                             credential: credential, tokenVersion: BabyCareShared.version(of: token),
                                                                             showChildName: snapshot.showChildName),
@@ -983,10 +983,17 @@ final class BabyCareStore: @unchecked Sendable {
       let pending = try readPending()
       let kept = pending.filter { $0.identity.owner != owner || $0.spaceId != spaceId || $0.generation == keepGeneration }
       try writePending(kept)
-      let state = try readState()
+      var state = try readState()
       let mine = (state.session?.identity ?? state.queueIdentity)?.owner == owner
       if mine, let binding = state.session?.binding ?? state.snapshot?.binding, binding.spaceId == spaceId, binding.generation != keepGeneration {
         try retireSession(state)
+      } else if let logs = state.recentLogs {
+        // The widget's recent diapers for that family go too, whichever baby the session shows now.
+        let recent = logs.filter { $0.identity.owner != owner || $0.binding.spaceId != spaceId || $0.binding.generation == keepGeneration }
+        if recent.count != logs.count {
+          state.recentLogs = recent.isEmpty ? nil : recent
+          try write(state, BabyCareShared.stateFile)
+        }
       }
       return pending.count - kept.count
     }
@@ -1004,6 +1011,15 @@ final class BabyCareStore: @unchecked Sendable {
     try withFileLock {
       let pending = try readPending(), kept = pending.filter { !(ids.contains($0.id) && $0.identity.owner == owner) }
       try writePending(kept)
+      // A discarded undo: the diaper stays on the API, so it counts again. No "too late" note: she chose this.
+      let undos = pending.filter { tap in tap.kind == .undo && !kept.contains { $0.id == tap.id } }
+      var state = try readState(), changed = false
+      for undo in undos {
+        guard let index = state.recentLogs?.firstIndex(where: { $0.recordId == undo.recordId && $0.identity == undo.identity }) else { continue }
+        state.recentLogs?[index].undone = false
+        changed = true
+      }
+      if changed { try write(state, BabyCareShared.stateFile) }
       return pending.count - kept.count
     }
   }

@@ -430,6 +430,32 @@ async def test_undo_takes_back_the_widgets_own_diaper_and_nothing_else(care):
         assert late.status_code == 409 and late.json()["detail"]["code"] == "undo_expired"
 
 
+async def test_the_app_can_never_mark_a_diaper_as_the_widgets(care):
+    """Only the widget's log sets data.source; the app's routes drop it on a create, a replay and an edit."""
+    forged = app_record(care.child["id"], "diaper", {"type": "wet", "source": "widget"}, title="Diaper")
+    for attempt in range(2):
+        saved = await care.app_save(forged, owner="other")
+        assert saved.status_code == 200, (attempt, saved.text)
+        async with care.api.sessions() as db:
+            assert (await db.get(BabyRecord, UUID(forged["id"]))).data == {"type": "wet"}, attempt
+    assert (await care.undo(forged["id"])).status_code == 404
+    # The widget's own diaper, edited in the app: the mark goes whether the edit sends it back or leaves data out.
+    logged = (await care.log(diaper("wet"))).json()
+    for revision, change in ((1, {"data": {"type": "dirty", "source": "widget"}}), (2, {"title": "Diaper change"})):
+        edited = await care.api.client.patch(f"{API}/records/{logged['id']}", headers=records.headers(care.family, "other"),
+                                             json={**change, "revision": revision})
+        assert edited.status_code == 200, edited.text
+        async with care.api.sessions() as db:
+            assert "source" not in (await db.get(BabyRecord, UUID(logged["id"]))).data, change
+    untouched = (await care.log(diaper("both"))).json()
+    titled = await care.api.client.patch(f"{API}/records/{untouched['id']}", headers=records.headers(care.family, "other"),
+                                         json={"title": "Diaper change", "revision": 1})
+    assert titled.status_code == 200, titled.text
+    async with care.api.sessions() as db:
+        assert (await db.get(BabyRecord, UUID(untouched["id"]))).data == {"type": "both"}
+    assert (await care.undo(untouched["id"])).status_code == 404
+
+
 @pytest.mark.parametrize(("age", "status"), [(timedelta(minutes=14, seconds=59), 204), (timedelta(minutes=15), 409)])
 async def test_undo_reaches_back_just_under_fifteen_minutes(care, monkeypatch, age, status):
     """The phone stops offering it at the same mark (BabyCareShared.undoReach)."""
