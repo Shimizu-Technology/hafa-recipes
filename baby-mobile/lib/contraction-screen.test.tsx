@@ -5,9 +5,9 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ height: 0, careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
+const scope = vi.hoisted(() => ({ height: 0, fontScale: 1, careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
   careOptions: null as unknown, incomplete: false, copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1, height: scope.height }), Linking: { openURL: scope.open },
+vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: scope.height }), Linking: { openURL: scope.open },
   Share: { share: scope.share },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-router", () => ({ router: { push: scope.push }, useFocusEffect: () => undefined }));
@@ -15,7 +15,8 @@ vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id
 vi.mock("expo-clipboard", () => ({ setStringAsync: scope.copy }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));
-vi.mock("@/components/call-contact", () => ({ CallContact: "CallContact" }));
+// The pinned Call button is the real one, so a tap dials as Help's do.
+vi.mock("@/components/call-contact", async () => ({ ...await import("../components/call-contact"), CallContact: "CallContact" }));
 vi.mock("../components/expecting-ask", () => ({ ExpectingAsk: "ExpectingAsk" }));
 vi.mock("@/lib/contractions", () => import("./contractions"));
 vi.mock("@/lib/medical-wording", () => import("./medical-wording"));
@@ -78,7 +79,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  scope.incomplete = false;
+  scope.incomplete = false; scope.height = 0; scope.fontScale = 1;
   scope.toast.mockClear(); scope.open.mockClear(); scope.push.mockClear(); scope.copy.mockClear(); scope.share.mockClear();
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -552,4 +553,70 @@ it("ignores a stale primary or extra Stop press once the 30-minute cutoff has pa
   expect(scope.toast).not.toHaveBeenCalled();
   expect(target("Start")).toBeDefined();
   expect(button("Stop this one")).toEqual([]);
+});
+
+describe("the pinned Call button (#912)", () => {
+  // Leon's list, Dec 6 (#905).
+  const clinic = { id: "c", name: "Dr. Sheih’s clinic", phone: "671-555-0100", note: "Not sure if it’s time", call: true };
+  const sheih = { id: "s", name: "Dr. Sheih", phone: "671-555-0199", note: "Emergencies", call: true };
+  const withPeople = (b: ReturnType<typeof setup>, entries: object[], call_sheet: string[]) => {
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people: { entries, call_sheet } } } as DeviceState["bootstrap"] };
+  };
+  const pinned = () => renderer!.root.findAll((n) => String(n.type) === "Button" && String(n.props.title).startsWith("Call "));
+
+  it("calls the first person on the call sheet, under the warning notice, and dials as Help does", async () => {
+    const b = setup();
+    withPeople(b, [clinic, sheih], ["c", "s"]);
+    await mount();
+    expect(pinned()).toHaveLength(1);
+    expect(pinned()[0].props).toMatchObject({ title: "Call Dr. Sheih’s clinic", accessibilityLabel: "Call Dr. Sheih’s clinic, 671-555-0100", size: "lg" });
+    // The warning notice first, then the call, then the rest of the first screen.
+    const tree = json(), order = ["Start", "right away", "Call Dr. Sheih’s clinic", "SyncStatus", "Timed"];
+    expect(order.map((text) => tree.indexOf(text))).toEqual(order.map((text) => tree.indexOf(text)).sort((x, y) => x - y));
+    expect(tree.indexOf("right away")).toBeGreaterThanOrEqual(0);
+    await act(async () => pinned()[0].props.onPress());
+    expect(scope.open).toHaveBeenCalledWith("tel:6715550100");
+    // Her order decides who it is.
+    withPeople(b, [clinic, sheih], ["s", "c"]);
+    await refresh();
+    expect(pinned().map((call) => call.props.title)).toEqual(["Call Dr. Sheih"]);
+  });
+  it("says the number when the phone can't call", async () => {
+    const b = setup();
+    withPeople(b, [clinic], ["c"]);
+    scope.open.mockRejectedValueOnce(new Error("no phone"));
+    await mount();
+    await act(async () => { pinned()[0].props.onPress(); await Promise.resolve(); });
+    expect(scope.toast).toHaveBeenCalledWith("This device couldn’t do that. The number is 671-555-0100.");
+  });
+  it("shows nothing without a number or with the call button off, and never moves on to the next person", async () => {
+    const b = setup();
+    withPeople(b, [{ ...clinic, call: false }, sheih], ["c", "s"]);
+    await mount();
+    expect(pinned()).toEqual([]);
+    withPeople(b, [{ ...clinic, phone: "" }, sheih], ["c", "s"]);
+    await refresh();
+    expect(pinned()).toEqual([]);
+    withPeople(b, [clinic, sheih], []);
+    await refresh();
+    expect(pinned()).toEqual([]);
+    // Nobody saved, and an older API's delivery place.
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, care_contacts: undefined, contacts: { delivery: { name: "GMH", phone: "671-555-0103" } } } };
+    await refresh();
+    expect(pinned().map((call) => call.props.title)).toEqual(["Call GMH"]);
+  });
+  it("keeps Start at least 140pt on an SE, with the call one line under the notice at every text size", async () => {
+    const b = setup();
+    withPeople(b, [clinic], ["c"]);
+    scope.height = 667;
+    for (const fontScale of [1, 3]) {
+      scope.fontScale = fontScale;
+      await act(async () => renderer?.unmount()); renderer = undefined;
+      await mount();
+      expect(target("Start")!.props.style.minHeight).toBeGreaterThanOrEqual(140);
+      // The name only, so it doesn't break mid-number, and its text stops growing before it takes the first screen.
+      expect(pinned()[0].props).toMatchObject({ title: "Call Dr. Sheih’s clinic", maxFontSizeMultiplier: 2 });
+      expect(pinned()[0].props.title).not.toContain("671");
+    }
+  });
 });
