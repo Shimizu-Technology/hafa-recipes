@@ -28,17 +28,16 @@ struct LogDiaperIntent: AppIntent {
 
   /// What `POST /api/v1/baby/care/records` takes for a diaper. The ID makes a resend after a crash change nothing.
   static func body(type: BabyDiaperType, id: String = UUID().uuidString.lowercased(), at: Date) -> BabyCareJSON {
-    .object([
-      "id": .string(id),
-      "kind": .string("diaper"),
-      "occurred_at": .string(ISO8601DateFormatter().string(from: at)),
-      "data": .object(["type": .string(type.rawValue)]),
-    ])
+    BabyCareStore.diaperBody(type: type.rawValue, id: id, at: at)
   }
 
   func perform() async throws -> some IntentResult {
     do {
-      try BabyCareStore.shared.enqueue(kind: .log, recordId: nil, body: Self.body(type: type, at: Date()))
+      // A double tap logs one diaper: the store ignores a repeat of the same type within 5 seconds.
+      guard try BabyCareStore.shared.enqueueDiaper(type: type.rawValue) != nil else {
+        WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
+        return .result()
+      }
     } catch {
       // Signed out, not set up, or its token refused: nothing is queued that couldn't be sent, and the widget already
       // says "Open Håfa Baby" (or "to reconnect").

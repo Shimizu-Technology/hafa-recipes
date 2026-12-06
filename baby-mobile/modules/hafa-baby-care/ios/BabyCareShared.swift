@@ -19,6 +19,8 @@ enum BabyCareShared {
   static let maxSegments = 10
   /// Access nobody has confirmed for this long shows nothing but "Open Håfa Baby".
   static let accessLapse: TimeInterval = 24 * 60 * 60
+  /// A second widget tap of the same diaper type this soon after one is a double tap, not another diaper.
+  static let diaperRepeatWindow: TimeInterval = 5
   /// How far ahead of this phone's clock a confirmation may be (the API's clock, or a phone set slightly behind).
   static let accessClockSkew: TimeInterval = 5 * 60
 
@@ -262,6 +264,13 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
   var claimUptime: Double?
 
   var binding: BabyCareBinding { BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation) }
+
+  /// A queued diaper log's time and type. Nil for any other tap.
+  var diaper: BabyCareDiaper? {
+    guard kind == .log, case .object(let body) = body, body["kind"] == .string("diaper"), case .string(let at)? = body["occurred_at"],
+      case .object(let data)? = body["data"], case .string(let type)? = data["type"] else { return nil }
+    return BabyCareDiaper(at: at, type: type)
+  }
 
   /// Held by a sender still inside its lease: the same boot, and less than a lease of uptime since the claim. A claim
   /// newer than `now` (another sender took it while this one waited) is held too.
@@ -537,14 +546,46 @@ final class BabyCareStore: @unchecked Sendable {
     try withFileLock {
       // Only for a session whose own token is here and hasn't been refused: a tap after a 401 or 403 would only wait for ever.
       guard let (state, session, _) = try readSession(), !state.requiresReconnect else { throw BabyCareError.wrongBinding }
-      let binding = session.binding
-      let tap = BabyCarePendingTap(id: UUID().uuidString.lowercased(), kind: kind, recordId: recordId, body: body,
-                                   createdAt: ISO8601DateFormatter().string(from: now), attempts: 0, lastError: nil,
-                                   spaceId: binding.spaceId, childId: binding.childId, generation: binding.generation,
-                                   identity: session.identity, claim: nil, claimBoot: nil, claimUptime: nil)
-      try writePending(try readPending() + [tap])
-      return tap
+      return try append(kind: kind, recordId: recordId, body: body, now: now, session: session)
     }
+  }
+
+  /// The API's diaper body for a widget tap: a client ID, now, and the type.
+  static func diaperBody(type: String, id: String = UUID().uuidString.lowercased(), at: Date) -> BabyCareJSON {
+    .object([
+      "id": .string(id),
+      "kind": .string("diaper"),
+      "occurred_at": .string(ISO8601DateFormatter().string(from: at)),
+      "data": .object(["type": .string(type)]),
+    ])
+  }
+
+  /// A Wet, Dirty or Both tap. Within `diaperRepeatWindow` of a diaper of the same type, queued or already on the widget,
+  /// it's a double tap: nothing is queued, nil comes back, and the widget keeps showing the first. Checked under the lock,
+  /// so two taps racing in two processes still log one.
+  @discardableResult
+  func enqueueDiaper(type: String, now: Date = Date()) throws -> BabyCarePendingTap? {
+    try withFileLock {
+      guard let (state, session, _) = try readSession(), !state.requiresReconnect else { throw BabyCareError.wrongBinding }
+      let queued = try readPending().filter { $0.identity == session.identity && $0.binding == session.binding }.compactMap(\.diaper)
+      let shown = state.snapshot.flatMap { $0.binding == session.binding ? $0.today.diapers : nil } ?? []
+      let repeated = (queued + shown).contains { diaper in
+        diaper.type == type && BabyCareShared.instant(diaper.at).map { abs($0.timeIntervalSince(now)) < BabyCareShared.diaperRepeatWindow } == true
+      }
+      if repeated { return nil }
+      return try append(kind: .log, recordId: nil, body: Self.diaperBody(type: type, at: now), now: now, session: session)
+    }
+  }
+
+  /// Persist first (design 2d). The caller holds the lock and has checked the session.
+  private func append(kind: BabyCarePendingTap.Kind, recordId: String?, body: BabyCareJSON, now: Date, session: BabyCareSession) throws -> BabyCarePendingTap {
+    let binding = session.binding
+    let tap = BabyCarePendingTap(id: UUID().uuidString.lowercased(), kind: kind, recordId: recordId, body: body,
+                                 createdAt: ISO8601DateFormatter().string(from: now), attempts: 0, lastError: nil,
+                                 spaceId: binding.spaceId, childId: binding.childId, generation: binding.generation,
+                                 identity: session.identity, claim: nil, claimBoot: nil, claimUptime: nil)
+    try writePending(try readPending() + [tap])
+    return tap
   }
 
   enum Claim {
@@ -583,7 +624,25 @@ final class BabyCareStore: @unchecked Sendable {
 
   /// The API has it. Removed whoever holds it now: a resend after a lapsed claim carries the same client ID.
   func complete(_ id: String) throws {
-    try withFileLock { try writePending(try readPending().filter { $0.id != id }) }
+    try withFileLock {
+      let pending = try readPending()
+      try writePending(pending.filter { $0.id != id })
+      // A diaper the API has keeps counting on the widget even if the snapshot fetch after it fails. Its "as of" and the
+      // access confirmation stay as they were: only the API's own answer moves those.
+      guard let tap = pending.first(where: { $0.id == id }), let diaper = tap.diaper, let at = BabyCareShared.instant(diaper.at) else { return }
+      var state = try readState()
+      guard state.session?.identity == tap.identity, var snapshot = state.snapshot, snapshot.binding == tap.binding,
+        !snapshot.today.diapers.contains(where: { $0.type == diaper.type && BabyCareShared.instant($0.at).map { abs($0.timeIntervalSince(at)) < 1 } == true })
+      else { return }
+      snapshot.today.diapers.insert(diaper, at: 0)
+      if let start = BabyCareShared.instant(snapshot.todayStart), let end = BabyCareShared.instant(snapshot.nextMidnight), at >= start, at < end {
+        snapshot.today.total += 1
+        if diaper.type == "wet" || diaper.type == "both" { snapshot.today.wet += 1 }
+        if diaper.type == "dirty" || diaper.type == "both" { snapshot.today.dirty += 1 }
+      }
+      state.snapshot = snapshot
+      try write(state, BabyCareShared.stateFile)
+    }
   }
 
   /// Not sent this time. It stays, unheld, for the next intent, timeline refresh or app foreground.

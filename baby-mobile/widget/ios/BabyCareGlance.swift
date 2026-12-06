@@ -70,9 +70,8 @@ enum BabyCareTimeline {
   static func diaperCounts(at date: Date, snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap]) -> (wet: Int, dirty: Int) {
     let (start, end) = day(containing: date, snapshot: snapshot)
     var diapers = snapshot.today.diapers.compactMap { diaper in instant(diaper.at).map { ($0, diaper.type ?? "") } }
-    for tap in pending where tap.kind == .log {
-      guard case .object(let body) = tap.body, body["kind"] == .string("diaper"), case .string(let at)? = body["occurred_at"],
-        case .object(let data)? = body["data"], case .string(let type)? = data["type"], let when = instant(at) else { continue }
+    for tap in pending {
+      guard let diaper = tap.diaper, let type = diaper.type, let when = instant(diaper.at) else { continue }
       if !diapers.contains(where: { $0.1 == type && abs($0.0.timeIntervalSince(when)) < 1 }) { diapers.append((when, type)) }
     }
     let today = diapers.filter { $0.0 >= start && $0.0 < end }.map(\.1)
@@ -88,12 +87,17 @@ enum BabyCareTimeline {
   /// "Today" in the profile time zone, the same as careGlance, whatever zone the phone is in.
   static func day(containing date: Date, snapshot: BabyCareSnapshot) -> (Date, Date) {
     let calendar = calendar(for: snapshot), start = calendar.startOfDay(for: date)
-    return (start, calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400))
+    // Where midnight itself is skipped (Havana's DST starts at 00:00), a day after the start lands at 01:00, so the end
+    // is that day's start rather than the start plus a day.
+    let next = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
+    return (start, calendar.startOfDay(for: next))
   }
 
   /// Every minute for the first hour so "2h 10m" stays true, then every 5 minutes to 6 hours and every 15 to a day. Also the
   /// moments the content changes: stale, access lapsed, and each profile midnight (where the counts go back to 0).
   static func entryDates(from now: Date, state: BabyCareState?) -> [Date] {
+    // Signed out or never set up: "Open Håfa Baby" doesn't change until the app writes a snapshot and reloads.
+    guard state?.snapshot != nil else { return [now] }
     let minute = floor(now.timeIntervalSince1970 / 60) * 60
     var dates: Set<Date> = [now]
     for step in 1...60 { dates.insert(Date(timeIntervalSince1970: minute + Double(step) * 60)) }
@@ -179,11 +183,6 @@ enum BabyCareWords {
     return side(glance.nextSide).map { "\($0) side next" }
   }
 
-  /// "Fed 2h 10m ago · Left next", the small widget's and the inline Lock Screen line.
-  static func summary(_ glance: BabyCareGlance) -> String {
-    [feed(glance), next(glance)].compactMap { $0 }.joined(separator: " · ")
-  }
-
   static func counts(_ glance: BabyCareGlance) -> String { "\(glance.wet) wet / \(glance.dirty) dirty today" }
 
   static func spokenCounts(_ glance: BabyCareGlance) -> String {
@@ -202,6 +201,18 @@ enum BabyCareWords {
     return "as of \(formatter.string(from: since))"
   }
 
+  /// The inline Lock Screen line and what VoiceOver reads for it, both with "as of" once it's stale.
+  static func inline(_ glance: BabyCareGlance, timeZone: TimeZone = .current, locale: Locale = .current) -> (text: String, spoken: String) {
+    guard let asOf = asOf(glance, timeZone: timeZone, locale: locale) else { return (feed(glance), spokenFeed(glance)) }
+    return ("\(feed(glance)) · \(asOf)", "\(spokenFeed(glance)), \(asOf)")
+  }
+
+  /// The note and "as of", joined, for every view that has room for one status line.
+  static func status(_ glance: BabyCareGlance, timeZone: TimeZone = .current, locale: Locale = .current) -> String? {
+    let lines = [note(glance), asOf(glance, timeZone: timeZone, locale: locale)].compactMap { $0 }
+    return lines.isEmpty ? nil : lines.joined(separator: " · ")
+  }
+
   static func note(_ glance: BabyCareGlance) -> String? {
     switch glance.note {
     case .reconnect: return "Open Håfa Baby to reconnect"
@@ -212,7 +223,11 @@ enum BabyCareWords {
 
   /// The circular Lock Screen widget: the next side, big. With no side to suggest, the time since the last feed.
   static func circular(_ glance: BabyCareGlance) -> (big: String, small: String, spoken: String) {
-    if glance.feeding, let side = side(glance.feedingSide) { return (String(side.prefix(1)), "now", spokenFeed(glance)) }
+    if glance.feeding {
+      // A running feed whose side isn't known still reads as a feed, never as the next side to offer.
+      guard let side = side(glance.feedingSide) else { return ("Feed", "now", spokenFeed(glance)) }
+      return (String(side.prefix(1)), "now", spokenFeed(glance))
+    }
     if let side = side(glance.nextSide) { return (String(side.prefix(1)), "next", "\(side) side next") }
     guard let at = glance.lastFeedAt else { return ("–", "feed", "No feeds yet") }
     let minutes = max(0, Int(glance.date.timeIntervalSince(at) / 60))

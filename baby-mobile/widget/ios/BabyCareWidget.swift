@@ -124,6 +124,7 @@ private struct GlanceText: View {
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(BabyCarePalette.muted)
           .lineLimit(1)
+          .minimumScaleFactor(0.7)
       }
       Text(BabyCareWords.feed(glance))
         .font(.title3.weight(.bold))
@@ -139,6 +140,8 @@ private struct GlanceText: View {
           .lineLimit(1)
           .minimumScaleFactor(0.7)
           .accessibilityLabel(BabyCareWords.spokenNext(glance) ?? next)
+          // A running feed's side is already in the feed line VoiceOver reads.
+          .accessibilityHidden(glance.feeding)
       }
       if showCounts {
         Text(BabyCareWords.counts(glance))
@@ -160,9 +163,8 @@ private struct StatusText: View {
   let glance: BabyCareGlance
 
   var body: some View {
-    let lines = [BabyCareWords.note(glance), BabyCareWords.asOf(glance)].compactMap { $0 }
-    if !lines.isEmpty {
-      Text(lines.joined(separator: " · "))
+    if let status = BabyCareWords.status(glance) {
+      Text(status)
         .font(.caption.weight(.medium))
         .foregroundStyle(BabyCarePalette.muted)
         .lineLimit(2)
@@ -173,7 +175,7 @@ private struct StatusText: View {
 
 private struct SmallView: View {
   let glance: BabyCareGlance
-  var body: some View { GlanceText(glance: glance, showCounts: false) }
+  var body: some View { GlanceText(glance: glance, showCounts: false).dynamicTypeSize(...homeTypeLimit) }
 }
 
 private struct MediumView: View {
@@ -194,8 +196,13 @@ private struct MediumView: View {
       }
       .frame(maxWidth: 168)
     }
+    .dynamicTypeSize(...homeTypeLimit)
   }
 }
+
+/// Home tiles are a fixed size: past AX1 even a 0.6 scale cuts "Start feed" and the counts line. Up to it, every word
+/// fits by scaling. The Lock Screen families keep the system's sizes.
+private let homeTypeLimit = DynamicTypeSize.accessibility1
 
 /// One big, plain button: the whole tile is the target, at least 44 points tall.
 private struct ButtonFace: View {
@@ -211,6 +218,8 @@ private struct ButtonFace: View {
       .lineLimit(2)
       .minimumScaleFactor(0.6)
       .foregroundStyle(fullColor ? (strong ? BabyCarePalette.onAction : BabyCarePalette.text) : Color.primary)
+      // A little room at the sides, so a large Dynamic Type size shrinks the word instead of touching the edge.
+      .padding(.horizontal, 4)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .frame(minHeight: 44)
       .background(
@@ -258,10 +267,13 @@ private struct RectangularView: View {
         .widgetAccentable()
         .accessibilityLabel(BabyCareWords.spokenFeed(glance))
       if let next = BabyCareWords.next(glance) {
-        Text(next).accessibilityLabel(BabyCareWords.spokenNext(glance) ?? next)
+        Text(next)
+          .accessibilityLabel(BabyCareWords.spokenNext(glance) ?? next)
+          .accessibilityHidden(glance.feeding)
       }
-      if let line = BabyCareWords.note(glance) ?? BabyCareWords.asOf(glance) {
-        Text(line).font(.caption)
+      // "Waiting to sync · as of 3:12 PM": both, never one hiding the other.
+      if let status = BabyCareWords.status(glance) {
+        Text(status).font(.caption)
       }
     }
     .lineLimit(1)
@@ -274,8 +286,8 @@ private struct InlineView: View {
   let glance: BabyCareGlance
 
   var body: some View {
-    Text(glance.staleSince == nil ? BabyCareWords.feed(glance) : "\(BabyCareWords.feed(glance)) · \(BabyCareWords.asOf(glance) ?? "")")
-      .accessibilityLabel(BabyCareWords.spokenFeed(glance))
+    let line = BabyCareWords.inline(glance)
+    Text(line.text).accessibilityLabel(line.spoken)
   }
 }
 
