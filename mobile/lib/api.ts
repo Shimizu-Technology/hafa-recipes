@@ -63,7 +63,7 @@ import {
 } from './chatStream';
 
 // Token getter function type - will be set by the app
-type TokenGetter = () => Promise<string | null>;
+type TokenGetter = (options?: { skipCache: boolean }) => Promise<string | null>;
 export const AUTH_TOKEN_MAX_ATTEMPTS = 2;
 export const AUTH_TOKEN_RETRY_DELAY_MS = 500;
 export const AUTH_TOKEN_TIMEOUT_MS = 5_000;
@@ -102,6 +102,8 @@ export type OCRExtractionResult = {
 
 type GuardedRequestConfig = AxiosRequestConfig & {
   requestGuard?: RequestGuard;
+  retriedUnauthorized?: boolean;
+  retryGuard?: RequestGuard;
 };
 
 /** Create a platform-neutral abort error for work that ends before fetch begins. */
@@ -192,11 +194,21 @@ class ApiClient {
     // Add request interceptor for auth token - fetches fresh token each request
     this.client.interceptors.request.use(
       async (config) => {
+        const guarded = config as GuardedRequestConfig;
+        if (guarded.retriedUnauthorized) {
+          guarded.retryGuard?.();
+          return config;
+        }
         if (config.url !== '/api/users/me/identity') {
           const scope = recipeScope();
           const previous = (config as GuardedRequestConfig).requestGuard;
           (config as GuardedRequestConfig).requestGuard = () => { assertRecipeScope(scope); previous?.(); };
         }
+        const authScope = this.authScope;
+        guarded.retryGuard = () => {
+          guarded.requestGuard?.();
+          if (authScope !== this.authScope) throw new Error('Authentication changed; reopen this request.');
+        };
         if (this.getTokenFn) {
           const token = await this.getAuthTokenWithRetry(
             config.url || 'unknown',
@@ -223,13 +235,22 @@ class ApiClient {
         }, 'info');
         return response;
       },
-      (error) => {
+      async (error) => {
         const isCancelled = error?.code === 'ERR_CANCELED'
           || error?.name === 'CanceledError'
           || error?.name === 'AbortError'
           || error?.config?.signal?.aborted;
         if (isCancelled) return Promise.reject(error);
         const status = error.response?.status;
+        const config = error.config as GuardedRequestConfig | undefined;
+        if (status === 401 && config && !config.retriedUnauthorized && this.getTokenFn) {
+          const fresh = await this.refreshRejectedToken(config.signal as AbortSignal | undefined, config.retryGuard);
+          if (fresh) {
+            config.retriedUnauthorized = true;
+            config.headers!.Authorization = `Bearer ${fresh}`;
+            return this.client.request(config);
+          }
+        }
         const isNetworkError = !error.response && error.message === 'Network Error';
         const isTimeout = error.code === 'ECONNABORTED' || error.message?.includes('timeout');
         const endpoint = error.config?.url || 'unknown';
@@ -326,6 +347,35 @@ class ApiClient {
     };
     guard();
     return guard;
+  }
+
+  private async refreshRejectedToken(signal?: AbortSignal, guard?: RequestGuard) {
+    guard?.();
+    if (signal?.aborted) throw createAbortError();
+    const fresh = await waitForTokenResult(this.getTokenFn?.({ skipCache: true }) ?? Promise.resolve(null), signal);
+    guard?.();
+    return fresh;
+  }
+
+  private async fetchWithAuthRetry(
+    url: string,
+    init: RequestInit,
+    guard?: RequestGuard,
+  ): Promise<Response> {
+    const scope = this.authScope;
+    const response = await fetch(url, init);
+    if (response.status !== 401 || !this.getTokenFn) return response;
+    const fresh = await this.refreshRejectedToken(init.signal ?? undefined, () => {
+      if (scope !== this.authScope) throw new Error('Authentication changed; reopen this request.');
+      guard?.();
+    });
+    if (!fresh) return response;
+    await response.body?.cancel().catch(() => undefined);
+    guard?.();
+    if (scope !== this.authScope) throw new Error('Authentication changed; reopen this request.');
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', `Bearer ${fresh}`);
+    return fetch(url, { ...init, headers });
   }
 
   /** Get a fresh session token with the same bounded retry for Axios and streams. */
@@ -531,7 +581,7 @@ class ApiClient {
     const token = await this.getAuthTokenWithRetry('/public/r/data', signal);
     const request = timeoutSignal(LINK_REQUEST_TIMEOUT_MS, signal, (this as any).ownerSignal);
     try {
-      const response = await fetch(`${API_BASE_URL}/public/r/${encodeURIComponent(key)}/data`, {
+      const response = await this.fetchWithAuthRetry(`${API_BASE_URL}/public/r/${encodeURIComponent(key)}/data`, {
         signal: request.signal,
         headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
@@ -559,11 +609,11 @@ class ApiClient {
     let response: Response;
     let body: any;
     try {
-      response = await fetch(`${API_BASE_URL}/public/r/${encodeURIComponent(key)}/save`, {
+      response = await this.fetchWithAuthRetry(`${API_BASE_URL}/public/r/${encodeURIComponent(key)}/save`, {
         method: 'POST',
         signal: request.signal,
         headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-      });
+      }, requestGuard);
       body = await response.json().catch(() => null);
     } finally {
       request.done();
@@ -652,14 +702,14 @@ class ApiClient {
     const token = await this.getAuthTokenWithRetry('/api/recipes/manual');
     requestGuard?.();
     
-    const response = await fetch(`${API_BASE_URL}/api/recipes/manual`, {
+    const response = await this.fetchWithAuthRetry(`${API_BASE_URL}/api/recipes/manual`, {
       signal: (this as any).ownerSignal,
       method: 'POST',
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: formData,
-    });
+    }, requestGuard);
     
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
@@ -1227,6 +1277,7 @@ class ApiClient {
         token,
         payload,
         onDelta,
+        refreshToken: () => this.refreshRejectedToken((this as any).ownerSignal ?? signal, guard),
         signal: (this as any).ownerSignal ?? signal,
       });
       guard();
@@ -1479,14 +1530,14 @@ class ApiClient {
     requestGuard();
     if (!token) throw new Error('Sign in again before saving this recipe.');
     
-    const response = await fetch(`${API_BASE_URL}/api/recipes/${recipeId}/edit`, {
+    const response = await this.fetchWithAuthRetry(`${API_BASE_URL}/api/recipes/${recipeId}/edit`, {
       signal: (this as any).ownerSignal,
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
       },
       body: formData,
-    });
+    }, requestGuard);
     
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to update recipe' }));

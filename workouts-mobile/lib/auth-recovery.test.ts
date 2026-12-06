@@ -94,3 +94,10 @@ it("returns to existing sign-in with the same email and no password/code or pass
     verification: null,
   });
 });
+
+it.each([
+  ["form_password_length_too_short", "Use a password with at least 8 characters."],
+  ["form_password_pwned", "That password has appeared in a data breach elsewhere. Choose a different one."],
+])("maps %s to password guidance", (code, message) => {
+  expect(safeAuthFailure({ errors: [{ code, message: "Provider message" }] }, "reset")).toBe(message);
+});

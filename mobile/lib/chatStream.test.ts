@@ -162,3 +162,52 @@ describe('library recipe references', () => {
       .toEqual([{ id: 'a', title: 'Soup', image_url: null }, { id: 'c', title: 'Rice', image_url: null }]);
   });
 });
+
+it.each(['success', 'unauthorized', 'null token'] as const)('handles chat refresh with %s', async (outcome) => {
+  const first = new Response('{"detail":"Original 401"}', { status: 401 });
+  const cancel = vi.spyOn(first.body!, 'cancel');
+  const read = vi.spyOn(first, 'json');
+  const getReader = vi.spyOn(first.body!, 'getReader');
+  const fetchImpl = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(
+    outcome === 'success'
+      ? streamingResponse(['{"type":"delta","text":"Ready."}\n{"type":"done"}\n'])
+      : Response.json({ detail: 'Refreshed 401' }, { status: 401 }),
+  );
+  const refreshToken = vi.fn(async () => outcome === 'null token' ? null : 'fresh');
+  const request = streamChatRequest({
+    url: 'https://api.example.test/api/chat/cooking/stream',
+    token: 'cached',
+    payload: { message: 'Question' },
+    fetchImpl,
+    refreshToken,
+  });
+  if (outcome === 'success') await expect(request).resolves.toMatchObject({ response: 'Ready.' });
+  else await expect(request).rejects.toMatchObject({
+    response: { status: 401 },
+    message: outcome === 'unauthorized' ? 'Refreshed 401' : 'Original 401',
+  });
+  expect(refreshToken).toHaveBeenCalledOnce();
+  if (outcome === 'null token') {
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(cancel).not.toHaveBeenCalled();
+  } else {
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[1][1].headers.Authorization).toBe('Bearer fresh');
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    expect(getReader).not.toHaveBeenCalled();
+  }
+});
+
+it('propagates a refresh guard error without wrapping it as a network failure', async () => {
+  const error = new Error('Authentication changed; reopen this recipe.');
+  const fetchImpl = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+  await expect(streamChatRequest({
+    url: 'https://api.example.test/api/chat/cooking/stream',
+    token: 'cached',
+    payload: { message: 'Question' },
+    fetchImpl,
+    refreshToken: vi.fn().mockRejectedValue(error),
+  })).rejects.toBe(error);
+  expect(fetchImpl).toHaveBeenCalledOnce();
+});

@@ -41,7 +41,7 @@ export async function completeExistingAccountPasswordRecovery(
     throw new Error('Enter the six-digit verification code from your email.');
   }
   if (password.length < 8) {
-    throw new Error('Create a password with at least eight characters.');
+    throw new Error('Create a password with at least 8 characters.');
   }
 
   const completed = await signIn.attemptFirstFactor({
