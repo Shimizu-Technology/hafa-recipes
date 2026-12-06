@@ -6,6 +6,7 @@ import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats"
 import { kindWord, messageFor, type BabyRecord } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
 import { atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange, withDoctor } from "@/lib/doctor-summary";
+import { accessFence } from "@/lib/family-access";
 import { exportOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
 import { addDays, dayKey, keyDate, recordDay } from "@/lib/tracker";
@@ -102,19 +103,21 @@ export default function DoctorSummary() {
     herList = (items: BabyRecord[]) => list(items, (row) => `${when(row)}. ${[typeof row.data.value === "number" ? `${row.data.value} ${row.data.unit ?? ""}`.trim() : row.title, row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind));
   useEffect(() => { setDoctorFor(null); }, [doctorKey]);
 
-  async function send(numbers: CareStats | null) {
+  async function send(numbers: CareStats | null, check: () => void) {
     const page = { stats: numbers, children, visitTitle: params.visit ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Appointment series" : ""}` : undefined, child, timezone, prepared: new Date(),
         questions: picked!.questions,
         // What she ticked herself goes first, so a full page never drops it for a log note.
         notes: picked!.notes,
         // The full page only: the API has them all, and this phone may not.
         logs: numbers ? rows!.logs : [], her: numbers && mineOnPage ? rows!.her.filter(on) : [], atBirth: !!numbers },
-      result = await exportOnePagePdf((level) => withDoctor(summaryHtml(page, level), doctorOnPage ? pageDoctor : null), lastSummaryLevel, b.owner, summaryFileName(from, to, numbers ? undefined : "questions-and-notes"));
+      result = await exportOnePagePdf((level) => withDoctor(summaryHtml(page, level), doctorOnPage ? pageDoctor : null), lastSummaryLevel, b.owner, summaryFileName(from, to, numbers ? undefined : "questions-and-notes"), check);
     if (!result.fits) setOutcome("This one runs past a page, so it wasn’t shared. Choose fewer days or untick some notes, then share again.");
     else if (result.level > 0) setOutcome("Some notes were shortened or left out to fit one page. The page says how many.");
   }
   async function share() {
     setBusy("full"); setError(""); setOutcome("");
+    // From what's on screen: the page is built from b.state.
+    const check = accessFence(b.latest, b.state);
     try {
       const latest = await answer.refresh();
       if (current.current.key !== key) return;
@@ -122,13 +125,13 @@ export default function DoctorSummary() {
         setOutcome("Nothing was shared, because the totals couldn’t be confirmed just now.");
         return;
       }
-      await send(latest);
+      await send(latest, check);
     } catch (e) { setError(messageFor(e)); }
     finally { setBusy(null); }
   }
   async function sharePicked() {
     setBusy("picked"); setError(""); setOutcome("");
-    try { await send(null); }
+    try { await send(null, accessFence(b.latest, b.state)); }
     catch (e) { setError(messageFor(e)); }
     finally { setBusy(null); }
   }

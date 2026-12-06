@@ -1,16 +1,16 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn() }));
+const f = vi.hoisted(() => ({ exportFile: vi.fn(), exported: vi.fn(async () => ({})), latest: () => ({}), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn() }));
 vi.mock("@/lib/waiting-shares", () => ({ removedWarning: (n: number) => n < 0 ? "Any shares waiting on this phone will be removed." : `${n} shares waiting here will be removed.`, waitingShareCount: async () => f.waiting, useWaitingShareCount: () => Math.max(0, f.waiting) }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert }, Linking: { openSettings: f.openSettings }, ScrollView: "ScrollView", View: "View" }));
 vi.mock("expo-router", () => ({ Redirect: "Redirect", router: { push: f.push }, useLocalSearchParams: () => ({ section: f.section }) }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("@/lib/share-session-state", () => ({ revokeShareSession() {} }));
 vi.mock("@/lib/account-deletion", () => ({ confirmAccountDeletion: f.confirmDelete }));
-vi.mock("@/lib/files", () => ({ exportFile() {} }));
+vi.mock("@/lib/files", () => ({ exportFile: f.exportFile }));
 vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS", ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, api: { profile: f.save }, commit: async () => undefined, state: { outbox: f.outbox, heldDrafts: f.held, bootstrap: { generation: 1, ask_consent_version: f.ask, profile: { display_name: f.name, timezone: "Pacific/Guam", ai_consent: f.consent, auto_process_shares: f.auto }, children: [], reminders: f.reminders, ...f.bootstrap } } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, owner: "me", latest: f.latest, api: { profile: f.save, export: f.exported }, commit: async () => undefined, state: { outbox: f.outbox, heldDrafts: f.held, bootstrap: { generation: 1, ask_consent_version: f.ask, profile: { display_name: f.name, timezone: "Pacific/Guam", ai_consent: f.consent, auto_process_shares: f.auto }, children: [], reminders: f.reminders, ...f.bootstrap } } }) }));
 vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", useColors: () => ({}), useToast: () => () => {},
 }));
@@ -230,4 +230,13 @@ it("warns at sign-out when the widget queue couldn't be checked, rather than cou
   expect(f.signOut.mock.calls).toHaveLength(before);
   expect(f.alert.mock.calls.at(-1)![1]).toContain("couldn't check widget taps");
   care.taps = 0;
+});
+it("fences the privacy export from the tap, reading the server inside it", async () => {
+  f.exportFile.mockClear(); f.exported.mockClear();
+  await open(<PrivacyData />);
+  await act(async () => view.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Export my Baby data")!.props.onPress());
+  expect(f.exportFile).toHaveBeenCalledWith(expect.any(Function), f.latest, "me");
+  expect(f.exported).not.toHaveBeenCalled();
+  await f.exportFile.mock.calls[0][0]();
+  expect(f.exported).toHaveBeenCalled();
 });

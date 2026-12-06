@@ -301,7 +301,7 @@ function InFamily() {
     </Section>}
     {last ? <Section title="Delete this family">
       <Copy>You’re the last parent, so leaving would leave nobody to look after this. Deleting it erases its babies, logs and saved posts for everyone. It can’t be undone. Your own journal and space stay.</Copy>
-      <Button secondary title="Export my Baby data" icon="download-outline" disabled={busy} onPress={() => void run(async () => { await exportFile(await b.api.export(), b.owner); })} />
+      <Button secondary title="Export my Baby data" icon="download-outline" disabled={busy} onPress={() => void run(async () => { await exportFile(() => b.api.export(), b.latest, b.owner); })} />
       <Button variant="destructive" title="Delete this family" disabled={busy} onPress={() => Alert.alert("Delete this family for good?", "Export anything you want to keep first. This can’t be undone.", [
         { text: "Keep it", style: "cancel" },
         { text: "Delete family", style: "destructive", onPress: () => void run(async () => { await b.api.deleteFamily(family.id, fence); await afterwards(); toast("Your family was deleted."); }, familyActionProblem) },

@@ -114,8 +114,7 @@ export default function PrivacyData() {
           busy={busy}
           onPress={() =>
             void run(async () => {
-              const data = await b.api.export();
-              await exportFile(data, b.owner);
+              await exportFile(() => b.api.export(), b.latest, b.owner);
             })
           }
         />

@@ -21,7 +21,8 @@ vi.mock("@/lib/use-care-stats", () => ({ useCareStats: (choice: StatsChoice | nu
   return { stats: !choice ? undefined : typeof mock.stats === "function" ? mock.stats(child) : mock.stats,
     queueCurrent: true, error: mock.error, refresh: () => mock.refresh(choice, child) };
 } }));
-vi.mock("@/lib/files", () => ({ exportOnePagePdf: async (html: (level: number) => string) => { mock.shared.push(html(0)); if (mock.exportWait) await mock.exportWait; return mock.result; } }));
+vi.mock("@/lib/family-access", () => import("./family-access"));
+vi.mock("@/lib/files", () => ({ exportOnePagePdf: async (html: (level: number) => string, _level: number, _owner: string, _name: string, check: () => void) => { check(); mock.shared.push(html(0)); if (mock.exportWait) await mock.exportWait; return mock.result; } }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
@@ -50,7 +51,7 @@ const update = () => act(async () => { renderer!.update(<DoctorSummary />); awai
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined);
   mock.params = {}; mock.shared = []; mock.exportWait = null; mock.result = { level: 0, fits: true }; mock.stats = answer([day("2026-11-04")]); mock.error = undefined; mock.refresh = vi.fn(async (choice, child) => mock.baby.api.careStats(choice, child).catch(() => undefined));
-  mock.baby = { owner: "owner", sync: vi.fn(async () => undefined), state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-10" }], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } },
+  mock.baby = { owner: "owner", latest: () => mock.baby.state, sync: vi.fn(async () => undefined), state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-10" }], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } },
     api: { records: vi.fn(async (filters: any) => { const items = [secret, question, note].filter((item) => filters.kinds.includes(item.kind)); return { items, total: items.length, has_more: false }; }),
       careStats: vi.fn(async () => (typeof mock.stats === "function" ? mock.stats() : mock.stats)) } };
 });
@@ -281,6 +282,20 @@ it("tells her when notes had to go to keep to one page, and when it still doesn'
   expect(notices().join()).toMatch(/wasn’t shared.*fewer days/);
 });
 
+it("shares nothing when her family access changes while the totals load", async () => {
+  const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 1, access_version: 1 }];
+  mock.baby.state.bootstrap.spaces = spaces;
+  await mount();
+  const read = later<any>(), stats = mock.stats;
+  mock.refresh = vi.fn(() => read.promise);
+  const sharing = share();
+  mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, spaces: [{ ...spaces[1], role: "caregiver" }, spaces[0]] } };
+  read.resolve(stats);
+  await sharing;
+  expect(mock.shared).toEqual([]);
+  expect(notices().join()).toContain("Access changed");
+});
+
 describe("switching babies", () => {
   const twoBabies = () => {
     mock.baby.state.bootstrap.children = [child("baby", "Mia"), child("noa", "Noa")];
@@ -471,7 +486,7 @@ describe("the extra logs on the screen", () => {
   function setupWith(child: object, items: BabyRecord[]) {
     mock.stats = answer([day("2026-11-03")]);
     mock.params = { child: "baby", from: "2026-11-03", to: "2026-11-03" };
-    mock.baby = { owner: "o", state: { ...emptyState(), records: items, bootstrap: { generation: 1, children: [{ id: "baby", name: "Noa", revision: 1, ...child }], profile: { timezone: "Pacific/Guam" } } },
+    mock.baby = { owner: "o", latest: () => mock.baby.state, state: { ...emptyState(), records: items, bootstrap: { generation: 1, children: [{ id: "baby", name: "Noa", revision: 1, ...child }], profile: { timezone: "Pacific/Guam" } } },
       api: { records: vi.fn(async ({ kinds }: { kinds: string[] }) => ({ items: items.filter((row) => kinds.includes(row.kind)), total: items.length, has_more: false })), careStats: vi.fn(async () => mock.stats) }, sync: vi.fn() };
   }
   it("lets her untick her own logs on an expecting summary, and puts what's ticked on the page", async () => {

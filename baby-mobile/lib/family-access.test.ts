@@ -1,6 +1,6 @@
-import { expect, it } from "vitest";
-import { backupState, sanitizeFamilyAccess } from "./family-access";
-import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type Mutation } from "./models";
+import { describe, expect, it } from "vitest";
+import { accessFence, backupState, sanitizeFamilyAccess } from "./family-access";
+import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type ImportJob, type Mutation } from "./models";
 import { retargeted } from "./outbox";
 
 const personal = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 } as const;
@@ -279,6 +279,77 @@ it("includes only allowed backup fields and excludes parent-only family content 
   expect(result.peopleDraft).toBeUndefined();
 });
 
+describe("a parent made a caregiver in the same family", () => {
+  const caregiver = { ...family, role: "caregiver" } as const;
+  const kinded = (id: string, kind: "diaper" | "question" | "source" | "collection") => ({ ...record(id, "f", 2), kind });
+  const familyCare = kinded("fam-diaper", "diaper"), question = kinded("fam-q", "question"), source = kinded("fam-src", "source"), collection = kinded("fam-col", "collection");
+  const visit = { ...record("fam-visit", "f", 2), kind: "event" as const, body: "Private doctor notes",
+    data: { category: "appointment" as const, location: "Clinic A", doctor: "Dr. Cruz", results: "Normal lab", follow_up: "Return in 2 weeks" } };
+  const ownVisit = { ...visit, id: "own-visit", space_id: "p", generation: 1 };
+  const reminder = (id: string, kind: string, space_id: string) => ({ id, kind, space_id, text: id, due_at: "2026-11-04", delivery: "push", identity: id, data: {} });
+  const upcoming = (id: string, kind: string, space_id: string) => ({ id, kind, space_id, identity: id, fire_at: "2026-11-04", text: id, time_sensitive: false, data: {} });
+  const held = (spaces: Bootstrap["spaces"]): DeviceState => {
+    const base = phone(spaces);
+    return {
+      ...base,
+      records: [own, theirs, familyCare, question, source, collection, visit, ownVisit],
+      drafts: { own: ownDraft, family: familyDraft, care: { ...familyCare, files: [] }, visit: { ...visit, files: [] }, question: { ...question, files: [] } },
+      heldDrafts: [{ id: "o", draft: ownDraft }, { id: "f", draft: familyDraft }, { id: "c", draft: { ...familyCare, files: [] } }],
+      outbox: [mutation("own", own), mutation("family", theirs), mutation("care", familyCare), mutation("visit", visit), mutation("question", question),
+        { id: "fam-imp", type: "import", generation: 2, space_id: "f", record_id: "fam-src", files: [] } as Mutation,
+        { ...mutation("moved", { ...question, space_id: "p", generation: 1 }), generation: 2, left_space: "f" } as Mutation,
+        { ...mutation("after", { ...own, id: "after" }), base: { after: ["question"] } } as Mutation],
+      imports: [job, { id: "fam-job", status: "queued", space_id: "f", generation: 2, record_id: "fam-src" }],
+      dueReminders: [reminder("feed", "event", "f"), reminder("checkup", "visit", "f"), reminder("mine", "visit", "p")],
+      upcomingReminders: [upcoming("timer", "running_timer", "f"), upcoming("question", "question", "f"), upcoming("mine", "question", "p")],
+    };
+  };
+
+  it("strips her parent-only family content from live state", () => {
+    const before = held([personal, family]);
+    const result = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, caregiver] } }, { previous: before });
+    expect(result.records.map((row) => row.id).sort()).toEqual(["fam-diaper", "fam-visit", "own", "own-visit"]);
+    const keptVisit = result.records.find((row) => row.id === "fam-visit")!;
+    expect(keptVisit.body).toBe("");
+    expect(keptVisit.data).toEqual({ category: "appointment", location: "Clinic A" });
+    expect(result.records.find((row) => row.id === "own-visit")).toEqual(ownVisit);
+    expect(Object.keys(result.drafts).sort()).toEqual(["care", "own", "visit"]);
+    expect(result.drafts.visit.data).toEqual({ category: "appointment", location: "Clinic A" });
+    expect(result.heldDrafts?.map((row) => row.id)).toEqual(["o", "c"]);
+    expect(result.outbox.map((m) => m.id)).toEqual(["own", "care", "visit"]);
+    expect((result.outbox[2] as Extract<Mutation, { type: "save" }>).record.body).toBe("");
+    expect(result.imports).toEqual([job]);
+    expect(result.visitDefaults).toEqual({ "p:1": null });
+    expect(result.pendingNews).toEqual([pending("mine")]);
+    expect(result.childDrafts).toEqual({ mine: childDraft });
+    expect(result.dueReminders?.map((row) => row.id)).toEqual(["feed", "mine"]);
+    expect(result.upcomingReminders?.map((row) => row.id)).toEqual(["timer", "mine"]);
+  });
+
+  it("still finds an import's family when the same commit demotes her and clears records", () => {
+    const before = held([personal, family]);
+    const loose = { id: "loose-job", status: "queued", generation: 2, record_id: "fam-src" } as ImportJob;
+    const result = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, caregiver] }, records: [], imports: [job, loose] },
+      { previous: before });
+    expect(result.imports).toEqual([job]);
+  });
+
+  it("touches nothing while her role is unknown", () => {
+    const before = held([personal, family]);
+    const unknown = { ...before, bootstrap: { ...before.bootstrap!, spaces: undefined } };
+    expect(sanitizeFamilyAccess(unknown, { previous: before })).toBe(unknown);
+  });
+
+  it("keeps everything for a parent", () => {
+    const state = held([personal, family]);
+    const result = sanitizeFamilyAccess(state, { previous: state });
+    expect(result.records).toEqual(state.records);
+    expect(result.outbox).toEqual(state.outbox);
+    expect(result.dueReminders).toEqual(state.dueReminders);
+    expect(result.visitDefaults).toEqual(state.visitDefaults);
+  });
+});
+
 it("sanitizes organizeRun by held spaces (SF1)", () => {
   const theirsAttention = record("theirs-attention", "f", 2);
   const previous = { ...phone([personal, family]), records: [own, theirs, theirsAttention] };
@@ -381,4 +452,13 @@ it("tracks event_split series and event space in chainSpace so dependent mutatio
   };
   const result = sanitizeFamilyAccess(next);
   expect(result.outbox).toEqual([]);
+});
+
+describe("the export access fence", () => {
+  it("counts a change the screen hasn't drawn yet", () => {
+    const shown = phone([personal, family]);
+    const latest = { ...shown, bootstrap: { ...shown.bootstrap!, spaces: [personal, { ...family, role: "caregiver" as const }] } };
+    expect(() => accessFence(() => latest, shown)()).toThrow("Access changed");
+    expect(() => accessFence(() => latest)()).not.toThrow();
+  });
 });

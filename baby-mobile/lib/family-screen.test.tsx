@@ -26,7 +26,7 @@ const ready = { ready: true, phones: [], older_client_at: null };
 const code = "hfbi_v1.abcdefghijklmnopqrstuvwxyz012345";
 const source = (id: string, data = {}) => ({ ...optimisticRecord({ id, kind: "source", title: id, body: "", child_id: null, occurred_at: "2026-11-05T00:00:00.000Z", data }), revision: 1, space_id: personal, generation: 1 });
 function setup(spaces: object[] | null = [own], api: object = {}) {
-  f.baby = { owner: "me", online: true, state: { ...emptyState(), bootstrap: { generation: 1, children: [{ id: "c", name: "Mia", revision: 1, space_id: personal }], profile: { display_name: "Me", timezone: "UTC", ai_consent: false }, ai_available: false, personal_space_id: spaces ? personal : undefined, spaces: spaces ?? undefined } }, records: [], refresh: vi.fn(async () => {}), sync: vi.fn(async () => {}), current: () => true, commit: vi.fn(),
+  f.baby = { owner: "me", online: true, latest: () => f.baby.state, state: { ...emptyState(), bootstrap: { generation: 1, children: [{ id: "c", name: "Mia", revision: 1, space_id: personal }], profile: { display_name: "Me", timezone: "UTC", ai_consent: false }, ai_available: false, personal_space_id: spaces ? personal : undefined, spaces: spaces ?? undefined } }, records: [], refresh: vi.fn(async () => {}), sync: vi.fn(async () => {}), current: () => true, commit: vi.fn(),
     api: { readiness: vi.fn(async () => ready), records: vi.fn(async () => ({ items: [], total: 0, has_more: false })), createInvite: vi.fn(async () => ({ id: "i", code, role: "parent", expires_at: "2026-11-12T00:00:00Z", space_id: family, generation: 1 })),
       save: vi.fn(async (row: object) => row), previewInvite: vi.fn(async () => ({ role: "parent", expires_at: "2026-11-12T00:00:00Z", disclosure: "Shared family entries are available to every parent and to each parent's Ask when AI is enabled.", disclosure_version: 1 })),
       acceptInvite: vi.fn(async () => ({ space_id: family, generation: 1, role: "parent", access_version: 1 })), familyMembers: vi.fn(async () => ({ items: [{ app_user_id: "me", role: "parent", status: "active", access_version: 1, display_name: "Me" }, { app_user_id: "them", role: "parent", status: "active", access_version: 1, display_name: "Them" }] })),
@@ -637,7 +637,11 @@ describe("in a family", () => {
     await open();
     expect(button("Leave this family")).toBeUndefined();
     await press("Export my Baby data");
-    expect(f.exportFile).toHaveBeenCalled();
+    // The server read happens inside the fenced export, so access that changes while it loads shares nothing.
+    expect(f.exportFile).toHaveBeenCalledWith(expect.any(Function), b.latest, "me");
+    expect(b.api.export).not.toHaveBeenCalled();
+    await f.exportFile.mock.calls[0][0]();
+    expect(b.api.export).toHaveBeenCalled();
     await press("Delete this family");
     await act(async () => { await f.alerts.at(-1)!.buttons.find((x) => x.style === "destructive")!.onPress!(); });
     expect(b.api.deleteFamily).toHaveBeenCalledWith(family, { generation: 1, space_id: family });

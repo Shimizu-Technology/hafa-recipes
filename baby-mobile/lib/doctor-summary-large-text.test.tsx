@@ -16,6 +16,7 @@ vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/use-care-stats", () => ({ useCareStats: () => ({ stats: undefined, loading: false, refresh: vi.fn() }) }));
 vi.mock("@/lib/files", () => ({ exportOnePagePdf: vi.fn() }));
+vi.mock("@/lib/family-access", () => ({ accessFence: vi.fn() }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", Button: "Button", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Section: "Section", useColors: () => ({}),
