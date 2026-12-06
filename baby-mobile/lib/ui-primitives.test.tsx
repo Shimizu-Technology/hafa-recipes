@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
   back: vi.fn(), replace: vi.fn(), canGoBack: false,
   options: [] as any[],
-  fontScale: 1, reduced: false, scheme: "light", listener: null as null | ((value: boolean) => void),
+  fontScale: 1, reduced: false, keyboard: false, scheme: "light", listener: null as null | ((value: boolean) => void),
   timings: [] as { toValue: number; duration: number; useNativeDriver: boolean }[],
   baby: { online: true, unreachable: false, syncing: false, error: "", state: { outbox: [] as any[], feedNotices: undefined as string[] | undefined } }, push: vi.fn(),
   scrollToTop: [] as { current: { scrollToTop: () => void } }[],
@@ -14,7 +14,7 @@ const headerElement = (options: any) => options?.headerRight?.() ?? options?.uns
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput",
   ActivityIndicator: "ActivityIndicator", InputAccessoryView: "InputAccessoryView", KeyboardAvoidingView: "KeyboardAvoidingView",
-  Platform: { OS: "ios" }, Keyboard: { dismiss: vi.fn() },
+  Platform: { OS: "ios" }, Keyboard: { dismiss: vi.fn(), isVisible: () => mock.keyboard },
   useColorScheme: () => mock.scheme, useWindowDimensions: () => ({ fontScale: mock.fontScale }),
   AccessibilityInfo: { isReduceMotionEnabled: async () => mock.reduced, isScreenReaderEnabled: async () => false,
     addEventListener: (_: string, callback: (value: boolean) => void) => { mock.listener = callback; return { remove() {} }; } },
@@ -56,7 +56,7 @@ async function mount(element: React.ReactElement) {
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mock.push.mockClear(); mock.back.mockClear(); mock.replace.mockClear(); mock.canGoBack = false; mock.options = []; mock.scrollToTop = [];
-  mock.fontScale = 1; mock.reduced = false; mock.scheme = "light"; mock.timings = [];
+  mock.fontScale = 1; mock.reduced = false; mock.keyboard = false; mock.scheme = "light"; mock.timings = [];
   mock.baby = { online: true, unreachable: false, syncing: false, error: "", state: { outbox: [], feedNotices: undefined } };
 });
 afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
@@ -468,6 +468,53 @@ it("returns a tab root to its resting top, large title included, when its tab is
   await act(async () => renderer!.update(<Screen title="Entry" back><Copy>Entry</Copy></Screen>));
   expect(mock.scrollToTop).toEqual([]);
   expect(renderer!.root.findByType("ScrollView" as React.ElementType).props.scrollToOverflowEnabled).toBe(false);
+});
+it("puts a screen's lead above its title, and brings it back into view only when something new arrives", async () => {
+  const scrollTo = vi.fn();
+  const tab = (leadKey: number) => <NativeHeaderContext.Provider value={true}><TabScreenContext.Provider value={true}>
+    <Screen title="Mia" subtitle="Born today" lead={<Copy>Sleeping</Copy>} leadKey={leadKey}><Copy>Sunday, December 6</Copy></Screen>
+  </TabScreenContext.Provider></NativeHeaderContext.Provider>;
+  await act(async () => { renderer = create(tab(1), { createNodeMock: () => ({ scrollTo }) }); });
+  const words = renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children));
+  // Under the largest text the age and date fill a small phone's first screen: what's running comes before them.
+  expect(words.indexOf("Sleeping")).toBeGreaterThanOrEqual(0);
+  expect(words.indexOf("Sleeping")).toBeLessThan(words.indexOf("Born today"));
+  expect(words.indexOf("Born today")).toBeLessThan(words.indexOf("Sunday, December 6"));
+  // Already showing when the page opened: nothing moves.
+  expect(scrollTo).not.toHaveBeenCalled();
+  const scroller = renderer!.root.findByType("ScrollView" as React.ElementType);
+  act(() => scroller.props.onScrollBeginDrag({ nativeEvent: { contentOffset: { x: 0, y: -152 } } }));
+  act(() => scroller.props.onScrollBeginDrag({ nativeEvent: { contentOffset: { x: 0, y: 480 } } }));
+  await act(async () => renderer!.update(tab(2)));
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: -152, animated: true });
+  scrollTo.mockClear();
+  // The same arrival on a later render, or the status going away, leaves the page where she put it.
+  await act(async () => renderer!.update(tab(2)));
+  await act(async () => renderer!.update(tab(0)));
+  expect(scrollTo).not.toHaveBeenCalled();
+  mock.reduced = true;
+  await act(async () => renderer!.update(tab(3)));
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: -152, animated: false });
+  // Something new arriving while she's typing leaves the page where it is.
+  scrollTo.mockClear();
+  mock.keyboard = true;
+  await act(async () => renderer!.update(tab(4)));
+  expect(scrollTo).not.toHaveBeenCalled();
+  mock.keyboard = false;
+});
+it("keeps toasts at the bottom edge while a screen asks for it, and above it again once that screen goes", async () => {
+  function Trigger() {
+    const toast = useToast();
+    return <Button title="Show toast" onPress={() => toast("Started", { label: "Undo", onPress() {} })} />;
+  }
+  const page = (low: boolean) => <ToastProvider><Screen title="Contractions" back lowToasts={low}><Trigger /></Screen></ToastProvider>;
+  await mount(page(true));
+  await act(async () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).find(n => n.props.accessibilityLabel === "Show toast")!.props.onPress());
+  const bottom = () => renderer!.root.findByType("AnimatedView" as React.ElementType).props.style.bottom;
+  // Just above the home indicator, clear of the stats in the middle of a small phone.
+  expect(bottom()).toBe(34 + 12);
+  await act(async () => renderer!.update(page(false)));
+  expect(bottom()).toBe(34 + 88);
 });
 it("keeps an independent modal title and safe area inside a native tab", async () => {
   await mount(<NativeHeaderContext.Provider value={true}>

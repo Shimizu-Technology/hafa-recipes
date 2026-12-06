@@ -52,6 +52,29 @@ export function useDockedFooterHeight(): number {
   return useSyncExternalStore(subscribe, getDockedFooterHeight, getDockedFooterHeight);
 }
 
+/** Focused screens whose toasts sit at the bottom edge, by owner. */
+const lowOverlays = new Set<object>();
+let lowOverlay = false;
+
+/**
+ * Record whether a focused screen wants toasts at the bottom edge rather than above it, because what it shows above the
+ * fold matters more than its last rows (the contraction timer's numbers). Pass false (or unmount) when it blurs.
+ */
+export function reportLowOverlay(owner: object, low: boolean) {
+  if (low) lowOverlays.add(owner);
+  else lowOverlays.delete(owner);
+  const next = lowOverlays.size > 0;
+  if (next === lowOverlay) return;
+  lowOverlay = next;
+  notify();
+}
+
+const getLowOverlay = () => lowOverlay;
+
+export function useLowOverlay(): boolean {
+  return useSyncExternalStore(subscribe, getLowOverlay, getLowOverlay);
+}
+
 /** The tab bar is on screen whenever the root route is the tab group. */
 export function isTabRoute(segments: readonly string[]): boolean {
   return segments[0] === "(tabs)";

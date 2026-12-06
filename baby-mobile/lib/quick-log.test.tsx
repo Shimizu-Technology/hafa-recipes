@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>() }));
+const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>(), arrivals: undefined as number | undefined }));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667, width: scope.width }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
@@ -70,7 +70,8 @@ const breast = (id: string, side: "left" | "right" | "both", at = "2026-11-04T15
   occurred_at: at, data: { method: "breast", side }, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
 const View = "View" as React.ElementType;
 const view = (rows: BabyRecord[]) => <QuickLog child={child} rows={[...pendingRecords(scope.account.state), ...rows]} now={new Date()}
-  renderDock={scope.thumbReach ? (footer: React.ReactNode, content?: React.ReactNode) => <>
+  renderDock={scope.thumbReach ? (footer: React.ReactNode, content?: React.ReactNode, _other?: React.ReactNode, arrivals?: number) => <>
+    {void (scope.arrivals = arrivals)}
     <View testID="today-dock">{footer}</View>
     <View testID="today-content">{content}</View>
   </> : undefined} />;
@@ -91,7 +92,7 @@ const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0; scope.snapshots = false; scope.blurs.clear();
+  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0; scope.snapshots = false; scope.blurs.clear(); scope.arrivals = undefined;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -1002,6 +1003,75 @@ describe("the running-sleep card", () => {
     await act(async () => card()!.props.onPress());
     expect(router.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "nap" } });
   });
+  it("in large text, tells the page when a save or a sleep is new to the status, and not when either goes away", async () => {
+    scope.thumbReach = true; scope.fontScale = 3.1;
+    setup();
+    await mount();
+    expect(scope.arrivals).toBe(0);
+    await press("Sleep");
+    await press("Start");
+    // "Sleep started" and the running card: the page brings them into view, wherever it was scrolled.
+    const started = scope.arrivals!;
+    expect(started).toBeGreaterThan(0);
+    expect(target("End")).toBeDefined();
+    // The saved row fading leaves the page alone.
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    await refresh();
+    expect(targets().some((n) => String(n.props.accessibilityLabel).startsWith("Undo"))).toBe(false);
+    expect(scope.arrivals).toBe(started);
+    await press("End");
+    // "Slept …" is new, so it comes into view too; the card going isn't counted.
+    expect(targets().some((n) => /^Undo Slept/.test(String(n.props.accessibilityLabel)))).toBe(true);
+    expect(scope.arrivals).toBe(started + 1);
+  });
+  it("at the largest text, stacks what saved over its time and Undo, and keeps its words and the card's label to twice the size", async () => {
+    scope.thumbReach = true; scope.fontScale = 3.1;
+    setup();
+    await mount();
+    await press("Sleep");
+    await press("Start");
+    const words = target("Saved: Sleep started")!, undo = target("Undo Sleep started")!, chip = targets().find((n) => String(n.props.accessibilityLabel).startsWith("Change time"))!;
+    // Words on their own lines; the time and Undo on the row under them, at opposite ends.
+    expect(undo.parent!.findAll((n) => n === words)).toHaveLength(0);
+    expect(undo.parent!.findAll((n) => n === chip)).toHaveLength(1);
+    expect(undo.parent!.props.style.justifyContent).toBe("space-between");
+    const sized = (text: string) => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.children === text).map((n) => n.props.maxFontSizeMultiplier);
+    expect(sized("Sleep started")).toEqual([2]);
+    expect(sized("Saved · Tap to fix")).toEqual([2]);
+    expect(sized("Undo")).toEqual([2]);
+    expect(card()!.findAll((n) => String(n.type) === "Text" && n.props.children === "Sleeping").map((n) => n.props.maxFontSizeMultiplier)).toEqual([2]);
+    // Its tap target doesn't shrink with the words.
+    expect(undo.props.style).toMatchObject({ minHeight: quickTarget, minWidth: quickTarget });
+    // A long time wraps under Undo rather than leaving the card, and a full clearance stays between them.
+    expect(undo.parent!.props.style).toMatchObject({ flexWrap: "wrap", gap: 16 });
+    scope.fontScale = 1;
+    await refresh();
+    expect(target("Undo Sleep started")!.parent!.findAll((n) => n === target("Saved: Sleep started"))).toHaveLength(1);
+  });
+  it("counts a sleep as new by itself, not by which running sleep the card shows first", async () => {
+    scope.thumbReach = true; scope.fontScale = 3.1;
+    const b = setup();
+    b.state = { ...b.state, records: [sleep("nap", "2026-11-04T16:00:00.000Z"), sleep("nap2", "2026-11-04T16:30:00.000Z")] };
+    await mount();
+    expect(scope.arrivals).toBe(1);
+    // The other phone ends the newer one: the older one showing first isn't new.
+    b.state = { ...b.state, records: [sleep("nap", "2026-11-04T16:00:00.000Z"), sleep("nap2", "2026-11-04T16:30:00.000Z", { end_at: "2026-11-04T16:40:00.000Z" })] };
+    await refresh();
+    expect(scope.arrivals).toBe(1);
+    // A sleep the other phone started earlier than the one shown is new, though the card still leads with the newer one.
+    b.state = { ...b.state, records: [...b.state.records, sleep("nap3", "2026-11-04T15:30:00.000Z")] };
+    await refresh();
+    expect(scope.arrivals).toBe(2);
+  });
+  it("keeps a running sleep in view on opening, without counting it as new", async () => {
+    scope.thumbReach = true; scope.fontScale = 3.1;
+    const b = setup();
+    b.state = { ...b.state, records: [sleep("nap", "2026-11-04T16:00:00.000Z")] };
+    await mount();
+    expect(scope.arrivals).toBe(1);
+    await refresh();
+    expect(scope.arrivals).toBe(1);
+  });
   it.each([["End", 1], ["End both", 2]] as const)("%s queues nothing, says the sleeps changed, and leaves the card when her access to the family changes while the screen reader is asked", async (label, count) => {
     const b = setup(), spaces = [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }];
     b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, active: true, personal_space_id: "p", spaces } as any,
@@ -1205,6 +1275,18 @@ describe("Undo that can't be hit by accident", () => {
     const undo = undoNode();
     expect(undo.props.accessibilityLabel).toMatch(/^Undo Slept/);
     expect(undo.parent!.children[0]).toBe(undo);
+  });
+
+  it("at the largest text, with Undo on the left of the stacked row, the time chip reaches nothing toward it", async () => {
+    scope.fontScale = 3.1;
+    setup();
+    await mount();
+    await press("Diaper");
+    await touchAt(340);
+    await press("Pee");
+    const undo = undoNode(), chip = target("Change time")!;
+    expect(undo.parent!.children[0]).toBe(undo);
+    expect(chip.props.hitSlop).toEqual({ top: 8, bottom: 8, left: 0, right: 8 });
   });
 
   it("after a tap on the left half, keeps Undo on the right, with the time chip 16 pt clear of it and no reach toward it", async () => {

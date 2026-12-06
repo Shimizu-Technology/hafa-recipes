@@ -28,7 +28,7 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { Stack, router, useScrollToTop, useSegments } from "expo-router";
 import { NavigationContext } from "expo-router/react-navigation";
-import { isTabRoute, overlayBottom, reportDockedFooter, useDockedFooterHeight, useTabBarHeight } from "../lib/bottom-overlay";
+import { OVERLAY_GAP, isTabRoute, overlayBottom, reportDockedFooter, reportLowOverlay, useDockedFooterHeight, useLowOverlay, useTabBarHeight } from "../lib/bottom-overlay";
 import { inputTraits, type InputPurpose } from "@/lib/input-purpose";
 import { bodyLimit, overBy, tooLongWords } from "../lib/text-limits";
 import { BrandMark } from "./brand-mark";
@@ -298,14 +298,15 @@ function useScreenFocused() {
   return focused;
 }
 
+/** Where the content rests at its top, or null when it has never been dragged on iOS, so it's still there. */
+const restingY = (top: RefObject<number | null>) => top.current ?? (Platform.OS === "ios" ? null : 0);
 /**
  * Re-tapping the current tab returns its root list to the top, large title included, as native tabs did.
  * iOS rests a large-title list at a negative offset (the bar's inset), so scroll to where the first drag began.
  */
 function ScrollToTopOnTabPress({ scroller, top }: { scroller: RefObject<ScrollView | null>; top: RefObject<number | null> }) {
   useScrollToTop(useRef({ scrollToTop: () => {
-    const y = top.current ?? (Platform.OS === "ios" ? null : 0);
-    // Never dragged on iOS means it's still at rest at the top.
+    const y = restingY(top);
     if (y !== null) scroller.current?.scrollTo({ y, animated: true });
   } }));
   return null;
@@ -330,9 +331,18 @@ export function Screen({
   onRefresh,
   scrollRef,
   onContentReady,
+  lead,
+  leadKey,
+  lowToasts = false,
 }: {
   scrollRef?: RefObject<ScrollView | null>;
   onContentReady?: () => void;
+  /** Above the title, for what can't wait below the fold: at the largest text sizes, a running sleep or what just saved. */
+  lead?: React.ReactNode;
+  /** A new value brings `lead` back into view from wherever the page was scrolled. */
+  leadKey?: number;
+  /** Toasts sit at the bottom edge, below what this screen keeps on its first screen (the contraction timer's numbers). */
+  lowToasts?: boolean;
   children: React.ReactNode;
   title: string;
   titleKind?: "title" | "heading";
@@ -381,6 +391,22 @@ export function Screen({
     reportDockedFooter(owner, dockedFooter);
     return () => reportDockedFooter(owner, 0);
   }, [dockedFooter]);
+  useEffect(() => {
+    const owner = {};
+    reportLowOverlay(owner, lowToasts && focused);
+    return () => reportLowOverlay(owner, false);
+  }, [lowToasts, focused]);
+  const leadShown = useRef(leadKey);
+  useEffect(() => {
+    if (leadKey === leadShown.current) return;
+    leadShown.current = leadKey;
+    const y = restingY(restingTop);
+    // Never while she's typing: a partner's sleep arriving mid-note leaves the page where it is.
+    if (!leadKey || y === null || Keyboard.isVisible()) return;
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((still) => { if (active) scroller.current?.scrollTo({ y, animated: !still }); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [leadKey]);
   // A floating button steps aside for the keyboard, so it never sits on a field being typed in.
   const watchKeyboard = hasFooter || !!floating;
   useEffect(() => {
@@ -411,6 +437,7 @@ export function Screen({
       }}
     >
       {brand && <BrandMark size={64} />}
+      {lead}
       {(!nativeHeader || !!subtitle || (action && !grouped) || titleKind === "heading" || wrapTitle) && (!!title || !!subtitle || !!action) && <View style={{ flexDirection: fontScale >= 1.5 ? "column" : "row", alignItems: fontScale >= 1.5 ? "stretch" : "flex-start", gap: 12 }}>
         <View style={{ flex: fontScale >= 1.5 ? undefined : 1, gap: 4 }}>
           {(!nativeHeader || titleKind === "heading" || wrapTitle) && !!title && <Copy kind={titleKind}>{title}</Copy>}
@@ -1071,9 +1098,9 @@ export function ToastProvider({ children }: PropsWithChildren) {
   const insets = useSafeAreaInsets(), { fontScale } = useWindowDimensions();
   const inTabs = isTabRoute(useSegments());
   const tabInset = useTabBarHeight();
-  const footer = useDockedFooterHeight();
+  const footer = useDockedFooterHeight(), low = useLowOverlay();
   // Above the tab bar in tabs (Undo after a quick log) and any docked footer such as the Ask composer.
-  const bottom = overlayBottom({ inTabs, tabInset, windowInset: insets.bottom, clearance: 88, footer });
+  const bottom = overlayBottom({ inTabs, tabInset, windowInset: insets.bottom, clearance: low ? OVERLAY_GAP : 88, footer });
   const [toast, setToast] = useState<{ message: string; action?: ToastAction; key: number } | null>(null),
     c = useColors(),
     enter = useRef(new Animated.Value(0)).current,
