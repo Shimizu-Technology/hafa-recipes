@@ -71,8 +71,7 @@ enum BabyTimerActivities {
   /// Start, a purge, sign-out, or a baby no longer born ends at once.
   static func end(_ recordId: String, final: BabyTimerAttributes.ContentState? = nil, at date: Date = Date(), immediately: Bool = false) async {
     for activity in all(for: recordId) {
-      var last = final ?? (activity.content.state.endedAt == nil ? activity.content.state.ended(at: date) : activity.content.state)
-      last.undo = nil
+      let last = (final ?? (activity.content.state.endedAt == nil ? activity.content.state.ended(at: date) : activity.content.state)).finished()
       let policy: ActivityUIDismissalPolicy = immediately ? .immediate : .after((last.endedAt ?? date).addingTimeInterval(BabyTimerRequests.endedShown))
       await activity.end(ActivityContent(state: last, staleDate: nil), dismissalPolicy: policy)
     }

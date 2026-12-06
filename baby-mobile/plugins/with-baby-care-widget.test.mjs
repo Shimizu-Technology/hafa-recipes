@@ -253,6 +253,9 @@ describe("Håfa Baby care widget target", () => {
     expect(reconcile).toMatch(/BabyTimerPlan\.revoked\(try\? store\.state\(\)\)\s*\{\s*await endAll\(\)/);
     expect(reconcile.indexOf("BabyTimerPlan.startable(attributes")).toBeLessThan(reconcile.indexOf("await start(attributes"));
     expect(reconcile).toContain("!BabyTimerPlan.blocked(current: current, feeds: desired.feeds, keep: keep)");
+    // Every end shows the final card without a stale note or Undo.
+    const end = activities.slice(activities.indexOf("static func end("), activities.indexOf("static func endAll("));
+    expect(end).toMatch(/\)\.finished\(\)/);
     // The app's flush ends the cards on a revoked token too, not only an intent's settle; and settle keeps a queued Stop.
     expect(module.slice(module.indexOf('AsyncFunction("flushPending")'), module.indexOf('Function("purgeSpace")'))).toContain("BabyTimerActivities.endAll()");
     const intents = readFileSync(sourcePath("TimerIntents.swift"), "utf8");

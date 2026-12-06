@@ -101,6 +101,15 @@ struct BabyTimerAttributes: Codable, Hashable {
       return next
     }
 
+    /// What an ended card keeps showing: the feed, without an Undo or a note. A "Waiting to sync" or "reconnect" note from
+    /// before the end would be wrong once it has ended.
+    func finished() -> ContentState {
+      var next = self
+      next.undo = nil
+      next.note = nil
+      return next
+    }
+
     /// Undo still offered at `date`.
     func undoOpen(at date: Date) -> Bool { undo.map { date < $0.until } ?? false }
   }

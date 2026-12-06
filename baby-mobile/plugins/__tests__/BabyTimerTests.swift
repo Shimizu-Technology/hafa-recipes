@@ -103,6 +103,11 @@ struct BabyTimerTests {
       try check(moved.restored() == state && moved.side == "left", "an undone Switch is back on the side it was on, with its totals")
       try check(try JSONEncoder().encode(offered).count + encoded.count < 1024, "with an Undo, still well under 4 KB")
       try check(state.restored() == state, "restoring with no Undo changes nothing")
+      // An ended card drops a note it had while the Stop waited ("Waiting to sync"), and any Undo.
+      var waiting = offered
+      waiting.note = "Waiting to sync"
+      let last = waiting.finished()
+      try check(last.note == nil && last.undo == nil && last.endedAt == offered.endedAt && last.leftSeconds == offered.leftSeconds, "the final card has no note or Undo")
     }
 
     do {
