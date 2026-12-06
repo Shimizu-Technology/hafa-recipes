@@ -205,7 +205,7 @@ describe("the Lock Screen snapshot", () => {
   });
 });
 
-describe("an expecting child (#940)", () => {
+describe("an expecting child (#938)", () => {
   const expecting = (due: string | null = "2026-12-10") => state({ children: [
     { id: "baby", name: "Mia Rose", revision: 1, space_id: "family", generation: 4, due_date: due },
     { id: "own", name: "Ollie", revision: 1, space_id: "personal", generation: 1 },

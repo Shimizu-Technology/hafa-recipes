@@ -157,7 +157,7 @@ def profile_zone(context):
 
 
 async def require_born(db, context):
-    """Diapers and feeds are a born baby's (#940): a child with no birth date, or one still ahead on the profile's
+    """Diapers and feeds are a born baby's (#938): a child with no birth date, or one still ahead on the profile's
     calendar, gets a 409 with code child_not_born, whatever the phone believes."""
     child, (_, zone) = await bound_child(db, context), profile_zone(context)
     if child is None:

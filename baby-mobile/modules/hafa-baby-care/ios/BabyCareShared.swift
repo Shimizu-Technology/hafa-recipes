@@ -20,7 +20,7 @@ enum BabyCareShared {
   static let maxSegments = 10
   /// Access nobody has confirmed for this long shows nothing but "Open Håfa Baby".
   static let accessLapse: TimeInterval = 24 * 60 * 60
-  /// How long the widget offers Undo after a diaper (#940).
+  /// How long the widget offers Undo after a diaper (#938).
   static let undoShown: TimeInterval = 10
   /// How long after a diaper an undo can still reach the API (care_widget.UNDO_WINDOW).
   static let undoReach: TimeInterval = 15 * 60
@@ -95,7 +95,7 @@ enum BabyCareError: Error, Equatable {
   case invalidToken
   /// The session's token is missing, isn't its own, or was refused: nothing can be sent until the app renews it.
   case reconnectRequired
-  /// #940: diapers and feeds are a born baby's. The widget refuses them before birth, as the API does.
+  /// #938: diapers and feeds are a born baby's. The widget refuses them before birth, as the API does.
   case notBorn
 }
 
@@ -257,7 +257,7 @@ struct BabyCareSnapshot: Codable, Hashable {
   /// When the app last had this phone's access confirmed by the API (a bootstrap that succeeded), or the extension by a
   /// fetch the token was accepted for. The widgets stop showing anything a day after it.
   var accessConfirmedAt: String?
-  /// #940: "born", "expecting", "needs_birth" or "unknown". Only "born" shows care and logs. Nil (a snapshot from before
+  /// #938: "born", "expecting", "needs_birth" or "unknown". Only "born" shows care and logs. Nil (a snapshot from before
   /// stages) shows only "Open Håfa Baby" until the app publishes one that says.
   var stage: String?
   var pregnancy: BabyCarePregnancy?
@@ -700,7 +700,7 @@ final class BabyCareStore: @unchecked Sendable {
     try withFileLock {
       let session = try sendableSession()
       var state = try readState()
-      // #940: never for a baby not born yet (or a snapshot that doesn't say), whatever an old timeline still draws.
+      // #938: never for a baby not born yet (or a snapshot that doesn't say), whatever an old timeline still draws.
       guard let snapshot = state.snapshot, snapshot.binding == session.binding, snapshot.isBorn else { throw BabyCareError.notBorn }
       let queued = try readPending().filter { $0.identity == session.identity && $0.binding == session.binding }.compactMap(\.diaper)
       let shown = state.snapshot.flatMap { $0.binding == session.binding ? $0.today.diapers : nil } ?? []

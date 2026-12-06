@@ -54,7 +54,7 @@ export interface CareSnapshot {
   child_label: string;
   /** When this sync's bootstrap confirmed she still has access. The widgets show only "Open Håfa Baby" a day after it. */
   access_confirmed_at: string;
-  /** #940: the widget follows the stage. Only "born" shows care and logs diapers or feeds. */
+  /** #938: the widget follows the stage. Only "born" shows care and logs diapers or feeds. */
   stage: CareStage;
   /** While expecting: the due date, and the week, day and days to go on the profile's calendar today. */
   pregnancy: { due_date: string; week: number; day: number; days_to_go: number } | null;

@@ -31,7 +31,7 @@ struct LogDiaperIntent: AppIntent {
     BabyCareStore.diaperBody(type: type.rawValue, id: id, at: at)
   }
 
-  /// Queue it and return (#940): the widget redraws at once with the tap counted, and its timeline sends and fetches.
+  /// Queue it and return (#938): the widget redraws at once with the tap counted, and its timeline sends and fetches.
   /// Waiting on the network here was what made a tap feel stuck.
   func perform() async throws -> some IntentResult {
     // A double tap logs one diaper; before birth nothing is queued at all; without a usable token the store saves that
@@ -42,7 +42,7 @@ struct LogDiaperIntent: AppIntent {
   }
 }
 
-/// "Undo" beside "Wet logged" on the medium widget, for about ten seconds after the tap (#940).
+/// "Undo" beside "Wet logged" on the medium widget, for about ten seconds after the tap (#938).
 struct UndoDiaperIntent: AppIntent {
   static let title: LocalizedStringResource = "Undo the diaper"
   static let isDiscoverable = false

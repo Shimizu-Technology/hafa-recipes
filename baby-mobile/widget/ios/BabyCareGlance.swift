@@ -3,7 +3,7 @@ import Foundation
 // What each care widget entry says, worked out from the App Group files. Foundation only, so the timeline tests compile it
 // with BabyCareShared.swift on macOS (plugins/__tests__/BabyCareGlanceTests.swift). The views only lay these strings out.
 
-/// One timeline entry's content: the born baby's glance, the pregnancy for one expected (#940), a plain line asking for
+/// One timeline entry's content: the born baby's glance, the pregnancy for one expected (#938), a plain line asking for
 /// the dates the app needs, or "Open Håfa Baby" when there's nothing this phone may show.
 enum BabyCareContent: Equatable {
   case openApp
@@ -68,7 +68,7 @@ enum BabyCareTimeline {
     let mine = pending.filter { $0.identity == state.session?.identity && $0.binding == snapshot.binding }
     let note: BabyCareGlance.Note? = state.requiresReconnect ? .reconnect : mine.isEmpty ? nil : .waiting
     let staleSince = date.timeIntervalSince(asOf) > staleAfter ? asOf : nil, label = snapshot.showChildName ? snapshot.childLabel : ""
-    // #940: the widget follows the stage. A snapshot that doesn't say (from before stages) waits for the app.
+    // #938: the widget follows the stage. A snapshot that doesn't say (from before stages) waits for the app.
     switch snapshot.stage {
     case "born": break
     case "expecting":
@@ -198,7 +198,7 @@ enum BabyCareTimeline {
 
   static func instant(_ text: String) -> Date? { BabyCareShared.instant(text) }
 
-  /// How long a redraw waits for the network after a tap (#940): long enough for a quick send, short enough to feel instant.
+  /// How long a redraw waits for the network after a tap (#938): long enough for a quick send, short enough to feel instant.
   static let redrawWait: TimeInterval = 1
 
   /// Runs `work` and waits for it at most `limit`. A slower one carries on, and `later` runs when it finishes (the widget
@@ -326,7 +326,7 @@ enum BabyCareWords {
     }
   }
 
-  // MARK: Before birth (#940)
+  // MARK: Before birth (#938)
 
   /// "Week 39 · Day 3".
   static func weekDay(_ expecting: BabyCareExpecting) -> String { "Week \(expecting.week) · Day \(expecting.day)" }

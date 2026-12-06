@@ -40,7 +40,7 @@ struct BabyCareProvider: TimelineProvider {
       let store = BabyCareStore.shared
       // Waiting taps go first, then a fresh snapshot, when the one on disk is old. The app's publish reloads us too, and
       // a fetch right after it would only spend the refresh budget. The redraw waits at most a second for the network
-      // (#940: a tap must show at once); a slower send carries on and redraws when it's done.
+      // (#938: a tap must show at once); a slower send carries on and redraws when it's done.
       if BabyCareTimeline.needsFetch(try? store.state(), pending: (try? store.pending()) ?? [], now: Date()) {
         _ = await BabyCareTimeline.settle(within: BabyCareTimeline.redrawWait, {
           _ = await BabyCareSyncClient.shared.refreshSnapshot()
@@ -193,7 +193,7 @@ private struct UndoRow: View {
   }
 }
 
-/// Before birth (#940): the week and day and the days to go, a contraction session if one is going, and on the medium
+/// Before birth (#938): the week and day and the days to go, a contraction session if one is going, and on the medium
 /// widget the two things she reaches for now: the contraction timer and the kick counter. No care, no care buttons.
 private struct BabyExpectingView: View {
   let expecting: BabyCareExpecting

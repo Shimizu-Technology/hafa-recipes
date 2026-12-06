@@ -320,7 +320,7 @@ async def test_no_name_shows_for_a_child_removed_or_moved_after_the_token_was_ch
     {"birth_date": "tomorrow", "due_date": "in four days"},
 ], ids=["expecting", "no dates", "birth date still ahead"])
 async def test_diapers_and_feeds_are_refused_for_a_baby_not_born_yet(care, dates):
-    """#940: build 53's widget logged real diapers for an unborn baby. The API refuses, whatever the phone shows."""
+    """#938: build 53's widget logged real diapers for an unborn baby. The API refuses, whatever the phone shows."""
     days = {"in four days": 4, "tomorrow": 1}
     await care.dates(**{key: care.today + timedelta(days=days[value]) for key, value in dates.items()})
     for body in (diaper("wet"), feed("left")):

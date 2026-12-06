@@ -308,7 +308,7 @@ struct BabyCareGlanceTests {
     }
 
     do {
-      // #940, before birth: the week, day and days to go on the profile's calendar (turning over at its midnight), any
+      // #938, before birth: the week, day and days to go on the profile's calendar (turning over at its midnight), any
       // contraction session, and nothing of care.
       let pregnancy = #","pregnancy":{"due_date":"2026-12-10","week":39,"day":3,"days_to_go":4}"#
       let contractions = #","contractions":{"count":3,"last_at":"2026-12-06T03:10:00Z"}"#
@@ -364,7 +364,7 @@ struct BabyCareGlanceTests {
     }
 
     do {
-      // Undo (#940): "Wet logged · Undo" for ten seconds. Still queued: taken out. Already sent: an undo queued behind
+      // Undo (#938): "Wet logged · Undo" for ten seconds. Still queued: taken out. Already sent: an undo queued behind
       // it, and the count drops at once and stays down even if a snapshot still lists it.
       let care = try store("undo")
       let tapped = at("2026-12-06T03:20:00Z")
