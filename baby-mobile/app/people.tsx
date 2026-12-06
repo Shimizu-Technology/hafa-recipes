@@ -26,6 +26,13 @@ const clashOf = (child: Child, edit: DoctorEdit | undefined, field: DoctorField)
 };
 const clashed = (child: Child, edit: DoctorEdit | undefined) => clashOf(child, edit, "name") !== null || clashOf(child, edit, "phone") !== null;
 const withoutKey = <T,>(record: Record<string, T>, key: string) => Object.fromEntries(Object.entries(record).filter(([one]) => one !== key));
+/**
+ * A save's answer goes over the baby this phone holds only while that's the same baby, in the same space and generation it
+ * was sent for, and only if it's newer. A refresh that landed first with a later revision (the other parent saved after
+ * her) stays.
+ */
+const answerFits = (held: Child | undefined, sent: Child, result: Child) =>
+  !!held && held.space_id === sent.space_id && held.generation === sent.generation && result.revision > held.revision;
 
 /**
  * Everyone she'd call, in one place, opened from Help's Edit and from Settings: the list Help and the contraction call
@@ -154,10 +161,16 @@ export default function PeopleScreen() {
       if (JSON.stringify(doctor) !== JSON.stringify(contactFrom(savedField(child, "name"), savedField(child, "phone")))) {
         try {
           const result = await b.api.child({ id, details: { doctor }, revision: child.revision }, rowFence(child, generation));
-          await b.commit((s) => sameSpace(s, generation) ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === id ? result : one) } } : s);
+          await b.commit((s) => sameSpace(s, generation) && answerFits(s.bootstrap!.children.find((one) => one.id === id), child, result)
+            ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === id ? result : one) } } : s);
         } catch (e) {
           if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
-            void Promise.resolve(b.refresh()).catch(() => undefined);
+            // Save stays held until the newest copy is in, so a second tap can't go against the revision just turned down.
+            try {
+              await b.refresh();
+            } catch {
+              return `${babyLabel(child, b.state.bootstrap)}’s profile changed on another phone, and the newest copy couldn’t load. Your typing is kept. Try Save again in a moment.`;
+            }
             return `${babyLabel(child, b.state.bootstrap)}’s profile just changed on another phone. Check their doctor, then save again.`;
           }
           return `${babyLabel(child, b.state.bootstrap)}’s doctor isn’t saved yet. ${messageFor(e)}`;

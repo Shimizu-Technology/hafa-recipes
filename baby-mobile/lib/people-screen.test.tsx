@@ -457,6 +457,58 @@ describe("each baby's doctor, kept on the baby", () => {
     expect(view.root.findAll((n) => String(n.type) === "Card" && n.findAll((m) => String(m.type) === "Field" && m.props.label === "Doctor’s name").length > 0)
       .map((card) => card.findAll((m) => String(m.type) === "Copy")[0].props.children)).toEqual(["Mia’s doctor", "Kai’s doctor"]);
   });
+  const saveButton = () => view.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Save")[0];
+  it("keeps Save held after a 409 until the newest copy has loaded, so no second request goes out", async () => {
+    let loaded!: () => void, saving!: Promise<unknown>;
+    f.child.mockRejectedValueOnce(new f.ApiError("changed", 409));
+    // The other parent added only a number, so nothing she typed clashes.
+    f.refresh.mockImplementationOnce(() => new Promise<undefined>((resolve) => { loaded = () => { withDoctor({ phone: "671-555-0199" }); resolve(undefined); }; }));
+    await type("Doctor’s name", 0, "Dr. Lee Cruz");
+    await act(async () => { saving = Promise.resolve(saveButton().props.onPress()); });
+    await vi.waitFor(() => expect(f.refresh).toHaveBeenCalled());
+    expect(saveButton().props.busy).toBe(true);
+    expect(fields("Doctor’s name")[0].props.disabled).toBe(true);
+    await act(async () => { await saveButton().props.onPress(); });
+    expect(f.child).toHaveBeenCalledTimes(1);
+    await act(async () => { loaded(); await saving; });
+    await redraw();
+    expect(saveButton().props.busy).toBe(false);
+    expect(notice()[0]).toMatch(/Kai’s profile just changed on another phone/);
+    expect(fields("Office phone")[0].props.value).toBe("671-555-0199");
+  });
+  it("says to try again when the newest copy can't load after a 409, keeping her typing", async () => {
+    f.child.mockRejectedValueOnce(new f.ApiError("changed", 409));
+    f.refresh.mockRejectedValueOnce(new Error("offline"));
+    await type("Doctor’s name", 0, "Dr. Lee Cruz");
+    await press("Save");
+    expect(notice()[0]).toMatch(/the newest copy couldn’t load\. Your typing is kept\. Try Save again/);
+    expect(fields("Doctor’s name")[0].props.value).toBe("Dr. Lee Cruz");
+    expect(saveButton().props.busy).toBe(false);
+  });
+  it("a save's answer arriving after a refresh with a newer revision leaves the newer baby in place", async () => {
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
+    await redraw();
+    let answer!: () => void, saving!: Promise<unknown>;
+    f.child.mockImplementationOnce((write: any) => new Promise((resolve) => { answer = () => resolve({ ...kai, revision: 5, details: { ...kai.details, ...write.details } }); }));
+    await type("Doctor’s name", 0, "Dr. Lee Cruz");
+    await act(async () => { saving = Promise.resolve(saveButton().props.onPress()); });
+    await vi.waitFor(() => expect(f.child).toHaveBeenCalled());
+    // The other parent saved after her: a refresh brings revision 6 with their number before her answer lands.
+    withDoctor({ name: "Dr. Lee Cruz", phone: "671-555-0199" }, 6);
+    await act(async () => { answer(); await saving; });
+    expect(f.boot.children[0].revision).toBe(6);
+    expect(f.boot.children[0].details.doctor).toEqual({ name: "Dr. Lee Cruz", phone: "671-555-0199" });
+  });
+  it("a save's answer for a baby now in another space, or another generation of it, isn't put over what's held", async () => {
+    let answer!: () => void, saving!: Promise<unknown>;
+    f.child.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ ...kai, revision: 9, details: { doctor: { name: "Dr. Lee" } } }); }));
+    await type("Doctor’s name", 0, "Dr. Lee");
+    await act(async () => { saving = Promise.resolve(saveButton().props.onPress()); });
+    await vi.waitFor(() => expect(f.child).toHaveBeenCalled());
+    f.boot = { ...f.boot, children: [{ ...kai, space_id: "p", revision: 1 }] };
+    await act(async () => { answer(); await saving; });
+    expect(f.boot.children[0]).toEqual({ ...kai, space_id: "p", revision: 1 });
+  });
   it("gives a caregiver no doctor boxes, as the baby's profile doesn't", async () => {
     f.boot = { ...f.boot, spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], personal_space_id: "p" };
     await reopen();
