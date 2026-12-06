@@ -72,7 +72,7 @@ vi.mock("./device-vault", () => ({
 }));
 vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: (...args: unknown[]) => mock.clearShares(...args) }));
 const care = vi.hoisted(() => ({ order: [] as string[], publish: vi.fn<(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null) => Promise<void>>(async () => {}),
-  flush: vi.fn(async (_online?: boolean) => null), clear: vi.fn(async () => {}) }));
+  flush: vi.fn(async (_online?: boolean) => null), clear: vi.fn(async () => {}), erase: vi.fn(async () => {}) }));
 vi.mock("./care-widget", () => ({ createCareWidget: () => care }));
 vi.mock("./files", () => ({ clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
 vi.mock("./reminders", () => ({
@@ -1441,8 +1441,13 @@ describe("provider routine restore integration", () => {
     await mount();
     mock.clearShares.mockClear();
     mock.api.bootstrap.mockResolvedValue({ ...bootstrap, generation: 2, active: false });
+    care.erase.mockClear();
+    care.clear.mockClear();
     await act(async () => { await baby.erase(); });
     expect(mock.clearShares).toHaveBeenCalled();
+    // The widgets' snapshot, taps and token go too, without signing the widget out for good.
+    expect(care.erase).toHaveBeenCalledTimes(1);
+    expect(care.clear).not.toHaveBeenCalled();
     expect(mock.signOut).not.toHaveBeenCalled();
     expect(baby.state.bootstrap).toMatchObject({ generation: 2, active: false });
   });

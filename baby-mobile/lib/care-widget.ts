@@ -111,10 +111,15 @@ export function buildCareSnapshot(state: Pick<DeviceState, "bootstrap">, rows: B
   };
 }
 
-/** Due with no token, a token for another binding or one the extension lost, or within the renewal window of its end. */
-export function renewalDue(saved: Saved["token"], binding: CareBinding, session: Native.CareSessionState | null, now: Date) {
+/**
+ * Due with no token, a token for another binding, account or installation (another parent signed in on this phone), one
+ * the extension lost or holds a stranger to, or within the renewal window of its end.
+ */
+export function renewalDue(saved: Saved["token"], binding: CareBinding, session: Native.CareSessionState | null, now: Date,
+                           who: { owner: string; installation: string }) {
   if (!saved || !sameBinding(saved, binding)) return true;
   if (!session?.has_token || session.requires_reconnect || !sameBinding(session, binding)) return true;
+  if (session.owner !== who.owner || session.installation !== who.installation) return true;
   return Date.parse(saved.expires_at) - now.getTime() <= renewalWindow;
 }
 
@@ -207,7 +212,9 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     const now = clock(), saved = await readSaved(),
       snapshot = buildCareSnapshot(state, rows, binding, { owner, now, confirmedAt, showChildName: (await env.secret.getItemAsync(nameKey)) === "on" }),
       phone = await installation();
-    if (renewalDue(saved.token, binding, session, now)) {
+    // Signed out while those were read: no token is asked for, and nothing is written.
+    if (retired || !alive()) return;
+    const issue = async () => {
       if (sameBinding(saved.refused, binding) && Date.parse(saved.refused!.retry_after) > now.getTime()) return;
       let issued: IssuedCareToken;
       try {
@@ -225,12 +232,16 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       native.configureCareSession(issued.token, env.apiBase, snapshot, owner, phone);
       published = { content: "", at: 0 };
       await writeSaved({ token: { ...binding, credential_id: issued.credential_id, expires_at: issued.expires_at } });
-      return;
-    }
+    };
+    if (renewalDue(saved.token, binding, session, now, { owner, installation: phone })) return issue();
     session = native.careSessionState();
-    const { as_of: _, ...content } = snapshot, key = JSON.stringify(content);
+    // "As of" and the confirmation move every sync; only a change in what the widget shows writes before republishAfter.
+    const { as_of: _, access_confirmed_at: __, ...content } = snapshot, key = JSON.stringify(content);
     if (!sameBinding(session, binding) || (key === published.content && now.getTime() - published.at < republishAfter)) return;
+    if (retired || !alive()) return;
     if (native.publishCareSnapshot(snapshot, owner, phone)) published = { content: key, at: now.getTime() };
+    // Refused: the native session isn't this account's, installation's or token's after all. A new token fixes it.
+    else return issue();
   }
 
   return {
@@ -277,6 +288,18 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       const phone = await installation(), revoke = () => env.revoke(phone).catch(() => undefined);
       await revoke();
       if (late) void pending!.then(revoke, revoke);
+    },
+    /**
+     * Erasing her Baby data: the widget's snapshot, taps and token go, and the token is revoked. Unlike sign-out the account
+     * stays, so the next sync after she starts again issues a new token.
+     */
+    async erase() {
+      if (!native.nativeCareAvailable) return;
+      const saved = await readSaved(), had = !!saved.token || !!native.careSessionState()?.has_token || !!issuing;
+      native.clearCareSession();
+      published = { content: "", at: 0 };
+      await env.secret.deleteItemAsync(key);
+      if (had) await env.revoke(await installation()).catch(() => undefined);
     },
     /** M6's Settings row: "Show baby's name on Lock Screen and widgets", off unless she turns it on, per phone. */
     showChildName: async () => (await env.secret.getItemAsync(nameKey)) === "on",

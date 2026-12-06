@@ -1163,6 +1163,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await api.erase(g);
             removed = true;
             clearPendingShares();
+            // The widgets show none of the erased data, and their token goes with it.
+            await care.current.erase();
             await clearReminders(ownerRef.current);
             await clearFiles(ownerRef.current);
             await commit(() => emptyState());

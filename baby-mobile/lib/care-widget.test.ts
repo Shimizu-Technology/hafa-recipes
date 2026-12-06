@@ -48,19 +48,28 @@ const binding: CareBinding = { space_id: "family", child_id: "baby", generation:
 function fakeNative(initial: { session?: CareSessionState; taps?: PendingCareTap[] } = {}) {
   const calls: string[] = [];
   const store = { session: initial.session ?? null as CareSessionState | null, snapshot: null as Record<string, unknown> | null,
-    taps: initial.taps ?? [] as PendingCareTap[], token: null as string | null };
+    taps: initial.taps ?? [] as PendingCareTap[], token: null as string | null,
+    // A Keychain token that isn't the session's own: the native store refuses every publish.
+    stranger: false };
   const native = {
     nativeCareAvailable: true,
     careSessionState: () => store.session,
-    configureCareSession: vi.fn((token: string, _base: string, written: object, _owner: string, _installation: string) => {
+    configureCareSession: vi.fn((token: string, _base: string, written: object, owner: string, installation: string) => {
       const snapshot = written as Record<string, unknown>;
-      calls.push("configure");
+      calls.push(`configure ${owner}`);
       store.token = token;
       store.snapshot = snapshot;
-      store.session = { has_token: true, requires_reconnect: false, has_snapshot: true,
+      store.stranger = false;
+      store.session = { has_token: true, requires_reconnect: false, has_snapshot: true, owner, installation,
         space_id: snapshot.space_id as string, child_id: snapshot.child_id as string, generation: snapshot.generation as number };
     }),
-    publishCareSnapshot: vi.fn((snapshot: object, _owner: string, _installation: string) => { calls.push("publish"); store.snapshot = snapshot as Record<string, unknown>; return true; }),
+    // As the Swift store: refused unless it's this session's account, installation and own token.
+    publishCareSnapshot: vi.fn((snapshot: object, owner: string, installation: string) => {
+      if (store.stranger || store.session?.owner !== owner || store.session.installation !== installation) return false;
+      calls.push("publish");
+      store.snapshot = snapshot as Record<string, unknown>;
+      return true;
+    }),
     pendingCareTaps: () => store.taps,
     flushCareTaps: vi.fn(async () => { calls.push("flush"); return null; }),
     purgeCareSpace: vi.fn((space: string, keep?: number) => {
@@ -80,20 +89,23 @@ const tap = (id: string, space = "family", generation = 4, child = "baby"): Pend
 const issued = (to: CareBinding, expires = new Date(now.getTime() + 30 * day)): IssuedCareToken => ({
   credential_id: "cred", token: "hfbc_v1.cred.secret", ...to, expires_at: expires.toISOString() });
 
-function fixture(native: ReturnType<typeof fakeNative>["native"], options: { issue?: (installation: string, to: CareBinding) => Promise<IssuedCareToken>; clock?: () => Date; saved?: Record<string, string> } = {}) {
+function fixture(native: ReturnType<typeof fakeNative>["native"], options: { issue?: (installation: string, to: CareBinding) => Promise<IssuedCareToken>; clock?: () => Date;
+  saved?: Record<string, string>; account?: string; slowName?: () => Promise<void> } = {}) {
   const secrets = new Map<string, string>(Object.entries(options.saved ?? {})), calls: string[] = [];
   const issue = vi.fn(options.issue ?? (async (_installation: string, to: CareBinding) => issued(to)));
   const revoke = vi.fn(async () => { calls.push("revoke"); });
   const widget = createCareWidget({
-    native, account: "account-a", apiBase: "https://api.example.test", uuid: () => "install-1", issue, revoke, now: options.clock ?? (() => now),
-    secret: { getItemAsync: async (key) => secrets.get(key) ?? null, setItemAsync: async (key, value) => { secrets.set(key, value); },
+    native, account: options.account ?? "account-a", apiBase: "https://api.example.test", uuid: () => "install-1", issue, revoke, now: options.clock ?? (() => now),
+    secret: { getItemAsync: async (key) => { if (options.slowName && key === storageKey("care-name:" + (options.account ?? "account-a"))) await options.slowName(); return secrets.get(key) ?? null; },
+      setItemAsync: async (key, value) => { secrets.set(key, value); },
       deleteItemAsync: async (key) => { secrets.delete(key); } },
   });
   return { widget, secrets, issue, revoke, calls };
 }
 const tokenKey = storageKey("care:account-a");
 const savedFor = (to: CareBinding, expires: Date) => ({ [tokenKey]: JSON.stringify({ token: { ...to, credential_id: "cred", expires_at: expires.toISOString() } }) });
-const liveSession = (to: CareBinding): CareSessionState => ({ has_token: true, requires_reconnect: false, has_snapshot: true, ...to });
+const liveSession = (to: CareBinding, owner = "leon"): CareSessionState => ({ has_token: true, requires_reconnect: false, has_snapshot: true, owner, installation: "install-1", ...to });
+const me = { owner: "leon", installation: "install-1" };
 const alive = () => true;
 
 describe("the Lock Screen snapshot", () => {
@@ -139,17 +151,46 @@ describe("the care token's renewal", () => {
   it("is due within 7 days of its end, and not before", () => {
     const session = liveSession(binding), at = (left: number) => ({ ...binding, credential_id: "c", expires_at: new Date(now.getTime() + left).toISOString() });
     expect(renewalWindow).toBe(7 * day);
-    expect(renewalDue(at(8 * day), binding, session, now)).toBe(false);
-    expect(renewalDue(at(7 * day), binding, session, now)).toBe(true);
-    expect(renewalDue(at(-day), binding, session, now)).toBe(true);
+    expect(renewalDue(at(8 * day), binding, session, now, me)).toBe(false);
+    expect(renewalDue(at(7 * day), binding, session, now, me)).toBe(true);
+    expect(renewalDue(at(-day), binding, session, now, me)).toBe(true);
   });
   it("is due with no token, a token for another binding, or one the extension lost or had refused", () => {
     const saved = { ...binding, credential_id: "c", expires_at: new Date(now.getTime() + 20 * day).toISOString() };
-    expect(renewalDue(undefined, binding, liveSession(binding), now)).toBe(true);
-    expect(renewalDue({ ...saved, child_id: "other" }, binding, liveSession(binding), now)).toBe(true);
-    expect(renewalDue(saved, binding, { ...liveSession(binding), has_token: false }, now)).toBe(true);
-    expect(renewalDue(saved, binding, { ...liveSession(binding), requires_reconnect: true }, now)).toBe(true);
-    expect(renewalDue(saved, binding, liveSession({ ...binding, generation: 3 }), now)).toBe(true);
+    expect(renewalDue(undefined, binding, liveSession(binding), now, me)).toBe(true);
+    expect(renewalDue({ ...saved, child_id: "other" }, binding, liveSession(binding), now, me)).toBe(true);
+    expect(renewalDue(saved, binding, { ...liveSession(binding), has_token: false }, now, me)).toBe(true);
+    expect(renewalDue(saved, binding, { ...liveSession(binding), requires_reconnect: true }, now, me)).toBe(true);
+    expect(renewalDue(saved, binding, liveSession({ ...binding, generation: 3 }), now, me)).toBe(true);
+  });
+  it("is due when the native session is another account's or another installation's", () => {
+    const saved = { ...binding, credential_id: "c", expires_at: new Date(now.getTime() + 20 * day).toISOString() };
+    expect(renewalDue(saved, binding, liveSession(binding), now, me)).toBe(false);
+    expect(renewalDue(saved, binding, liveSession(binding, "kami"), now, me)).toBe(true);
+    expect(renewalDue(saved, binding, { ...liveSession(binding), installation: "install-2" }, now, me)).toBe(true);
+    expect(renewalDue(saved, binding, { ...liveSession(binding), owner: undefined }, now, me)).toBe(true);
+  });
+  it("gives each parent their own session when they switch on one phone in the same family", async () => {
+    const { native, store, calls } = fakeNative();
+    const kami = fixture(native, { account: "account-kami" }), leon = fixture(native, { account: "account-leon" });
+    await kami.widget.publish(state(), rows, "kami", alive, now);
+    await leon.widget.publish(state(), rows, "leon", alive, now);
+    expect(store.session).toMatchObject({ owner: "leon" });
+    // Kami again, with her saved token still current for the same baby: the session on the phone is Leon's, so she gets her own.
+    await kami.widget.publish(state(), rows, "kami", alive, now);
+    expect(calls.filter((call) => call.startsWith("configure"))).toEqual(["configure kami", "configure leon", "configure kami"]);
+    expect(store.session).toMatchObject({ owner: "kami", installation: "install-1" });
+    expect(kami.issue).toHaveBeenCalledTimes(2);
+  });
+  it("asks for a new token when the native store refuses the snapshot (a Keychain token that isn't the session's)", async () => {
+    const { native, store } = fakeNative({ session: liveSession(binding) });
+    store.stranger = true;
+    const { widget, issue } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    await widget.publish(state(), rows, "leon", alive, now);
+    expect(native.publishCareSnapshot).toHaveBeenCalledTimes(1);
+    expect(issue).toHaveBeenCalledWith("install-1", binding);
+    expect(native.configureCareSession).toHaveBeenCalledTimes(1);
+    expect(store.stranger).toBe(false);
   });
   it("issues on the first sync, keeps expires_at, and only publishes on later syncs until the window", async () => {
     const { native, store } = fakeNative();
@@ -172,14 +213,15 @@ describe("the care token's renewal", () => {
     const { native } = fakeNative({ session: liveSession(binding) });
     let clock = now;
     const { widget } = fixture(native, { clock: () => clock, saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
-    await widget.publish(state(), rows, "leon", alive, now);
+    // Each sync confirms access at its own time, as context.tsx does; that alone doesn't write.
+    await widget.publish(state(), rows, "leon", alive, clock);
     clock = new Date(now.getTime() + 15_000);
-    await widget.publish(state(), rows, "leon", alive, now);
+    await widget.publish(state(), rows, "leon", alive, clock);
     expect(native.publishCareSnapshot).toHaveBeenCalledTimes(1);
-    await widget.publish(state(), [...rows, row("d4", "diaper", "2026-12-06T03:12:00Z", { type: "dirty" })], "leon", alive, now);
+    await widget.publish(state(), [...rows, row("d4", "diaper", "2026-12-06T03:12:00Z", { type: "dirty" })], "leon", alive, clock);
     expect(native.publishCareSnapshot).toHaveBeenCalledTimes(2);
     clock = new Date(now.getTime() + 15_000 + 5 * 60_000);
-    await widget.publish(state(), [...rows, row("d4", "diaper", "2026-12-06T03:12:00Z", { type: "dirty" })], "leon", alive, now);
+    await widget.publish(state(), [...rows, row("d4", "diaper", "2026-12-06T03:12:00Z", { type: "dirty" })], "leon", alive, clock);
     expect(native.publishCareSnapshot).toHaveBeenCalledTimes(3);
   });
   it("waits a day after a role or flag refuses a token, and asks at once for a new binding", async () => {
@@ -330,6 +372,46 @@ describe("signing out", () => {
       await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(2));
       expect(native.configureCareSession).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
+  });
+  it("asks for no token when sign-out lands while the publish is still reading", async () => {
+    const { native } = fakeNative();
+    let release!: () => void, reading = false;
+    const gate = new Promise<void>((done) => { release = done; });
+    const { widget, issue } = fixture(native, { slowName: () => { reading = true; return gate; } });
+    const publishing = widget.publish(state(), rows, "leon", alive, now);
+    // Parked on the name setting, past every earlier check.
+    await vi.waitFor(() => expect(reading).toBe(true));
+    await widget.clear();
+    release();
+    await publishing;
+    expect(issue).not.toHaveBeenCalled();
+    expect(native.configureCareSession).not.toHaveBeenCalled();
+  });
+  it("publishes nothing when the account changes while the publish is still reading", async () => {
+    const { native } = fakeNative({ session: liveSession(binding) });
+    let release!: () => void, current = true, reading = false;
+    const gate = new Promise<void>((done) => { release = done; });
+    const { widget, issue } = fixture(native, { slowName: () => { reading = true; return gate; }, saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    const publishing = widget.publish(state(), rows, "leon", () => current, now);
+    await vi.waitFor(() => expect(reading).toBe(true));
+    current = false;
+    release();
+    await publishing;
+    expect(native.publishCareSnapshot).not.toHaveBeenCalled();
+    expect(issue).not.toHaveBeenCalled();
+  });
+  it("erases the widget's data and token with her Baby data, and issues a new one when she starts again", async () => {
+    const { native, store, calls: nativeCalls } = fakeNative({ session: liveSession(binding), taps: [tap("one")] });
+    const { widget, revoke, secrets, issue, calls } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    revoke.mockImplementation(async () => { calls.push(`revoke after ${nativeCalls.join(",")}`); });
+    await widget.erase();
+    expect(calls).toEqual(["revoke after clear"]);
+    expect(store.session).toBeNull();
+    expect(store.taps).toEqual([]);
+    expect(secrets.has(tokenKey)).toBe(false);
+    await widget.publish(state(), rows, "leon", alive, now);
+    expect(issue).toHaveBeenCalledTimes(1);
+    expect(store.session).toMatchObject({ owner: "leon" });
   });
   it("doesn't revoke what this phone never had", async () => {
     const { native } = fakeNative();
