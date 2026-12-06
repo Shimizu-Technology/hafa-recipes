@@ -31,6 +31,9 @@ export function pendingRecords(state: DeviceState) {
       const prior = rows.find((r) => r.id === change.record.id);
       rows = replaceRecord(rows, {
         ...change.record,
+        // A timed contraction's end is its actions' to give, here as on the API (`session_patch_data`): a queued save keeps
+        // the end this phone has, never the one it was written with, which a refused or replaced end leaves stale.
+        ...(change.record.kind === "contraction" ? { data: withTimerEnd(change.record.data, prior) } : {}),
         revision: change.record.revision ?? 0,
         created_at: prior?.created_at ?? change.record.occurred_at,
         updated_at: change.record.occurred_at,
@@ -646,14 +649,6 @@ export function rejectedAction(row: BabyRecord | null, action: { id: string; act
   if (action.action === "set_end") return endSetKnows(row.data, action.id) ? "applied" : "plain";
   if ([...(row.data.actions ?? []), ...(row.data.session_actions ?? [])].some((known) => known.id === action.id)) return "applied";
   return row.data.actions?.length || row.data.session_actions?.length || row.data.state === "running" || row.data.state === "unknown_end" ? "unresolved" : "plain";
-}
-/**
- * A save Edit queued behind a new end that didn't go in (`withNewEnd`): it no longer waits on it, and it carries the end the
- * row read back has, so it doesn't show the refused end until it lands.
- */
-export function afterDroppedEnd(m: Mutation, dropped: Mutation, row: BabyRecord): Mutation {
-  if (m.type !== "save" || dropped.type !== "session_action" || dropped.action.action !== "set_end" || !m.base?.after.includes(dropped.id)) return m;
-  return { ...m, base: { ...m.base, after: m.base.after.filter((id) => id !== dropped.id) }, record: { ...m.record, data: withTimerEnd(m.record.data, row) } };
 }
 /** Added once each, oldest first, so one can't hide another. */
 export function withNotice(state: DeviceState, notice: string): DeviceState {

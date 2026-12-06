@@ -65,7 +65,6 @@ import {
   matchesDiaperEdit,
   rejectedAction,
   rejectedNotice,
-  afterDroppedEnd,
   producedRevision,
   retriedSave,
   retryLater,
@@ -741,7 +740,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               await commit((s) => !rereadHeld(s, next.id, row, before) ? s : ({ ...(outcome === "applied" ? s : withNotice(s, rejectedNotice(next, outcome, refusedEnd))),
                 settled: withSettled(s, next.id, outcome === "applied" && row ? { made: producedRevision(next, row) } : {}).settled,
                 records: row ? replaceRecord(s.records, row) : s.records.filter((r) => r.id !== next.record_id),
-                outbox: s.outbox.filter((m) => m.id !== next.id).map((m) => (!row ? m : outcome === "applied" ? advancePending(m, next, row) : afterDroppedEnd(m, next, row))),
+                outbox: s.outbox.filter((m) => m.id !== next.id).map((m) => (row && outcome === "applied" ? advancePending(m, next, row) : m)),
               }));
               continue;
             }

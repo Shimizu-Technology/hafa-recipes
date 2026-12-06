@@ -1437,7 +1437,7 @@ async def set_session_end(db, access, row, body):
         raise HTTPException(409, "This contraction hasn’t stopped")
     if instant(action["at"]) <= row.occurred_at:
         raise HTTPException(422, "A contraction has to end after it starts")
-    replaced = {key: current[key] for key in ("id", "at", "base")} if current else None
+    replaced = {key: current.get(key) for key in ("id", "at", "base")} if current else None
     earlier = [*current.get("earlier", []), replaced][-END_SET_EARLIER:] if current else []
     values = {key: deepcopy(getattr(row, key)) for key in RecordCreate.model_fields}
     values["data"]["end_set"] = {**action, "revision": row.revision + 1, "earlier": earlier}

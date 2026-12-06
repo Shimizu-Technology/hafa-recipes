@@ -441,6 +441,17 @@ describe("a stopped contraction's new end, queued from Edit", () => {
     const gone = { ...state, bootstrap: { ...state.bootstrap!, spaces: [spaces[0]] as any } };
     expect(withNewEnd(gone, save("Strong one"), end)).toBe(gone);
   });
+  it("a queued save of it shows the end this phone has, as the API keeps its own over a saved one", () => {
+    const { created_at: _, updated_at: __, ...row } = timed,
+      theirs = { ...withSessionAction(timed, { id: "theirs", action: "set_end", at: at(70), base: null }), revision: 3 },
+      stale: Mutation = { id: "save", generation: 2, type: "save", files: [], record: { ...row, body: "Strong one", data: { ...row.data, end_at: at(90), end_set: { id: "mine", at: at(90), base: null } } } },
+      shown = pendingRecords({ ...account().state, records: [theirs], outbox: [stale] })[0];
+    expect(shown).toMatchObject({ body: "Strong one", data: { end_at: at(70), end_set: { id: "theirs" } } });
+    // One the timer never touched keeps the end its save gives.
+    const plain = { ...careWrite("contraction", "baby", { end_at: at(60) }, new Date(start)), id: "p", revision: 1, created_at: "", updated_at: "" } as BabyRecord,
+      edit: Mutation = { id: "edit", generation: 2, type: "save", files: [], record: { ...plain, data: { end_at: at(75) } } };
+    expect(pendingRecords({ ...account().state, records: [plain], outbox: [edit] })[0].data.end_at).toBe(at(75));
+  });
   it("Undo takes it off this phone before it goes, and not once it's on its way", async () => {
     const b = account();
     b.state = queued();

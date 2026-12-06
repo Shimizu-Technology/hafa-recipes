@@ -682,6 +682,27 @@ describe("a contraction's new end through the sync loop, with the other phone re
     expect(server.get("c")!.data).toMatchObject({ end_at: at(70), end_set: { id: "theirs" } });
     // Her note was written over a row the other phone changed: kept for her to review, as any edit is.
     expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "save-mine", conflict: true })]);
+    // Theirs is what shows, under the notice that says so, and what Edit would build on next.
+    expect(shown()).toBe(at(70));
+    expect(baby.records.find((r) => r.id === "c")!.data.end_set).toMatchObject({ id: "theirs" });
+  });
+  it("with a note too, a lost answer whose retry comes back with the other phone's newer end shows theirs", async () => {
+    mock.api.sessionAction.mockImplementationOnce(async (id: string, action: SessionAction) => {
+      apply(id, action);
+      apply(id, { id: "theirs", action: "set_end", at: at(70), base: action.id });
+      throw new ApiError("Could not connect. You’re offline.", 0);
+    });
+    await mount(); await flush();
+    await change("mine", 90, null, "Strong one");
+    await later(8600);
+    await later(6000);
+    await act(async () => { await baby.sync(); await settle(); });
+    await flush();
+    expect(mock.api.sessionAction).toHaveBeenCalledTimes(2);
+    expect(server.get("c")!.data).toMatchObject({ end_at: at(70), end_set: { id: "theirs" } });
+    expect(baby.state.outbox.some((m) => m.id === "mine")).toBe(false);
+    expect(shown()).toBe(at(70));
+    expect(baby.records.find((r) => r.id === "c")!.data.end_set).toMatchObject({ id: "theirs" });
   });
   it("refused outright (an API without set_end answers 422), it's dropped with a notice and keeps the end it had", async () => {
     mock.api.sessionAction.mockImplementation(async () => { throw new ApiError("Enter valid details for this entry", 422); });
