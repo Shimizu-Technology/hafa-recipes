@@ -27,7 +27,16 @@ struct BabyTimerActivity: Widget {
           TimerText(state: context.state, ink: ink).font(.title2.weight(.semibold))
         }
         DynamicIslandExpandedRegion(.bottom) {
-          TimerControls(context: context, ink: ink)
+          // Overdue: Switch and Stop are gone, as on the Lock Screen, so say where to finish it.
+          if stillFeeding(context) {
+            Text(BabyTimerWords.staleHint)
+              .font(.subheadline)
+              .foregroundStyle(ink.muted)
+              .lineLimit(1)
+              .minimumScaleFactor(0.7)
+          } else {
+            TimerControls(context: context, ink: ink)
+          }
         }
       } compactLeading: {
         Text(String(BabyTimerWords.side(context.state.side).prefix(1)))

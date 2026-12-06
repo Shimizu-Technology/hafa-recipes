@@ -100,8 +100,9 @@ public final class HafaBabyCareModule: Module {
       return dropped
     }
     Function("clearSession") {
-      // Sign-out and erase end every feed timer at once (design section 3), whatever the store does next.
-      Task { await BabyTimerActivities.endAll() }
+      // Sign-out and erase end every feed timer at once (design section 3). The store is cleared first, so a reconcile
+      // resuming meanwhile finds no session and starts nothing; the cards end after, whether or not the clear succeeded.
+      defer { Task { await BabyTimerActivities.endAll() } }
       try BabyCareStore.shared.clearSession()
       WidgetCenter.shared.reloadAllTimelines()
     }

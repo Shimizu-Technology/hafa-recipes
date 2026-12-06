@@ -253,14 +253,20 @@ enum BabyTimerTaps {
     let now = Date()
     // A newer tap's Undo is still open: its own afterHold settles it.
     if current.undoOpen(at: now) { return }
-    let taps = (try? store.feedTaps()) ?? []
+    let read = try? store.feedTaps(), taps = read ?? []
     if current.endedAt != nil {
-      // The Stop is still queued (offline): the card stays, stopped, saying so, rather than ending as if it went. The
-      // app's reconcile ends it once the Stop has gone, or puts the feed back if the API refused it.
-      guard BabyTimerPlan.stopPending(taps, recordId: recordId) else { return await BabyTimerActivities.end(recordId, final: current) }
-      current.undo = nil
-      current.note = waiting
-      return await BabyTimerActivities.update(recordId, current)
+      // Still queued (offline): the card stays stopped, saying so, and the app's reconcile ends it once the Stop goes.
+      // Refused by the API while the fresh snapshot still shows the feed running: the card runs again. A queue that
+      // couldn't be read decides nothing. Otherwise it ends.
+      switch BabyTimerPlan.afterStop(read, recordId: recordId, fetched: fetched, snapshot: state?.snapshot) {
+      case nil: return
+      case .end?: return await BabyTimerActivities.end(recordId, final: current)
+      case .restore?: return await BabyTimerActivities.update(recordId, current.running())
+      case .wait?:
+        current.undo = nil
+        current.note = waiting
+        return await BabyTimerActivities.update(recordId, current)
+      }
     }
     let note = state?.requiresReconnect == true ? reconnect : current.note
     if current.undo != nil || current.note != note {

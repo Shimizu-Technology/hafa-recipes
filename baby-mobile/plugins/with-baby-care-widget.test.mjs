@@ -241,7 +241,8 @@ describe("Håfa Baby care widget target", () => {
     // ActivityKit isn't in the harness, so this is checked in the source: read before the actor hop, an intent landing in
     // between would have its Undo card overwritten or its new card ended.
     const activities = readFileSync(sourcePath("BabyTimerActivities.swift"), "utf8"), module = readFileSync(join(moduleRoot, "ios", "HafaBabyCareModule.swift"), "utf8");
-    const reconcile = activities.slice(activities.indexOf("static func reconcile("), activities.indexOf("return started"));
+    const reconcile = activities.slice(activities.indexOf("static func reconcile("), activities.indexOf("return done", activities.indexOf("static func reconcile(")));
+    expect(reconcile.length).toBeGreaterThan(200);
     expect(activities).toMatch(/@BabyTimerActor\s+enum BabyTimerActivities/);
     expect(reconcile.indexOf("store.feedTaps()")).toBeGreaterThan(-1);
     expect(reconcile.indexOf("store.feedTaps()")).toBeLessThan(reconcile.indexOf("live()"));
@@ -253,13 +254,22 @@ describe("Håfa Baby care widget target", () => {
     expect(reconcile).toMatch(/BabyTimerPlan\.revoked\(try\? store\.state\(\)\)\s*\{\s*await endAll\(\)/);
     expect(reconcile.indexOf("BabyTimerPlan.startable(attributes")).toBeLessThan(reconcile.indexOf("await start(attributes"));
     expect(reconcile).toContain("!BabyTimerPlan.blocked(current: current, feeds: desired.feeds, keep: keep)");
+    // A revoked token ends the cards, and only counts as done when the app asked for none.
+    expect(reconcile).toMatch(/await endAll\(\)[\s\S]*return desired\.feeds\.isEmpty/);
+    // Sign-out clears the store before ending the cards, so a reconcile resuming in between finds no session.
+    const clear = module.slice(module.indexOf('Function("clearSession")'));
+    expect(clear).toMatch(/defer \{ Task \{ await BabyTimerActivities\.endAll\(\) \} \}\s*try BabyCareStore\.shared\.clearSession\(\)/);
+    // settle decides a stopped card with afterStop; the expanded Island shows where to finish an overdue feed.
+    expect(readFileSync(sourcePath("TimerIntents.swift"), "utf8")).toContain("switch BabyTimerPlan.afterStop(read, recordId: recordId, fetched: fetched, snapshot: state?.snapshot)");
+    const island = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8");
+    expect(island.slice(island.indexOf("DynamicIslandExpandedRegion(.bottom)"), island.indexOf("compactLeading"))).toMatch(/if stillFeeding\(context\) \{\s*Text\(BabyTimerWords\.staleHint\)/);
     // Every end shows the final card without a stale note or Undo.
     const end = activities.slice(activities.indexOf("static func end("), activities.indexOf("static func endAll("));
     expect(end).toMatch(/\)\.finished\(\)/);
     // The app's flush ends the cards on a revoked token too, not only an intent's settle; and settle keeps a queued Stop.
     expect(module.slice(module.indexOf('AsyncFunction("flushPending")'), module.indexOf('Function("purgeSpace")'))).toContain("BabyTimerActivities.endAll()");
     const intents = readFileSync(sourcePath("TimerIntents.swift"), "utf8");
-    expect(intents).toMatch(/guard BabyTimerPlan\.stopPending\(taps, recordId: recordId\) else \{ return await BabyTimerActivities\.end/);
+    expect(intents).toMatch(/case \.end\?: return await BabyTimerActivities\.end\(recordId, final: current\)/);
     expect(intents).toContain("await BabyTimerTaps.start(expected: binding)");
     expect(readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8")).toContain("StartFeedIntent(binding: glance.binding)");
   });

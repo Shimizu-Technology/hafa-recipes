@@ -288,6 +288,35 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     if (evicted) await env.revoke(await installation()).catch(() => undefined);
   }
 
+  /**
+   * After every change to her rows (a feed started, switched or finished here, or a sync): this phone's feed Live
+   * Activities follow (M4). One at a time on their own queue, and taken at the epoch it was asked in: nothing after
+   * sign-out or an erase, checked again after each wait, so a late call can't bring one back. A card the system
+   * wouldn't start (the app not in front, say) is asked for again on the next call. A card for a baby the native session
+   * isn't set up for yet waits; the publish queues another call once it has set the session up.
+   */
+  function queueActivities(state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) {
+    if (!native.nativeCareAvailable || retired || !owner) return Promise.resolve();
+    const at = epoch, live = () => !retired && epoch === at;
+    const next = activityChain.catch(() => undefined).then(async () => {
+      if (!live()) return;
+      const showChildName = (await env.secret.getItemAsync(nameKey)) === "on";
+      if (!live()) return;
+      const desired = feedActivities(state, rows, { owner, now: clock(), showChildName }), sent = JSON.stringify(desired);
+      // A card for a baby the native session isn't set up for yet (the widget moving to another baby, as the publish
+      // waits for): its Switch and Stop would be refused, so it waits. A revoked session goes through, so its cards end.
+      const card = desired.feeds[0], session = native.careSessionState();
+      const revoked = !!session?.requires_reconnect && !session.has_snapshot;
+      if (card && !revoked && !(session?.has_token && sameBinding(session, card))) return;
+      if (sent === activitiesSent) return;
+      activitiesSent = sent;
+      const started = await native.reconcileFeedActivities(desired).catch(() => false);
+      if (!started && activitiesSent === sent) activitiesSent = "";
+    });
+    activityChain = next;
+    return next.catch(() => undefined);
+  }
+
   async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null, started: number) {
     const live = () => !retired && epoch === started && alive();
     // Before any early return: nothing of another account's survives a sync by this one, however that sync ends.
@@ -356,6 +385,8 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         return;
       }
       configured++;
+      // The session is this baby's now: a card that waited for it goes (a twin switch, a sign-in, a renewal after a 401).
+      if (live()) void queueActivities(state, rows, owner);
       // Just written: the same content isn't published again inside republishAfter.
       published = { content: contentKey, at: now.getTime() };
       await writeSaved({ token: { ...binding, credential_id: issued.credential_id, expires_at: issued.expires_at } });
@@ -444,32 +475,8 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       return Promise.race([native.flushCareTaps(owner).catch(() => null), new Promise<null>((done) => { timer = setTimeout(() => done(null), flushWait); })])
         .finally(() => clearTimeout(timer));
     },
-    /**
-     * After every change to her rows (a feed started, switched or finished here, or a sync): this phone's feed Live
-     * Activities follow (M4). One at a time on their own queue, and taken at the epoch it was asked in: nothing after
-     * sign-out or an erase, checked again after each wait, so a late call can't bring one back. A card the system
-     * wouldn't start (the app not in front, say) is asked for again on the next call.
-     */
-    activities(state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) {
-      if (!native.nativeCareAvailable || retired || !owner) return Promise.resolve();
-      const at = epoch, live = () => !retired && epoch === at;
-      const next = activityChain.catch(() => undefined).then(async () => {
-        if (!live()) return;
-        const showChildName = (await env.secret.getItemAsync(nameKey)) === "on";
-        if (!live()) return;
-        const desired = feedActivities(state, rows, { owner, now: clock(), showChildName }), sent = JSON.stringify(desired);
-        // A card for a baby the native session isn't set up for yet (the widget moving to another baby, as the publish
-        // above waits for): its Switch and Stop would be refused. It's drawn once the session has moved.
-        const card = desired.feeds[0], session = native.careSessionState();
-        if (card && !(session?.has_token && sameBinding(session, card))) return;
-        if (sent === activitiesSent) return;
-        activitiesSent = sent;
-        const started = await native.reconcileFeedActivities(desired).catch(() => false);
-        if (!started && activitiesSent === sent) activitiesSent = "";
-      });
-      activityChain = next;
-      return next.catch(() => undefined);
-    },
+    /** After every change to her rows: see `queueActivities`. */
+    activities: (state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) => queueActivities(state, rows, owner),
     /**
      * A Stop from the widget or Lock Screen for this feed, queued or just sent: the app's Done and Switch check it. Null
      * when the queue couldn't be read; false without the module or once signed out.

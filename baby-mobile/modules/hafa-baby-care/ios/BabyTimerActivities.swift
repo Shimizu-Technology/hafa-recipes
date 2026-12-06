@@ -100,7 +100,8 @@ enum BabyTimerActivities {
     guard let taps = try? store.feedTaps() else { return false }
     if BabyTimerPlan.revoked(try? store.state()) {
       await endAll()
-      return true
+      // Done only if the app asked for no cards: otherwise its list wasn't applied, and it's sent again later.
+      return desired.feeds.isEmpty
     }
     let current = Dictionary(live().map { ($0.attributes.recordId, $0.content.state) }, uniquingKeysWith: { first, _ in first })
     let keep = BabyTimerPlan.held(taps: taps, feeds: desired.feeds, known: desired.known)

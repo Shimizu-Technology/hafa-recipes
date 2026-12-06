@@ -620,6 +620,23 @@ struct BabyTimerTests {
       unnamed.childLabel = ""
       try check(steps == [.update("a", unnamed)], "only the name changes on a kept card")
       try check(BabyTimerPlan.plan(current: ["a": unnamed], feeds: wanted, keep: ["a"]).isEmpty, "and nothing once it matches")
+      // After a Stop's hold: wait while it's queued, end once it went, run again if the API refused it and a fresh
+      // snapshot still shows the feed, and decide nothing on an unreadable queue.
+      let running = try store("after-stop", snapshot(running: #"{"record_id":"a","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#))
+      let shown = try running.state().snapshot, stopped = try store("after-stop-gone").state().snapshot
+      let sentStop = BabyTimerTap(recordId: "a", actionId: "f", action: "finish", queued: false)
+      try check(BabyTimerPlan.afterStop(nil, recordId: "a", fetched: true, snapshot: shown) == nil, "unreadable queue: nothing decided")
+      try check(BabyTimerPlan.afterStop([queuedStop], recordId: "a", fetched: false, snapshot: shown) == .wait, "queued: wait")
+      try check(BabyTimerPlan.afterStop([sentStop], recordId: "a", fetched: true, snapshot: shown) == .end, "accepted: end, even if the snapshot still lists it")
+      try check(BabyTimerPlan.afterStop([sentStop], recordId: "a", fetched: false, snapshot: shown) == .end, "accepted, snapshot fetch failed: end")
+      try check(BabyTimerPlan.afterStop([], recordId: "a", fetched: true, snapshot: shown) == .restore, "refused and still running on a fresh snapshot: run again")
+      try check(BabyTimerPlan.afterStop([], recordId: "a", fetched: false, snapshot: shown) == .end
+                && BabyTimerPlan.afterStop([], recordId: "a", fetched: true, snapshot: stopped) == .end, "refused but not shown running, or no fresh snapshot: end")
+      let stoppedCard = moved.ended(at: at("2026-12-06T03:10:00Z")).undoable("t", action: "finish", until: Date(), before: moved)
+      try check(stoppedCard.running() == moved, "running again is the card from before the Stop")
+      var bare = moved.ended(at: at("2026-12-06T03:10:00Z"))
+      bare.note = "Waiting to sync"
+      try check(bare.running().endedAt == nil && bare.running().note == nil && bare.running().side == moved.side, "and without its Undo, the same side going on")
       try check(BabyTimerWords.islandHeading(s, stale: true, undoOpen: false) == "Still feeding?" && BabyTimerWords.islandHeading(s, stale: false, undoOpen: false) == "Left side",
                 "the expanded Island says Still feeding? when overdue")
     }

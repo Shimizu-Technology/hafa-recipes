@@ -592,6 +592,24 @@ describe("the feed Live Activity (M4)", () => {
     await widget.activities(twins("twin"), [...rows, twinRunning], "leon");
     expect(vi.mocked(native.reconcileFeedActivities).mock.calls.map(([sent]) => sent.feeds.map((one) => one.record_id))).toEqual([["t3"]]);
   });
+  it("queues the reconcile from the publish itself, not only on the next change", async () => {
+    const twins = state({ children: [{ id: "twin", name: "Ana", revision: 1, space_id: "family", generation: 4, birth_date: "2026-11-20" }] }, "twin");
+    const twinRunning = row("t3", "feeding", "2026-12-06T03:07:00Z", { method: "breast", side: "right", state: "running",
+      actions: [{ id: "d1", action: "start", at: "2026-12-06T03:07:00Z", side: "right" }] }, { child_id: "twin" });
+    const { native } = fakeNative({ session: liveSession(binding) });
+    const { widget } = fixture(native);
+    await widget.publish(twins, [...rows, twinRunning], "leon", alive, now);
+    // Let the queued reconcile run; no activities() call is made here.
+    await new Promise((done) => setTimeout(done, 0));
+    expect(vi.mocked(native.reconcileFeedActivities).mock.calls.map(([sent]) => sent.feeds.map((one) => one.record_id))).toEqual([["t3"]]);
+  });
+  it("lets a revoked session through, so its cards end rather than wait for a session that won't come", async () => {
+    const revoked: CareSessionState = { ...liveSession(binding), has_token: false, requires_reconnect: true, has_snapshot: false };
+    const { native } = fakeNative({ session: revoked });
+    const { widget } = fixture(native);
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(1);
+  });
   it("lets the app's Done and Switch know when the Lock Screen's taps can't be read, rather than saying no Stop", () => {
     const { native } = fakeNative({ session: liveSession(binding) });
     const { widget } = fixture(native);

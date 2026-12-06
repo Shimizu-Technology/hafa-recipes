@@ -110,6 +110,15 @@ struct BabyTimerAttributes: Codable, Hashable {
       return next
     }
 
+    /// Running again after a Stop the API refused: as before the Stop if the card still has it, else the same side going on.
+    func running() -> ContentState {
+      if undo != nil { return restored() }
+      var next = self
+      next.endedAt = nil
+      next.note = nil
+      return next
+    }
+
     /// Undo still offered at `date`.
     func undoOpen(at date: Date) -> Bool { undo.map { date < $0.until } ?? false }
   }
@@ -224,6 +233,25 @@ enum BabyTimerPlan: Equatable {
 
   /// The API revoked the token (a 401: the family may be gone), so the cards go. A 403 or a network failure isn't this.
   static func revoked(_ state: BabyCareState?) -> Bool { state.map { $0.requiresReconnect && $0.snapshot == nil } ?? false }
+
+  /// What a stopped card does once its hold is over.
+  enum AfterStop: Equatable {
+    /// The Stop went (or nothing says the feed still runs): the card ends.
+    case end
+    /// The Stop is still queued (offline): the card stays stopped, saying it's waiting.
+    case wait
+    /// The API refused the Stop and a fresh snapshot still shows the feed running: the card runs again.
+    case restore
+  }
+
+  /// `taps` nil is a queue that couldn't be read: nothing is decided, and the card stays as it is.
+  static func afterStop(_ taps: [BabyTimerTap]?, recordId: String, fetched: Bool, snapshot: BabyCareSnapshot?) -> AfterStop? {
+    guard let taps else { return nil }
+    if stopPending(taps, recordId: recordId) { return .wait }
+    if taps.contains(where: { $0.recordId == recordId && $0.action == "finish" && !$0.queued }) { return .end }
+    if fetched, snapshot?.running.contains(where: { $0.recordId == recordId }) == true { return .restore }
+    return .end
+  }
 
   /// A Stop for the record is still queued here: it hasn't reached the API yet.
   static func stopPending(_ taps: [BabyTimerTap], recordId: String) -> Bool {
