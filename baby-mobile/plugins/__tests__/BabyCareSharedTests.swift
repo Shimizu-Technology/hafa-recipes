@@ -49,6 +49,8 @@ func snapshotJSON(space: String = "space-a", child: String = "child-a", generati
   """.utf8)
 }
 
+let owner = "leon", installation = "install-1"
+
 func diaperBody(_ id: String = UUID().uuidString.lowercased()) -> BabyCareJSON {
   .object(["id": .string(id), "kind": .string("diaper"), "occurred_at": .string("2026-12-06T03:12:00Z"), "data": .object(["type": .string("wet")])])
 }
@@ -60,7 +62,8 @@ struct BabyCareSharedTests {
     if args.count > 2 {
       // A child process: the app or the extension, on the same App Group folder.
       let root = URL(fileURLWithPath: args[2]), store = BabyCareStore(directory: root, tokens: FileTokens(root))
-      let client = BabyCareSyncClient(store: store, transport: fakeServer(root, delay: args[1] == "flush" ? 2000 : 0))
+      let delay: useconds_t = args[1] == "flush" ? 2000 : args[1] == "flush-slow" ? 1_500_000 : 0
+      let client = BabyCareSyncClient(store: store, transport: fakeServer(root, delay: delay))
       switch args[1] {
       case "enqueue":
         for _ in 0..<Int(args[3])! { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()) }
@@ -70,7 +73,7 @@ struct BabyCareSharedTests {
       case "crash-after-send":
         await client.setHooks(afterClaim: nil, afterSend: { _ in exit(0) })
         _ = await client.flushPending()
-      case "flush":
+      case "flush", "flush-slow":
         _ = await client.flushPending()
       default: exit(3)
       }
@@ -89,7 +92,7 @@ struct BabyCareSharedTests {
       let root = folder.appendingPathComponent(name)
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
       let store = BabyCareStore(directory: root, tokens: FileTokens(root))
-      if configured { try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON()) }
+      if configured { try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation) }
       return (root, store)
     }
     func run(_ mode: String, _ root: URL, _ extra: [String] = []) throws -> Process {
@@ -104,13 +107,17 @@ struct BabyCareSharedTests {
       child.waitUntilExit()
       try check(child.terminationStatus == 0, "\(mode) exited cleanly")
     }
-    let later: @Sendable () -> Date = { Date().addingTimeInterval(BabyCareShared.claimLease + 1) }
+    let later: @Sendable () -> BabyCareInstant = {
+      var instant = BabyCareInstant.now()
+      instant.uptime += BabyCareShared.claimLease + 1
+      return instant
+    }
 
     do {
       // Only what the design allows reaches the file the Lock Screen reads.
       let (root, store) = try fixture("privacy", configured: false)
       try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test",
-                          snapshot: snapshotJSON(label: "Mia Rose", extra: #","notes":"fussy","child_name":"Mia Rose""#))
+                          snapshot: snapshotJSON(label: "Mia Rose", extra: #","notes":"fussy","child_name":"Mia Rose""#), owner: owner, installation: installation)
       let text = try String(contentsOf: root.appendingPathComponent(BabyCareShared.stateFile), encoding: .utf8)
       for word in ["fussy", "sleepy", "yellow", "Kami", "Mia", "\"child_name\"", "notes", "color"] {
         try check(!text.contains(word), "the snapshot file holds no \(word)")
@@ -121,7 +128,7 @@ struct BabyCareSharedTests {
       try check(saved.running[0].segments?.last?.startedAt == "2026-12-06T03:11:00Z", "the newest segments are the ones kept")
       try check(saved.today.diapers.map(\.type) == ["both", "wet"] && saved.today.wet == 2, "diaper types and counts")
       try check(saved.lastFeed?.durationMinutes == 12 && saved.nextSide == "right", "last feed and next side")
-      try store.publish(snapshotJSON(showName: true, label: "Mia Rose"))
+      try store.publish(snapshotJSON(showName: true, label: "Mia Rose"), owner: owner, installation: installation)
       try check(try store.state().snapshot?.childLabel == "Mia" && store.state().session?.showChildName == true,
                 "the first name only, once the setting is on")
       let mode = (try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(BabyCareShared.stateFile).path)[.posixPermissions] as? NSNumber)?.intValue
@@ -132,17 +139,17 @@ struct BabyCareSharedTests {
       // One snapshot for the app and the extension, and never one for another binding than the token's.
       let (root, store) = try fixture("binding")
       let extensionStore = BabyCareStore(directory: root, tokens: FileTokens(root))
-      try store.publish(snapshotJSON(generation: 1).replacing(Data("\"next_side\":\"right\"".utf8), with: Data("\"next_side\":\"left\"".utf8)))
+      try store.publish(snapshotJSON(generation: 1).replacing(Data("\"next_side\":\"right\"".utf8), with: Data("\"next_side\":\"left\"".utf8)), owner: owner, installation: installation)
       try check(try extensionStore.state().snapshot?.nextSide == "left", "the extension reads what the app published")
       for (label, data) in [("space", snapshotJSON(space: "space-b")), ("child", snapshotJSON(child: "child-b")), ("generation", snapshotJSON(generation: 2))] {
-        do { try extensionStore.publish(data); try check(false, "another \(label) is refused") }
+        do { try extensionStore.publish(data, owner: owner, installation: installation); try check(false, "another \(label) is refused") }
         catch BabyCareError.wrongBinding { count += 1 }
       }
-      do { try store.publish(Data("{\"space_id\":\"space-a\"}".utf8)); try check(false, "a malformed snapshot is refused") }
+      do { try store.publish(Data("{\"space_id\":\"space-a\"}".utf8), owner: owner, installation: installation); try check(false, "a malformed snapshot is refused") }
       catch BabyCareError.invalidSnapshot { count += 1 }
-      do { try store.configure(token: "t", apiBaseURL: "http://api.example.test", snapshot: snapshotJSON()); try check(false, "plain HTTP is refused") }
+      do { try store.configure(token: "t", apiBaseURL: "http://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation); try check(false, "plain HTTP is refused") }
       catch BabyCareError.invalidBaseURL { count += 1 }
-      try store.configure(token: "t", apiBaseURL: "http://192.168.1.20:8000", snapshot: snapshotJSON())
+      try store.configure(token: "t", apiBaseURL: "http://192.168.1.20:8000", snapshot: snapshotJSON(), owner: owner, installation: installation)
       let (_, unconfigured) = try fixture("binding-none", configured: false)
       do { try unconfigured.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap without a token") }
       catch BabyCareError.wrongBinding { count += 1 }
@@ -219,13 +226,15 @@ struct BabyCareSharedTests {
     }
 
     do {
-      // A revoked token takes the token and the snapshot at once; the taps wait for the app.
+      // A revoked token takes the token, the snapshot and that session's taps at once.
       let (root, store) = try fixture("revoked")
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
       try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
       let result = await BabyCareSyncClient(store: store, transport: fakeServer(root, status: 401)).flushPending()
       let state = try store.state()
       try check(result.reconnect && state.requiresReconnect && state.snapshot == nil, "reconnect, and no snapshot left")
-      try check(store.tokens.read() == nil && (try store.pending()).count == 1, "no token, and the tap kept")
+      try check(store.tokens.read() == nil && (try store.pending()).isEmpty, "no token, and that session's taps dropped")
+      try check(serverLog(root).count == 1, "nothing more sent after the 401")
       // A 403 is a role without the scope: the token isn't revoked.
       let (root2, store2) = try fixture("forbidden")
       try store2.enqueue(kind: .log, recordId: nil, body: diaperBody())
@@ -244,12 +253,12 @@ struct BabyCareSharedTests {
       // Losing a family or a generation (#908, #920): its taps go, and the token and snapshot if they were for it.
       let (root, store) = try fixture("purge")
       try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
-      try store.configure(token: "hfbc_v1.two.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(space: "space-b"))
+      try store.configure(token: "hfbc_v1.two.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(space: "space-b"), owner: owner, installation: installation)
       try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
       try check(try store.purge(spaceId: "space-a", keepGeneration: nil) == 1, "space A's tap dropped")
       try check(try store.pending().map(\.spaceId) == ["space-b"] && store.tokens.read() != nil && (try store.state().snapshot) != nil,
                 "space B's tap, token and snapshot stay")
-      try store.configure(token: "hfbc_v1.three.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(space: "space-b", generation: 2))
+      try store.configure(token: "hfbc_v1.three.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(space: "space-b", generation: 2), owner: owner, installation: installation)
       try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
       try check(try store.purge(spaceId: "space-b", keepGeneration: 2) == 1, "the old generation's tap dropped")
       try check(try store.pending().map(\.generation) == [2] && store.tokens.read() != nil, "the live generation's tap and token stay")
@@ -264,6 +273,145 @@ struct BabyCareSharedTests {
       let first = try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
       let second = try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
       try check(try store.discard([first.id, "unknown"]) == 1 && store.pending().map(\.id) == [second.id], "one discarded, one kept")
+    }
+
+    do {
+      // A signs out and B signs in while A's sender is paused just after its claim: A's tap goes with A's token, read
+      // with the claim, and never with B's.
+      let (root, store) = try fixture("identity-paused")
+      let tap = try store.enqueue(kind: .log, recordId: nil, body: diaperBody("a-tap"))
+      let client = BabyCareSyncClient(store: store, transport: fakeServer(root))
+      await client.setHooks(afterClaim: { _ in
+        let other = BabyCareStore(directory: root, tokens: FileTokens(root))
+        try? other.clearSession()
+        try? other.configure(token: "hfbc_v1.bee.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: "bee", installation: installation)
+      }, afterSend: nil)
+      _ = await client.flushPending()
+      try check(!serverLog(root).contains { $0.contains("hfbc_v1.bee.secret") }, "B's token never carries A's tap")
+      try check(serverLog(root) == ["POST /api/v1/baby/care/records a-tap Bearer hfbc_v1.one.secret"], "it went with A's own token")
+      try check(!(try store.pending()).contains { $0.id == tap.id }, "and isn't left for B")
+    }
+
+    do {
+      // B signs in over A's session without a sign-out in between (a crash mid sign-out): A's taps are dropped, not sent.
+      let (root, store) = try fixture("identity-replaced")
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("a-tap"))
+      try store.configure(token: "hfbc_v1.bee.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: "bee", installation: installation)
+      let beeTap = try store.enqueue(kind: .log, recordId: nil, body: diaperBody("b-tap"))
+      _ = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending()
+      try check(serverLog(root) == ["POST /api/v1/baby/care/records b-tap Bearer hfbc_v1.bee.secret"], "only B's own tap, with B's token")
+      try check((try store.pending()).isEmpty && beeTap.identity.owner == "bee", "A's tap dropped")
+      // Another installation is another session too, and a renewal for the same account and installation isn't.
+      let session = try store.state().session!.identity.session
+      try store.configure(token: "hfbc_v1.bee2.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: "bee", installation: installation)
+      try check(try store.state().session!.identity.session == session, "a renewal keeps the session")
+      try store.configure(token: "hfbc_v1.bee3.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: "bee", installation: "install-2")
+      try check(try store.state().session!.identity.session != session, "another installation starts a new one")
+      // A token in the Keychain that isn't this session's is never used.
+      let renewed = try store.enqueue(kind: .log, recordId: nil, body: diaperBody("c-tap"))
+      try FileTokens(root).write("hfbc_v1.stranger.secret")
+      let stranger = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending()
+      try check(stranger.reconnect && stranger.sent == 0 && (try store.pending()).map(\.id) == [renewed.id], "a stranger token sends nothing")
+      // The app's publish must be this account's and installation's.
+      do { try store.publish(snapshotJSON(), owner: "leon", installation: "install-2"); try check(false, "another owner's publish is refused") }
+      catch BabyCareError.wrongBinding { count += 1 }
+    }
+
+    do {
+      // A slow feed start in one sender and a switch behind it: the second sender sends nothing while the start is out,
+      // and both reach the server in order.
+      let (root, store) = try fixture("fifo")
+      let start = try store.enqueue(kind: .log, recordId: nil, body: diaperBody("start"))
+      try store.enqueue(kind: .feedAction, recordId: "start", body: .object(["id": .string("switch"), "action": .string("switch"), "at": .string("2026-12-06T03:13:00Z"), "side": .string("right")]))
+      let slow = try run("flush-slow", root)
+      var waited = 0
+      while (try store.pending().first { $0.id == start.id }?.claim) == nil && waited < 500 { usleep(10_000); waited += 1 }
+      let second = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending()
+      try check(second.sent == 0 && serverLog(root).isEmpty, "the switch waits behind the start in flight")
+      slow.waitUntilExit()
+      try check(sentIDs(root) == ["start", "switch"], "both applied, start first (got \(sentIDs(root)))")
+      try check((try store.pending()).isEmpty, "nothing left")
+    }
+
+    do {
+      // The lease runs on this boot's clock: moving the wall clock a day either way changes nothing; uptime or a reboot does.
+      let (root, store) = try fixture("lease")
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("leased"))
+      let claimed = BabyCareInstant(date: Date(), boot: "boot-1", uptime: 100)
+      guard case .tap = try store.claimNext(claim: "crashed", now: claimed) else { return try check(false, "claimed") }
+      func flush(_ instant: BabyCareInstant) async -> Int {
+        await BabyCareSyncClient(store: store, transport: fakeServer(root), now: { instant }).flushPending().sent
+      }
+      // A sender whose clock was read before another took the claim still sees it as held.
+      let stale = await flush(BabyCareInstant(date: claimed.date, boot: "boot-1", uptime: 90))
+      try check(stale == 0, "a claim newer than the sender's clock is held")
+      let ahead = await flush(BabyCareInstant(date: claimed.date.addingTimeInterval(86_400), boot: "boot-1", uptime: 110))
+      try check(ahead == 0, "a wall clock a day ahead doesn't lapse it")
+      let held = await flush(BabyCareInstant(date: claimed.date.addingTimeInterval(-86_400), boot: "boot-1", uptime: 159))
+      try check(held == 0, "still held 59 s of uptime later")
+      let lapsed = await flush(BabyCareInstant(date: claimed.date.addingTimeInterval(-86_400), boot: "boot-1", uptime: 161))
+      try check(lapsed == 1, "lapsed after the lease, a wall clock set back or not")
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("rebooted"))
+      guard case .tap = try store.claimNext(claim: "crashed", now: claimed) else { return try check(false, "claimed again") }
+      let rebooted = await flush(BabyCareInstant(date: claimed.date, boot: "boot-2", uptime: 5))
+      try check(rebooted == 1, "a reboot lapses it")
+      try check(!BabyCareShared.bootSession().isEmpty, "this machine has a boot session")
+    }
+
+    do {
+      // Protection is set and checked on an empty temporary file before anything is written, and a failure replaces nothing.
+      final class Recording: BabyCareFileProtector {
+        var seen: [(Int, Int)] = []
+        let fail: Bool
+        init(fail: Bool) { self.fail = fail }
+        func protect(_ url: URL) throws {
+          let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+          seen.append(((attributes[.posixPermissions] as? NSNumber)?.intValue ?? -1, (attributes[.size] as? NSNumber)?.intValue ?? -1))
+          if fail { throw BabyCareError.unprotected }
+          try BabyCareStandardProtector().protect(url)
+        }
+      }
+      let (root, _) = try fixture("protect", configured: false)
+      let recording = Recording(fail: false)
+      let store = BabyCareStore(directory: root, tokens: FileTokens(root), protector: recording)
+      try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("kept"))
+      try check(!recording.seen.isEmpty && recording.seen.allSatisfy { $0 == (0o600, 0) }, "each file is 0600 and empty when protected: \(recording.seen)")
+      let stateURL = root.appendingPathComponent(BabyCareShared.stateFile), pendingURL = root.appendingPathComponent(BabyCareShared.pendingFile)
+      let (stateBefore, pendingBefore) = (try Data(contentsOf: stateURL), try Data(contentsOf: pendingURL))
+      let failing = BabyCareStore(directory: root, tokens: FileTokens(root), protector: Recording(fail: true))
+      do { try failing.publish(snapshotJSON(showName: true, label: "Mia"), owner: owner, installation: installation); try check(false, "an unprotected publish fails") }
+      catch BabyCareError.unprotected { count += 1 }
+      do { try failing.enqueue(kind: .log, recordId: nil, body: diaperBody("lost")); try check(false, "an unprotected tap fails") }
+      catch BabyCareError.unprotected { count += 1 }
+      try check(try Data(contentsOf: stateURL) == stateBefore && Data(contentsOf: pendingURL) == pendingBefore, "the old files are untouched")
+      try check(try FileManager.default.contentsOfDirectory(atPath: root.path).allSatisfy { !$0.hasSuffix(".tmp") }, "no temporary file left behind")
+    }
+
+    do {
+      // She turned the name off while the extension's fetch, asked with the name, was out: the answer lands without it.
+      let (root, store) = try fixture("name-opt-out", configured: false)
+      try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(showName: true, label: "Mia Rose"), owner: owner, installation: installation)
+      let client = BabyCareSyncClient(store: store, transport: { request in
+        let app = BabyCareStore(directory: root, tokens: FileTokens(root))
+        try app.publish(snapshotJSON(showName: false), owner: owner, installation: installation)
+        let asked = request.url?.query ?? ""
+        return (snapshotJSON(showName: asked.contains("show_child_name=true"), label: "Mia Rose"),
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+      })
+      let written = await client.refreshSnapshot()
+      try check(written, "the fetch is written")
+      let saved = try store.state().snapshot!
+      try check(saved.childLabel == "" && !saved.showChildName && store.state().session?.showChildName == false, "the opt-out wins")
+      try check(saved.accessConfirmedAt == saved.asOf, "an accepted fetch confirms access")
+      // A fetch whose session changed while it was out is refused.
+      let swapped = BabyCareSyncClient(store: store, transport: { request in
+        try BabyCareStore(directory: root, tokens: FileTokens(root)).configure(token: "hfbc_v1.bee.secret", apiBaseURL: "https://api.example.test",
+                                                                               snapshot: snapshotJSON(), owner: "bee", installation: installation)
+        return (snapshotJSON(), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+      })
+      let swappedWritten = await swapped.refreshSnapshot()
+      try check(!swappedWritten, "another session's answer isn't written")
     }
 
     do {

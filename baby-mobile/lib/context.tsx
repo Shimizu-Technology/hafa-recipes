@@ -487,9 +487,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
     busy.current = true;
     setSyncing(true);
     let restoreAfterSync = false;
+    // Set once this pass's bootstrap answered and merged: only then do the widgets learn anything from it.
+    let confirmedAt: Date | null = null;
     try {
       const latest = await api.bootstrap();
       if (!(await mergeBootstrap(latest))) return;
+      confirmedAt = new Date();
       if (alive.current) setError("");
       if (latest.active === false) return;
       if (latest.reminders?.push) {
@@ -891,9 +894,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
           if (current()) setError(messageFor(e));
         }
       }
-      // Whatever this pass merged, a family lost or a generation moved on included, the widgets follow it.
-      if (current() && !closing.current && !reauthenticating.current && storageReady.current)
-        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current, () => current() && !closing.current);
+      // Whatever this pass merged, a family lost or a generation moved on included, the widgets follow it. A pass whose
+      // bootstrap failed publishes nothing from the cache, and the widget's snapshot ages out instead.
+      if (confirmedAt && current() && !closing.current && !reauthenticating.current && storageReady.current)
+        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current, () => current() && !closing.current, confirmedAt);
       busy.current = false;
       if (alive.current) setSyncing(false);
       // Come back for anything still inside its Undo window, not only on the next 15-second pass.
@@ -968,20 +972,21 @@ export function BabyProvider({ children }: PropsWithChildren) {
       } finally {
         initializing.current = false;
       }
-      // What the extension queued goes before the first sync reads the rows back.
-      await care.current.flush();
+      // What the extension queued goes before the first sync reads the rows back. Offline, nothing waits on it.
+      await care.current.flush(onlineRef.current);
       await funcs.current.sync();
     };
     initializer.current = initialize;
     void initialize();
     const app = AppState.addEventListener("change", (status) => {
-      if (status === "active") void care.current.flush().then(() => funcs.current.sync());
+      if (status === "active") void care.current.flush(onlineRef.current).then(() => funcs.current.sync());
     });
     const net = NetInfo.addEventListener((network) => {
       const on = network.isConnected !== false && network.isInternetReachable !== false;
       onlineRef.current = on;
       setOnline(on);
-      if (on) void funcs.current.sync();
+      // Back online: the widget taps that waited go first, then the sync.
+      if (on) void care.current.flush(true).then(() => funcs.current.sync());
     });
     const timer = setInterval(() => {
       if (AppState.currentState === "active") void funcs.current.sync();

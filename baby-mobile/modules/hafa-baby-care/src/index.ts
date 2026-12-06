@@ -28,8 +28,8 @@ export interface CareFlushResult { sent: number; dropped: number; reconnect: boo
 const bridge = requireOptionalNativeModule<{
   areActivitiesEnabled(): boolean;
   reloadWidgets(): void;
-  configureSession(token: string, apiBaseURL: string, snapshot: string): void;
-  publishSnapshot(snapshot: string): boolean;
+  configureSession(token: string, apiBaseURL: string, snapshot: string, owner: string, installation: string): void;
+  publishSnapshot(snapshot: string, owner: string, installation: string): boolean;
   sessionState(): CareSessionState;
   pendingTaps(): PendingCareTap[];
   flushPending(): Promise<CareFlushResult>;
@@ -46,13 +46,16 @@ export function liveActivitiesEnabled(): boolean {
 export function reloadCareWidgets(): void {
   try { bridge?.reloadWidgets(); } catch { /* A missed redraw catches up on the widget's own timeline. */ }
 }
-/** The token, where to send, and the first snapshot, written together. Throws if the native store refuses them. */
-export function configureCareSession(token: string, apiBaseURL: string, snapshot: object): void {
-  bridge?.configureSession(token, apiBaseURL, JSON.stringify(snapshot));
+/**
+ * The token, where to send, and the first snapshot, written together, for this account on this installation. Another
+ * account or installation starts a new session, and the old one's taps never go with this token. Throws if refused.
+ */
+export function configureCareSession(token: string, apiBaseURL: string, snapshot: object, owner: string, installation: string): void {
+  bridge?.configureSession(token, apiBaseURL, JSON.stringify(snapshot), owner, installation);
 }
-/** False when there's no token for this snapshot's space, child and generation. */
-export function publishCareSnapshot(snapshot: object): boolean {
-  return bridge?.publishSnapshot(JSON.stringify(snapshot)) ?? false;
+/** False when there's no token for this account, installation, and the snapshot's space, child and generation. */
+export function publishCareSnapshot(snapshot: object, owner: string, installation: string): boolean {
+  return bridge?.publishSnapshot(JSON.stringify(snapshot), owner, installation) ?? false;
 }
 export function careSessionState(): CareSessionState | null {
   try { return bridge?.sessionState() ?? null; } catch { return null; }
