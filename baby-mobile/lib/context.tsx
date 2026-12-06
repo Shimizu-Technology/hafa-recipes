@@ -81,6 +81,7 @@ import {
   withoutBirth,
   withoutChain,
   askingAgain,
+  withoutQueued,
   withRereadRow,
   withEndReread,
 } from "./outbox";
@@ -770,6 +771,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
         } catch (e) {
           if (!current() || reauthenticating.current) return;
           if (e instanceof ApiError && e.local) break;
+          if (e instanceof MovedError && next.type === "save" && next.sleep_end) {
+            // A sleep that's moved isn't this End's to finish, as for a 409 that finds it elsewhere (`withEndReread`).
+            await commit((s) => ({ ...withoutQueued(s, [next.id]), records: s.records.filter((r) => r.id !== next.record.id) }));
+            continue;
+          }
           if (e instanceof MovedError) {
             // The same change, to where its row lives now. It goes again straight after this pass.
             await commit((s) => { const held = s.outbox.find((m) => m.id === next.id); return held ? retargeted(s, held, e.moved, Crypto.randomUUID) : s; });

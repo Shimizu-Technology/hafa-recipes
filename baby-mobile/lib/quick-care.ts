@@ -3,7 +3,7 @@ import type { useBaby } from "./context";
 import type { BabyRecord, Child, DeviceState, Kind, Mutation, RecordData, RecordWrite, SessionAction } from "./models";
 import { kindName } from "./models";
 import { newestFirst } from "./feed-reducer";
-import { addMutation, heldUntil, pendingRecords, withoutBirth, withoutQueued } from "./outbox";
+import { addMutation, heldAsBefore, heldUntil, pendingRecords, withoutBirth, withoutQueued } from "./outbox";
 import { isCare } from "./care-format";
 import { moreKinds } from "./trackers";
 
@@ -101,10 +101,20 @@ export async function undoDelete(b: Pick<Account, "commit">, id: string) {
 /**
  * Delete a log, held on this phone while Undo is offered, whether or not it has synced. Until the hold ends nothing has
  * reached the API, so Undo only takes the delete out of the queue, with anything still queued for the entry left as it was.
- * `label` names it, so a relaunch inside the window can offer Undo again.
+ * `label` names it, so a relaunch inside the window can offer Undo again. The row is read as it is when the delete is
+ * queued, and only if its space is still held as it was when she tapped (`before`): a purge in between leaves nothing
+ * to delete and nothing to undo, and then this queues nothing and answers null.
  */
-export async function removeCare(b: Account, record: BabyRecord, hold: number, label?: string, id = Crypto.randomUUID()) {
-  await b.queue({ id, generation: b.state.bootstrap!.generation, type: "delete", record, hold_until: new Date(Date.now() + hold).toISOString(), ...(label ? { label } : {}) });
+export async function removeCare(b: Account, record: BabyRecord, hold: number, label?: string, id = Crypto.randomUUID(), before = b.state.bootstrap?.spaces) {
+  let queued = false;
+  await b.commit((state) => {
+    const row = pendingRecords(state).find((one) => one.id === record.id);
+    if (!row || !heldAsBefore(state, row, before)) return state;
+    queued = true;
+    return addMutation(state, { id, generation: state.bootstrap!.generation, type: "delete", record: row, hold_until: new Date(Date.now() + hold).toISOString(), ...(label ? { label } : {}) });
+  });
+  if (!queued) return null;
+  void b.sync();
   return () => undoDelete(b, id);
 }
 

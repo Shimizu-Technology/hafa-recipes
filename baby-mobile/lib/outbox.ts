@@ -172,7 +172,8 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       records: state.records.filter((row) => !gone(row.space_id)),
       ...(heldDrafts ? { heldDrafts: heldDrafts.filter((held) => !gone(held.draft.space_id)) } : {}),
       drafts: Object.fromEntries(Object.entries(state.drafts).filter(([, draft]) => !gone(draft.space_id))),
-      outbox: state.outbox.filter((m) => !gone(m.space_id)),
+      // From what the purge left: it takes held work carrying the family's rows, whatever its own scope.
+      outbox: rest.outbox.filter((m) => !gone(m.space_id)),
       ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((item) => !gone(item.space_id)) } : {}),
       ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((item) => !gone(item.space_id)) } : {}),
       ...(state.changes ? { changes: { cursor: Object.fromEntries(Object.entries(state.changes.cursor).filter(([id]) => !gone(id))), access: Object.fromEntries(Object.entries(state.changes.access).filter(([id]) => !gone(id))) } } : {}),
@@ -654,7 +655,7 @@ export function withDeleteQuestion(state: DeviceState, change: Extract<Mutation,
  * generation. #908's fence: a purge while the read was out can't be undone by its answer, and a family that arrived
  * while it was out comes in with a fresh bootstrap, never through an answer.
  */
-function heldAsBefore(state: DeviceState, row: BabyRecord, before?: readonly BabySpace[]) {
+export function heldAsBefore(state: DeviceState, row: BabyRecord, before?: readonly BabySpace[]) {
   const space = row.space_id;
   if (!space || space === state.bootstrap?.personal_space_id) return true;
   const was = before?.find((one) => one.id === space), now = state.bootstrap?.spaces?.find((one) => one.id === space);

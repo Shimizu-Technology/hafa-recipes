@@ -498,7 +498,7 @@ describe("a deleted log's Undo window in the sync loop", () => {
   it("keeps the delete on this phone while Undo shows, so Undo restores the entry and the API never hears of it", async () => {
     await mount(); await flush();
     let undo!: () => Promise<void>;
-    await act(async () => { undo = await removeCare(baby, row, 6500); await settle(); });
+    await act(async () => { undo = (await removeCare(baby, row, 6500))!; await settle(); });
     await flush();
     expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
     await act(async () => { await vi.advanceTimersByTimeAsync(6000); await settle(); });
@@ -514,7 +514,7 @@ describe("a deleted log's Undo window in the sync loop", () => {
     mock.api.remove = vi.fn(() => new Promise<void>((done) => { finish = done; }));
     await mount(); await flush();
     let undo!: () => Promise<void>;
-    await act(async () => { undo = await removeCare(baby, row, 6500); await settle(); });
+    await act(async () => { undo = (await removeCare(baby, row, 6500))!; await settle(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(6600); await settle(); });
     expect(mock.api.remove).toHaveBeenCalledOnce();
     expect(baby.state.outbox[0]).toMatchObject({ type: "delete", sent: true });
@@ -749,6 +749,18 @@ describe("a log that leaves its space while this phone holds or asks about its d
     await act(async () => { await baby.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: [...s.bootstrap!.spaces!, joined] } })); await settle(); });
     await act(async () => { answer({ ...nap, revision: 3, space_id: "g", generation: 7, body: "Moved into the new family" }); await syncing; await settle(); });
     expect(baby.state.outbox.filter((m) => m.type === "save")).toEqual([]);
+    expect(baby.state.records.find((r) => r.id === "nap")).toBeUndefined();
+  });
+  it("drops an End, and the copy here, when the API says its sleep moved, rather than sending it where the sleep went", async () => {
+    const nap = { ...row, id: "nap", kind: "sleep" as const, title: "Sleep", data: {}, space_id: "p", generation: 1 };
+    mock.saved = { ...mock.saved!, records: [nap] };
+    mock.api.save = vi.fn(async () => { throw new MovedError({ space_id: "f", generation: 2, revision: 3, record: { ...nap, space_id: "f", revision: 3 } }); });
+    await mount(); await flush();
+    await act(async () => { await endSleep(baby, nap, "2026-11-04T12:10:00.000Z", 0); await settle(); });
+    await act(async () => { await baby.sync(); await settle(); });
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(baby.state.outbox).toEqual([]);
     expect(baby.state.records.find((r) => r.id === "nap")).toBeUndefined();
   });
   it("drops an End whose access to its family changed while its reread was out, and brings nothing back", async () => {

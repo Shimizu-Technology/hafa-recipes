@@ -102,10 +102,12 @@ export function DeleteQuestions({ recordId }: { recordId?: string }) {
 export function RecordMenu({ record, title, onError }: { record: BabyRecord; title: string; onError: (message: string) => void }) {
   const b = useBaby(), toast = useToast(), [open, setOpen] = useState(false), [organizing, setOrganizing] = useState(false);
   async function removeLog() {
+    // The family as it is when she taps. If her place there goes while the screen reader is asked, nothing's deleted, and there's no toast.
+    const before = b.state.bootstrap?.spaces;
     try {
       const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
         until = Date.now() + undoShown(reader), id = Crypto.randomUUID();
-      await removeCare(b, record, undoWindow(reader), title, id);
+      if (!(await removeCare(b, record, undoWindow(reader), title, id, before))) return;
       router.back();
       undoToast(b, toast, title, id, until);
     } catch (e) { onError(messageFor(e)); }

@@ -4,11 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ account: null as any, reader: false, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(), alert: vi.fn(), back: vi.fn() }));
+const scope = vi.hoisted(() => ({ account: null as any, reader: false, readerAnswer: undefined as Promise<boolean> | undefined, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(), alert: vi.fn(), back: vi.fn() }));
 vi.mock("react-native", () => ({
   Alert: { alert: (...args: unknown[]) => scope.alert(...args) },
   Platform: { OS: "ios" }, Share: { share: vi.fn() }, View: "View", useWindowDimensions: () => ({ fontScale: scope.fontScale }),
-  AccessibilityInfo: { isScreenReaderEnabled: async () => scope.reader },
+  AccessibilityInfo: { isScreenReaderEnabled: () => scope.readerAnswer ?? Promise.resolve(scope.reader) },
 }));
 vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { back: () => scope.back(), push: vi.fn() } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
@@ -46,7 +46,7 @@ async function remove(record: BabyRecord, title: string) {
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.fontScale = 1; scope.toast.mockReset(); scope.dismiss = vi.fn(); scope.toast.mockImplementation(() => scope.dismiss); scope.alert.mockReset(); scope.back.mockReset();
+  scope.reader = false; scope.readerAnswer = undefined; scope.fontScale = 1; scope.toast.mockReset(); scope.dismiss = vi.fn(); scope.toast.mockImplementation(() => scope.dismiss); scope.alert.mockReset(); scope.back.mockReset();
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -160,4 +160,41 @@ it.each(["now", "after a relaunch"])("takes the delete's toast away, label and a
   b.state = { ...b.state, outbox: [] };
   await act(async () => { renderer!.update(view()); });
   expect(scope.dismiss).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["her place in the family goes", (spaces: any[]) => ({ records: [], spaces: [spaces[0]] })],
+  // The row's still on this phone, but the family it's in isn't the one she tapped in.
+  ["the family begins again at another generation", (spaces: any[]) => ({ records: undefined, spaces: [spaces[0], { ...spaces[1], generation: 3 }] })],
+  ["her access there changes", (spaces: any[]) => ({ records: undefined, spaces: [spaces[0], { ...spaces[1], access_version: 2 }] })],
+] as const)("queues nothing and shows no toast when %s while the screen reader is asked", async (_what, purge) => {
+  const family = { ...row("diaper"), space_id: "f", generation: 2 } as BabyRecord, b = setup([family]),
+    spaces = [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }];
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, personal_space_id: "p", spaces } as any };
+  let answer!: (reader: boolean) => void;
+  scope.readerAnswer = new Promise((done) => { answer = done; });
+  await act(async () => { renderer = create(<RecordMenu record={family} title="Diaper" onError={vi.fn()} />); });
+  const sheet = renderer!.root.findByType("ActionSheet" as React.ElementType);
+  let deleting!: Promise<void>;
+  await act(async () => { deleting = sheet.props.actions.find((action: { title: string }) => action.title === "Delete").onPress(); });
+  const after = purge(spaces);
+  b.state = { ...b.state, records: after.records ?? b.state.records, bootstrap: { ...b.state.bootstrap!, spaces: after.spaces } as any };
+  await act(async () => { answer(false); await deleting; });
+  expect(b.state.outbox).toEqual([]);
+  expect(scope.toast).not.toHaveBeenCalled();
+  expect(scope.back).not.toHaveBeenCalled();
+});
+
+it("queues the row as it is now, not as it was when she tapped", async () => {
+  const b = setup([row("diaper")]);
+  let answer!: (reader: boolean) => void;
+  scope.readerAnswer = new Promise((done) => { answer = done; });
+  await act(async () => { renderer = create(<RecordMenu record={row("diaper")} title="Diaper" onError={vi.fn()} />); });
+  const sheet = renderer!.root.findByType("ActionSheet" as React.ElementType);
+  let deleting!: Promise<void>;
+  await act(async () => { deleting = sheet.props.actions.find((action: { title: string }) => action.title === "Delete").onPress(); });
+  b.state = { ...b.state, records: [{ ...row("diaper"), revision: 3 }] };
+  await act(async () => { answer(false); await deleting; });
+  expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ revision: 3 }) })]);
+  expect(scope.toast).toHaveBeenCalledWith("Diaper deleted.", expect.objectContaining({ label: "Undo" }));
 });

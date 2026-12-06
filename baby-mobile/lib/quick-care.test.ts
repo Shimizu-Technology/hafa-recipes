@@ -140,7 +140,7 @@ describe("deleting a log with Undo", () => {
     const b = account(), write = careWrite("diaper", "baby", { type: "wet" });
     await logCare(b, write);
     const local = pendingRecords(b.state)[0];
-    const undo = await removeCare(b, local, 6500);
+    const undo = (await removeCare(b, local, 6500))!;
     expect(pendingRecords(b.state)).toEqual([]);
     expect(deletes(b.state)[0].hold_until).toBe("2026-11-04T17:00:06.500Z");
     vi.advanceTimersByTime(6000);
@@ -151,8 +151,9 @@ describe("deleting a log with Undo", () => {
   });
   it("removes a synced shared log the same way, and Undo restores it untouched without asking the API", async () => {
     const b = account(), shared = { ...careWrite("feeding", "baby", { method: "bottle", amount: 3, unit: "oz" }), revision: 4, created_at: "", updated_at: "", space_id: "family" } as BabyRecord;
-    b.state = { ...b.state, records: [shared] };
-    const undo = await removeCare(b, shared, 6500);
+    b.state = { ...b.state, records: [shared], bootstrap: { ...b.state.bootstrap!, active: true, personal_space_id: "p",
+      spaces: [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "family", kind: "family", role: "parent", generation: 3, access_version: 1 }] } };
+    const undo = (await removeCare(b, shared, 6500))!;
     expect(pendingRecords(b.state)).toEqual([]);
     expect(deletes(b.state)[0].record.revision).toBe(4);
     await undo();
@@ -163,12 +164,12 @@ describe("deleting a log with Undo", () => {
     vi.useFakeTimers({ now: new Date("2026-11-04T17:00:00.000Z") });
     const b = account(), row = { ...careWrite("sleep", "baby", {}), revision: 2, created_at: "", updated_at: "" } as BabyRecord;
     b.state = { ...b.state, records: [row] };
-    const sent = await removeCare(b, row, 6500);
+    const sent = (await removeCare(b, row, 6500))!;
     b.state = { ...b.state, outbox: b.state.outbox.map((m) => (m.type === "delete" ? { ...m, sent: true } : m)) };
     await expect(sent()).rejects.toThrow("already deleted");
     expect(deletes(b.state)).toHaveLength(1);
     b.state = { ...b.state, outbox: [] };
-    const late = await removeCare(b, row, 6500);
+    const late = (await removeCare(b, row, 6500))!;
     vi.advanceTimersByTime(6500);
     await expect(late()).rejects.toThrow("already deleted");
     expect(deletes(b.state)).toHaveLength(1);
@@ -240,6 +241,13 @@ describe("an End's reread, fenced like a delete's", () => {
     const after = withEndReread(state, "end", { ...server, space_id: "f", generation: 2 }, start.bootstrap!.spaces);
     expect(after).toMatchObject({ outbox: [], records: [] });
     expect(withoutFamily(after, "f", () => "u")).toMatchObject({ outbox: [], records: [] });
+  });
+  it("drops a personal-scoped End carrying a family's sleep when that family's generation changes", () => {
+    const start = queued(), carrying = { ...start, outbox: start.outbox.map((m) => ({ ...m, space_id: "p", generation: 3 })) } as DeviceState;
+    expect(carrying.outbox).toEqual([expect.objectContaining({ id: "end", space_id: "p", record: expect.objectContaining({ space_id: "f" }) })]);
+    const regenerated = fencedState(carrying, { generation: 3, spaces: [spaces[0], { ...spaces[1], generation: 5 }] as any });
+    expect(regenerated.outbox).toEqual([]);
+    expect(regenerated.records).toEqual([]);
   });
   it("takes a family's held End, and its copy of the sleep, with her place there: removed, not kept as Not sent", () => {
     const start = { ...queued(), outbox: queued().outbox.map((m) => ({ ...m, sent: false, hold_until: "2099-01-01T00:00:00.000Z", record: { ...(m as any).record, body: "The other parent's note" } })) } as DeviceState,
