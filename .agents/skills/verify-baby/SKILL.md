@@ -60,7 +60,10 @@ Use the approved Håfa development Clerk publishable key. Set
 `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`. An existing Recipes development
 `mobile/.env.local` can supply this one value. Request missing credentials through
 T3 `request_secret`. Keep passwords and keys out of command arguments, the
-transcript, and artifacts. The care journey verifies JWTs with dev Clerk's public
+transcript, and artifacts. Fixture account addresses live in the private
+`~/.local/state/verify/baby/fixtures.env` (`BABY_QA_PARENT_A`, `BABY_QA_PARENT_B`,
+`BABY_QA_SPARE_1`, `BABY_QA_SPARE_2`; email code `424242`); see
+[features/family.md](features/family.md). The care journey verifies JWTs with dev Clerk's public
 JWKS and needs no Clerk backend secret or AI key.
 
 ```bash
@@ -93,6 +96,7 @@ JOB_WORKER_ENABLED=false
 DELETION_CLEANUP_WORKER_ENABLED=false
 BABY_API_ENABLED=true
 BABY_FAMILY_ENABLED=true
+BABY_INVITES_ENABLED=true
 BABY_NEW_KINDS_ENABLED=true
 BABY_AI_ENABLED=false
 BABY_WORKER_ENABLED=false

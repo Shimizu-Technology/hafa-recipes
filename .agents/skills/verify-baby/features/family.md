@@ -22,8 +22,13 @@ tell selected members of a shared family when the baby arrives.
 
 Preconditions: Doctor passed. The development Clerk instance is at its 100-user
 cap. Reuse the four existing `+clerk_test` fixture accounts. Their addresses
-are in the operator's private QA notes, not in this repo. Clerk's test email
-code for `+clerk_test` addresses is `424242`.
+live in the private file `~/.local/state/verify/baby/fixtures.env`, never in
+this repo. It defines `BABY_QA_PARENT_A`, `BABY_QA_PARENT_B`, `BABY_QA_SPARE_1`
+and `BABY_QA_SPARE_2`; source it (`set -a; . ~/.local/state/verify/baby/fixtures.env; set +a`)
+and keep the values out of evidence and the transcript. Clerk's test email
+code for `+clerk_test` addresses is `424242`. The local API env must set
+`BABY_INVITES_ENABLED=true` (the Launch snippet in `SKILL.md` writes it), or
+Family invites fail.
 A fresh QA database gives each an empty Baby space. Use different fixtures for
 each parent and an uninvited fixture for the news isolation check. Leave Clerk
 accounts and passwords intact.
