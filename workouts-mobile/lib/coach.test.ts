@@ -89,7 +89,12 @@ function streamingTransport(chunks: Uint8Array[]) {
   const source = new ReadableStream<Uint8Array>({ start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close(); } });
   return vi.fn().mockResolvedValue(new Response(source, { headers: { "Content-Type": "application/x-ndjson" } }));
 }
-const runStream = (fetchImpl: ReturnType<typeof streamingTransport>, onText = vi.fn()) => streamCoachRequest({
+const runStream = (
+  fetchImpl: ReturnType<typeof streamingTransport>,
+  onText = vi.fn(),
+  options?: Pick<Parameters<typeof streamCoachRequest>[0], "refreshToken" | "signal">,
+) => streamCoachRequest({
+  ...options,
   url: "https://example.test/api/v1/workouts/coach/messages/stream", headers: { Authorization: "Bearer test", "X-Workouts-Generation": "1" },
   body: { request_id: wireId, message: "Question" }, generation: 1, current: () => undefined, onText,
   fetchImpl: fetchImpl as unknown as NonNullable<Parameters<typeof streamCoachRequest>[0]["fetchImpl"]>,
@@ -208,4 +213,45 @@ it("keeps a scoped coach to its own exchanges and shows everything in the genera
   expect([today, leg, plan, session].map(message => messageInFocus(message, { context_program_id: "plan" }))).toEqual([false, false, true, false]);
   expect([today, leg, plan, session].map(message => messageInFocus(message, { context_session_id: "s1" }))).toEqual([false, false, false, true]);
   expect(messageInFocus({ focus: undefined as never }, { context_workout_id: "leg" })).toBe(false);
+});
+
+it.each(["success", "unauthorized", "null token"] as const)("handles coach refresh with %s", async (outcome) => {
+  const first = new Response("Original 401", { status: 401 });
+  const cancel = vi.spyOn(first.body!, "cancel");
+  const getReader = vi.spyOn(first.body!, "getReader");
+  const read = vi.spyOn(first, "json");
+  const transport = streamingTransport([new TextEncoder().encode(frame({ type: "receipt", receipt: wireReceipt }))]);
+  transport.mockResolvedValueOnce(first);
+  if (outcome === "unauthorized") transport.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const refreshToken = vi.fn(async () => outcome === "null token" ? null : "fresh");
+  const request = runStream(transport, vi.fn(), { refreshToken });
+  if (outcome === "success") await expect(request).resolves.toEqual(wireReceipt);
+  else await expect(request).rejects.toMatchObject({ status: 401 });
+  expect(refreshToken).toHaveBeenCalledOnce();
+  if (outcome === "null token") {
+    expect(transport).toHaveBeenCalledOnce();
+    expect(cancel).not.toHaveBeenCalled();
+  } else {
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(transport.mock.calls[1][1].headers.Authorization).toBe("Bearer fresh");
+    expect(cancel).toHaveBeenCalledOnce();
+  }
+  expect(read).not.toHaveBeenCalled();
+  expect(getReader).not.toHaveBeenCalled();
+});
+
+it("releases the coach stream when aborted during a hung token refresh", async () => {
+  const controller = new AbortController();
+  const transport = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }));
+  let started!: () => void;
+  const refreshing = new Promise<void>((resolve) => { started = resolve; });
+  const refreshToken = vi.fn(() => {
+    started();
+    return new Promise<string | null>(() => {});
+  });
+  const request = runStream(transport, vi.fn(), { refreshToken, signal: controller.signal });
+  await refreshing;
+  controller.abort();
+  await expect(request).rejects.toThrow("Could not confirm");
+  expect(transport).toHaveBeenCalledOnce();
 });

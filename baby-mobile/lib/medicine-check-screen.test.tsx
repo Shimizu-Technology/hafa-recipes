@@ -9,7 +9,8 @@ vi.mock("react-native", () => ({
   Linking: { openSettings: vi.fn(async () => {}) }, Platform: { OS: "ios" }, Switch: "Switch", Text: "Text", View: "View", useWindowDimensions: () => ({ fontScale: 1 }),
 }));
 vi.mock("expo-notifications", () => ({ getPermissionsAsync: async () => scope.permissions }));
-vi.mock("expo-router", () => ({ useLocalSearchParams: () => ({ child: "baby", name: "Vitamin D" }) }));
+vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null }, useLocalSearchParams: () => ({ child: "baby", name: "Vitamin D" }) }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", fonts: {}, typeScale: {}, useColors: () => ({}) }));
 vi.mock("@/components/time-field", () => ({ TimeField: "TimeField" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
@@ -48,6 +49,12 @@ it("is off until she turns it on, and on asks the phone for nothing", async () =
   await act(async () => { daily().props.onValueChange(true); });
   expect(b.state.medicineChecks).toEqual([{ child_id: "baby", name: "Vitamin D", remind_at: null }]);
   expect(scope.ask).not.toHaveBeenCalled();
+});
+
+it("has Help in its header, once", async () => {
+  account();
+  await render();
+  expect(view.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(1);
 });
 
 it("Not now leaves the reminder unset", async () => {

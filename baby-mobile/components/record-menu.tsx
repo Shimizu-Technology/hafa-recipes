@@ -11,7 +11,7 @@ import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { sourceTitle } from "../lib/source-title";
 import { CategoryPicker } from "@/components/category-picker";
 import { Button, Card, Copy, useToast } from "@/components/ui";
-import { headerActions } from "@/components/tab-stack";
+import { CareActions, headerActions } from "@/components/tab-stack";
 import { ActionSheet, MenuButton, type MenuAction } from "./detail-chrome";
 
 /** A saved post's own link, when it's one that can be shared. */
@@ -148,7 +148,7 @@ export function RecordMenu({ record, title, onError }: { record: BabyRecord; tit
     delete: { title: "Delete", icon: "trash-outline", destructive: true, onPress: remove },
   };
   return <>
-    <Stack.Screen options={headerActions(<MenuButton label="More actions" onPress={() => setOpen(true)} />)} />
+    <Stack.Screen options={headerActions(<CareActions action={<MenuButton label="More actions" onPress={() => setOpen(true)} />} />)} />
     <ActionSheet visible={open} title={recordMenuTitle(record, title)} actions={recordMenuKeys(record).map((key) => all[key])} onClose={() => setOpen(false)} />
     {organizing && <CategoryPicker sourceIds={[record.id]} onClose={() => setOrganizing(false)} onSaved={(category, added) => void categorized(category, added)} />}
   </>;

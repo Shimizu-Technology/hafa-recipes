@@ -5,7 +5,8 @@ import { emptyState } from "./models";
 
 const mock = vi.hoisted(() => ({ fontScale: 1, footer: null as unknown, baby: null as any }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Switch: "Switch", useWindowDimensions: () => ({ fontScale: mock.fontScale }) }));
-vi.mock("expo-router", () => ({ useLocalSearchParams: () => ({}) }));
+vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null }, useLocalSearchParams: () => ({}) }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/care-stats", () => import("./care-stats"));
 vi.mock("@/lib/models", () => import("./models"));

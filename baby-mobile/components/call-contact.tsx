@@ -18,13 +18,32 @@ export function CallContact({ line }: { line: CallLine }) {
   </View>;
 }
 
+/** Opens the phone app on the number, or says the number when this device can't call. */
+function useDial() {
+  const toast = useToast();
+  return (url: string, number: string) => void Linking.openURL(url).catch(() => toast(`This device couldn’t do that. The number is ${number}.`));
+}
+
 function Dial({ url, number, label }: { url: string; number: string; label: string }) {
-  const toast = useToast(), { fontScale } = useWindowDimensions(),
+  const dial = useDial(), { fontScale } = useWindowDimensions(),
     // At the largest sizes a number in the button breaks mid-digits, so it goes under the button, where the smaller text fits.
     apart = fontScale >= 2;
   return <>
     <Button numeric secondary title={apart ? (label.includes("\n") ? label.split("\n")[0] : "Call") : label} accessibilityLabel={label.replace("\n", ", ")}
-      onPress={() => void Linking.openURL(url).catch(() => toast(`This device couldn’t do that. The number is ${number}.`))} />
+      onPress={() => dial(url, number)} />
     {apart && <Copy numeric kind="small" tone="muted">{number}</Copy>}
   </>;
+}
+
+/** The text stops growing here, so the button never takes the timer's first screen. Twice the size still reads easily. */
+const pinnedTextLimit = 2;
+/**
+ * One full-width "Call <name>" on the contraction timer's first screen (`pinnedCall`). Just the name, so it stays one line
+ * on a small phone; the number is read out with it, and is on the call sheet below.
+ */
+export function PinnedCall({ line }: { line: CallLine }) {
+  const dial = useDial(), { phone, name } = line.contact, url = dialUrl(phone), who = name?.trim() || phone!;
+  if (!url) return null;
+  return <Button size="lg" icon="call" title={`Call ${who}`} accessibilityLabel={who === phone ? `Call ${phone}` : `Call ${who}, ${phone}`}
+    maxFontSizeMultiplier={pinnedTextLimit} onPress={() => dial(url, phone!)} />;
 }

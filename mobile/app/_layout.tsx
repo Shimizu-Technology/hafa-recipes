@@ -32,7 +32,7 @@ import { TimerProvider } from '@/contexts/TimerContext';
 import { ExtractionProvider } from '@/contexts/ExtractionContext';
 import { shouldClearPrivateQueryCache } from '@/lib/authCache';
 import { queryClient } from '@/lib/queryClient';
-import { tokenCache, CLERK_PUBLISHABLE_KEY } from '@/lib/auth';
+import { tokenCache, CLERK_PUBLISHABLE_KEY, getRecipesApiToken } from '@/lib/auth';
 import { api } from '@/lib/api';
 import { bindOfflineGroceryIdentity } from '@/lib/offlineStorage';
 import { AppLoadingSkeleton } from '@/components/Skeleton';
@@ -140,9 +140,7 @@ function AuthTokenSync({ children }: { children: React.ReactNode }) {
   // Commit token lookup and its account authority together before request dispatch.
   useLayoutEffect(() => {
     const owner = isLoaded && isSignedIn ? user?.id ?? null : null;
-    api.setAuthContext(owner ? async () => {
-      return await getToken({ template: "recipe-extractor-public-metadata" });
-    } : null, owner);
+    api.setAuthContext(owner ? (options) => getRecipesApiToken(getToken, options) : null, owner);
   }, [isSignedIn, isLoaded, getToken, user?.id]);
 
   useLayoutEffect(() => () => { api.setAuthContext(null, null); }, []);

@@ -5,7 +5,8 @@ import { todayStage, trackerStage } from "./timing";
 type Account = Pick<Bootstrap, "contacts" | "care_contacts" | "children" | "spaces" | "personal_space_id"> | null | undefined;
 /** A number to show: its heading, what she wrote about when to call, and whether it gets a call button (it does unless `dial` is false). */
 export interface CallLine { key: string; heading: string; contact: CareLine; note?: string; dial?: boolean }
-export interface ContactPrompt { title: string; child?: string; open?: "doctor" | "delivery" | "people" }
+/** A quiet line on Help that opens People to call, at a baby's doctor when it names the baby (`child`). */
+export interface ContactPrompt { title: string; child?: string }
 
 /** Only an API that keeps them says it has them. Older ones drop them, so until then nothing here is asked for or shown. */
 export const contactsOn = (bootstrap: Pick<Bootstrap, "contacts"> | null | undefined) => !!bootstrap?.contacts;
@@ -378,19 +379,32 @@ export function callSheetLines(bootstrap: Account, today: Date): CallLine[] {
   if (!people) return callLines(bootstrap, today).filter((line) => line.key === "delivery");
   return people.call_sheet.flatMap((id) => people.entries.filter((one) => one.id === id).map(personLine));
 }
+/** She can change the people to call: an API that keeps them, and someone they mean something to (not only a caregiver). */
+export const peopleEditable = (bootstrap: Account) => {
+  const people = savedPeople(bootstrap);
+  return !!people && (herDoctorMatters(bootstrap) || people.entries.length > 0);
+};
+/** A baby's doctor with a number to call, kept on the baby (`details.doctor`), where the fever line and caregivers read it. */
+export const babyDoctorSaved = (child: Pick<Child, "details">) => !!dialUrl(child.details?.doctor?.phone);
+/** Where she plans to deliver is on the list, by name: the entry standing for it (`role`). A number isn't needed, since it may have no call button. */
+export const deliveryListed = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) =>
+  !!savedPeople(bootstrap)?.entries.some((one) => (one.role === "delivery" || one.role === "delivery_after_hours") && !!one.name?.trim());
+/** The timer's one pinned button: the first person on the call sheet, when they have a number to dial and a call button. */
+export function pinnedCall(sheet: CallLine[]): CallLine | null {
+  const first = sheet[0];
+  return first && first.dial !== false && dialUrl(first.contact.phone) ? first : null;
+}
 /**
- * The one thing worth adding next, as a single quiet line. Whoever's expecting starts with her own doctor, and once a baby's
- * here, theirs. Nothing to a caregiver about a baby they can't change.
+ * The one thing worth adding next, as a single quiet line, opening People to call: the list while it's empty, and once a
+ * baby's here, their doctor (its Baby's doctor section) until one with a number is saved. Nothing to a caregiver, and
+ * nothing before the API keeps a list, since People to call is the only place to add either.
  */
 export function nextContactPrompt(bootstrap: Account, today: Date, canChange: (child: Child) => boolean): ContactPrompt | null {
-  if (!contactsOn(bootstrap) || isCaregiver(bootstrap)) return null;
-  const mine = savedContacts(bootstrap)!, people = savedPeople(bootstrap), babies = bootstrap!.children.filter(canChange),
-    baby = babies.find((child) => trackerStage(child, today) === "born" && !child.details?.doctor?.phone),
-    doctor = people ? (people.entries.length ? null : { title: "Add people to call", open: "people" as const })
-      : !mine.doctor?.phone ? { title: herDoctorHeading(bootstrap) === "Your doctor" ? "Add your doctor’s number" : "Add the pregnancy doctor’s number", open: "doctor" as const } : null,
-    delivery = !people && deliveryMatters(bootstrap, today) && !mine.delivery?.phone ? { title: "Add where you plan to deliver", open: "delivery" as const } : null,
-    babyPrompt = baby ? { title: `Add ${babyLabel(baby, bootstrap)}’s doctor`, child: baby.id } : null;
-  return expecting(bootstrap, today) || !babies.length ? doctor ?? delivery ?? babyPrompt : babyPrompt ?? doctor;
+  if (!peopleEditable(bootstrap) || isCaregiver(bootstrap)) return null;
+  const people = savedPeople(bootstrap)!,
+    baby = bootstrap!.children.filter(canChange).find((child) => trackerStage(child, today) === "born" && !babyDoctorSaved(child));
+  if (baby) return { title: `Add ${babyLabel(baby, bootstrap)}’s doctor`, child: baby.id };
+  return people.entries.length ? null : { title: "Add people to call" };
 }
 /**
  * The one number the fever line calls: the doctor of the baby the reading belongs to, and never the parent's own or the

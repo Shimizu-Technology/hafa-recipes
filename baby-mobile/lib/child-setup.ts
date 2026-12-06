@@ -2,7 +2,6 @@ import { ApiError } from "./api";
 import { friendlyDate } from "./care-format";
 import { newestFirst } from "./feed-reducer";
 import { messageFor, type BabyRecord, type Child, type ChildDetails, type ChildDraft, type ChildEdits, type ChildField, type ChildForm, type DeviceState } from "./models";
-import { contactFrom, contactProblem } from "./contacts";
 import { dayKey } from "./tracker";
 import { pregnancyProgress } from "./timing";
 
@@ -127,6 +126,14 @@ const fieldKeys: Record<ChildField, readonly (keyof ChildForm)[]> = {
   doctorName: ["doctorName"], doctorPhone: ["doctorPhone"],
 };
 export const noEdits = (form: ChildForm, touched: ChildField[] = []): ChildEdits => ({ form, touched, attempted: false, since: [] });
+/**
+ * The baby's doctor boxes this screen had before #913. A draft an older build kept can still say she touched them; they're
+ * never sent from here, so a rename can't clear or overwrite the doctor. People to call's Baby's doctor section writes it.
+ */
+const retiredFields: readonly ChildField[] = ["doctorName", "doctorPhone"];
+const current = (fields: readonly ChildField[]) => fields.filter((field) => !retiredFields.includes(field));
+/** A draft as this build edits it: without the retired fields, in what she touched or in what a lost create still owes. */
+export const withoutRetired = <T extends Pick<ChildEdits, "touched" | "since">>(edits: T): T => ({ ...edits, touched: current(edits.touched), since: current(edits.since ?? []) });
 /** Called by each field's own change handler. It's the only way a field becomes hers. */
 export function touch(edits: ChildEdits, field: ChildField, change: (form: ChildForm) => ChildForm): ChildEdits {
   const add = (list: ChildField[]) => (list.includes(field) ? list : [...list, field]);
@@ -157,8 +164,6 @@ function detailsOf(form: ChildForm, touched: readonly ChildField[]) {
     ["length", "length_at_birth_cm", here ? cmOf(form) : undefined],
     ["weeksAtBirth", "weeks_at_birth", here ? weeks : undefined],
     ["feeding", "feeding", here ? form.feeding || null : undefined],
-    ["doctorName", "doctor", contactFrom(form.doctorName, form.doctorPhone)],
-    ["doctorPhone", "doctor", contactFrom(form.doctorName, form.doctorPhone)],
   ] as const).filter(([field, , value]) => touched.includes(field) && value !== undefined).map(([, key, value]) => [key, value])) as ChildDetails;
 }
 
@@ -166,23 +171,17 @@ function detailsOf(form: ChildForm, touched: readonly ChildField[]) {
  * A new profile says everything she answered. An edit says only what she touched, nothing worked out by comparing, with
  * null for what she cleared. `touched` is the fields to send: all of them, or those since a create whose answer was lost.
  */
-export function childWrite(form: ChildForm, touched: readonly ChildField[], child: Child | undefined, creationId: string, today: Date): { write: Partial<Child> } | { error: string } {
-  const name = form.name.trim(), asked = (field: ChildField) => !child || touched.includes(field);
+export function childWrite(form: ChildForm, given: readonly ChildField[], child: Child | undefined, creationId: string, today: Date): { write: Partial<Child> } | { error: string } {
+  const touched = current(given), name = form.name.trim(), asked = (field: ChildField) => !child || touched.includes(field);
   if (asked("name") && !name) return { error: "Enter a name or nickname. You can change it later." };
   if (asked("due") && form.stage === "expecting" && progressProblem(form)) return { error: progressProblem(form) };
   if ((asked("birth") || asked("stage")) && form.stage === "here" && form.birth > dayKey(today)) return { error: "Pick a birth date on or before today." };
-  const fields = child ? touched : (Object.keys(fieldKeys) as ChildField[]),
+  const fields = child ? touched : current(Object.keys(fieldKeys) as ChildField[]),
     problem = measureProblem(form, fields), weeks = amount(form.weeksAtBirth);
   if (problem) return { error: problem };
   if (fields.includes("weeksAtBirth") && form.stage === "here" && weeks !== null && !(Number.isInteger(weeks) && weeks >= 20 && weeks <= 45))
     return { error: "Enter weeks at birth as a whole number from 20 to 45." };
-  const doctorForm = child ? { ...form,
-    doctorName: fields.includes("doctorName") ? form.doctorName : child.details?.doctor?.name ?? "",
-    doctorPhone: fields.includes("doctorPhone") ? form.doctorPhone : child.details?.doctor?.phone ?? "",
-  } : form;
-  if ((fields.includes("doctorName") || fields.includes("doctorPhone")) && contactProblem(doctorForm.doctorName, doctorForm.doctorPhone))
-    return { error: contactProblem(doctorForm.doctorName, doctorForm.doctorPhone) };
-  const answers = detailsOf(doctorForm, fields);
+  const answers = detailsOf(form, fields);
   if (!child) {
     const given = Object.fromEntries(Object.entries(answers).filter(([, value]) => value !== null)) as ChildDetails;
     return { write: { id: creationId, name, birth_date: form.stage === "expecting" ? null : form.birth || null, due_date: form.due || null,

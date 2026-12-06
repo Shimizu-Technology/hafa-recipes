@@ -11,16 +11,17 @@ import { careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
 import { friendlyTime } from "@/lib/care-format";
 import { pregnancyProgress, profileToday, timingChild } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
-import { Button, Card, Copy, Field, Grouped, HeaderAction, Notice, PressTarget, Screen, Section, fonts, radii, tap, useColors, useToast } from "@/components/ui";
+import { Button, Card, Copy, Field, Grouped, Notice, PressTarget, Screen, Section, fonts, radii, tap, useColors, useToast } from "@/components/ui";
 import { useSecondClock } from "@/components/feed-timer";
 import { useMinuteClock } from "@/components/care-glance";
 import { LaborCard, useLaborFamily } from "../components/labor-card";
 import { DoctorNote } from "@/components/doctor-note";
 import { careTeamLine } from "../lib/voice-words";
-import { callSheetLines, type CallLine } from "../lib/contacts";
-import { CallContact } from "@/components/call-contact";
+import { callSheetLines, pinnedCall, type CallLine } from "../lib/contacts";
+import { CallContact, PinnedCall } from "@/components/call-contact";
 import { MedicalSource } from "@/components/medical-source";
 import { SyncStatus } from "@/components/sync-status";
+import { HelpButton } from "@/components/tab-stack";
 
 /** Contractions read for this screen: a whole long labor, with room to spare. */
 const loadLimit = 500;
@@ -52,7 +53,10 @@ export default function Contractions() {
     // On her partner's phone, timing for her: "Kami's contractions", and the guidance about her. Only when that's
     // been said; until then, everyday words.
     family = useLaborFamily(child), support = family.support,
-    guidance = contractionGuidance(week, family.voice);
+    guidance = contractionGuidance(week, family.voice),
+    calls = callSheetLines(b.state.bootstrap, today),
+    // The first person she chose to call, kept on the first screen so it never moves down as contractions are timed.
+    pinned = pinnedCall(calls);
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
     if (writing.current) return;
     writing.current = true;
@@ -89,7 +93,7 @@ export default function Contractions() {
   const older = earlier.flatMap((one) => { const shown = one.slice(0, Math.max(0, room)); room -= shown.length; return shown.length ? [shown] : []; });
   const listed = (gap: ReturnType<typeof withGaps>[number]) => <SessionRow key={gap.record.id} gap={gap} at={friendlyTime(gap.record.occurred_at, minute, timeZone)} now={now} />;
   return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back compactTitle={small}
-    action={<HeaderAction title="Help" onPress={() => router.push("/help")} />}>
+    action={<HelpButton />}>
     {/* The timer, what to do before any math, and this session's numbers, together on the first screen. */}
     <View style={{ gap: small ? 8 : 12 }}>
       <PressTarget accessibilityRole="button" accessibilityLabel={running ? [`Stop. Timing, ${elapsed}, started ${friendlyTime(running.occurred_at, minute, timeZone)}`, subline].filter(Boolean).join(". ") : subline ? `Start. ${subline}` : "Start"} accessibilityHint="Saves straight away" onPress={() => void toggle()}
@@ -100,6 +104,7 @@ export default function Contractions() {
       </PressTarget>
       {/* Some calls come before any timing: this never waits on the numbers below it. */}
       {!!guidance && <Notice>{guidance}</Notice>}
+      {!!pinned && <PinnedCall line={pinned} />}
       <SyncStatus />
       {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}
       {others.map((row) => {
@@ -123,7 +128,7 @@ export default function Contractions() {
         : <Copy kind="small" tone="muted">Tap Start when one begins, and Stop when it ends.</Copy>}
     </View>
     <DoctorNote childId={childId} voice={family.voice} />
-    <CallSheetCard sheet={sheet} calls={callSheetLines(b.state.bootstrap, today)} />
+    <CallSheetCard sheet={sheet} calls={calls} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
     <LaborCard child={child} today={today} running={!!running} week={week} family={family} />
     <View style={{ gap: 2 }}>

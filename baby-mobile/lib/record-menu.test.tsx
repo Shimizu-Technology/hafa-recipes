@@ -17,7 +17,7 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
 vi.mock("@/components/ui", () => ({ useToast: () => scope.toast, Button: "Button", Card: "Card", Copy: "Copy" }));
-vi.mock("@/components/tab-stack", () => ({ headerActions: () => ({}) }));
+vi.mock("@/components/tab-stack", () => ({ headerActions: () => ({}), CareActions: () => null }));
 vi.mock("../components/detail-chrome", () => ({ MenuButton: () => null, ActionSheet: "ActionSheet" }));
 import { DeleteQuestions, HeldDeletes, RecordMenu } from "../components/record-menu";
 import { withDeleteQuestion } from "./outbox";

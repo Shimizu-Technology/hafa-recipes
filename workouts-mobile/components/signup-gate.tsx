@@ -28,7 +28,7 @@ export function SignupGate({ children }: PropsWithChildren) {
       live.current.session?.id === sessionId && live.current.session.user.id === userId &&
       clerk.session?.id === sessionId && clerk.session.user.id === userId;
     const binding = `${sessionId}:${userId}`;
-    const api = createWorkoutsApi(configuration.apiBase, () => live.current.getToken(), fetch,
+    const api = createWorkoutsApi(configuration.apiBase, (options) => live.current.getToken(options), fetch,
       { binding, currentBinding: () => current() ? binding : null });
     async function run(finish = false) {
       if (working || !current() || !sessionId || !userId) return;

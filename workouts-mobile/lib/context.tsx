@@ -156,7 +156,7 @@ export function TrainingProvider({ children }: PropsWithChildren) {
   // continue checking the account before and after that asynchronous retrieval.
   const tokenGetter = useRef(getToken);
   tokenGetter.current = getToken;
-  const currentToken = useCallback(() => tokenGetter.current(), []);
+  const currentToken = useCallback((options?: { skipCache: boolean }) => tokenGetter.current(options), []);
   const subject = userId ?? "";
   const binding = `${configuration.clerkEnvironment}:${configuration.clerkKey}:${subject}`;
   const currentAuth = useRef({ binding, sessionId });

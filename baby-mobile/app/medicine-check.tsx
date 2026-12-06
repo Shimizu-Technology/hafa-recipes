@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useLocalSearchParams } from "expo-router";
+import { Stack, useLocalSearchParams } from "expo-router";
 import { Linking, Switch, Text, View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { checkFor, medicineRemindersFor, withCheck } from "@/lib/medicine-checks";
@@ -7,6 +7,7 @@ import { reconcileMedicineReminders } from "@/lib/reminders";
 import { askToNotify, medicineReason, useNotifyStatus } from "@/lib/reminder-permission";
 import { Button, Copy, Grouped, Notice, Row, Screen, Section, fonts, typeScale, useColors } from "@/components/ui";
 import { TimeField } from "@/components/time-field";
+import { CareActions, headerActions } from "@/components/tab-stack";
 
 /** One medicine's daily check, on this phone, for this person. Off unless she turns it on; it never holds a dose or a schedule. */
 export default function MedicineCheck() {
@@ -33,6 +34,7 @@ export default function MedicineCheck() {
   };
   const stacked = fontScale >= 2;
   return <Screen title={name} back>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     <Copy tone="muted">{`Shows on Today whether ${name} was logged today. It keeps only what you log, and never suggests a dose or a time. Follow your doctor’s or the label’s instructions.`}</Copy>
     <Grouped separatorInset={16}>
       <View style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 8 : 12, minHeight: 56, paddingVertical: 8, paddingHorizontal: 16 }}>

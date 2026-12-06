@@ -10,7 +10,7 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("expo-router", async () => {
   const { useEffect } = await import("react");
-  return { Stack: { Screen: () => null }, router: { push: mock.push }, useLocalSearchParams: () => mock.params, useFocusEffect: (fn: () => void) => useEffect(fn, [fn]) };
+  return { Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null }, router: { push: mock.push }, useLocalSearchParams: () => mock.params, useFocusEffect: (fn: () => void) => useEffect(fn, [fn]) };
 });
 vi.mock("@/lib/ask-sources", async () => await import("./ask-sources"));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
@@ -41,8 +41,9 @@ const ui = vi.hoisted(() => ({
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/record-row", () => ({ kindIcon: {}, recordIcon: () => "ellipse" }));
-vi.mock("@/components/tab-stack", () => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton" }));
-vi.mock("../components/tab-stack", () => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton" }));
+const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
+vi.mock("@/components/tab-stack", () => tabStack);
+vi.mock("../components/tab-stack", () => tabStack);
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date() }));
@@ -125,6 +126,8 @@ describe("opened on top of an entry, for its baby and day", () => {
     two();
     await open();
     expect(screen().props.back).toBe(true);
+    // Help in the header, once, as on every pushed care page. The Tracker tab gets its Help from the tab header instead.
+    expect(renderer!.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(1);
     expect(copy().join(" ")).toContain("Oct 26");
     expect(mock.summaries.every((args) => args[0] === "sister")).toBe(true);
     expect(mock.requests.every((request) => request.child === "sister")).toBe(true);
@@ -245,6 +248,8 @@ it("opens on today with a summary, the quick log and everything in order, newest
     row("note", "journal", "2026-11-04T01:00:00.000Z"), row("yesterday", "diaper", "2026-11-03T10:00:00.000Z", { type: "dry" }),
   ];
   await mount();
+  // The tab's Help is the tab header's, so the page adds none of its own.
+  expect(renderer!.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(0);
   expect(copy()).toContain("Today");
   expect(copy()).toContain("1 feed · 1 pee · 0 poo · 0h sleep");
   expect(screen().props.footer).toBeTruthy();

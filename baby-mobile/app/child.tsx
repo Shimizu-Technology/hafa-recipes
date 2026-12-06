@@ -10,9 +10,8 @@ import { dayKey } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import {
   changesAnything, changeUnit, childWrite, chooseDue, dueSaid, formFor, measureProblem, noEdits, progressProblem, sameSpace, saveProblem, shownForm,
-  startingUnit, touch, typeProgress, withChildDraft, type ChildForm,
+  startingUnit, touch, typeProgress, withChildDraft, withoutRetired, type ChildForm,
 } from "@/lib/child-setup";
-import { contactsOn } from "../lib/contacts";
 import { Button, Chips, Copy, Field, Notice, Row, Screen, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { ExpectingProfile } from "@/components/expecting-ask";
@@ -28,7 +27,7 @@ const typedWeight = (form: ChildForm) => ({ lb: form.lb, oz: form.oz, kg: form.k
 const Half = ({ children }: { children: React.ReactNode }) => <View style={{ flex: 1, flexBasis: "auto" }}>{children}</View>;
 
 export default function ChildEditor() {
-  const { id, stage: param, doctor: toDoctor } = useLocalSearchParams<{ id?: string; stage?: string; doctor?: string }>(),
+  const { id, stage: param } = useLocalSearchParams<{ id?: string; stage?: string }>(),
     b = useBaby(),
     toast = useToast(),
     today = profileToday(new Date(), b.state.bootstrap!.profile.timezone),
@@ -40,7 +39,8 @@ export default function ChildEditor() {
     asked = param === "expecting" || param === "here" ? param : null,
     [restored] = useState(() => {
       const saved = b.state.childDrafts?.[slot];
-      return saved?.generation === generation && Array.isArray(saved.touched) ? saved : undefined;
+      // Without the baby's doctor boxes an older build had: never sent from here (withoutRetired).
+      return saved?.generation === generation && Array.isArray(saved.touched) ? withoutRetired(saved) : undefined;
     }),
     [edits, setEdits] = useState<ChildEdits>(() => {
       // Today's choice is hers: she tapped it there.
@@ -81,12 +81,6 @@ export default function ChildEditor() {
     return () => clearTimeout(timer);
   }, [edits]);
   useEffect(() => () => void keepDraft(), []);
-  // Help's "Add a baby's doctor" lands on the fields it means, which are at the end.
-  useEffect(() => {
-    if (!toDoctor) return;
-    const timer = setTimeout(() => scroller.current?.scrollToEnd(), 300);
-    return () => clearTimeout(timer);
-  }, []);
   // The problem shows next to Save, which is often at the fold. Keep it, and Save, on screen.
   useEffect(() => {
     if (!error) return;
@@ -239,10 +233,7 @@ export default function ChildEditor() {
           </View>
           {!!form.due && <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />}
         </Disclosure>}
-        {contactsOn(b.state.bootstrap) && <Disclosure title="Baby’s doctor" detail="Adds a call button on Help" startOpen={!!toDoctor || !!details.doctor || edits.touched.includes("doctorName") || edits.touched.includes("doctorPhone")}>
-          <Field label="Name" value={form.doctorName} maxLength={120} onChange={(doctorName) => edit("doctorName", (current) => ({ ...current, doctorName }))} />
-          <Field label="Phone" purpose="phone" value={form.doctorPhone} maxLength={40} onChange={(doctorPhone) => edit("doctorPhone", (current) => ({ ...current, doctorPhone }))} />
-        </Disclosure>}
+        {/* The baby's doctor goes in People to call now. One saved here stays, untouched by a save, for Help, the fever line and older builds. */}
         {!!error && <Notice error>{error}</Notice>}
         <Button title="Save profile" size="lg" busy={busy} onPress={() => void save()} />
         {child && <Row title="What shows" detail="Choose the buttons on Today and Tracker" icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}

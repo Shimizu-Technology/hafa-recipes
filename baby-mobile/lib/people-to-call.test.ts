@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_PEOPLE, addPerson, callLines, callSheetLines, canAddPerson, changePerson, contactRoute, draftHere, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination,
+  MAX_PEOPLE, addPerson, callLines, callSheetLines, canAddPerson, changePerson, contactRoute, draftHere, feverCallNumber, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination, pinnedCall,
   peopleOn, peopleProblem, peopleToSend, removePerson, samePeople, savedPeople, toggleOnSheet, withPeopleDraft,
   mayHold, purgeEndedFamilies, withCareContacts, withContactDraft,
 } from "./contacts";
@@ -39,13 +39,46 @@ describe("Help and the call sheet", () => {
     expect(callSheetLines(withList(list([clinic, sheih, hospital], ["s", "c"])), today).map((line) => line.heading)).toEqual(["Dr. Sheih", "Dr. Sheih’s clinic"]);
     expect(callSheetLines(withList(list([clinic, sheih, hospital])), today)).toEqual([]);
   });
+  it("pins the first on the call sheet to the timer, only with a number and a call button (#912)", () => {
+    const pinned = (people: People) => pinnedCall(callSheetLines(withList(people), today))?.heading ?? null;
+    expect(pinned(list([clinic, sheih, hospital], ["c", "s"]))).toBe("Dr. Sheih’s clinic");
+    expect(pinned(list([clinic, sheih, hospital], ["s", "c"]))).toBe("Dr. Sheih");
+    // The first one is who she chose: someone later never takes their place.
+    expect(pinned(list([{ ...clinic, call: false }, sheih], ["c", "s"]))).toBeNull();
+    expect(pinned(list([{ ...clinic, phone: "" }, sheih], ["c", "s"]))).toBeNull();
+    expect(pinned(list([{ ...clinic, phone: undefined }, sheih], ["c", "s"]))).toBeNull();
+    expect(pinned(list([hospital], ["g"]))).toBeNull();
+    expect(pinned(list([clinic, sheih]))).toBeNull();
+    // An older API: where she plans to deliver.
+    expect(pinnedCall(callSheetLines(account({ contacts: { delivery: { name: "GMH", phone: "671-555-0103" } } }), today))?.contact.name).toBe("GMH");
+    expect(pinnedCall(callSheetLines(account({ contacts: { delivery: { name: "GMH" } } }), today))).toBeNull();
+  });
   it("shows a name with no number as text, and a call button only with a number", () => {
     const lines = callLines(withList(list([{ id: "d", name: "Dr. Sheih", call: true, role: "doctor" }, { id: "e", note: "Clinic", call: true, role: "doctor_after_hours" }])), today);
     expect(lines.map((line) => [line.heading, line.note, line.contact.phone])).toEqual([["Dr. Sheih", undefined, undefined], ["", "Clinic", undefined]]);
   });
   it("asks for people to call only while the list is empty", () => {
-    expect(nextContactPrompt(withList(list([])), today, () => true)).toEqual({ title: "Add people to call", open: "people" });
+    expect(nextContactPrompt(withList(list([])), today, () => true)).toEqual({ title: "Add people to call" });
     expect(nextContactPrompt(withList(list([hospital])), today, () => true)).toBeNull();
+  });
+  it("once a baby's here, asks for their doctor, opening that baby's, until one with a number is saved on the baby", () => {
+    const kai = { id: "k", name: "Kai", revision: 1, birth_date: "2026-11-01" }, born = (people: People, details = {}) => ({ ...withList(people), children: [{ ...kai, details }] }) as Bootstrap;
+    expect(nextContactPrompt(born(list([clinic, hospital])), today, () => true)).toEqual({ title: "Add Kai’s doctor", child: "k" });
+    // Someone added to the list isn't the baby's doctor: only the baby's own doctor counts.
+    expect(nextContactPrompt(born(list([clinic, { id: "l", name: "Dr. Lee", phone: "671-555-0102", call: true }])), today, () => true)).toEqual({ title: "Add Kai’s doctor", child: "k" });
+    expect(nextContactPrompt(born(list([clinic]), { doctor: { name: "Dr. Lee" } }), today, () => true)).toEqual({ title: "Add Kai’s doctor", child: "k" });
+    expect(nextContactPrompt(born(list([clinic]), { doctor: { name: "Dr. Lee", phone: "671-555-0102" } }), today, () => true)).toBeNull();
+    // Nothing to someone who can't change the baby, or before the API keeps a list.
+    expect(nextContactPrompt(born(list([clinic])), today, () => false)).toBeNull();
+    expect(nextContactPrompt(account({ contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false } } as Partial<Bootstrap>), today, () => true)).toBeNull();
+  });
+  it("the fever line calls only the baby's own saved doctor, never anyone on the list, and with none it's Help (#889)", () => {
+    const kai = { id: "k", name: "Kai", revision: 1, birth_date: "2026-11-01" },
+      lee: Person = { id: "l", name: "Dr. Lee, pediatrician", phone: "671-555-0102", note: "Anytime", call: true },
+      people = withList(list([clinic, sheih, lee, hospital]));
+    expect(feverCallNumber({ ...kai, details: { doctor: { name: "Dr. Cruz", phone: "671-555-0101" } } }, people)).toMatchObject({ heading: "Kai’s doctor", contact: { phone: "671-555-0101" } });
+    expect(feverCallNumber({ ...kai, details: {} }, people)).toBeNull();
+    expect(feverCallNumber(undefined, people)).toBeNull();
   });
 });
 

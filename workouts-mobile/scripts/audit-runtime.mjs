@@ -12,6 +12,7 @@ const reviewed = new Set([
   "glob:1244013",
   "glob:1250742",
   "glob:1250818",
+  "glob:1251594",
   "minimatch:1244623",
   "minimatch:1251034",
   "picomatch:1247710",

@@ -43,7 +43,7 @@ describe('existing recipe-account password recovery', () => {
     await expect(completeExistingAccountPasswordRecovery(signIn, '12345', 'long-enough'))
       .rejects.toThrow('six-digit');
     await expect(completeExistingAccountPasswordRecovery(signIn, '123456', 'short'))
-      .rejects.toThrow('at least eight');
+      .rejects.toThrow('at least 8');
     expect(signIn.create).not.toHaveBeenCalled();
     expect(signIn.attemptFirstFactor).not.toHaveBeenCalled();
   });
