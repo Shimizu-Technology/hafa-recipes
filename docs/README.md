@@ -60,6 +60,9 @@ Last reviewed: 2026-08-19
 1. [Recipe media CDN runbook](./RECIPE-MEDIA-CDN-RUNBOOK.md)
    - CloudFront, WAF, OAC, DNS, rollout, verification, and rollback
 
+1. [Production migration runbook](./PRODUCTION-MIGRATION-RUNBOOK.md)
+   - Direct Neon endpoint, restore point, run order, health checks, and rollback
+
 ## Source-of-truth policy
 
 - The documents above describe the current product and active plan.
