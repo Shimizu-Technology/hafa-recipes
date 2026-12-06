@@ -57,7 +57,7 @@ type TextureFollow = {
   texture?: Texture | null;
   textureNote?: string | null;
   onTexture?: (value: Texture | null) => void;
-  onTextureNote?: (note: string) => void;
+  onTextureNote?: (note: string) => unknown;
 };
 const swatches: { label: string; value?: PoopColor; fill?: string }[] = [...diaperColorSwatches, { label: "Other" }];
 const diaperChoices = [{ label: "Pee", type: "wet" }, { label: "Poo", type: "dirty" }, { label: "Both", type: "both" }, { label: "Dry", type: "dry" }] as const;
@@ -188,8 +188,8 @@ function SleepCard({ sleeps, timeZone, onEnd, onStart }: { sleeps: BabyRecord[];
 /** The optional row after a diaper: colour for a poo, and a note. Skipping it costs nothing. */
 function Follow({ colors, color, texture, textureNote, undone, flush, onColor, onTexture, onTextureNote, onNote, onFocusChange, onTyping }: TextureFollow & { colors: boolean; color?: PoopColor; undone: { current: boolean };
   /** Set here to what sends whatever she's written so far, for the row to call when she leaves. */
-  flush: { current?: () => void };
-  onColor: (value?: PoopColor) => void; onNote: (note: string) => void; onFocusChange: (holding: boolean) => void; onTyping: () => void }) {
+  flush: { current?: () => Promise<unknown> };
+  onColor: (value?: PoopColor) => void; onNote: (note: string) => unknown; onFocusChange: (holding: boolean) => void; onTyping: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [note, setNote] = useState(""), [other, setOther] = useState(false),
     [typedTexture, setTypedTexture] = useState(textureNote ?? ""),
     latest = useRef({ note: "", sent: "", onNote, textureNote: textureNote ?? "", sentTexture: textureNote ?? "", onTextureNote });
@@ -198,14 +198,14 @@ function Follow({ colors, color, texture, textureNote, undone, flush, onColor, o
   latest.current.onTextureNote = onTextureNote;
   const send = () => {
     const text = latest.current.note.trim();
-    if (text !== latest.current.sent) { latest.current.sent = text; latest.current.onNote(text); }
+    if (text !== latest.current.sent) { latest.current.sent = text; return latest.current.onNote(text); }
   };
-  flush.current = () => { send(); sendTexture(); };
+  flush.current = () => Promise.all([send(), sendTexture()]);
   function sendTexture() {
     const text = latest.current.textureNote.trim();
     if (text !== latest.current.sentTexture) {
       latest.current.sentTexture = text;
-      latest.current.onTextureNote?.(text);
+      return latest.current.onTextureNote?.(text);
     }
   };
   // The row can leave while she's mid-note. What she wrote stays unless she undid the entry.
@@ -254,13 +254,13 @@ function Follow({ colors, color, texture, textureNote, undone, flush, onColor, o
 /** What just saved, with Undo. It fades on its own; nothing here needs an answer. */
 export function SavedRow({ saved, compact, color, texture, textureNote, now, day, timeZone, onUndo, onGone, onArm, onFix, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
   /** She's opening it to fix it: what's held for it goes now, so the fix doesn't wait behind it. */
-  onFix?: () => void;
+  onFix?: () => unknown;
   /** Undo is on screen until this moment, counted again whenever she changes something here. */
   onArm?: (until: number) => void;
   /** Another log is open: one line with Undo, so the dock never buries the page. */
   compact?: boolean;
   color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
-  onMove: (iso: string | null) => void; onColor: (value?: PoopColor) => void; onNote: (note: string) => void }) {
+  onMove: (iso: string | null) => void; onColor: (value?: PoopColor) => void; onNote: (note: string) => unknown }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), reduced = useReducedMotion(), fade = useRef(new Animated.Value(1)).current,
     // The newest, since the timers below outlive the render that set them.
     arm = useRef(onArm),
@@ -272,13 +272,20 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     settled = () => Date.now() - appeared.current >= undoSettle,
     touch = () => setTouched((value) => value + 1),
     /** What she has written so far, sent (`Follow`). */
-    flush = useRef<() => void>(undefined),
-    /** When she last chose, typed or opened something here. Held open with nothing happening, it stops holding. */
+    flush = useRef<() => Promise<unknown>>(undefined),
+    /** When she last typed. A note left open with nothing typed stops holding (`holdIdle`). */
     lastInput = useRef(Date.now()),
-    /** She's leaving this row: what she wrote is kept, and it goes back to fading, so nothing waits on a screen she can't see. */
-    letGo = () => { flush.current?.(); setHolding(false); setChoosing(false); };
+    /** The idle note stopped holding: typing again starts it again. */
+    idle = useRef(false),
+    /** Opening it to fix it is under way, so a second tap doesn't open it twice. */
+    opening = useRef(false),
+    /**
+     * She's leaving this row: what she wrote is kept (unless she undid the entry), and it goes back to fading, so nothing
+     * waits on a screen she can't see. Done when what she wrote is written.
+     */
+    letGo = async () => { setHolding(false); setChoosing(false); if (!undone.current) await flush.current?.(); };
   arm.current = onArm;
-  useFocusEffect(useCallback(() => letGo, []));
+  useFocusEffect(useCallback(() => () => { void letGo(); }, []));
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
     let active = true, timer: ReturnType<typeof setTimeout> | undefined, keeping: ReturnType<typeof setInterval> | undefined;
@@ -291,9 +298,11 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       if ((holding || choosing) && !compact) {
         if (!saved.until && arm.current) {
           lastInput.current = Date.now();
+          idle.current = false;
           const keep = () => {
-            // Open but untouched for a while: she's put the phone down. It's sent, and Undo still deletes it.
-            if (Date.now() - lastInput.current > holdIdle) return clearInterval(keeping);
+            // A note open but untouched for a while: she's put the phone down. It's sent, and Undo still deletes it. Choosing
+            // a time never stops it; leaving the screen or tapping to fix ends that.
+            if (!choosing && Date.now() - lastInput.current > holdIdle) { idle.current = true; return clearInterval(keeping); }
             arm.current?.(Date.now() + undoShown(reader));
           };
           keep();
@@ -332,7 +341,15 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       {saved.undoLeft && undo}
       {saved.recordId && !saved.faded
         ? <PressTarget accessibilityRole="button" accessibilityLabel={`Saved: ${saved.label}`} accessibilityHint="Opens it so you can fix it"
-          onPress={() => { if (!settled()) return; tap(); letGo(); onFix?.(); router.push({ pathname: "/edit", params: { id: saved.recordId! } }); }} style={{ flex: 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
+          onPress={async () => {
+            if (!settled() || opening.current) return;
+            opening.current = true;
+            tap();
+            // What she wrote, and the log itself, are written first, so Edit opens on both.
+            try { await letGo(); await onFix?.(); } catch { /* Edit still opens, on what's there. */ }
+            opening.current = false;
+            router.push({ pathname: "/edit", params: { id: saved.recordId! } });
+          }} style={{ flex: 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
           {said("Saved · Tap to fix")}
         </PressTarget>
         : <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>}
@@ -345,9 +362,9 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />
     </View>}
     {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} textureNote={textureNote} undone={undone} flush={flush} onFocusChange={setHolding}
-      onTyping={() => { lastInput.current = Date.now(); setHolding(true); }}
-      onTexture={(value) => { onTexture?.(value); touch(); }} onTextureNote={(note) => { onTextureNote?.(note); touch(); }}
-      onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { onNote(note); touch(); }} />}
+      onTyping={() => { lastInput.current = Date.now(); setHolding(true); if (idle.current) { idle.current = false; touch(); } }}
+      onTexture={(value) => { onTexture?.(value); touch(); }} onTextureNote={(note) => { touch(); return onTextureNote?.(note); }}
+      onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { touch(); return onNote(note); }} />}
   </Animated.View>;
 }
 
@@ -462,7 +479,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
   }, []);
   /** She's opening it to fix it: the held log goes now, so her fix doesn't queue behind it. */
   function fix() {
-    if (saved?.recordId) void releaseCreate(b, saved.recordId).catch(() => undefined);
+    return saved?.recordId ? releaseCreate(b, saved.recordId).catch(() => undefined) : undefined;
   }
   /** Undo shows until `until`, so what it would take back waits that long too. */
   function arm(until: number) {
@@ -497,8 +514,9 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     finally { writing.current = false; }
   }
   /** A follow-up to what just saved. It is its own queued change, so it works offline and Undo still removes the entry. */
+  /** Returns when it's written, for anything that must wait for it. */
   function amend(change: Parameters<typeof amendCare>[2]) {
-    if (saved?.recordId) void amendCare(b, saved.recordId, change).catch((e) => toast(messageFor(e)));
+    return saved?.recordId ? amendCare(b, saved.recordId, change).catch((e) => toast(messageFor(e))) : undefined;
   }
   async function undo() {
     if (!saved?.undo) return;

@@ -44,9 +44,10 @@ export async function holdCreate(b: Pick<Account, "commit" | "state"> & { latest
 }
 
 /** A held log goes now, though its Undo still shows: she's fixing it, and what she saves would otherwise wait behind it. */
-export async function releaseCreate(b: Pick<Account, "commit" | "sync">, recordId: string) {
-  await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => (m.type === "save" && m.held_create && m.record.id === recordId && !m.sent && heldUntil(m)
-    ? { ...m, hold_until: new Date().toISOString() } : m)) }));
+export async function releaseCreate(b: Pick<Account, "commit" | "state" | "sync"> & { latest?: () => DeviceState }, recordId: string) {
+  const held = (m: Mutation) => m.type === "save" && !!m.held_create && m.record.id === recordId && !m.sent && !!heldUntil(m);
+  if (!(b.latest?.() ?? b.state).outbox.some(held)) return;
+  await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => (held(m) ? { ...m, hold_until: new Date().toISOString() } : m)) }));
   void b.sync();
 }
 

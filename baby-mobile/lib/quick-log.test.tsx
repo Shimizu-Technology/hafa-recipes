@@ -12,13 +12,13 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: { isScreenReaderEnabled: () => scope.readerAnswer ?? Promise.resolve(scope.reader), announceForAccessibility: (text: string) => scope.announced.push(text) },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start(done?: (result: { finished: boolean }) => void) { done?.({ finished: true }); } }) },
 }));
-// Each screen's blur handler, kept so a test can leave the screen (`leave`).
+// As expo-router does it: each screen's blur handler runs when she leaves (`leave`), or on unmount if she hadn't.
 vi.mock("expo-router", async () => {
   const React = await import("react");
   return { router: { push: vi.fn() }, useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(() => {
     const blur = effect();
     if (blur) scope.blurs.add(blur);
-    return () => { if (blur) scope.blurs.delete(blur); };
+    return () => { if (blur && scope.blurs.delete(blur)) blur(); };
   }, [effect]) };
 });
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
@@ -1527,7 +1527,8 @@ describe("with the provider's render-time state, as on a phone", () => {
 
 describe("a log held open, and she leaves", () => {
   const held = () => Date.parse(saves()[0].hold_until!) > Date.now();
-  const leave = () => act(async () => { [...scope.blurs].forEach((blur) => blur()); });
+  // Each runs once: a blur that ran doesn't run again on unmount.
+  const leave = () => act(async () => { const blurs = [...scope.blurs]; scope.blurs.clear(); blurs.forEach((blur) => blur()); });
   it("stops holding when she leaves the screen with the time choices open, and closes them", async () => {
     setup();
     await mount();
@@ -1569,5 +1570,62 @@ describe("a log held open, and she leaves", () => {
     expect(held()).toBe(true);
     await act(async () => { await vi.advanceTimersByTimeAsync(25_000); });
     expect(held()).toBe(false);
+  });
+});
+
+describe("round 5: what leaving, Undo and fixing send", () => {
+  const note = () => renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
+  const held = () => Date.parse(saves()[0].hold_until!) > Date.now();
+  it("sends no note when she types one and then undoes the log, though the row's screen effect cleans up as it goes", async () => {
+    const b = setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    // The log has already reached the other phone, so Undo deletes it.
+    b.state = { ...b.state, outbox: b.state.outbox.map((m: Mutation) => ({ ...m, sent: true })) };
+    await act(async () => note().props.onFocus());
+    await act(async () => note().props.onChangeText("Never mind"));
+    // The delete's write lands a moment later, so the row is gone (and cleans up) before it does, as on a phone.
+    const commit = b.commit.getMockImplementation()!;
+    b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await new Promise((done) => setTimeout(done, 50)); await commit(change); });
+    const undo = target("Undo Poo")!;
+    await act(async () => { void undo.props.onPress(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(b.state.outbox.map((m: Mutation) => m.type)).toEqual(["save", "delete"]);
+  });
+  it("keeps holding while the time choices stay open past 30 seconds", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Pee");
+    await press("Change time");
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+    expect(held()).toBe(true);
+  });
+  it("starts holding again when she types after a note sat idle", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    await act(async () => note().props.onFocus());
+    await act(async () => { await vi.advanceTimersByTimeAsync(33_000); });
+    await act(async () => note().props.onChangeText("seedy"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(held()).toBe(true);
+  });
+  it("opens Edit only once the note she wrote is written, with a write that lands a moment later, and once for a double tap", async () => {
+    const b = setup(), commit = b.commit.getMockImplementation()!;
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    await act(async () => note().props.onFocus());
+    await act(async () => note().props.onChangeText("seedy"));
+    b.commit.mockImplementation(async (change: (state: DeviceState) => DeviceState) => { await Promise.resolve(); await Promise.resolve(); await commit(change); });
+    const opened: (string | undefined)[] = [];
+    vi.mocked(router.push).mockImplementation((() => { opened.push(pendingRecords(b.state)[0].body); }) as never);
+    const fix = targets().find((n) => String(n.props.accessibilityLabel).startsWith("Saved: Poo"))!;
+    await act(async () => { void fix.props.onPress(); void fix.props.onPress(); await vi.advanceTimersByTimeAsync(0); });
+    expect(opened).toEqual(["seedy"]);
+    vi.mocked(router.push).mockReset();
   });
 });

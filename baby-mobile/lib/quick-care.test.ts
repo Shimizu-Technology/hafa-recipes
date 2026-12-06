@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, holdLonger, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
 import { addMutation, advancePending, fencedState, pendingRecords, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { purgeEndedFamilies } from "./contacts";
 import { sanitizeFamilyAccess } from "./family-access";
@@ -402,4 +402,11 @@ it("doesn't hold again what's no longer held, say once leaving the app released 
   await holdLonger(b, ["end"], Date.now() + 8500);
   expect((b.state.outbox[0] as { hold_until?: string }).hold_until).toBe(released);
   vi.useRealTimers();
+});
+
+it("lets a held log go for a fix with no write and no sync when nothing for it is held", async () => {
+  const b = { ...account(), commit: vi.fn(async () => undefined), sync: vi.fn(async () => undefined) };
+  await releaseCreate(b, "nothing-held");
+  expect(b.commit).not.toHaveBeenCalled();
+  expect(b.sync).not.toHaveBeenCalled();
 });
