@@ -38,8 +38,9 @@ public final class HafaBabyCareModule: Module {
       }
       return result
     }
-    Function("pendingTaps") { () -> [[String: Any]] in
-      ((try? BabyCareStore.shared.pending()) ?? []).map { tap in
+    // This account's taps only. A queue that can't be read throws, so the app never takes it for an empty one.
+    Function("pendingTaps") { (owner: String) -> [[String: Any]] in
+      try BabyCareStore.shared.pending(owner: owner).map { tap in
         var row: [String: Any] = [
           "id": tap.id, "kind": tap.kind.rawValue, "body": tap.body.foundation, "created_at": tap.createdAt,
           "attempts": tap.attempts, "space_id": tap.spaceId, "child_id": tap.childId, "generation": tap.generation,
@@ -54,13 +55,17 @@ public final class HafaBabyCareModule: Module {
       if result.sent + result.dropped > 0 || result.reconnect { WidgetCenter.shared.reloadAllTimelines() }
       return ["sent": result.sent, "dropped": result.dropped, "reconnect": result.reconnect, "remaining": result.remaining]
     }
-    Function("purgeSpace") { (spaceId: String, keepGeneration: Int?) -> Int in
-      let dropped = try BabyCareStore.shared.purge(spaceId: spaceId, keepGeneration: keepGeneration)
+    Function("purgeSpace") { (spaceId: String, keepGeneration: Int?, owner: String) -> Int in
+      let dropped = try BabyCareStore.shared.purge(spaceId: spaceId, keepGeneration: keepGeneration, owner: owner)
       WidgetCenter.shared.reloadAllTimelines()
       return dropped
     }
-    Function("discardTaps") { (ids: [String]) -> Int in
-      let dropped = try BabyCareStore.shared.discard(ids)
+    Function("dropSession") { (owner: String) in
+      try BabyCareStore.shared.dropSession(owner: owner)
+      WidgetCenter.shared.reloadAllTimelines()
+    }
+    Function("discardTaps") { (ids: [String], owner: String) -> Int in
+      let dropped = try BabyCareStore.shared.discard(ids, owner: owner)
       if dropped > 0 { WidgetCenter.shared.reloadAllTimelines() }
       return dropped
     }

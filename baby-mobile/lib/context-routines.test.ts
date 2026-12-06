@@ -3086,9 +3086,19 @@ describe("the care widgets' hooks", () => {
     await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
     care.order = [];
     await act(async () => { mock.foreground!("active"); await settle(); });
-    expect(care.order).toEqual(["flush offline"]);
+    // Offline, the sync doesn't run, so nothing waits on the widget flush.
+    expect(care.order).toEqual([]);
     await act(async () => { network.listener!({ isConnected: true, isInternetReachable: true }); await settle(); });
-    expect(care.order.slice(1, 3)).toEqual(["flush", "bootstrap"]);
+    expect(care.order.slice(0, 2)).toEqual(["flush", "bootstrap"]);
+  });
+  it("retries widget taps on every online sync, Sync now and the timer included, not only on foreground", async () => {
+    await mount();
+    care.order = [];
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(care.order.slice(0, 2)).toEqual(["flush", "bootstrap"]);
+    care.order = [];
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(care.order.slice(0, 2)).toEqual(["flush", "bootstrap"]);
   });
   it("clears the widgets at sign-out, before Clerk signs out", async () => {
     await mount();

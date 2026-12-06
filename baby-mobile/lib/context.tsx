@@ -539,6 +539,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
     // Set once this pass's bootstrap answered and merged: only then do the widgets learn anything from it.
     let confirmedAt: Date | null = null;
     try {
+      // Widget taps the extension still holds go first, every online pass (foreground, back online, the 15-second timer
+      // and Sync now), so a tap a 503 released is retried once the service is back, and the rows read below include it.
+      await care.current.flush(onlineRef.current);
       const latest = await api.bootstrap();
       if (!(await mergeBootstrap(latest))) return;
       confirmedAt = new Date();
@@ -1048,21 +1051,20 @@ export function BabyProvider({ children }: PropsWithChildren) {
       } finally {
         initializing.current = false;
       }
-      // What the extension queued goes before the first sync reads the rows back. Offline, nothing waits on it.
-      await care.current.flush(onlineRef.current);
+      // sync() sends what the extension queued before it reads the rows back.
       await funcs.current.sync();
     };
     initializer.current = initialize;
     void initialize();
     const app = AppState.addEventListener("change", (status) => {
-      if (status === "active") void care.current.flush(onlineRef.current).then(() => funcs.current.sync());
+      if (status === "active") void funcs.current.sync();
     });
     const net = NetInfo.addEventListener((network) => {
       const on = network.isConnected !== false && network.isInternetReachable !== false;
       onlineRef.current = on;
       setOnline(on);
-      // Back online: the widget taps that waited go first, then the sync.
-      if (on) void care.current.flush(true).then(() => funcs.current.sync());
+      // Back online: the sync sends the widget taps that waited first.
+      if (on) void funcs.current.sync();
     });
     const timer = setInterval(() => {
       if (AppState.currentState === "active") void funcs.current.sync();

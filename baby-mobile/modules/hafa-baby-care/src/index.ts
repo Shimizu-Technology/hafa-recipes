@@ -35,10 +35,11 @@ const bridge = requireOptionalNativeModule<{
   configureSession(token: string, apiBaseURL: string, snapshot: string, owner: string, installation: string): void;
   publishSnapshot(snapshot: string, owner: string, installation: string): boolean;
   sessionState(): CareSessionState;
-  pendingTaps(): PendingCareTap[];
+  pendingTaps(owner: string): PendingCareTap[];
   flushPending(): Promise<CareFlushResult>;
-  purgeSpace(spaceId: string, keepGeneration: number | null): number;
-  discardTaps(ids: string[]): number;
+  purgeSpace(spaceId: string, keepGeneration: number | null, owner: string): number;
+  dropSession(owner: string): void;
+  discardTaps(ids: string[], owner: string): number;
   clearSession(): void;
 }>("HafaBabyCare");
 export const nativeCareAvailable = !!bridge;
@@ -64,20 +65,29 @@ export function publishCareSnapshot(snapshot: object, owner: string, installatio
 export function careSessionState(): CareSessionState | null {
   try { return bridge?.sessionState() ?? null; } catch { return null; }
 }
-export function pendingCareTaps(): PendingCareTap[] {
-  try { return bridge?.pendingTaps() ?? []; } catch { return []; }
+/**
+ * This account's queued widget taps. Null when the native queue couldn't be read: that's "couldn't check", never "none".
+ * Builds without the native module have no queue, so they get an empty list.
+ */
+export function pendingCareTaps(owner: string): PendingCareTap[] | null {
+  if (!bridge) return [];
+  try { return bridge.pendingTaps(owner); } catch { return null; }
 }
 /** Sends what the extension queued, each tap once across the app and the extension. */
 export async function flushCareTaps(): Promise<CareFlushResult | null> {
   return bridge ? bridge.flushPending() : null;
 }
-/** A space this phone lost, or its old generations: their taps, and the token and snapshot if they were for it. */
-export function purgeCareSpace(spaceId: string, keepGeneration?: number): number {
-  return bridge?.purgeSpace(spaceId, keepGeneration ?? null) ?? 0;
+/** A space this account lost, or its old generations: their taps, and the token and snapshot if they were for it. */
+export function purgeCareSpace(spaceId: string, keepGeneration: number | undefined, owner: string): number {
+  return bridge?.purgeSpace(spaceId, keepGeneration ?? null, owner) ?? 0;
 }
-/** Taps she chose to discard in Sync & recovery, or ones for a baby that's gone. */
-export function discardCareTaps(ids: string[]): number {
-  return bridge?.discardTaps(ids) ?? 0;
+/** The widget's baby was removed: its snapshot and token go, and other babies' taps stay queued. */
+export function dropCareSession(owner: string): void {
+  bridge?.dropSession(owner);
+}
+/** Taps she chose to discard in Sync & recovery, or ones for a baby that's gone. Throws if the queue can't be written. */
+export function discardCareTaps(ids: string[], owner: string): number {
+  return bridge?.discardTaps(ids, owner) ?? 0;
 }
 /** Sign-out: the token, the snapshot and every queued tap. */
 export function clearCareSession(): void {

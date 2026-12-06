@@ -1,4 +1,4 @@
-import { deviceWorkCount, recoverySummary } from "@/lib/outbox";
+import { deviceWorkCount, recoverySummary, widgetTapSummary } from "@/lib/outbox";
 import { useEffect, useRef, useState } from "react";
 import { Alert, ScrollView, View } from "react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
@@ -25,7 +25,10 @@ function InitialsTile({ text }: { text: string }) {
   </View>;
 }
 export default function Settings() {
-  const b = useBaby(), waiting = useWaitingShareCount(),
+  const b = useBaby(), waiting = useWaitingShareCount(), widgetTaps = careTapCount(b.owner),
+    // Widget taps alone shouldn't read "0 pending changes".
+    recovery = [!b.state.outbox.length && !b.state.heldDrafts?.length && widgetTaps !== 0 ? "" : recoverySummary(b.state), widgetTapSummary(widgetTaps)]
+      .filter(Boolean).join(" · "),
     profile = b.state.bootstrap!.profile,
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -80,10 +83,10 @@ export default function Settings() {
         {remindersOn(b.state.bootstrap) && <Row title="Reminders" detail="Feed, calendar and timers, and quiet hours" icon="alarm-outline" onPress={() => router.push("/reminders")} />}
         <NotificationsRow onError={setError} />
         {/* Waiting changes shouldn't need finding. Otherwise this lives on Privacy & data. */}
-        {(b.needsSignIn || deviceWorkCount(b.state) + careTapCount() > 0 || waiting > 0) && <Row
+        {(b.needsSignIn || deviceWorkCount(b.state) > 0 || widgetTaps !== 0 || waiting > 0) && <Row
           title="Saved changes & recovery"
           numericDetail
-          detail={`${recoverySummary(b.state)}${waiting ? ` · ${waiting} ${waiting === 1 ? "share" : "shares"} waiting` : ""} · ${b.online ? "Online" : "Offline"}`}
+          detail={`${recovery}${waiting ? ` · ${waiting} ${waiting === 1 ? "share" : "shares"} waiting` : ""} · ${b.online ? "Online" : "Offline"}`}
           icon="cloud-upload-outline"
           onPress={() => router.push("/sync")}
         />}
@@ -97,11 +100,12 @@ export default function Settings() {
         title="Sign out"
         busy={busy}
         onPress={async () => {
-          const waiting = await waitingShareCount(), work = deviceWorkCount(b.state) + careTapCount();
-          if (work > 0 || waiting)
+          // A widget queue that couldn't be read isn't an empty one: she's warned as if taps were waiting.
+          const waiting = await waitingShareCount(), taps = careTapCount(b.owner), work = deviceWorkCount(b.state) + (taps ?? 0);
+          if (work > 0 || waiting || taps === null)
             Alert.alert(
               waiting ? "Sign out and clear this phone?" : "You have changes on this device",
-              `${waiting ? removedWarning(waiting) + " " : ""}Signing out removes unsynced entries and unfinished drafts from this phone. Review them first to save or keep what you need.`,
+              `${waiting ? removedWarning(waiting) + " " : ""}${taps === null ? "Håfa Baby couldn't check widget taps. " : ""}Signing out removes unsynced entries and unfinished drafts from this phone. Review them first to save or keep what you need.`,
               [
                 { text: "Keep working", style: "cancel" },
                 { text: "Review changes", onPress: () => router.push("/sync") },

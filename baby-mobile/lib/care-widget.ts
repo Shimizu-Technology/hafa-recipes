@@ -61,7 +61,7 @@ interface Saved {
   failed?: CareBinding & { owner: string; attempts: number; retry_after: string };
 }
 type CareNative = Pick<typeof Native, "nativeCareAvailable" | "careSessionState" | "configureCareSession" | "publishCareSnapshot"
-  | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "discardCareTaps" | "clearCareSession">;
+  | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession">;
 
 const sameBinding = (a?: Partial<CareBinding> | null, b?: Partial<CareBinding> | null) =>
   !!a && !!b && a.space_id === b.space_id && a.child_id === b.child_id && a.generation === b.generation;
@@ -137,7 +137,11 @@ export function renewalDue(saved: Saved["token"], binding: CareBinding, session:
 }
 
 /** What the sign-out warning and Sync & recovery count: widget taps the API hasn't confirmed. */
-export const careTapCount = () => (Native.nativeCareAvailable ? Native.pendingCareTaps().length : 0);
+export const careTapCount = (owner: string): number | null => {
+  if (!Native.nativeCareAvailable) return 0;
+  return Native.pendingCareTaps(owner)?.length ?? null;
+};
+
 
 /** "Wet diaper", "Feed started", "Switched sides": what a queued widget tap was, without its details. */
 export function careTapLabel(tap: Pick<PendingCareTap, "kind" | "body">) {
@@ -170,7 +174,9 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     // Moved by erase(): a publish that began before it writes nothing after it.
     epoch = 0,
     // A token request still out. Sign-out waits for it, so the revocation is the last thing the API hears.
-    issuing: Promise<unknown> | null = null;
+    issuing: Promise<unknown> | null = null,
+    // Tokens written so far: a late revocation for an old request is skipped once a newer one has been written.
+    configured = 0;
   const readSaved = async (): Promise<Saved> => {
     try { return JSON.parse((await env.secret.getItemAsync(key)) ?? "{}"); } catch { return {}; }
   };
@@ -185,11 +191,17 @@ export function createCareWidget(env: CareWidgetEnvironment) {
 
   /**
    * #908 and #920's rule for what this phone holds: a family it's no longer in, or a generation that's over, keeps nothing.
-   * Its taps go, and the token and snapshot with them if they were for it. Unknown isn't out: with no spaces listed, nothing goes.
+   * Its taps go, and the token and snapshot with them if they were for it. Unknown isn't out: with no spaces listed, nothing
+   * goes. Only `owner`'s session and taps are touched, and nothing after this publish stopped being current.
    */
-  async function purgeLost(bootstrap: Bootstrap) {
-    const saved = await readSaved(), session = native.careSessionState(), taps = native.pendingCareTaps(),
-      held = new Map<string, number[]>();
+  async function purgeLost(bootstrap: Bootstrap, owner: string, live: () => boolean) {
+    const saved = await readSaved();
+    // Another account configured, or erase or sign-out happened, while that was read: none of theirs is purged here.
+    if (!live()) return;
+    const state = native.careSessionState(), session = state?.owner === owner ? state : null, taps = native.pendingCareTaps(owner),
+      held = new Map<string, number[]>(), children = new Set(bootstrap.children.map((child) => child.id));
+    // The queue couldn't be read: nothing is purged this time, rather than purging on a guess.
+    if (taps === null) return;
     const hold = (space?: string, generation?: number) => {
       if (space && generation !== undefined) held.set(space, [...(held.get(space) ?? []), generation]);
     };
@@ -199,13 +211,18 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     for (const [space, generations] of held) {
       if (generations.every((generation) => careSpaceLive(bootstrap, space, generation))) continue;
       const live = bootstrap.active === false ? undefined : bootstrap.spaces?.find((one) => one.id === space)?.generation;
-      native.purgeCareSpace(space, live);
+      native.purgeCareSpace(space, live, owner);
     }
     // A baby removed from a space that's still here: its taps would be refused, and wait forever otherwise.
-    const gone = native.pendingCareTaps().filter((tap) => !bootstrap.children.some((child) => child.id === tap.child_id)).map((tap) => tap.id);
-    if (gone.length) native.discardCareTaps(gone);
-    if (saved.token && !careSpaceLive(bootstrap, saved.token.space_id, saved.token.generation)) {
-      // The API revoked it already when the membership ended or the generation moved. Saying so again costs nothing.
+    const gone = (native.pendingCareTaps(owner) ?? []).filter((tap) => !children.has(tap.child_id)).map((tap) => tap.id);
+    if (gone.length) native.discardCareTaps(gone, owner);
+    // The widget's own baby removed: its snapshot and token go, so nothing of that baby stays on the Lock Screen.
+    if (session?.child_id && careSpaceLive(bootstrap, session.space_id!, session.generation!) && !children.has(session.child_id))
+      native.dropCareSession(owner);
+    if (saved.token && (!careSpaceLive(bootstrap, saved.token.space_id, saved.token.generation) || !children.has(saved.token.child_id))) {
+      if (!live()) return;
+      // The API revoked it already when the membership ended, the generation moved or the baby went. Saying so again
+      // costs nothing.
       await env.revoke(await installation()).catch(() => undefined);
       await writeSaved({});
     }
@@ -216,13 +233,17 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     const bootstrap = state.bootstrap;
     // Unknown is never loss: with no confirmed spaces (#923's rule), nothing is purged, issued or published.
     if (!native.nativeCareAvailable || retired || !bootstrap || !owner || !accessConfirmed(bootstrap)) return;
-    await purgeLost(bootstrap);
+    await purgeLost(bootstrap, owner, live);
     const binding = careBinding(state);
     if (!binding || !live()) return;
     let session = native.careSessionState();
-    // Another baby in the same space: the first one's taps go first, under the token they were queued with.
-    if (session?.has_token && session.space_id === binding.space_id && session.generation === binding.generation && session.child_id !== binding.child_id) {
-      const waiting = () => native.pendingCareTaps().some((tap) => tap.child_id === session!.child_id && tap.space_id === binding.space_id);
+    // Another baby, in this space or another she still holds: the first one's taps go first, under the token they were
+    // queued with. While they can't go, the widget waits rather than stranding them behind another baby's token.
+    const previous = session?.has_token && session.owner === owner && session.space_id && session.child_id && session.generation !== undefined
+      ? { space_id: session.space_id, child_id: session.child_id, generation: session.generation } : null;
+    if (previous && !sameBinding(previous, binding) && careSpaceLive(bootstrap, previous.space_id, previous.generation)
+      && bootstrap.children.some((child) => child.id === previous.child_id)) {
+      const waiting = () => (native.pendingCareTaps(owner) ?? []).some((tap) => sameBinding(tap, previous));
       if (waiting()) await native.flushCareTaps().catch(() => null);
       if (waiting() || !live()) return;
     }
@@ -270,6 +291,7 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         await failing();
         return;
       }
+      configured++;
       // Just written: the same content isn't published again inside republishAfter.
       published = { content: contentKey, at: now.getTime() };
       await writeSaved({ token: { ...binding, credential_id: issued.credential_id, expires_at: issued.expires_at } });
@@ -303,20 +325,32 @@ export function createCareWidget(env: CareWidgetEnvironment) {
    * longer is revoked again once it answers.
    */
   async function wipe() {
-    const pending = issuing, saved = await readSaved(), had = !!saved.token || !!native.careSessionState()?.has_token || !!pending;
-    native.clearCareSession();
+    const pending = issuing, written = configured;
+    let saved: Saved = {}, failure: unknown;
+    try { saved = await readSaved(); } catch { /* Revoke anyway below: a token may exist. */ }
+    const had = !!saved.token || !!native.careSessionState()?.has_token || !!pending;
+    // The server revocation runs even if local cleanup fails part-way; the local failure is still reported after it.
+    try { native.clearCareSession(); } catch (error) { failure = error; }
     published = { content: "", at: 0 };
-    await env.secret.deleteItemAsync(key);
-    if (!had) return;
-    let late = false;
-    if (pending) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      late = await Promise.race([pending.then(() => false, () => false), new Promise<boolean>((done) => { timer = setTimeout(() => done(true), issueWait); })])
-        .finally(() => clearTimeout(timer));
+    try { await env.secret.deleteItemAsync(key); } catch (error) { failure ??= error; }
+    if (had) {
+      let late = false;
+      if (pending) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        late = await Promise.race([pending.then(() => false, () => false), new Promise<boolean>((done) => { timer = setTimeout(() => done(true), issueWait); })])
+          .finally(() => clearTimeout(timer));
+      }
+      const phone = await installation(), revoke = () => env.revoke(phone).catch(() => undefined);
+      await revoke();
+      // The API revokes by installation only, so a late DELETE landing after a newer token's POST would revoke that one.
+      // It goes into the publish chain, so the next token request waits for it; and it's skipped if a newer token was
+      // written or asked for meanwhile (that renewal rotated the old secret already).
+      if (late) {
+        const lateRevoke = pending!.then(() => undefined, () => undefined).then(() => (configured === written && !issuing ? revoke() : undefined));
+        chain = chain.catch(() => undefined).then(() => lateRevoke);
+      }
     }
-    const phone = await installation(), revoke = () => env.revoke(phone).catch(() => undefined);
-    await revoke();
-    if (late) void pending!.then(revoke, revoke);
+    if (failure) throw failure;
   }
 
   return {

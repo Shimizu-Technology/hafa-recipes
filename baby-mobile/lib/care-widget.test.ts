@@ -1,12 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CareSessionState, PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
 import { accessConfirmed } from "./family-access";
-import { backoffBase, backoffMax, buildCareSnapshot, careBinding, careSpaceLive, careTapLabel, createCareWidget, renewalDue, renewalWindow, type CareBinding, type IssuedCareToken } from "./care-widget";
+import { backoffBase, backoffMax, buildCareSnapshot, careBinding, careSpaceLive, careTapCount, careTapLabel, createCareWidget, renewalDue, renewalWindow, type CareBinding, type IssuedCareToken } from "./care-widget";
 import { emptyState, type BabyRecord, type Bootstrap, type DeviceState } from "./models";
 import { storageKey } from "./vault";
 
-vi.mock("../modules/hafa-baby-care/src", () => ({ nativeCareAvailable: false, pendingCareTaps: () => [] }));
+// The module-level native bridge, for careTapCount; each widget below gets its own fake.
+const bridge = vi.hoisted(() => ({ available: false, taps: [] as unknown[] | null, owner: "" }));
+vi.mock("../modules/hafa-baby-care/src", () => ({
+  get nativeCareAvailable() { return bridge.available; },
+  pendingCareTaps: (owner: string) => { bridge.owner = owner; return bridge.taps; },
+}));
 
 const day = 24 * 60 * 60_000;
 const now = new Date("2026-12-06T03:12:00Z"); // 1:12 p.m. on Dec 6 in Guam.
@@ -45,24 +50,36 @@ const rows = [
 ];
 const binding: CareBinding = { space_id: "family", child_id: "baby", generation: 4 };
 
-/** The App Group as the native store keeps it, in memory, recording the order of what's called. */
-function fakeNative(initial: { session?: CareSessionState; taps?: PendingCareTap[] } = {}) {
+type FakeTap = PendingCareTap & { owner: string };
+/**
+ * The App Group as the native store keeps it, in memory, recording the order of what's called. As the Swift store: a
+ * configure for another account, or with no session or queue identity left, starts a new queue and drops the old taps;
+ * a purge or a dropped session keeps who the queue belongs to; reads and purges are scoped to one account.
+ */
+function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = {}) {
   const calls: string[] = [];
   const store = { session: initial.session ?? null as CareSessionState | null, snapshot: null as Record<string, unknown> | null,
-    taps: initial.taps ?? [] as PendingCareTap[], token: null as string | null,
+    taps: initial.taps ?? [] as FakeTap[], token: null as string | null,
+    queue: null as { owner: string; installation: string } | null,
     // A Keychain token that isn't the session's own: the native store refuses every publish.
     stranger: false,
     // A native store that refuses every publish, however many tokens it's given.
-    alwaysRefuse: false };
+    alwaysRefuse: false,
+    // The queue file can't be read, or written.
+    unreadable: false, discardFails: false, clearFails: false };
+  const identity = () => (store.session?.owner ? { owner: store.session.owner, installation: store.session.installation! } : store.queue);
   const native = {
     nativeCareAvailable: true,
-    careSessionState: () => store.session,
+    careSessionState: vi.fn(() => store.session),
     configureCareSession: vi.fn((token: string, _base: string, written: object, owner: string, installation: string) => {
-      const snapshot = written as Record<string, unknown>;
+      const snapshot = written as Record<string, unknown>, held = identity();
       calls.push(`configure ${owner}`);
+      // Another account or installation, or none left to match: a new session ID, and the old queue's taps go.
+      if (!held || held.owner !== owner || held.installation !== installation) store.taps = [];
       store.token = token;
       store.snapshot = snapshot;
       store.stranger = false;
+      store.queue = null;
       store.session = { has_token: true, requires_reconnect: false, has_snapshot: true, owner, installation,
         space_id: snapshot.space_id as string, child_id: snapshot.child_id as string, generation: snapshot.generation as number };
     }),
@@ -73,33 +90,57 @@ function fakeNative(initial: { session?: CareSessionState; taps?: PendingCareTap
       store.snapshot = snapshot as Record<string, unknown>;
       return true;
     }),
-    pendingCareTaps: () => store.taps,
+    pendingCareTaps: vi.fn((owner: string): PendingCareTap[] | null => (store.unreadable ? null : store.taps.filter((tap) => tap.owner === owner))),
     flushCareTaps: vi.fn(async () => { calls.push("flush"); return null; }),
-    purgeCareSpace: vi.fn((space: string, keep?: number) => {
+    purgeCareSpace: vi.fn((space: string, keep: number | undefined, owner: string) => {
       calls.push(`purge ${space} ${keep ?? "-"}`);
       const before = store.taps.length;
-      store.taps = store.taps.filter((tap) => tap.space_id !== space || tap.generation === keep);
-      if (store.session?.space_id === space && store.session.generation !== keep) { store.session = null; store.snapshot = null; store.token = null; }
+      store.taps = store.taps.filter((tap) => tap.owner !== owner || tap.space_id !== space || tap.generation === keep);
+      if (identity()?.owner === owner && store.session?.space_id === space && store.session.generation !== keep) {
+        store.queue = identity();
+        store.session = null; store.snapshot = null; store.token = null;
+      }
       return before - store.taps.length;
     }),
-    discardCareTaps: vi.fn((ids: string[]) => { calls.push(`discard ${ids.join(",")}`); store.taps = store.taps.filter((tap) => !ids.includes(tap.id)); return 0; }),
-    clearCareSession: vi.fn(() => { calls.push("clear"); store.session = null; store.snapshot = null; store.taps = []; store.token = null; }),
+    dropCareSession: vi.fn((owner: string) => {
+      calls.push("drop");
+      if (store.session?.owner !== owner) return;
+      store.queue = identity();
+      store.session = null; store.snapshot = null; store.token = null;
+    }),
+    discardCareTaps: vi.fn((ids: string[], owner: string) => {
+      if (store.discardFails) throw new Error("The queue couldn't be written");
+      calls.push(`discard ${ids.join(",")}`);
+      store.taps = store.taps.filter((tap) => !(ids.includes(tap.id) && tap.owner === owner));
+      return 0;
+    }),
+    clearCareSession: vi.fn(() => {
+      calls.push("clear");
+      store.session = null; store.snapshot = null; store.token = null;
+      // Part of it done, then the pending file couldn't be removed.
+      if (store.clearFails) throw new Error("The pending file couldn't be removed");
+      store.taps = []; store.queue = null;
+    }),
   };
   return { native, store, calls };
 }
-const tap = (id: string, space = "family", generation = 4, child = "baby"): PendingCareTap => ({ id, kind: "log", body: { kind: "diaper", data: { type: "wet" } },
-  created_at: now.toISOString(), attempts: 0, space_id: space, child_id: child, generation });
+const tap = (id: string, space = "family", generation = 4, child = "baby", owner = "leon"): FakeTap => ({ id, kind: "log", body: { kind: "diaper", data: { type: "wet" } },
+  created_at: now.toISOString(), attempts: 0, space_id: space, child_id: child, generation, owner });
 const issued = (to: CareBinding, expires = new Date(now.getTime() + 30 * day)): IssuedCareToken => ({
   credential_id: "cred", token: "hfbc_v1.cred.secret", ...to, expires_at: expires.toISOString() });
 
 function fixture(native: ReturnType<typeof fakeNative>["native"], options: { issue?: (installation: string, to: CareBinding) => Promise<IssuedCareToken>; clock?: () => Date;
-  saved?: Record<string, string>; account?: string; slowName?: () => Promise<void> } = {}) {
+  saved?: Record<string, string>; account?: string; slowName?: () => Promise<void>; slowSaved?: () => Promise<void> } = {}) {
   const secrets = new Map<string, string>(Object.entries(options.saved ?? {})), calls: string[] = [];
   const issue = vi.fn(options.issue ?? (async (_installation: string, to: CareBinding) => issued(to)));
   const revoke = vi.fn(async () => { calls.push("revoke"); });
   const widget = createCareWidget({
     native, account: options.account ?? "account-a", apiBase: "https://api.example.test", uuid: () => "install-1", issue, revoke, now: options.clock ?? (() => now),
-    secret: { getItemAsync: async (key) => { if (options.slowName && key === storageKey("care-name:" + (options.account ?? "account-a"))) await options.slowName(); return secrets.get(key) ?? null; },
+    secret: { getItemAsync: async (key) => {
+      if (options.slowName && key === storageKey("care-name:" + (options.account ?? "account-a"))) await options.slowName();
+      if (options.slowSaved && key === storageKey("care:" + (options.account ?? "account-a"))) await options.slowSaved();
+      return secrets.get(key) ?? null;
+    },
       setItemAsync: async (key, value) => { secrets.set(key, value); },
       deleteItemAsync: async (key) => { secrets.delete(key); } },
   });
@@ -185,15 +226,23 @@ describe("the care token's renewal", () => {
     expect(store.session).toMatchObject({ owner: "kami", installation: "install-1" });
     expect(kami.issue).toHaveBeenCalledTimes(2);
   });
-  it("asks for a new token when the native store refuses the snapshot (a Keychain token that isn't the session's)", async () => {
+  it("asks for a new token without publishing when the Keychain token isn't the session's (has_token false)", async () => {
+    const { native } = fakeNative({ session: { ...liveSession(binding), has_token: false } });
+    const { widget, issue } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    await widget.publish(state(), rows, "leon", alive, now);
+    expect(native.publishCareSnapshot).not.toHaveBeenCalled();
+    expect(issue).toHaveBeenCalledWith("install-1", binding);
+    expect(native.configureCareSession).toHaveBeenCalledTimes(1);
+  });
+  it("asks for a new token when the token changes after the state was read and the publish is refused", async () => {
     const { native, store } = fakeNative({ session: liveSession(binding) });
-    store.stranger = true;
+    // sessionState saw the session's own token; by the publish, another one is in the Keychain.
+    native.careSessionState.mockImplementation(() => { const read = store.session; store.stranger = true; return read; });
     const { widget, issue } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
     await widget.publish(state(), rows, "leon", alive, now);
     expect(native.publishCareSnapshot).toHaveBeenCalledTimes(1);
     expect(issue).toHaveBeenCalledWith("install-1", binding);
     expect(native.configureCareSession).toHaveBeenCalledTimes(1);
-    expect(store.stranger).toBe(false);
   });
   it("issues on the first sync, keeps expires_at, and only publishes on later syncs until the window", async () => {
     const { native, store } = fakeNative();
@@ -262,6 +311,19 @@ describe("an offline phone while its token isn't working", () => {
   });
 });
 
+describe("counting widget taps", () => {
+  afterEach(() => { bridge.available = false; bridge.taps = []; });
+  it("counts this account's taps, says null when the queue can't be read, and 0 without the native module", () => {
+    expect(careTapCount("leon")).toBe(0);
+    bridge.available = true;
+    bridge.taps = [{}, {}];
+    expect(careTapCount("leon")).toBe(2);
+    expect(bridge.owner).toBe("leon");
+    bridge.taps = null;
+    expect(careTapCount("leon")).toBeNull();
+  });
+});
+
 describe("backing off a token that keeps failing", () => {
   /** 10 minutes of 15-second syncs; `vary` changes the rows each time, so the debounce never hides a refusal. */
   async function tenMinutes(widget: ReturnType<typeof fixture>["widget"], tick: (at: Date) => void, vary = false) {
@@ -297,12 +359,23 @@ describe("backing off a token that keeps failing", () => {
     expect(issue.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(issue.mock.calls.length).toBeLessThanOrEqual(5);
   });
-  it.each([429, 500, 503, 400, 422])("backs off a %i from the API", async (status) => {
+  it.each([429, 500, 503, 400, 422])("backs off a %i from the API, and tries again once the wait is over", async (status) => {
     const { native } = fakeNative();
     let clock = now;
-    const { widget, issue } = fixture(native, { clock: () => clock, issue: async () => { throw new ApiError("No", status); } });
+    const { widget, issue, secrets } = fixture(native, { clock: () => clock, issue: async () => { throw new ApiError("No", status); } });
+    await widget.publish(state(), rows, "leon", alive, clock);
+    expect(issue).toHaveBeenCalledTimes(1);
+    const retryAt = Date.parse(JSON.parse(secrets.get(tokenKey)!).failed.retry_after);
+    expect(retryAt - now.getTime()).toBe(backoffBase);
+    clock = new Date(retryAt - 1);
+    await widget.publish(state(), rows, "leon", alive, clock);
+    expect(issue).toHaveBeenCalledTimes(1);
+    clock = new Date(retryAt);
+    await widget.publish(state(), rows, "leon", alive, clock);
+    expect(issue).toHaveBeenCalledTimes(2);
+    clock = now;
     await tenMinutes(widget, (at) => { clock = at; });
-    expect(issue.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(issue.mock.calls.length).toBeLessThanOrEqual(7);
     expect(native.configureCareSession).not.toHaveBeenCalled();
   });
   it("caps the wait at an hour, and starts afresh for another baby or after the snapshot is accepted", async () => {
@@ -380,8 +453,18 @@ describe("losing a family or a generation (#908, #920)", () => {
     const moved = state({ spaces: [personal, { ...family, generation: 5 }] });
     await widget.publish(moved, rows, "leon", alive, now);
     expect(calls[0]).toBe("purge family 5");
-    expect(store.taps.map((one) => one.id)).toEqual(["new"]);
     expect(issue).toHaveBeenCalledWith("install-1", { ...binding, generation: 5 });
+    // The kept tap survives the purge and the new generation's configuration: the queue identity was kept.
+    expect(native.configureCareSession).toHaveBeenCalledTimes(1);
+    expect(store.taps.map((one) => one.id)).toEqual(["new"]);
+  });
+  it("keeps a tap for another space she still holds through a purge and the next configuration", async () => {
+    const { native, store } = fakeNative({ session: liveSession(binding), taps: [tap("family-tap"), tap("own-tap", "personal", 1, "own")] });
+    const { widget } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    // She left the family; her own baby's tap waits for its space's token.
+    await widget.publish(state({ spaces: [personal], children: bootstrap().children.slice(1) }, "own"), rows, "leon", alive, now);
+    expect(native.configureCareSession).toHaveBeenCalledWith(expect.any(String), expect.any(String), expect.objectContaining({ space_id: "personal" }), "leon", "install-1");
+    expect(store.taps.map((one) => one.id)).toEqual(["own-tap"]);
   });
   it("clears everything when her Baby data was cleared, and issues nothing", async () => {
     const { native, store } = fakeNative({ session: liveSession(binding), taps: [tap("one")] });
@@ -395,8 +478,43 @@ describe("losing a family or a generation (#908, #920)", () => {
     const { native, store } = fakeNative({ session: liveSession(binding), taps: [tap("gone", "family", 4, "removed"), tap("kept")] });
     const { widget } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
     await widget.publish(state(), rows, "leon", alive, now);
-    expect(native.discardCareTaps).toHaveBeenCalledWith(["gone"]);
+    expect(native.discardCareTaps).toHaveBeenCalledWith(["gone"], "leon");
     expect(store.taps.map((one) => one.id)).toEqual(["kept"]);
+  });
+  it("clears the widget's snapshot and token when its baby is removed, and keeps the other babies' taps", async () => {
+    const both = bootstrap({ children: [bootstrap().children[0], { id: "twin", name: "Noa", revision: 1, space_id: "family", generation: 4 }] });
+    const { native, store, calls } = fakeNative({ session: liveSession(binding), taps: [tap("twin-tap", "family", 4, "twin")] });
+    const { widget, revoke, issue } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    // "baby" is gone; the family and its generation stay.
+    const after = { ...emptyState(), bootstrap: { ...both, children: both.children.slice(1) }, selectedChild: "baby" };
+    await widget.publish(after, rows, "leon", alive, now);
+    expect(calls).toContain("drop");
+    expect(revoke).toHaveBeenCalledWith("install-1");
+    expect(store.taps.map((one) => one.id)).toEqual(["twin-tap"]);
+    // The widget moves to the baby who's still here, with that baby's own token.
+    expect(issue).toHaveBeenCalledWith("install-1", { space_id: "family", child_id: "twin", generation: 4 });
+    expect(store.session).toMatchObject({ child_id: "twin" });
+  });
+  it("sends the previous baby's taps first when the widget moves to a baby in another space", async () => {
+    const { native, calls } = fakeNative({ session: liveSession(binding), taps: [tap("family-tap")] });
+    const { widget, issue } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    await widget.publish(state({}, "own"), rows, "leon", alive, now);
+    expect(calls).toEqual(["flush"]);
+    expect(issue).not.toHaveBeenCalled();
+  });
+  it("purges nothing when the publish stops being current while it reads", async () => {
+    const { native, store } = fakeNative({ session: liveSession(binding), taps: [tap("family-tap")] });
+    let release!: () => void, reading = false, current = true;
+    const gate = new Promise<void>((done) => { release = done; });
+    const { widget } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)),
+      slowSaved: () => { if (reading) return Promise.resolve(); reading = true; return gate; } });
+    const publishing = widget.publish(state({ spaces: [personal], children: bootstrap().children.slice(1) }, "own"), rows, "leon", () => current, now);
+    await vi.waitFor(() => expect(reading).toBe(true));
+    current = false;
+    release();
+    await publishing;
+    expect(native.purgeCareSpace).not.toHaveBeenCalled();
+    expect(store.taps).toHaveLength(1);
   });
   it("touches nothing for an inactive account that doesn't list its spaces: unknown is never loss (#923)", async () => {
     const { native, store } = fakeNative({ session: liveSession(binding), taps: [tap("one")] });
@@ -574,6 +692,45 @@ describe("signing out", () => {
     await clearing;
     await publishing;
     expect(secrets.has(tokenKey)).toBe(false);
+  });
+  it("still revokes on the server when clearing the phone fails part-way, and reports the failure", async () => {
+    const { native, store } = fakeNative({ session: liveSession(binding), taps: [tap("one")] });
+    store.clearFails = true;
+    const { widget, revoke } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    await expect(widget.clear()).rejects.toThrow("couldn't be removed");
+    expect(revoke).toHaveBeenCalledWith("install-1");
+  });
+  it("sends a slow old token's late revocation before the next token request", async () => {
+    vi.useFakeTimers();
+    try {
+      const { native } = fakeNative();
+      const answers: ((value: IssuedCareToken) => void)[] = [], order: string[] = [];
+      const { widget, revoke } = fixture(native, { issue: () => { order.push("issue"); return new Promise((resolve) => { answers.push(resolve); }); } });
+      // The late DELETE is slow: the next POST must wait for it to finish, not just to start.
+      let finishLate!: () => void;
+      const lateDone = new Promise<void>((done) => { finishLate = done; });
+      revoke.mockImplementation(async () => { order.push("revoke"); if (order.filter((step) => step === "revoke").length === 2) await lateDone; });
+      void widget.publish(state(), rows, "leon", alive, now);
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
+      // Erase (not sign-out) gives up on the old request after 5 seconds and revokes once.
+      const erasing = widget.erase();
+      await vi.advanceTimersByTimeAsync(5000);
+      await erasing;
+      expect(order).toEqual(["issue", "revoke"]);
+      // She starts again while the old request is still out; then it answers.
+      const again = widget.publish(state(), rows, "leon", alive, now);
+      answers[0](issued(binding));
+      await vi.waitFor(() => expect(order).toEqual(["issue", "revoke", "revoke"]));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(answers).toHaveLength(1);
+      finishLate();
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      // The installation-wide DELETE went before the new POST, so it can't cancel the new token.
+      expect(order).toEqual(["issue", "revoke", "revoke", "issue"]);
+      answers[1](issued(binding));
+      await again;
+      expect(native.configureCareSession).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
   });
   it("doesn't revoke what this phone never had", async () => {
     const { native } = fakeNative();
