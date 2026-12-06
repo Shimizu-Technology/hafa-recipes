@@ -8,13 +8,13 @@ public final class HafaBabyCareModule: Module {
     Function("areActivitiesEnabled") { () -> Bool in ActivityAuthorizationInfo().areActivitiesEnabled }
     Function("reloadWidgets") { WidgetCenter.shared.reloadAllTimelines() }
 
-    Function("configureSession") { (token: String, apiBaseURL: String, snapshot: String) in
-      try BabyCareStore.shared.configure(token: token, apiBaseURL: apiBaseURL, snapshot: Data(snapshot.utf8))
+    Function("configureSession") { (token: String, apiBaseURL: String, snapshot: String, owner: String, installation: String) in
+      try BabyCareStore.shared.configure(token: token, apiBaseURL: apiBaseURL, snapshot: Data(snapshot.utf8), owner: owner, installation: installation)
       WidgetCenter.shared.reloadAllTimelines()
     }
-    // False when the token is missing or bound elsewhere: the app issues one for this binding first.
-    Function("publishSnapshot") { (snapshot: String) -> Bool in
-      do { try BabyCareStore.shared.publish(Data(snapshot.utf8)) } catch BabyCareError.wrongBinding { return false }
+    // False when the token is missing or for another account, installation or binding: the app issues one first.
+    Function("publishSnapshot") { (snapshot: String, owner: String, installation: String) -> Bool in
+      do { try BabyCareStore.shared.publish(Data(snapshot.utf8), owner: owner, installation: installation) } catch BabyCareError.wrongBinding { return false }
       WidgetCenter.shared.reloadAllTimelines()
       return true
     }

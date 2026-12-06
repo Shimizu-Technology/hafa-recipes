@@ -19,6 +19,24 @@ enum BabyCareShared {
   static let maxRunning = 3
   static let maxSegments = 10
 
+  /// This boot of the phone. A claim made in another boot has lapsed, whatever the clocks say.
+  static func bootSession() -> String {
+    var size = 0
+    if sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1 {
+      var buffer = [CChar](repeating: 0, count: size)
+      if sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 { return String(cString: buffer) }
+    }
+    var boot = timeval(), length = MemoryLayout<timeval>.size
+    sysctlbyname("kern.boottime", &boot, &length, nil, 0)
+    return "boot-\(boot.tv_sec)"
+  }
+
+  /// The care token's credential ID, the middle of `hfbc_v1.<credential id>.<secret>`.
+  static func credential(of token: String) -> String {
+    let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+    return parts.count == 3 ? String(parts[1]) : token
+  }
+
   /// The narrow care Keychain group, with the team prefix already expanded from Info.plist.
   static func keychainGroup(in bundle: Bundle = .main) -> String? {
     guard let value = bundle.object(forInfoDictionaryKey: keychainGroupInfoKey) as? String,
@@ -35,6 +53,29 @@ enum BabyCareError: Error, Equatable {
   case invalidBaseURL
   /// No token is configured, or the snapshot or tap is for another space, child or generation than the token's.
   case wrongBinding
+  /// A file's protection couldn't be set or checked, so it wasn't written.
+  case unprotected
+}
+
+/// When, for the claim lease: the wall clock for "as of" and record times, and this boot's monotonic clock for leases, so
+/// a wall clock set back or forward never makes a claim last for ever or lapse early.
+struct BabyCareInstant: Sendable {
+  var date: Date
+  var boot: String
+  /// Seconds since boot, counting sleep, the same in every process.
+  var uptime: TimeInterval
+
+  static func now() -> BabyCareInstant {
+    BabyCareInstant(date: Date(), boot: BabyCareShared.bootSession(), uptime: Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000)
+  }
+}
+
+/// Who a session is: the account, the phone's installation, and a session ID that's new whenever either changes or the
+/// phone signs out. Taps and snapshots carry it, so one session's work never goes out under another's token.
+struct BabyCareIdentity: Codable, Hashable {
+  var owner: String
+  var installation: String
+  var session: String
 }
 
 /// A queued tap's request body, kept as the JSON it was written as.
@@ -136,6 +177,9 @@ struct BabyCareSnapshot: Codable, Hashable {
   var running: [BabyCareRunning]
   var showChildName: Bool
   var childLabel: String
+  /// When the app last had this phone's access confirmed by the API (a bootstrap that succeeded), or the extension by a
+  /// fetch the token was accepted for. The widgets stop showing anything a day after it.
+  var accessConfirmedAt: String?
 
   var binding: BabyCareBinding { BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation) }
 
@@ -157,6 +201,9 @@ struct BabyCareSnapshot: Codable, Hashable {
 struct BabyCareSession: Codable, Hashable {
   var apiBaseUrl: String
   var binding: BabyCareBinding
+  var identity: BabyCareIdentity
+  /// The Keychain token this session was configured with. Another one there is never used for its taps.
+  var credential: String
   var showChildName: Bool
 }
 
@@ -187,11 +234,20 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
   var spaceId: String
   var childId: String
   var generation: Int
+  var identity: BabyCareIdentity
   /// Set while one sender has it in flight. A lapsed claim is a sender that crashed, and anyone may send it again.
   var claim: String?
-  var claimedUntil: Double?
+  var claimBoot: String?
+  var claimUptime: Double?
 
   var binding: BabyCareBinding { BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation) }
+
+  /// Held by a sender still inside its lease: the same boot, and less than a lease of uptime since the claim. A claim
+  /// newer than `now` (another sender took it while this one waited) is held too.
+  func held(at now: BabyCareInstant) -> Bool {
+    guard claim != nil, let claimBoot, let claimUptime, claimBoot == now.boot else { return false }
+    return now.uptime - claimUptime < BabyCareShared.claimLease
+  }
 
   var path: String {
     let records = "api/v1/baby/care/records"
@@ -253,12 +309,34 @@ final class BabyCareKeychain: BabyCareTokenStore {
   }
 }
 
+/// Sets and checks a care file's protection. Tests swap in one that fails, to show a failure writes nothing.
+protocol BabyCareFileProtector {
+  func protect(_ url: URL) throws
+}
+
+/// 0600, and readable after first unlock so the Lock Screen can draw it (grill-10 Q1). Both are checked, not assumed.
+struct BabyCareStandardProtector: BabyCareFileProtector {
+  func protect(_ url: URL) throws {
+    try FileManager.default.setAttributes([
+      .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication,
+      .posixPermissions: NSNumber(value: S_IRUSR | S_IWUSR),
+    ], ofItemAtPath: url.path)
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    guard (attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600 else { throw BabyCareError.unprotected }
+    #if os(iOS) && !targetEnvironment(simulator)
+    // The simulator and macOS don't keep data protection classes, so only a phone can check this one.
+    guard attributes[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication else { throw BabyCareError.unprotected }
+    #endif
+  }
+}
+
 /// The App Group files, read and written by the app and the extension under one `flock`.
 final class BabyCareStore: @unchecked Sendable {
   static let shared = BabyCareStore(directory: nil, tokens: BabyCareKeychain.shared)
 
   let tokens: BabyCareTokenStore
   private let fixedDirectory: URL?
+  private let protector: BabyCareFileProtector
   private let encoder: JSONEncoder = {
     let encoder = JSONEncoder()
     encoder.keyEncodingStrategy = .convertToSnakeCase
@@ -271,10 +349,11 @@ final class BabyCareStore: @unchecked Sendable {
     return decoder
   }()
 
-  /// `directory` is for tests. Nil is the App Group's `care/` folder.
-  init(directory: URL?, tokens: BabyCareTokenStore) {
+  /// `directory` and `protector` are for tests. Nil is the App Group's `care/` folder.
+  init(directory: URL?, tokens: BabyCareTokenStore, protector: BabyCareFileProtector = BabyCareStandardProtector()) {
     fixedDirectory = directory
     self.tokens = tokens
+    self.protector = protector
   }
 
   private func directory() throws -> URL {
@@ -310,14 +389,26 @@ final class BabyCareStore: @unchecked Sendable {
     return (try? decoder.decode(type, from: Data(contentsOf: url))) ?? empty
   }
 
+  /// An empty 0600 file, protected and checked, then filled, then renamed over the old one. Nothing is ever readable
+  /// unprotected, and a protection that can't be set leaves the old file as it was.
   private func write<T: Encodable>(_ value: T, _ name: String) throws {
-    let url = try directory().appendingPathComponent(name)
-    try encoder.encode(value).write(to: url, options: [.atomic])
-    // Readable after first unlock so the Lock Screen can draw it (grill-10 Q1); it holds no notes, colors or names.
-    try? FileManager.default.setAttributes([
-      .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication,
-      .posixPermissions: NSNumber(value: S_IRUSR | S_IWUSR),
-    ], ofItemAtPath: url.path)
+    let folder = try directory(), url = folder.appendingPathComponent(name)
+    let temporary = folder.appendingPathComponent(".\(name).\(UUID().uuidString).tmp")
+    let data = try encoder.encode(value)
+    let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
+    guard descriptor >= 0 else { throw POSIXError(.EIO) }
+    close(descriptor)
+    do {
+      try protector.protect(temporary)
+      let handle = try FileHandle(forWritingTo: temporary)
+      defer { try? handle.close() }
+      try handle.write(contentsOf: data)
+      try handle.synchronize()
+      guard rename(temporary.path, url.path) == 0 else { throw POSIXError(.EIO) }
+    } catch {
+      try? FileManager.default.removeItem(at: temporary)
+      throw error
+    }
   }
 
   private func remove(_ name: String) throws {
@@ -330,8 +421,18 @@ final class BabyCareStore: @unchecked Sendable {
   private func writePending(_ pending: [BabyCarePendingTap]) throws {
     if pending.isEmpty { try remove(BabyCareShared.pendingFile) } else { try write(pending, BabyCareShared.pendingFile) }
   }
+  /// The session, with the Keychain token only when it's the one the session was configured with.
+  private func readSession() throws -> (BabyCareState, BabyCareSession, String)? {
+    let state = try readState()
+    guard let session = state.session, let token = tokens.read(), BabyCareShared.credential(of: token) == session.credential else { return nil }
+    return (state, session, token)
+  }
 
   func state() throws -> BabyCareState { try withFileLock { try readState() } }
+  /// The session and its own token, read together.
+  func currentSession() throws -> (BabyCareSession, String)? {
+    try withFileLock { try readSession().map { ($0.1, $0.2) } }
+  }
   func pending() throws -> [BabyCarePendingTap] { try withFileLock { try readPending() } }
 
   func decodeSnapshot(_ data: Data) throws -> BabyCareSnapshot {
@@ -340,16 +441,27 @@ final class BabyCareStore: @unchecked Sendable {
     return snapshot.sanitized()
   }
 
-  /// The app, after issuing or renewing the token: the token, where to send, and the first snapshot, together.
-  func configure(token: String, apiBaseURL: String, snapshot data: Data) throws {
+  /// The app, after issuing or renewing the token: the token, where to send, and the first snapshot, together. A renewal
+  /// for the same account and installation keeps the session, so its queued taps still go. Any other change starts a new
+  /// session, and the old one's taps and snapshot are gone before the new token is written.
+  func configure(token: String, apiBaseURL: String, snapshot data: Data, owner: String, installation: String) throws {
     guard let url = URL(string: apiBaseURL), let scheme = url.scheme?.lowercased(), let host = url.host, url.user == nil,
       scheme == "https" || (scheme == "http" && Self.isLocalDevelopmentHost(host)) else {
       throw BabyCareError.invalidBaseURL
     }
+    guard !owner.isEmpty, !installation.isEmpty else { throw BabyCareError.wrongBinding }
     let snapshot = try decodeSnapshot(data)
     try withFileLock {
+      let held = try readState().session?.identity
+      let identity = held.flatMap { $0.owner == owner && $0.installation == installation ? $0 : nil }
+        ?? BabyCareIdentity(owner: owner, installation: installation, session: UUID().uuidString.lowercased())
+      if held != identity {
+        try writePending(try readPending().filter { $0.identity == identity })
+        try remove(BabyCareShared.stateFile)
+      }
       try tokens.write(token)
-      try write(BabyCareState(snapshot: snapshot, session: BabyCareSession(apiBaseUrl: apiBaseURL, binding: snapshot.binding,
+      try write(BabyCareState(snapshot: snapshot, session: BabyCareSession(apiBaseUrl: apiBaseURL, binding: snapshot.binding, identity: identity,
+                                                                            credential: BabyCareShared.credential(of: token),
                                                                             showChildName: snapshot.showChildName)), BabyCareShared.stateFile)
     }
   }
@@ -363,15 +475,36 @@ final class BabyCareStore: @unchecked Sendable {
     return parts[0] == 10 || (parts[0] == 192 && parts[1] == 168) || (parts[0] == 172 && (16...31).contains(parts[1]))
   }
 
-  /// A snapshot from the app's sync or the extension's own fetch. One for another binding than the token's is refused.
-  func publish(_ data: Data) throws {
+  /// The app's snapshot after a sync that confirmed access. Refused unless it's for this session's account, installation
+  /// and binding. The app owns the name setting, so this is where it changes.
+  func publish(_ data: Data, owner: String, installation: String) throws {
     let snapshot = try decodeSnapshot(data)
     try withFileLock {
-      var state = try readState()
-      guard var session = state.session, session.binding == snapshot.binding, tokens.read() != nil else { throw BabyCareError.wrongBinding }
+      guard let (loaded, held, _) = try readSession(), held.identity.owner == owner, held.identity.installation == installation,
+        held.binding == snapshot.binding else { throw BabyCareError.wrongBinding }
+      var state = loaded, session = held
       session.showChildName = snapshot.showChildName
       state.session = session
       state.snapshot = snapshot
+      state.lastError = nil
+      try write(state, BabyCareShared.stateFile)
+    }
+  }
+
+  /// The extension's own fetch. Refused if the session or its token changed while the request was out. It can't turn
+  /// the name on: an answer asked for with the name, landing after she turned it off, is written without it.
+  func publishFetched(_ data: Data, identity: BabyCareIdentity, credential: String) throws {
+    var snapshot = try decodeSnapshot(data)
+    try withFileLock {
+      guard let (loaded, session, _) = try readSession(), session.identity == identity, session.credential == credential,
+        session.binding == snapshot.binding else { throw BabyCareError.wrongBinding }
+      var state = loaded
+      snapshot.showChildName = snapshot.showChildName && session.showChildName
+      snapshot = snapshot.sanitized()
+      // The API accepted the token for this answer, which confirms access as of now.
+      snapshot.accessConfirmedAt = snapshot.asOf
+      state.snapshot = snapshot
+      state.requiresReconnect = false
       state.lastError = nil
       try write(state, BabyCareShared.stateFile)
     }
@@ -381,28 +514,48 @@ final class BabyCareStore: @unchecked Sendable {
   @discardableResult
   func enqueue(kind: BabyCarePendingTap.Kind, recordId: String?, body: BabyCareJSON, now: Date = Date()) throws -> BabyCarePendingTap {
     try withFileLock {
-      guard let binding = try readState().session?.binding else { throw BabyCareError.wrongBinding }
+      guard let session = try readState().session else { throw BabyCareError.wrongBinding }
+      let binding = session.binding
       let tap = BabyCarePendingTap(id: UUID().uuidString.lowercased(), kind: kind, recordId: recordId, body: body,
                                    createdAt: ISO8601DateFormatter().string(from: now), attempts: 0, lastError: nil,
                                    spaceId: binding.spaceId, childId: binding.childId, generation: binding.generation,
-                                   claim: nil, claimedUntil: nil)
+                                   identity: session.identity, claim: nil, claimBoot: nil, claimUptime: nil)
       try writePending(try readPending() + [tap])
       return tap
     }
   }
 
-  /// The oldest tap for the token's binding that nobody holds, now held by `claim` for one lease.
-  func claimNext(claim: String, now: Date) throws -> (BabyCarePendingTap, BabyCareSession)? {
+  enum Claim {
+    /// Held by `claim` for one lease, with the session it's for and the token to send it with, read together.
+    case tap(BabyCarePendingTap, BabyCareSession, String)
+    /// Nothing to send now: the queue is empty, or its oldest tap is with another sender.
+    case idle
+    /// Taps wait, but there's no token for this session.
+    case noToken
+  }
+
+  /// The oldest tap for this session's binding, in order: while it's in flight with another sender, nothing after it
+  /// goes, so a switch never overtakes the start it follows. A tap from another session is dropped, never sent.
+  func claimNext(claim: String, now clock: @autoclosure () -> BabyCareInstant) throws -> Claim {
     try withFileLock {
-      guard let session = try readState().session else { return nil }
+      // Read under the lock, so no claim made while this sender waited for it is newer than its clock.
+      let now = clock()
       var pending = try readPending()
-      guard let index = pending.firstIndex(where: {
-        $0.binding == session.binding && ($0.claimedUntil ?? 0) <= now.timeIntervalSince1970
-      }) else { return nil }
+      let state = try readState()
+      guard let session = state.session else { return .idle }
+      let mine = pending.filter { $0.identity == session.identity }
+      if mine.count != pending.count {
+        pending = mine
+        try writePending(pending)
+      }
+      guard let index = pending.firstIndex(where: { $0.binding == session.binding }) else { return .idle }
+      guard let (_, current, token) = try readSession(), current == session else { return .noToken }
+      if pending[index].held(at: now) { return .idle }
       pending[index].claim = claim
-      pending[index].claimedUntil = now.addingTimeInterval(BabyCareShared.claimLease).timeIntervalSince1970
+      pending[index].claimBoot = now.boot
+      pending[index].claimUptime = now.uptime
       try writePending(pending)
-      return (pending[index], session)
+      return .tap(pending[index], session, token)
     }
   }
 
@@ -418,13 +571,15 @@ final class BabyCareStore: @unchecked Sendable {
         guard tap.id == id, tap.claim == claim else { return tap }
         var tap = tap
         tap.claim = nil
-        tap.claimedUntil = nil
+        tap.claimBoot = nil
+        tap.claimUptime = nil
         tap.attempts += 1
         tap.lastError = error
         return tap
       })
       if let error {
         var state = try readState()
+        guard state.session != nil else { return }
         state.lastError = error
         try write(state, BabyCareShared.stateFile)
       }
@@ -436,13 +591,14 @@ final class BabyCareStore: @unchecked Sendable {
     try withFileLock {
       try writePending(try readPending().filter { $0.id != id })
       var state = try readState()
+      guard state.session != nil else { return }
       state.lastError = error
       try write(state, BabyCareShared.stateFile)
     }
   }
 
-  /// The token was refused. A revoked one (401) also takes the snapshot, so a left family stops showing without the app.
-  /// Taps stay for the app's Sync & recovery list, and for its decision at sign-out.
+  /// The token was refused. A revoked one (401) also takes the snapshot and that session's taps, so a left family stops
+  /// showing, and its taps stop waiting, without the app.
   func requireReconnect(revoked: Bool, token: String) throws {
     try withFileLock {
       // A newer token configured while this request was out isn't the one that was refused.
@@ -453,6 +609,7 @@ final class BabyCareStore: @unchecked Sendable {
       if revoked {
         try tokens.delete()
         state.snapshot = nil
+        if let identity = state.session?.identity { try writePending(try readPending().filter { $0.identity != identity }) }
       }
       try write(state, BabyCareShared.stateFile)
     }
@@ -522,7 +679,7 @@ actor BabyCareSyncClient {
 
   private let store: BabyCareStore
   private let transport: Transport
-  private let now: @Sendable () -> Date
+  private let now: @Sendable () -> BabyCareInstant
   #if HAFA_BABY_CARE_TESTS
   // A test exits the process here, as a sender killed between persisting and removing.
   var afterClaim: (@Sendable (BabyCarePendingTap) -> Void)?
@@ -533,7 +690,7 @@ actor BabyCareSyncClient {
   }
   #endif
 
-  init(store: BabyCareStore, transport: @escaping Transport, now: @escaping @Sendable () -> Date = { Date() }) {
+  init(store: BabyCareStore, transport: @escaping Transport, now: @escaping @Sendable () -> BabyCareInstant = { .now() }) {
     self.store = store
     self.transport = transport
     self.now = now
@@ -558,19 +715,22 @@ actor BabyCareSyncClient {
     return request
   }
 
-  /// Every unheld tap for the token's binding, oldest first, until one can't be sent. Each has one sender at a time,
-  /// across the app and the extension, because each send starts with a claim made under the file lock.
+  /// The session's taps, oldest first, until one can't be sent. Each has one sender at a time, across the app and the
+  /// extension, because each send starts with a claim made under the file lock, which also hands over the token to use.
   func flushPending() async -> BabyCareFlushResult {
     var result = BabyCareFlushResult()
     let claim = UUID().uuidString
     let encoder = JSONEncoder()
     for _ in 0..<50 {
-      guard let (tap, session) = (try? store.claimNext(claim: claim, now: now())) ?? nil else { break }
+      let next = (try? store.claimNext(claim: claim, now: now())) ?? .idle
+      guard case .tap(let tap, let session, let token) = next else {
+        if case .noToken = next { result.reconnect = true }
+        break
+      }
       #if HAFA_BABY_CARE_TESTS
       afterClaim?(tap)
       #endif
-      guard let token = store.tokens.read(),
-        let request = request(session.apiBaseUrl, tap.path, method: "POST", token: token, body: try? encoder.encode(tap.body)) else {
+      guard let request = request(session.apiBaseUrl, tap.path, method: "POST", token: token, body: try? encoder.encode(tap.body)) else {
         try? store.release(tap.id, claim: claim, error: "Open Håfa Baby to reconnect.")
         result.reconnect = true
         break
@@ -612,7 +772,7 @@ actor BabyCareSyncClient {
   @discardableResult
   func refreshSnapshot() async -> Bool {
     _ = await flushPending()
-    guard let session = (try? store.state())?.session, let token = store.tokens.read(),
+    guard let (session, token) = try? store.currentSession(),
       let request = request(session.apiBaseUrl, "api/v1/baby/care/snapshot", method: "GET", token: token,
                             query: [URLQueryItem(name: "show_child_name", value: session.showChildName ? "true" : "false")])
     else { return false }
@@ -620,7 +780,7 @@ actor BabyCareSyncClient {
       let (data, response) = try await transport(request)
       switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
       case 200..<300:
-        try store.publish(data)
+        try store.publishFetched(data, identity: session.identity, credential: session.credential)
         return true
       case 401: try? store.requireReconnect(revoked: true, token: token)
       case 403: try? store.requireReconnect(revoked: false, token: token)
