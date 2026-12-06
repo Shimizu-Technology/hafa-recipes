@@ -80,7 +80,10 @@ import {
   withSettled,
   withoutBirth,
   withoutChain,
+  askingAgain,
   withDeleteQuestion,
+  withGoneSave,
+  withoutQueued,
   sleepEndRefused,
 } from "./outbox";
 import { revokeShareSession } from "./share-session-state";
@@ -432,6 +435,25 @@ export function BabyProvider({ children }: PropsWithChildren) {
       rerun.current = true;
     } catch { /* The next pass carries on from the saved cursor. */ }
   }
+  /**
+   * "Still delete?" deletes whose row `/changes` said left its space. That says the same for a deletion as for a move, so
+   * the row is read again: gone, and the delete is done; still there, wherever it lives now, and she's still asked. One
+   * that can't be read just now is read again on the next pass.
+   */
+  async function recheckDeletes() {
+    for (const change of ref.current.outbox) {
+      if (change.type !== "delete" || !change.recheck || !askingAgain(change)) continue;
+      let server: BabyRecord | null;
+      try { server = await readRow(change.record.id); } catch { continue; }
+      if (!current() || reauthenticating.current) return;
+      await commit((s) => {
+        const still = s.outbox.find((m) => m.id === change.id);
+        if (still?.type !== "delete" || !askingAgain(still)) return s;
+        return server ? withDeleteQuestion(s, still, server) : { ...withoutQueued(s, [still.id]), records: s.records.filter((r) => r.id !== still.record.id) };
+      });
+      if (current()) setChangeTick((tick) => tick + 1);
+    }
+  }
   /** A row as the API has it now, or null once it's gone. Anything else it says goes to the caller, as the change's own failure. */
   const readRow = (id: string) => api.record(id).catch((failure) => {
     if (failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && failure.status === 404) return null;
@@ -693,7 +715,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                   if (!current() || reauthenticating.current) return;
                   await commit((s) => server === undefined
                     ? { ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "save" ? { ...retryLater(m), sent: false } : m)) }
-                    : sleepEndRefused(s, next, server));
+                    : sleepEndRefused(s, next, server, Crypto.randomUUID));
                   // Only an End that isn't waiting goes again in this sync.
                   const again = ref.current.outbox.find((m) => m.id === next.id);
                   if (again && !heldUntil(again)) rerun.current = true;
@@ -761,7 +783,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           const status = e instanceof ApiError ? e.status : -1;
           // A replayed save whose entry was removed elsewhere. It would refuse every pass, and hold everything behind it. With a file, the upload may be what expired.
           if (status === 410 && next.type === "save" && !next.files.length) {
-            await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id), records: s.records.filter((r) => r.id !== next.record.id) }));
+            await commit((s) => withGoneSave(s, next, Crypto.randomUUID));
             continue;
           }
           if (status === 410) {
@@ -795,6 +817,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       // Before the releases: one that keeps failing mustn't stop the other phone's changes arriving.
       if (spacesLive(latest)) await pullChanges();
+      await recheckDeletes();
       if (latest.reminders?.push) {
         await sendDismissals(api, commit, () => ref.current);
         await refreshDue(api, commit);

@@ -1,5 +1,5 @@
 import type { BabyRecord, Child, DeviceState } from "./models";
-import { askingAgain, withoutFamily, withoutQueued, retryVisitLinks } from "./outbox";
+import { askingAgain, withoutFamily, retryVisitLinks } from "./outbox";
 import { spaceOf } from "./spaces";
 
 /** A row as `/changes` sends it, or just its id once it's gone. */
@@ -33,9 +33,8 @@ export const removedFrom = (state: Pick<DeviceState, "removed">, space: string |
 
 /**
  * What `/changes` said, on this phone's copy. Removals only count in the space they came from: a move shows up as gone
- * from one space and new in another, in either order. Queued changes and drafts are never touched, but for a delete of
- * a removed row that's still held or waiting on "Still delete?": it counts as done. Anything else queued for that row
- * goes as it would to any deleted row.
+ * from one space and new in another, in either order. Queued changes and drafts are never touched: a removal can be a
+ * move, so it settles nothing. A delete waiting on "Still delete?" is only marked for the sync loop to read the row again.
  */
 export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: () => string): { state: DeviceState; changed: boolean; more: boolean } {
   const personal = state.bootstrap?.personal_space_id,
@@ -62,8 +61,10 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     for (const item of page.items) {
       if (item.removed) {
         removed.push(removalKey(page.id, item.id));
-        const done = next.outbox.filter((m) => m.type === "delete" && m.record.id === item.id && (!m.sent || askingAgain(m)) && (m.space_id ?? spaceOf(m.record, personal)) === page.id);
-        if (done.length) { next = withoutQueued(next, done.map((m) => m.id)); changed = true; }
+        if (next.outbox.some((m) => askingAgain(m) && m.type === "delete" && m.record.id === item.id && (m.space_id ?? spaceOf(m.record, personal)) === page.id)) {
+          next = { ...next, outbox: next.outbox.map((m) => (askingAgain(m) && m.type === "delete" && m.record.id === item.id ? { ...m, recheck: true } : m)) };
+          changed = true;
+        }
         const row = rows.get(item.id);
         if (row && spaceOf(row, personal) === page.id) { rows.delete(item.id); changed = true; }
         const child = children.find((known) => known.id === item.id);

@@ -531,7 +531,9 @@ export type Mutation = {
       /** What it deleted, in words ("Diaper"), so Undo can be offered again after a relaunch inside its window. */
       label?: string;
       /** The other phone changed this log first. While it's a conflict the log shows again, and she's asked whether to still delete it. */
-      changed_elsewhere?: boolean }
+      changed_elsewhere?: boolean;
+      /** `/changes` said the row left its space while she was being asked. Gone and moved look the same there, so the sync loop reads it again. */
+      recheck?: boolean }
   | {
       /** "All future" from a later date. One change, so the series can't end unless the next one starts. The id is the new event's, which makes a retry the same split. */
       id: string;

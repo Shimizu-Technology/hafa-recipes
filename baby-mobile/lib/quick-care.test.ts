@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, deleteAnyway, endSleep, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
-import { advancePending, pendingRecords, withDeleteQuestion } from "./outbox";
+import { advancePending, noticeTitle, pendingRecords, withDeleteQuestion, withGoneSave } from "./outbox";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 
 function account() {
@@ -204,5 +204,31 @@ describe("Still delete? after the other phone changed a log", () => {
     await keepChanged(b, b.state.outbox[0].id);
     expect(b.state.outbox).toEqual([]);
     expect(pendingRecords(b.state)).toEqual([theirs(row)]);
+  });
+});
+
+describe("a save whose log was deleted on another phone", () => {
+  const synced = { ...careWrite("diaper", "baby", { type: "dirty" }), revision: 2, created_at: "", updated_at: "", body: "Already on the server" } as BabyRecord;
+  const gone = (record: Partial<BabyRecord>, data = {}) => {
+    const b = account(), change = { id: "change", generation: 3, type: "save", record: { ...synced, ...record, data: { ...synced.data, ...data } }, files: [] } as Extract<Mutation, { type: "save" }>;
+    b.state = { ...b.state, records: [synced], outbox: [change] };
+    let n = 0;
+    return withGoneSave(b.state, change, () => `held-${++n}`);
+  };
+  it("drops a change with nothing typed quietly, with the row", () => {
+    for (const state of [gone({}, { color: "yellow" }), gone({ occurred_at: "2026-10-20T09:00:00.000Z" })]) {
+      expect(state.outbox).toEqual([]);
+      expect(state.records).toEqual([]);
+      expect(state.heldDrafts ?? []).toEqual([]);
+      expect(state.feedNotices ?? []).toEqual([]);
+    }
+  });
+  it("keeps a typed note or free-text field as a draft in Sync, with a notice", () => {
+    for (const state of [gone({ body: "New words" }), gone({}, { texture_note: "Seedy" })]) {
+      expect(state.outbox).toEqual([]);
+      expect(state.heldDrafts).toEqual([{ id: "held-1", draft: expect.objectContaining({ id: synced.id, kind: "diaper", generation: 3, files: [] }) }]);
+      expect(state.feedNotices).toEqual(["This log was deleted on another phone. Your note is saved in Sync."]);
+    }
+    expect(noticeTitle("This log was deleted on another phone. Your note is saved in Sync.")).toBe("Your note is kept");
   });
 });

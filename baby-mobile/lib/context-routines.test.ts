@@ -603,50 +603,78 @@ describe("a deleted log that the API answers awkwardly", () => {
     expect(baby.records.find((r) => r.id === "diaper")).toEqual(row);
   });
 });
-describe("a log the other phone deletes while this one holds or asks about its delete", () => {
-  const live = { ...bootstrap, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }] },
+describe("a log that leaves its space while this phone holds or asks about its delete", () => {
+  const family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 },
+    live = { ...bootstrap, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, family] },
     row = { ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { type: "wet" } }), revision: 3, space_id: "p" },
-    quiet = { spaces: [{ id: "p", generation: 1, access_version: 1, cursor: 3, has_more: false, reset: false, items: [] as any[] }], cursor: { p: 3 }, has_more: false, removed_space_ids: [] },
-    gone = { ...quiet, cursor: { p: 4 }, spaces: [{ ...quiet.spaces[0], cursor: 4, items: [{ id: "diaper", seq: 4, removed: true }] }] },
-    flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });
+    page = (id: string, cursor: number, items: any[] = []) => ({ id, generation: id === "f" ? 2 : 1, access_version: 1, cursor, has_more: false, reset: false, items }),
+    quiet = { spaces: [page("p", 3), page("f", 3)], cursor: { p: 3, f: 3 }, has_more: false, removed_space_ids: [] },
+    // The same marker for a deletion and for a move out of the personal space.
+    left = { ...quiet, cursor: { p: 4, f: 3 }, spaces: [page("p", 4, [{ id: "diaper", seq: 4, removed: true }]), page("f", 3)] },
+    flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
+    asked = async () => {
+      await act(async () => { await removeCare(baby, row, 6500, "Diaper", "del"); await settle(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(6600); await settle(); });
+      await flush();
+      expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "del", changed_elsewhere: true, conflict: true })]);
+    };
   beforeEach(() => {
     vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
     mock.api = { ...mock.api, bootstrap: vi.fn(async () => live), changes: vi.fn(async () => quiet),
       remove: vi.fn(async () => { throw new ApiError("Changed", 409); }), record: vi.fn(async () => ({ ...row, revision: 4, data: { type: "both" } })) };
     mock.saved = { ...emptyState(), bootstrap: live, records: [row] } as unknown as DeviceState;
   });
-  it("counts the asked-about delete as done once the change feed says it's gone, and later work goes as to any deleted row", async () => {
-    mock.api.save = vi.fn(async () => { throw new ApiError("Gone", 410); });
-    await mount(); await flush();
-    await act(async () => { await removeCare(baby, row, 6500, "Diaper", "del"); await settle(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(6600); await settle(); });
-    await flush();
-    expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "del", changed_elsewhere: true, conflict: true })]);
-    // Work queued on the row behind the question waits for it.
-    await act(async () => { await baby.queue({ id: "note", generation: 1, type: "save", record: { ...row, revision: 4, body: "Note" }, files: [] }); await settle(); });
-    await flush();
-    expect(mock.api.save).not.toHaveBeenCalled();
-    mock.api.changes.mockResolvedValueOnce(gone);
-    await act(async () => { await baby.sync(); await settle(); });
-    await act(async () => { await baby.sync(); await settle(); });
-    await flush();
-    expect(baby.state.outbox).toEqual([]);
-    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
-    expect(mock.api.remove).toHaveBeenCalledOnce();
-    expect(mock.api.save).toHaveBeenCalledOnce();
-  });
-  it("counts a still-held delete as done too, so Undo has nothing to bring back", async () => {
+  it("leaves a delete still in its Undo window alone when the marker arrives, and sends it as usual", async () => {
+    mock.api.remove = vi.fn(async () => {});
     await mount(); await flush();
     await act(async () => { await removeCare(baby, row, 6500, "Diaper", "held"); await settle(); });
-    mock.api.changes.mockResolvedValueOnce(gone);
+    mock.api.changes.mockResolvedValueOnce(left);
     await act(async () => { await baby.sync(); await settle(); });
     await flush();
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "held", type: "delete", label: "Diaper" })]);
+    expect(baby.state.outbox[0]).not.toHaveProperty("sent");
+    expect(mock.api.record).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(6600); await settle(); });
+    await flush();
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("keeps asking about a log that moved to the family, with the fresh row, and Delete goes where it lives now", async () => {
+    await mount(); await flush();
+    await asked();
+    const moved = { ...row, revision: 5, space_id: "f", data: { type: "both" } };
+    mock.api.record.mockResolvedValue(moved);
+    mock.api.changes.mockResolvedValueOnce(left);
+    await act(async () => { await baby.sync(); await settle(); });
+    await flush();
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "del", changed_elsewhere: true, conflict: true, space_id: "f", generation: 2 })]);
+    expect(baby.state.outbox[0]).not.toHaveProperty("recheck");
+    expect(baby.records.find((r) => r.id === "diaper")).toEqual(moved);
+    mock.api.remove = vi.fn(async () => {});
+    await act(async () => { await deleteAnyway(baby, "del"); await settle(); });
+    await act(async () => { await baby.sync(); await settle(); });
+    expect((mock.api.remove.mock.calls[0] as any)[0]).toMatchObject({ id: "diaper", revision: 5, space_id: "f" });
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("clears the question once a reread shows a real deletion, and keeps a note queued behind it in Sync, saying so", async () => {
+    mock.api.save = vi.fn(async () => { throw new ApiError("Gone", 410); });
+    await mount(); await flush();
+    await asked();
+    // A note typed on the log while the question showed waits behind it.
+    await act(async () => { await baby.queue({ id: "note", generation: 1, type: "save", record: { ...row, revision: 4, body: "Pediatrician said watch for rash" }, files: [] }); await settle(); });
+    await flush();
+    expect(mock.api.save).not.toHaveBeenCalled();
+    mock.api.record.mockRejectedValue(new ApiError("Not found", 404));
+    mock.api.changes.mockResolvedValueOnce(left);
+    await act(async () => { await baby.sync(); await settle(); });
+    await act(async () => { await baby.sync(); await settle(); });
+    await flush();
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(mock.api.save).toHaveBeenCalledOnce();
     expect(baby.state.outbox).toEqual([]);
     expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
-    let refused: unknown;
-    await act(async () => { await undoDelete(baby, "held").catch((e) => { refused = e; }); });
-    expect(String(refused)).toContain("already deleted");
-    expect(mock.api.remove).not.toHaveBeenCalled();
+    expect(baby.state.heldDrafts).toEqual([expect.objectContaining({ draft: expect.objectContaining({ id: "diaper", kind: "diaper", body: "Pediatrician said watch for rash" }) })]);
+    expect(baby.state.feedNotices).toContain("This log was deleted on another phone. Your note is saved in Sync.");
   });
 });
 describe("two phones ending the same sleep", () => {

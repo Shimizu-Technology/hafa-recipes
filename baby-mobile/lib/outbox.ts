@@ -321,7 +321,7 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     records: isRow ? replaceRecord(state.records, moved.record as BabyRecord) : state.records };
 }
 /** What a notice is about. Most are a tap, and these two aren't. */
-export const noticeTitle = (notice: string) => (notice === heldUpgradeNotice ? "Drafts kept on this phone" : notice === recoveredNotice ? "Back on this phone" : notice === leftFamilyNotice ? "Your family" : notice.startsWith("Saved to your own space") ? "Kept in your space" : "A tap wasn’t added");
+export const noticeTitle = (notice: string) => (notice === heldUpgradeNotice ? "Drafts kept on this phone" : notice === recoveredNotice ? "Back on this phone" : notice === leftFamilyNotice ? "Your family" : notice.startsWith("Saved to your own space") ? "Kept in your space" : notice === deletedElsewhereNotice ? "Your note is kept" : "A tap wasn’t added");
 export const heldUpgradeNotice = "This phone kept some older changes for you. Open Sync & recovery to choose what to send or keep.";
 export const notSentMessage = "Not sent: you’re no longer in this family.";
 /** Still in the family, but without the access this needs, such as a caregiver with a saved post. */
@@ -638,19 +638,45 @@ export const askingAgain = (change: Mutation) => change.type === "delete" && !!c
 export const changedElsewhereMessage = "Changed on the other phone. Still delete?";
 /** A delete refused because the log changed since: the other phone's version shows again, and the delete waits for her answer. */
 export function withDeleteQuestion(state: DeviceState, change: Extract<Mutation, { type: "delete" }>, server: BabyRecord): DeviceState {
+  const space = server.space_id ?? undefined;
   return { ...state, records: replaceRecord(state.records, server),
-    outbox: state.outbox.map((m) => (m.id === change.id && m.type === "delete" ? { ...m, sent: false, hold_until: undefined, conflict: true, changed_elsewhere: true, error: changedElsewhereMessage } : m)) };
+    outbox: state.outbox.map((m) => {
+      if (m.id !== change.id || m.type !== "delete") return m;
+      const { recheck: _, ...rest } = m;
+      // A row the other phone moved is asked about, and deleted, where it lives now.
+      return { ...rest, ...(space && space !== m.space_id ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? m.generation } : {}),
+        sent: false, hold_until: undefined, conflict: true, changed_elsewhere: true, error: changedElsewhereMessage };
+    }) };
+}
+export const deletedElsewhereNotice = "This log was deleted on another phone. Your note is saved in Sync.";
+/** Fields she types into, as against ones chosen from a list. */
+const typedFields = ["texture_note", "label", "name", "dose", "results", "follow_up", "doctor", "location", "user_text"] as const;
+/** Words in a save that the copy this phone last had from the API doesn't: what she typed, which nobody else has seen. */
+export function typedText(change: Extract<Mutation, { type: "save" }>, synced?: BabyRecord) {
+  const typed = (value: unknown, was: unknown) => typeof value === "string" && !!value.trim() && value !== was;
+  return typed(change.record.body, synced?.body) || typedFields.some((key) => typed(change.record.data[key], synced?.data[key]));
 }
 /**
- * A sleep's End refused because the row changed since. Gone: nothing to end. Ended on the other phone: theirs stands, and
+ * A save whose row was deleted elsewhere: it goes, and so does the row. Words she typed are never lost quietly: they stay
+ * on this phone as an unfinished draft in Sync, with a notice saying so. A save with nothing typed just goes.
+ */
+export function withGoneSave(state: DeviceState, change: Extract<Mutation, { type: "save" }>, uuid: () => string): DeviceState {
+  const synced = state.records.find((row) => row.id === change.record.id),
+    next = withSettled({ ...state, outbox: state.outbox.filter((m) => m.id !== change.id), records: state.records.filter((row) => row.id !== change.record.id) }, change.id, { discarded: true });
+  if (!typedText(change, synced)) return next;
+  const { id, kind, title, body, child_id, occurred_at, data } = change.record;
+  return withNotice({ ...next, heldDrafts: [...(next.heldDrafts ?? []),
+    { id: uuid(), draft: { id, ...(change.space_id ? { space_id: change.space_id } : {}), generation: change.generation, kind, title, body, child_id, occurred_at, data, files: [] } }] }, deletedElsewhereNotice);
+}
+/**
+ * A sleep's End refused because the row changed since. Gone: nothing to end, though words typed into it are kept. Ended on the other phone: theirs stands, and
  * this End is dropped with nothing left to undo. Changed some other way: the End goes again on that version, so only
  * `end_at` changes and when it began stays theirs. Straight away the first time; after that it backs off like any retry,
  * so a row that keeps changing can't keep it asking.
  */
-export function sleepEndRefused(state: DeviceState, change: Extract<Mutation, { type: "save" }>, server: BabyRecord | null): DeviceState {
-  const id = change.record.id;
-  if (!server || server.data.end_at) return withSettled({ ...state, records: server ? replaceRecord(state.records, server) : state.records.filter((r) => r.id !== id),
-    outbox: state.outbox.filter((m) => m.id !== change.id) }, change.id, { discarded: true });
+export function sleepEndRefused(state: DeviceState, change: Extract<Mutation, { type: "save" }>, server: BabyRecord | null, uuid: () => string): DeviceState {
+  if (!server) return withGoneSave(state, change, uuid);
+  if (server.data.end_at) return withSettled({ ...state, records: replaceRecord(state.records, server), outbox: state.outbox.filter((m) => m.id !== change.id) }, change.id, { discarded: true });
   const end_at = new Date(Math.max(Date.parse(change.record.data.end_at!), Date.parse(server.occurred_at))).toISOString();
   return { ...state, records: replaceRecord(state.records, server),
     outbox: state.outbox.map((m) => {
