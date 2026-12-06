@@ -769,9 +769,10 @@ final class BabyCareStore: @unchecked Sendable {
     case nothing
   }
 
-  /// The widget's Undo for a diaper it logged moments ago. Under the lock: a tap never sent and nobody is sending is just
-  /// removed. One in flight, already sent, or ever tried (its answer may have been lost after the API saved it) gets an
-  /// undo queued behind it (FIFO, so it never overtakes the log): the log replays by its ID, then the undo deletes it. The count drops at
+  /// The widget's Undo for a diaper it logged moments ago. Under the lock: a tap no sender ever claimed is just removed.
+  /// One in flight, already sent, ever tried (its answer may have been lost after the API saved it) or claimed by a
+  /// sender that crashed gets an undo queued behind it (FIFO, so it never overtakes the log): the log replays by its ID,
+  /// then the undo deletes it. The count drops at
   /// once either way (BabyCareTimeline leaves undone logs out).
   func undoDiaper(recordId: String, now: Date = Date()) throws -> Undo {
     try withFileLock {
@@ -785,7 +786,7 @@ final class BabyCareStore: @unchecked Sendable {
       var pending = try readPending()
       var result = Undo.queued
       if let queued = pending.firstIndex(where: { $0.identity == session.identity && $0.clientId == recordId }),
-        pending[queued].attempts == 0, !pending[queued].held(at: .now()) {
+        pending[queued].attempts == 0, pending[queued].claim == nil {
         pending.remove(at: queued)
         try writePending(pending)
         result = .removed

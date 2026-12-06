@@ -495,6 +495,16 @@ struct BabyCareGlanceTests {
       try check(try care.undoDiaper(recordId: record, now: tapped.addingTimeInterval(3)) == .queued, "tried once: an undo is queued")
       try check(try care.pending().map(\.kind) == [.log, .undo] && care.pending()[0].id == tap.id, "the log stays, the undo behind it")
       try check(try glance(care, at: tapped.addingTimeInterval(4))!.wet == 2, "the count drops at once")
+      // Claimed by a sender that crashed before any answer (its lease lapsed, so nobody holds it): the same.
+      let crashedStore = try store("undo-crashed-sender")
+      guard let crashed = try crashedStore.enqueueDiaper(type: "dirty", now: tapped), let crashedId = crashed.clientId else { return try check(false, "second") }
+      guard case .tap = try crashedStore.claimNext(claim: "crashed", now: BabyCareInstant(date: tapped, boot: "an earlier boot", uptime: 0)) else {
+        return try check(false, "claimed")
+      }
+      try check(try crashedStore.pending()[0].claim == "crashed" && !crashedStore.pending()[0].held(at: .now()) && crashedStore.pending()[0].attempts == 0,
+                "claimed, lapsed, never answered")
+      try check(try crashedStore.undoDiaper(recordId: crashedId, now: tapped.addingTimeInterval(2)) == .queued, "a crashed sender's tap: an undo is queued")
+      try check(try crashedStore.pending().map(\.kind) == [.log, .undo], "the log stays, the undo behind it")
     }
 
     do {
