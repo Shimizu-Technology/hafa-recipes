@@ -207,7 +207,7 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
     if (!user || !sessionId || isSecuring || isLinking) return;
     setLinkError(null);
     if (newPassword.length < 8) {
-      setLinkError('Create a password with at least eight characters.');
+      setLinkError('Create a password with at least 8 characters.');
       return;
     }
     if (newPassword !== confirmPassword) {

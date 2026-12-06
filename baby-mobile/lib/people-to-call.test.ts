@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_PEOPLE, addPerson, callLines, callSheetLines, canAddPerson, changePerson, contactRoute, draftHere, feverCallNumber, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination,
+  MAX_PEOPLE, addPerson, callLines, callSheetLines, canAddPerson, changePerson, contactRoute, draftHere, feverCallNumber, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination, pinnedCall,
   peopleOn, peopleProblem, peopleToSend, removePerson, samePeople, savedPeople, toggleOnSheet, withPeopleDraft,
   mayHold, purgeEndedFamilies, withCareContacts, withContactDraft,
 } from "./contacts";
@@ -38,6 +38,20 @@ describe("Help and the call sheet", () => {
     expect(callSheetLines(withList(list([clinic, sheih, hospital], ["c", "s"])), today).map((line) => line.heading)).toEqual(["Dr. Sheih’s clinic", "Dr. Sheih"]);
     expect(callSheetLines(withList(list([clinic, sheih, hospital], ["s", "c"])), today).map((line) => line.heading)).toEqual(["Dr. Sheih", "Dr. Sheih’s clinic"]);
     expect(callSheetLines(withList(list([clinic, sheih, hospital])), today)).toEqual([]);
+  });
+  it("pins the first on the call sheet to the timer, only with a number and a call button (#912)", () => {
+    const pinned = (people: People) => pinnedCall(callSheetLines(withList(people), today))?.heading ?? null;
+    expect(pinned(list([clinic, sheih, hospital], ["c", "s"]))).toBe("Dr. Sheih’s clinic");
+    expect(pinned(list([clinic, sheih, hospital], ["s", "c"]))).toBe("Dr. Sheih");
+    // The first one is who she chose: someone later never takes their place.
+    expect(pinned(list([{ ...clinic, call: false }, sheih], ["c", "s"]))).toBeNull();
+    expect(pinned(list([{ ...clinic, phone: "" }, sheih], ["c", "s"]))).toBeNull();
+    expect(pinned(list([{ ...clinic, phone: undefined }, sheih], ["c", "s"]))).toBeNull();
+    expect(pinned(list([hospital], ["g"]))).toBeNull();
+    expect(pinned(list([clinic, sheih]))).toBeNull();
+    // An older API: where she plans to deliver.
+    expect(pinnedCall(callSheetLines(account({ contacts: { delivery: { name: "GMH", phone: "671-555-0103" } } }), today))?.contact.name).toBe("GMH");
+    expect(pinnedCall(callSheetLines(account({ contacts: { delivery: { name: "GMH" } } }), today))).toBeNull();
   });
   it("shows a name with no number as text, and a call button only with a number", () => {
     const lines = callLines(withList(list([{ id: "d", name: "Dr. Sheih", call: true, role: "doctor" }, { id: "e", note: "Clinic", call: true, role: "doctor_after_hours" }])), today);

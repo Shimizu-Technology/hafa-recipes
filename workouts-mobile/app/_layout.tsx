@@ -11,7 +11,7 @@ import { NativeShareAccountGuard } from "@/components/native-share-session";
 import { DamagedCleanupRecordError, recoverPrivateDeviceCleanup } from "@/lib/private-device";
 import { useEffect, useRef, useState } from "react";
 import { ClerkProvider, useAuth, useClerk } from "@clerk/expo";
-import { tokenCache } from "@clerk/expo/token-cache";
+import { clerkTokenCache as tokenCache } from "@/lib/clerk-token-cache";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Stack } from "expo-router";
 import { SafeAreaProvider } from "react-native-safe-area-context";

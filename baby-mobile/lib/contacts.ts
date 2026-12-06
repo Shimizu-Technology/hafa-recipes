@@ -366,6 +366,11 @@ export const babyDoctorSaved = (child: Pick<Child, "details">) => !!dialUrl(chil
 /** Where she plans to deliver is on the list, by name: the entry standing for it (`role`). A number isn't needed, since it may have no call button. */
 export const deliveryListed = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) =>
   !!savedPeople(bootstrap)?.entries.some((one) => (one.role === "delivery" || one.role === "delivery_after_hours") && !!one.name?.trim());
+/** The timer's one pinned button: the first person on the call sheet, when they have a number to dial and a call button. */
+export function pinnedCall(sheet: CallLine[]): CallLine | null {
+  const first = sheet[0];
+  return first && first.dial !== false && dialUrl(first.contact.phone) ? first : null;
+}
 /**
  * The one thing worth adding next, as a single quiet line, opening People to call: the list while it's empty, and once a
  * baby's here, their doctor (its Baby's doctor section) until one with a number is saved. Nothing to a caregiver, and

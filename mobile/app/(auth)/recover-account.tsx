@@ -126,7 +126,7 @@ export default function RecoverAccountScreen() {
       return;
     }
     if (newPassword.length < 8) {
-      setErrorMessage('Create a password with at least eight characters.');
+      setErrorMessage('Create a password with at least 8 characters.');
       return;
     }
     if (newPassword !== confirmPassword) {

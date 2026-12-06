@@ -81,6 +81,7 @@ export function clerkErrorMessage(error: unknown, fallback: string): string {
   const errors = 'errors' in error && Array.isArray(error.errors) ? error.errors : [];
   const first = errors[0];
   if (first && typeof first === 'object') {
+    if (first.code === 'form_password_length_too_short') return 'Use a password with at least 8 characters.';
     if (typeof first.longMessage === 'string' && first.longMessage) return first.longMessage;
     if (typeof first.message === 'string' && first.message) return first.message;
   }

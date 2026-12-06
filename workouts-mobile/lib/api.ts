@@ -88,7 +88,7 @@ function snapshotRevision(headers: Headers) {
     throw new ApiError("Reload the profile revision before editing.", 428);
   return value;
 }
-type Token = () => Promise<string | null>;
+type Token = (options?: { skipCache: boolean }) => Promise<string | null>;
 interface RecordEnvelope<T> {
   id: string;
   generation: number;
@@ -232,35 +232,44 @@ export function createWorkoutsApi(
       Promise.resolve().then(work).then(resolve, reject).finally(() => controller.signal.removeEventListener("abort", abort));
     });
     try {
-      const token = await bounded(() => {
-        if (options.foreground && !options.foreground())
-          throw new ApiError("Open Håfa Workouts to continue saving your class.", 0);
-        return getToken();
-      });
-      guardAccount();
-      if (!token) throw new ApiError("Sign in again to access your training.", 401);
-      const multipart = body instanceof FormData;
-      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-      if (!multipart) headers["Content-Type"] = "application/json";
-      if (account?.owner) headers["X-Hafa-Account-ID"] = account.owner;
-      if (options.generation != null) headers["X-Workouts-Generation"] = String(options.generation);
-      if (options.revision != null) headers["If-Match"] = `"${options.revision}"`;
-      if (options.creationKey) headers["Idempotency-Key"] = options.creationKey;
-      if (options.beforeDispatch) {
-        await bounded(options.beforeDispatch);
+      const send = async (tokenOptions?: { skipCache: boolean }) => {
+        const token = await bounded(() => {
+          if (options.foreground && !options.foreground())
+            throw new ApiError("Open Håfa Workouts to continue saving your class.", 0);
+          return getToken(tokenOptions);
+        });
         guardAccount();
-      }
-      const response = await bounded(() => transport(
-        `${base.replace(/\/$/, "")}${path.startsWith("/api/") ? path : `/api/v1/workouts${path}`}`,
-        {
-          method,
-          headers,
-          ...(body !== undefined ? { body: multipart ? body as FormData : options.serializedBody ? body as string : JSON.stringify(body) } : {}),
-          signal: controller.signal,
+        if (!token) throw new ApiError("Sign in again to access your training.", 401);
+        const multipart = body instanceof FormData;
+        const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+        if (!multipart) headers["Content-Type"] = "application/json";
+        if (account?.owner) headers["X-Hafa-Account-ID"] = account.owner;
+        if (options.generation != null) headers["X-Workouts-Generation"] = String(options.generation);
+        if (options.revision != null) headers["If-Match"] = `"${options.revision}"`;
+        if (options.creationKey) headers["Idempotency-Key"] = options.creationKey;
+        if (!tokenOptions && options.beforeDispatch) {
+          await bounded(options.beforeDispatch);
+          guardAccount();
         }
-      ));
-      guardAccount();
-      if (controller.signal.aborted) throw new ApiError("This request was retired. Refresh before continuing.", 409, true);
+        const response = await bounded(() => transport(
+          `${base.replace(/\/$/, "")}${path.startsWith("/api/") ? path : `/api/v1/workouts${path}`}`,
+          {
+            method,
+            headers,
+            ...(body !== undefined ? { body: multipart ? body as FormData : options.serializedBody ? body as string : JSON.stringify(body) } : {}),
+            signal: controller.signal,
+          }
+        ));
+        guardAccount();
+        if (controller.signal.aborted) throw new ApiError("This request was retired. Refresh before continuing.", 409, true);
+        return response;
+      };
+      let response = await send();
+      if (response.status === 401) {
+        await bounded(async () => { await response.body?.cancel().catch(() => undefined); });
+        guardAccount();
+        response = await send({ skipCache: true });
+      }
       if (!response.ok) {
         const detail = await bounded(() => errorDetail(response));
         const message =
@@ -452,7 +461,8 @@ export function createWorkoutsApi(
       return streamCoachRequest({ url: `${base.replace(/\/$/, "")}/api/v1/workouts/coach/messages/stream`,
         headers: { Authorization: `Bearer ${token}`, "X-Workouts-Generation": String(generation),
           ...(account?.owner ? { "X-Hafa-Account-ID": account.owner } : {}) },
-        body, generation, signal, current: guardAccount, onText });
+        body, generation, signal, current: guardAccount, onText,
+        refreshToken: () => getToken({ skipCache: true }) });
     },
     async cancelCoachMessage(request_id: string, generation: number) {
       return (await request<CoachMessage>(`/coach/messages/${encodeURIComponent(request_id)}/cancel`, "POST", undefined, { generation })).data;

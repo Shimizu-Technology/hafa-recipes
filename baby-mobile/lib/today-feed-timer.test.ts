@@ -624,3 +624,61 @@ it("with two babies and none picked, both reads are for the baby Today shows, so
   expect(medicine).toEqual({ kinds: ["medicine"], child: care.child });
   expect(find("WhileYouSlept", () => true)[0].props.childId).toBe(care.child);
 });
+
+describe("the contraction timer leads Today from 37 weeks (#912)", () => {
+  // Today is Oct 20 on Guam: due Nov 10 is 37w0d, and Nov 11 is 36w6d.
+  const expecting = (due_date: string, details: object = {}) => { const account = setup(); Object.assign(account.state.bootstrap!.children[0], { due_date, details }); return account; };
+  const order = () => renderer!.root.findAll((n) => ["SyncStatus", "DueReminders", "NewsAsk", "NotifyPrompt", "WaitingShares", "PregnancyHero"].includes(String(n.type))
+    || (String(n.type) === "Row" && /^Contraction/.test(String(n.props.title))) || (String(n.type) === "Pressable" && n.props.accessibilityLabel === "Contraction timer"))
+    .map((n) => n.props.title ?? n.props.accessibilityLabel ?? String(n.type));
+  const cards = ["SyncStatus", "DueReminders", "NewsAsk", "NotifyPrompt", "WaitingShares", "PregnancyHero"];
+
+  it("counts the boundary as the timer screen shows it, 36w 6d and 37w 0d", async () => {
+    const { pregnancyProgress, profileToday } = await import("./timing"), { weeksDays } = await import("./contractions"), today = profileToday(start, "Pacific/Guam");
+    expect(["2026-11-11", "2026-11-10"].map((due) => weeksDays(pregnancyProgress(due, today)!))).toEqual(["36w 6d", "37w 0d"]);
+  });
+  it("at 36w6d, leaves Today as it was: the timer is a tile under the week", async () => {
+    expecting("2026-11-11");
+    await render();
+    expect(order()).toEqual([...cards, "Contraction timer"]);
+    expect(find("Row", (p) => p.title === "Contraction timer")).toEqual([]);
+  });
+  it("at 37w0d, puts the timer above the one-time cards and the week, once, and opens it in one tap", async () => {
+    expecting("2026-11-10");
+    await render();
+    expect(order()).toEqual(["Contraction timer", ...cards]);
+    const row = find("Row", (p) => p.title === "Contraction timer")[0];
+    expect(row.props).toMatchObject({ detail: "Start, stop, and this session", icon: "pulse-outline" });
+    // Right under the date, above everything that can push it off a small phone's first screen.
+    const first = renderer!.root.findAll((n) => ["Copy", "Row"].includes(String(n.type))).slice(0, 2).map((n) => String(n.type));
+    expect(first).toEqual(["Copy", "Row"]);
+    (row.props.onPress as () => void)();
+    expect(scope.push).toHaveBeenCalledWith("/contractions");
+    // The rest of the tiles stay where they were.
+    expect(find("Pressable", (p) => p.accessibilityLabel === "Kick counter")).toHaveLength(1);
+  });
+  it("at 37 weeks, a contraction timing now takes the top row, and isn't shown twice", async () => {
+    const account = expecting("2026-11-10");
+    account.records = [optimisticRecord({ id: "c-live", kind: "contraction", child_id: "baby", title: "Contraction", body: "", occurred_at: start.toISOString(), data: {} })];
+    await render();
+    expect(order()).toEqual(["Contraction timing now", ...cards]);
+  });
+  it("leaves the timer off the top when she's switched it off", async () => {
+    expecting("2026-11-10", { tracking: { expecting_contractions: false } });
+    await render();
+    expect(order()).toEqual(cards);
+  });
+  it("switched off, a contraction timing now isn't promoted either: it keeps its usual place", async () => {
+    const account = expecting("2026-11-10", { tracking: { expecting_contractions: false } });
+    account.records = [optimisticRecord({ id: "c-live", kind: "contraction", child_id: "baby", title: "Contraction", body: "", occurred_at: start.toISOString(), data: {} })];
+    await render();
+    expect(order()).toEqual([...cards.slice(0, -1), "Contraction timing now", "PregnancyHero"]);
+  });
+  it("once the baby's here, Today has no timer row", async () => {
+    const account = setup();
+    Object.assign(account.state.bootstrap!.children[0], { due_date: "2026-11-10", birth_date: "2026-10-18" });
+    await render();
+    expect(find("Row", (p) => /^Contraction/.test(String(p.title)))).toEqual([]);
+    expect(find("Pressable", (p) => p.accessibilityLabel === "Contraction timer")).toEqual([]);
+  });
+});

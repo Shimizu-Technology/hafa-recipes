@@ -17,8 +17,8 @@ import { useMinuteClock } from "@/components/care-glance";
 import { LaborCard, useLaborFamily } from "../components/labor-card";
 import { DoctorNote } from "@/components/doctor-note";
 import { careTeamLine } from "../lib/voice-words";
-import { callSheetLines, type CallLine } from "../lib/contacts";
-import { CallContact } from "@/components/call-contact";
+import { callSheetLines, pinnedCall, type CallLine } from "../lib/contacts";
+import { CallContact, PinnedCall } from "@/components/call-contact";
 import { MedicalSource } from "@/components/medical-source";
 import { SyncStatus } from "@/components/sync-status";
 import { HelpButton } from "@/components/tab-stack";
@@ -53,7 +53,10 @@ export default function Contractions() {
     // On her partner's phone, timing for her: "Kami's contractions", and the guidance about her. Only when that's
     // been said; until then, everyday words.
     family = useLaborFamily(child), support = family.support,
-    guidance = contractionGuidance(week, family.voice);
+    guidance = contractionGuidance(week, family.voice),
+    calls = callSheetLines(b.state.bootstrap, today),
+    // The first person she chose to call, kept on the first screen so it never moves down as contractions are timed.
+    pinned = pinnedCall(calls);
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
     if (writing.current) return;
     writing.current = true;
@@ -101,6 +104,7 @@ export default function Contractions() {
       </PressTarget>
       {/* Some calls come before any timing: this never waits on the numbers below it. */}
       {!!guidance && <Notice>{guidance}</Notice>}
+      {!!pinned && <PinnedCall line={pinned} />}
       <SyncStatus />
       {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}
       {others.map((row) => {
@@ -124,7 +128,7 @@ export default function Contractions() {
         : <Copy kind="small" tone="muted">Tap Start when one begins, and Stop when it ends.</Copy>}
     </View>
     <DoctorNote childId={childId} voice={family.voice} />
-    <CallSheetCard sheet={sheet} calls={callSheetLines(b.state.bootstrap, today)} />
+    <CallSheetCard sheet={sheet} calls={calls} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
     <LaborCard child={child} today={today} running={!!running} week={week} family={family} />
     <View style={{ gap: 2 }}>
