@@ -7,11 +7,11 @@ import { pendingRecords } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
-import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 export { sleepsChanged } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
-import { feedWrite, finishFeed, startFeed, switchFeed, undoGrace, undoShown } from "@/lib/running-feed";
+import { feedWrite, finishFeed, startFeed, switchFeed, undoGrace, undoShown, undoWindow } from "@/lib/running-feed";
 import { router } from "expo-router";
 import { Button, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useToast, type IconName } from "./ui";
 import { useReducedMotion } from "./motion";
@@ -130,6 +130,10 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
       {switchSide}
       <Option label="Done" strong height={quickTarget} hint="Records how long this feed took" onPress={onDone} />
     </View>
+    {/* The timer ran on after the feed: say when it really ended, without waiting for the hour. */}
+    <View style={{ flexBasis: "100%", gap: 8 }}>
+      <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} label="Ended earlier…" quiet />
+    </View>
   </View>;
 }
 
@@ -137,8 +141,10 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
  * A running sleep, like a running feed: how long so far, and End in one tap. Ending says when it ended; when it began
  * stays as it was. Sleeps started on two phones end together, as they do from the Sleep panel.
  */
-function SleepCard({ sleeps, timeZone, onEnd }: { sleeps: BabyRecord[]; timeZone?: string | null; onEnd: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), now = useSecondClock(true), sleep = sleeps[0],
+function SleepCard({ sleeps, timeZone, onEnd, onStart }: { sleeps: BabyRecord[]; timeZone?: string | null; onEnd: () => void;
+  /** It began earlier than it says: the new start. "Now" means it just began. */
+  onStart: (iso: string) => void }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(), now = useSecondClock(true), sleep = sleeps[0], [moving, setMoving] = useState(false),
     spent = clockText(now.getTime() - new Date(sleep.occurred_at).getTime()),
     // Mid-sentence, "Yesterday 11:40 PM" reads as "yesterday 11:40 PM".
     since = friendlyTime(sleep.occurred_at, now, timeZone).replace(/^Yesterday\b/, "yesterday"),
@@ -148,12 +154,23 @@ function SleepCard({ sleeps, timeZone, onEnd }: { sleeps: BabyRecord[]; timeZone
     <PressTarget accessibilityRole="button" accessibilityHint="Opens this sleep" onPress={() => router.push({ pathname: "/record/[id]", params: { id: sleep.id } })}
       accessibilityLabel={sleeps.length > 1 ? `${sleeps.length} sleeps running, the newest since ${since}` : `Asleep since ${since}`}
       style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : "auto", minHeight: quickTarget, justifyContent: "center", paddingHorizontal: 4 }}>
-      <Text key={`e:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{sleeps.length > 1 ? `${sleeps.length} sleeps running` : `Sleeping · since ${since}`}</Text>
+      <Text key={`e:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{sleeps.length > 1 ? `${sleeps.length} sleeps running` : "Sleeping"}</Text>
       <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 26, lineHeight: 32, color: c.text, fontVariant: ["tabular-nums"] }}>{spent}</Text>
     </PressTarget>
     <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : 120, flexDirection: "row", gap: 8 }}>
       <Option label={end} strong height={quickTarget} hint={sleeps.length > 1 ? "Records that these sleeps ended just now" : "Records that this sleep ended just now"} onPress={onEnd} />
     </View>
+    {/* Started earlier than the tap? Its start, one tap from Today. */}
+    {sleeps.length === 1 && <View style={{ flexBasis: "100%", alignItems: "flex-start" }}>
+      <TimeChip label={`since ${since}`} open={moving} onPress={() => { tap(); setMoving(!moving); }} />
+    </View>}
+    {sleeps.length === 1 && moving && <View style={{ flexBasis: "100%" }}>
+      <TimeChoices value={sleep.occurred_at} now={now} timeZone={timeZone} onChange={(iso) => {
+        setMoving(false);
+        // Never later than now, or than it has already run.
+        onStart(new Date(Math.min(Date.now(), iso ? new Date(iso).getTime() : Date.now())).toISOString());
+      }} />
+    </View>}
   </View>;
 }
 
@@ -220,7 +237,9 @@ function Follow({ colors, color, texture, textureNote, undone, onColor, onTextur
 }
 
 /** What just saved, with Undo. It fades on its own; nothing here needs an answer. */
-export function SavedRow({ saved, compact, color, texture, textureNote, now, day, timeZone, onUndo, onGone, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+export function SavedRow({ saved, compact, color, texture, textureNote, now, day, timeZone, onUndo, onGone, onArm, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+  /** Undo is on screen until this moment, counted again whenever she changes something here. */
+  onArm?: (until: number) => void;
   /** Another log is open: one line with Undo, so the dock never buries the page. */
   compact?: boolean;
   color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
@@ -240,10 +259,12 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       if (reader && !touched) AccessibilityInfo.announceForAccessibility(`${saved.label} saved.${saved.undo ? " Undo available." : ""}`);
       // Never fade while she is choosing a time or writing a note.
       if ((holding || choosing) && !compact) return;
+      const shown = saved.until ? Math.max(0, saved.until - Date.now()) : undoShown(reader);
+      if (!saved.until) onArm?.(Date.now() + shown);
       timer = setTimeout(() => {
         if (reduced) return onGone();
         Animated.timing(fade, { toValue: 0, duration: 240, easing: easeOut, useNativeDriver: true }).start(({ finished }) => { if (finished) onGone(); });
-      }, saved.until ? Math.max(0, saved.until - Date.now()) : undoShown(reader));
+      }, shown);
     });
     return () => { active = false; if (timer) clearTimeout(timer); fade.stopAnimation(); };
   }, [saved.key, saved.faded, holding, choosing, touched, compact]);
@@ -377,6 +398,9 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     /** Where her finger last came down on the log. What she tapped can go, and Undo mustn't take its place. */
     finger = useRef<number | null>(null),
     track = (event: GestureResponderEvent) => { finger.current = event.nativeEvent.pageX; },
+    reader = useRef(false),
+    /** How long a new log waits on this phone: as long as its Undo shows, and a little more. */
+    hold = () => undoWindow(reader.current),
     keys = useRef(0),
     /** Moves on whenever what's open changes, so a save finishing late leaves what she's doing now alone. */
     views = useRef(0),
@@ -389,6 +413,13 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
       return null;
     },
     change = (iso: string | null) => { setAt(iso); setNeedTime(false); };
+  useEffect(() => {
+    void Promise.resolve().then(() => AccessibilityInfo.isScreenReaderEnabled()).then((on) => { reader.current = on; }).catch(() => undefined);
+  }, []);
+  /** Undo shows until `until`, so what it would take back waits that long too. */
+  function arm(until: number) {
+    if (saved?.recordId) void holdCreate(b, saved.recordId, until + undoGrace).catch(() => undefined);
+  }
   /** `action` answers null when, by the time it ran, there was nothing it could do: then nothing shows as saved. */
   async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature"> = {}) {
     if (writing.current) return;
@@ -437,7 +468,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     setNeedTime(false);
     setSaved(placeBack);
   }
-  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track };
+  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, hold, arm };
 }
 
 type QuickProps = {
@@ -477,34 +508,34 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     if (!time) return;
     if (choice === "both") {
       const record = careWrite("feeding", child.id, { method: "breast", side: "both" }, time);
-      return save("Both sides", () => (pastDay ? logCare(b, record) : startFeed(b, record)), { recordId: record.id, at: record.occurred_at });
+      return save("Both sides", () => (pastDay ? logCare(b, record, undefined, undefined, flow.hold()) : startFeed(b, record, flow.hold())), { recordId: record.id, at: record.occurred_at });
     }
     if (pastDay) {
       const plain = careWrite("feeding", child.id, { method: "breast", side: choice }, time);
-      return save(word[choice], () => logCare(b, plain), { recordId: plain.id, at: plain.occurred_at });
+      return save(word[choice], () => logCare(b, plain, undefined, undefined, flow.hold()), { recordId: plain.id, at: plain.occurred_at });
     }
     const record = feedWrite(child.id, choice, time);
-    return save(word[choice], () => startFeed(b, record), { recordId: record.id, at: record.occurred_at });
+    return save(word[choice], () => startFeed(b, record, flow.hold()), { recordId: record.id, at: record.occurred_at });
   }
   function bottle(choice: Pick<BottleChoice, "amount" | "unit" | "contents">) {
     const time = when();
     if (!time) return;
     const record = careWrite("feeding", child.id, { method: "bottle", amount: choice.amount, unit: choice.unit, ...(choice.contents ? { contents: choice.contents } : {}) }, time);
     return save(`${choice.contents ? contentWords[choice.contents] : "Bottle"}, ${choice.amount} ${choice.unit === "oz" ? "oz" : "mL"}`,
-      () => logCare(b, record), { recordId: record.id, at: record.occurred_at });
+      () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
   }
   function diaper(label: string, type: DiaperType) {
     const time = when();
     if (!time) return;
     const record = careWrite("diaper", child.id, { type }, time);
-    return save(label, () => logCare(b, record), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
+    return save(label, () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
   }
   /** On another day a sleep is logged whole: when it started, and how long. */
   function sleepFor(minutes: number) {
     const start = when();
     if (!start) return;
     const record = careWrite("sleep", child.id, { end_at: new Date(start.getTime() + minutes * 60_000).toISOString() }, start);
-    return save(careSummary("sleep", record.data, record.occurred_at), () => logCare(b, record), { recordId: record.id, at: record.occurred_at });
+    return save(careSummary("sleep", record.data, record.occurred_at), () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
   }
   /** Ends every running sleep at `time` by setting when it ended. When it began never moves. */
   function endSleeps(time: Date) {
@@ -526,7 +557,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     if (!time) return;
     if (openSleep) return endSleeps(time);
     const record = careWrite("sleep", child.id, {}, time);
-    return save("Sleep started", () => logCare(b, record), { recordId: record.id, at: record.occurred_at });
+    return save("Sleep started", () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
   }
   /** A Switch or Done waits on this phone as long as Undo is offered, however long that is for her. Tapping what saved opens `recordId`. */
   async function heldTap(label: string, action: (hold: number) => Promise<(() => Promise<unknown>) | null>, recordId?: string) {
@@ -551,12 +582,12 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
   section?: "all" | "status" | "panel";
   twoColumns?: boolean;
 }) {
-  const b = useBaby(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap } = quick,
+  const b = useBaby(), toast = useToast(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap } = quick,
     { at, saved, setSaved, needTime, change, amend, undo } = flow, whose = who ? `For ${who}` : undefined,
     panel = section === "status" ? null : flow.panel,
     showStatus = section !== "panel";
   return <>
-    {showStatus && !!saved && <SavedRow key={saved.key} saved={saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined}
+    {showStatus && !!saved && <SavedRow key={saved.key} saved={saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined} onArm={flow.arm}
       texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {
@@ -580,7 +611,8 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
           done = withFeedAction(running.record.data, { id: "preview", action: "finish", at: at.toISOString() });
         void heldTap(careSummary("feeding", done, running.started_at), (hold) => finishFeed(b, running, at, hold), running.record.id);
       }} />}
-    {showStatus && openSleep && <SleepCard sleeps={openSleeps} timeZone={timeZone} onEnd={() => void endSleeps(new Date())} />}
+    {showStatus && openSleep && <SleepCard sleeps={openSleeps} timeZone={timeZone} onEnd={() => void endSleeps(new Date())}
+      onStart={(occurred_at) => void amendCare(b, openSleep.id, () => ({ occurred_at })).catch((e) => toast(messageFor(e)))} />}
     {panel === "breast" && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {(["left", "right", "both"] as const).map((choice) => <Option key={choice} label={word[choice]} strong={choice === next} detail={choice === next ? "Next" : undefined} twoColumns={twoColumns}

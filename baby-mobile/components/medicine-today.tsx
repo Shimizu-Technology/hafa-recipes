@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
-import { Alert, View } from "react-native";
+import { AccessibilityInfo, Alert, View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type Child, type RecordData } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { againData, checkWords, medicineDetail, medicineLines, type MedicineLine } from "@/lib/medicine-checks";
 import { timeAgo } from "../lib/care-format";
+import { undoGrace, undoShown } from "../lib/running-feed";
 import { Button, Card, Copy, PressTarget, tap, useToast } from "./ui";
 
 /** A second dose this soon after the last is far more likely a double tap or a second parent than a plan, so it asks first. */
@@ -37,10 +38,12 @@ export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRe
     try {
       const at = new Date();
       if (line.last && at.getTime() - new Date(line.last.occurred_at).getTime() < doseRecheck && !(await anotherDose(line, line.last, at))) return;
-      const record = { ...careWrite("medicine", child.id, againData(line) as unknown as RecordData), title: line.name },
-        undo = await logCare(b, record);
+      // Held on this phone while Undo shows, so an Undo never reaches the other phone.
+      const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)), until = Date.now() + shown,
+        record = { ...careWrite("medicine", child.id, againData(line) as unknown as RecordData), title: line.name },
+        undo = await logCare(b, record, undefined, undefined, shown + undoGrace);
       tap("success");
-      toast(`${line.name} logged`, { label: "Undo", onPress: async () => {
+      toast(`${line.name} logged`, { label: "Undo", until, onPress: async () => {
         try { await undo(); toast("Undone."); } catch (failure) { toast(messageFor(failure)); }
       } });
     } catch (failure) {

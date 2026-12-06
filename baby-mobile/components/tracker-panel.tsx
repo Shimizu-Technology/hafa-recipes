@@ -34,7 +34,7 @@ export function SavedLog({ flow, now, day, timeZone }: { flow: Flow; now: Date; 
   usePlaceBackOnLeaving(setSaved, () => setNotice(null));
   const fever = !!notice && readingFever(notice, b.state);
   return <>
-    {saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={day} timeZone={timeZone} onUndo={() => void undo()}
+    {saved && <SavedRow key={saved.key} saved={saved} compact={!!panel} now={now} day={day} timeZone={timeZone} onUndo={() => void undo()} onArm={flow.arm}
       // The tiles sit right under this one.
       onGone={() => setSaved(keepPlace(saved))}
       onMove={(iso) => {
@@ -147,7 +147,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
     const record = { ...careWrite(tracker.kind, childId, data, time), title, body },
       reading = data as { value?: unknown; unit?: unknown },
       temperature = id === "temperature" && childId ? { childId, value: reading.value, unit: reading.unit } : undefined;
-    return flow.save(baby ? `${label}, for ${baby}` : label, () => logCare(b, record), { recordId: record.id, at: record.occurred_at, ...(body ? {} : { follow: "note" as const }), ...(temperature ? { temperature } : {}) });
+    return flow.save(baby ? `${label}, for ${baby}` : label, () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at, ...(body ? {} : { follow: "note" as const }), ...(temperature ? { temperature } : {}) });
   }
   const saveForm = (form: LogForm, label: (data: Record<string, any>) => string) => {
     const data = dataFrom(id, form);

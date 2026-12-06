@@ -762,7 +762,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                     : {}),
                 },
               };
-              if (next.sleep_end) {
+              if (next.sleep_end || next.held_create) {
                 // As for a delete: once the request begins the API may have it, and Undo sees this before it can take it back.
                 let taken = false;
                 await commit((s) => {

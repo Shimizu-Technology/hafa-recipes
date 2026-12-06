@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
 import { addMutation, advancePending, fencedState, pendingRecords, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { purgeEndedFamilies } from "./contacts";
+import { sanitizeFamilyAccess } from "./family-access";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 
 function account() {
@@ -265,5 +266,66 @@ describe("an End's reread, fenced like a delete's", () => {
     const before = queued().bootstrap!.spaces;
     expect(withEndReread(queued(), "end", ended, before)).toMatchObject({ outbox: [], records: [ended] });
     expect(withEndReread(queued(), "end", running, before).outbox).toEqual([expect.objectContaining({ id: "end", rebased: 1, record: expect.objectContaining({ revision: 3, body: "Contact nap" }) })]);
+  });
+});
+
+describe("a new log held on this phone while its Undo shows", () => {
+  const now = new Date("2026-10-20T10:00:00.000Z");
+  it("waits as long as Undo shows, and Undo takes it back whole, with what was added to it, before it goes", async () => {
+    vi.useFakeTimers({ now });
+    const b = account(), record = careWrite("diaper", "baby", { type: "dirty" });
+    let undone = 0;
+    const undo = await logCare(b, record, undefined, (state) => { undone++; return state; }, 8500);
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "save", held_create: true, hold_until: new Date(now.getTime() + 8500).toISOString() })]);
+    await amendCare(b, record.id, (row) => ({ data: { ...row.data, color: "yellow" } }));
+    expect(b.state.outbox).toHaveLength(2);
+    await undo();
+    expect(b.state.outbox).toEqual([]);
+    expect(pendingRecords(b.state)).toEqual([]);
+    expect(undone).toBe(1);
+    vi.useRealTimers();
+  });
+  it("once its request has begun, Undo deletes it instead, since the API may have it", async () => {
+    vi.useFakeTimers({ now });
+    const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
+    const undo = await logCare(b, record, undefined, undefined, 8500);
+    b.state = { ...b.state, outbox: b.state.outbox.map((m) => ({ ...m, sent: true })) };
+    await undo();
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
+    vi.useRealTimers();
+  });
+  it("waits longer when Undo's time starts again, never less, and not once it has gone", async () => {
+    vi.useFakeTimers({ now });
+    const b = account(), record = careWrite("diaper", "baby", { type: "wet" });
+    await logCare(b, record, undefined, undefined, 8500);
+    const until = () => (b.state.outbox[0] as Extract<Mutation, { type: "save" }>).hold_until;
+    await holdCreate(b, record.id, now.getTime() + 20_000);
+    expect(until()).toBe(new Date(now.getTime() + 20_000).toISOString());
+    await holdCreate(b, record.id, now.getTime() + 9000);
+    expect(until()).toBe(new Date(now.getTime() + 20_000).toISOString());
+    b.state = { ...b.state, outbox: b.state.outbox.map((m) => ({ ...m, sent: true })) };
+    await holdCreate(b, record.id, now.getTime() + 30_000);
+    expect(until()).toBe(new Date(now.getTime() + 20_000).toISOString());
+    vi.useRealTimers();
+  });
+  describe("in a family she loses", () => {
+    const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }] as const;
+    const held = (bootstrap: Partial<DeviceState["bootstrap"]> = {}) => {
+      const record = careWrite("diaper", "baby", { type: "dirty" });
+      return { ...account().state, bootstrap: { ...account().state.bootstrap!, personal_space_id: "p", spaces: [...spaces] as any, ...bootstrap }, outbox: [
+        { id: "create", generation: 2, space_id: "f", type: "save", files: [], held_create: true, hold_until: new Date(Date.now() + 8000).toISOString(), record },
+        { id: "colour", generation: 2, space_id: "f", type: "save", files: [], record: { ...record, data: { type: "dirty", color: "yellow" } } },
+        { id: "theirs", generation: 2, space_id: "f", type: "save", files: [], record: careWrite("diaper", "baby", { type: "wet" }) },
+      ] } as DeviceState;
+    };
+    it("is purged with what was added to it on leaving, rather than waiting as Not sent", () => {
+      const left = withoutFamily(held(), "f", () => "u");
+      expect(left.outbox.map((m) => m.id)).toEqual(["theirs"]);
+      expect(left.outbox[0]).toMatchObject({ left_space: "f" });
+    });
+    it("is purged when bootstrap confirms the family is gone, and kept when access is unknown", () => {
+      expect(sanitizeFamilyAccess(held({ spaces: [spaces[0]] as any })).outbox).toEqual([]);
+      expect(sanitizeFamilyAccess(held({ spaces: undefined, active: undefined })).outbox.map((m) => m.id)).toEqual(["create", "colour", "theirs"]);
+    });
   });
 });

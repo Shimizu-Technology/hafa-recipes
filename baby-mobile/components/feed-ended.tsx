@@ -12,10 +12,14 @@ import { Button, Copy, Notice, useToast } from "./ui";
  * "It ended at…" for a feed nobody finished: a suggested time she can change, and how long that makes the feed,
  * so a wrong save is obvious before she taps Save. `strong` makes it the page's main action.
  */
-export function FeedEnded({ record, timeZone, strong }: { record: BabyRecord; timeZone?: string | null; strong?: boolean }) {
+export function FeedEnded({ record, timeZone, strong, label = "It ended at…", quiet }: { record: BabyRecord; timeZone?: string | null; strong?: boolean;
+  /** What the closed button says. Under the hour it's "Ended earlier…", a quiet way back from a timer left running. */
+  label?: string; quiet?: boolean }) {
   const b = useBaby(), toast = useToast(), [at, setAt] = useState<string | null>(null),
     [busy, setBusy] = useState(false), [error, setError] = useState(""),
-    length = at ? feedLengthAt(record, at) : undefined;
+    length = at ? feedLengthAt(record, at) : undefined,
+    // No earlier than the last side tap, and never ahead of now.
+    lastTap = new Date(Math.max(new Date(record.occurred_at).getTime(), ...(record.data.actions ?? []).map((action) => new Date(action.at).getTime()).filter(Number.isFinite)));
   async function save() {
     if (!at || busy) return;
     if (!validFeedEnd(record, at)) { setError("Choose a time after the last side tap and no later than now."); return; }
@@ -31,10 +35,10 @@ export function FeedEnded({ record, timeZone, strong }: { record: BabyRecord; ti
     } catch (e) { setError(messageFor(e)); }
     finally { setBusy(false); }
   }
-  if (!at) return <Button secondary={!strong} title="It ended at…" onPress={() => { setError(""); setAt(suggestedFeedEnd(record)); }} />;
+  if (!at) return <Button secondary={!strong && !quiet} variant={quiet ? "ghost" : undefined} title={label} onPress={() => { setError(""); setAt(suggestedFeedEnd(record)); }} />;
   return <>
     <Copy>Suggested time. Change it if it’s wrong, then save.</Copy>
-    <DateField label="It ended at" value={at} onChange={setAt} timeZone={timeZone} maximumDate={new Date()} />
+    <DateField label="It ended at" value={at} onChange={setAt} timeZone={timeZone} maximumDate={new Date()} nudges={{ earliest: lastTap, latest: new Date() }} />
     {length != null && <Copy kind="label" numeric>{`That makes a ${duration(length)} feed.`}</Copy>}
     {!!error && <Notice error>{error}</Notice>}
     <Button title="Save end time" busy={busy} onPress={() => void save()} />

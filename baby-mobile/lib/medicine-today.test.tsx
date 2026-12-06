@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState } from "./models";
 
 const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), toast: vi.fn(), logCare: vi.fn(), undo: vi.fn(), alert: vi.fn() }));
-vi.mock("react-native", () => ({ View: "View", Alert: { alert: scope.alert } }));
+vi.mock("react-native", () => ({ View: "View", Alert: { alert: scope.alert }, AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
+vi.mock("../lib/running-feed", () => ({ undoShown: (reader: boolean) => (reader ? 20_000 : 8000), undoGrace: 500 }));
 vi.mock("expo-router", () => ({ router: { push: scope.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));

@@ -806,7 +806,8 @@ it("drops a half-written note when the entry itself is undone, and doesn't bring
   await act(async () => renderer!.root.findAll((n) => String(n.type) === "TextInput")[0].props.onChangeText("Never mind"));
   await press("Undo Poo");
   expect(pendingRecords(b.state)).toEqual([]);
-  expect(b.state.outbox.map((m) => m.type)).toEqual(["save", "delete"]);
+  // Still held on this phone, so Undo takes it back whole: nothing is left to send.
+  expect(b.state.outbox).toEqual([]);
 });
 
 it("keeps a one-word tile label whole, and lets a longer one wrap between its words", async () => {
@@ -940,7 +941,8 @@ describe("the running-sleep card", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     await refresh();
     expect(card()!.props.accessibilityLabel).toMatch(/^Asleep since 3:00.AM$/);
-    expect(texts().some((t) => /^Sleeping · since 3:00.AM$/.test(t))).toBe(true);
+    expect(texts()).toContain("Sleeping");
+    expect(targets().some((n) => /^Change time, since 3:00.AM$/.test(n.props.accessibilityLabel))).toBe(true);
     expect(texts()).toContain("1:15:00");
     expect(target("End")!.props.accessibilityHint).toBe("Records that this sleep ended just now");
     await press("End");
@@ -1251,5 +1253,72 @@ describe("It ended at…", () => {
     expect(feedActions()).toEqual([]);
     expect(scope.toast).toHaveBeenLastCalledWith("Undone.");
     expect(runningFeed(pendingRecords(b.state), "baby", new Date())).toBeDefined();
+  });
+});
+
+describe("quick time fixes", () => {
+  it("offers 10 and 20 minutes ago on what just saved", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Pee");
+    await press("Change time");
+    expect(target("10 min ago")).toBeDefined();
+    await press("20 min ago");
+    expect(lastSave().occurred_at).toBe(new Date(start.getTime() - 20 * 60_000).toISOString());
+  });
+
+  it("moves a running sleep's start from its card in two taps: since 3:00 AM, then 20 min ago", async () => {
+    setup();
+    await mount();
+    await press("Sleep");
+    await press("Start");
+    const id = lastSave().id;
+    await act(async () => { vi.advanceTimersByTime(9000); });
+    await refresh();
+    const since = targets().find((n) => /^Change time, since/.test(n.props.accessibilityLabel))!;
+    await act(async () => since.props.onPress());
+    await refresh();
+    await press("20 min ago");
+    expect(lastSave()).toMatchObject({ id, kind: "sleep", occurred_at: new Date(Date.now() - 20 * 60_000).toISOString() });
+    expect(lastSave().data.end_at).toBeUndefined();
+  });
+
+  it("offers Ended earlier… on a running feed well before the hour, held with Undo like Done", async () => {
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    vi.setSystemTime(start.getTime() + 25 * 60_000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await refresh();
+    const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+    expect(target("Done")).toBeDefined();
+    expect(button("Ended earlier…")).toBeDefined();
+    await act(async () => button("Ended earlier…").props.onPress());
+    await act(async () => button("Save end time").props.onPress());
+    expect(feedActions()).toEqual([expect.objectContaining({ action: expect.objectContaining({ action: "finish" }), hold_until: expect.any(String) })]);
+    expect(scope.toast.mock.calls.at(-1)![1]).toMatchObject({ label: "Undo" });
+  });
+});
+
+describe("a new log waits on this phone while Undo shows", () => {
+  it("holds a diaper for the Undo window, so Undo takes it back before it can reach the other phone", async () => {
+    const b = setup();
+    await mount();
+    await press("Diaper");
+    await press("Pee");
+    expect(saves()[0]).toMatchObject({ held_create: true, hold_until: new Date(start.getTime() + undoWindow(false)).toISOString() });
+    await press("Undo Pee");
+    expect(b.state.outbox).toEqual([]);
+  });
+  it("waits longer when she changes something and Undo's time starts again", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    await press("Yellow");
+    expect(Date.parse(saves()[0].hold_until!)).toBe(Date.now() + undoWindow(false));
   });
 });

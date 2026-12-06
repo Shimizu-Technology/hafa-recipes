@@ -8,7 +8,7 @@ vi.mock("react-native", () => ({ Modal: "Modal", Platform: os, View: "View", use
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", useColors: () => ({}) }));
-import { DateField } from "../components/date-field";
+import { DateField, nudged } from "../components/date-field";
 
 describe("a new day keeps the time she chose", () => {
   it("on the family's clock, whatever time the picker hands back", () => {
@@ -70,5 +70,41 @@ describe("DateField", () => {
     await act(async () => { all("DateTimePicker")[0].props.onChange({ type: "set" }, new Date(2026, 11, 6, 15, 0)); });
     await act(async () => { button("Use this date").props.onPress(); });
     expect(onChange).toHaveBeenCalledWith("2026-12-06");
+  });
+});
+
+describe("minute fixes on a log's time", () => {
+  let view: ReactTestRenderer | undefined;
+  const buttons = () => view!.root.findAll((n) => String(n.type) === "Button");
+  const nudge = (label: string) => buttons().find((n) => n.props.accessibilityLabel === label)!;
+  beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); os.OS = "ios"; });
+  afterEach(async () => { await act(async () => view?.unmount()); view = undefined; vi.unstubAllGlobals(); });
+  const at = "2026-12-08T13:40:00.000Z", minutes = (n: number) => new Date(Date.parse(at) + n * 60_000);
+
+  it("moves 30, 15 or 5 minutes earlier or 5 later, so 20 minutes ago is two taps", () => {
+    expect(nudged(at, -15)).toBe(minutes(-15).toISOString());
+    expect(nudged(nudged(at, -15), -5)).toBe(minutes(-20).toISOString());
+    expect(nudged(at, 5)).toBe(minutes(5).toISOString());
+  });
+  it("never moves past now or the end it must come before, nor before the start it must follow", () => {
+    expect(nudged(at, 5, { latest: minutes(2) })).toBe(minutes(2).toISOString());
+    expect(nudged(at, -30, { earliest: minutes(-10) })).toBe(minutes(-10).toISOString());
+  });
+  it("shows the four fixes on a care time, each moving the time it shows, clamped", async () => {
+    const onChange = vi.fn();
+    await act(async () => { view = create(<DateField label="Sleep ended" value={at} timeZone="Pacific/Guam" onChange={onChange} nudges={{ earliest: minutes(-10), latest: minutes(3) }} />); });
+    expect(buttons().filter((n) => /min$/.test(n.props.title)).map((n) => n.props.title)).toEqual(["−30 min", "−15 min", "−5 min", "+5 min"]);
+    await act(async () => { nudge("15 minutes earlier").props.onPress(); });
+    expect(onChange).toHaveBeenLastCalledWith(minutes(-10).toISOString());
+    await act(async () => { nudge("5 minutes earlier").props.onPress(); });
+    expect(onChange).toHaveBeenLastCalledWith(minutes(-5).toISOString());
+    await act(async () => { nudge("5 minutes later").props.onPress(); });
+    expect(onChange).toHaveBeenLastCalledWith(minutes(3).toISOString());
+  });
+  it("shows none on a date, or where nobody asked for them", async () => {
+    await act(async () => { view = create(<DateField label="When" value={at} onChange={vi.fn()} />); });
+    expect(nudge("5 minutes earlier")).toBeUndefined();
+    await act(async () => { view!.update(<DateField label="Day" dateOnly value="2026-12-08" onChange={vi.fn()} nudges={{}} />); });
+    expect(nudge("5 minutes earlier")).toBeUndefined();
   });
 });

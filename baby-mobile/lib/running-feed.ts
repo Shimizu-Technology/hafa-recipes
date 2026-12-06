@@ -66,8 +66,8 @@ function noTimer(state: DeviceState, childId: string | null) {
   if (activeTimer(state)?.child_id === childId) throw Error("A feeding timer is running. Finish it from the timer above.");
   return state;
 }
-export function startFeed(b: Account, record: ReturnType<typeof careWrite>) {
-  return logCare(b, record, (state) => noTimer(state, record.child_id));
+export function startFeed(b: Account, record: ReturnType<typeof careWrite>, hold?: number) {
+  return logCare(b, record, (state) => noTimer(state, record.child_id), undefined, hold);
 }
 
 export async function switchFeed(b: Account, feed: RunningFeed, now = new Date(), hold = undoWindow(false)) {

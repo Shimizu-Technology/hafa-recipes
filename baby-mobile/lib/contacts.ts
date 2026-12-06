@@ -158,10 +158,10 @@ export const mayHold = (bootstrap: Partial<Pick<Bootstrap, "spaces" | "active">>
     && (generation === undefined || one.generation === generation)));
 /** Where the row a change carries lives. An End carries the whole sleep it was made from. */
 const rowSpace = (record: object) => ("space_id" in record ? record.space_id as string | undefined : undefined);
-/** A queued change on a log that's held on this phone with a copy of it: a delete or "Still delete?", a sleep's End, or an edit to a log that's gone (`gone`). */
-const pendingOn = (m: Mutation): m is Extract<Mutation, { type: "delete" | "save" }> => m.type === "delete" || (m.type === "save" && (!!m.sleep_end || !!m.gone));
+/** A queued change on a log that's held on this phone with a copy of it: a delete or "Still delete?", a sleep's End, a new log held while Undo shows, or an edit to a log that's gone (`gone`). */
+const pendingOn = (m: Mutation): m is Extract<Mutation, { type: "delete" | "save" }> => m.type === "delete" || (m.type === "save" && (!!m.sleep_end || !!m.gone || !!m.held_create));
 /**
- * A family's pending deletes, "Still delete?" questions, sleep Ends and edits to gone logs, wherever they were first scoped: none of them
+ * A family's pending deletes, "Still delete?" questions, sleep Ends, held new logs and edits to gone logs, wherever they were first scoped: none of them
  * outlasts her place in that family, and an End's copy of the sleep (the other parent's note included) goes with it,
  * rather than waiting as Not sent. Her own space's are never touched.
  */
@@ -171,7 +171,8 @@ export function purgeFamilyPending(state: DeviceState, space: string): DeviceSta
     removed = new Set<string>();
   for (const m of state.outbox) {
     if (!pendingOn(m) || !(m.space_id === space || rowSpace(m.record) === space || theirs(m.record.id))) continue;
-    if (m.type === "save" && m.gone) queuedChain(state.outbox, m).forEach((row) => removed.add(row.id));
+    // What's queued after a gone log or a held new one was built on it, so it goes too.
+    if (m.type === "save" && (m.gone || m.held_create)) queuedChain(state.outbox, m).forEach((row) => removed.add(row.id));
     else removed.add(m.id);
   }
   const outbox = state.outbox.filter((m) => !removed.has(m.id));

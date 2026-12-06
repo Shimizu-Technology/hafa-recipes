@@ -128,3 +128,10 @@ it("adds an end to one nobody stopped, kept in what's saved", async () => {
   expect(b.state.outbox).toHaveLength(1);
   expect((b.state.outbox[0] as Extract<Mutation, { type: "save" }>).record.data.end_at).toBe(at(60));
 });
+
+it("offers minute fixes on both times, keeping the start before the end and the end after the start and not past now", async () => {
+  setup([logged]);
+  await mount();
+  expect(field("Started")!.props.nudges).toEqual({ latest: new Date(logged.data.end_at!) });
+  expect(field("Ended")!.props.nudges).toEqual({ earliest: new Date(start), latest: new Date(at(600)) });
+});

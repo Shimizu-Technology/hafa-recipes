@@ -524,6 +524,8 @@ export type Mutation = {
       conflict?: boolean;
       /** Ends a running sleep, setting only `end_at`. If the other phone ended it first, theirs stands (`sleepEndRefused`). */
       sleep_end?: boolean;
+      /** A new log waiting on this phone while its Undo shows, so Undo takes it back before the other phone ever sees it. */
+      held_create?: boolean;
       /** A held change whose request has begun, so the API may have it and Undo can no longer take it back. */
       sent?: boolean;
       /** How many times an End has gone again on a version the other phone changed. Past the first, it backs off. */

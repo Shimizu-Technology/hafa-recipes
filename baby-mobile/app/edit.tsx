@@ -731,6 +731,9 @@ export default function Edit() {
         value={draft.occurred_at}
         timeZone={isCare(draft.kind) || moreKinds.includes(draft.kind) ? b.state.bootstrap!.profile.timezone : undefined}
         onChange={(occurred_at) => change({ occurred_at })}
+        // A log's time is fixed a few minutes at a time, and never past its own end or now.
+        nudges={isCare(draft.kind) || moreKinds.includes(draft.kind) || draft.kind === "contraction"
+          ? { latest: new Date(Math.min(Date.now(), draft.data.end_at ? new Date(draft.data.end_at).getTime() : Infinity)) } : undefined}
       />}
       {draft.kind === "sleep" && (
         <>
@@ -741,7 +744,8 @@ export default function Edit() {
             onPress={() => data({ end_at: draft.data.end_at ? undefined : new Date().toISOString() })}
           />
           {draft.data.end_at && (
-            <DateField label="Sleep ended" value={draft.data.end_at} timeZone={b.state.bootstrap!.profile.timezone} onChange={(end_at) => data({ end_at })} />
+            <DateField label="Sleep ended" value={draft.data.end_at} timeZone={b.state.bootstrap!.profile.timezone} onChange={(end_at) => data({ end_at })}
+              nudges={{ earliest: new Date(draft.occurred_at), latest: new Date() }} />
           )}
         </>
       )}
@@ -767,7 +771,8 @@ export default function Edit() {
               nudge = (by: number) => data({ end_at: new Date(end + by * 1000).toISOString() });
             // The time picker moves by the minute; a stop tapped a little late is seconds out.
             return <>
-              <DateField label="Ended" value={draft.data.end_at} timeZone={b.state.bootstrap!.profile.timezone} onChange={(end_at) => data({ end_at })} />
+              <DateField label="Ended" value={draft.data.end_at} timeZone={b.state.bootstrap!.profile.timezone} onChange={(end_at) => data({ end_at })}
+                nudges={{ earliest: new Date(draft.occurred_at), latest: new Date() }} />
               <Copy numeric kind="small" tone={seconds > 0 ? undefined : "error"}>{seconds > 0 ? `Lasted ${secondsWords(seconds)}` : "It ends before it starts."}</Copy>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 <Button secondary numeric title="10 sec shorter" onPress={() => nudge(-10)} />
