@@ -29,6 +29,8 @@ struct BabyCareGlance: Equatable {
   var note: Note?
   /// Empty unless this phone's "Show baby's name" setting is on (grill-10 Q2).
   var childLabel: String
+  /// The running feed's record, for the medium widget's Stop. Nil when no feed is running.
+  var feedingRecordId: String? = nil
 }
 
 enum BabyCareTimeline {
@@ -47,12 +49,12 @@ enum BabyCareTimeline {
       BabyCareShared.accessFresh(snapshot, at: date) else { return .openApp }
     // Only this session's taps for this baby: another account's, or one from before a sign-out, never shows here.
     let mine = pending.filter { $0.identity == state.session?.identity && $0.binding == snapshot.binding }
-    let feed = snapshot.running.first { $0.kind == "feeding" }
+    let feed = runningFeed(snapshot: snapshot, pending: mine)
     let (wet, dirty) = diaperCounts(at: date, snapshot: snapshot, pending: mine)
     return .glance(BabyCareGlance(
       date: date,
       lastFeedAt: snapshot.lastFeed.flatMap { instant($0.at) },
-      feedingSide: feed?.currentSide,
+      feedingSide: feed?.side,
       feeding: feed != nil,
       nextSide: snapshot.nextSide,
       wet: wet,
@@ -60,8 +62,19 @@ enum BabyCareTimeline {
       asOf: asOf,
       staleSince: date.timeIntervalSince(asOf) > staleAfter ? asOf : nil,
       note: state.requiresReconnect ? .reconnect : mine.isEmpty ? nil : .waiting,
-      childLabel: snapshot.showChildName ? snapshot.childLabel : ""
+      childLabel: snapshot.showChildName ? snapshot.childLabel : "",
+      feedingRecordId: feed?.recordId
     ))
+  }
+
+  /// The running feed as this phone knows it now: the snapshot's, or one started here and not yet sent, with any Switch
+  /// queued here applied, and none once its Stop is queued. So a Start, Switch or Stop shows at once, offline too.
+  static func runningFeed(snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap]) -> (recordId: String, side: String?)? {
+    let actions = pending.compactMap(\.feedAction), stopped = Set(actions.filter { $0.action == "finish" }.map(\.recordId))
+    let known = snapshot.running.first { $0.kind == "feeding" && !stopped.contains($0.recordId) }.map { ($0.recordId, $0.currentSide) }
+    let started = pending.compactMap(\.feedStart).last { !stopped.contains($0.recordId) }.map { ($0.recordId, Optional($0.side)) }
+    guard let (record, side) = known ?? started else { return nil }
+    return (record, actions.last { $0.recordId == record && $0.action == "switch" }?.side ?? side)
   }
 
 

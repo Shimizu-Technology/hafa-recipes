@@ -191,7 +191,7 @@ private struct MediumView: View {
         }
         GridRow {
           DiaperButton(type: .both, title: "Both", spoken: "Log a wet and dirty diaper")
-          StartFeedButton()
+          FeedButton(glance: glance)
         }
       }
       .frame(maxWidth: 168)
@@ -247,13 +247,24 @@ private struct DiaperButton: View {
 
 /// Starting a feed from the widget arrives with the feed Live Activity (M4). Until then it opens Today, where the feed
 /// buttons are, so the tap still gets her there in one step.
-private struct StartFeedButton: View {
+/// Start feed (breast, the side to offer next) through the store, with the app closed (M4). While a feed runs, Stop.
+private struct FeedButton: View {
+  let glance: BabyCareGlance
+
   var body: some View {
-    Link(destination: todayURL) {
-      ButtonFace(title: "Start feed", strong: true)
+    if glance.feeding, let record = glance.feedingRecordId {
+      Button(intent: StopFeedIntent(recordId: record)) {
+        ButtonFace(title: "Stop feed", strong: true)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Stop the feed")
+    } else {
+      Button(intent: StartFeedIntent()) {
+        ButtonFace(title: "Start feed", strong: true)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(BabyCareWords.side(glance.nextSide).map { "Start a feed, \($0.lowercased()) side" } ?? "Start a feed")
     }
-    .accessibilityLabel("Start feed")
-    .accessibilityHint("Opens Håfa Baby")
   }
 }
 

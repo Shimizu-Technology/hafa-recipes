@@ -1104,6 +1104,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
       cancelled = true;
     };
   }, [state, owner, ready]);
+  // This phone's feed Live Activities follow every change to her rows: a feed started, switched or finished here (the
+  // queued change is in pendingRecords at once), or a sync that merged another phone's change (M4).
+  useEffect(() => {
+    if (!ready || !owner || closing.current || deleting.current || !storageReady.current) return;
+    void care.current.activities(state, pendingRecords(state), owner);
+  }, [state, owner, ready]);
   const offlineNow = !online || (unreachable && !!error);
   useEffect(() => {
     // Off, with nothing kept, is a phone that has never heard of any of this: it doesn't even look.

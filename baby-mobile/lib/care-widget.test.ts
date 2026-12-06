@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CareSessionState, PendingCareTap } from "../modules/hafa-baby-care/src";
+import type { CareSessionState, FeedActivity, PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
 import { accessConfirmed } from "./family-access";
-import { backoffBase, backoffMax, buildCareSnapshot, careBinding, careSpaceLive, careTapCount, careTapLabel, createCareWidget, renewalDue, renewalWindow, type CareBinding, type IssuedCareToken } from "./care-widget";
+import { backoffBase, backoffMax, buildCareSnapshot, careBinding, careSpaceLive, careTapCount, feedActivities, careTapLabel, createCareWidget, renewalDue, renewalWindow, type CareBinding, type IssuedCareToken } from "./care-widget";
 import { emptyState, type BabyRecord, type Bootstrap, type DeviceState } from "./models";
 import { storageKey } from "./vault";
 
@@ -93,6 +93,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
     pendingCareTaps: vi.fn((owner: string): PendingCareTap[] | null => (store.unreadable ? null : store.taps.filter((tap) => tap.owner === owner))),
     flushCareTaps: vi.fn(async (_owner: string) => { calls.push("flush"); return null; }),
     // As the Swift store: another account's session, queue and taps go; this account's stay.
+    reconcileFeedActivities: vi.fn(async (desired: FeedActivity[]) => { calls.push(`activities ${desired.map((one) => one.record_id).join(",")}`); }),
     evictForeignCare: vi.fn((owner: string) => {
       let evicted = false;
       const held = identity();
@@ -400,6 +401,48 @@ describe("erasing while publishes are queued", () => {
       expect(native.configureCareSession).toHaveBeenCalledTimes(1);
       expect(revoke).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("the feed Live Activity (M4)", () => {
+  // From the fixture rows: f2 is Kami's running feed (right 03:00, switched left 03:06).
+  const mineRunning = (by?: string) => row("f3", "feeding", "2026-12-06T03:05:00Z", { method: "breast", side: "left", state: "running",
+    actions: [{ id: "c1", action: "start", at: "2026-12-06T03:05:00Z", side: "left" }, { id: "c2", action: "switch", at: "2026-12-06T03:09:00Z", side: "right" }] },
+  { created_by: by });
+  it("shows this phone's own running feed, with the side now, the time per side and the Still feeding? moment", () => {
+    const activities = feedActivities(state(), [...rows, mineRunning("leon")], { owner: "leon", now, showChildName: false });
+    expect(activities).toEqual([{ record_id: "f3", side: "right", started_at: "2026-12-06T03:05:00Z", side_started_at: "2026-12-06T03:09:00Z",
+      left_seconds: 240, right_seconds: 0, stale_at: "2026-12-06T04:05:00.000Z", child_label: "" }]);
+  });
+  it("never starts one for the other parent's feed (stage 1), and counts one still queued here as this phone's", () => {
+    expect(feedActivities(state(), rows, { owner: "leon", now, showChildName: false })).toEqual([]);
+    expect(feedActivities(state(), [...rows, mineRunning(undefined)], { owner: "leon", now, showChildName: false }).map((one) => one.record_id)).toEqual(["f3"]);
+  });
+  it("names the baby only with the setting on, first name only", () => {
+    expect(feedActivities(state(), [...rows, mineRunning("leon")], { owner: "leon", now, showChildName: true })[0].child_label).toBe("Mia");
+  });
+  it("sends the list after a change, not again while it's the same, and nothing after sign-out", async () => {
+    const { native, calls } = fakeNative({ session: liveSession(binding) });
+    const { widget } = fixture(native);
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(1);
+    // Finished here: the queued finish is in the rows at once, so the activity ends without waiting for a sync.
+    const finished = mineRunning("leon");
+    finished.data = { ...finished.data, actions: [...finished.data.actions!, { id: "c3", action: "finish", at: "2026-12-06T03:11:00Z" }] };
+    await widget.activities(state(), [...rows, finished], "leon");
+    expect(calls.filter((call) => call.startsWith("activities"))).toEqual(["activities f3", "activities "]);
+    await widget.clear();
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(2);
+  });
+  it("sends it afresh after an erase, which ended the activities natively", async () => {
+    const { native } = fakeNative({ session: liveSession(binding) });
+    const { widget } = fixture(native);
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    await widget.erase();
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(2);
   });
 });
 

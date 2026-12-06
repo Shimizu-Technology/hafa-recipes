@@ -63,8 +63,18 @@ public final class HafaBabyCareModule: Module {
     // Another account's session, queue or taps go; true if anything did.
     Function("evictForeign") { (owner: String) -> Bool in
       let evicted = try BabyCareStore.shared.evictForeign(owner: owner)
-      if evicted { WidgetCenter.shared.reloadAllTimelines() }
+      if evicted {
+        WidgetCenter.shared.reloadAllTimelines()
+        // Another account's feed timers go from the Lock Screen at once too.
+        Task { await BabyTimerActivities.endAll() }
+      }
       return evicted
+    }
+    // The feeds this phone started that are running, from the app's rows after every change: activities start, update
+    // or end to match. A feed whose start is still queued here (from the widget, unsent) keeps its activity.
+    AsyncFunction("reconcileFeedActivities") { (desired: String) async in
+      let keep = (try? BabyCareStore.shared.queuedFeedStarts()) ?? []
+      await BabyTimerActivities.reconcile(desired: BabyTimerDesired.decode(Data(desired.utf8)), keep: keep)
     }
     Function("dropSession") { (owner: String) in
       try BabyCareStore.shared.dropSession(owner: owner)
@@ -76,6 +86,8 @@ public final class HafaBabyCareModule: Module {
       return dropped
     }
     Function("clearSession") {
+      // Sign-out and erase end every feed timer at once (design section 3), whatever the store does next.
+      Task { await BabyTimerActivities.endAll() }
       try BabyCareStore.shared.clearSession()
       WidgetCenter.shared.reloadAllTimelines()
     }

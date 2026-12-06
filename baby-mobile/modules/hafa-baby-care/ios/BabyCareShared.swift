@@ -294,6 +294,21 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
 
   var binding: BabyCareBinding { BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation) }
 
+  /// A queued feed start (M4): the record it creates, its side and when. Nil for any other tap.
+  var feedStart: (recordId: String, side: String, at: String)? {
+    guard kind == .log, case .object(let body) = body, body["kind"] == .string("feeding"), case .string(let id)? = body["id"],
+      case .string(let at)? = body["occurred_at"], case .object(let data)? = body["data"], case .string(let side)? = data["side"] else { return nil }
+    return (id, side, at)
+  }
+
+  /// A queued Switch or Stop on a feed: its record, "switch" or "finish", the side a switch goes to, and when.
+  var feedAction: (recordId: String, action: String, side: String?, at: String)? {
+    guard kind == .feedAction, let recordId, case .object(let body) = body, case .string(let action)? = body["action"],
+      case .string(let at)? = body["at"] else { return nil }
+    if case .string(let side)? = body["side"] { return (recordId, action, side, at) }
+    return (recordId, action, nil, at)
+  }
+
   /// A queued diaper log's time and type. Nil for any other tap.
   var diaper: BabyCareDiaper? {
     guard kind == .log, case .object(let body) = body, body["kind"] == .string("diaper"), case .string(let at)? = body["occurred_at"],
@@ -642,6 +657,48 @@ final class BabyCareStore: @unchecked Sendable {
       "occurred_at": .string(ISO8601DateFormatter().string(from: at)),
       "data": .object(["type": .string(type)]),
     ])
+  }
+
+  /// Start from the widget or the Lock Screen: a running breastfeed on the side to offer next, queued as the API's
+  /// `FeedStart`. Nil, and nothing queued, when a feed is already running for this baby (on the snapshot, or started
+  /// here and not stopped), which also makes a double-tapped Start one feed. Returns the tap, the new record and its side.
+  func enqueueFeedStart(now: Date = Date()) throws -> (tap: BabyCarePendingTap, recordId: String, side: String)? {
+    try withFileLock {
+      let session = try sendableSession(), state = try readState()
+      let mine = try readPending().filter { $0.identity == session.identity && $0.binding == session.binding }
+      let stopped = Set(mine.compactMap(\.feedAction).filter { $0.action == "finish" }.map(\.recordId))
+      if mine.contains(where: { $0.feedStart.map { !stopped.contains($0.recordId) } == true }) { return nil }
+      if let snapshot = state.snapshot, snapshot.binding == session.binding,
+        snapshot.running.contains(where: { $0.kind == "feeding" && !stopped.contains($0.recordId) }) { return nil }
+      let side = state.snapshot?.binding == session.binding ? state.snapshot?.nextSide ?? "left" : "left"
+      let recordId = UUID().uuidString.lowercased()
+      let tap = try append(kind: .log, recordId: nil, body: BabyTimerRequests.feedStart(recordId: recordId, side: side, at: now), now: now, session: session)
+      return (tap, recordId, side)
+    }
+  }
+
+  /// Switch or Stop on a running feed, as the API's `FeedTapInput`. Nil for a double tap: the same action on the same
+  /// feed queued within `BabyTimerRequests.repeatWindow`, or anything after its Stop is already queued.
+  func enqueueFeedAction(recordId: String, action: String, side: String? = nil, now: Date = Date()) throws -> BabyCarePendingTap? {
+    try withFileLock {
+      let session = try sendableSession()
+      let queued = try readPending().filter { $0.identity == session.identity && $0.binding == session.binding }
+        .compactMap(\.feedAction).filter { $0.recordId == recordId }
+      if queued.contains(where: { $0.action == "finish" }) { return nil }
+      let repeated = queued.contains { tap in
+        tap.action == action && BabyCareShared.instant(tap.at).map { abs($0.timeIntervalSince(now)) < BabyTimerRequests.repeatWindow } == true
+      }
+      if repeated { return nil }
+      return try append(kind: .feedAction, recordId: recordId, body: BabyTimerRequests.feedAction(action, side: side, at: now), now: now, session: session)
+    }
+  }
+
+  /// Feeds whose start is still queued here and not stopped: the app can't know them yet, so their activities stay.
+  func queuedFeedStarts() throws -> Set<String> {
+    try withFileLock {
+      let pending = try readPending(), stopped = Set(pending.compactMap(\.feedAction).filter { $0.action == "finish" }.map(\.recordId))
+      return Set(pending.compactMap(\.feedStart?.recordId).filter { !stopped.contains($0) })
+    }
   }
 
   /// A Wet, Dirty or Both tap. Within `diaperRepeatWindow` of a diaper of the same type, queued or already on the widget,

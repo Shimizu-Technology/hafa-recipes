@@ -37,6 +37,7 @@ const bridge = requireOptionalNativeModule<{
   sessionState(): CareSessionState;
   pendingTaps(owner: string): PendingCareTap[];
   flushPending(owner: string): Promise<CareFlushResult>;
+  reconcileFeedActivities(desired: string): Promise<void>;
   evictForeign(owner: string): boolean;
   purgeSpace(spaceId: string, keepGeneration: number | null, owner: string): number;
   dropSession(owner: string): void;
@@ -73,6 +74,21 @@ export function careSessionState(): CareSessionState | null {
 export function pendingCareTaps(owner: string): PendingCareTap[] | null {
   if (!bridge) return [];
   try { return bridge.pendingTaps(owner); } catch { return null; }
+}
+/** The running fields of a feed timer this phone started, as the Live Activity shows them (lib/running-feed.ts). */
+export interface FeedActivity {
+  record_id: string;
+  side: "left" | "right";
+  started_at: string;
+  side_started_at: string;
+  left_seconds: number;
+  right_seconds: number;
+  stale_at: string;
+  child_label: string;
+}
+/** Starts, updates or ends this phone's feed Live Activities to match. Nothing without the native module or with them off. */
+export async function reconcileFeedActivities(desired: FeedActivity[]): Promise<void> {
+  await bridge?.reconcileFeedActivities(JSON.stringify(desired));
 }
 /** Sends what the extension queued, each tap once across the app and the extension. */
 export async function flushCareTaps(owner: string): Promise<CareFlushResult | null> {

@@ -13,8 +13,13 @@ const APP_GROUP = "group.com.shimizutechnology.hafababy";
 const KEYCHAIN_GROUP = "$(AppIdentifierPrefix)com.shimizutechnology.hafababy.care";
 const ENTITLEMENTS_FILE = `${TARGET_NAME}.entitlements`;
 const SHARED_SOURCE = "BabyCareShared.swift";
+// Compiled into the module (app process) and copied into the extension, so both name the same types.
+const SHARED_SOURCES = [SHARED_SOURCE, "BabyTimerAttributes.swift", "TimerIntents.swift"];
 const SOURCE_FILES = ["HafaBabyCareBundle.swift", "BabyCareWidgetBundle.swift", "BabyCareWidget.swift", "BabyCareGlance.swift",
-  "BabyCarePalette.swift", "LogDiaperIntent.swift", SHARED_SOURCE];
+  "BabyCarePalette.swift", "LogDiaperIntent.swift", "BabyTimerWidgetBundle.swift", "BabyTimerActivity.swift", "BabyTimerWords.swift",
+  ...SHARED_SOURCES];
+// Set on the extension only: the timer intents' perform() and ActivityKit's app-only calls are left out there.
+const EXTENSION_CONDITION = "HAFA_BABY_CARE_EXTENSION";
 const RESOURCE_FILES = ["PrivacyInfo.xcprivacy"];
 const CONFIG_FILES = ["Info.plist", ENTITLEMENTS_FILE];
 const widgetRoot = path.join(__dirname, "../widget/ios");
@@ -102,9 +107,9 @@ function addTargetResource(project, group, resourcesPhase, fileName) {
 function copyWidgetFiles(platformProjectRoot) {
   const destination = path.join(platformProjectRoot, TARGET_NAME);
   fs.mkdirSync(destination, { recursive: true });
-  for (const file of [...SOURCE_FILES.filter((name) => name !== SHARED_SOURCE), ...RESOURCE_FILES, ...CONFIG_FILES])
+  for (const file of [...SOURCE_FILES.filter((name) => !SHARED_SOURCES.includes(name)), ...RESOURCE_FILES, ...CONFIG_FILES])
     fs.copyFileSync(path.join(widgetRoot, file), path.join(destination, file));
-  fs.copyFileSync(path.join(sharedRoot, SHARED_SOURCE), path.join(destination, SHARED_SOURCE));
+  for (const file of SHARED_SOURCES) fs.copyFileSync(path.join(sharedRoot, file), path.join(destination, file));
 }
 
 function applyTargetBuildSettings(project, { bundleIdentifier, buildNumber, version }) {
@@ -124,6 +129,7 @@ function applyTargetBuildSettings(project, { bundleIdentifier, buildNumber, vers
     settings.MARKETING_VERSION = `"${version}"`;
     settings.PRODUCT_BUNDLE_IDENTIFIER = `"${bundleIdentifier}"`;
     settings.SKIP_INSTALL = "YES";
+    settings.SWIFT_ACTIVE_COMPILATION_CONDITIONS = `"$(inherited) ${EXTENSION_CONDITION}"`;
     settings.SWIFT_EMIT_LOC_STRINGS = "YES";
     settings.SWIFT_VERSION = "5.0";
     settings.TARGETED_DEVICE_FAMILY = '"1"';
@@ -198,7 +204,9 @@ plugin._testing = {
   BUNDLE_SUFFIX,
   CONFIG_FILES,
   KEYCHAIN_GROUP,
+  EXTENSION_CONDITION,
   RESOURCE_FILES,
+  SHARED_SOURCES,
   SOURCE_FILES,
   TARGET_NAME,
   configureEasExtension,
