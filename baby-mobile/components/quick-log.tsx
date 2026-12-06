@@ -1,35 +1,40 @@
 import { FeedEnded } from "./feed-ended";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFocusEffect } from "expo-router";
-import { AccessibilityInfo, Animated, ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { AccessibilityInfo, Animated, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { useBaby } from "@/lib/context";
 import { pendingRecords } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
-import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, queueSleepEnds, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, holdLonger, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
-import { feedWrite, finishFeed, startFeed, switchFeed, undoShown } from "@/lib/running-feed";
+import { feedWrite, finishFeed, startFeed, switchFeed, undoGrace, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
-import { Button, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, useColors, useToast, type IconName } from "./ui";
+import { Button, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useToast, type IconName } from "./ui";
 import { useReducedMotion } from "./motion";
 import { useSecondClock } from "./feed-timer";
 import { TimeChip, TimeChoices, type PastDay } from "./quick-time";
 import { zonedInstant } from "@/lib/tracker";
 import { trackerRoute, trackers, type Tracker } from "../lib/trackers";
 
+export { sleepsChanged };
+
 const quickTiles = trackers.filter((tracker) => tracker.opens === "quick-log");
-/** End or End both found the running sleeps changed under it, so it ended none. The toast is read out with VoiceOver on. */
-export const sleepsChanged = "The running sleeps changed. Try again.";
 const word = { left: "Left", right: "Right", both: "Both" } as const;
 const other = (side: FeedSide): FeedSide => (side === "left" ? "right" : "left");
 /** Every night target is at least this tall. */
 export const quickTarget = 56;
+/** The least space between Undo and anything else on its row that takes a tap. */
+export const undoClearance = 16;
+const rowGap = 10;
 
 export type Saved = { key: number; label: string; undo?: () => Promise<unknown>; recordId?: string; at?: string; follow?: "note" | "color";
   /** A held tap: Undo goes at this moment, whatever else happens on screen, so it never outlasts the hold. */
   until?: number;
+  /** Her finger was on the right half of the screen, so Undo goes on the left, away from where a second tap would land. */
+  undoLeft?: boolean;
   /** Faded out, but still holding its place, so the tiles under it don't jump. See `keepPlace`. */
   faded?: boolean;
   /** A baby's temperature, as typed. Whether it's a fever under 12 weeks is worked out from the reading as it is now (`readingFever`). */
@@ -224,6 +229,10 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
   const c = useColors(), { fontScale } = useWindowDimensions(), reduced = useReducedMotion(), fade = useRef(new Animated.Value(1)).current,
     [choosing, setChoosing] = useState(false), [holding, setHolding] = useState(false), [touched, setTouched] = useState(0),
     undone = useRef(false),
+    // A double tap's second tap lands just after this appears. Undo waits until it can't be that.
+    appeared = useRef(Date.now()),
+    /** The second tap of a double tap on Done or End lands here. Nothing on the row answers it. */
+    settled = () => Date.now() - appeared.current >= undoSettle,
     touch = () => setTouched((value) => value + 1);
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
@@ -237,25 +246,40 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       timer = setTimeout(() => {
         if (reduced) return onGone();
         Animated.timing(fade, { toValue: 0, duration: 240, easing: easeOut, useNativeDriver: true }).start(({ finished }) => { if (finished) onGone(); });
-      }, saved.until ? Math.max(0, saved.until - Date.now()) : reader ? 20000 : saved.follow ? 9000 : 6000);
+      }, saved.until ? Math.max(0, saved.until - Date.now()) : undoShown(reader));
     });
     return () => { active = false; if (timer) clearTimeout(timer); fade.stopAnimation(); };
   }, [saved.key, saved.faded, holding, choosing, touched, compact]);
-  return <Animated.View pointerEvents={saved.faded ? "none" : undefined} accessibilityElementsHidden={saved.faded ? true : undefined} importantForAccessibility={saved.faded ? "no-hide-descendants" : undefined}
-    style={{ opacity: fade, borderRadius: radii.toast, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: quickTarget, paddingLeft: 12 }}>
+  const said = (detail: string) => <>
       <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: c.addFill }}>
         <Icon name="checkmark" size={17} color={c.onAdd} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text key={`l:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{saved.label}</Text>
-        <Text key={`s:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>Saved</Text>
+        <Text key={`s:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>{detail}</Text>
       </View>
-      {!!saved.at && <TimeChip label={friendlyTime(saved.at, now, timeZone)} open={choosing} onPress={() => { tap(); setChoosing(!choosing); }} />}
-      {!!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`} onPress={() => { undone.current = true; onUndo(); }}
-        style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center" }}>
-        <Text key={`u:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 20, color: c.accentText }}>Undo</Text>
-      </PressTarget>}
+    </>,
+    undo = !!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`}
+      onPress={() => { if (!settled()) return; undone.current = true; onUndo(); }}
+      // Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away, on either side.
+      style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center",
+        ...(saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
+      <Text key={`u:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 20, color: c.accentText }}>Undo</Text>
+    </PressTarget>;
+  return <Animated.View pointerEvents={saved.faded ? "none" : undefined} accessibilityElementsHidden={saved.faded ? true : undefined} importantForAccessibility={saved.faded ? "no-hide-descendants" : undefined}
+    style={{ opacity: fade, borderRadius: radii.toast, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: rowGap, minHeight: quickTarget, paddingLeft: saved.undoLeft && saved.undo ? 0 : 12, paddingRight: saved.undoLeft ? 4 : 0 }}>
+      {saved.undoLeft && undo}
+      {saved.recordId && !saved.faded
+        ? <PressTarget accessibilityRole="button" accessibilityLabel={`Saved: ${saved.label}`} accessibilityHint="Opens it so you can fix it"
+          onPress={() => { if (!settled()) return; tap(); router.push({ pathname: "/edit", params: { id: saved.recordId! } }); }} style={{ flex: 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
+          {said("Saved · Tap to fix")}
+        </PressTarget>
+        : <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>}
+      {!!saved.at && <TimeChip label={friendlyTime(saved.at, now, timeZone)} open={choosing} onPress={() => { if (!settled()) return; tap(); setChoosing(!choosing); }}
+        // Nothing of the chip reaches toward Undo.
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: saved.undoLeft || !saved.undo ? 8 : 0 }} />}
+      {!saved.undoLeft && undo}
     </View>
     {choosing && !compact && !!saved.at && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />
@@ -342,7 +366,7 @@ function BottlePanel({ start, detail, at, now, day, timeZone, needTime, onTime, 
 export function useLogFlow<P extends string>(pastDay?: PastDay,
   /** Takes over from the row that says it saved, for a page that closes when something's logged. `current` is whether she's still on what she saved from. */
   afterSave?: (saved: Saved, current: boolean) => void) {
-  const b = useBaby(), toast = useToast(),
+  const b = useBaby(), toast = useToast(), { width } = useWindowDimensions(),
     [panel, setPanel] = useState<P | null>(null),
     [at, setAt] = useState<string | null>(null),
     [saved, setSaved] = useState<Saved | null>(null),
@@ -354,6 +378,9 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     [needTime, setNeedTime] = useState(false),
     // A ref, not state, so two taps in the same frame cannot both start a write.
     writing = useRef(false),
+    /** Where her finger last came down on the log. What she tapped can go, and Undo mustn't take its place. */
+    finger = useRef<number | null>(null),
+    track = (event: GestureResponderEvent) => { finger.current = event.nativeEvent.pageX; },
     keys = useRef(0),
     /** Moves on whenever what's open changes, so a save finishing late leaves what she's doing now alone. */
     views = useRef(0),
@@ -367,10 +394,18 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     },
     change = (iso: string | null) => { setAt(iso); setNeedTime(false); };
   /** `action` answers null when, by the time it ran, there was nothing it could do: then nothing shows as saved. */
-  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature"> = {}) {
+  /** Which side Undo goes, from where her finger came down for this tap. Read once, so a later touch can't move it. */
+  function side() {
+    const left = finger.current !== null && finger.current > width / 2;
+    finger.current = null;
+    return left;
+  }
+  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> = {},
+    /** What's only known once the write is done, such as when Undo's time ends. */
+    after?: () => Pick<Saved, "until">) {
     if (writing.current) return;
     writing.current = true;
-    const view = views.current;
+    const view = views.current, undoLeft = details.undoLeft ?? side();
     try {
       const undo = await action(), current = view === views.current;
       if (!undo) return;
@@ -380,7 +415,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
         setAt(null);
         setNeedTime(false);
       }
-      const done = { key: ++keys.current, label, undo, ...details };
+      const done = { key: ++keys.current, label, undo, ...details, ...after?.(), undoLeft };
       if (current && done.temperature) setNotice(done);
       if (afterSave) afterSave(done, current); else setSaved(done);
     } catch (e) { toast(messageFor(e)); }
@@ -414,7 +449,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     setNeedTime(false);
     setSaved(placeBack);
   }
-  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close };
+  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, side };
 }
 
 type QuickProps = {
@@ -434,7 +469,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
   const b = useBaby(), toast = useToast(),
     flow = useLogFlow<QuickPanelName>(pastDay, afterSave),
     { when } = flow,
-    save: typeof flow.save = (label, action, details) => flow.save(who ? `${label}, for ${who}` : label, action, details),
+    save: typeof flow.save = (label, action, details, after) => flow.save(who ? `${label}, for ${who}` : label, action, details, after),
     timeZone = b.state.bootstrap!.profile.timezone,
     // A timer started on an older build is still running; it finishes on its own card first.
     legacyTimer = activeTimer(b.state)?.child_id === child.id,
@@ -496,7 +531,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
       const ids = await queueSleepEnds(b, openSleeps.map((row) => row.id), time, hold, before);
       if (!ids) toast(sleepsChanged);
       return ids && (async () => { if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker."); });
-    });
+    }, openSleep.id);
   }
   function sleep() {
     const time = when();
@@ -505,10 +540,18 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     const record = careWrite("sleep", child.id, {}, time);
     return save("Sleep started", () => logCare(b, record), { recordId: record.id, at: record.occurred_at });
   }
-  /** A Switch or Done waits on this phone as long as Undo is offered, however long that is for her. */
-  async function heldTap(label: string, action: (hold: number) => Promise<(() => Promise<unknown>) | null>) {
-    const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
-    return save(label, () => action(shown + 500), { until: Date.now() + shown });
+  /** A Switch or Done waits on this phone as long as Undo is offered, however long that is for her. Tapping what saved opens `recordId`. */
+  async function heldTap(label: string, action: (hold: number) => Promise<(() => Promise<unknown>) | null>, recordId?: string) {
+    const undoLeft = flow.side(), shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
+    let until = 0;
+    return save(label, async () => {
+      const before = new Set((b.latest?.() ?? b.state).outbox.map((m) => m.id)), undo = await action(shown + undoGrace);
+      if (!undo) return undo;
+      // Undo's time starts once the tap is written, however long that took, and what this tap queued waits that long too.
+      until = Date.now() + shown;
+      await holdLonger(b, (b.latest?.() ?? b.state).outbox.filter((m) => !before.has(m.id)).map((m) => m.id), until + undoGrace);
+      return undo;
+    }, { recordId, undoLeft }, () => ({ until }));
   }
   return { child, rows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, toggle, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
 }
@@ -550,12 +593,12 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     {showStatus && running && <RunningCard feed={running} timeZone={timeZone}
       onSwitch={() => {
         const at = new Date();
-        void heldTap(`Switched to ${word[other(running.segments[running.segments.length - 1].side)]}`, (hold) => switchFeed(b, running, at, hold));
+        void heldTap(`Switched to ${word[other(running.segments[running.segments.length - 1].side)]}`, (hold) => switchFeed(b, running, at, hold), running.record.id);
       }}
       onDone={() => {
         const at = new Date(),
           done = withFeedAction(running.record.data, { id: "preview", action: "finish", at: at.toISOString() });
-        void heldTap(careSummary("feeding", done, running.started_at), (hold) => finishFeed(b, running, at, hold));
+        void heldTap(careSummary("feeding", done, running.started_at), (hold) => finishFeed(b, running, at, hold), running.record.id);
       }} />}
     {showStatus && openSleep && <SleepCard sleeps={openSleeps} timeZone={timeZone} onEnd={() => void endSleeps(new Date())} />}
     {panel === "breast" && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
@@ -602,18 +645,18 @@ export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props 
   const largeText = fontScale >= tilesInline;
   const coreTiles = tiles.filter((tracker) => tracker.opens === "quick-log");
   if (renderDock && largeText && coreTiles.length) {
-    const footer = quick.flow.panel ? <View style={{ gap: 4 }}>
+    const footer = quick.flow.panel ? <View onTouchStart={quick.flow.track} style={{ gap: 4 }}>
       <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.52 }} keyboardShouldPersistTaps="handled">
         <QuickPanels quick={quick} section="panel" twoColumns />
       </ScrollView>
       <Button title="Close" accessibilityLabel="Close quick log" variant="ghost" maxFontSizeMultiplier={1.6} onPress={quick.flow.close} />
     </View> : tileGrid(coreTiles, true);
-    const status = (quick.flow.saved || quick.running || quick.openSleep) && <View style={{ gap: 8 }}>
+    const status = (quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
       <QuickPanels quick={quick} section="status" />
     </View>;
     return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")));
   }
-  const log = <View style={{ gap: 8 }}>
+  const log = <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
     <QuickPanels quick={quick} keepsPlace={largeText} />
     {tileGrid(tiles)}
   </View>;

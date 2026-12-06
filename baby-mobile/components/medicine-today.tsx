@@ -1,11 +1,26 @@
-import { useState } from "react";
-import { View } from "react-native";
+import { useRef, useState } from "react";
+import { Alert, Platform, View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type Child, type RecordData } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { againData, checkWords, medicineDetail, medicineLines, type MedicineLine } from "@/lib/medicine-checks";
+import { timeAgo } from "@/lib/care-format";
 import { Button, Card, Copy, PressTarget, tap, useToast } from "./ui";
+
+/** A second dose this soon after the last is far more likely a double tap or a second parent than a plan, so it asks first. */
+export const doseRecheck = 30 * 60_000;
+
+/** "Logged 4 min ago. Log another dose?", answered. The only "are you sure" on a log, because a double dose can hurt. */
+function anotherDose(line: MedicineLine, last: BabyRecord, now: Date) {
+  const title = `Logged ${timeAgo(last.occurred_at, now)}.`, question = `Log another dose of ${line.name}?`;
+  // On the web Alert never answers, which would leave the card waiting for good. The browser's own dialog always does.
+  if (Platform.OS === "web") return Promise.resolve(globalThis.confirm?.(`${title} ${question}`) ?? false);
+  return new Promise<boolean>((resolve) => Alert.alert(title, question, [
+    { text: "Don’t log", style: "cancel", onPress: () => resolve(false) },
+    { text: "Log another dose", onPress: () => resolve(true) },
+  ], { onDismiss: () => resolve(false) }));
+}
 
 /**
  * "Did you already give it?": each medicine from the last few days, when it was last given and by whom, and one tap to log it
@@ -14,18 +29,27 @@ import { Button, Card, Copy, PressTarget, tap, useToast } from "./ui";
 export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRecord[]; now: Date }) {
   const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone,
     lines = medicineLines(rows, child.id, b.state.medicineChecks, now, timeZone),
-    [busy, setBusy] = useState("");
+    [busy, setBusy] = useState(""),
+    // A ref, not state, so two taps in the same frame cannot both log a dose.
+    writing = useRef(false);
   if (!lines.length) return null;
   async function again(line: MedicineLine) {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(line.name);
     try {
+      const at = new Date();
+      if (line.last && at.getTime() - new Date(line.last.occurred_at).getTime() < doseRecheck && !(await anotherDose(line, line.last, at))) return;
       const record = { ...careWrite("medicine", child.id, againData(line) as unknown as RecordData), title: line.name },
         undo = await logCare(b, record);
       tap("success");
-      toast(`${line.name} logged`, { label: "Undo", onPress: () => void undo() });
+      toast(`${line.name} logged`, { label: "Undo", onPress: async () => {
+        try { await undo(); toast("Undone."); } catch (failure) { toast(messageFor(failure)); }
+      } });
     } catch (failure) {
       toast(messageFor(failure));
     } finally {
+      writing.current = false;
       setBusy("");
     }
   }

@@ -7,7 +7,7 @@ import { deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
 import { purgeFamilyContacts } from "./contacts";
-import type { BabyRecord, BabySpace, Bootstrap, Child, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordWrite, SaveBase, SettledChange } from "./models";
+import type { BabyRecord, BabySpace, Bootstrap, Child, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
     b.occurred_at.localeCompare(a.occurred_at)
@@ -125,15 +125,32 @@ export function settledDraft(draft: EditorDraft, state: DeviceState): EditorDraf
   const after = built.filter((id) => state.outbox.some((m) => m.id === id));
   if (after.length === built.length) return draft;
   const saved = state.records.find((r) => r.id === draft.id)?.revision;
-  let revision = draft.revision ?? 0;
+  let revision = draft.revision ?? 0, data = draft.data;
   for (const id of built) {
     if (after.includes(id)) continue;
     const outcome = state.settled?.[id];
+    // An End she undid: the draft lets go of the end time it copied from it, unless she changed that time herself.
+    if (outcome?.ended && data.end_at === outcome.ended) data = withoutEndTime(data);
     const made = outcome?.made_for?.[draft.id] ?? outcome?.made;
     if (made !== undefined && revision + 1 === made) revision = made;
     else if (outcome?.discarded && saved !== undefined) revision = Math.min(revision, saved);
   }
-  return { ...draft, revision: revision || draft.revision, base: { after } };
+  return { ...draft, revision: revision || draft.revision, base: { after }, ...(data !== draft.data ? { data } : {}) };
+}
+const withoutEndTime = (data: RecordData) => { const { end_at: _, ...rest } = data; return rest; };
+/**
+ * Take a held sleep End off this phone after Undo. A change queued after it was built from the ended copy, so it stops
+ * carrying that end time, and a draft open on it does too when saved (`settledDraft`): the sleep runs on, as Undo said.
+ * An end time she changed herself is hers, and stays.
+ */
+export function withoutEnd(state: DeviceState, end: Extract<Mutation, { type: "save" }>): DeviceState {
+  const id = end.record.id, at = end.record.data.end_at;
+  if (!at) return withoutQueued(state, [end.id]);
+  // Only what was queued after it was built on it.
+  const later = new Set(state.outbox.slice(state.outbox.findIndex((m) => m.id === end.id) + 1).map((m) => m.id)),
+    gone = withSettled({ ...state, outbox: state.outbox.filter((m) => m.id !== end.id) }, end.id, { discarded: true, ended: at });
+  return { ...gone,
+    outbox: gone.outbox.map((m) => (later.has(m.id) && m.type === "save" && m.record.id === id && m.record.data.end_at === at ? { ...m, record: { ...m.record, data: withoutEndTime(m.record.data) } } : m)) };
 }
 /**
  * Pending work belongs to its space. A cleared personal space takes its own work and leaves a family's, and a family's

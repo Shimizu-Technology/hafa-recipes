@@ -224,3 +224,49 @@ it("leaves being offline to the one calm line, and still says when something els
   expect(notices()).toContain("Something else went wrong.");
   scope.careError = "";
 });
+
+it("offers Undo after Finish, and Undo opens the same session again so the count carries on", async () => {
+  setup();
+  await mount();
+  await movement();
+  await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
+  expect(session()?.data.end_at).toBeDefined();
+  const [message, action] = scope.toast.mock.calls.at(-1)!;
+  expect(message).toBe("Session finished.");
+  expect(action.label).toBe("Undo");
+  await act(async () => { await action.onPress(); }); await refresh();
+  expect(scope.toast).toHaveBeenLastCalledWith("Undone.");
+  expect(session()?.data.end_at).toBeUndefined();
+  expect(button("Finish")).toBeDefined();
+  await movement();
+  expect(ownSessions(pendingRecords(scope.account.state), "baby").map((row) => row.data.count)).toEqual([2]);
+});
+
+it("finishes once from a double tap on Finish, so Undo opens the session again", async () => {
+  setup();
+  await mount();
+  await movement();
+  const finish = button("Finish")!;
+  await act(async () => { finish.props.onPress(); finish.props.onPress(); }); await refresh();
+  const finishes = scope.account.state.outbox.filter((m: Mutation) => m.type === "session_action" && m.action.action === "finish");
+  expect(finishes).toHaveLength(1);
+  await act(async () => { await scope.toast.mock.calls.at(-1)![1].onPress(); }); await refresh();
+  expect(session()?.data.end_at).toBeUndefined();
+  // Open again after Undo, so Finish works again.
+  await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
+  expect(session()?.data.end_at).toBeDefined();
+});
+
+it("lets Finish work again once the other phone's Undo opens the session", async () => {
+  const b = setup();
+  await mount();
+  await movement();
+  await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
+  const finish = b.state.outbox.find((m: Mutation) => m.type === "session_action" && m.action.action === "finish") as Extract<Mutation, { type: "session_action" }>;
+  // The other phone's Undo, arriving here as its own action.
+  b.state = { ...b.state, outbox: [...b.state.outbox, { id: "theirs", generation: 2, type: "session_action", record_id: finish.record_id, action: { id: "theirs", action: "undo", target: finish.action.id, at: new Date().toISOString() } }] };
+  await refresh();
+  expect(session()?.data.end_at).toBeUndefined();
+  await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
+  expect(session()?.data.end_at).toBeDefined();
+});

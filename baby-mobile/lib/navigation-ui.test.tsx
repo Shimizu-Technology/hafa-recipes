@@ -15,7 +15,7 @@ vi.mock("react-native", () => ({
   ActivityIndicator: "ActivityIndicator", InputAccessoryView: "InputAccessoryView", KeyboardAvoidingView: "KeyboardAvoidingView",
   Platform: { OS: "ios" }, Keyboard: { dismiss: vi.fn(), addListener: (event: string, fn: () => void) => { mock.keyboard[event] = fn; return { remove() { mock.removed.push(event); } }; } }, Alert: { alert: vi.fn() },
   useColorScheme: () => "light", useWindowDimensions: () => ({ fontScale: mock.fontScale, height: 844 }),
-  AccessibilityInfo: { isReduceMotionEnabled: async () => true, addEventListener: () => ({ remove() {} }) },
+  AccessibilityInfo: { isReduceMotionEnabled: async () => true, isScreenReaderEnabled: async () => false, addEventListener: () => ({ remove() {} }) },
   Easing: { bezier: vi.fn() }, Animated: {
     Value: class { setValue() {} stopAnimation() {} }, createAnimatedComponent: () => "AnimatedPressable",
     timing: () => ({}), parallel: () => ({ start() {} }),
@@ -139,6 +139,23 @@ it("reads a sleep's times on the family's clock, as Tracker does", async () => {
   const texts = renderer!.root.findAll((n) => n.props?.numeric === true).map((n) => [n.props.children].flat().join("")).join(" | ");
   expect(texts).toMatch(/Started.*2:00\sPM/);
   expect(texts).toMatch(/Ended.*3:00\sPM/);
+});
+it("finishes a running sleep from its page the same way as End on Today: held while Undo shows, and Undo takes it back", async () => {
+  const sleep = { ...row("nap", "sleep"), occurred_at: "2026-10-30T00:00:00Z", data: {} };
+  mock.baby = { ...mock.baby, records: [sleep], state: { ...mock.baby.state, records: [sleep], outbox: [] }, sync: async () => undefined,
+    commit: async (change: (state: any) => any) => { mock.baby.state = change(mock.baby.state); } };
+  mock.params = { id: "nap" };
+  await mount(<RecordDetail />);
+  await press("Finish this sleep now");
+  const [end] = mock.baby.state.outbox;
+  expect(end).toMatchObject({ type: "save", sleep_end: true, record: { id: "nap" } });
+  expect(Date.parse(end.hold_until) - Date.now()).toBeGreaterThan(8000);
+  const [message, action] = mock.toasts.at(-1)!;
+  expect(message).toBe("Sleep ended.");
+  expect(action).toMatchObject({ label: "Undo" });
+  await act(async () => { await action.onPress(); });
+  expect(mock.baby.state.outbox).toEqual([]);
+  expect(mock.toasts.at(-1)![0]).toBe("Undone.");
 });
 it("sends Doctor questions to the one-page summary, for the selected baby", async () => {
   mock.params = { filter: "question" };

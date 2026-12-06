@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import type { BabyRecord, Child } from "./models";
 
-const m = vi.hoisted(() => ({ rows: [] as unknown[], child: {} as unknown, logged: [] as { record: { kind: string; title: string; child_id: string; data: { milestone_id: string } } }[], undone: 0, amended: 0, toast: vi.fn(), push: vi.fn() }));
+const m = vi.hoisted(() => ({ rows: [] as unknown[], child: {} as unknown, logged: [] as { record: { kind: string; title: string; child_id: string; data: { milestone_id: string } } }[], undone: 0, amended: 0, deleted: [] as { rows: { id: string }[]; label: string }[], toast: vi.fn(), push: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
@@ -16,6 +16,7 @@ vi.mock("@/lib/quick-care", () => ({
   logCare: async (_: unknown, record: never) => { m.logged.push({ record }); return async () => { m.undone++; }; },
   amendCare: async () => { m.amended++; }, undoSaved: () => async () => { m.undone++; },
 }));
+vi.mock("@/components/record-menu", () => ({ deleteWithUndo: async (_: unknown, __: unknown, rows: { id: string }[], label: string) => { m.deleted.push({ rows, label }); return true; } }));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: m.rows, error: "" }) }));
 vi.mock("@/lib/tracker", () => import("./tracker"));
@@ -38,7 +39,7 @@ const mount = () => act(async () => { renderer = create(<Milestones />); });
 const words = () => JSON.stringify(renderer!.toJSON());
 const row = (label: string) => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => n.props.accessibilityLabel === label)!;
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.child = born; m.logged = []; m.undone = 0; m.amended = 0; m.toast.mockClear(); m.push.mockClear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.child = born; m.logged = []; m.undone = 0; m.amended = 0; m.deleted = []; m.toast.mockClear(); m.push.mockClear(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 const saved = (): BabyRecord => ({ id: "m1", kind: "milestone", title: first.text, body: "", child_id: "kid", occurred_at: "2027-02-20T02:00:00Z", data: { milestone_id: first.id }, revision: 1, created_at: "", updated_at: "" });
@@ -95,7 +96,9 @@ describe("checking one off", () => {
     expect(m.amended).toBe(1);
     expect(m.toast).toHaveBeenCalled();
     await act(async () => renderer!.root.findAll((n) => String(n.type) === "Button")[0].props.onPress());
-    expect(m.undone).toBe(1);
+    // Taken back like any deleted log: held, with Undo, rather than gone at once.
+    expect(m.undone).toBe(0);
+    expect(m.deleted).toEqual([{ rows: [expect.objectContaining({ id: saved().id })], label: "Milestone" }]);
   });
   it("lists kept moments in Keepsakes with their dates, opening the record", async () => {
     m.rows = [saved()];
