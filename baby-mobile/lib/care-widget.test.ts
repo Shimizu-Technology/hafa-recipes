@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CareSessionState, PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
-import { buildCareSnapshot, careBinding, careTapLabel, createCareWidget, renewalDue, renewalWindow, type CareBinding, type IssuedCareToken } from "./care-widget";
+import { backoffBase, backoffMax, buildCareSnapshot, careBinding, careTapLabel, createCareWidget, renewalDue, renewalWindow, type CareBinding, type IssuedCareToken } from "./care-widget";
 import { emptyState, type BabyRecord, type Bootstrap, type DeviceState } from "./models";
 import { storageKey } from "./vault";
 
@@ -50,7 +50,9 @@ function fakeNative(initial: { session?: CareSessionState; taps?: PendingCareTap
   const store = { session: initial.session ?? null as CareSessionState | null, snapshot: null as Record<string, unknown> | null,
     taps: initial.taps ?? [] as PendingCareTap[], token: null as string | null,
     // A Keychain token that isn't the session's own: the native store refuses every publish.
-    stranger: false };
+    stranger: false,
+    // A native store that refuses every publish, however many tokens it's given.
+    alwaysRefuse: false };
   const native = {
     nativeCareAvailable: true,
     careSessionState: () => store.session,
@@ -65,7 +67,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: PendingCareTap
     }),
     // As the Swift store: refused unless it's this session's account, installation and own token.
     publishCareSnapshot: vi.fn((snapshot: object, owner: string, installation: string) => {
-      if (store.stranger || store.session?.owner !== owner || store.session.installation !== installation) return false;
+      if (store.alwaysRefuse || store.stranger || store.session?.owner !== owner || store.session.installation !== installation) return false;
       calls.push("publish");
       store.snapshot = snapshot as Record<string, unknown>;
       return true;
@@ -247,6 +249,85 @@ describe("the care token's renewal", () => {
   });
 });
 
+describe("backing off a token that keeps failing", () => {
+  /** 10 minutes of 15-second syncs; `vary` changes the rows each time, so the debounce never hides a refusal. */
+  async function tenMinutes(widget: ReturnType<typeof fixture>["widget"], tick: (at: Date) => void, vary = false) {
+    for (let step = 0; step <= 40; step++) {
+      const at = new Date(now.getTime() + step * 15_000);
+      tick(at);
+      const extra = vary ? [row(`v${step}`, "diaper", new Date(now.getTime() - step * 1000).toISOString(), { type: "wet" })] : [];
+      await widget.publish(state(), [...rows, ...extra], "leon", alive, at);
+    }
+  }
+  it("asks for a few tokens, not one a sync, when the native store keeps refusing the snapshot", async () => {
+    const { native, store } = fakeNative({ session: liveSession(binding) });
+    store.alwaysRefuse = true;
+    let clock = now;
+    const { widget, issue, secrets } = fixture(native, { clock: () => clock, saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    await tenMinutes(widget, (at) => { clock = at; }, true);
+    // 0, 1, 3 and 7 minutes: 1 minute doubling.
+    expect(issue.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(issue.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(JSON.parse(secrets.get(tokenKey)!).failed.attempts).toBeGreaterThanOrEqual(2);
+    // The store takes it again: the first accepted snapshot ends the streak.
+    store.alwaysRefuse = false;
+    clock = new Date(clock.getTime() + 6 * 60_000);
+    await widget.publish(state(), [...rows, row("ok", "diaper", "2026-12-06T03:11:30Z", { type: "dirty" })], "leon", alive, clock);
+    expect(JSON.parse(secrets.get(tokenKey)!).failed).toBeUndefined();
+  });
+  it("backs off when writing the token keeps throwing", async () => {
+    const { native } = fakeNative();
+    native.configureCareSession.mockImplementation(() => { throw new Error("Keychain unavailable"); });
+    let clock = now;
+    const { widget, issue } = fixture(native, { clock: () => clock });
+    await tenMinutes(widget, (at) => { clock = at; });
+    expect(issue.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(issue.mock.calls.length).toBeLessThanOrEqual(5);
+  });
+  it.each([429, 500, 503, 400, 422])("backs off a %i from the API", async (status) => {
+    const { native } = fakeNative();
+    let clock = now;
+    const { widget, issue } = fixture(native, { clock: () => clock, issue: async () => { throw new ApiError("No", status); } });
+    await tenMinutes(widget, (at) => { clock = at; });
+    expect(issue.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(native.configureCareSession).not.toHaveBeenCalled();
+  });
+  it("caps the wait at an hour, and starts afresh for another baby or after the snapshot is accepted", async () => {
+    expect(backoffBase).toBe(60_000);
+    expect(backoffMax).toBe(60 * 60_000);
+    const { native } = fakeNative();
+    let clock = now, failing = true;
+    const { widget, issue, secrets } = fixture(native, { clock: () => clock,
+      issue: async (_installation, to) => { if (failing) throw new ApiError("Busy", 503); return issued(to); } });
+    for (let attempt = 0; attempt < 9; attempt++) {
+      await widget.publish(state(), rows, "leon", alive, clock);
+      clock = new Date(clock.getTime() + 61 * 60_000);
+    }
+    const streak = JSON.parse(secrets.get(tokenKey)!).failed;
+    expect(streak.attempts).toBe(9);
+    expect(Date.parse(streak.retry_after) - (clock.getTime() - 61 * 60_000)).toBe(60 * 60_000);
+    // Another baby isn't held back by this one's streak.
+    const before = issue.mock.calls.length;
+    await widget.publish(state({}, "own"), rows, "leon", alive, clock);
+    expect(issue.mock.calls.length).toBe(before + 1);
+    // Working again: issued, accepted, and the streak is gone.
+    failing = false;
+    await widget.publish(state(), rows, "leon", alive, clock);
+    clock = new Date(clock.getTime() + 6 * 60_000);
+    await widget.publish(state(), [...rows, row("d9", "diaper", "2026-12-06T03:11:00Z", { type: "wet" })], "leon", alive, clock);
+    expect(native.publishCareSnapshot).toHaveBeenCalled();
+    expect(JSON.parse(secrets.get(tokenKey)!).failed).toBeUndefined();
+  });
+  it("doesn't publish again right after writing the token", async () => {
+    const { native } = fakeNative();
+    const { widget } = fixture(native);
+    await widget.publish(state(), rows, "leon", alive, now);
+    await widget.publish(state(), rows, "leon", alive, now);
+    expect(native.configureCareSession).toHaveBeenCalledTimes(1);
+    expect(native.publishCareSnapshot).not.toHaveBeenCalled();
+  });
+});
+
 describe("what a sync confirmed", () => {
   it("changes nothing after a sync whose bootstrap failed: no purge, no token, no snapshot from the cache", async () => {
     const { native, store } = fakeNative({ session: liveSession(binding), taps: [tap("t-family")] });
@@ -412,6 +493,48 @@ describe("signing out", () => {
     await widget.publish(state(), rows, "leon", alive, now);
     expect(issue).toHaveBeenCalledTimes(1);
     expect(store.session).toMatchObject({ owner: "leon" });
+  });
+  it("erasing while a token is being issued writes nothing for it afterwards, and revokes after it", async () => {
+    const { native, store } = fakeNative();
+    let answer!: (value: IssuedCareToken) => void;
+    const { widget, revoke, calls, secrets } = fixture(native, { issue: () => new Promise((resolve) => { answer = resolve; }) });
+    const publishing = widget.publish(state(), rows, "leon", alive, now);
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    // The same epoch is used by the publish still out; erase() moves it.
+    const erasing = widget.erase();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(revoke).not.toHaveBeenCalled();
+    answer(issued(binding));
+    calls.push("issued");
+    await erasing;
+    await publishing;
+    expect(calls).toEqual(["issued", "revoke"]);
+    expect(native.configureCareSession).not.toHaveBeenCalled();
+    expect(store.session).toBeNull();
+    expect(secrets.has(tokenKey)).toBe(false);
+    // Not signed out: the next sync issues a new token and writes it.
+    const first = answer;
+    const again = widget.publish(state(), rows, "leon", alive, now);
+    await vi.waitFor(() => expect(answer).not.toBe(first));
+    answer(issued(binding));
+    await again;
+    expect(native.configureCareSession).toHaveBeenCalledTimes(1);
+    expect(store.session).toMatchObject({ owner: "leon" });
+  });
+  it("writes no refusal for a token request that fails after sign-out", async () => {
+    const { native } = fakeNative();
+    let refuse!: (failure: unknown) => void;
+    const { widget, secrets } = fixture(native, { issue: () => new Promise((_resolve, reject) => { refuse = reject; }) });
+    const publishing = widget.publish(state(), rows, "leon", alive, now);
+    await vi.waitFor(() => expect(refuse).toBeTypeOf("function"));
+    const clearing = widget.clear();
+    // clear() has wiped the widget and its saved token, and now waits on this request.
+    await vi.waitFor(() => expect(native.clearCareSession).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    refuse(new ApiError("This role can't use widgets", 403));
+    await clearing;
+    await publishing;
+    expect(secrets.has(tokenKey)).toBe(false);
   });
   it("doesn't revoke what this phone never had", async () => {
     const { native } = fakeNative();

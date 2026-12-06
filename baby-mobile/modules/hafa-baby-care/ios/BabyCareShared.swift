@@ -77,6 +77,19 @@ enum BabyCareError: Error, Equatable {
   case wrongBinding
   /// A file's protection couldn't be set or checked, so it wasn't written.
   case unprotected
+  /// The session's token is missing, isn't its own, or was refused: nothing can be sent until the app renews it.
+  case reconnectRequired
+}
+
+/// What an intent shows if one of these reaches the system.
+extension BabyCareError: LocalizedError {
+  var errorDescription: String? {
+    switch self {
+    case .reconnectRequired, .keychain, .keychainGroupUnavailable: return "Open Håfa Baby to reconnect."
+    case .wrongBinding, .invalidSnapshot, .invalidBaseURL, .appGroupUnavailable: return "Open Håfa Baby."
+    case .unprotected: return "Håfa Baby couldn't save this. Open Håfa Baby."
+    }
+  }
 }
 
 /// When, for the claim lease: the wall clock for "as of" and record times, and this boot's monotonic clock for leases, so
@@ -532,12 +545,26 @@ final class BabyCareStore: @unchecked Sendable {
     }
   }
 
+  /// Only a session whose own token is here and hasn't been refused can queue: a tap after a 401 or 403 would only wait
+  /// for ever. Signed out (no session) is `wrongBinding`. A session without a usable token is marked as needing the app,
+  /// so the widget says "Open Håfa Baby to reconnect." rather than looking as if the tap went in. The caller holds the lock.
+  private func sendableSession() throws -> BabyCareSession {
+    var state = try readState()
+    guard state.session != nil else { throw BabyCareError.wrongBinding }
+    if let (current, session, _) = try readSession(), !current.requiresReconnect { return session }
+    if !state.requiresReconnect || state.lastError == nil {
+      state.requiresReconnect = true
+      state.lastError = BabyCareError.reconnectRequired.errorDescription
+      try write(state, BabyCareShared.stateFile)
+    }
+    throw BabyCareError.reconnectRequired
+  }
+
   /// Persist first (design 2d): an intent's tap is on disk before anything is sent.
   @discardableResult
   func enqueue(kind: BabyCarePendingTap.Kind, recordId: String?, body: BabyCareJSON, now: Date = Date()) throws -> BabyCarePendingTap {
     try withFileLock {
-      // Only for a session whose own token is here and hasn't been refused: a tap after a 401 or 403 would only wait for ever.
-      guard let (state, session, _) = try readSession(), !state.requiresReconnect else { throw BabyCareError.wrongBinding }
+      let session = try sendableSession()
       let binding = session.binding
       let tap = BabyCarePendingTap(id: UUID().uuidString.lowercased(), kind: kind, recordId: recordId, body: body,
                                    createdAt: ISO8601DateFormatter().string(from: now), attempts: 0, lastError: nil,

@@ -416,22 +416,38 @@ struct BabyCareSharedTests {
 
     do {
       // No tap is queued for a session that can't send it: after a 401, after a 403, or with a token that isn't its own.
+      // Each is "Open Håfa Baby to reconnect.", saved for the widget to show, never a tap that silently goes nowhere.
       let (root, store) = try fixture("enqueue-refused")
       try store.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
       do { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap after a 403") }
-      catch BabyCareError.wrongBinding { count += 1 }
+      catch BabyCareError.reconnectRequired { count += 1 }
       try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation)
       try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
-      try check(try store.pending().count == 1, "a renewed session queues again")
+      try check(try store.pending().count == 1 && !store.state().requiresReconnect, "a renewed session queues again")
       try FileTokens(root).write("hfbc_v1.stranger.secret")
       try check(try store.currentSession() == nil, "a stranger token isn't this session's")
       do { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap with a stranger token") }
-      catch BabyCareError.wrongBinding { count += 1 }
+      catch BabyCareError.reconnectRequired { count += 1 }
+      let marked = try store.state()
+      try check(marked.requiresReconnect && marked.lastError == "Open Håfa Baby to reconnect." && marked.snapshot != nil,
+                "a stranger token is saved as needing the app, and the glance stays")
+      try check(BabyCareError.reconnectRequired.localizedDescription == "Open Håfa Baby to reconnect.", "what an intent would show")
+      try FileTokens(root).delete()
+      try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      try FileTokens(root).delete()
+      do { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap without a token") }
+      catch BabyCareError.reconnectRequired { count += 1 }
+      try check(try store.state().requiresReconnect, "a missing token is saved as needing the app")
       try FileTokens(root).write("hfbc_v1.one.secret")
       try store.requireReconnect(revoked: true, token: "hfbc_v1.one.secret")
       do { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap after a 401") }
-      catch BabyCareError.wrongBinding { count += 1 }
+      catch BabyCareError.reconnectRequired { count += 1 }
       try check(try store.pending().isEmpty, "and the 401 took the one queued before")
+      // Signed out is just "Open Håfa Baby", and writes nothing.
+      try store.clearSession()
+      do { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap signed out") }
+      catch BabyCareError.wrongBinding { count += 1 }
+      try check(try store.state() == BabyCareState(), "nothing written while signed out")
     }
 
     do {
