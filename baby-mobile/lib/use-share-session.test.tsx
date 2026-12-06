@@ -188,6 +188,18 @@ describe("the share credential", () => {
     await mount(baby);
     expect(mock.suspendSession.mock.invocationCallOrder[0]).toBeLessThan(baby.api.request.mock.invocationCallOrder[0]);
   });
+  it("suspends the old credential and asks again when a family's generation changes", async () => {
+    mock.previous = `owner:1:${family}`;
+    const baby = account({ personal_space_id: personal, spaces: [own, shared] }, { space_id: family, generation: 1 });
+    await mount(baby);
+    expect(mock.suspendSession).not.toHaveBeenCalled();
+    expect(baby.api.request).toHaveBeenCalledTimes(1);
+    mock.baby = { ...baby, state: { bootstrap: { ...baby.state.bootstrap, spaces: [own, { ...shared, generation: 2 }] } } };
+    await act(async () => { renderer!.update(<Probe />); });
+    expect(mock.suspendSession).toHaveBeenCalledTimes(1);
+    expect(baby.api.request).toHaveBeenCalledTimes(2);
+    expect(mock.suspendSession.mock.invocationCallOrder[0]).toBeLessThan(baby.api.request.mock.invocationCallOrder[1]);
+  });
   it("still clears another account's", async () => {
     mock.previous = "someone-else:1";
     await mount(account({}));

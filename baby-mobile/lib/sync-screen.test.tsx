@@ -13,7 +13,7 @@ vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/api", () => import("./api"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
-vi.mock("@/lib/files", () => ({ exportFile: vi.fn() }));
+vi.mock("@/lib/files", () => ({ exportDeviceBackup: vi.fn() }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Notice: "Notice", Screen: "Screen", Section: "Section", useToast: () => scope.toast }));
 import Sync, { rebase } from "../app/sync";
@@ -44,6 +44,13 @@ it("reads the record before discarding a sent tap, so a finished feed can't reap
   await discard();
   expect(b.api.record).toHaveBeenCalledWith("feed");
   expect(b.discardQueued).toHaveBeenCalledWith("end", expect.objectContaining({ data: { state: "finished" } }));
+});
+
+it("discards a sent tap from a former family without a reread", async () => {
+  const b = setup([action({ sent: true, space_id: "f", left_space: "f" })]);
+  await discard();
+  expect(b.api.record).not.toHaveBeenCalled();
+  expect(b.discardQueued).toHaveBeenCalledWith("end");
 });
 
 it("does the same for a kick tap or contraction stop", async () => {
@@ -172,13 +179,20 @@ it("names a refused split in plain words, and says what discarding it takes alon
 describe("what a former family's queue offers", () => {
   const stopped = (over: object = {}) => save("q", "entry", { space_id: "f", left_space: "f", error: "Not sent: you’re no longer in this family.", ...over });
   const titles = () => renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title);
-  it("offers Keep and Discard, and never Retry", async () => {
-    setup([stopped()]);
+  // A new entry this phone made, never saved: all of it is hers.
+  const made = (over: object = {}) => { const m = stopped(over) as Extract<Mutation, { type: "save" }>; return { ...m, record: { ...m.record, revision: undefined } } as Mutation; };
+  it("offers only Discard for an edit to one of the family's logs, which carries their words too", async () => {
+    setup([stopped({ record: { ...(save("q", "entry") as any).record, body: "The other parent's note, and mine" } })]);
     await act(async () => { renderer = create(<Sync />); });
-    expect(titles()).toEqual(expect.arrayContaining(["Keep in my personal space", "Discard this queued change"]));
-    expect(titles()).not.toContain("Retry");
-    expect(titles()).not.toContain("Keep on this phone");
-    expect(notices()).toContain("Not sent: you’re no longer in this family.");
+    expect(titles()).not.toContain("Keep in my personal space");
+    expect(titles()).not.toContain("Save privately in Journal");
+    expect(titles()).toContain("Discard this queued change");
+  });
+  it("offers Discard only even for a new or conflicted save", async () => {
+    setup([made({ conflict: true })]);
+    await act(async () => { renderer = create(<Sync />); });
+    expect(titles().filter((title) => !["Sync now", "Export a private device text backup"].includes(title)))
+      .toEqual(["Discard this queued change"]);
   });
   it("offers only Discard for a tap, which has nothing to copy", async () => {
     setup([action({ space_id: "f", left_space: "f", error: "Not sent: you’re no longer in this family." })]);
@@ -186,15 +200,7 @@ describe("what a former family's queue offers", () => {
     expect(titles()).not.toContain("Keep in my personal space");
     expect(titles()).toContain("Discard this queued change");
   });
-  it("copies it when she chooses Keep", async () => {
-    const b = setup([stopped()]);
-    await act(async () => { renderer = create(<Sync />); });
-    await act(async () => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Keep in my personal space")!.props.onPress());
-    const changed = b.commit.mock.calls[0][0]({ ...b.state, bootstrap: { generation: 1, personal_space_id: "p", children: [] } });
-    expect(changed.outbox).toMatchObject([{ space_id: "p", record: { title: "q" } }]);
-    expect(changed.outbox[0].record.id).not.toBe("entry");
-    expect(b.sync).toHaveBeenCalled();
-  });
+
 });
 
 describe("reviewing a conflict before replacing the saved version", () => {
@@ -233,11 +239,12 @@ describe("reviewing a conflict before replacing the saved version", () => {
   });
 });
 
-it("offers only one personal recovery action on a stopped journal", async () => {
+it("offers no personal copy of a stopped journal for a family she's left, only Discard", async () => {
   setup([save("journal", "entry", { left_space: "f", space_id: "f", error: "Not sent", record: { ...(save("journal") as any).record, kind: "journal" } })]);
   await act(async () => { renderer = create(<Sync />); });
   const titles = renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title);
-  expect(titles).toContain("Save privately in Journal"); expect(titles).not.toContain("Keep in my personal space");
+  expect(titles).not.toContain("Save privately in Journal"); expect(titles).not.toContain("Keep in my personal space");
+  expect(titles).toContain("Discard this queued change");
 });
 
 it("keeps unfinished work separate, never offers Retry, and confirms exact-row Keep and Discard", async () => {
@@ -256,7 +263,7 @@ it("keeps unfinished work separate, never offers Retry, and confirms exact-row K
 
 it("confirms Keep and Discard for the selected snapshot, retains the other, and releases only removed uploads", async () => {
   const b = setup([]), file = (id: string) => ({ id, uri: `file:///${id}`, uploaded_id: `upload-${id}`, name: `${id}.jpg`, mime_type: "image/jpeg" }),
-    held = (id: string) => ({ id, draft: { ...(save(id) as any).record, title: id, body: `${id} words`, space_id: "family", files: [file(id)] } });
+    held = (id: string) => ({ id, draft: { ...(save(id) as any).record, title: id, body: `${id} words`, space_id: "personal", files: [file(id)] } });
   b.state.bootstrap = { generation: 1, personal_space_id: "personal", children: [] };
   b.state.heldDrafts = [held("one"), held("two")];
   b.commit.mockImplementation(async (change: (s: DeviceState) => DeviceState) => { b.state = change(b.state); });
@@ -313,8 +320,12 @@ it("offers an explicit confirmed Send to family for ambiguous old work", async (
 it.each([false, true])("only offers confirmed Send for ambiguous work, never a true unfinished draft (uncertain %s)", async (uncertain) => {
   const b = setup([]);
   b.state.bootstrap = { generation: 1, children: [], personal_space_id: "p", spaces: [{ id: "f", kind: "family", role: "parent", generation: 1 }] };
-  b.state.heldDrafts = [{ id: "h", uncertain, draft: { id: "row", kind: "journal", title: "My words", body: "Unfinished", child_id: null, occurred_at: "2026-11-07T00:00:00Z", data: {}, files: [], space_id: "f", generation: 1 } }];
+  b.state.heldDrafts = [{ id: "h", uncertain, followups: [save("later")], draft: { id: "row", kind: "journal", title: "My words", body: "Unfinished", child_id: null, occurred_at: "2026-11-07T00:00:00Z", data: {}, files: [], space_id: "f", generation: 1 } }];
   await act(async () => { renderer = create(<Sync />); });
+  const titles = renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title);
+  expect(titles).not.toContain("Keep this draft in my personal space");
+  expect(titles).not.toContain("Keep the later saved version privately");
+  expect(titles).toContain("Discard this unfinished draft");
   const send = renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Send to family");
   expect(send).toHaveLength(uncertain ? 1 : 0);
   if (uncertain) { send[0].props.onPress(); expect(b.commit).not.toHaveBeenCalled(); expect(scope.alerts.at(-1)!.buttons.map((b) => b.text)).toContain("Keep reviewing"); }
@@ -356,5 +367,66 @@ describe("saving my version of a contraction after review", () => {
   it("keeps my start when the timer never touched it", () => {
     const rebased = rebase(save("2026-12-06T10:00:30.000Z"), saved([])) as Extract<Mutation, { type: "save" }>;
     expect(rebased.record).toMatchObject({ revision: 3, occurred_at: "2026-12-06T10:00:30.000Z" });
+  });
+});
+
+describe("#920: what Sync copies or exports of a family's", () => {
+  const p = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 },
+    f = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 },
+    held = { generation: 1, active: true, personal_space_id: "p", spaces: [p, f], children: [{ id: "fam-baby", space_id: "f" }] },
+    theirs = { id: "q", kind: "question", title: "Their question", body: "Their note", child_id: "fam-baby", occurred_at: "2026-11-05T02:00:00.000Z", created_at: "", updated_at: "", revision: 4, space_id: "f", generation: 2,
+      data: { event_id: "visit", topics: ["sleep"], attachment_ids: ["their-scan"] } } as unknown as BabyRecord,
+    mine = (over: object = {}): Mutation => ({ id: "ask", generation: 2, space_id: "f", type: "save", files: [], error: "Review link",
+      record: { ...theirs, body: "My words", data: { ...theirs.data, answer: "My answer" } }, ...over } as Mutation),
+    family = (outbox: Mutation[], records: BabyRecord[] = [theirs], bootstrap: object = held) => {
+      const b = setup(outbox); b.state = { ...b.state, bootstrap, records } as DeviceState; return b;
+    },
+    titles = () => renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title),
+    render = async () => { await act(async () => { renderer = create(<Sync />); }); };
+  it.each([false, true])("offers only retry or discard for a held family question (conflict: %s)", async (conflict) => {
+    family([mine({ conflict })]);
+    await render();
+    expect(titles()).not.toContain("Save privately in Journal");
+    expect(titles()).not.toContain("Keep my version as a new entry");
+    expect(titles()).not.toContain("Keep on this phone");
+    expect(titles()).toContain("Discard this queued change");
+  });
+  it("exports only what this phone may hold now", async () => {
+    const { backupState } = await import("./outbox");
+    const old = { ...theirs, id: "old", body: "Old generation's note", generation: 1 },
+      gone = { ...theirs, id: "gone", body: "Another family's note", space_id: "g", generation: 1 },
+      own = { ...theirs, id: "own", body: "My own note", space_id: "p", generation: 1 },
+      left = mine({ id: "left", left_space: "g", space_id: "g", generation: 1, record: { ...gone, body: "Not sent to g" } }),
+      stale = mine({ id: "stale", generation: 1, record: { ...old, body: "Queued for the old generation" } });
+    const b = family([mine({ id: "kept" }), left, stale], [theirs, old, gone, own]);
+    b.state = { ...b.state, drafts: { a: { ...gone, body: "Draft for g", files: [] }, b: { ...own, body: "My draft", files: [] } },
+      heldDrafts: [{ id: "h", slot: "x", draft: { ...gone, body: "Held for g", files: [] } }] } as unknown as DeviceState;
+    const data = { data: backupState(b.state) };
+    expect(data.data.records.map((r) => r.id).sort()).toEqual(["own", "q"]);
+    expect(data.data.outbox.map((m) => m.id)).toEqual(["kept"]);
+    expect(Object.keys(data.data.drafts)).toEqual(["b"]);
+    expect(data.data.heldDrafts).toEqual([]);
+    expect(JSON.stringify(data)).not.toMatch(/Old generation|Another family|Not sent to g|old generation|Draft for g|Held for g/);
+  });
+  it.each([[undefined], [[]]])("excludes family entries without a space list (%j)", async (spaces) => {
+    const { backupState } = await import("./outbox");
+    const own = { ...theirs, id: "own", space_id: "p" };
+    const b = family([mine()], [theirs, own], { ...held, spaces });
+    const backup = backupState(b.state);
+    expect(backup.records).toEqual([own]);
+    expect(backup.outbox).toEqual([]);
+    expect(backup.bootstrap?.children).toEqual([]);
+  });
+  it.each(["feeding", "journal"] as const)("offers Discard only for a personal gone %s save, hiding local recovery and retry", async (kind) => {
+    const gone = save("gone-edit", "entry", {
+      space_id: "p",
+      error: "This item is no longer available.",
+      gone: true,
+      record: { ...(save("gone-edit", "entry") as any).record, kind, space_id: "p" },
+    });
+    family([gone], [], held);
+    await render();
+    expect(titles().filter((title) => !["Sync now", "Export a private device text backup"].includes(title)))
+      .toEqual(["Discard this queued change"]);
   });
 });

@@ -1,3 +1,4 @@
+import { sanitizeFamilyAccess } from "./family-access";
 import {
   installRoutineSnapshot,
   readAllRoutines,
@@ -22,6 +23,7 @@ import {
   emptyState,
   messageFor,
   type BabyRecord,
+  type BabySpace,
   type Bootstrap,
   type DeviceState,
   type EditorDraft,
@@ -83,6 +85,8 @@ import {
   askingAgain,
   withoutQueued,
   withRereadRow,
+  heldAsBefore,
+  rereadHeld,
   withEndReread,
 } from "./outbox";
 import { revokeShareSession } from "./share-session-state";
@@ -226,20 +230,58 @@ export function BabyProvider({ children }: PropsWithChildren) {
           throw Error("Restore your private device data before saving. Existing files have not been overwritten.");
         api.assertLease(lease);
         const before = ref.current;
-        const value = withPendingTracking(withPendingBirths(trackRoutineIntents(before, change(before), ownerRef.current)));
+        const candidate = change(before);
+        const clean = sanitizeFamilyAccess(candidate, { previous: before });
+        const value = withPendingTracking(withPendingBirths(trackRoutineIntents(before, clean, ownerRef.current)));
         if (deleting.current && value.bootstrap) throw Error("Baby data deletion is in progress.");
-        // A space this account has left answers nothing here: its work waits to be kept or discarded.
         if (value.outbox.some((m) => { const known = generationOf(value.bootstrap, m.space_id); return known !== undefined && m.generation !== known && !(m.space_id && !spacesLive(value.bootstrap)); }) || (!value.bootstrap && value.outbox.length))
           throw Error("Older changes cannot be saved after Baby data is cleared.");
         // A family's own work can wait here while the personal space is started again.
         if (value.bootstrap?.active === false && (value.outbox.some((m) => !familyWork(value, m.space_id)) || Object.values(value.drafts).some((draft) => !familyWork(value, draft.space_id)) || Object.keys(value.childDrafts ?? {}).length))
           throw Error("Start a new Baby space deliberately before saving.");
-        await vault.current.write(value);
+        // Clean files displaced by the access fence, including files in a late write.
+        // Persist any displaced URIs first so failed deletes survive crashes and are retried on later commits/launches.
+        const staying = localFileUris(value);
+        const purged = new Set([...localFileUris(candidate)].filter((uri) => !staying.has(uri)));
+        if (before.bootstrap && before.bootstrap.spaces !== value.bootstrap?.spaces) {
+          const previousAccess = sanitizeFamilyAccess({
+            ...before,
+            bootstrap: { ...before.bootstrap, spaces: value.bootstrap?.spaces, active: value.bootstrap?.active },
+          }, { previous: before });
+          const stillAllowed = localFileUris(previousAccess);
+          for (const uri of localFileUris(before)) {
+            if (!stillAllowed.has(uri) && !staying.has(uri)) purged.add(uri);
+          }
+        }
+        const pendingDeletes = [...new Set([...(value.pendingFileDeletes ?? []), ...purged])].filter((uri) => !staying.has(uri));
+        const persisted: DeviceState = pendingDeletes.length
+          ? { ...value, pendingFileDeletes: pendingDeletes }
+          : (() => { const { pendingFileDeletes: _, ...rest } = value; return rest; })();
+        await vault.current.write(persisted);
         api.assertLease(lease);
         if (!current() || closing.current) return;
-        if (routineStateChanged(before, value)) routineVersion.current++;
-        ref.current = value;
-        setState(value);
+        if (routineStateChanged(before, persisted)) routineVersion.current++;
+        ref.current = persisted;
+        setState(persisted);
+        if (pendingDeletes.length) {
+          const results = await Promise.allSettled(pendingDeletes.map((uri) => removeLocal(ownerRef.current, uri)));
+          const remaining = pendingDeletes.filter((_, index) => results[index].status === "rejected");
+          if (remaining.length !== pendingDeletes.length && current() && !closing.current && vault.current) {
+            const afterDeletes: DeviceState = remaining.length
+              ? { ...persisted, pendingFileDeletes: remaining }
+              : (() => { const { pendingFileDeletes: _, ...rest } = persisted; return rest; })();
+            try {
+              await vault.current.write(afterDeletes);
+              api.assertLease(lease);
+              if (current() && !closing.current) {
+                ref.current = afterDeletes;
+                setState(afterDeletes);
+              }
+            } catch {
+              /* Remaining deletes will be reconciled on the next commit. */
+            }
+          }
+        }
       });
     serialized.current = next;
     return next;
@@ -311,7 +353,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       // Whatever this says she's no longer an active parent of, same family id or not (a parent made a caregiver), its contacts go.
       return purgeEndedFamilies(withoutReturned(upgradedState({
         ...next,
-        bootstrap,
+        bootstrap: { ...bootstrap, personal_space_id: bootstrap.personal_space_id ?? s.bootstrap?.personal_space_id },
         selectedChild: grew && familyBaby && !familySpaces(bootstrap).some((space) => space.id === bootstrap.children.find((child) => child.id === next.selectedChild)?.space_id)
           // Joining: what she logs next is for the family's baby. Her own stays, and queued work and drafts keep their destinations.
           ? familyBaby.id
@@ -344,12 +386,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
         const saved = await vault.current.read<DeviceState>();
         if (!current() || closing.current || deleting.current) return;
         if (saved) {
-          const upgraded = upgradedState(saved);
+          const upgraded = sanitizeFamilyAccess(upgradedState(saved));
           ref.current = upgraded;
           setState(upgraded);
         }
         storageReady.current = true;
         setReady(true);
+        if (ref.current.pendingFileDeletes?.length) void commit((s) => s).catch(() => undefined);
       }
       const fresh = await api.bootstrap();
       if (!current() || closing.current || deleting.current) return;
@@ -512,8 +555,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
           await commit((s) => ({ ...s, outbox: s.outbox.map((m) => m.id === next.id ? { ...m, error: visitLinkMessage, conflict: false } : m) }));
           continue;
         }
+        const beforeWrite = ref.current.bootstrap?.spaces;
         try {
-          let result: BabyRecord | undefined;
+          let result: BabyRecord | undefined, reread: BabySpace[] | undefined, didReread = false;
           if (next.type === "event_split") {
             let done: Awaited<ReturnType<typeof api.splitEvent>>;
             try {
@@ -637,6 +681,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 : await api.sessionAction(next.record_id, next.action, fenceOf(next));
             } catch (failure) {
               if (failure instanceof MovedError || !(failure instanceof ApiError && !failure.local && (failure.status === 404 || failure.status === 409)) || !current()) throw failure;
+              // A purge while this read is out can't be undone by its answer (`rereadHeld`).
+              const before = ref.current.bootstrap?.spaces;
               let row: BabyRecord | null = null;
               try { row = await api.record(next.record_id); }
               catch (reading) {
@@ -654,12 +700,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
               if (outcome === "unresolved") {
                 // The feed still takes taps, so this was a passing race. It's kept, and asks her if it doesn't clear.
                 const tries = (next.attempts ?? 0) + 1;
-                await commit((s) => ({ ...s, records: row ? replaceRecord(s.records, row) : s.records,
+                await commit((s) => !rereadHeld(s, next.id, row, before) ? s : ({ ...s, records: row ? replaceRecord(s.records, row) : s.records,
                   outbox: s.outbox.map((m) => m.id !== next.id || (m.type !== "feed_action" && m.type !== "session_action") ? m
                     : tries >= unresolvedAttempts ? { ...m, error: stuckTapMessage } : retryLater(m)) }));
                 continue;
               }
-              await commit((s) => ({ ...(outcome === "applied" ? s : withNotice(s, outcome === "plain" ? plainFeedNotice : next.type === "feed_action" ? removedFeedNotice : removedSessionNotice)),
+              await commit((s) => !rereadHeld(s, next.id, row, before) ? s : ({ ...(outcome === "applied" ? s : withNotice(s, outcome === "plain" ? plainFeedNotice : next.type === "feed_action" ? removedFeedNotice : removedSessionNotice)),
                 settled: withSettled(s, next.id, outcome === "applied" && row ? { made: producedRevision(next, row) } : {}).settled,
                 records: row ? replaceRecord(s.records, row) : s.records.filter((r) => r.id !== next.record_id),
                 outbox: s.outbox.filter((m) => m.id !== next.id).map((m) => (row && outcome === "applied" ? advancePending(m, next, row) : m)),
@@ -721,6 +767,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 if (next.record.kind !== "diaper" || !next.record.revision || files.length ||
                     !(failure instanceof ApiError) || failure instanceof MovedError ||
                     failure.local || failure.reason || failure.status !== 409 || !current() || reauthenticating.current) throw failure;
+                reread = ref.current.bootstrap?.spaces;
+                didReread = true;
                 const saved = await api.record(value.id).catch(() => undefined);
                 if (!current() || reauthenticating.current) return;
                 if (!saved || !matchesDiaperEdit(next, saved)) throw failure;
@@ -752,11 +800,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 },
                 fenceOf(next)
               );
-              await commit((s) => ({ ...s, imports: [{ ...job, baseline, automatic: next.automatic, reconciled: false },
+              await commit((s) => ({ ...s, imports: [{ ...job, space_id: job.space_id ?? next.space_id, generation: job.generation ?? next.generation, baseline, automatic: next.automatic, reconciled: false },
                 ...s.imports.filter((j) => j.id !== job.id)] }));
             }
           }
-          await commit((s) => ({
+          // A diaper's 409 was settled by reading the row, fenced like any reread (`rereadHeld`).
+          await commit((s) => didReread && !rereadHeld(s, next.id, result, reread) ? s : ({
             ...(next.type === "feed_action" && result && switchTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
             ...(result ? { settled: withSettled(s, next.id, { made: producedRevision(next, result) }).settled } : {}),
             records: result
@@ -809,12 +858,31 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type !== "import" ? retryLater(m) : m)) }));
             continue;
           }
-          await commit((s) => ({
-            ...s,
-            outbox: s.outbox.map((m) =>
-              m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && ["journal", "question"].includes(next.record.kind) && next.record.data.event_id ? visitLinkMessage : messageFor(e), conflict: status === 409 } : m
-            ),
-          }));
+          // An edit 404 can come from an unavailable attachment rather than a deleted record.
+          // Only mark `gone` and evict the cached row when a follow-up read confirms 404/410.
+          let gone = false;
+          if (status === 404 && next.type === "save" && !!next.record.revision) {
+            try {
+              await api.record(next.record.id);
+            } catch (reading) {
+              if (reading instanceof ApiError && !reading.local && (reading.status === 404 || reading.status === 410)) {
+                gone = true;
+              }
+            }
+            if (!current() || reauthenticating.current) return;
+          }
+          const goneRecordId = gone && next.type === "save" ? next.record.id : undefined;
+          await commit((s) => {
+            if (goneRecordId && (!s.outbox.some((m) => m.id === next.id && m.type === "save" && !m.left_space &&
+              m.space_id === next.space_id && m.generation === next.generation) || !heldAsBefore(s, next, beforeWrite))) return s;
+            return {
+              ...s,
+              ...(goneRecordId ? { records: s.records.filter((r) => r.id !== goneRecordId || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
+              outbox: s.outbox.map((m) =>
+                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && ["journal", "question"].includes(next.record.kind) && next.record.data.event_id ? visitLinkMessage : messageFor(e), conflict: status === 409, ...(goneRecordId ? { gone: true } : {}) } : m
+              ),
+            };
+          });
         }
       }
       // Before the releases: one that keeps failing mustn't stop the other phone's changes arriving.
@@ -846,7 +914,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       for (const job of [...ref.current.imports])
         if (job.status !== "deferred" && (!importFinished(job.status) || !job.reconciled)) {
           try {
-            const fresh = importFinished(job.status) ? job : { ...await api.job(job.id), baseline: job.baseline, automatic: job.automatic };
+            const fresh = importFinished(job.status) ? job : { ...job, ...await api.job(job.id), baseline: job.baseline, automatic: job.automatic };
             let row: BabyRecord | undefined;
             if (fresh.record_id) {
               try { row = await api.record(fresh.record_id); }
@@ -943,9 +1011,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
         storageReady.current = true;
         closing.current = false;
         if (saved) {
-          const upgraded = upgradedState(saved);
+          const upgraded = sanitizeFamilyAccess(upgradedState(saved));
           ref.current = upgraded;
           setState(upgraded);
+          if (upgraded.pendingFileDeletes?.length) void commit((s) => s).catch(() => undefined);
         }
         setReady(true);
         await openingAccount(() => funcs.current.refresh(true), () => !cancelled && current());
@@ -1085,14 +1154,17 @@ export function BabyProvider({ children }: PropsWithChildren) {
           return current() && !reauthenticating.current ? result : null;
         },
         discardQueued: async (id, server, child) => {
+          let discardedHeld = false;
           await commit((s) => {
             if (busy.current) throw Error("Wait for the current sync to finish before discarding a queued change.");
             const removed = s.outbox.find((m) => m.id === id);
             if (!removed) return s;
-            const left = withoutChain(s, removed, server);
+            discardedHeld = !!removed.left_space;
+            const left = withoutChain(s, removed, discardedHeld ? undefined : server);
+            if (discardedHeld) return left;
             return removed.type === "child_birth" ? withoutBirth(left, removed, child) : removed.type === "child_tracking" ? withoutTracking(left, removed, child) : left;
           });
-          void funcs.current.sync();
+          if (!discardedHeld) void funcs.current.sync();
         },
         discardHeld: async (id) => {
           let removed: string[] = [];
@@ -1118,6 +1190,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
             const drafts = { ...s.drafts };
             if (draft) {
               const placed = stampedDraft(s, s.drafts[key], draft);
+              if (!placed) {
+                delete drafts[key];
+                return queueRemovedUploads(s, { ...s, drafts });
+              }
               if (placed.space_id && spacesLive(s.bootstrap) && !s.bootstrap!.spaces!.some((space) => space.id === placed.space_id))
                 return queueRemovedUploads(s, holdEditor(s, key, placed, Crypto.randomUUID));
               drafts[key] = placed;

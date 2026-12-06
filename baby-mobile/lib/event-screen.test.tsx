@@ -43,7 +43,7 @@ let renderer: ReactTestRenderer | undefined;
 function setup(records: BabyRecord[], online = true) {
   const account: any = {
     owner: "o", online, state: { ...emptyState(), records, bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "baby", name: "Noa", revision: 1 }], profile: { display_name: "", timezone: guam, ai_consent: false } } } as DeviceState,
-    get records() { return account.state.records; }, current: () => true, sync: vi.fn(), api: { record: vi.fn() },
+    get records() { return account.state.records; }, latest: () => account.state, current: () => true, sync: vi.fn(), api: { record: vi.fn() },
     commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
     queue: vi.fn(async (change: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, change] }; }),
     saveDraft: vi.fn(async (key: string, draft: EditorDraft | null) => { const drafts = { ...account.state.drafts }; if (draft) drafts[key] = draft; else delete drafts[key]; account.state = { ...account.state, drafts }; }),
@@ -612,6 +612,15 @@ describe("any event works", () => {
       await act(async () => renderer!.unmount());
     }
   });
+  it("Book next stamps space_id and space generation on the next-visit draft", async () => {
+    const b = setup([{ ...event({ recurrence: null, category: "appointment" }, "dr"), title: "Dr. Cruz", space_id: "fam", generation: undefined }]);
+    inFamily(b);
+    b.state.bootstrap.spaces[1].generation = 5;
+    mock.params = { kind: "event", from: "dr", at: "2026-11-02T00:00:00.000Z" };
+    await mount(Edit);
+    await act(async () => renderer!.unmount());
+    expect(b.saveDraft).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ space_id: "fam", generation: 5, shared: true }));
+  });
   const familyWithBaby = (b: any) => { inFamily(b); b.state.bootstrap = { ...b.state.bootstrap, children: [{ id: "baby", name: "Noa", revision: 1, space_id: "fam", generation: 1 }] }; b.state.selectedChild = "baby"; };
   const who = () => found("FilterChips", (p) => p.label === "Who can see this");
   const words = () => renderer!.root.findAll((n) => String(n.type) === "Copy").flatMap((n) => n.children).join(" ");
@@ -793,14 +802,93 @@ it("hides medical fields when a caregiver creates a family appointment without a
   await press("Button", "Save event");
   expect(b.state.outbox[0]).toMatchObject({ space_id: "fam", record: { child_id: "baby" } });
 });
-it.each([true, false])("saves a private follow-up with a valid child link (family child: %s)", async (familyChild) => {
+it.each([true, false])("saves a follow-up in the original space with a valid child link (family child: %s)", async (familyChild) => {
   const row = { ...event({ category: "appointment", recurrence: null, follow_up: "Bring the report" }, "followup-visit"), child_id: "baby", space_id: familyChild ? "fam" : "personal" };
   const b = setup([row]);b.state.bootstrap.personal_space_id = "personal";
   b.state.bootstrap.spaces = [{ id: "personal", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }];
   b.state.bootstrap.children = [{ id: "baby", name: "Noa", revision: 1, space_id: row.space_id }];
   mock.params = { id: row.id };await mount(EventDetail);await menu("Make a follow-up calendar item");
   const target = mock.push.mock.calls.at(-1)![0];await act(async () => renderer!.unmount());mock.params = target.params;await mount(Edit);await press("Button", "Save event");
-  expect(b.state.outbox[0]).toMatchObject({ space_id: "personal", record: { body: "Bring the report", child_id: familyChild ? null : "baby", data: { reminder_minutes: [] } } });
+  expect(b.state.outbox[0]).toMatchObject({ space_id: row.space_id, record: { title: "Follow up: Class", body: "", child_id: "baby", data: { reminder_minutes: [] } } });
+});
+
+it("keeps follow_up off the reminder draft and out of caregiver backups", async () => {
+  const { backupState } = await import("./family-access");
+  const row = { ...event({ category: "appointment", recurrence: null, follow_up: "Private biopsy results" }, "med-visit"), title: "OB checkup", child_id: "baby", space_id: "fam", generation: 1 };
+  const b = setup([row]);
+  b.state.bootstrap.personal_space_id = "personal";
+  b.state.bootstrap.spaces = [{ id: "personal", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }];
+  b.state.bootstrap.children = [{ id: "baby", name: "Noa", revision: 1, space_id: "fam" }];
+  mock.params = { id: row.id };
+  await mount(EventDetail);
+  await menu("Make a follow-up calendar item");
+  const draft = Object.values(b.state.drafts)[0] as EditorDraft;
+  expect(draft).toMatchObject({ title: "Follow up: OB checkup", body: "", space_id: "fam", generation: 1 });
+  // Demoted to caregiver: backup must carry no follow_up text on either the visit or the follow-up reminder draft.
+  const demoted: DeviceState = {
+    ...b.state,
+    bootstrap: {
+      ...b.state.bootstrap,
+      spaces: [{ id: "personal", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }],
+    },
+  };
+  expect(JSON.stringify(backupState(demoted))).not.toContain("Private biopsy results");
+});
+
+it("drops Book next with a notice when the source family ends before the source read resolves or before Save, never falling back to family B", async () => {
+  const famA = { id: "fam-a", kind: "family" as const, role: "parent" as const, generation: 1, access_version: 1 };
+  const famB = { id: "fam-b", kind: "family" as const, role: "parent" as const, generation: 1, access_version: 1 };
+  const own = { id: "personal", kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 };
+  const sourceVisit = { ...event({ category: "appointment", recurrence: null, doctor: "Dr. A" }, "visit-a"), title: "Pediatrician A", space_id: "fam-a", generation: 1 };
+
+  // Case 1: source read resolves after access to family A ended and phone holds family B.
+  let resolveRecord!: (row: BabyRecord) => void;
+  const b = setup([]);
+  b.state.bootstrap.personal_space_id = "personal";
+  b.state.bootstrap.spaces = [own, famA];
+  b.api.record = vi.fn(() => new Promise<BabyRecord>((resolve) => { resolveRecord = resolve; }));
+  mock.params = { kind: "event", from: "visit-a" };
+  await mount(Edit);
+  // Access switches from family A to family B while api.record is in flight.
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap, spaces: [own, famB] } };
+  await act(async () => { resolveRecord(sourceVisit); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(JSON.stringify(renderer!.toJSON())).toMatch(/no longer in this family/i);
+  expect(b.state.drafts).toEqual({});
+  expect(b.state.outbox).toEqual([]);
+  await act(async () => renderer!.unmount());
+
+  // Case 2: Book next draft opened while in family A, then family A ends and family B is held before Save.
+  const b2 = setup([sourceVisit]);
+  b2.state.bootstrap.personal_space_id = "personal";
+  b2.state.bootstrap.spaces = [own, famA];
+  mock.params = { kind: "event", from: "visit-a" };
+  await mount(Edit);
+  b2.state = { ...b2.state, bootstrap: { ...b2.state.bootstrap, spaces: [own, famB] } };
+  await press("Button", "Save next visit");
+  expect(b2.state.outbox).toEqual([]);
+  expect(b2.state.drafts).toEqual({});
+  expect(JSON.stringify(renderer!.toJSON())).toMatch(/no longer in this family/i);
+});
+
+it("hides follow-up when the event's family is no longer held", async () => {
+  const row = { ...event({ category: "appointment", follow_up: "Private instructions" }), space_id: "former", generation: 2 };
+  setup([row]);
+  mock.params = { id: row.id };
+  await mount(EventDetail);
+  await act(async () => { await sheetItem("More actions").props.onPress(); });
+  expect(renderer!.root.findAll((node) => node.props.accessibilityLabel === "Make a follow-up calendar item")).toHaveLength(0);
+});
+
+it("falls back to the space generation on follow-up when the visit row omits generation (Nit 1)", async () => {
+  const row = { ...event({ category: "appointment", follow_up: "Bring labs" }), space_id: "fam", generation: undefined };
+  const b = setup([row]);
+  b.state.bootstrap.personal_space_id = "me";
+  b.state.bootstrap.spaces = [{ id: "me", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 4, access_version: 1 }];
+  mock.params = { id: row.id };
+  await mount(EventDetail);
+  await menu("Make a follow-up calendar item");
+  const draft = Object.values(b.state.drafts)[0] as EditorDraft;
+  expect(draft).toMatchObject({ space_id: "fam", generation: 4, shared: true });
 });
 
 it.each([false, true])("hides postpartum weeks on an unattached shared visit and clears its old snapshot (%s)", async (stored) => {

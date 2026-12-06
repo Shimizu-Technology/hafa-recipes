@@ -9,6 +9,11 @@ function tagged(scope: string) {
   return { owner: parts.join(":"), generation, destination };
 }
 export const shareOwner = (scope?: string | null) => (scope ? tagged(scope).owner : undefined);
+export const captureGeneration = (scope?: string | null) => {
+  if (!scope) return undefined;
+  const generation = tagged(scope).generation;
+  return Number.isFinite(generation) ? generation : undefined;
+};
 /**
  * Whether this account can take this capture. It has to be its own, and not from before its space was cleared. A family
  * it's since left can't say, and the capture is still its own words, so that one's fine.

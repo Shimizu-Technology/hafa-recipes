@@ -84,6 +84,11 @@ describe("the next visit", () => {
     const source = row("ob", "event", { timezone: guam, all_day: true }), shown = { ...when("ob", "2026-11-15T14:00:00.000Z"), all_day: true, occurrence_end: "2026-11-16T14:00:00.000Z" };
     expect(nextVisitDraft("new", source, shown)).toMatchObject({ occurred_at: "2026-11-29T14:00:00.000Z", data: { all_day: true, end: null } });
   });
+  it("stamps space_id and generation on the next-visit draft (Nit 5)", () => {
+    const source = { ...row("ob", "event", { timezone: guam, all_day: true }), space_id: "fam", generation: 3 },
+      shown = { ...when("ob", "2026-11-15T14:00:00.000Z"), all_day: true, occurrence_end: "2026-11-16T14:00:00.000Z" };
+    expect(nextVisitDraft("new", source, shown)).toMatchObject({ space_id: "fam", generation: 3 });
+  });
 });
 describe("the phone's copy", () => {
   const state = (records: BabyRecord[], outbox: DeviceState["outbox"] = []) => ({ ...emptyState(), records, outbox }) as DeviceState;

@@ -137,6 +137,7 @@ describe("what the app reads off bootstrap", () => {
     const joined = accessKey(boot({ spaces: [...own, space] }));
     expect(joined).not.toBe(accessKey(boot()));
     expect(accessKey(boot({ spaces: [...own, { ...space, role: "caregiver" }] }))).not.toBe(joined);
+    expect(accessKey(boot({ spaces: [...own, { ...space, generation: 2 }] }))).not.toBe(joined);
     expect(accessKey(boot({ spaces: [...own, { ...space, access_version: 9 }] }))).toBe(joined);
   });
 });
