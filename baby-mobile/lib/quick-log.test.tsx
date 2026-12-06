@@ -1048,6 +1048,21 @@ describe("the running-sleep card", () => {
     await refresh();
     expect(target("Undo Sleep started")!.parent!.findAll((n) => n === target("Saved: Sleep started"))).toHaveLength(1);
   });
+  it("counts a sleep as new by itself, not by which running sleep the card shows first", async () => {
+    scope.thumbReach = true; scope.fontScale = 3.1;
+    const b = setup();
+    b.state = { ...b.state, records: [sleep("nap", "2026-11-04T16:00:00.000Z"), sleep("nap2", "2026-11-04T16:30:00.000Z")] };
+    await mount();
+    expect(scope.arrivals).toBe(1);
+    // The other phone ends the newer one: the older one showing first isn't new.
+    b.state = { ...b.state, records: [sleep("nap", "2026-11-04T16:00:00.000Z"), sleep("nap2", "2026-11-04T16:30:00.000Z", { end_at: "2026-11-04T16:40:00.000Z" })] };
+    await refresh();
+    expect(scope.arrivals).toBe(1);
+    // A sleep the other phone started earlier than the one shown is new, though the card still leads with the newer one.
+    b.state = { ...b.state, records: [...b.state.records, sleep("nap3", "2026-11-04T15:30:00.000Z")] };
+    await refresh();
+    expect(scope.arrivals).toBe(2);
+  });
   it("keeps a running sleep in view on opening, without counting it as new", async () => {
     scope.thumbReach = true; scope.fontScale = 3.1;
     const b = setup();

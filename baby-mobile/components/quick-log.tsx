@@ -741,7 +741,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
 const tilesInline = 1.5;
 /** Something new to show: a save, or a feed or sleep that's started running. Something going away isn't. */
 export function statusArrived(before: readonly string[], after: readonly string[]) {
-  return after.some((id, at) => !!id && id !== before[at]);
+  return after.some((id) => !before.includes(id));
 }
 export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props }: QuickProps & {
   /** Another log on the page is open, and may need the keyboard: the tiles step out of its way. A running feed or sleep stays. */
@@ -756,10 +756,13 @@ export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props 
 }) {
   const quick = useQuickLog(props), { fontScale, height } = useWindowDimensions(),
     { saved } = quick.flow,
-    showing = [saved && !saved.faded ? String(saved.key) : "", quick.running?.record.id ?? "", quick.openSleep?.id ?? ""],
-    arrivals = useRef({ showing, count: showing.some(Boolean) ? 1 : 0 });
-  if (showing.some((id, at) => id !== arrivals.current.showing[at]))
-    arrivals.current = { showing, count: arrivals.current.count + (statusArrived(arrivals.current.showing, showing) ? 1 : 0) };
+    // Every running sleep counts, not just the newest: another phone ending one shows nothing new.
+    showing = [...(saved && !saved.faded ? [`saved:${saved.key}`] : []), ...(quick.running ? [`feed:${quick.running.record.id}`] : []),
+      ...quick.openSleeps.map((row) => `sleep:${row.id}`)],
+    // State, not a ref: a render React throws away can't count an arrival that never showed.
+    [arrivals, setArrivals] = useState(() => ({ showing, count: showing.length ? 1 : 0 }));
+  if (showing.join() !== arrivals.showing.join())
+    setArrivals({ showing, count: arrivals.count + (statusArrived(arrivals.showing, showing) ? 1 : 0) });
   usePlaceBackOnLeaving(quick.flow.setSaved);
   function tileGrid(items: readonly Tracker[], twoColumns = false) {
     if (tilesAside || !items.length) return null;
@@ -781,7 +784,7 @@ export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props 
     const status = (quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
       <QuickPanels quick={quick} section="status" />
     </View>;
-    return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")), arrivals.current.count);
+    return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")), arrivals.count);
   }
   const log = <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
     <QuickPanels quick={quick} keepsPlace={largeText} />
