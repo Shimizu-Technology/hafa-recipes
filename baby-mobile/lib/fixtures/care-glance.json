@@ -169,6 +169,10 @@
     { "name": "nothing since two hours and a minute ago", "now": "2026-12-06T03:12:00.000Z", "child_id": "a", "records": [
         { "id": "00000000-0000-4000-8000-0000000000e8", "kind": "contraction", "child_id": "a", "occurred_at": "2026-12-06T01:11:00.000Z", "data": {} }
       ], "expected": null },
+    { "name": "a gap of exactly two hours, the newest exactly two hours ago: still one session", "now": "2026-12-06T03:12:00.000Z", "child_id": "a", "records": [
+        { "id": "00000000-0000-4000-8000-0000000000e9", "kind": "contraction", "child_id": "a", "occurred_at": "2026-12-05T23:12:00.000Z", "data": {} },
+        { "id": "00000000-0000-4000-8000-0000000000ea", "kind": "contraction", "child_id": "a", "occurred_at": "2026-12-06T01:12:00.000Z", "data": {} }
+      ], "expected": { "count": 2, "last_at": "2026-12-06T01:12:00.000Z" } },
     { "name": "none at all", "now": "2026-12-06T03:12:00.000Z", "child_id": "a", "records": [], "expected": null }
   ]
 }

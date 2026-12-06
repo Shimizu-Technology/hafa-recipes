@@ -51,9 +51,11 @@ GLANCE_KINDS = tuple(sorted(CARE_SCOPES["care:read_glance"]))
 # The app's titles for what a widget logs (kindName in baby-mobile/lib/models.ts).
 TITLES = {"feeding": "Feeding", "diaper": "Diaper"}
 MAX_RUNNING, MAX_SEGMENTS = 3, 10
-# How long after logging a diaper the widget can still take it back (its Undo shows for about 10 seconds; a queued
-# undo may reach the API later than that).
+# How long after logging a diaper the widget can still take it back: under 15 minutes (its Undo shows for about 10
+# seconds; a queued undo may reach the API later than that). The phone stops at the same mark (BabyCareShared.undoReach).
 UNDO_WINDOW = timedelta(minutes=15)
+# What a diaper logged from the widget carries in its data, so Undo can never reach one logged in the app.
+WIDGET_SOURCE = "widget"
 NOT_BORN = {"code": "child_not_born",
             "message": "Diapers and feeds start once the baby is born. Add the birth date in Håfa Baby."}
 # What a widget answer keeps of each kind's data.
@@ -181,19 +183,24 @@ async def glance_rows(db, context, moment, start):
         BabyRecord.space_id == access.target.id, BabyRecord.kind.in_(GLANCE_KINDS))
     newest = (BabyRecord.occurred_at.desc(), BabyRecord.id.desc())
     feeds = base.where(BabyRecord.kind == "feeding")
-    # Contractions aren't care rows (the totals never count them): the last day's, for the expecting widget's session.
-    contractions = kind_query(access, credential.generation, ("contraction",), BabyRecord).where(
-        BabyRecord.child_id == credential.child_id, BabyRecord.space_id == access.target.id,
-        BabyRecord.occurred_at >= moment - timedelta(days=1))
     rows = [
         *await db.scalars(base.where(BabyRecord.occurred_at >= min(start, moment - timedelta(days=1)))),
-        *await db.scalars(contractions),
         await db.scalar(feeds.order_by(*newest).limit(1)),
         await db.scalar(feeds.where(BabyRecord.data["method"].as_string() == "breast",
                                     BabyRecord.occurred_at <= moment + FEED_START_TOLERANCE)
                         .order_by(*newest).limit(1)),
     ]
     return list({row.id: glance_row(row) for row in rows if row is not None}.values())
+
+
+async def contraction_rows(db, context, moment):
+    """The last day's contractions, for the expecting widget's session. They aren't care rows (the totals never count
+    them), so they're read on their own, and only before birth."""
+    credential, access = context.credential, context.access
+    query = kind_query(access, credential.generation, ("contraction",), BabyRecord).where(
+        BabyRecord.child_id == credential.child_id, BabyRecord.space_id == access.target.id,
+        BabyRecord.occurred_at >= moment - timedelta(days=1))
+    return [glance_row(row) for row in await db.scalars(query)]
 
 
 def running_entries(glance, feed, actor):
@@ -229,7 +236,9 @@ async def snapshot(context: Glance, db: Database, show_child_name: bool = False)
         # The first name only.
         words = (child.name or "").split()
         label = words[0] if words else ""
-    session = contraction_session(rows, credential.child_id, moment) if stage["stage"] == "expecting" else None
+    session = None
+    if stage["stage"] == "expecting":
+        session = contraction_session(await contraction_rows(db, context, moment), credential.child_id, moment)
     result = {
         "as_of": moment,
         "signed_in": True,
@@ -263,12 +272,14 @@ async def snapshot(context: Glance, db: Database, show_child_name: bool = False)
 
 @router.post("/records")
 async def log_record(body: CareRecordCreate, context: Log, db: Database):
-    """Start a breastfeed or log a diaper now, idempotent by the client's ID, as the token's person. Only for a born baby."""
+    """Start a breastfeed or log a diaper now, idempotent by the client's ID, as the token's person. Only for a born baby.
+    A diaper is marked as the widget's, the only kind its Undo takes back."""
     credential = context.credential
     await require_born(db, context)
+    data = {**body.data, "source": WIDGET_SOURCE} if body.kind == "diaper" else body.data
     try:
         record = RecordCreate(id=body.id, kind=body.kind, title=TITLES[body.kind], child_id=credential.child_id,
-                              occurred_at=body.occurred_at, data=body.data)
+                              occurred_at=body.occurred_at, data=data)
     except ValidationError:
         raise HTTPException(422, "Enter valid details for this entry") from None
     reply = await save_record(db, record, credential.app_user_id, credential.generation, "3", as_app(context),
@@ -295,13 +306,15 @@ async def session_action(identifier: UUID, body: SessionActionRequest, context: 
 
 @router.post("/records/{identifier}/undo", status_code=204)
 async def undo_log(identifier: UUID, context: Log, db: Database):
-    """The widget's Undo: takes back a diaper this person logged from it moments ago. Only an unedited diaper of the
-    token's child, logged by the token's person within UNDO_WINDOW; anything else is the app's to change. One already
-    gone is a 404, so a repeated undo changes nothing."""
+    """The widget's Undo: takes back a diaper logged from the widget moments ago. Only a diaper of the token's child
+    that the widget logged (data.source "widget") as the token's person, unedited and under UNDO_WINDOW old. A diaper
+    logged in the app, even the same person's, is a 404: it may carry notes, a color or attachments, and is the app's to
+    change. One already gone is a 404 too, so a repeated undo changes nothing."""
     access, credential = as_app(context), context.credential
     row = await bound_row(db, context, access, identifier)
-    if row.kind != "diaper" or row.app_user_id != credential.app_user_id:
+    if (row.kind != "diaper" or row.app_user_id != credential.app_user_id
+            or (row.data or {}).get("source") != WIDGET_SOURCE):
         raise HTTPException(404, "Item unavailable")
-    if row.revision != 1 or now() - row.created_at > UNDO_WINDOW:
+    if row.revision != 1 or now() - row.created_at >= UNDO_WINDOW:
         raise HTTPException(409, {"code": "undo_expired", "message": "This entry changed. Open Håfa Baby to change it."})
     return await delete_record(identifier, None, db, credential.generation, row.revision, "3", access)

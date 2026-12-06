@@ -103,8 +103,8 @@ def care_stage(birth_date, due_date, today):
 
 
 def contraction_session(rows, child_id, now):
-    """The contraction session still going: its newest start under 2 hours ago, and every start chained to it within
-    2 hours of the next. None between sessions. Times and a count only."""
+    """The contraction session still going: its newest start at most 2 hours ago, and every start chained to it at
+    most 2 hours from the next (contractions.ts, both inclusive). None between sessions. Times and a count only."""
     mine = newest_first(row for row in rows if row["kind"] == "contraction" and row["child_id"] == child_id)
     if not mine or now - mine[0]["occurred_at"] > SESSION_GAP:
         return None

@@ -24,6 +24,8 @@ enum BabyCareShared {
   static let undoShown: TimeInterval = 10
   /// How long after a diaper an undo can still reach the API (care_widget.UNDO_WINDOW).
   static let undoReach: TimeInterval = 15 * 60
+  /// How long the widget says "Too late to undo" after the API refused an undo.
+  static let tooLateShown: TimeInterval = 60
   /// A second widget tap of the same diaper type this soon after one is a double tap, not another diaper.
   static let diaperRepeatWindow: TimeInterval = 5
   /// How far ahead of this phone's clock a confirmation may be (the API's clock, or a phone set slightly behind).
@@ -237,6 +239,17 @@ struct BabyCareRecentLog: Codable, Hashable {
   var type: String
   var at: String
   var undone: Bool
+  /// The session and baby it was logged for: another account's or another baby's never shows, counts or undoes here.
+  var identity: BabyCareIdentity
+  var binding: BabyCareBinding
+  /// When the API refused its undo (too late, or changed in the app). It counts again, and the widget says so briefly.
+  var refusedAt: String?
+
+  /// The same diaper as one in a snapshot: its type, at the same second.
+  func matches(_ diaper: BabyCareDiaper) -> Bool {
+    guard diaper.type == type, let mine = BabyCareShared.instant(at), let theirs = BabyCareShared.instant(diaper.at) else { return false }
+    return abs(mine.timeIntervalSince(theirs)) < 1
+  }
 }
 
 struct BabyCareSnapshot: Codable, Hashable {
@@ -334,6 +347,12 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
   var claimUptime: Double?
 
   var binding: BabyCareBinding { BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation) }
+
+  /// A queued log's client ID, the record ID the API saves it under. Nil for any other tap.
+  var clientId: String? {
+    guard kind == .log, case .object(let body) = body, case .string(let id)? = body["id"] else { return nil }
+    return id
+  }
 
   /// A queued diaper log's time and type. Nil for any other tap.
   var diaper: BabyCareDiaper? {
@@ -600,9 +619,12 @@ final class BabyCareStore: @unchecked Sendable {
         try remove(BabyCareShared.stateFile)
       }
       try tokens.write(token)
+      // A renewal keeps the widget's recent diapers, so an Undo, or one already undone, survives it.
+      let recentLogs = held == identity ? current.recentLogs?.filter { $0.identity == identity } : nil
       try write(BabyCareState(snapshot: snapshot, session: BabyCareSession(apiBaseUrl: apiBaseURL, binding: snapshot.binding, identity: identity,
                                                                             credential: credential, tokenVersion: BabyCareShared.version(of: token),
-                                                                            showChildName: snapshot.showChildName)), BabyCareShared.stateFile)
+                                                                            showChildName: snapshot.showChildName),
+                              recentLogs: recentLogs), BabyCareShared.stateFile)
     }
   }
 
@@ -702,23 +724,40 @@ final class BabyCareStore: @unchecked Sendable {
       var state = try readState()
       // #938: never for a baby not born yet (or a snapshot that doesn't say), whatever an old timeline still draws.
       guard let snapshot = state.snapshot, snapshot.binding == session.binding, snapshot.isBorn else { throw BabyCareError.notBorn }
-      let queued = try readPending().filter { $0.identity == session.identity && $0.binding == session.binding }.compactMap(\.diaper)
-      let shown = state.snapshot.flatMap { $0.binding == session.binding ? $0.today.diapers : nil } ?? []
+      // One she took back doesn't make the next tap of its type a double tap.
+      let undone = Self.logs(state, session).filter(\.undone)
+      let pending = try readPending()
+      let queued = pending.filter { tap in
+        tap.identity == session.identity && tap.binding == session.binding && !undone.contains { $0.recordId == tap.clientId }
+      }.compactMap(\.diaper)
+      let shown = snapshot.today.diapers.filter { diaper in !undone.contains { $0.matches(diaper) } }
       let repeated = (queued + shown).contains { diaper in
         diaper.type == type && BabyCareShared.instant(diaper.at).map { abs($0.timeIntervalSince(now)) < BabyCareShared.diaperRepeatWindow } == true
       }
       if repeated { return nil }
       let recordId = UUID().uuidString.lowercased()
       let tap = try append(kind: .log, recordId: nil, body: Self.diaperBody(type: type, id: recordId, at: now), now: now, session: session)
-      state.recentLogs = Self.recent((state.recentLogs ?? []) + [BabyCareRecentLog(recordId: recordId, type: type, at: tap.diaper!.at, undone: false)], now: now)
+      let log = BabyCareRecentLog(recordId: recordId, type: type, at: tap.diaper!.at, undone: false, identity: session.identity, binding: session.binding)
+      state.recentLogs = Self.recent((state.recentLogs ?? []) + [log], pending: pending, now: now)
       try write(state, BabyCareShared.stateFile)
       return tap
     }
   }
 
-  /// Recent logs kept as long as an undo can still reach the API, five at most.
-  private static func recent(_ logs: [BabyCareRecentLog], now: Date) -> [BabyCareRecentLog] {
-    Array(logs.filter { BabyCareShared.instant($0.at).map { now.timeIntervalSince($0) < BabyCareShared.undoReach } ?? false }.suffix(5))
+  /// Recent logs kept as long as an undo can still reach the API, five at most, and an undone one while its undo still
+  /// waits to be sent, so it stays uncounted until the API has it.
+  private static func recent(_ logs: [BabyCareRecentLog], pending: [BabyCarePendingTap], now: Date) -> [BabyCareRecentLog] {
+    let waiting = logs.filter { log in log.undone && pending.contains { $0.kind == .undo && $0.recordId == log.recordId } }
+    let young = logs.filter { log in
+      !waiting.contains(log) && BabyCareShared.instant(log.at).map { now.timeIntervalSince($0) < BabyCareShared.undoReach } == true
+    }
+    return waiting + Array(young.suffix(5))
+  }
+
+  /// The session's recent logs for its own baby.
+  static func logs(_ state: BabyCareState, _ session: BabyCareSession?) -> [BabyCareRecentLog] {
+    guard let session else { return [] }
+    return (state.recentLogs ?? []).filter { $0.identity == session.identity && $0.binding == session.binding }
   }
 
   enum Undo: Equatable {
@@ -726,7 +765,7 @@ final class BabyCareStore: @unchecked Sendable {
     case removed
     /// The API has it (or may): an undo is queued after it, in order.
     case queued
-    /// Not one of the widget's recent logs, or already undone.
+    /// Not one of the widget's recent logs, already undone, refused, or too old (`undoReach`) to take back.
     case nothing
   }
 
@@ -735,15 +774,16 @@ final class BabyCareStore: @unchecked Sendable {
   /// once either way (BabyCareTimeline leaves undone logs out).
   func undoDiaper(recordId: String, now: Date = Date()) throws -> Undo {
     try withFileLock {
+      // A refused or missing token can't send the undo, any more than a tap: the widget says to reconnect.
+      let session = try sendableSession()
       var state = try readState()
-      guard let session = state.session, var logs = state.recentLogs,
-        let index = logs.firstIndex(where: { $0.recordId == recordId && !$0.undone }) else { return .nothing }
+      guard var logs = state.recentLogs,
+        let index = logs.firstIndex(where: { $0.recordId == recordId && $0.identity == session.identity && $0.binding == session.binding }),
+        !logs[index].undone, logs[index].refusedAt == nil,
+        BabyCareShared.instant(logs[index].at).map({ now.timeIntervalSince($0) < BabyCareShared.undoReach }) == true else { return .nothing }
       var pending = try readPending()
       var result = Undo.queued
-      if let queued = pending.firstIndex(where: { tap in
-        guard tap.identity == session.identity, case .object(let body) = tap.body, case .string(let id)? = body["id"] else { return false }
-        return id == recordId
-      }), !pending[queued].held(at: .now()) {
+      if let queued = pending.firstIndex(where: { $0.identity == session.identity && $0.clientId == recordId }), !pending[queued].held(at: .now()) {
         pending.remove(at: queued)
         try writePending(pending)
         result = .removed
@@ -857,12 +897,20 @@ final class BabyCareStore: @unchecked Sendable {
   }
 
   /// The API refused it for good (gone, conflicting or invalid). Sending it again would only be refused again.
-  func drop(_ id: String, error: String) throws {
+  func drop(_ id: String, error: String, now: Date = Date()) throws {
     try withFileLock {
       let pending = try readPending()
       guard let dropped = pending.first(where: { $0.id == id }) else { return }
       try writePending(pending.filter { $0.id != id })
       try noteError(error, for: dropped)
+      // An undo refused (too late, or changed in the app): the diaper is still there, so it counts again and the widget
+      // says it was too late, rather than hiding a real diaper for good.
+      guard dropped.kind == .undo else { return }
+      var state = try readState()
+      guard let index = state.recentLogs?.firstIndex(where: { $0.recordId == dropped.recordId && $0.identity == dropped.identity }) else { return }
+      state.recentLogs?[index].undone = false
+      state.recentLogs?[index].refusedAt = ISO8601DateFormatter().string(from: now)
+      try write(state, BabyCareShared.stateFile)
     }
   }
 
@@ -1082,10 +1130,25 @@ actor BabyCareSyncClient {
     return result
   }
 
-  /// The extension's own fetch, for its timeline. Taps go first, so the answer includes them.
+  /// The extension's own fetch, for its timeline. Taps go first, so the answer includes them. True if a snapshot was written.
   @discardableResult
   func refreshSnapshot() async -> Bool {
     _ = await flushPending()
+    return await fetchSnapshot()
+  }
+
+  /// The timeline's refresh. True when the widget has something new to draw: a tap sent or dropped, the token refused or
+  /// taken, or a snapshot written. A send or fetch that only failed changes nothing, so it mustn't reload the timeline,
+  /// or a slow failure would reload it again and again until WidgetKit's budget is gone.
+  func refresh() async -> Bool {
+    let access = { (try? self.store.state()).map { [$0.requiresReconnect, $0.snapshot == nil] } }
+    let before = access()
+    let flushed = await flushPending()
+    let written = await fetchSnapshot()
+    return written || flushed.sent > 0 || flushed.dropped > 0 || access() != before
+  }
+
+  private func fetchSnapshot() async -> Bool {
     guard let (session, token) = try? store.currentSession(),
       let request = request(session.apiBaseUrl, "api/v1/baby/care/snapshot", method: "GET", token: token,
                             query: [URLQueryItem(name: "show_child_name", value: session.showChildName ? "true" : "false")])

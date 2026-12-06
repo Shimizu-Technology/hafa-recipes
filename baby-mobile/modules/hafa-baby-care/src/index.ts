@@ -16,7 +16,7 @@ export interface CareSessionState {
 /** A widget or Live Activity tap the extension queued and hasn't had confirmed. The JS outbox never sends these. */
 export interface PendingCareTap {
   id: string;
-  kind: "log" | "feed_action" | "session_action";
+  kind: "log" | "feed_action" | "session_action" | "undo";
   record_id?: string;
   body: Record<string, unknown>;
   created_at: string;

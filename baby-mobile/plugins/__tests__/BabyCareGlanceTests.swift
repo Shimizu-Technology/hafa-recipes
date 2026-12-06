@@ -355,6 +355,36 @@ struct BabyCareGlanceTests {
       let session = try care.state().session!
       try care.publishFetched(glanceSnapshot(asOf: "2026-12-06T03:20:00Z", stage: nil), identity: session.identity, tokenVersion: session.tokenVersion)
       try check(try care.state().snapshot?.stage == "expecting" && care.state().snapshot?.pregnancy?.week == 39, "an old API's fetch keeps the stage")
+      // A contraction exactly two hours before the entry is still the session (contractions.ts `sessionGap`, inclusive).
+      let edge = try store("expecting-two-hours", glanceSnapshot(stage: "expecting", extra: pregnancy + #","contractions":{"count":2,"last_at":"2026-12-06T01:12:00Z"}"#))
+      guard case .expecting(let twoHours) = BabyCareTimeline.content(at: at("2026-12-06T03:12:00Z"), state: try edge.state(), pending: []),
+        case .expecting(let past) = BabyCareTimeline.content(at: at("2026-12-06T03:12:01Z"), state: try edge.state(), pending: []) else {
+        return try check(false, "expecting at two hours")
+      }
+      try check(BabyCareWords.contractions(twoHours) == "Contractions · last 2h ago" && past.contractions == nil, "two hours on the dot is still the session")
+      // Stale (the old API's fetch above was as of 3:20): VoiceOver says "as of", as the rows it reads do.
+      guard case .expecting(let stale) = BabyCareTimeline.content(at: at("2026-12-06T03:51:00Z"), state: try care.state(), pending: []) else {
+        return try check(false, "expecting stale")
+      }
+      let staleSpoken = BabyCareWords.spokenExpecting(stale, timeZone: utc, locale: english).replacingOccurrences(of: "\u{202F}", with: " ")
+      try check(staleSpoken.hasSuffix(" ago. As of 3:20 AM."), "stale VoiceOver says as of: \(staleSpoken)")
+      // 44 weeks 6 days with no birth date is still expecting; the profile's next midnight, the app needs the birth date.
+      let late = try store("expecting-late", glanceSnapshot(stage: "expecting", extra: #","pregnancy":{"due_date":"2026-11-02","week":44,"day":6,"days_to_go":-34}"#))
+      guard case .expecting(let last) = BabyCareTimeline.content(at: at("2026-12-06T13:59:59Z"), state: try late.state(), pending: []) else {
+        return try check(false, "44w 6d")
+      }
+      try check(last.week == 44 && last.day == 6 && BabyCareTimeline.latestPregnancyDays == 314, "44w 6d is still expecting")
+      try check(BabyCareTimeline.content(at: at("2026-12-06T14:00:00Z"), state: try late.state(), pending: []) == .addDates("Add the birth date in Håfa Baby"),
+                "past it at the profile's midnight: add the birth date")
+      // Havana skips midnight on 2026-03-08 (its day starts at 01:00, 23 hours before the next): still one day to go.
+      let havana = String(data: glanceSnapshot(asOf: "2026-03-08T15:00:00Z", confirmed: "2026-03-08T15:00:00Z", stage: "expecting",
+                                               extra: #","pregnancy":{"due_date":"2026-03-09","week":39,"day":6,"days_to_go":1}"#), encoding: .utf8)!
+        .replacingOccurrences(of: "Pacific/Guam", with: "America/Havana")
+      let skipped = try store("expecting-havana", Data(havana.utf8))
+      guard case .expecting(let dst) = BabyCareTimeline.content(at: at("2026-03-08T16:00:00Z"), state: try skipped.state(), pending: []) else {
+        return try check(false, "expecting in Havana")
+      }
+      try check(dst.daysToGo == 1 && dst.week == 39 && dst.day == 6, "a day that skips midnight is still a day (\(dst.week)w \(dst.day)d, \(dst.daysToGo))")
       // The birth date added: the next publish switches it to care.
       try care.publish(glanceSnapshot(asOf: "2026-12-06T03:25:00Z"), owner: "leon", installation: "install-1")
       guard case .glance = BabyCareTimeline.content(at: at("2026-12-06T03:26:00Z"), state: try care.state(), pending: []) else {
@@ -410,27 +440,124 @@ struct BabyCareGlanceTests {
       }
       try check(afterSent.dirty == 2, "an undone diaper isn't counted from an older snapshot")
       // In flight (held by a sender): an undo is queued behind it, never in front.
-      guard let flying = try care.enqueueDiaper(type: "both", now: Date()), case .object(let flyingBody) = flying.body,
+      guard let flying = try care.enqueueDiaper(type: "both", now: tapped.addingTimeInterval(60)), case .object(let flyingBody) = flying.body,
         case .string(let flyingId)? = flyingBody["id"] else { return try check(false, "third log") }
       guard case .tap(let claimed, _, _) = try care.claimNext(claim: "sender", now: .now()) else { return try check(false, "claimed") }
       try check(claimed.kind == .undo, "the earlier undo goes first, in order")
       try care.complete(claimed.id)
       guard case .tap(let held, _, _) = try care.claimNext(claim: "sender", now: .now()) else { return try check(false, "claimed log") }
-      try check(held.id == flying.id && care.undoDiaper(recordId: flyingId) == .queued, "in flight: queued, not removed")
+      let counted = try glance(care, at: tapped.addingTimeInterval(62))!
+      try check(held.id == flying.id && care.undoDiaper(recordId: flyingId, now: tapped.addingTimeInterval(63)) == .queued, "in flight: queued, not removed")
       try check(try care.pending().map(\.kind) == [.log, .undo], "behind the log")
+      let dropped = try glance(care, at: tapped.addingTimeInterval(64))!
+      try check(counted.wet == dropped.wet + 1 && counted.dirty == dropped.dirty + 1, "the count drops at once, with its log still queued")
+    }
+
+    do {
+      // The API refused the undo (too late, or changed in the app): the diaper counts again, and the widget says so.
+      let care = try store("undo-refused")
+      let tapped = at("2026-12-06T03:20:00Z")
+      guard let tap = try care.enqueueDiaper(type: "wet", now: tapped), let record = tap.clientId else { return try check(false, "logged") }
+      try care.complete(tap.id)
+      try check(try care.undoDiaper(recordId: record, now: tapped.addingTimeInterval(3)) == .queued, "queued")
+      try check(try glance(care, at: tapped.addingTimeInterval(4))!.wet == 2, "uncounted while it waits")
+      // The sender drops a 409 (flushPending); at a fixed time here, so the widget's day and access stay this test's.
+      let refusedAt = tapped.addingTimeInterval(6)
+      try care.drop(try care.pending()[0].id, error: "Something changed in Håfa Baby. Open it to check.", now: refusedAt)
+      try check(try care.pending().isEmpty && care.state().recentLogs!.first { $0.recordId == record }!.refusedAt.flatMap(BabyCareShared.instant) == refusedAt,
+                "the undo is dropped, and when is kept")
+      let back = try glance(care, at: refusedAt.addingTimeInterval(1))!
+      try check(back.wet == 3 && back.undo == nil, "it counts again, and Undo doesn't come back")
+      try check(BabyCareWords.note(back) == "Too late to undo. Fix it in the app.", "the widget says it was too late")
+      try check(BabyCareTimeline.entryDates(from: refusedAt, state: try care.state()).contains(refusedAt.addingTimeInterval(60)), "an entry where the note goes")
+      try check(try glance(care, at: refusedAt.addingTimeInterval(60))!.note == nil, "gone after a minute")
+      try check(try care.undoDiaper(recordId: record, now: tapped.addingTimeInterval(5)) == .nothing, "refused once: not offered again")
+    }
+
+    do {
+      // Undo, then the same type again at once: a new diaper, not a double tap. Either way she took the first back.
+      let care = try store("undo-again")
+      let tapped = at("2026-12-06T03:20:00Z")
+      guard let first = try care.enqueueDiaper(type: "wet", now: tapped), let firstId = first.clientId else { return try check(false, "logged") }
+      _ = try care.undoDiaper(recordId: firstId, now: tapped.addingTimeInterval(1))
+      guard let second = try care.enqueueDiaper(type: "wet", now: tapped.addingTimeInterval(2)), let secondId = second.clientId else {
+        return try check(false, "a wet after an undone wet goes in")
+      }
+      try care.complete(second.id)
+      try check(try care.undoDiaper(recordId: secondId, now: tapped.addingTimeInterval(3)) == .queued, "sent, then undone")
+      try check(try care.enqueueDiaper(type: "wet", now: tapped.addingTimeInterval(4)) != nil, "and again after a sent one's undo")
+      try check(try care.enqueueDiaper(type: "wet", now: tapped.addingTimeInterval(5)) == nil, "a real double tap is still one diaper")
+    }
+
+    do {
+      // Undo reaches back 15 minutes, like the API (care_widget.UNDO_WINDOW): 14:59 yes, 15:00 no.
+      let care = try store("undo-reach")
+      let tapped = at("2026-12-06T03:20:00Z")
+      guard let old = try care.enqueueDiaper(type: "wet", now: tapped), let oldId = old.clientId,
+        let young = try care.enqueueDiaper(type: "dirty", now: tapped.addingTimeInterval(1)), let youngId = young.clientId else { return try check(false, "logged") }
+      try check(try care.undoDiaper(recordId: oldId, now: tapped.addingTimeInterval(900)) == .nothing, "15:00: too late")
+      try check(try care.undoDiaper(recordId: youngId, now: tapped.addingTimeInterval(1 + 899)) == .removed, "14:59: taken back")
+      // The token refused: nothing is undone or queued, and the widget says to reconnect.
+      guard let refusedTap = try care.enqueueDiaper(type: "both", now: tapped.addingTimeInterval(10)), let refusedId = refusedTap.clientId else {
+        return try check(false, "third")
+      }
+      try care.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
+      do { _ = try care.undoDiaper(recordId: refusedId, now: tapped.addingTimeInterval(12)); try check(false, "refused token: no undo") }
+      catch BabyCareError.reconnectRequired { count += 1 }
+      try check(try care.pending().count == 2 && !care.state().recentLogs!.first { $0.recordId == refusedId }!.undone, "nothing undone")
+    }
+
+    do {
+      // The widget's recent diapers belong to the session and its baby, and survive a token renewal.
+      let care = try store("undo-scope")
+      let tapped = at("2026-12-06T03:20:00Z")
+      guard let tap = try care.enqueueDiaper(type: "wet", now: tapped), let record = tap.clientId else { return try check(false, "logged") }
+      try care.configure(token: "hfbc_v1.one.renewed", apiBaseURL: "https://api.example.test", snapshot: glanceSnapshot(), owner: "leon", installation: "install-1")
+      try check(try glance(care, at: tapped.addingTimeInterval(2))!.undo?.recordId == record, "a renewal keeps Undo")
+      // Another baby on the same account: not this one's to show or undo.
+      let other = String(data: glanceSnapshot(), encoding: .utf8)!.replacingOccurrences(of: "child-a", with: "child-b")
+      try care.configure(token: "hfbc_v1.one.renewed", apiBaseURL: "https://api.example.test", snapshot: Data(other.utf8), owner: "leon", installation: "install-1")
+      try check(try glance(care, at: tapped.addingTimeInterval(3))!.undo == nil, "another baby's widget doesn't offer it")
+      try check(try care.undoDiaper(recordId: record, now: tapped.addingTimeInterval(4)) == .nothing, "nor undo it")
+      // Another account: gone.
+      try care.configure(token: "hfbc_v1.bee.secret", apiBaseURL: "https://api.example.test", snapshot: glanceSnapshot(), owner: "bee", installation: "install-1")
+      try check(try care.state().recentLogs == nil, "another account starts with none")
     }
 
     do {
       // A tap redraws at once: the redraw waits at most a second for the network, and a slower send redraws when done.
-      let fast = await BabyCareTimeline.settle(within: 1, { try? await Task.sleep(nanoseconds: 50_000_000) }, later: {})
+      let fast = await BabyCareTimeline.settle(within: 1, { try? await Task.sleep(nanoseconds: 50_000_000); return true }, later: {})
       try check(fast, "a quick send is waited for")
       let redrawn = Flag()
       let started = Date()
-      let slow = await BabyCareTimeline.settle(within: 0.3, { try? await Task.sleep(nanoseconds: 900_000_000) }, later: { redrawn.set() })
+      let slow = await BabyCareTimeline.settle(within: 0.3, { try? await Task.sleep(nanoseconds: 900_000_000); return true }, later: { redrawn.set() })
       let waited = Date().timeIntervalSince(started)
       try check(!slow && waited < 0.6, "a slow send isn't waited for (\(waited)s)")
       try await Task.sleep(nanoseconds: 900_000_000)
       try check(redrawn.isSet, "and redraws when it finishes")
+      // A slow failure changed nothing: no reload, or WidgetKit's budget would go on reloading it. Through the real
+      // refresh: the tap's send and the fetch both time out after the redraw.
+      let failing = try store("slow-failure")
+      try failing.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z"))
+      let client = BabyCareSyncClient(store: failing, transport: { _ in
+        try await Task.sleep(nanoseconds: 300_000_000)
+        throw URLError(.timedOut)
+      })
+      let reloaded = Flag()
+      let waitedFor = await BabyCareTimeline.settle(within: 0.1, { await client.refresh() }, later: { reloaded.set() })
+      try check(!waitedFor, "not waited for")
+      try await Task.sleep(nanoseconds: 1_000_000_000)
+      try check(!reloaded.isSet && failing.pending().count == 1, "a slow failure doesn't reload the timeline")
+      // A slow send that went through does.
+      let sending = BabyCareSyncClient(store: failing, transport: { request in
+        try await Task.sleep(nanoseconds: 300_000_000)
+        if request.httpMethod == "GET" { throw URLError(.timedOut) }
+        return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!)
+      })
+      let sent = Flag()
+      _ = await BabyCareTimeline.settle(within: 0.1, { await sending.refresh() }, later: { sent.set() })
+      try await Task.sleep(nanoseconds: 1_000_000_000)
+      try check(sent.isSet && failing.pending().isEmpty, "a slow send that went through redraws")
       // What a tap costs before the redraw: queueing it and working out the entry, on this Mac.
       let care = try store("timing")
       var times: [Double] = []

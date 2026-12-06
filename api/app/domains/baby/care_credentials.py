@@ -41,7 +41,7 @@ CREDENTIAL_TTL = timedelta(days=30)
 LAST_USED_INTERVAL = timedelta(minutes=15)
 MAX_INSTALLATIONS_PER_USER = 5
 # Each scope and the record kinds it reaches. Nothing here reads Journal, Library or Ask. The only delete is the
-# widget's Undo (care:log): an unedited diaper the same person logged from the widget minutes ago.
+# widget's Undo (care:log): an unedited diaper the same person logged from the widget under 15 minutes ago.
 CARE_SCOPES = {
     # Contractions for the expecting widget's "Contractions · last 2m ago": their times only.
     "care:read_glance": frozenset({"feeding", "diaper", "sleep", "contraction"}),

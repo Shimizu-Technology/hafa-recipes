@@ -40,10 +40,10 @@ struct BabyCareProvider: TimelineProvider {
       let store = BabyCareStore.shared
       // Waiting taps go first, then a fresh snapshot, when the one on disk is old. The app's publish reloads us too, and
       // a fetch right after it would only spend the refresh budget. The redraw waits at most a second for the network
-      // (#938: a tap must show at once); a slower send carries on and redraws when it's done.
+      // (#938: a tap must show at once); a slower send carries on and redraws when it's done, if it changed anything.
       if BabyCareTimeline.needsFetch(try? store.state(), pending: (try? store.pending()) ?? [], now: Date()) {
         _ = await BabyCareTimeline.settle(within: BabyCareTimeline.redrawWait, {
-          _ = await BabyCareSyncClient.shared.refreshSnapshot()
+          await BabyCareSyncClient.shared.refresh()
         }, later: {
           WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
         })
@@ -161,33 +161,30 @@ private struct GlanceText: View {
           .accessibilityLabel(BabyCareWords.spokenCounts(glance))
       }
       Spacer(minLength: 0)
-      // Just logged from here: the medium widget offers Undo for about ten seconds, in place of the status line.
-      if showCounts, let undo = glance.undo {
-        UndoRow(log: undo)
-      } else {
-        StatusText(glance: glance)
-      }
+      StatusText(glance: glance)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 }
 
-/// "Wet logged · Undo": a big Undo, since a wrong tap at 3 a.m. should be one tap to fix.
-private struct UndoRow: View {
+/// "Wet logged" over a big Undo, in place of the diaper and feed buttons for about ten seconds after a tap: a wrong tap
+/// at 3 a.m. should be one tap to fix, and the button area has room for "Wet and dirty logged" on an SE.
+private struct UndoPanel: View {
   let log: BabyCareRecentLog
 
   var body: some View {
-    HStack(spacing: 8) {
+    VStack(spacing: 8) {
       Text(BabyCareWords.logged(log))
-        .font(.subheadline.weight(.semibold))
+        .font(.headline)
         .foregroundStyle(BabyCarePalette.text)
-        .lineLimit(1)
+        .multilineTextAlignment(.center)
+        .lineLimit(2)
         .minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       Button(intent: UndoDiaperIntent(recordId: log.recordId)) {
-        ButtonFace(title: "Undo", strong: false)
+        ButtonFace(title: "Undo", strong: true)
       }
       .buttonStyle(.plain)
-      .frame(maxWidth: 76)
       .accessibilityLabel(BabyCareWords.spokenUndo(log))
     }
   }
@@ -344,14 +341,21 @@ private struct MediumView: View {
   var body: some View {
     HStack(spacing: 12) {
       GlanceText(glance: glance, showCounts: true)
-      Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-        GridRow {
-          DiaperButton(type: .wet, title: "Wet", spoken: "Log a wet diaper")
-          DiaperButton(type: .dirty, title: "Dirty", spoken: "Log a dirty diaper")
-        }
-        GridRow {
-          DiaperButton(type: .both, title: "Both", spoken: "Log a wet and dirty diaper")
-          StartFeedButton()
+      Group {
+        // Just logged from here: "Wet logged" and Undo, for about ten seconds.
+        if let undo = glance.undo {
+          UndoPanel(log: undo)
+        } else {
+          Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+            GridRow {
+              DiaperButton(type: .wet, title: "Wet", spoken: "Log a wet diaper")
+              DiaperButton(type: .dirty, title: "Dirty", spoken: "Log a dirty diaper")
+            }
+            GridRow {
+              DiaperButton(type: .both, title: "Both", spoken: "Log a wet and dirty diaper")
+              StartFeedButton()
+            }
+          }
         }
       }
       .frame(maxWidth: 168)

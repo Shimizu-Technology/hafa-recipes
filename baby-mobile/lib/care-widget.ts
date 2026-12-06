@@ -159,7 +159,7 @@ export const careTapCount = (owner: string): number | null => {
 };
 
 
-/** "Wet diaper", "Feed started", "Switched sides": what a queued widget tap was, without its details. */
+/** "Wet diaper", "Feed started", "Switched sides", "Undo diaper": what a queued widget tap was, without its details. */
 export function careTapLabel(tap: Pick<PendingCareTap, "kind" | "body">) {
   const body = tap.body as { kind?: string; data?: { type?: string }; action?: string };
   if (tap.kind === "log") {
@@ -168,6 +168,7 @@ export function careTapLabel(tap: Pick<PendingCareTap, "kind" | "body">) {
     return type === "both" ? "Wet and dirty diaper" : type === "dirty" ? "Dirty diaper" : "Wet diaper";
   }
   if (tap.kind === "feed_action") return body.action === "switch" ? "Switched sides" : "Feed finished";
+  if (tap.kind === "undo") return "Undo diaper";
   return "Timer tap";
 }
 

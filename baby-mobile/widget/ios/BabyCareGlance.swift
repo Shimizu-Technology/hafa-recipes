@@ -30,6 +30,8 @@ struct BabyCareGlance: Equatable {
   enum Note: Equatable {
     case waiting
     case reconnect
+    /// The API refused an Undo: the diaper is still logged.
+    case tooLate
   }
 
   var date: Date
@@ -64,9 +66,14 @@ enum BabyCareTimeline {
     // Access nobody has confirmed within a day (or a confirmation that's missing or unreadable) shows only "Open Håfa Baby".
     guard let state, let snapshot = state.snapshot, snapshot.signedIn, let asOf = instant(snapshot.asOf),
       BabyCareShared.accessFresh(snapshot, at: date) else { return .openApp }
-    // Only this session's taps for this baby: another account's, or one from before a sign-out, never shows here.
+    // Only this session's taps and recent logs for this baby: another account's, or one from before a sign-out, never
+    // shows here.
     let mine = pending.filter { $0.identity == state.session?.identity && $0.binding == snapshot.binding }
-    let note: BabyCareGlance.Note? = state.requiresReconnect ? .reconnect : mine.isEmpty ? nil : .waiting
+    let logs = BabyCareStore.logs(state, state.session)
+    let tooLate = logs.contains { log in
+      log.refusedAt.flatMap(instant).map { date.timeIntervalSince($0) >= 0 && date.timeIntervalSince($0) < BabyCareShared.tooLateShown } == true
+    }
+    let note: BabyCareGlance.Note? = state.requiresReconnect ? .reconnect : tooLate ? .tooLate : mine.isEmpty ? nil : .waiting
     let staleSince = date.timeIntervalSince(asOf) > staleAfter ? asOf : nil, label = snapshot.showChildName ? snapshot.childLabel : ""
     // #938: the widget follows the stage. A snapshot that doesn't say (from before stages) waits for the app.
     switch snapshot.stage {
@@ -78,10 +85,10 @@ enum BabyCareTimeline {
     default: return .openApp
     }
     let feed = snapshot.running.first { $0.kind == "feeding" }
-    let undone = (state.recentLogs ?? []).filter(\.undone)
-    let (wet, dirty) = diaperCounts(at: date, snapshot: snapshot, pending: mine, undone: undone)
-    let undo = (state.recentLogs ?? []).last { log in
-      !log.undone && instant(log.at).map { date.timeIntervalSince($0) >= 0 && date.timeIntervalSince($0) < BabyCareShared.undoShown } == true
+    let (wet, dirty) = diaperCounts(at: date, snapshot: snapshot, pending: mine, undone: logs.filter(\.undone))
+    let undo = logs.last { log in
+      !log.undone && log.refusedAt == nil
+        && instant(log.at).map { date.timeIntervalSince($0) >= 0 && date.timeIntervalSince($0) < BabyCareShared.undoShown } == true
     }
     return .glance(BabyCareGlance(
       date: date,
@@ -99,16 +106,18 @@ enum BabyCareTimeline {
     ))
   }
 
-  /// The pregnancy on the profile's calendar at `date`, so the week, day and days to go turn over at its midnight. Past
-  /// 44 weeks 6 days with no birth date, the app needs the birth date.
+  /// Past 44 weeks 6 days with no birth date, the app needs the birth date (care_glance.py `LATEST_PREGNANCY_DAYS`).
+  static let latestPregnancyDays = 44 * 7 + 6
+
+  /// The pregnancy on the profile's calendar at `date`, so the week, day and days to go turn over at its midnight.
   static func expecting(at date: Date, snapshot: BabyCareSnapshot, staleSince: Date?, note: BabyCareGlance.Note?, label: String) -> BabyCareContent {
-    guard let pregnancy = snapshot.pregnancy, let due = dueDay(pregnancy.dueDate, snapshot: snapshot) else {
+    guard let pregnancy = snapshot.pregnancy, let due = calendarDate(pregnancy.dueDate) else {
       return .addDates("Add a due date or birth date in Håfa Baby")
     }
-    let calendar = calendar(for: snapshot), today = calendar.startOfDay(for: date)
-    let daysToGo = calendar.dateComponents([.day], from: today, to: due).day ?? pregnancy.daysToGo
+    let today = calendar(for: snapshot).dateComponents([.year, .month, .day], from: date)
+    let daysToGo = days(from: today, to: due) ?? pregnancy.daysToGo
     let days = 280 - daysToGo
-    if days > 44 * 7 + 6 { return .addDates("Add the birth date in Håfa Baby") }
+    if days > latestPregnancyDays { return .addDates("Add the birth date in Håfa Baby") }
     let done = max(0, days)
     let last = snapshot.contractions.flatMap { instant($0.lastAt) }
     let going = last.map { date.timeIntervalSince($0) <= contractionSession } ?? false
@@ -120,24 +129,33 @@ enum BabyCareTimeline {
   /// Over 2 hours from one contraction's start to the next, a new session (contractions.ts `sessionGap`).
   static let contractionSession: TimeInterval = 2 * 60 * 60
 
-  /// The due date's day, at its start on the profile's calendar.
-  static func dueDay(_ text: String, snapshot: BabyCareSnapshot) -> Date? {
+  /// "2026-12-10" as a calendar date: no time, no zone.
+  static func calendarDate(_ text: String) -> DateComponents? {
     let parts = text.split(separator: "-").compactMap { Int($0) }
     guard parts.count == 3 else { return nil }
-    return calendar(for: snapshot).date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    return DateComponents(year: parts[0], month: parts[1], day: parts[2])
   }
 
+  /// Days from one calendar date to another, counted on the dates themselves. Never the instants their days start at:
+  /// where midnight is skipped (Havana's DST starts at 00:00), that day starts at 01:00, 23 hours before the next.
+  static func days(from start: DateComponents, to end: DateComponents) -> Int? {
+    var utc = Calendar(identifier: .gregorian)
+    utc.timeZone = TimeZone(identifier: "UTC")!
+    guard let from = utc.date(from: DateComponents(year: start.year, month: start.month, day: start.day)),
+      let to = utc.date(from: DateComponents(year: end.year, month: end.month, day: end.day)) else { return nil }
+    return utc.dateComponents([.day], from: from, to: to).day
+  }
 
   /// Wet and dirty for the profile's day that holds `date`. A both counts once in each. Taps still queued count until a
   /// snapshot has them, so a Wet tapped offline shows at once and isn't counted twice once it's sent.
   static func diaperCounts(at date: Date, snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap],
                            undone: [BabyCareRecentLog] = []) -> (wet: Int, dirty: Int) {
     let (start, end) = day(containing: date, snapshot: snapshot)
-    // One she took back with Undo isn't counted, even from a snapshot fetched before the API heard the undo.
-    let gone = undone.compactMap { log in instant(log.at).map { ($0, log.type) } }
-    var diapers = snapshot.today.diapers.compactMap { diaper in instant(diaper.at).map { ($0, diaper.type ?? "") } }
-      .filter { shown in !gone.contains { $0.1 == shown.1 && abs($0.0.timeIntervalSince(shown.0)) < 1 } }
-    for tap in pending {
+    // One she took back with Undo isn't counted: not from a snapshot fetched before the API heard the undo, and not
+    // while its log is still queued behind a sender that had it in flight.
+    var diapers = snapshot.today.diapers.filter { diaper in !undone.contains { $0.matches(diaper) } }
+      .compactMap { diaper in instant(diaper.at).map { ($0, diaper.type ?? "") } }
+    for tap in pending where !undone.contains(where: { $0.recordId == tap.clientId }) {
       guard let diaper = tap.diaper, let type = diaper.type, let when = instant(diaper.at) else { continue }
       if !diapers.contains(where: { $0.1 == type && abs($0.0.timeIntervalSince(when)) < 1 }) { diapers.append((when, type)) }
     }
@@ -175,7 +193,10 @@ enum BabyCareTimeline {
       if let confirmed = snapshot.accessConfirmedAt.flatMap(instant) { dates.insert(confirmed.addingTimeInterval(BabyCareShared.accessLapse + 1)) }
       if let midnight = instant(snapshot.nextMidnight) { dates.insert(midnight) }
       // Undo goes when its time is up; a contraction session's line when it lapses.
-      for log in state.recentLogs ?? [] { if let at = instant(log.at) { dates.insert(at.addingTimeInterval(BabyCareShared.undoShown)) } }
+      for log in state.recentLogs ?? [] {
+        if let at = instant(log.at) { dates.insert(at.addingTimeInterval(BabyCareShared.undoShown)) }
+        if let refused = log.refusedAt.flatMap(instant) { dates.insert(refused.addingTimeInterval(BabyCareShared.tooLateShown)) }
+      }
       if let last = snapshot.contractions.flatMap({ instant($0.lastAt) }) { dates.insert(last.addingTimeInterval(contractionSession + 1)) }
       let (_, end) = day(containing: now, snapshot: snapshot)
       dates.insert(end)
@@ -201,9 +222,10 @@ enum BabyCareTimeline {
   /// How long a redraw waits for the network after a tap (#938): long enough for a quick send, short enough to feel instant.
   static let redrawWait: TimeInterval = 1
 
-  /// Runs `work` and waits for it at most `limit`. A slower one carries on, and `later` runs when it finishes (the widget
-  /// redraws then). True if it finished in time.
-  static func settle(within limit: TimeInterval, _ work: @escaping @Sendable () async -> Void,
+  /// Runs `work` and waits for it at most `limit`. A slower one carries on, and `later` runs when it finishes, only if it
+  /// says something changed (the widget redraws then): a slow failure doesn't reload the timeline. True if it finished
+  /// in time.
+  static func settle(within limit: TimeInterval, _ work: @escaping @Sendable () async -> Bool,
                      later: @escaping @Sendable () -> Void) async -> Bool {
     final class Once: @unchecked Sendable {
       private let lock = NSLock()
@@ -213,8 +235,8 @@ enum BabyCareTimeline {
     let once = Once()
     return await withCheckedContinuation { continuation in
       Task {
-        await work()
-        if once.claim() { continuation.resume(returning: true) } else { later() }
+        let changed = await work()
+        if once.claim() { continuation.resume(returning: true) } else if changed { later() }
       }
       Task {
         try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
@@ -322,6 +344,7 @@ enum BabyCareWords {
     switch value {
     case .reconnect: return "Open Håfa Baby to reconnect"
     case .waiting: return "Waiting to sync"
+    case .tooLate: return "Too late to undo. Fix it in the app."
     case nil: return nil
     }
   }
@@ -347,13 +370,14 @@ enum BabyCareWords {
     return "Contractions · last \(ago == "just now" ? "just now" : "\(ago) ago")"
   }
 
-  /// What VoiceOver reads for the pregnancy.
-  static func spokenExpecting(_ expecting: BabyCareExpecting) -> String {
+  /// What VoiceOver reads for the pregnancy, with "as of" once it's stale.
+  static func spokenExpecting(_ expecting: BabyCareExpecting, timeZone: TimeZone = .current, locale: Locale = .current) -> String {
     let name = expecting.childLabel.isEmpty ? "" : "\(expecting.childLabel). "
     var words = "\(name)Week \(expecting.week), day \(expecting.day). \(daysToGo(expecting))."
     if let count = expecting.contractions, let last = expecting.lastContraction {
       words += " \(count) contraction\(count == 1 ? "" : "s") this session, the last \(spokenElapsed(from: last, to: expecting.date))."
     }
+    if let asOf = asOf(expecting.staleSince, at: expecting.date, timeZone: timeZone, locale: locale) { words += " \(asOf.prefix(1).uppercased())\(asOf.dropFirst())." }
     return words
   }
 
