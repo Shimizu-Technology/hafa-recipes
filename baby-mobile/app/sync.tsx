@@ -1,5 +1,6 @@
 import { WaitingShares } from "@/components/waiting-shares";
 import { WidgetTaps } from "@/components/widget-taps";
+import { careTapCount } from "@/lib/care-widget";
 import { useState } from "react";
 import { Alert } from "react-native";
 import * as Crypto from "expo-crypto";
@@ -29,7 +30,8 @@ export function rebase(row: Mutation, saved: BabyRecord): Mutation {
   return { ...retryMutation(row), record: { ...row.record, revision } };
 }
 export default function Sync() {
-  const b = useBaby(),
+  // "Everything is caught up" only when no widget tap waits either (null: the queue couldn't be checked).
+  const b = useBaby(), widgetTaps = careTapCount(b.owner),
     toast = useToast(),
     [error, setError] = useState(""),
     [remote, setRemote] = useState<Record<string, BabyRecord>>({}),
@@ -322,7 +324,7 @@ export default function Sync() {
             </Card>
           ))}
         </Section>
-      ) : !b.state.heldDrafts?.length ? (
+      ) : !b.state.heldDrafts?.length && widgetTaps === 0 ? (
         <Empty
           icon="cloud-done-outline"
           title="Everything is caught up."

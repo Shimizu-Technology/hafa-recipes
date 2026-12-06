@@ -1,6 +1,8 @@
 import React from "react";
 vi.mock("@/components/waiting-shares", () => ({ WaitingShares: "WaitingShares" }));
 vi.mock("@/components/widget-taps", () => ({ WidgetTaps: "WidgetTaps" }));
+const care = vi.hoisted(() => ({ taps: 0 as number | null }));
+vi.mock("@/lib/care-widget", () => ({ careTapCount: () => care.taps }));
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
@@ -429,5 +431,24 @@ describe("#920: what Sync copies or exports of a family's", () => {
     await render();
     expect(titles().filter((title) => !["Sync now", "Export a private device text backup"].includes(title)))
       .toEqual(["Discard this queued change"]);
+  });
+});
+
+describe("the all-clear", () => {
+  const empties = () => renderer!.root.findAll((n) => String(n.type) === "Empty").map((n) => n.props.title);
+  afterEach(() => { care.taps = 0; });
+  it("says everything is caught up only when no widget tap waits either", async () => {
+    setup([]);
+    await act(async () => { renderer = create(<Sync />); });
+    expect(empties()).toEqual(["Everything is caught up."]);
+    await act(async () => renderer!.unmount());
+    care.taps = 1;
+    await act(async () => { renderer = create(<Sync />); });
+    expect(empties()).toEqual([]);
+    await act(async () => renderer!.unmount());
+    // A queue that couldn't be checked isn't "caught up" either.
+    care.taps = null;
+    await act(async () => { renderer = create(<Sync />); });
+    expect(empties()).toEqual([]);
   });
 });

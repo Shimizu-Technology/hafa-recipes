@@ -15,16 +15,23 @@ final class FileTokens: BabyCareTokenStore {
 
 /// A server that logs every request it gets, across processes, and answers with `status`. It's idempotent by the body's
 /// `id` as the API is, so the effects are the distinct IDs it has logged.
-func fakeServer(_ root: URL, status: Int = 200, delay: useconds_t = 0) -> BabyCareSyncClient.Transport {
+func fakeServer(_ root: URL, status: Int = 200, delay: useconds_t = 0, strictFeeds: Bool = false) -> BabyCareSyncClient.Transport {
   let log = root.appendingPathComponent("server-log").path
   return { request in
     if delay > 0 { usleep(delay) }
     let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-    let line = "\(request.httpMethod ?? "") \(request.url?.path ?? "") \(body?["id"] as? String ?? "-") \(request.value(forHTTPHeaderField: "Authorization") ?? "")\n"
+    let path = request.url?.path ?? ""
+    // As the API: a feed tap (FeedTapInput, by action_id) for a record it hasn't created is refused.
+    var answer = status
+    if strictFeeds, path.hasSuffix("/feed-action") {
+      let record = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
+      if !serverLog(root).contains(where: { $0.hasPrefix("POST /api/v1/baby/care/records \(record) ") }) { answer = 409 }
+    }
+    let line = "\(request.httpMethod ?? "") \(path) \(body?["id"] as? String ?? body?["action_id"] as? String ?? "-") \(request.value(forHTTPHeaderField: "Authorization") ?? "")\n"
     let descriptor = open(log, O_CREAT | O_WRONLY | O_APPEND, S_IRUSR | S_IWUSR)
     _ = line.withCString { write(descriptor, $0, strlen($0)) }
     close(descriptor)
-    let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+    let response = HTTPURLResponse(url: request.url!, statusCode: answer, httpVersion: nil, headerFields: nil)!
     return (Data("{}".utf8), response)
   }
 }
@@ -63,7 +70,7 @@ struct BabyCareSharedTests {
       // A child process: the app or the extension, on the same App Group folder.
       let root = URL(fileURLWithPath: args[2]), store = BabyCareStore(directory: root, tokens: FileTokens(root))
       let delay: useconds_t = args[1] == "flush" ? 2000 : args[1] == "flush-slow" ? 1_500_000 : 0
-      let client = BabyCareSyncClient(store: store, transport: fakeServer(root, delay: delay))
+      let client = BabyCareSyncClient(store: store, transport: fakeServer(root, delay: delay, strictFeeds: args[1] == "flush-slow"))
       switch args[1] {
       case "enqueue":
         for _ in 0..<Int(args[3])! { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()) }
@@ -147,9 +154,18 @@ struct BabyCareSharedTests {
       }
       do { try store.publish(Data("{\"space_id\":\"space-a\"}".utf8), owner: owner, installation: installation); try check(false, "a malformed snapshot is refused") }
       catch BabyCareError.invalidSnapshot { count += 1 }
-      do { try store.configure(token: "t", apiBaseURL: "http://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation); try check(false, "plain HTTP is refused") }
+      do { try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "http://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation); try check(false, "plain HTTP is refused") }
       catch BabyCareError.invalidBaseURL { count += 1 }
-      try store.configure(token: "t", apiBaseURL: "http://192.168.1.20:8000", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "http://192.168.1.20:8000", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      // A value that isn't a care token never reaches the Keychain or the state file.
+      let before = try String(contentsOf: root.appendingPathComponent(BabyCareShared.stateFile), encoding: .utf8)
+      for bad in ["t", "hfbc_v1.only-two", "hfbc_v1..secret", "hfbc_v1.id.", "other_v1.id.secret", "hfbc_v1.a.b.c"] {
+        do { try store.configure(token: bad, apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation); try check(false, "\(bad) refused") }
+        catch BabyCareError.invalidToken { count += 1 }
+      }
+      try check(try FileTokens(root).read() == "hfbc_v1.one.secret" && String(contentsOf: root.appendingPathComponent(BabyCareShared.stateFile), encoding: .utf8) == before,
+                "nothing changed by a refused token")
+      try check(!before.contains("secret") && before.contains("\"credential\":\"one\""), "the state file holds the credential ID, never the secret")
       let (_, unconfigured) = try fixture("binding-none", configured: false)
       do { try unconfigured.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap without a token") }
       catch BabyCareError.wrongBinding { count += 1 }
@@ -162,7 +178,7 @@ struct BabyCareSharedTests {
       try check(try BabyCareStore(directory: root, tokens: FileTokens(root)).pending().map(\.id) == [tap.id], "another process sees the queued tap")
       let result = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending()
       try check(result == BabyCareFlushResult(sent: 1, dropped: 0, reconnect: false, remaining: 0), "sent and removed")
-      try check(serverLog(root) == ["POST /api/v1/baby/care/records/feed-1/feed-action - Bearer hfbc_v1.one.secret"], "to its care route with the token")
+      try check(serverLog(root) == ["POST /api/v1/baby/care/records/feed-1/feed-action a1 Bearer hfbc_v1.one.secret"], "to its care route with the token")
     }
 
     do {
@@ -226,20 +242,35 @@ struct BabyCareSharedTests {
     }
 
     do {
-      // A revoked token takes the token, the snapshot and that session's taps at once.
+      // A 401 (revoked, or expired while the phone was offline) takes the token and the snapshot, but keeps the taps:
+      // once the app renews for the same baby they go, in order, with the new token.
       let (root, store) = try fixture("revoked")
-      try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
-      try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("kept-1"))
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("kept-2"))
       let result = await BabyCareSyncClient(store: store, transport: fakeServer(root, status: 401)).flushPending()
       let state = try store.state()
       try check(result.reconnect && state.requiresReconnect && state.snapshot == nil, "reconnect, and no snapshot left")
-      try check(store.tokens.read() == nil && (try store.pending()).isEmpty, "no token, and that session's taps dropped")
+      try check(store.tokens.read() == nil && (try store.pending()).map(\.id).count == 2, "no token, and both taps kept")
       try check(serverLog(root).count == 1, "nothing more sent after the 401")
-      // A 403 is a role without the scope: the token isn't revoked.
+      try store.configure(token: "hfbc_v1.one.renewed", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      _ = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending()
+      try check(Array(serverLog(root).dropFirst()) == ["POST /api/v1/baby/care/records kept-1 Bearer hfbc_v1.one.renewed",
+                                                       "POST /api/v1/baby/care/records kept-2 Bearer hfbc_v1.one.renewed"], "renewed: both sent with the new token")
+      try check(try store.pending().isEmpty, "and removed")
+      // A 403 is a role without the scope: the token isn't revoked, and nothing is sent again until the app renews.
       let (root2, store2) = try fixture("forbidden")
-      try store2.enqueue(kind: .log, recordId: nil, body: diaperBody())
+      try store2.enqueue(kind: .log, recordId: nil, body: diaperBody("refused"))
       _ = await BabyCareSyncClient(store: store2, transport: fakeServer(root2, status: 403)).flushPending()
       try check(store2.tokens.read() != nil && (try store2.state().snapshot) != nil && store2.state().requiresReconnect, "403 keeps the token")
+      let again = await BabyCareSyncClient(store: store2, transport: fakeServer(root2)).flushPending()
+      try check(again.sent == 0 && again.reconnect && serverLog(root2).count == 1, "the refused tap isn't sent again")
+      let refreshed = await BabyCareSyncClient(store: store2, transport: { request in
+        (snapshotJSON(), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+      }).refreshSnapshot()
+      try check(refreshed && store2.state().requiresReconnect, "a snapshot read with the same token doesn't lift the refusal")
+      try store2.configure(token: "hfbc_v1.one.renewed", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      let drained = await BabyCareSyncClient(store: store2, transport: fakeServer(root2)).flushPending()
+      try check(drained.sent == 1, "a new token sends it")
       // A token renewed while the refused request was out is left alone.
       let (root3, store3) = try fixture("renewed")
       try store3.enqueue(kind: .log, recordId: nil, body: diaperBody())
@@ -255,16 +286,93 @@ struct BabyCareSharedTests {
       try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
       try store.configure(token: "hfbc_v1.two.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(space: "space-b"), owner: owner, installation: installation)
       try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
-      try check(try store.purge(spaceId: "space-a", keepGeneration: nil) == 1, "space A's tap dropped")
+      try check(try store.purge(spaceId: "space-a", keepGeneration: nil, owner: "someone-else") == 0, "another account's purge touches none of these")
+      try check(try store.purge(spaceId: "space-a", keepGeneration: nil, owner: owner) == 1, "space A's tap dropped")
       try check(try store.pending().map(\.spaceId) == ["space-b"] && store.tokens.read() != nil && (try store.state().snapshot) != nil,
                 "space B's tap, token and snapshot stay")
       try store.configure(token: "hfbc_v1.three.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(space: "space-b", generation: 2), owner: owner, installation: installation)
       try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
-      try check(try store.purge(spaceId: "space-b", keepGeneration: 2) == 1, "the old generation's tap dropped")
+      try check(try store.purge(spaceId: "space-b", keepGeneration: 2, owner: owner) == 1, "the old generation's tap dropped")
       try check(try store.pending().map(\.generation) == [2] && store.tokens.read() != nil, "the live generation's tap and token stay")
-      try store.purge(spaceId: "space-b", keepGeneration: nil)
-      try check((try store.pending()).isEmpty && store.tokens.read() == nil && (try store.state()) == BabyCareState(), "everything for space B gone")
-      try check(!FileManager.default.fileExists(atPath: root.appendingPathComponent(BabyCareShared.stateFile).path), "the state file is removed")
+      let identity = try store.state().session!.identity
+      try store.purge(spaceId: "space-b", keepGeneration: nil, owner: owner)
+      try check((try store.pending()).isEmpty && store.tokens.read() == nil && (try store.state()) == BabyCareState(queueIdentity: identity),
+                "everything for space B gone; only who the queue belongs to stays")
+      _ = root
+    }
+
+    do {
+      // Space A's tap waits while the widget shows space B. B is lost and A is still held: A's tap keeps its queue
+      // identity, so configuring A again sends it rather than dropping it as another session's.
+      let (root, store) = try fixture("purge-keeps-queue")
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("space-a-tap"))
+      try store.configure(token: "hfbc_v1.two.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(space: "space-b"), owner: owner, installation: installation)
+      try store.purge(spaceId: "space-b", keepGeneration: nil, owner: owner)
+      try check(try store.pending().map(\.id).count == 1 && store.state().session == nil, "A's tap stays, B's session goes")
+      try store.configure(token: "hfbc_v1.three.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(space: "space-a"), owner: owner, installation: installation)
+      try check(try store.pending().count == 1, "configuring A again keeps it")
+      _ = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending()
+      try check(sentIDs(root) == ["space-a-tap"], "and sends it")
+      // Another account configuring is still a new queue: A's tap doesn't go with their token.
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("leon-tap"))
+      try store.purge(spaceId: "space-a", keepGeneration: 1, owner: owner)
+      try store.configure(token: "hfbc_v1.bee.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(space: "space-a"), owner: "bee", installation: installation)
+      try check(try store.pending().isEmpty, "another account retires the queue")
+    }
+
+    do {
+      // A baby removed from a space that's still here: the widget's token and snapshot go, other babies' taps stay.
+      let (_, store) = try fixture("drop-session")
+      try store.configure(token: "hfbc_v1.two.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(child: "child-b"), owner: owner, installation: installation)
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
+      try store.dropSession(owner: "someone-else")
+      try check(try store.state().session != nil, "only the session's own account drops it")
+      try store.dropSession(owner: owner)
+      let dropped = try store.state()
+      try check(dropped.session == nil && dropped.snapshot == nil && store.tokens.read() == nil && dropped.queueIdentity != nil, "snapshot and token gone")
+      try check(try store.pending().count == 1, "the queue stays")
+    }
+
+    do {
+      // Each account sees and discards only its own taps: after a sign-in as someone else, the previous account's never
+      // show or count.
+      let (root, store) = try fixture("scoped")
+      let leonTap = try store.enqueue(kind: .log, recordId: nil, body: diaperBody("leon"))
+      let file = root.appendingPathComponent(BabyCareShared.pendingFile)
+      try check(try store.pending(owner: owner).map(\.id) == [leonTap.id] && store.pending(owner: "bee").isEmpty, "only Leon's taps for Leon")
+      try check(try store.discard([leonTap.id], owner: "bee") == 0 && store.pending().count == 1, "Bee can't discard Leon's tap")
+      // A queue that can't be read is an error, never an empty list.
+      try FileManager.default.removeItem(at: root)
+      try "not a folder".write(to: root, atomically: true, encoding: .utf8)
+      do { _ = try store.pending(owner: owner); try check(false, "an unreadable queue throws") }
+      catch { count += 1 }
+      try FileManager.default.removeItem(at: root)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      _ = file
+    }
+
+    do {
+      // A newer secret for the same credential ID in the Keychain (the state write after it failed) isn't this session's
+      // token: nothing is sent with it, and the queue stays until configuration completes.
+      let (root, store) = try fixture("token-version")
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("waits"))
+      try FileTokens(root).write("hfbc_v1.one.rotated")
+      try check(try store.currentSession() == nil, "a rotated secret isn't the session's token")
+      let blocked = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending()
+      try check(blocked.sent == 0 && blocked.reconnect && serverLog(root).isEmpty && store.pending().count == 1, "nothing sent, queue intact")
+      try store.configure(token: "hfbc_v1.one.rotated", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      _ = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending()
+      try check(serverLog(root) == ["POST /api/v1/baby/care/records waits Bearer hfbc_v1.one.rotated"], "configured: it goes")
+      // A snapshot fetched with the old secret, landing after the renewal, is refused.
+      let stale = BabyCareSyncClient(store: store, transport: { request in
+        try BabyCareStore(directory: root, tokens: FileTokens(root)).configure(token: "hfbc_v1.one.rotated-again", apiBaseURL: "https://api.example.test",
+                                                                               snapshot: snapshotJSON(), owner: owner, installation: installation)
+        return (snapshotJSON().replacing(Data("\"next_side\":\"right\"".utf8), with: Data("\"next_side\":\"left\"".utf8)),
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+      })
+      let written = await stale.refreshSnapshot()
+      try check(!written && store.state().snapshot?.nextSide == "right", "an answer under the old secret doesn't overwrite the newer snapshot")
+      try check(try store.state().session?.tokenVersion == BabyCareShared.version(of: "hfbc_v1.one.rotated-again"), "the session follows the newest token")
     }
 
     do {
@@ -272,7 +380,7 @@ struct BabyCareSharedTests {
       let (_, store) = try fixture("discard")
       let first = try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
       let second = try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
-      try check(try store.discard([first.id, "unknown"]) == 1 && store.pending().map(\.id) == [second.id], "one discarded, one kept")
+      try check(try store.discard([first.id, "unknown"], owner: owner) == 1 && store.pending().map(\.id) == [second.id], "one discarded, one kept")
     }
 
     do {
@@ -320,16 +428,25 @@ struct BabyCareSharedTests {
     do {
       // A slow feed start in one sender and a switch behind it: the second sender sends nothing while the start is out,
       // and both reach the server in order.
+      // The API's own shapes: a running breastfeed (CareRecordCreate) and a switch on it (FeedTapInput, by action_id). The
+      // fake refuses the switch until it has the feed, as the API would.
       let (root, store) = try fixture("fifo")
-      let start = try store.enqueue(kind: .log, recordId: nil, body: diaperBody("start"))
-      try store.enqueue(kind: .feedAction, recordId: "start", body: .object(["id": .string("switch"), "action": .string("switch"), "at": .string("2026-12-06T03:13:00Z"), "side": .string("right")]))
+      let feed = "5f0d3a5e-7c43-4b9b-a7a5-2d3f8f0c1a11", switchID = "9c1e6f2a-4b8d-4a7e-9f0b-6d2c3e1a5b22"
+      let start = try store.enqueue(kind: .log, recordId: nil, body: .object([
+        "id": .string(feed), "kind": .string("feeding"), "occurred_at": .string("2026-12-06T03:00:00Z"),
+        "data": .object(["method": .string("breast"), "side": .string("left"), "state": .string("running"),
+                         "actions": .array([.object(["id": .string("1d4b7c2e-3a5f-4e6d-8b9a-0c1d2e3f4a55"), "action": .string("start"),
+                                                     "at": .string("2026-12-06T03:00:00Z"), "side": .string("left")])])]),
+      ]))
+      try store.enqueue(kind: .feedAction, recordId: feed, body: .object(["action_id": .string(switchID), "action": .string("switch"),
+                                                                           "at": .string("2026-12-06T03:13:00Z"), "side": .string("right")]))
       let slow = try run("flush-slow", root)
       var waited = 0
       while (try store.pending().first { $0.id == start.id }?.claim) == nil && waited < 500 { usleep(10_000); waited += 1 }
-      let second = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending()
+      let second = await BabyCareSyncClient(store: store, transport: fakeServer(root, strictFeeds: true)).flushPending()
       try check(second.sent == 0 && serverLog(root).isEmpty, "the switch waits behind the start in flight")
       slow.waitUntilExit()
-      try check(sentIDs(root) == ["start", "switch"], "both applied, start first (got \(sentIDs(root)))")
+      try check(sentIDs(root) == [feed, switchID], "both applied, start first (got \(sentIDs(root)))")
       try check((try store.pending()).isEmpty, "nothing left")
     }
 
@@ -442,7 +559,7 @@ struct BabyCareSharedTests {
       try store.requireReconnect(revoked: true, token: "hfbc_v1.one.secret")
       do { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap after a 401") }
       catch BabyCareError.reconnectRequired { count += 1 }
-      try check(try store.pending().isEmpty, "and the 401 took the one queued before")
+      try check(try store.pending().count == 1, "and the one queued before the 401 waits for the renewal")
       // Signed out is just "Open Håfa Baby", and writes nothing.
       try store.clearSession()
       do { try store.enqueue(kind: .log, recordId: nil, body: diaperBody()); try check(false, "no tap signed out") }

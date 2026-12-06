@@ -3059,6 +3059,15 @@ describe("the care widgets' hooks", () => {
     expect(care.publish.mock.calls[0][2]).toBe("owner");
     expect(care.publish.mock.calls[0][4]).toBeInstanceOf(Date);
   });
+  it("tells the widgets when another phone erased the account", async () => {
+    await mount();
+    care.publish.mockClear();
+    const read = mock.api.bootstrap;
+    mock.api.bootstrap = vi.fn(async () => ({ ...(await read()), active: false, spaces: [] }));
+    await act(async () => { await baby.refresh(); await settle(); });
+    expect(care.publish).toHaveBeenCalled();
+    expect(care.publish.mock.calls.at(-1)![0].bootstrap).toMatchObject({ active: false });
+  });
   it("publishes nothing from the cache when the sync's bootstrap fails", async () => {
     await mount();
     care.publish.mockClear();
@@ -3077,9 +3086,19 @@ describe("the care widgets' hooks", () => {
     await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
     care.order = [];
     await act(async () => { mock.foreground!("active"); await settle(); });
-    expect(care.order).toEqual(["flush offline"]);
+    // Offline, the sync doesn't run, so nothing waits on the widget flush.
+    expect(care.order).toEqual([]);
     await act(async () => { network.listener!({ isConnected: true, isInternetReachable: true }); await settle(); });
-    expect(care.order.slice(1, 3)).toEqual(["flush", "bootstrap"]);
+    expect(care.order.slice(0, 2)).toEqual(["flush", "bootstrap"]);
+  });
+  it("retries widget taps on every online sync, Sync now and the timer included, not only on foreground", async () => {
+    await mount();
+    care.order = [];
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(care.order.slice(0, 2)).toEqual(["flush", "bootstrap"]);
+    care.order = [];
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(care.order.slice(0, 2)).toEqual(["flush", "bootstrap"]);
   });
   it("clears the widgets at sign-out, before Clerk signs out", async () => {
     await mount();

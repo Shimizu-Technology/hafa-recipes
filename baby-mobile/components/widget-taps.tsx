@@ -10,18 +10,32 @@ import { Button, Card, Copy, Notice, Section } from "./ui";
  * outbox, so they're read from the App Group each time this shows, and after each sync.
  */
 export function WidgetTaps() {
-  const b = useBaby(), [rows, setRows] = useState<Care.PendingCareTap[]>(() => Care.pendingCareTaps());
+  const b = useBaby(), read = () => Care.pendingCareTaps(b.owner),
+    [rows, setRows] = useState<Care.PendingCareTap[] | null>(read), [error, setError] = useState("");
   useEffect(() => {
-    setRows(Care.pendingCareTaps());
-    const app = AppState.addEventListener("change", (state) => { if (state === "active") setRows(Care.pendingCareTaps()); });
+    setRows(read());
+    const app = AppState.addEventListener("change", (state) => { if (state === "active") setRows(read()); });
     return () => app.remove();
-  }, [b.syncing, b.changeTick]);
-  if (!rows.length) return null;
+  }, [b.syncing, b.changeTick, b.owner]);
   const discard = (tap: Care.PendingCareTap) => Alert.alert("Discard this widget tap?", "It may already have reached Håfa if the phone lost signal while sending. This can’t be undone.", [
     { text: "Keep it", style: "cancel" },
-    { text: "Discard", style: "destructive", onPress: () => { Care.discardCareTaps([tap.id]); setRows(Care.pendingCareTaps()); } },
+    { text: "Discard", style: "destructive", onPress: () => {
+      try {
+        Care.discardCareTaps([tap.id], b.owner);
+        setError("");
+      } catch {
+        // The tap stays listed; nothing was removed.
+        setError("Håfa Baby couldn’t discard this widget tap. Try again.");
+      }
+      setRows(read());
+    } },
   ]);
+  if (rows === null) return <Section title="Widget taps">
+    <Notice error>Håfa Baby couldn’t check widget taps. They’re still saved on this phone. Try again in a moment.</Notice>
+  </Section>;
+  if (!rows.length) return null;
   return <Section title="Widget taps · not sent">
+    {!!error && <Notice error>{error}</Notice>}
     {rows.map((tap) => <Card key={tap.id}>
       <Copy kind="label">{careTapLabel(tap)}</Copy>
       <Copy kind="small" tone="muted">{new Date(tap.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</Copy>

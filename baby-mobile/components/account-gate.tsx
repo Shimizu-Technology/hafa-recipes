@@ -48,7 +48,8 @@ export function AccountGate({ children }: { children: React.ReactNode }) {
           // What needs recovery is still on this phone, and a sign-out clears it.
           // A failed vault read cannot tell us whether this phone has work. Warn on every error.
           const waiting = await waitingShareCount();
-          if (!b.error && !deviceWorkCount(b.state) && !careTapCount() && !waiting) return void b.signOut();
+          // An unreadable widget queue (null) warns too.
+          if (!b.error && !deviceWorkCount(b.state) && careTapCount(b.owner) === 0 && !waiting) return void b.signOut();
           Alert.alert("Sign out and clear this phone?", `${waiting ? removedWarning(waiting) + " " : ""}Changes that haven’t sent are saved here, and signing out removes them. Update Håfa Baby first if you can: that usually opens them again.`, [
             { text: "Keep them", style: "cancel" },
             { text: "Sign out and clear", style: "destructive", onPress: () => void b.signOut() },

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -54,10 +55,18 @@ enum BabyCareShared {
     return "boot-\(boot.tv_sec)"
   }
 
-  /// The care token's credential ID, the middle of `hfbc_v1.<credential id>.<secret>`.
-  static func credential(of token: String) -> String {
+  /// The care token's credential ID, the middle of `hfbc_v1.<credential id>.<secret>`. Nil for anything else, which is
+  /// refused before it can reach the Keychain or the state file.
+  static func credential(of token: String) -> String? {
     let parts = token.split(separator: ".", omittingEmptySubsequences: false)
-    return parts.count == 3 ? String(parts[1]) : token
+    guard parts.count == 3, parts[0] == "hfbc_v1", !parts[1].isEmpty, !parts[2].isEmpty else { return nil }
+    return String(parts[1])
+  }
+
+  /// A non-secret fingerprint of one exact token. The API keeps the credential ID when it rotates the secret, so this,
+  /// not the ID, says which token a session, a tap or a fetched snapshot belongs to.
+  static func version(of token: String) -> String {
+    SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
   /// The narrow care Keychain group, with the team prefix already expanded from Info.plist.
@@ -78,6 +87,8 @@ enum BabyCareError: Error, Equatable {
   case wrongBinding
   /// A file's protection couldn't be set or checked, so it wasn't written.
   case unprotected
+  /// Not a care token (`hfbc_v1.<credential id>.<secret>`).
+  case invalidToken
   /// The session's token is missing, isn't its own, or was refused: nothing can be sent until the app renews it.
   case reconnectRequired
 }
@@ -87,7 +98,7 @@ extension BabyCareError: LocalizedError {
   var errorDescription: String? {
     switch self {
     case .reconnectRequired, .keychain, .keychainGroupUnavailable: return "Open Håfa Baby to reconnect."
-    case .wrongBinding, .invalidSnapshot, .invalidBaseURL, .appGroupUnavailable: return "Open Håfa Baby."
+    case .wrongBinding, .invalidSnapshot, .invalidBaseURL, .appGroupUnavailable, .invalidToken: return "Open Håfa Baby."
     case .unprotected: return "Håfa Baby couldn't save this. Open Håfa Baby."
     }
   }
@@ -238,8 +249,10 @@ struct BabyCareSession: Codable, Hashable {
   var apiBaseUrl: String
   var binding: BabyCareBinding
   var identity: BabyCareIdentity
-  /// The Keychain token this session was configured with. Another one there is never used for its taps.
+  /// The credential ID of the token this session was configured with, and that exact token's fingerprint. Another token
+  /// in the Keychain, even a newer secret for the same ID, is never used for its taps.
   var credential: String
+  var tokenVersion: String
   var showChildName: Bool
 }
 
@@ -249,6 +262,9 @@ struct BabyCareState: Codable, Hashable {
   var session: BabyCareSession?
   var requiresReconnect = false
   var lastError: String?
+  /// The account and installation whose taps are queued, kept when a lost space takes the session but taps for another
+  /// held space stay, so configuring that space again finds them. Sign-out and another account retire it.
+  var queueIdentity: BabyCareIdentity?
 }
 
 /// One entry of `care-pending-v1.json`. The body carries the client ID the API is idempotent by, so sending it again
@@ -467,7 +483,7 @@ final class BabyCareStore: @unchecked Sendable {
   /// The session, with the Keychain token only when it's the one the session was configured with.
   private func readSession() throws -> (BabyCareState, BabyCareSession, String)? {
     let state = try readState()
-    guard let session = state.session, let token = tokens.read(), BabyCareShared.credential(of: token) == session.credential else { return nil }
+    guard let session = state.session, let token = tokens.read(), BabyCareShared.version(of: token) == session.tokenVersion else { return nil }
     return (state, session, token)
   }
 
@@ -493,9 +509,11 @@ final class BabyCareStore: @unchecked Sendable {
       throw BabyCareError.invalidBaseURL
     }
     guard !owner.isEmpty, !installation.isEmpty else { throw BabyCareError.wrongBinding }
+    guard let credential = BabyCareShared.credential(of: token) else { throw BabyCareError.invalidToken }
     let snapshot = try decodeSnapshot(data)
     try withFileLock {
-      let held = try readState().session?.identity
+      let current = try readState()
+      let held = current.session?.identity ?? current.queueIdentity
       let identity = held.flatMap { $0.owner == owner && $0.installation == installation ? $0 : nil }
         ?? BabyCareIdentity(owner: owner, installation: installation, session: UUID().uuidString.lowercased())
       if held != identity {
@@ -504,7 +522,7 @@ final class BabyCareStore: @unchecked Sendable {
       }
       try tokens.write(token)
       try write(BabyCareState(snapshot: snapshot, session: BabyCareSession(apiBaseUrl: apiBaseURL, binding: snapshot.binding, identity: identity,
-                                                                            credential: BabyCareShared.credential(of: token),
+                                                                            credential: credential, tokenVersion: BabyCareShared.version(of: token),
                                                                             showChildName: snapshot.showChildName)), BabyCareShared.stateFile)
     }
   }
@@ -536,10 +554,10 @@ final class BabyCareStore: @unchecked Sendable {
 
   /// The extension's own fetch. Refused if the session or its token changed while the request was out. It can't turn
   /// the name on: an answer asked for with the name, landing after she turned it off, is written without it.
-  func publishFetched(_ data: Data, identity: BabyCareIdentity, credential: String) throws {
+  func publishFetched(_ data: Data, identity: BabyCareIdentity, tokenVersion: String) throws {
     var snapshot = try decodeSnapshot(data)
     try withFileLock {
-      guard let (loaded, session, _) = try readSession(), session.identity == identity, session.credential == credential,
+      guard let (loaded, session, _) = try readSession(), session.identity == identity, session.tokenVersion == tokenVersion,
         session.binding == snapshot.binding else { throw BabyCareError.wrongBinding }
       var state = loaded
       snapshot.showChildName = snapshot.showChildName && session.showChildName
@@ -547,8 +565,9 @@ final class BabyCareStore: @unchecked Sendable {
       // The API accepted the token for this answer, which confirms access as of now.
       snapshot.accessConfirmedAt = snapshot.asOf
       state.snapshot = snapshot
-      state.requiresReconnect = false
-      state.lastError = nil
+      // A refused token (a 403 on a tap) still reads; only the app's new token clears the refusal, so the refused tap
+      // isn't sent again on every refresh.
+      if !state.requiresReconnect { state.lastError = nil }
       try write(state, BabyCareShared.stateFile)
     }
   }
@@ -639,7 +658,8 @@ final class BabyCareStore: @unchecked Sendable {
         try writePending(pending)
       }
       guard let index = pending.firstIndex(where: { $0.binding == session.binding }) else { return .idle }
-      guard let (_, current, token) = try readSession(), current == session else { return .noToken }
+      // Refused (401 or 403): nothing goes until the app configures a new token, which clears this.
+      guard !state.requiresReconnect, let (_, current, token) = try readSession(), current == session else { return .noToken }
       if pending[index].held(at: now) { return .idle }
       pending[index].claim = claim
       pending[index].claimBoot = now.boot
@@ -709,46 +729,92 @@ final class BabyCareStore: @unchecked Sendable {
     }
   }
 
-  /// The token was refused. A revoked one (401) also takes the snapshot and that session's taps, so a left family stops
-  /// showing, and its taps stop waiting, without the app.
+  /// The token was refused. A 401 (revoked, or expired while the phone was offline: the API can't tell them apart) also
+  /// takes the token and the snapshot, so a left family stops showing without the app. The taps stay: the app renews and
+  /// sends them for the same binding, or drops them once it confirms the family is gone (`purge`) or she signs out.
   func requireReconnect(revoked: Bool, token: String) throws {
+    try withFileLock { try markRefused(revoked: revoked, token: token) }
+  }
+
+  /// A tap the API refused with 401 or 403: its claim released and the refusal saved in one locked step, so no other
+  /// sender can claim and resend it in between.
+  func refuse(_ id: String, claim: String, revoked: Bool, token: String) throws {
     try withFileLock {
-      // A newer token configured while this request was out isn't the one that was refused.
-      guard tokens.read() == token else { return }
-      var state = try readState()
-      state.requiresReconnect = true
-      state.lastError = "Open Håfa Baby to reconnect."
-      if revoked {
-        try tokens.delete()
-        state.snapshot = nil
-        if let identity = state.session?.identity { try writePending(try readPending().filter { $0.identity != identity }) }
-      }
-      try write(state, BabyCareShared.stateFile)
+      try writePending(try readPending().map { tap in
+        guard tap.id == id, tap.claim == claim else { return tap }
+        var tap = tap
+        tap.claim = nil
+        tap.claimBoot = nil
+        tap.claimUptime = nil
+        tap.attempts += 1
+        tap.lastError = BabyCareError.reconnectRequired.errorDescription
+        return tap
+      })
+      try markRefused(revoked: revoked, token: token)
     }
   }
 
-  /// A space this phone has lost, or a generation of it that's over (#908, #920): its taps, and the token and snapshot
-  /// if they were for it. `keepGeneration` keeps that generation's taps. Returns how many taps were dropped.
+  private func markRefused(revoked: Bool, token: String) throws {
+    // A newer token configured while this request was out isn't the one that was refused.
+    guard tokens.read() == token else { return }
+    var state = try readState()
+    state.requiresReconnect = true
+    state.lastError = BabyCareError.reconnectRequired.errorDescription
+    if revoked {
+      try tokens.delete()
+      state.snapshot = nil
+    }
+    try write(state, BabyCareShared.stateFile)
+  }
+
+  /// The token and snapshot go, but the queue and who it belongs to stay. For a baby removed from a space that's still
+  /// here, and for a lost space whose session it was.
+  private func retireSession(_ state: BabyCareState) throws {
+    try tokens.delete()
+    let identity = state.session?.identity ?? state.queueIdentity
+    if identity == nil { try remove(BabyCareShared.stateFile) }
+    else { try write(BabyCareState(queueIdentity: identity), BabyCareShared.stateFile) }
+  }
+
+  /// A baby removed from a space she's still in: the widget stops showing it and its token goes, and the other babies'
+  /// taps stay with their queue. Only for `owner`'s session.
+  func dropSession(owner: String) throws {
+    try withFileLock {
+      let state = try readState()
+      guard state.session?.identity.owner == owner else { return }
+      try retireSession(state)
+    }
+  }
+
+  /// A space `owner` has lost, or a generation of it that's over (#908, #920): their taps for it, and the token and
+  /// snapshot if they were for it. `keepGeneration` keeps that generation's taps. Taps for spaces still held keep their
+  /// queue identity, so configuring one of those again sends them. Returns how many taps were dropped.
   @discardableResult
-  func purge(spaceId: String, keepGeneration: Int?) throws -> Int {
+  func purge(spaceId: String, keepGeneration: Int?, owner: String) throws -> Int {
     try withFileLock {
       let pending = try readPending()
-      let kept = pending.filter { $0.spaceId != spaceId || $0.generation == keepGeneration }
+      let kept = pending.filter { $0.identity.owner != owner || $0.spaceId != spaceId || $0.generation == keepGeneration }
       try writePending(kept)
       let state = try readState()
-      if let binding = state.session?.binding ?? state.snapshot?.binding, binding.spaceId == spaceId, binding.generation != keepGeneration {
-        try tokens.delete()
-        try remove(BabyCareShared.stateFile)
+      let mine = (state.session?.identity ?? state.queueIdentity)?.owner == owner
+      if mine, let binding = state.session?.binding ?? state.snapshot?.binding, binding.spaceId == spaceId, binding.generation != keepGeneration {
+        try retireSession(state)
       }
       return pending.count - kept.count
     }
   }
 
-  /// Taps the app chose to discard. Returns how many went.
+  /// `owner`'s queued taps, and nobody else's: after a sign-in as someone else, the previous account's taps never show or
+  /// count. Throws when the queue can't be read, so a caller never takes "couldn't check" for "none".
+  func pending(owner: String) throws -> [BabyCarePendingTap] {
+    try withFileLock { try readPending().filter { $0.identity.owner == owner } }
+  }
+
+  /// Taps `owner` chose to discard. Returns how many went.
   @discardableResult
-  func discard(_ ids: [String]) throws -> Int {
+  func discard(_ ids: [String], owner: String) throws -> Int {
     try withFileLock {
-      let pending = try readPending(), kept = pending.filter { !ids.contains($0.id) }
+      let pending = try readPending(), kept = pending.filter { !(ids.contains($0.id) && $0.identity.owner == owner) }
       try writePending(kept)
       return pending.count - kept.count
     }
@@ -863,8 +929,7 @@ actor BabyCareSyncClient {
         try? store.complete(tap.id)
         result.sent += 1
       case 401, 403:
-        try? store.release(tap.id, claim: claim, error: "Open Håfa Baby to reconnect.")
-        try? store.requireReconnect(revoked: status == 401, token: token)
+        try? store.refuse(tap.id, claim: claim, revoked: status == 401, token: token)
         result.reconnect = true
       case 400, 404, 409, 410, 422:
         // A feed that already finished, a record that's gone: nothing new is logged (design 2f).
@@ -892,7 +957,7 @@ actor BabyCareSyncClient {
       let (data, response) = try await transport(request)
       switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
       case 200..<300:
-        try store.publishFetched(data, identity: session.identity, credential: session.credential)
+        try store.publishFetched(data, identity: session.identity, tokenVersion: session.tokenVersion)
         return true
       case 401: try? store.requireReconnect(revoked: true, token: token)
       case 403: try? store.requireReconnect(revoked: false, token: token)

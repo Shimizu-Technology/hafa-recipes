@@ -5,7 +5,7 @@ import { emptyState } from "./models";
 const f = vi.hoisted(() => ({ account: null as any, alert: vi.fn(), waiting: 0 }));
 vi.mock("@/lib/waiting-shares", () => ({ waitingShareCount: async () => f.waiting, removedWarning: () => "Waiting shares will be removed.", confirmSignOut: vi.fn() }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert } }));
-const care = vi.hoisted(() => ({ taps: 0 }));
+const care = vi.hoisted(() => ({ taps: 0 as number | null }));
 vi.mock("@/lib/care-widget", () => ({ careTapCount: () => care.taps }));
 vi.mock("@/lib/context", () => ({ useBaby: () => f.account }));
 vi.mock("@/lib/share-session-state", () => ({ revokeShareSession: vi.fn() }));
@@ -41,5 +41,14 @@ it("warns before clearing widget taps that haven't sent, and clears nothing unti
   expect(f.account.signOut).not.toHaveBeenCalled();
   f.alert.mock.calls[0][2].find((b: any) => b.style === "destructive").onPress();
   expect(f.account.signOut).toHaveBeenCalledOnce();
+  care.taps = 0;
+});
+it("warns when the widget queue couldn't be checked, rather than signing out as if it were empty", async () => {
+  care.taps = null;
+  f.account = { ready: false, error: "", state: emptyState(), signOut: vi.fn() };
+  await act(async () => { view = create(<AccountGate><>opened</></AccountGate>); });
+  await act(async () => { await view.root.findAll((n) => n.type === "Button" as any).find((n) => n.props.title === "Sign out")!.props.onPress(); });
+  expect(f.account.signOut).not.toHaveBeenCalled();
+  expect(f.alert).toHaveBeenCalled();
   care.taps = 0;
 });
