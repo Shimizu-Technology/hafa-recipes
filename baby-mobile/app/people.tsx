@@ -1,0 +1,238 @@
+import { useEffect, useRef, useState } from "react";
+import { View, useWindowDimensions } from "react-native";
+import { router, useLocalSearchParams } from "expo-router";
+import { useBaby } from "@/lib/context";
+import { contactDestination, contactFrom, contactProblem, contactRoute, contactsShared, draftHere, mayHold, mergedPeople, peopleDestination, peopleProblem, peopleToSend, purgeEndedFamilies, samePeople, savedPeople, withCareContacts, withPeopleDraft, type PeopleDraft } from "../lib/contacts";
+import { ApiError, ContactsChanged } from "../lib/api";
+import { messageFor, type CareContactsState, type Child, type People, type PersonRole } from "@/lib/models";
+import { sameSpace } from "../lib/child-setup";
+import { babyLabel, canChangeBaby, rowFence } from "../lib/spaces";
+import { Button, Card, Copy, Field, Notice, Screen, useToast } from "@/components/ui";
+import { PeopleToCall } from "../components/people-to-call";
+
+type DoctorField = "name" | "phone";
+/**
+ * Her edit of one baby's doctor: only the boxes she typed in, each with the saved value she typed over. A box she didn't
+ * touch always shows, and sends, the newest saved value, so a name-only edit can't send an older number back.
+ */
+type DoctorEdit = Partial<Record<DoctorField, { value: string; over: string }>>;
+const doctorWords: Record<DoctorField, string> = { name: "doctor’s name", phone: "office phone" };
+const savedField = (child: Child, field: DoctorField) => child.details?.doctor?.[field] ?? "";
+const shownField = (child: Child, edit: DoctorEdit | undefined, field: DoctorField) => edit?.[field]?.value ?? savedField(child, field);
+/** A box she typed in that another phone has changed since she started: its newer value, until she picks one. */
+const clashOf = (child: Child, edit: DoctorEdit | undefined, field: DoctorField) => {
+  const mine = edit?.[field], theirs = savedField(child, field);
+  return mine && mine.over !== theirs && mine.value.trim() !== theirs ? theirs : null;
+};
+const clashed = (child: Child, edit: DoctorEdit | undefined) => clashOf(child, edit, "name") !== null || clashOf(child, edit, "phone") !== null;
+const withoutKey = <T,>(record: Record<string, T>, key: string) => Object.fromEntries(Object.entries(record).filter(([one]) => one !== key));
+/**
+ * A save's answer goes over the baby this phone holds only while that's the same baby, in the same space and generation it
+ * was sent for, and only if it's newer. A refresh that landed first with a later revision (the other parent saved after
+ * her) stays.
+ */
+const answerFits = (held: Child | undefined, sent: Child, result: Child) =>
+  !!held && held.space_id === sent.space_id && held.generation === sent.generation && result.revision > held.revision;
+
+/**
+ * Everyone she'd call, in one place, opened from Help's Edit and from Settings: the list Help and the contraction call
+ * sheet read, and each baby's doctor, kept on the baby (`details.doctor`) so caregivers, the fever alert and the doctor
+ * summary have it too. Opened for one baby's doctor (`doctor`), that comes first.
+ */
+export default function PeopleScreen() {
+  const b = useBaby(), toast = useToast(), generation = b.state.bootstrap!.generation,
+    { doctor: forDoctor } = useLocalSearchParams<{ doctor?: string }>(),
+    // Only babies she can change; a caregiver doesn't get the boxes, as on the baby's profile.
+    babies = b.state.bootstrap!.children.filter((child) => canChangeBaby(b.state.bootstrap, child)),
+    [doctors, setDoctors] = useState<Record<string, DoctorEdit>>({}),
+    // The people to call as she's changing them, with the record and list she started from (lib/contacts.ts). One started
+    // for a record she no longer saves to holds someone else's list: it isn't shown, and the next write drops it.
+    people = savedPeople(b.state.bootstrap),
+    // One for a family she's still a parent of is held even while it isn't where she saves (a 069 revert), unshown.
+    [peopleDraft, setPeopleDraft] = useState<PeopleDraft | null>(() => withPeopleDraft(b.state, b.state.peopleDraft ?? null, generation).peopleDraft ?? null),
+    livePeople = draftHere(peopleDraft, b.state.bootstrap) ? peopleDraft : null,
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    working = useRef(false);
+  const shared = contactsShared(b.state.bootstrap),
+    problem = (livePeople && peopleProblem(livePeople.people, livePeople.base))
+      || babies.map((child) => doctors[child.id] && (clashed(child, doctors[child.id])
+        ? `${babyLabel(child, b.state.bootstrap)}’s doctor changed on another phone. Choose which to keep, then save.`
+        : contactProblem(shownField(child, doctors[child.id], "name"), shownField(child, doctors[child.id], "phone")))).find(Boolean) || "",
+    shownPeople = livePeople?.people ?? people,
+    roles = Object.fromEntries((people?.entries ?? []).flatMap((one) => one.role ? [[one.id, one.role]] : [])) as Record<string, PersonRole>,
+    // Who else sees these, said the way this API keeps them.
+    whoSees = shared ? "The other parents in your family see it too. Caregivers don’t, and it isn’t sent to AI." : "It stays yours, and isn’t shared with family or sent to AI.";
+  // Anything this phone still holds of a family she's no longer an active parent of goes now, whatever she does next.
+  useEffect(() => void b.commit(purgeEndedFamilies).catch(() => undefined), []);
+  const latestPeople = useRef(peopleDraft);
+  latestPeople.current = peopleDraft;
+  // Always, even once saved and leaving: a save clears it first, and a change made while the last request was out stays.
+  const keepPeople = () => void b.commit((s) => withPeopleDraft(s, latestPeople.current, generation)).catch(() => undefined);
+  useEffect(() => {
+    const timer = setTimeout(keepPeople, 400);
+    return () => clearTimeout(timer);
+  }, [peopleDraft]);
+  useEffect(() => () => keepPeople(), []);
+  /** Her first change fixes the record it's for and the list it started from. */
+  const changePeople = (edit: (list: People) => People) => {
+    setError("");
+    setPeopleDraft((current) => {
+      const live = b.latest().bootstrap, saved = savedPeople(live) ?? people!,
+        from = draftHere(current, live) ? current : { generation, to: peopleDestination(live)!, base: saved, people: saved };
+      return { ...from, people: edit(from.people) };
+    });
+  };
+  /** Moves the draft on (`next`, from the newest one) and keeps it on this phone with `care` as what's saved now. */
+  const movePeople = async (next: (latest: PeopleDraft | null) => PeopleDraft | null, care: CareContactsState, spaceGeneration?: number) => {
+    latestPeople.current = next(latestPeople.current);
+    setPeopleDraft(next);
+    await b.commit((s) => withPeopleDraft(withCareContacts(s, care, spaceGeneration), latestPeople.current, generation)).catch(() => undefined);
+  };
+  /**
+   * The list, sent whole, only to the record it was started for and against the revision it was started on (contactRoute).
+   * What she tells her is returned, or "" once it's saved or there's nothing to save. A 409 lays her changes over the
+   * newest list, so she sees both before saving again; nothing she typed is dropped.
+   */
+  async function savePeople() {
+    const started = latestPeople.current;
+    if (!draftHere(started, b.latest().bootstrap) || samePeople(started.base, started.people)) return "";
+    const route = contactRoute(started.to, peopleDestination(b.latest().bootstrap)), sent = started.people, startedFor = started.to;
+    const stranded = "Can’t save the people to call right now. Your changes are kept on this phone, so you can try Save again later.";
+    if (route.via !== "care") return stranded;
+    const { space_id, epoch, revision, seed } = route.to;
+    try {
+      const saved = await b.api.careContacts({ space_id, expected_epoch: epoch, expected_revision: revision!, ...(seed ? { seed } : {}), people: peopleToSend(sent) }, generation),
+        // The answer is for the family generation the save was made in, whatever this phone has heard since.
+        to = { ...contactDestination({ contacts: {}, care_contacts: saved })!, ...(route.to.space_generation !== undefined ? { space_generation: route.to.space_generation } : {}) };
+      // Anything changed while it saved stays, over what was just saved.
+      await movePeople((latest) => latest && latest.people !== sent ? { generation, to, base: saved.people!, people: mergedPeople(sent, latest.people, saved.people!) } : null, saved, route.to.space_generation);
+      return latestPeople.current && !samePeople(latestPeople.current.base, latestPeople.current.people) ? "Saved. What you changed while it was saving is kept here. Tap Save again to save it too." : "";
+    } catch (e) {
+      if (!(e instanceof ContactsChanged)) return "The people to call aren’t saved yet. Your changes are kept on this phone, so you can try Save again.";
+      const after = { ...b.latest().bootstrap!, care_contacts: e.current }, now = peopleDestination(after), theirs = e.current.people;
+      // Saved somewhere else now. Still a parent there (069 reverted, her own record in its place): it waits, unshown and
+      // never sent to that record. Not a parent there any more: that list isn't hers to keep, so the draft goes.
+      if (!draftHere(started, after)) {
+        if (mayHold(b.latest().bootstrap, startedFor.space_id, startedFor.space_generation)) return stranded;
+        await movePeople(() => null, e.current);
+        return "Where these numbers are saved has changed, so your changes to the list weren’t kept. This is the list as it is now.";
+      }
+      if (!theirs || contactRoute(started.to, now).via === "stranded") {
+        await b.commit((s) => withCareContacts(s, e.current)).catch(() => undefined);
+        return stranded;
+      }
+      await movePeople((latest) => ({ generation, to: now!, base: theirs, people: mergedPeople(started.base, (latest ?? started).people, theirs) }), e.current, started.to.space_generation);
+      return "Someone else just changed the people to call. Their changes are in, with yours kept. Check the list, then save again.";
+    }
+  }
+  const latestDoctors = useRef(doctors);
+  latestDoctors.current = doctors;
+  /** Her first keystroke in a box fixes the saved value she's typing over. */
+  const typeDoctor = (child: Child, field: DoctorField) => (value: string) => {
+    setError("");
+    setDoctors((current) => {
+      const edit = current[child.id] ?? {};
+      return { ...current, [child.id]: { ...edit, [field]: { value, over: edit[field]?.over ?? savedField(child, field) } } };
+    });
+  };
+  /** Both phones changed this box: keep hers (now over the newer value), or take theirs and drop her edit of it. */
+  const settleClash = (child: Child, field: DoctorField, keepMine: boolean) => {
+    setError("");
+    setDoctors((current) => {
+      const edit = current[child.id];
+      if (!edit?.[field]) return current;
+      if (keepMine) return { ...current, [child.id]: { ...edit, [field]: { value: edit[field]!.value, over: savedField(child, field) } } };
+      const { [field]: _, ...rest } = edit;
+      return Object.keys(rest).length ? { ...current, [child.id]: rest } : withoutKey(current, child.id);
+    });
+  };
+  /**
+   * Each baby's doctor she changed, through the baby's own update (only `details.doctor`, against the revision this phone
+   * holds): the boxes she typed in, over the newest saved values for the rest. What she tells her is returned, or "" once
+   * they're saved. A box both phones changed is never sent until she's chosen; a profile changed elsewhere is read again.
+   */
+  async function saveDoctors() {
+    for (const [id, edit] of Object.entries(latestDoctors.current)) {
+      const child = b.latest().bootstrap?.children.find((one) => one.id === id);
+      if (!child) return "That baby’s profile isn’t on this phone now, so their doctor wasn’t saved.";
+      if (clashed(child, edit)) return `${babyLabel(child, b.state.bootstrap)}’s doctor changed on another phone. Choose which to keep, then save.`;
+      const doctor = contactFrom(shownField(child, edit, "name"), shownField(child, edit, "phone"));
+      if (JSON.stringify(doctor) !== JSON.stringify(contactFrom(savedField(child, "name"), savedField(child, "phone")))) {
+        try {
+          const result = await b.api.child({ id, details: { doctor }, revision: child.revision }, rowFence(child, generation));
+          await b.commit((s) => sameSpace(s, generation) && answerFits(s.bootstrap!.children.find((one) => one.id === id), child, result)
+            ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === id ? result : one) } } : s);
+        } catch (e) {
+          if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
+            // Save stays held until the newest copy is in, so a second tap can't go against the revision just turned down.
+            try {
+              await b.refresh();
+            } catch {
+              return `${babyLabel(child, b.state.bootstrap)}’s profile changed on another phone, and the newest copy couldn’t load. Your typing is kept. Try Save again in a moment.`;
+            }
+            return `${babyLabel(child, b.state.bootstrap)}’s profile just changed on another phone. Check their doctor, then save again.`;
+          }
+          return `${babyLabel(child, b.state.bootstrap)}’s doctor isn’t saved yet. ${messageFor(e)}`;
+        }
+      }
+      latestDoctors.current = withoutKey(latestDoctors.current, id);
+      setDoctors((current) => withoutKey(current, id));
+    }
+    return "";
+  }
+  async function save() {
+    if (working.current) return;
+    if (problem) return setError(problem);
+    working.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const changed = (!!livePeople && !samePeople(livePeople.base, livePeople.people)) || Object.keys(latestDoctors.current).length > 0,
+        listed = await savePeople() || await saveDoctors();
+      if (listed) return setError(listed);
+      if (changed) toast("People to call are saved.");
+      router.back();
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+  /** The newer value another phone saved, beside hers, and which to keep. Nothing's sent until she picks. */
+  const doctorClash = (child: Child, field: DoctorField) => {
+    const theirs = clashOf(child, doctors[child.id], field), who = `${babyLabel(child, b.state.bootstrap)}’s ${doctorWords[field]}`;
+    if (theirs === null) return null;
+    return <View style={{ gap: 8 }}>
+      <Notice>{`Changed on another phone to ${theirs || "nothing"}. Yours is ${shownField(child, doctors[child.id], field) || "empty"}. Which should stay?`}</Notice>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <Button secondary title="Keep mine" accessibilityLabel={`Keep your ${who}`} disabled={busy} onPress={() => settleClash(child, field, true)} />
+        <Button secondary title="Use theirs" accessibilityLabel={`Use the newer ${who}`} disabled={busy} onPress={() => settleClash(child, field, false)} />
+      </View>
+    </View>;
+  };
+  const babyDoctors = babies.length > 0 && <View style={{ gap: 12 }}>
+    <Copy kind="label">Baby’s doctor</Copy>
+    <Copy kind="small" tone="muted">Kept with the baby, so anyone helping with them sees it on Help, and the fever alert calls it.</Copy>
+    {/* The baby it was opened for first, then the rest in their usual order. */}
+    {[...babies.filter((child) => child.id === forDoctor), ...babies.filter((child) => child.id !== forDoctor)].map((child) => <Card key={child.id} tone="soft">
+      <Copy kind="label">{`${babyLabel(child, b.state.bootstrap)}’s doctor`}</Copy>
+      {/* Still while it saves, so nothing typed then is lost. */}
+      <Field label="Doctor’s name" capitalize="words" value={shownField(child, doctors[child.id], "name")} maxLength={120} autoFocus={forDoctor === child.id} disabled={busy} onChange={typeDoctor(child, "name")} />
+      {doctorClash(child, "name")}
+      <Field label="Office phone" purpose="phone" value={shownField(child, doctors[child.id], "phone")} maxLength={40} disabled={busy} onChange={typeDoctor(child, "phone")} />
+      {doctorClash(child, "phone")}
+    </Card>)}
+  </View>;
+  const { fontScale } = useWindowDimensions(), action = (shownPeople || babies.length > 0) && <View style={{ gap: 8 }}>
+    {!!error && <Notice error>{error}</Notice>}
+    <Button title="Save" size="lg" busy={busy} onPress={() => void save()} />
+  </View>;
+  // Docked, in reach of a thumb. At large text it would take half the screen, so it goes at the end.
+  return <Screen title="People to call" back footer={fontScale < 1.5 ? action : undefined}>
+    {!!forDoctor && babyDoctors}
+    {shownPeople ? <PeopleToCall people={shownPeople} roles={roles} change={changePeople} whoSees={whoSees} />
+      : <Notice>The people to call can’t be changed right now. Help still shows the numbers saved before.</Notice>}
+    {!forDoctor && babyDoctors}
+    {fontScale >= 1.5 && action}
+  </Screen>;
+}

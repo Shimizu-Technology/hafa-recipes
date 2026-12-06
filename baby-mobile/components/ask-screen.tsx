@@ -14,7 +14,7 @@ import { useAskSession } from "@/lib/use-ask-session";
 import { kindName, type Proposal } from "@/lib/models";
 import { babyLabel, isCaregiver } from "../lib/spaces";
 import { Button, Card, Copy, FilterChips, Grouped, Icon, Loading, Notice, PressTarget, Row, Screen, Section, fonts, radii, useColors, useToast } from "@/components/ui";
-import { HeaderIconButton, HeaderPill, TabActions, headerActions } from "./tab-stack";
+import { HeaderIconButton, HeaderPill, HelpButton, TabActions, headerActions } from "./tab-stack";
 /** Where an older conversation from History searches; new chats always search everything. */
 const scopeLine = { all: "All your entries", library: "Saved posts only", journal: "Journal only", care: "Care logs only" } as const;
 /** Questions she might ask before the birth, matched to what Kami saves (hospital bag, labour prep, the weeks ahead). */
@@ -123,9 +123,10 @@ function AskChat({ back }: { back: boolean }) {
     locked = chat.resolving || busy,
     large = fontScale >= 1.5,
     historyTitle = showHistory ? "Done" : "History",
-    // On the tab, the shared header actions already lead with Help.
+    // On the tab, the shared header actions already lead with Help. Beside New chat and History, Help is the circle at
+    // every size: three pills and the initials don't fit an SE's bar.
     actions = <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      {back && <HeaderIconButton icon="medkit-outline" label="Help" onPress={() => router.push("/help")} />}
+      {back && <HelpButton icon />}
       {large ? <HeaderIconButton icon="add" label="New chat" disabled={locked} onPress={chat.startNew} />
         : <HeaderPill title="New chat" disabled={locked} onPress={chat.startNew} />}
       {large ? <HeaderIconButton icon={showHistory ? "close" : "time-outline"} label={historyTitle} disabled={chat.resolving} onPress={() => void openHistory()} />
@@ -194,7 +195,7 @@ function AskChat({ back }: { back: boolean }) {
         </View>
       </View>}
     >
-      <Stack.Screen options={headerActions(back ? actions : <TabActions action={actions} />)} />
+      <Stack.Screen options={headerActions(back ? actions : <TabActions helpIcon action={actions} />)} />
       {focused && (
         <>
           <Notice>{focusedDay ? "Questions start with this day’s log." : focusedCategory ? "Questions start with the posts in this category." : "Questions use this saved entry and its own child profile, including general entries."}</Notice>

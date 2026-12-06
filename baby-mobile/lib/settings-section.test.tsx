@@ -57,14 +57,28 @@ it.each([
   await act(async () => rows()[0].props.onPress());
   expect(f.push).toHaveBeenLastCalledWith("/profile");
 });
+const listed = { contacts: {}, care_contacts: { space_id: null, revision: 2, shared: false, people: { entries: [{ id: "doctor", name: "Dr. Sheih", phone: "671-555-0100", call: true, role: "doctor" }], call_sheet: ["doctor"] } } };
+it("says the name holds her details only, now that the numbers have their own row", async () => {
+  f.bootstrap = listed;
+  await open();
+  expect(rows()[0].props.detail).toBe("Your details");
+});
+it("has a People to call row under Help, opening the same list Help's Edit opens", async () => {
+  f.bootstrap = listed;
+  await open();
+  expect(titles().slice(0, 3)).toEqual(["Parent", "Help", "People to call"]);
+  expect(rows()[2].props.detail).toBe("On Help and the contraction call sheet");
+  await act(async () => rows()[2].props.onPress());
+  expect(f.push).toHaveBeenLastCalledWith("/people");
+});
 it.each([
-  ["an API without contacts", {}, "Your details"],
-  ["a parent", { contacts: {} }, "Your details and numbers"],
-  ["a caregiver", { contacts: {}, spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }] }, "Your details"],
-])("says what's behind the name for %s", async (_, bootstrap, detail) => {
+  ["an API that keeps no list", { contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false } }],
+  ["a caregiver with nobody listed", { contacts: {}, spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }],
+    care_contacts: { space_id: null, revision: 0, shared: false, people: { entries: [], call_sheet: [] } } }],
+])("shows no People to call row for %s", async (_, bootstrap) => {
   f.bootstrap = bootstrap;
   await open();
-  expect(rows()[0].props.detail).toBe(detail);
+  expect(titles()).not.toContain("People to call");
 });
 it("keeps everything that used to be here within reach", async () => {
   f.reminders = { push: true };

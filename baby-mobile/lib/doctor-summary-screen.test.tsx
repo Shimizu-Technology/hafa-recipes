@@ -7,7 +7,8 @@ import { emptyState, optimisticRecord, type BabyRecord } from "./models";
 
 const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), opened: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), readChoice: null as StatsChoice | null, shared: [] as string[], exportWait: null as Promise<void> | null, result: { level: 0, fits: true } }));
 vi.mock("react-native", () => ({ Linking: { openURL: async (url: string) => mock.opened(url) }, View: "View", Text: "Text", Pressable: "Pressable", Switch: "Switch", useWindowDimensions: () => ({ fontScale: 1 }) }));
-vi.mock("expo-router", () => ({ router: { push: mock.push }, useLocalSearchParams: () => mock.params }));
+vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null }, router: { push: mock.push }, useLocalSearchParams: () => mock.params }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/care-stats", () => import("./care-stats"));
 vi.mock("@/lib/models", () => import("./models"));
@@ -54,6 +55,11 @@ beforeEach(() => {
       careStats: vi.fn(async () => (typeof mock.stats === "function" ? mock.stats() : mock.stats)) } };
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("has Help in its header, once", async () => {
+  await mount();
+  expect(renderer!.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(1);
+});
 
 it("leaves a private journal entry off the page unless she ticks it", async () => {
   await mount();

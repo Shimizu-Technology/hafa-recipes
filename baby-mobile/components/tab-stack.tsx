@@ -74,12 +74,30 @@ export function AccountButton() {
   </PressTarget>;
 }
 
+/**
+ * Help, the word in a pill: easier to spot half asleep than an icon. At large text it folds to the medkit circle, as
+ * Saved's Select does, so the bar doesn't crowd. `icon` keeps the circle at every size, for a header that has no room
+ * for one more pill on an SE (Ask's, beside New chat and History).
+ */
+export function HelpButton({ icon = false }: { icon?: boolean }) {
+  const { fontScale } = useWindowDimensions(), open = () => router.push("/help");
+  return icon || fontScale >= 1.5 ? <HeaderIconButton icon="medkit-outline" label="Help" onPress={open} /> : <HeaderPill title="Help" onPress={open} />;
+}
+
 /** Help on every tab, then a screen's contextual action, then the account circle; Add lives in the tab bar. */
-export function TabActions({ action }: { action?: ViewProps["children"] }) {
+export function TabActions({ action, helpIcon = false }: { action?: ViewProps["children"]; helpIcon?: boolean }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
     {/* One tap to 911 and the numbers to call from any tab, half asleep or mid-contraction. */}
-    <HeaderIconButton icon="medkit-outline" label="Help" onPress={() => router.push("/help")} />
+    <HelpButton icon={helpIcon} />
     {action}
     <AccountButton />
+  </View>;
+}
+
+/** A pushed care page's header: Help, then the page's own action (⋯ or Search). Not on forms, whose header is Cancel and Save. */
+export function CareActions({ action }: { action?: ViewProps["children"] }) {
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+    <HelpButton />
+    {action}
   </View>;
 }

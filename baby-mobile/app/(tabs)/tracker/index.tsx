@@ -14,7 +14,7 @@ import { useEvents } from "@/lib/use-events";
 import { dayTimeline, eventCount } from "@/lib/events";
 import { Button, Copy, Empty, Grouped, Icon, Notice, PressTarget, QuietRow, Screen, Segmented, sectionHeadingLimit, useColors } from "@/components/ui";
 import { ComingUp, EventRow } from "@/components/event-row";
-import { HeaderPill } from "@/components/tab-stack";
+import { CareActions, HeaderPill, headerActions } from "@/components/tab-stack";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
 import { useMinuteClock } from "@/components/care-glance";
@@ -110,7 +110,7 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
     quickLog = logging && !future ? <QuickLog key={day} child={child!} rows={recent.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tilesAside={moreOpen} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} /> : null;
   return (
     <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
-      <Stack.Screen options={{ title: "Tracker" }} />
+      <Stack.Screen options={{ title: "Tracker", ...(pushed ? headerActions(<CareActions />) : {}) }} />
       <SyncStatus />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? setLinkedChild : undefined} />}
       <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />

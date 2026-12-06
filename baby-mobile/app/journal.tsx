@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { Stack, router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
@@ -12,6 +12,7 @@ import { RecordRow } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
 import { LinkQuestions } from "@/components/visit-sections";
+import { CareActions, headerActions } from "@/components/tab-stack";
 export function JournalContent({ careHistory = false }: { careHistory?: boolean }) {
   const params = useLocalSearchParams<{ filter?: string; at?: string }>();
   const b = useBaby(),
@@ -102,10 +103,10 @@ export function JournalContent({ careHistory = false }: { careHistory?: boolean 
       onRefresh={refreshHistory}
       back
       // A pushed screen has no tab bar, so Add isn't there to write from.
-      action={careHistory ? <HeaderAction title={searching ? "Close search" : "Search"}
-        onPress={() => { setSearching(!searching); if (searching) setQ(""); }} />
-        : <HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: { kind: filter === "question" ? "question" : "journal" } })} />}
+      action={careHistory ? undefined : <HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: { kind: filter === "question" ? "question" : "journal" } })} />}
     >
+      {careHistory && <Stack.Screen options={headerActions(<CareActions action={<HeaderAction title={searching ? "Close search" : "Search"}
+        onPress={() => { setSearching(!searching); if (searching) setQ(""); }} />} />)} />}
       {!careHistory && <HeaderSearch value={q} onChange={setQ} placeholder="Search notes and questions" />}
       {!careHistory && <Row title="Bring in pregnancy notes" detail="Paste, review, then save" icon="document-text-outline" onPress={() => router.push("/paste-visits")} />}
       <SyncStatus />

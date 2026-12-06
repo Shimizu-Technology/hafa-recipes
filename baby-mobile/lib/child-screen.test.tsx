@@ -9,12 +9,13 @@ const f = vi.hoisted(() => ({
   children: [] as unknown[],
   generation: 3, commits: 0, spaces: undefined as unknown,
   drafts: undefined as Record<string, unknown> | undefined,
+  contacts: undefined as object | undefined,
 }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert }, View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => f.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-id" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({
-  state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts },
+  state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts },
   records: [], refresh: f.refresh,
   commit: async (update: (s: any) => any) => { f.commits++; f.drafts = update({ bootstrap: { generation: f.generation, children: f.children }, childDrafts: f.drafts }).childDrafts; },
   api: { child: f.child, request: f.request, deleteChild: async () => undefined },
@@ -48,7 +49,7 @@ const saved = (extra: Partial<Child> = {}): Child => ({ id: "kid", name: "Mia", 
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ now: new Date("2026-11-05T00:00:00Z"), toFake: ["Date"] });
-  f.params = {}; f.children = []; f.drafts = undefined; f.generation = 3; f.commits = 0; vi.clearAllMocks();
+  f.params = {}; f.children = []; f.drafts = undefined; f.contacts = undefined; f.generation = 3; f.commits = 0; vi.clearAllMocks();
   f.child.mockImplementation(async (write: Partial<Child>) => ({ revision: 1, ...write }));
 });
 afterEach(() => { act(() => view.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -167,6 +168,56 @@ it("opens saved details instead of hiding them, and re-reads the profile after a
   expect(f.refresh).toHaveBeenCalledOnce();
   expect(shown("Notice").flat()).toEqual(["This profile changed on another phone. Check it, then save again."]);
   expect(field("Name or nickname").props.value).toBe("Mia Rose");
+});
+
+it("has no baby's doctor boxes, which People to call holds now, and a save leaves a doctor saved here as it was", async () => {
+  // Help, the fever line and older builds still read it.
+  f.contacts = {}; f.children = [saved({ birth_date: "2026-11-01", details: { doctor: { name: "Dr. Lee", phone: "671-555-0102" } } })]; f.params = { id: "kid" };
+  await open();
+  const labels = view.root.findAll((n) => (n.type as unknown) === "Field").map((n) => n.props.label);
+  expect(labels).not.toContain("Phone");
+  expect(JSON.stringify(view.toJSON())).not.toMatch(/Baby’s doctor|Dr\. Lee|671-555-0102/);
+  await type("Name or nickname", "Mia Rose");
+  await save();
+  expect(f.child.mock.calls[0][0]).toEqual({ id: "kid", name: "Mia Rose", revision: 4 });
+});
+
+describe("a draft from a build that still had the baby's doctor boxes", () => {
+  const doctor = { name: "Dr. Lee", phone: "671-555-0102" };
+  // What that build kept: the doctor boxes touched (one cleared, one stale), not saved yet.
+  const legacy = (child: Child, extra: object = {}) => ({ ...noEditsFor(child), touched: ["doctorName", "doctorPhone"], form: { ...noEditsFor(child).form, doctorName: "", doctorPhone: "671-555-0000" },
+    creation_id: "old-id", generation: 3, ...extra });
+  const noEditsFor = (child: Child) => ({ form: { stage: "here", name: child.name, birth: child.birth_date ?? "", due: "", weeks: "", days: "", sex: "", unit: "imperial", grams: null, lb: "", oz: "", kg: "", cm: null, length: "", weeksAtBirth: "", feeding: "", doctorName: "", doctorPhone: "" }, touched: [] as string[], attempted: false, since: [] as string[] });
+  it("after the upgrade, a rename sends just the name, so the saved doctor stays as it was", async () => {
+    const child = saved({ birth_date: "2026-11-01", details: { doctor } });
+    f.children = [child]; f.params = { id: "kid" }; f.drafts = { kid: legacy(child) };
+    await open();
+    await type("Name or nickname", "Mia Rose");
+    await save();
+    expect(f.child).toHaveBeenCalledTimes(1);
+    expect(f.child.mock.calls[0][0]).toEqual({ id: "kid", name: "Mia Rose", revision: 4 });
+  });
+  it("with only the doctor touched, sends nothing at all", async () => {
+    const child = saved({ birth_date: "2026-11-01", details: { doctor } });
+    f.children = [child]; f.params = { id: "kid" }; f.drafts = { kid: legacy(child) };
+    await open();
+    await save();
+    expect(f.child).not.toHaveBeenCalled();
+    expect(f.back).toHaveBeenCalled();
+  });
+  it("a lost create's retry leaves the doctor out of what it still owes", async () => {
+    f.params = { stage: "here" };
+    f.drafts = { new: { ...legacy(saved({ name: "Mia" })), touched: ["stage", "name", "doctorName", "doctorPhone"], attempted: true, since: ["doctorName", "doctorPhone"], creation_id: "new-id" } };
+    f.child.mockRejectedValueOnce(new ApiError("x", 409));
+    f.request.mockResolvedValue({ items: [saved({ id: "new-id", name: "Mia", revision: 1, details: { doctor } })] });
+    await open();
+    await save();
+    // The create itself carries no doctor, and with nothing else owed the landed profile is kept as it is, its doctor included.
+    expect(f.child.mock.calls[0][0].details?.doctor).toBeUndefined();
+    expect(f.request).toHaveBeenCalledWith("/children");
+    expect(f.child).toHaveBeenCalledTimes(1);
+    expect(f.back).toHaveBeenCalled();
+  });
 });
 
 describe("when another phone changed the profile", () => {

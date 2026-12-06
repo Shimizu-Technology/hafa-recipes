@@ -98,7 +98,6 @@ describe("an after-hours number", () => {
     expect(contactsShared({ ...familys } as never)).toBe(false);
     expect(callLines(account({ contacts: { doctor: sheih }, ...familys, ...family }), today)[0].heading).toBe("Pregnancy doctor");
     expect(callLines(account({ contacts: { doctor: sheih }, ...hers, ...family }), today)[0].heading).toBe("Your doctor");
-    expect(nextContactPrompt(account({ ...familys, children: [expecting], ...family }), today, change)?.title).toBe("Add the pregnancy doctor’s number");
   });
   it("shows the family's from care_contacts, not the profile copy builds before #875 show", () => {
     const own = { doctor: { name: "Leon's own", phone: "671-555-0122" } }, theirs = { doctor: sheih, delivery: { name: "GMH", phone: "671-555-0103" } };
@@ -133,14 +132,9 @@ describe("where they show", () => {
     const doctor = { name: "Dr. Lee", phone: "(671) 555-0102" }, same = { name: "Dr. Lee", phone: "671-555-0102" };
     expect(callLines(account({ children: [{ ...born, details: { doctor } }, { ...expecting, details: { doctor: same } }] }), today).map((line) => line.heading)).toEqual(["Kai and Noa’s doctor"]);
   });
-  it("asks for one thing at a time, in the order that fits the stage", () => {
-    const doctor = { phone: "671-555-0101" };
-    expect(nextContactPrompt(account({ children: [expecting] }), today, change)?.title).toBe("Add your doctor’s number");
-    expect(nextContactPrompt(account({ children: [expecting], contacts: { doctor } }), today, change)?.title).toBe("Add where you plan to deliver");
-    expect(nextContactPrompt(account({ children: [born] }), today, change)).toEqual({ title: "Add Kai’s doctor", child: "b" });
-    expect(nextContactPrompt(account({ children: [{ ...born, details: { doctor } }] }), today, change)?.title).toBe("Add your doctor’s number");
-    expect(nextContactPrompt(account({ children: [] }), today, change)?.title).toBe("Add your doctor’s number");
-    expect(nextContactPrompt(account({ children: [{ ...born, details: { doctor } }], contacts: { doctor } }), today, change)).toBeNull();
+  it("asks for nothing before the API keeps a list, since People to call is the only place to add one", () => {
+    expect(nextContactPrompt(account({ children: [expecting] }), today, change)).toBeNull();
+    expect(nextContactPrompt(account({ children: [born] }), today, change)).toBeNull();
   });
   it("names a page for her doctor before the birth and the baby's after", () => {
     const hers = { name: "Dr. Cruz" }, theirs = { name: "Dr. Lee" };
