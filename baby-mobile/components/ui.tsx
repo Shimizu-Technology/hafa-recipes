@@ -1,4 +1,5 @@
 import { Children, forwardRef, createContext, useContext, useEffect, useRef, useState, type PropsWithChildren, type RefObject } from "react";
+import { onHeldReleased } from "../lib/held-release";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -1057,6 +1058,8 @@ export interface ToastAction {
   onPress: () => void | Promise<void>;
   /** When it stops being able to work, as an absolute time. It goes then, whatever else the toast is doing. */
   until?: number;
+  /** It takes back a change held on this phone, so it goes when leaving the app sends that change (`onHeldReleased`). */
+  held?: boolean;
 }
 /** Shows a toast, and returns what takes that one away early, say once its Undo has nothing left to undo. */
 type ShowToast = (value: string, action?: ToastAction) => () => void;
@@ -1085,6 +1088,9 @@ export function ToastProvider({ children }: PropsWithChildren) {
       return () => setToast((current) => (current?.key === key ? null : current));
     }),
     action = toast?.action && spent !== toast.key && !(toast.action.until && toast.action.until <= Date.now()) ? toast.action : undefined;
+  const showing = useRef(toast);
+  showing.current = toast;
+  useEffect(() => onHeldReleased(() => { if (showing.current?.action?.held) setSpent(showing.current.key); }), []);
   useEffect(() => {
     const until = toast?.action?.until;
     if (!toast || !until) return;

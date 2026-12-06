@@ -93,6 +93,7 @@ import { unavailableMessage } from "./spaces";
 import { clearFiles, uploadFile, removeLocal } from "./files";
 import { runningFeed } from "./feed-reducer";
 import { switchFeed } from "./running-feed";
+import { AppState } from "react-native";
 import { careWrite, deleteAnyway, logCare, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete } from "./quick-care";
 import { reminderNotificationData } from "./notification-route";
 import { routineSchedule } from "./routine-report";
@@ -605,6 +606,41 @@ describe("leaving the app inside an Undo window", () => {
     expect(server.has("new")).toBe(true);
     expect(server.has("nap")).toBe(false);
     expect(baby.state.outbox).toEqual([]);
+  });
+  it("does nothing on leaving when nothing is held: no write, no extra pass", async () => {
+    await mount(); await flush();
+    const before = baby.state, passes = mock.api.bootstrap.mock.calls.length;
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(mock.api.bootstrap.mock.calls.length).toBe(passes);
+    expect(baby.state).toBe(before);
+  });
+  it("keeps holds with no signal, so coming back inside the window, Undo still works", async () => {
+    await mount(); await flush();
+    await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
+    let undo!: () => Promise<void>;
+    await act(async () => { undo = (await removeCare(baby, nap, 8500, "Diaper", "gone"))!; await settle(); });
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); mock.foreground!("active"); await settle(); });
+    await act(async () => { await undo(); await settle(); });
+    expect(baby.state.outbox).toEqual([]);
+    await act(async () => { network.listener!({ isConnected: true, isInternetReachable: true }); await settle(); });
+    await flush();
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    expect(server.has("nap")).toBe(true);
+  });
+  it("leaves nothing behind that lets a later pass run in the background", async () => {
+    await mount(); await flush();
+    await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
+    await act(async () => { await logCare(baby, { ...careWrite("diaper", null, { type: "dirty" }), id: "new" }, undefined, undefined, 8500); await settle(); });
+    (AppState as { currentState: string }).currentState = "background";
+    try {
+      await act(async () => { mock.foreground!("background"); await settle(); });
+      // Signal comes back while the phone is still locked.
+      await act(async () => { await vi.advanceTimersByTimeAsync(9000); network.listener!({ isConnected: true, isInternetReachable: true }); await settle(); });
+      await flush();
+      expect(mock.api.save).not.toHaveBeenCalled();
+    } finally { (AppState as { currentState: string }).currentState = "active"; }
   });
 });
 describe("a deleted log that the API answers awkwardly", () => {

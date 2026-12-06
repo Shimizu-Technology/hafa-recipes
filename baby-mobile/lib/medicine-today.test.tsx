@@ -1,9 +1,9 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState } from "./models";
+import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type Mutation } from "./models";
 
-const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), toast: vi.fn(), logCare: vi.fn(), undo: vi.fn(), alert: vi.fn(), platform: { OS: "ios" } }));
+const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), toast: vi.fn(), logCare: vi.fn(), undo: vi.fn(), alert: vi.fn(), platform: { OS: "ios" }, realLog: false }));
 vi.mock("react-native", () => ({ View: "View", Alert: { alert: scope.alert }, Platform: scope.platform, AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
 vi.mock("../lib/running-feed", () => ({ undoShown: (reader: boolean) => (reader ? 20_000 : 8000), undoGrace: 500 }));
 vi.mock("expo-router", () => ({ router: { push: scope.push } }));
@@ -12,7 +12,13 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/medicine-checks", () => import("./medicine-checks"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 
-vi.mock("@/lib/quick-care", () => ({ careWrite: (kind: string, child_id: string, data: unknown) => ({ id: "new", kind, title: "Medicine", body: "", child_id, occurred_at: new Date().toISOString(), data }), logCare: scope.logCare, holdCreate: async () => undefined }));
+vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
+// The real hold; logCare is real only where a test asks for it.
+vi.mock("@/lib/quick-care", async () => {
+  const real = await import("./quick-care");
+  return { careWrite: (kind: string, child_id: string, data: unknown) => ({ id: "new", kind, title: "Medicine", body: "", child_id, occurred_at: new Date().toISOString(), data }),
+    logCare: (...args: Parameters<typeof real.logCare>) => (scope.realLog ? real.logCare(...args) : scope.logCare(...args)), holdCreate: real.holdCreate };
+});
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", PressTarget: "PressTarget", tap: vi.fn(), useToast: () => scope.toast }));
 import { MedicineToday } from "../components/medicine-today";
 
@@ -25,7 +31,7 @@ function setup(state: Partial<DeviceState> = {}) {
 }
 const buttons = () => view.root.findAll((n) => String(n.type) === "Button");
 const words = () => view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
-beforeEach(() => { vi.useFakeTimers({ now, toFake: ["Date"] }); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("React", React); vi.clearAllMocks(); scope.platform.OS = "ios"; scope.logCare.mockResolvedValue(scope.undo); });
+beforeEach(() => { vi.useFakeTimers({ now, toFake: ["Date"] }); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("React", React); vi.clearAllMocks(); scope.platform.OS = "ios"; scope.realLog = false; scope.logCare.mockResolvedValue(scope.undo); });
 afterEach(async () => { await act(async () => view?.unmount()); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it("shows nothing with no medicine in the last few days and no daily check", async () => {
@@ -132,5 +138,22 @@ describe("on the web, where Alert never answers", () => {
     confirm.mockReturnValue(true);
     await act(async () => { buttons()[0].props.onPress(); });
     expect(scope.logCare).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a dose held while its Undo shows, with the provider's render-time state", () => {
+  it("waits from when its toast shows, after a slow write, though the card rendered before the dose existed", async () => {
+    scope.realLog = true;
+    let live = { ...emptyState(), bootstrap: { generation: 1, children: [child], profile: { timezone: "UTC" }, personal_space_id: "p", people: { me: "Leon", them: "Kami" },
+      spaces: [{ id: "p", kind: "personal", role: "parent" }, { id: family, kind: "family", role: "parent" }] } } as unknown as DeviceState;
+    // What the card got when it rendered. Writes change what the phone holds, never this copy.
+    scope.account = { owner: "me", state: live, latest: () => live, sync: async () => undefined,
+      commit: async (change: (s: DeviceState) => DeviceState) => { live = change(live); },
+      queue: async (m: Mutation) => { vi.setSystemTime(Date.now() + 2000); live = { ...live, outbox: [...live.outbox, m] }; } };
+    await act(async () => { view = create(<MedicineToday child={child} rows={[given()]} now={now} />); });
+    await act(async () => { buttons()[0].props.onPress(); });
+    const [, action] = scope.toast.mock.calls.at(-1)!;
+    expect(action.until).toBe(Date.now() + 8000);
+    expect(live.outbox[0]).toMatchObject({ type: "save", held_create: true, hold_until: new Date(action.until + 500).toISOString() });
   });
 });

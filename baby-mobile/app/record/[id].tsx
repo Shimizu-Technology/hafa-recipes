@@ -107,7 +107,7 @@ export default function RecordDetail() {
       // Undo's time starts when its toast shows, and the End waits that long too.
       const until = Date.now() + shown;
       await holdLonger(b, ids, until + undoGrace);
-      toast("Sleep ended.", { label: "Undo", until, onPress: async () => {
+      toast("Sleep ended.", { label: "Undo", until, held: true, onPress: async () => {
         try {
           if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker.");
           toast("Undone.");

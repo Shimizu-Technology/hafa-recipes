@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390 }));
+const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false }));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667, width: scope.width }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
@@ -14,7 +14,10 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() }, useFocusEffect: () => undefined }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
+// As the provider does it: each render gets its own state, fixed at that render, and `latest` reads what the phone holds now.
+vi.mock("@/lib/context", () => ({ useBaby: () => scope.snapshots
+  ? { ...scope.account, state: scope.account.state, records: scope.account.records, latest: () => scope.account.state }
+  : scope.account }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/care-glance", () => import("./care-glance"));
@@ -80,7 +83,7 @@ const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0;
+  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0; scope.snapshots = false;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -1480,5 +1483,34 @@ describe("a running sleep's start, moved from its card", () => {
     const picker = renderer!.root.findAll((node) => String(node.type) === "DateField").at(-1)!;
     await act(async () => picker.props.onChange(new Date(Date.now() + 60 * 60_000).toISOString()));
     expect(lastSave()).toMatchObject({ kind: "sleep", occurred_at: new Date().toISOString() });
+  });
+});
+
+describe("with the provider's render-time state, as on a phone", () => {
+  it("keeps a log held for as long as she writes its note, well past the first window", async () => {
+    scope.snapshots = true;
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    const note = renderer!.root.findAll((n) => String(n.type) === "TextInput").find((n) => n.props.accessibilityLabel === "Add a note")!;
+    await act(async () => note.props.onFocus());
+    for (let second = 0; second < 40; second += 2) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(Date.parse(saves()[0].hold_until!)).toBeGreaterThan(Date.now());
+    }
+  });
+  it("offers no Undo on a Done once leaving the app has sent it", async () => {
+    scope.snapshots = true;
+    const b = setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    await press("Done");
+    expect(targets().some((n) => String(n.props.accessibilityLabel).startsWith("Undo Breastfeeding"))).toBe(true);
+    // What leaving the app does to it (`withHeldReleased`).
+    b.state = { ...b.state, outbox: b.state.outbox.map((m: Mutation) => (m.type === "feed_action" ? { ...m, hold_until: new Date().toISOString() } : m)) };
+    await refresh();
+    expect(targets().some((n) => String(n.props.accessibilityLabel).startsWith("Undo"))).toBe(false);
   });
 });

@@ -756,12 +756,16 @@ export function withoutQueued(state: DeviceState, ids: readonly string[]): Devic
 export function withHeldReleased(state: DeviceState, now = Date.now()): DeviceState {
   let released = false;
   const outbox = state.outbox.map((m) => {
-    if (m.type === "import" || !heldUntil(m, now) || ("attempts" in m && m.attempts) || ("sent" in m && m.sent)) return m;
+    // One that can't go anyway (refused, waiting on a choice, or for a family she left) keeps its hold, and its Undo.
+    if (m.type === "import" || !heldUntil(m, now) || ("attempts" in m && m.attempts) || ("sent" in m && m.sent) || m.error || m.conflict || m.left_space || m.localOnly) return m;
     released = true;
     return { ...m, hold_until: new Date(now).toISOString() };
   });
   return released ? { ...state, outbox } : state;
 }
+/** Whether a held tap's change can still be taken back: on this phone, inside its window, never sent or refused. */
+export const undoable = (m: Mutation | undefined, now = Date.now()) =>
+  !!m && m.type !== "import" && !!heldUntil(m, now) && !("sent" in m && m.sent) && !("attempts" in m && m.attempts) && !m.error && !m.conflict;
 /** Still inside its Undo window; the sync loop comes back for it. */
 export function heldUntil(change: Mutation, now = Date.now()) {
   if (change.type === "import" || !change.hold_until) return 0;

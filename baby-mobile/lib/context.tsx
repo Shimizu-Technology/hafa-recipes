@@ -1,4 +1,5 @@
 import { sanitizeFamilyAccess } from "./family-access";
+import { heldReleased } from "./held-release";
 import {
   installRoutineSnapshot,
   readAllRoutines,
@@ -221,8 +222,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     reportAgain = useRef(false),
     lastReport = useRef(""),
     rerun = useRef(false),
-    /** Leaving the app: the next pass runs though the app is in the background, so held changes still go. */
-    leaving = useRef(false),
+    /** A pass asked for while leaving the app found one running: its rerun runs in the background too, once. */
+    rerunLeaving = useRef(false),
     onlineRef = useRef(true),
     ownerRef = useRef(""),
     storageReady = useRef(false),
@@ -517,9 +518,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
     if (failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && failure.status === 404) return null;
     throw failure;
   });
-  async function sync() {
+  function sync() {
+    return pass(false);
+  }
+  /** One pass. `leavingNow`: the app is going to the background with held changes just released, so it runs anyway. */
+  async function pass(leavingNow: boolean) {
     // A change queued mid-sync (for example Undo right after a quick log) runs on the next pass.
-    if (busy.current) rerun.current = true;
+    if (busy.current) {
+      rerun.current = true;
+      if (leavingNow) rerunLeaving.current = true;
+    }
     if (
       deleting.current ||
       closing.current ||
@@ -528,7 +536,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       busy.current ||
       !current() ||
       !onlineRef.current ||
-      (AppState.currentState === "background" && !leaving.current)
+      (AppState.currentState === "background" && !leavingNow)
     )
       return;
     if (!ref.current.bootstrap) {
@@ -987,22 +995,24 @@ export function BabyProvider({ children }: PropsWithChildren) {
       if (held.length && alive.current)
         heldSync.current = setTimeout(() => void funcs.current.sync(), Math.max(0, Math.min(...held) - Date.now()) + 50);
       if (rerun.current && alive.current) {
+        const leavingAgain = rerunLeaving.current;
         rerun.current = false;
-        void funcs.current.sync();
+        rerunLeaving.current = false;
+        void funcs.current.pass(leavingAgain);
       }
-      // A rerun has already begun by now, past the background check.
-      leaving.current = false;
     }
   }
   /** Leaving the app: held changes go now, in one last pass the background doesn't stop (`withHeldReleased`). */
   async function release() {
+    // Offline, or before this phone knows its account, nothing could go now: the holds stay, and so does every Undo. With
+    // nothing held there's nothing to do.
+    if (!onlineRef.current || !ref.current.bootstrap || withHeldReleased(ref.current) === ref.current) return;
     await commit((s) => withHeldReleased(s));
-    // A pass already running picks this up as its rerun; either way the flag ends with that pass.
-    leaving.current = true;
-    await sync();
+    heldReleased();
+    await pass(true);
   }
-  const funcs = useRef({ refresh, sync, release });
-  funcs.current = { refresh, sync, release };
+  const funcs = useRef({ refresh, sync, release, pass });
+  funcs.current = { refresh, sync, release, pass };
   useLayoutEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };

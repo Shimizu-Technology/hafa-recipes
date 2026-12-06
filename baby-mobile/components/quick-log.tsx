@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useFocusEffect } from "expo-router";
 import { AccessibilityInfo, Animated, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { useBaby } from "@/lib/context";
-import { pendingRecords } from "../lib/outbox";
+import { pendingRecords, undoable } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
@@ -35,6 +35,8 @@ const rowGap = 10;
 export type Saved = { key: number; label: string; undo?: () => Promise<unknown>; recordId?: string; at?: string; follow?: "note" | "color";
   /** A held tap: Undo goes at this moment, whatever else happens on screen, so it never outlasts the hold. */
   until?: number;
+  /** What a held tap queued. Undo shows only while all of it can still be taken back (`undoable`). */
+  held?: string[];
   /** Her finger was on the right half of the screen, so Undo goes on the left, away from where a second tap would land. */
   undoLeft?: boolean;
   /** Faded out, but still holding its place, so the tiles under it don't jump. See `keepPlace`. */
@@ -252,6 +254,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
   color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
   onMove: (iso: string | null) => void; onColor: (value?: PoopColor) => void; onNote: (note: string) => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), reduced = useReducedMotion(), fade = useRef(new Animated.Value(1)).current,
+    // The newest, since the timers below outlive the render that set them.
+    arm = useRef(onArm),
     [choosing, setChoosing] = useState(false), [holding, setHolding] = useState(false), [touched, setTouched] = useState(0),
     undone = useRef(false),
     // A double tap's second tap lands just after this appears. Undo waits until it can't be that.
@@ -259,6 +263,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     /** The second tap of a double tap on Done or End lands here. Nothing on the row answers it. */
     settled = () => Date.now() - appeared.current >= undoSettle,
     touch = () => setTouched((value) => value + 1);
+  arm.current = onArm;
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
     let active = true, timer: ReturnType<typeof setTimeout> | undefined, keeping: ReturnType<typeof setInterval> | undefined;
@@ -269,15 +274,15 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       // Never fade while she is choosing a time or writing a note, and what Undo takes back keeps waiting meanwhile, so it
       // never goes mid-change. Leaving the app still sends it.
       if ((holding || choosing) && !compact) {
-        if (!saved.until && onArm) {
-          const keep = () => onArm(Date.now() + undoShown(reader));
+        if (!saved.until && arm.current) {
+          const keep = () => arm.current?.(Date.now() + undoShown(reader));
           keep();
           keeping = setInterval(keep, holdRefresh);
         }
         return;
       }
       const shown = saved.until ? Math.max(0, saved.until - Date.now()) : undoShown(reader);
-      if (!saved.until) onArm?.(Date.now() + shown);
+      if (!saved.until) arm.current?.(Date.now() + shown);
       timer = setTimeout(() => {
         if (reduced) return onGone();
         Animated.timing(fade, { toValue: 0, duration: 240, easing: easeOut, useNativeDriver: true }).start(({ finished }) => { if (finished) onGone(); });
@@ -447,7 +452,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
   }
   async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> = {},
     /** What's only known once the write is done, such as when Undo's time ends. */
-    after?: () => Pick<Saved, "until">) {
+    after?: () => Pick<Saved, "until" | "held">) {
     if (writing.current) return;
     writing.current = true;
     const view = views.current, undoLeft = details.undoLeft ?? side();
@@ -588,15 +593,16 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
   /** A Switch or Done waits on this phone as long as Undo is offered, however long that is for her. Tapping what saved opens `recordId`. */
   async function heldTap(label: string, action: (hold: number) => Promise<(() => Promise<unknown>) | null>, recordId?: string) {
     const undoLeft = flow.side(), shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
-    let until = 0;
+    let until = 0, held: string[] = [];
     return save(label, async () => {
       const before = new Set((b.latest?.() ?? b.state).outbox.map((m) => m.id)), undo = await action(shown + undoGrace);
       if (!undo) return undo;
       // Undo's time starts once the tap is written, however long that took, and what this tap queued waits that long too.
       until = Date.now() + shown;
-      await holdLonger(b, (b.latest?.() ?? b.state).outbox.filter((m) => !before.has(m.id)).map((m) => m.id), until + undoGrace);
+      held = (b.latest?.() ?? b.state).outbox.filter((m) => !before.has(m.id)).map((m) => m.id);
+      await holdLonger(b, held, until + undoGrace);
       return undo;
-    }, { recordId, undoLeft }, () => ({ until }));
+    }, { recordId, undoLeft }, () => ({ until, held }));
   }
   return { child, rows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, toggle, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
 }
@@ -621,7 +627,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     panel = section === "status" ? null : flow.panel,
     showStatus = section !== "panel";
   return <>
-    {showStatus && !!saved && <SavedRow key={saved.key} saved={saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined} onArm={flow.arm}
+    {showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined} onArm={flow.arm}
       texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {

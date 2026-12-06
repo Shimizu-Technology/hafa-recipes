@@ -40,7 +40,7 @@ export function FeedEnded({ record, timeZone, strong, label = "It ended at…", 
         { id, undo } = await endFeedAt(b, record.id, at, shown + undoGrace), until = Date.now() + shown;
       await holdLonger(b, [id], until + undoGrace);
       setAt(null);
-      toast("Feed end saved.", { label: "Undo", until, onPress: async () => {
+      toast("Feed end saved.", { label: "Undo", until, held: true, onPress: async () => {
         try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
       } });
     } catch (e) { setError(messageFor(e)); }

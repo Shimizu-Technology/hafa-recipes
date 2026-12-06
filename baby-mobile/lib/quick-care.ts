@@ -36,10 +36,11 @@ async function takeBackCreate(b: Pick<Account, "commit">, id: string, alongside 
 }
 
 /** Undo's time on screen started again: the held log waits as long, so it still can't reach the other phone first. */
-export async function holdCreate(b: Pick<Account, "commit" | "state">, recordId: string, until: number) {
-  if (!b.state.outbox.some((m) => m.type === "save" && m.held_create && m.record.id === recordId && !m.sent && heldUntil(m) && heldUntil(m) < until)) return;
-  await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => m.type === "save" && m.held_create && m.record.id === recordId && !m.sent && !m.attempts && heldUntil(m)
-    ? { ...m, hold_until: new Date(Math.max(until, heldUntil(m))).toISOString() } : m) }));
+export async function holdCreate(b: Pick<Account, "commit" | "state"> & { latest?: () => DeviceState }, recordId: string, until: number) {
+  const longer = (m: Mutation): m is Extract<Mutation, { type: "save" }> => m.type === "save" && !!m.held_create && m.record.id === recordId && !m.sent && !m.attempts && !!heldUntil(m) && heldUntil(m) < until;
+  // What this phone holds now, not the copy a screen rendered with: a log saved since, or a hold already extended, is in it.
+  if (!(b.latest?.() ?? b.state).outbox.some(longer)) return;
+  await b.commit((state) => (state.outbox.some(longer) ? { ...state, outbox: state.outbox.map((m) => (longer(m) ? { ...m, hold_until: new Date(until).toISOString() } : m)) } : state));
 }
 
 /** Undo takes back a held save (`held`) that hasn't gone yet. Otherwise it queues an ordinary delete after the save. The outbox
