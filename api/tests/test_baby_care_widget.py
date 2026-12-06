@@ -464,3 +464,28 @@ async def test_undo_reaches_back_just_under_fifteen_minutes(care, monkeypatch, a
         created = (await db.get(BabyRecord, UUID(logged["id"]))).created_at
     monkeypatch.setattr(care_widget, "now", lambda: created + age)
     assert (await care.undo(logged["id"])).status_code == status
+
+
+async def test_a_contraction_with_a_set_end_takes_widget_taps_and_shows_its_end(care):
+    """A row #947 wrote, read and tapped by the widget with only the field in place: the end she chose stands."""
+    stop = {"id": str(uuid4()), "action": "finish", "at": at(5)}
+    first, second = str(uuid4()), str(uuid4())
+    end_set = {"id": str(uuid4()), "at": at(3), "base": second, "revision": 3,
+               "earlier": [{"id": first, "at": at(1), "base": None}, {"id": second, "at": at(2), "base": first}]}
+    saved = await care.app_save(app_record(care.child["id"], "contraction", {"session_actions": [stop], "end_set": end_set}, occurred_at=at(6)))
+    assert saved.status_code == 200, saved.text
+    assert instant(saved.json()["data"]["end_at"]) == instant(end_set["at"])
+    late = {"action_id": str(uuid4()), "action": "finish", "at": at(4)}
+    back = {"action_id": str(uuid4()), "action": "undo", "target": stop["id"], "at": at(0)}
+    for tap in (late, back):
+        answer = await care.tap(saved.json()["id"], "session-action", tap)
+        assert answer.status_code == 200, answer.text
+        assert instant(answer.json()["data"]["end_at"]) == instant(end_set["at"])
+        assert "end_set" not in answer.json()["data"]
+    assert (await care.snapshot()).status_code == 200
+    async with care.api.sessions() as db:
+        row = await db.get(BabyRecord, saved.json()["id"])
+        kept = row.data["end_set"]
+        assert row.revision == 3 and instant(row.data["end_at"]) == instant(end_set["at"])
+        assert (kept["id"], kept["base"], kept["revision"], instant(kept["at"])) == (end_set["id"], second, 3, instant(end_set["at"]))
+        assert [(one["id"], instant(one["at"])) for one in kept["earlier"]] == [(one["id"], instant(one["at"])) for one in end_set["earlier"]]

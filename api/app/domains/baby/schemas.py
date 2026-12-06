@@ -851,6 +851,13 @@ class EarlierEnd(DomainModel):
     at: AwareDatetime
     base: UUID | None = None
 
+    @model_validator(mode="after")
+    def not_far_ahead(self):
+        # As on SessionAction: a phone's clock a day ahead is wrong, not a contraction that ends tomorrow.
+        if self.at > datetime.now(UTC) + timedelta(days=1):
+            raise ValueError("Check this phone's date and time")
+        return self
+
 
 class EndSet(EarlierEnd):
     """A timed contraction's end, chosen by hand. It replaces the one named by `base` (none: the timer's stops)."""
@@ -991,6 +998,10 @@ class RecordCreate(DomainModel):
                 self.occurred_at = instant(started)
         if self.kind == "event":
             EventData.model_validate(self.data).check_times(self.occurred_at)
+        end_set = self.data.get("end_set")
+        if end_set and instant(end_set["at"]) <= self.occurred_at:
+            # Held to the start it would stand beside an end_at it no longer gives, so it's refused, as an end_at is.
+            raise ValueError(f"{self.kind.replace('_', ' ').capitalize()} cannot end before it starts")
         if self.data.get("session_actions"):
             self.data = with_session(self.kind, self.data, self.occurred_at)
         end_field = END_FIELDS.get(self.kind)

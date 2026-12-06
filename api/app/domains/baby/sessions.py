@@ -41,4 +41,3 @@ def with_session(kind, data, occurred_at):
         "end_at": end,
         **({"count": result["count"]} if kind == "kick_session" else {}),
     }
-
