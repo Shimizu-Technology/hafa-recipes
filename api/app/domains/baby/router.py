@@ -286,11 +286,11 @@ def feed_patch_data(current, patch):
 
 
 def session_patch_data(current, patch):
-    """Taps and stops only change through session-action, and their results follow from them."""
-    data = {key: value for key, value in patch.items() if key != "session_actions"}
+    """Taps, stops and a set end only change through session-action, and their results follow from them."""
+    data = {key: value for key, value in patch.items() if key not in ("session_actions", "end_set")}
     if not current.get("session_actions"):
         return data
-    kept = ("session_actions", "count", "end_at")
+    kept = ("session_actions", "count", "end_at", "end_set")
     return {**data, **{key: deepcopy(current[key]) for key in kept if key in current}}
 
 

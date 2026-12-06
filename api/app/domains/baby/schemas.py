@@ -840,16 +840,38 @@ class SessionActionRequest(SessionAction):
     id: UUID = Field(validation_alias="action_id")
 
 
+# The set ends one replaced, so a retry of one still finds it in. Bounded: past this, a retry is told it's stale.
+END_SET_EARLIER = 20
+
+
+class EarlierEnd(DomainModel):
+    """A set end a later one replaced, kept whole so its retry is checked against what it said."""
+
+    id: UUID
+    at: AwareDatetime
+    base: UUID | None = None
+
+
+class EndSet(EarlierEnd):
+    """A timed contraction's end, chosen by hand. It replaces the one named by `base` (none: the timer's stops)."""
+
+    revision: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    earlier: list[EarlierEnd] = Field(default_factory=list, max_length=END_SET_EARLIER, exclude_if=lambda value: not value)
+
+
 class ContractionData(DomainModel):
     end_at: AwareDatetime | None = None
     session_actions: list[SessionAction] = Field(
         default_factory=list, max_length=20, exclude_if=lambda value: not value
     )
+    end_set: EndSet | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def only_stops(self):
         if any(item.action == "tap" for item in self.session_actions):
             raise ValueError("A contraction has no taps")
+        if self.end_set and not self.session_actions:
+            raise ValueError("Only a contraction the timer stopped has its end set this way")
         return self
 
 
