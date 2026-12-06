@@ -3,7 +3,7 @@ export { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-cha
 import { importFinished } from "./import-status";
 import { instant, reduceFeed, withRecordAction } from "./feed-reducer";
 import { endSetKnows, withSessionAction } from "./session-actions";
-import { withTimerEnd } from "./contractions";
+import { endFollowsStops, withTimerEnd } from "./contractions";
 import { deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
@@ -32,8 +32,9 @@ export function pendingRecords(state: DeviceState) {
       rows = replaceRecord(rows, {
         ...change.record,
         // A timed contraction's end is its actions' to give, here as on the API (`session_patch_data`): a queued save keeps
-        // the end this phone has, never the one it was written with, which a refused or replaced end leaves stale.
-        ...(change.record.kind === "contraction" ? { data: withTimerEnd(change.record.data, prior) } : {}),
+        // the end this phone has, never the one it was written with, which a refused or replaced end leaves stale. Its start
+        // stays with that end, as `rebase` keeps it (sync.tsx), so a start written before the timer touched it can't show past its end.
+        ...(change.record.kind === "contraction" ? { data: withTimerEnd(change.record.data, prior), ...(endFollowsStops(prior) ? { occurred_at: prior!.occurred_at } : {}) } : {}),
         revision: change.record.revision ?? 0,
         created_at: prior?.created_at ?? change.record.occurred_at,
         updated_at: change.record.occurred_at,

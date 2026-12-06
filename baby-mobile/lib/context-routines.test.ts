@@ -630,8 +630,8 @@ describe("a contraction's new end through the sync loop, with the other phone re
     mock.api.save = vi.fn(async (r: BabyRecord) => {
       const row = server.get(r.id)!;
       if (r.revision !== row.revision) throw new ApiError("This entry changed on another device.", 409);
-      const { session_actions, end_at, end_set } = row.data,
-        saved = { ...row, body: r.body, revision: row.revision + 1, data: { ...r.data, session_actions, end_at, ...(end_set ? { end_set } : {}) } };
+      const { session_actions, end_at, end_set } = row.data, { end_set: _, ...sent } = r.data,
+        saved = { ...row, body: r.body, revision: row.revision + 1, data: { ...sent, session_actions, end_at, ...(end_set ? { end_set } : {}) } };
       server.set(r.id, saved);
       return saved;
     });
@@ -731,6 +731,8 @@ describe("a contraction's new end through the sync loop, with the other phone re
     await act(async () => { land(); await settle(); });
     await flush();
     expect(server.get("c")).toMatchObject({ revision: 3, body: "Strong one", data: { end_at: at(60) } });
+    // The refused end went nowhere, not even in the note's copy.
+    expect(server.get("c")!.data.end_set).toBeUndefined();
     expect(baby.state.outbox).toEqual([]);
     expect(baby.state.feedNotices).toContain(refusedEndNotice);
     expect(shown()).toBe(at(60));

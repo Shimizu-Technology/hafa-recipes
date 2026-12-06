@@ -163,6 +163,47 @@ it("opening Edit again sends a held new end and takes its Undo away, so the draf
   await expect(undoSetEnd(b, end.id)).rejects.toThrow(endAlreadySaved);
 });
 
+it("doesn't open on a held new end it couldn't send, so a later change can't build on an end Undo then takes back", async () => {
+  const b = setup([timed]);
+  await mount();
+  await act(async () => field("Ended")!.props.onChange(at(70)));
+  await save();
+  const held = b.state.outbox[0].hold_until;
+  await act(async () => renderer?.unmount());
+  const write = b.commit.getMockImplementation();
+  b.commit.mockImplementationOnce(async () => { throw Error("This phone couldn’t save that. Try again."); });
+  await mount();
+  expect(field("Ended")).toBeUndefined();
+  expect(words()).toContain("This phone couldn’t save that. Try again.");
+  // Still held, with its Undo still showing: nothing was sent behind her back.
+  expect(b.state.outbox[0].hold_until).toBe(held);
+  expect(mock.dismiss).not.toHaveBeenCalled();
+  b.commit.mockImplementation(write);
+});
+
+it("leaves with the Undo it has when its longer hold couldn't be written, rather than staying open on a removed draft", async () => {
+  const b = setup([timed]);
+  await mount();
+  await act(async () => field("Ended")!.props.onChange(at(70)));
+  const write = b.commit.getMockImplementation();
+  let writes = 0;
+  // The save's own write lands; the one that only lengthens its hold doesn't.
+  b.commit.mockImplementation(async (change: (s: DeviceState) => DeviceState) => { if (++writes === 2) throw Error("Device storage unavailable"); return write!(change); });
+  await save();
+  const end = b.state.outbox[0] as Extract<Mutation, { type: "session_action" }>;
+  expect(end.action).toMatchObject({ action: "set_end", at: at(70) });
+  expect(writes).toBe(2);
+  expect(words()).not.toContain("Device storage unavailable");
+  expect(mock.dismissTo).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "c1" } });
+  const [message, undo] = lastToast();
+  expect(message).toMatch(/^Ends /);
+  // The Undo it offers ends with the hold it has.
+  expect(undo).toMatchObject({ label: "Undo", until: Date.parse(end.hold_until!) - 500 });
+  b.commit.mockImplementation(write);
+  await act(async () => { await undo!.onPress(); });
+  expect(b.state.outbox).toEqual([]);
+});
+
 it("holds a new end longer with VoiceOver, and once it has gone Undo says so", async () => {
   mock.reader = true;
   const b = setup([timed]);

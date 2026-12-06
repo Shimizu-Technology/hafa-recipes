@@ -159,12 +159,15 @@ it("names a waiting switch, and asks the API about a sent one before showing the
 });
 
 it("names a contraction's new end as that, not as a timer tap", async () => {
-  setup([{ id: "e", generation: 1, type: "session_action", record_id: "c", action: { id: "e", action: "set_end", at: "2026-11-05T02:00:00.000Z", base: null } },
-    { id: "t", generation: 1, type: "session_action", record_id: "k", action: { id: "t", action: "tap", at: "2026-11-05T02:00:00.000Z" } }]);
+  const end = "2026-11-05T02:00:00.000Z", tap = "2026-11-05T05:30:00.000Z";
+  setup([{ id: "e", generation: 1, type: "session_action", record_id: "c", action: { id: "e", action: "set_end", at: end, base: null } },
+    { id: "t", generation: 1, type: "session_action", record_id: "k", action: { id: "t", action: "tap", at: tap } }]);
   await act(async () => { renderer = create(<Sync />); });
-  const words = renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""));
-  expect(words).toContain("Contraction end");
-  expect(words).toContain("Timer update");
+  // Each card's heading with its own action's time, so the two can't be swapped.
+  const cards = renderer!.root.findAll((n) => String(n.type) === "Card").map((card) => card.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join("")));
+  const card = (at: string) => cards.find((words) => words.includes(`Saved at ${new Date(at).toLocaleTimeString()}.`))!;
+  expect(card(end)[0]).toBe("Contraction end");
+  expect(card(tap)[0]).toBe("Timer update");
 });
 
 it("doesn't read out a suggestion's own memory as if it were a switch", async () => {

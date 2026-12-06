@@ -452,6 +452,16 @@ describe("a stopped contraction's new end, queued from Edit", () => {
       edit: Mutation = { id: "edit", generation: 2, type: "save", files: [], record: { ...plain, data: { end_at: at(75) } } };
     expect(pendingRecords({ ...account().state, records: [plain], outbox: [edit] })[0].data.end_at).toBe(at(75));
   });
+  it("keeps the timer's start with the timer's end under a queued save, and a plain one's own start", () => {
+    // Written while it was untimed, from 9:02 to 9:03; the other phone's stop at 9:01 has since made it timed.
+    const { created_at: _, updated_at: __, ...row } = timed,
+      written: Mutation = { id: "save", generation: 2, type: "save", files: [], record: { ...row, occurred_at: at(120), data: { end_at: at(180) } } },
+      shown = pendingRecords({ ...account().state, records: [timed], outbox: [written] })[0];
+    expect(shown).toMatchObject({ occurred_at: timed.occurred_at, data: { end_at: at(60) } });
+    const plain = { ...careWrite("contraction", "baby", { end_at: at(60) }, new Date(start)), id: "p", revision: 1, created_at: "", updated_at: "" } as BabyRecord,
+      moved: Mutation = { id: "move", generation: 2, type: "save", files: [], record: { ...plain, occurred_at: at(30), data: { end_at: at(75) } } };
+    expect(pendingRecords({ ...account().state, records: [plain], outbox: [moved] })[0]).toMatchObject({ occurred_at: at(30), data: { end_at: at(75) } });
+  });
   it("Undo takes it off this phone before it goes, and not once it's on its way", async () => {
     const b = account();
     b.state = queued();

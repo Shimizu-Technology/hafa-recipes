@@ -358,6 +358,9 @@ async def test_four_phones_setting_an_end_at_once_leave_exactly_one(baby_api):
 async def test_a_set_end_racing_a_late_stop_and_a_take_back_keeps_the_end_she_chose(baby_api):
     row = await stopped_contraction(baby_api)
     stop = row["data"]["session_actions"][0]["id"]
+    # A second stop still standing, so in whatever order the three land, taking back the first never reopens it.
+    other = await send(baby_api, row["id"], item("finish", 6))
+    assert other.status_code == 200
     edit = set_end(7)
     answers = await asyncio.gather(
         send(baby_api, row["id"], edit), send(baby_api, row["id"], item("finish", 4)),
@@ -366,5 +369,5 @@ async def test_a_set_end_racing_a_late_stop_and_a_take_back_keeps_the_end_she_ch
     assert [answer.status_code for answer in answers] == [200, 200, 200], [answer.text for answer in answers]
     read = (await baby_api.client.get(f"{API}/records/{row['id']}", headers=GEN)).json()
     # None of the three was lost to another: each made its own revision.
-    assert read["revision"] == row["revision"] + 3 and len(read["data"]["session_actions"]) == 3
+    assert read["revision"] == other.json()["revision"] + 3 and len(read["data"]["session_actions"]) == 4
     assert read["data"]["end_at"] == at(7) and read["data"]["end_set"]["id"] == edit["id"]

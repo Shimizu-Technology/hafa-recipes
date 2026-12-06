@@ -7,7 +7,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
-import { addMutation, baseOf, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { preserveFile, removeLocal } from "@/lib/files";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
@@ -92,8 +92,9 @@ export default function Edit() {
     let active = true;
     void (async () => {
       try {
-        // A new end still held for this entry goes now, and its Undo with it: what she edits here builds on that end.
-        if (params.id && (await releaseEnd(b, params.id).catch(() => false)) && endUndo?.recordId === params.id) { endUndo.dismiss(); endUndo = undefined; }
+        // A new end still held for this entry goes now, and its Undo with it: what she edits here builds on that end. If it
+        // can't be sent, Edit doesn't open, since an Undo of it would leave the draft built on an end that never was.
+        if (params.id && (await releaseEnd(b, params.id)) && endUndo?.recordId === params.id) { endUndo.dismiss(); endUndo = undefined; }
         if (!active) return;
         let d = b.state.drafts[slot] && settledDraft(b.state.drafts[slot], b.state);
         restored.current = !!d;
@@ -453,8 +454,13 @@ export default function Edit() {
       }
       if (ended) {
         // Undo's time starts once it's written, and the new end waits that long too, so Undo never reaches the other phone.
-        const until = Date.now() + undoShown(reader), timezone = b.state.bootstrap!.profile.timezone;
-        await holdLonger(b, [endId], until + undoGrace);
+        const timezone = b.state.bootstrap!.profile.timezone;
+        let until = Date.now() + undoShown(reader);
+        // The end is queued and the draft gone by now, so a failed write here still leaves, with the Undo the hold it has allows.
+        await holdLonger(b, [endId], until + undoGrace).catch(() => {
+          const queued = (b.latest ? b.latest() : b.state).outbox.find((m) => m.id === endId);
+          until = Math.min(until, (queued ? heldUntil(queued) : 0) - undoGrace);
+        });
         endUndo = { recordId: d.id, dismiss: toast(`Ends ${friendlyTime(newEnd!, undefined, timezone)} · lasted ${secondsWords((new Date(newEnd!).getTime() - new Date(d.occurred_at).getTime()) / 1000)}`, {
           label: "Undo", until, held: true,
           onPress: async () => {
