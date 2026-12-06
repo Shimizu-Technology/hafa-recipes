@@ -3,7 +3,7 @@ import { Linking, View } from "react-native";
 import { router } from "expo-router";
 import { cdcUrgentClosing, cdcUrgentOpening, cdcUrgentSigns, cdcWarningSignsSource, cdcWarningSignsUrl, helpLines, babyFeverLine, babyFeverUrl, babyIllnessUrl, babyBreathingUrl, babyEmergencySigns, newbornErSigns, feedingWarningSigns, babyTemperatureNote, cdcReuseNote } from "@/lib/medical-wording";
 import { useBabyIfSignedIn } from "@/lib/context";
-import { callLines, nextContactPrompt } from "../lib/contacts";
+import { callLines, nextContactPrompt, peopleEditable } from "../lib/contacts";
 import { profileToday } from "@/lib/timing";
 import { Button, Copy, QuietRow, Screen, Section, useToast } from "@/components/ui";
 import { CallContact } from "@/components/call-contact";
@@ -11,23 +11,34 @@ import { canChangeBaby } from "../lib/spaces";
 import { Disclosure } from "@/components/disclosure";
 import { MedicalSource } from "@/components/medical-source";
 
-/** Fixed help works offline. Saved care contacts, when available, stay below the urgent numbers. */
+/** Fixed help works offline. The people to call come straight after 911, with Edit there, then the other urgent numbers. */
 export default function Help() {
   const toast = useToast(),
     open = (url: string, label: string) => void Linking.openURL(url).catch(() => toast(`This device couldn’t do that. ${label.replace(/^(Call|Text) /, "The number is ")}.`)),
     bootstrap = useBabyIfSignedIn()?.state.bootstrap,
     today = profileToday(new Date(), bootstrap?.profile.timezone),
-    prompt = nextContactPrompt(bootstrap, today, (child) => canChangeBaby(bootstrap, child));
+    prompt = nextContactPrompt(bootstrap, today, (child) => canChangeBaby(bootstrap, child)),
+    calls = callLines(bootstrap, today), editable = peopleEditable(bootstrap),
+    [first, ...others] = helpLines,
+    line = (one: typeof first) => <View key={one.name} style={{ gap: 8 }}>
+      {one.name !== "911" && <Copy kind="label">{one.name}</Copy>}
+      {one.actions.map((action, index) => <Button key={action.url} numeric secondary={index > 0 || one.name !== "911"} title={action.label} onPress={() => open(action.url, action.label)} />)}
+      {!!one.note && <Copy kind="small" tone="muted">{one.note}</Copy>}
+      {!!one.source && <MedicalSource source={one.source.name} url={one.source.url} />}
+    </View>;
   return <Screen title="Help" back>
     <View style={{ gap: 18 }}>
-      {helpLines.map((line) => <View key={line.name} style={{ gap: 8 }}>
-        {line.name !== "911" && <Copy kind="label">{line.name}</Copy>}
-        {line.actions.map((action, index) => <Button key={action.url} numeric secondary={index > 0 || line.name !== "911"} title={action.label} onPress={() => open(action.url, action.label)} />)}
-        {!!line.note && <Copy kind="small" tone="muted">{line.note}</Copy>}
-        {!!line.source && <MedicalSource source={line.source.name} url={line.source.url} />}
-      </View>)}
-      {callLines(bootstrap, today).map((call) => <CallContact key={call.key} line={call} />)}
-      {!!prompt && <QuietRow title={prompt.title} onPress={() => router.push(prompt.child ? { pathname: "/child", params: { id: prompt.child, doctor: "1" } } : { pathname: "/profile", params: { open: prompt.open } })} />}
+      {line(first)}
+      {/* Where she goes for a number at 3am: right under 911, and changed from here. */}
+      {(calls.length > 0 || editable) && <View style={{ gap: 12 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Copy kind="label">People to call</Copy>
+          {editable && <Button variant="ghost" title="Edit" accessibilityLabel="Edit people to call" onPress={() => router.push("/people")} />}
+        </View>
+        {calls.map((call) => <CallContact key={call.key} line={call} />)}
+        {!!prompt && <QuietRow title={prompt.title} onPress={() => router.push("/people")} />}
+      </View>}
+      {others.map(line)}
     </View>
     <Section title="When your baby seems unwell">
       <Copy kind="label">Call 911 now for these baby emergency signs</Copy>

@@ -17,7 +17,7 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Notice: "Notice",
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer], useToast: () => f.toast }));
-import ProfileDetails from "../app/profile";
+import PeopleScreen from "../app/people";
 import { withoutFamily } from "./outbox";
 import { applyChanges } from "./changes";
 import { callLines, callSheetLines, purgeEndedFamilies } from "./contacts";
@@ -41,12 +41,12 @@ beforeEach(async () => {
     spaces: [{ id: "f", kind: "family", role: "parent" }], contacts: {}, care_contacts: care(3, { entries: [clinic, late, hospital], call_sheet: ["doctor", "doctor-after-hours"] }) };
   f.latest = undefined; f.people = undefined; f.contact = undefined;
   f.profile.mockReset().mockResolvedValue(f.boot.profile); f.careContacts.mockReset(); f.toast.mockClear(); f.back.mockClear();
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
 });
 afterEach(async () => { await act(async () => view.unmount()); vi.unstubAllGlobals(); });
 
-it("shows the list in place of the doctor and delivery boxes, saying which an older build shows", () => {
-  expect(view.root.findAll((n) => String(n.type) === "Disclosure").map((n) => n.props.title)).toEqual(["People to call"]);
+it("shows the list on its own, with no doctor or delivery boxes, saying which an older build shows", () => {
+  expect(view.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toEqual(["Name", "Phone", "When to call", "Name", "Phone", "When to call", "Name", "Phone", "When to call"]);
   expect(fields("Name").map((n) => n.props.value)).toEqual(["Dr. Sheih", "Dr. Sheih", "Guam Memorial"]);
   const words = view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
   expect(words).toContain("Older versions of the app show this as where you plan to deliver.");
@@ -123,7 +123,7 @@ it("after leaving the family, none of its numbers or notes show, and the draft i
   const left = withoutFamily({ version: 1, bootstrap: f.boot, drafts: {}, records: [], imports: [], outbox: [], peopleDraft: f.people } as any, "f", () => "u");
   expect(left.peopleDraft).toBeUndefined();
   f.boot = personal({ entries: [], call_sheet: [] }); f.people = left.peopleDraft;
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
   const shown = JSON.stringify(values());
   for (const secret of ["671-555-0100", "671-555-0199", "671-555-0103", "Only if bleeding", "Office hours"]) expect(shown).not.toContain(secret);
   expect(f.people).toBeUndefined();
@@ -133,7 +133,7 @@ const device = (extra: object = {}) => ({ version: 1, bootstrap: f.boot, drafts:
 const familySecrets = ["671-555-0100", "671-555-0199", "671-555-0103", "Only if bleeding", "Office hours", "Guam Memorial", "Dr. Sheih"];
 const showsNothingOfTheFamily = async () => {
   for (const line of [...callLines(f.boot, new Date()), ...callSheetLines(f.boot, new Date())]) for (const secret of familySecrets) expect(JSON.stringify(line)).not.toContain(secret);
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
   const shown = JSON.stringify(values());
   for (const secret of familySecrets) expect(shown).not.toContain(secret);
 };
@@ -176,16 +176,16 @@ it("with her membership inactive and a parent's place still listed, nothing of t
 it("the same family id at a new generation is another family: the draft isn't shown and goes", async () => {
   await act(async () => view.unmount());
   f.boot = { ...f.boot, spaces: [{ id: "f", kind: "family", role: "parent", generation: 1 }] };
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
   await type("When to call", 1, "Only if bleeding");
   await act(async () => view.unmount());
   expect(f.people.to.space_generation).toBe(1);
   f.boot = { ...f.boot, spaces: [{ id: "f", kind: "family", role: "parent", generation: 2 }] };
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
   expect(JSON.stringify(values())).not.toContain("Only if bleeding");
   await act(async () => view.unmount());
   expect(f.people).toBeUndefined();
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
 });
 
 it("a save that answers after she's left reinstalls nothing of the family's", async () => {
@@ -221,56 +221,62 @@ it("doesn't show or keep a family draft still on the phone once she saves somewh
   await type("When to call", 1, "Only if bleeding");
   await act(async () => view.unmount());
   f.boot = personal({ entries: [], call_sheet: [] });
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
   expect(JSON.stringify(values())).not.toContain("Only if bleeding");
   await act(async () => view.unmount());
   expect(f.people).toBeUndefined();
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
 });
 
-it("saves her name and an unrelated change with someone on the list an older build emptied", async () => {
+it("saves an unrelated change with someone on the list an older build emptied, and nothing of her profile", async () => {
   f.boot = { ...f.boot, care_contacts: care(3, { entries: [{ id: "doctor", note: "Clinic", call: true, role: "doctor" }, hospital], call_sheet: ["doctor"] }) };
   await act(async () => view.unmount());
-  await act(async () => { view = create(<ProfileDetails />); });
-  await type("Your name", 0, "Leon S");
+  await act(async () => { view = create(<PeopleScreen />); });
   await type("When to call", 1, "Where we’re delivering");
   f.careContacts.mockImplementation(async (body: any) => care(4, body.people));
   await press("Save");
   expect(notice()).toEqual([]);
   expect(f.careContacts.mock.calls[0][0].people.entries[0]).toEqual({ id: "doctor", name: null, phone: null, note: "Clinic", call: false });
-  expect(f.profile).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Leon S" }), 2);
+  expect(f.profile).not.toHaveBeenCalled();
+  expect(f.toast).toHaveBeenCalledWith("People to call are saved.");
 });
 
-it("keeps a list change made while her name was saving, asks her to save again, and doesn't close", async () => {
-  await type("Your name", 0, "Leon S");
+it("keeps a list change made while the list was saving, asks her to save again, and doesn't close", async () => {
+  await type("When to call", 0, "Not sure if it’s time");
   let release!: () => void, saving!: Promise<unknown>;
-  f.profile.mockImplementation(() => new Promise((resolve) => { release = () => resolve(f.boot.profile); }));
+  f.careContacts.mockImplementation((body: any) => new Promise((resolve) => { release = () => resolve(care(4, body.people)); }));
   await act(async () => { saving = Promise.resolve(view.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Save")[0].props.onPress()); });
-  await vi.waitFor(() => expect(f.profile).toHaveBeenCalled());
-  // While her name saves, she edits a note: not in this save.
+  await vi.waitFor(() => expect(f.careContacts).toHaveBeenCalled());
   await type("When to call", 1, "Only if bleeding");
   await act(async () => { release(); await saving; });
-  expect(f.careContacts).not.toHaveBeenCalled();
-  expect(notice()[0]).toMatch(/What you changed in the list while it was saving is kept here. Tap Save again/);
+  expect(notice()[0]).toMatch(/What you changed while it was saving is kept here. Tap Save again/);
   expect(f.back).not.toHaveBeenCalled();
   expect(f.people.people.entries[1].note).toBe("Only if bleeding");
 });
 
-it("sends a carried contacts draft against the revision a list save just made, not the one it was typed on", async () => {
-  await act(async () => view.unmount());
-  f.contact = { generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 3 }, base: {}, edits: { doctor: { after_hours_phone: "671-555-0188" } } };
-  await act(async () => { view = create(<ProfileDetails />); });
-  await type("When to call", 1, "Emergencies");
-  f.careContacts.mockImplementation(async (body: any) => body.people ? care(4, body.people) : { ...care(5, f.boot.care_contacts.people), contacts: {} });
+it("closes without a save or a toast when nothing changed", async () => {
   await press("Save");
-  expect(f.careContacts.mock.calls.map(([body]) => [body.expected_revision, Object.keys(body).filter((key) => key === "people" || key === "doctor")])).toEqual([[3, ["people"]], [4, ["doctor"]]]);
-  expect(notice()).toEqual([]);
+  expect(f.careContacts).not.toHaveBeenCalled();
+  expect(f.toast).not.toHaveBeenCalled();
+  expect(f.back).toHaveBeenCalled();
+});
+
+it("leaves a doctor or delivery draft an older build kept on this phone as it is, and never sends it", async () => {
+  await act(async () => view.unmount());
+  const older = { generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 3 }, base: {}, edits: { doctor: { after_hours_phone: "671-555-0188" } } };
+  f.contact = older;
+  await act(async () => { view = create(<PeopleScreen />); });
+  await type("When to call", 1, "Emergencies");
+  f.careContacts.mockImplementation(async (body: any) => care(4, body.people));
+  await press("Save");
+  expect(f.careContacts.mock.calls.map(([body]) => Object.keys(body).filter((key) => key === "people" || key === "doctor"))).toEqual([["people"]]);
+  expect(f.contact).toEqual(older);
 });
 
 it("names each person on the call sheet's buttons the same way they're shown", async () => {
   await act(async () => view.unmount());
   f.boot = { ...f.boot, care_contacts: care(3, { entries: [{ id: "doctor", note: "Clinic", call: true, role: "doctor" }, hospital], call_sheet: ["delivery", "doctor"] }) };
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
   const labels = view.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.accessibilityLabel);
   expect(labels).toEqual(expect.arrayContaining(["Call Person 1 earlier", "Call Person 1 later", "Call Guam Memorial earlier"]));
   expect(labels).not.toContain("Call Person 2 earlier");
@@ -300,11 +306,11 @@ it("a 409 pointing at her own record while she's still a parent keeps the family
   expect(f.people.to.space_id).toBe("f");
   // Bootstrap gives her own record back while she's still a parent there: held, not shown.
   f.boot = { ...f.boot, care_contacts: { space_id: null, epoch: null, revision: 0, shared: false, contacts: {}, people: { entries: [], call_sheet: [] }, seed: "own" } };
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
   expect(JSON.stringify(values())).not.toContain("Emergencies");
   await act(async () => view.unmount());
   expect(f.people?.to.space_id).toBe("f");
-  await act(async () => { view = create(<ProfileDetails />); });
+  await act(async () => { view = create(<PeopleScreen />); });
 });
 
 it("keeps the changes on this phone and sends nothing once the API no longer keeps a list or the record moved", async () => {

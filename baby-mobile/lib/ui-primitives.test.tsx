@@ -45,7 +45,7 @@ import { CareGlance } from "../components/care-glance";
 import { optimisticRecord } from "./models";
 import { HeaderSearch } from "../components/header-search";
 import * as uiForIcon from "../components/ui";
-import { AccountButton, HeaderIconButton, HeaderPill, TabStack, headerActions, initials } from "../components/tab-stack";
+import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabStack, headerActions, initials } from "../components/tab-stack";
 import { Copy, PressTarget, Row, Chips, ToastProvider, Button, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 let renderer: ReactTestRenderer | undefined;
@@ -350,7 +350,8 @@ it.each(["Today", "Tracker", "Saved", "Ask"])("leaves Add to the tab bar and sho
   expect(mock.options).toEqual([]);
   const controls = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
   expect(controls.map(c => c.props.accessibilityLabel)).toEqual(["Help", "Settings and profiles"]);
-  expect(renderer!.root.findAllByType("Text" as React.ElementType).map(node => node.props.children)).toEqual(["KS"]);
+  // Help is the word, in a pill, at the default text size.
+  expect(renderer!.root.findAllByType("Text" as React.ElementType).map(node => node.props.children)).toEqual(["Help", "KS"]);
   await act(async () => controls[0].props.onPress());
   expect(mock.push).toHaveBeenLastCalledWith("/help");
   await act(async () => controls[1].props.onPress());
@@ -374,6 +375,29 @@ it("keeps every header control's target at least 44×44 while the circles and pi
     const shape = control.findAllByType("View" as React.ElementType)[0].props.style;
     expect(shape.height ?? shape.minHeight).toBeLessThan(44);
   }
+});
+it.each([[1, "pill"], [1.35, "pill"], [1.5, "icon"], [3.1, "icon"]] as const)("shows Help as a %s-scale %s, labelled and 44pt, opening Help", async (fontScale, shape) => {
+  mock.fontScale = fontScale;
+  await mount(<HelpButton />);
+  const [control] = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
+  expect(control.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Help" });
+  expect(Object.assign({}, ...control.props.style)).toMatchObject({ minWidth: 44, minHeight: 44 });
+  const words = control.findAllByType("Text" as React.ElementType).map((node) => node.props.children), icons = control.findAllByType("Icon" as React.ElementType);
+  if (shape === "pill") {
+    expect(words).toEqual(["Help"]);
+    expect(icons).toHaveLength(0);
+  } else {
+    expect(words).toEqual([]);
+    expect(icons.map((icon) => icon.props.name)).toEqual(["medkit-outline"]);
+  }
+  await act(async () => control.props.onPress());
+  expect(mock.push).toHaveBeenLastCalledWith("/help");
+});
+it("leads a pushed care page's header with one Help, then the page's own action", async () => {
+  await mount(<CareActions action={<HeaderIconButton icon="ellipsis-horizontal" label="More actions" onPress={() => {}} />} />);
+  expect(renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).map((c) => c.props.accessibilityLabel)).toEqual(["Help", "More actions"]);
+  await mount(<CareActions />);
+  expect(renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).map((c) => c.props.accessibilityLabel)).toEqual(["Help"]);
 });
 it("hides iOS 26's shared glass behind header actions", () => {
   const options = headerActions(React.createElement("View")) as any;

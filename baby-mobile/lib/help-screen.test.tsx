@@ -53,9 +53,9 @@ it("with an API that doesn't keep them, shows and asks nothing new, signed in or
   expect(buttons().map((n) => n.props.title)).toEqual(before);
   expect(quiet()).toEqual([]);
 });
-it("keeps 911, 988 and the hotline first, in their order, with her own numbers after, each dialling only digits", async () => {
+it("keeps 911 first, then her own numbers, then 988 and the hotline in their order, each dialling only digits", async () => {
   await signedIn({ contacts: hasContacts, children: [{ ...expecting, details: { doctor: { name: "Dr. Lee", phone: "(671) 555-0102 ext 4" } } }] });
-  expect(buttons().map((n) => n.props.title)).toEqual(["Call 911", "Call 988", "Text 988", "Call 1-833-TLC-MAMA (1-833-852-6262)", "Text 1-833-TLC-MAMA (1-833-852-6262)", "Call Dr. Cruz\n671-555-0101", "Call Dr. Lee\n(671) 555-0102 ext 4", "Call Guam Memorial\n671-555-0103", "Call 911 now for your baby"]);
+  expect(buttons().map((n) => n.props.title)).toEqual(["Call 911", "Call Dr. Cruz\n671-555-0101", "Call Dr. Lee\n(671) 555-0102 ext 4", "Call Guam Memorial\n671-555-0103", "Call 988", "Text 988", "Call 1-833-TLC-MAMA (1-833-852-6262)", "Text 1-833-TLC-MAMA (1-833-852-6262)", "Call 911 now for your baby"]);
   await press("Call Dr. Lee\n(671) 555-0102 ext 4");
   expect(mock.open).toHaveBeenLastCalledWith("tel:6715550102");
   expect(copy()).toEqual(expect.arrayContaining(["Your doctor", "Noa’s doctor", "Where you plan to deliver"]));
@@ -73,7 +73,7 @@ it("with the people to call, keeps 911 first and shows everyone in their order, 
   const titles = buttons().map((n) => n.props.title);
   expect(titles[0]).toBe("Call 911");
   expect(titles.filter((title) => title.includes("671-555-01"))).toEqual(["Call Dr. Sheih’s clinic\n671-555-0100", "Call Dr. Sheih\n671-555-0199", "Call Dr. Lee\n671-555-0102"]);
-  expect(titles.indexOf("Call Dr. Sheih’s clinic\n671-555-0100")).toBeGreaterThan(titles.indexOf("Text 1-833-TLC-MAMA (1-833-852-6262)"));
+  expect(titles.indexOf("Call Dr. Sheih’s clinic\n671-555-0100")).toBeLessThan(titles.indexOf("Call 988"));
   const words = copy();
   expect(words.indexOf("Dr. Sheih’s clinic")).toBeLessThan(words.indexOf("Dr. Sheih"));
   expect(words.indexOf("Dr. Sheih")).toBeLessThan(words.indexOf("Guam Memorial"));
@@ -92,7 +92,29 @@ it("asks for people to call, not a doctor, once the API keeps a list and it's em
   await signedIn({ contacts: {}, care_contacts: { space_id: null, revision: 0, shared: false, people: { entries: [], call_sheet: [] } }, children: [expecting] });
   expect(quiet()).toEqual(["Add people to call"]);
   await act(async () => renderer!.root.findByType("QuietRow" as React.ElementType).props.onPress());
-  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/profile", params: { open: "people" } });
+  expect(mock.push).toHaveBeenLastCalledWith("/people");
+});
+const label = (n: { props: { title?: string; accessibilityLabel?: string; children?: unknown } }) => String(n.props.accessibilityLabel ?? n.props.title ?? n.props.children);
+const order = () => renderer!.root.findAll((n) => String(n.type) === "Button" || String(n.type) === "Copy").map(label);
+it("puts People to call right under 911, before 988, with Edit there opening the one list", async () => {
+  await signedIn({ contacts: {}, care_contacts: { space_id: "f", revision: 2, shared: true, people: listed }, spaces: [{ id: "f", kind: "family", role: "parent" }], children: [expecting] });
+  const shown = order(), at = (text: string) => shown.indexOf(text);
+  expect(at("Call 911")).toBe(0);
+  expect(at("People to call")).toBeGreaterThan(at("Call 911"));
+  expect(at("Edit people to call")).toBeGreaterThan(at("People to call"));
+  expect(at("Call Dr. Sheih’s clinic, 671-555-0100")).toBeGreaterThan(at("Edit people to call"));
+  expect(at("988 Suicide & Crisis Lifeline")).toBeGreaterThan(at("Call Dr. Sheih, 671-555-0199"));
+  expect(buttons().filter((n) => n.props.title === "Edit")).toHaveLength(1);
+  await press("Edit");
+  expect(mock.push).toHaveBeenLastCalledWith("/people");
+});
+it("gives a caregiver no Edit, and someone signed out no People to call at all", async () => {
+  expect(copy()).not.toContain("People to call");
+  await signedIn({ contacts: {}, personal_space_id: "p", spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }],
+    care_contacts: { space_id: null, revision: 0, shared: false, people: { entries: [], call_sheet: [] } },
+    children: [{ id: "b", name: "Noa", space_id: "f", birth_date: "2026-01-01", details: { doctor: { phone: "671-555-0102" } } }] });
+  expect(copy()).toContain("People to call");
+  expect(buttons().some((n) => n.props.title === "Edit")).toBe(false);
 });
 it("labels the office and after-hours numbers, office first, and dials each", async () => {
   const sheih = { name: "Dr. Sheih", phone: "671-555-0100", after_hours_phone: "671-555-0199" };
@@ -112,17 +134,15 @@ it("gives their number in words if the device can't dial it", async () => {
   await press("Call Dr. Cruz\n671-555-0101");
   expect(mock.toast.mock.calls[0][0]).toContain("The number is 671-555-0101.");
 });
-it("offers one quiet line for the next useful number", async () => {
+it("asks for nothing before the API keeps a list, since the doctor and delivery boxes are gone", async () => {
   await signedIn({ contacts: {}, children: [expecting] });
-  expect(quiet()).toEqual(["Add your doctor’s number"]);
-  await act(async () => renderer!.root.findByType("QuietRow" as React.ElementType).props.onPress());
-  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/profile", params: { open: "doctor" } });
+  expect(quiet()).toEqual([]);
 });
-it("takes a parent to the baby's doctor on the baby's profile", async () => {
-  await signedIn({ contacts: {}, children: [{ id: "b", name: "Noa", birth_date: "2026-01-01" }] });
+it("takes a parent to People to call for the baby's doctor", async () => {
+  await signedIn({ contacts: {}, care_contacts: { space_id: null, revision: 2, shared: false, people: { entries: [listed.entries[0]], call_sheet: [] } }, children: [{ id: "b", name: "Noa", birth_date: "2026-01-01" }] });
   expect(quiet()).toEqual(["Add Noa’s doctor"]);
   await act(async () => renderer!.root.findByType("QuietRow" as React.ElementType).props.onPress());
-  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { id: "b", doctor: "1" } });
+  expect(mock.push).toHaveBeenLastCalledWith("/people");
 });
 it("lets a caregiver call the baby's doctor, and asks them for nothing", async () => {
   await signedIn({ contacts: {}, personal_space_id: "p", spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }],

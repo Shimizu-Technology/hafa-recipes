@@ -38,6 +38,10 @@ describe("before the birth", () => {
     expect(todoDone({ id: "baby_doctor", label: "", link: "baby_doctor" }, null, child)).toBe(true);
     expect(todoDone({ id: "delivery", label: "", link: "delivery" }, { contacts: { delivery: null } }, child)).toBe(false);
     expect(todoDone({ id: "delivery", label: "", link: "delivery" }, { contacts: { delivery: { name: "GMH", phone: "671" } } }, child)).toBe(true);
+    // The baby's doctor goes in People to call now: anyone she added there with a number counts, the doctor and delivery entries don't.
+    const care = (entries: object[]) => ({ contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people: { entries, call_sheet: [] } } }) as never;
+    expect(todoDone({ id: "baby_doctor", label: "", link: "baby_doctor" }, care([{ id: "doctor", name: "Dr. Sheih", phone: "671-555-0100", call: true, role: "doctor" }]), {} as Child)).toBe(false);
+    expect(todoDone({ id: "baby_doctor", label: "", link: "baby_doctor" }, care([{ id: "p", name: "Dr. Lee", phone: "671-555-0102", call: true }]), {} as Child)).toBe(true);
   });
 });
 
@@ -93,9 +97,10 @@ describe("on Today", () => {
     await act(async () => rows[0].props.onPress());
     expect(m.push).toHaveBeenLastCalledWith("/hospital-bag");
     await act(async () => rows.find((row) => row.props.title.startsWith("Save where"))!.props.onPress());
-    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/profile", params: { open: "delivery" } });
+    expect(m.push).toHaveBeenLastCalledWith("/people");
+    m.push.mockClear();
     await act(async () => rows.find((row) => row.props.title.startsWith("Choose your baby"))!.props.onPress());
-    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { id: "c", doctor: "1" } });
+    expect(m.push).toHaveBeenLastCalledWith("/people");
   });
   it("on her partner's phone, reads about Kami, not \"you\", and says so plainly when it isn't settled", async () => {
     const kami = { ...expecting, space_id: "fam", details: { expecting_member: "kami", expecting_confirmed: true } } as unknown as Child;

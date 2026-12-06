@@ -29,6 +29,7 @@ vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => (scope.
 const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   fonts: {}, radii: {}, tap: () => undefined, typeScale: {}, useColors: () => ({ addFill: "clay", onAdd: "white", action: "cocoa" }), useToast: () => scope.toast }));
 vi.mock("@/components/ui", () => ui);
+vi.mock("@/components/tab-stack", () => ({ HelpButton: "HelpButton" }));
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date() }));
 vi.mock("@/components/feed-timer", async () => {
@@ -200,9 +201,8 @@ describe("the first screen", () => {
   it("keeps Help one tap away in the header", async () => {
     setup();
     await mount();
-    expect(help().props.title).toBe("Help");
-    help().props.onPress();
-    expect(scope.push).toHaveBeenCalledWith("/help");
+    // The shared Help button, the same word pill as every other header (its own tests are in ui-primitives.test.tsx).
+    expect(String(help().type)).toBe("HelpButton");
   });
 });
 

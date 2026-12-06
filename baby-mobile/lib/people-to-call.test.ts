@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_PEOPLE, addPerson, callLines, callSheetLines, canAddPerson, changePerson, contactRoute, draftHere, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination,
+  MAX_PEOPLE, addPerson, callLines, callSheetLines, canAddPerson, changePerson, contactRoute, draftHere, feverCallLines, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination,
   peopleOn, peopleProblem, peopleToSend, removePerson, samePeople, savedPeople, toggleOnSheet, withPeopleDraft,
   mayHold, purgeEndedFamilies, withCareContacts, withContactDraft,
 } from "./contacts";
@@ -44,8 +44,29 @@ describe("Help and the call sheet", () => {
     expect(lines.map((line) => [line.heading, line.note, line.contact.phone])).toEqual([["Dr. Sheih", undefined, undefined], ["", "Clinic", undefined]]);
   });
   it("asks for people to call only while the list is empty", () => {
-    expect(nextContactPrompt(withList(list([])), today, () => true)).toEqual({ title: "Add people to call", open: "people" });
+    expect(nextContactPrompt(withList(list([])), today, () => true)).toEqual({ title: "Add people to call" });
     expect(nextContactPrompt(withList(list([hospital])), today, () => true)).toBeNull();
+  });
+  it("once a baby's here, asks for their doctor until one's on their profile or she's added someone herself", () => {
+    const kai = { id: "k", name: "Kai", revision: 1, birth_date: "2026-11-01" }, born = (people: People, details = {}) => ({ ...withList(people), children: [{ ...kai, details }] }) as Bootstrap;
+    expect(nextContactPrompt(born(list([clinic, hospital])), today, () => true)).toEqual({ title: "Add Kai’s doctor" });
+    expect(nextContactPrompt(born(list([clinic, { id: "l", name: "Dr. Lee", phone: "671-555-0102", call: true }])), today, () => true)).toBeNull();
+    expect(nextContactPrompt(born(list([clinic]), { doctor: { name: "Dr. Lee", phone: "671-555-0102" } }), today, () => true)).toBeNull();
+    // Nothing to someone who can't change the baby, or before the API keeps a list.
+    expect(nextContactPrompt(born(list([clinic])), today, () => false)).toBeNull();
+    expect(nextContactPrompt(account({ contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false } } as Partial<Bootstrap>), today, () => true)).toBeNull();
+  });
+  it("the fever line calls the baby's own doctor, and with none saved there, those she added to the list with a call button, never her own doctor", () => {
+    const kai = { id: "k", name: "Kai", revision: 1, birth_date: "2026-11-01" },
+      lee: Person = { id: "l", name: "Dr. Lee, pediatrician", phone: "671-555-0102", note: "Anytime", call: true },
+      tita: Person = { id: "t", name: "Tita", phone: "671-555-0160", call: false }, nurse: Person = { id: "n", name: "Nurse line", phone: "671-555-0170", call: true },
+      people = withList(list([clinic, sheih, lee, tita, hospital, nurse]));
+    expect(feverCallLines({ ...kai, details: { doctor: { name: "Dr. Cruz", phone: "671-555-0101" } } }, people).map((line) => [line.heading, line.contact.phone])).toEqual([["Kai’s doctor", "671-555-0101"]]);
+    expect(feverCallLines({ ...kai, details: {} }, people).map((line) => [line.heading, line.note, line.contact.phone])).toEqual([
+      ["Dr. Lee, pediatrician", "Anytime", "671-555-0102"], ["Nurse line", undefined, "671-555-0170"]]);
+    expect(feverCallLines({ ...kai, details: {} }, withList(list([clinic, sheih, hospital])))).toEqual([]);
+    expect(feverCallLines({ ...kai, details: {} }, account())).toEqual([]);
+    expect(feverCallLines(undefined, people)).toEqual([]);
   });
 });
 

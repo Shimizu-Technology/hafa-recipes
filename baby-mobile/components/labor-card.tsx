@@ -98,9 +98,9 @@ export function LaborCard({ child, today, running, week, family: known }: { chil
     {lines.map((line) => <CallContact key={line.key} line={line} />)}
     {/* Not mid-contraction. */}
     {!running && !people && !deliveryLine(bootstrap) && contactsOn(bootstrap) && deliveryMatters(bootstrap, today) &&
-      <QuietRow title={deliveryRowTitle(voice)} onPress={() => router.push({ pathname: "/profile", params: { open: "delivery" } })} />}
+      <QuietRow title={deliveryRowTitle(voice)} onPress={() => router.push("/people")} />}
     {!running && !!people && !callSheetLines(bootstrap, today).length && deliveryMatters(bootstrap, today) &&
-      <QuietRow title="Choose who to call from here" detail="People to call, in Your details" onPress={() => router.push({ pathname: "/profile", params: { open: "people" } })} />}
+      <QuietRow title="Choose who to call from here" detail="In People to call" onPress={() => router.push("/people")} />}
     <Row title="Hospital bag" numericDetail detail={bag ? packedLine(bag) : "A starter list to pack from"} icon="bag-handle-outline"
       onPress={() => router.push("/hospital-bag")} />
   </Section>;

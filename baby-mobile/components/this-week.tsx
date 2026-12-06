@@ -43,8 +43,8 @@ export function ThisWeek({ child, today }: { child: Child; today: Date }) {
   function open(item: Todo) {
     if (item.link === "bag") router.push("/hospital-bag");
     else if (item.link === "question") router.push({ pathname: "/edit", params: { kind: "question" } });
-    else if (item.link === "baby_doctor") router.push({ pathname: "/child", params: { id: child.id, doctor: "1" } });
-    else router.push({ pathname: "/profile", params: { open: "delivery" } });
+    // The baby's doctor and where she plans to deliver both go in People to call.
+    else router.push("/people");
   }
   const detail = (item: Todo) => item.link === "bag" ? (bag ? packedLine(bag) : "A starter list to pack from")
     : todoDone(item, b.state.bootstrap, child) ? "Saved" : undefined;

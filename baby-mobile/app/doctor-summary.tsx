@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Switch, View, useWindowDimensions } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord } from "@/lib/models";
@@ -13,6 +13,7 @@ import { useCareStats } from "@/lib/use-care-stats";
 import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, Row, Screen, Section, useColors } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
+import { CareActions, headerActions } from "@/components/tab-stack";
 import { babyLabel } from "../lib/spaces";
 import { contactWords, summaryDoctor } from "../lib/contacts";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
@@ -149,6 +150,7 @@ export default function DoctorSummary() {
   </View>;
   // At large text a docked pair of buttons takes half the screen, so they go at the end of the page.
   return <Screen title="Doctor summary" back footer={fontScale < 1.5 ? buttons : undefined}>
+    <Stack.Screen options={headerActions(<CareActions />)} />
     <Copy kind="small" tone="muted">One page with daily totals, your questions and the notes you choose.</Copy>
     {!!params.visit && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
     {children.length > 1 && <Chips scroll label="Baby" value={childId ?? ""} onChange={(id) => setChild(id || null)} options={children.map((one) => ({ label: babyLabel(one, b.state.bootstrap), value: one.id }))} />}

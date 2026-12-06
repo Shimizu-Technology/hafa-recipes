@@ -391,6 +391,17 @@ describe("a fever logged for a baby under 12 weeks", () => {
       expect(text()).not.toContain("Dr. Mom");
     } finally { process.env.TZ = zone; }
   });
+  it("with no baby's doctor on the profile, calls the people she added to the list, and never her own doctor's entry", async () => {
+    const people = { entries: [{ id: "doctor", name: "Dr. Mom", phone: "671-555-0199", call: true, role: "doctor" }, { id: "l", name: "Dr. Cruz", phone: "671-555-0100", note: "Pediatrician", call: true }], call_sheet: [] };
+    setup((state) => ({ ...state, bootstrap: { ...state.bootstrap!, contacts: { doctor: { name: "Dr. Mom", phone: "671-555-0199" } },
+      care_contacts: { space_id: null, revision: 2, shared: false, people } } }) as DeviceState);
+    await mount();
+    await logTemperature("100.4");
+    expect(text()).toContain("Call your pediatrician now");
+    expect(callButton()).toBeDefined();
+    expect(text()).toContain("Pediatrician");
+    expect(text()).not.toMatch(/Dr\. Mom|671-555-0199/);
+  });
   it("never offers the parent's own doctor: with no baby's doctor saved, it's Help", async () => {
     setup((state) => ({ ...state, bootstrap: { ...state.bootstrap!, contacts: { doctor: { name: "Dr. Mom", phone: "671-555-0199" } } } }) as DeviceState);
     await mount();

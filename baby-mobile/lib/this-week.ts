@@ -1,6 +1,6 @@
 import type { Voice } from "./labor";
 import type { Bootstrap, Child } from "./models";
-import { savedContacts } from "./contacts";
+import { addedSomeone, savedContacts } from "./contacts";
 
 /**
  * Today's "This week" card before the birth, and "Day N" in the first two weeks after it.
@@ -89,7 +89,7 @@ export function dayPlan(day: number, feeding?: NonNullable<Child["details"]>["fe
 
 /** A to-do she's already done shows as done, from what the app already knows. The bag says how far she's got. */
 export function todoDone(item: Todo, bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined, child: Pick<Child, "details">) {
-  if (item.link === "baby_doctor") return !!child.details?.doctor?.phone;
+  if (item.link === "baby_doctor") return !!child.details?.doctor?.phone || addedSomeone(bootstrap);
   if (item.link === "delivery") return !!savedContacts(bootstrap)?.delivery?.phone;
   return false;
 }
