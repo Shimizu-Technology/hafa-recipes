@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -212,8 +213,38 @@ def _record_siblings(path: str, values: dict[str, object]) -> tuple[tuple, ...]:
     return ((path, path in values, values.get(path)),)
 
 
+_PUBLIC_PROVENANCE_DOMAIN = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+_BLOCKED_PROVENANCE_HOSTS = {"localhost", "localhost.localdomain"}
+_BLOCKED_PROVENANCE_SUFFIXES = (".local", ".internal", ".localhost")
+
+
+def _sanitized_linked_site_domain(value: object) -> str | None:
+    """Allow only a bounded public hostname (never a URL, path, IP, or local host)."""
+
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip().lower().rstrip(".")
+    if candidate.startswith("www."):
+        candidate = candidate[4:]
+    if (
+        not candidate
+        or len(candidate) > 253
+        or candidate in _BLOCKED_PROVENANCE_HOSTS
+        or candidate.endswith(_BLOCKED_PROVENANCE_SUFFIXES)
+        or not _PUBLIC_PROVENANCE_DOMAIN.fullmatch(candidate)
+    ):
+        return None
+    try:
+        ipaddress.ip_address(candidate)
+        return None
+    except ValueError:
+        return candidate
+
+
 def _source_provenance(source_evidence: dict | None) -> dict:
-    """Allow only privacy-safe modality and frame timestamp provenance."""
+    """Allow only privacy-safe modality, linked-site domain, and frame timestamp provenance."""
 
     if not isinstance(source_evidence, dict):
         return {}
@@ -223,6 +254,7 @@ def _source_provenance(source_evidence: dict | None) -> dict:
         "video_frames",
         "slideshow_images",
         "website_data",
+        "linked_site",
         "manual",
     }
     raw_modalities = source_evidence.get("modalities")
@@ -243,11 +275,19 @@ def _source_provenance(source_evidence: dict | None) -> dict:
         timestamp = frame.get("timestampSeconds")
         if isinstance(timestamp, (int, float)) and 0 <= timestamp <= 14_400:
             frames.append({"timestampSeconds": round(float(timestamp), 2)})
+    raw_linked_site = source_evidence.get("linkedSite")
+    linked_site_domain = (
+        _sanitized_linked_site_domain(raw_linked_site.get("domain"))
+        if isinstance(raw_linked_site, dict)
+        else None
+    )
     provenance = {}
     if modalities:
         provenance["modalities"] = list(dict.fromkeys(modalities))
     if frames:
         provenance["frames"] = frames
+    if linked_site_domain:
+        provenance["linkedSite"] = {"domain": linked_site_domain}
     if source_evidence.get("sourceArtifactsRetained") is False:
         provenance["sourceArtifactsRetained"] = False
     return provenance

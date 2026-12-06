@@ -5,6 +5,7 @@ type ReviewEvidence = {
   source?: {
     modalities?: unknown;
     frames?: unknown;
+    linkedSite?: unknown;
   };
   assessment?: {
     missingQuantityCount?: unknown;
@@ -27,9 +28,38 @@ const MODALITY_LABELS: Record<string, string> = {
   video_frames: 'video frames',
   slideshow_images: 'slideshow images',
   website_data: 'website recipe data',
+  linked_site: 'linked recipe site',
   manual: 'manual entry',
 };
+const PUBLIC_DOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 const NULLISH_INSTRUCTIONS = new Set(['', 'null', 'none', 'n/a', 'not stated', 'unknown']);
+
+/** Extract a safe public domain name from additive linked-site provenance, or null when absent. */
+export function getLinkedSiteDomain(
+  evidence: Record<string, unknown> | null | undefined,
+): string | null {
+  if (!evidence || typeof evidence !== 'object') return null;
+  const source = (evidence as ReviewEvidence).source;
+  if (!source || typeof source !== 'object') return null;
+  const linkedSite = source.linkedSite;
+  if (!linkedSite || typeof linkedSite !== 'object') return null;
+  const raw = (linkedSite as { domain?: unknown }).domain;
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+  if (!normalized || normalized.length > 253 || !PUBLIC_DOMAIN_PATTERN.test(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
+/** Build concise owner-facing attribution when a linked recipe site supplied amounts. */
+export function getLinkedSiteAttribution(
+  evidence: Record<string, unknown> | null | undefined,
+): string | null {
+  const domain = getLinkedSiteDomain(evidence);
+  if (!domain) return null;
+  return `Amounts filled from ${domain}`;
+}
 
 /** Join source labels as a short natural-language list. */
 function listPhrase(values: string[]): string {
@@ -77,11 +107,19 @@ export function getRecipeReviewDetails(
     ? 'Add the ingredients or instructions we could not recover. Your draft is saved privately.'
     : 'Checking is optional.';
 
+  const linkedSiteDomain = getLinkedSiteDomain(evidence);
   const modalities = Array.isArray(envelope.source?.modalities)
     ? envelope.source.modalities
       .filter((value): value is string => typeof value === 'string' && !!MODALITY_LABELS[value])
-      .map(value => MODALITY_LABELS[value])
+      .map(value => (
+        value === 'linked_site' && linkedSiteDomain
+          ? `${MODALITY_LABELS[value]} (${linkedSiteDomain})`
+          : MODALITY_LABELS[value]
+      ))
     : [];
+  if (linkedSiteDomain && !modalities.some(label => label.includes(linkedSiteDomain))) {
+    modalities.push(`linked recipe site (${linkedSiteDomain})`);
+  }
   const rawFrames = Array.isArray(envelope.source?.frames) ? envelope.source.frames : [];
   const timestamps = rawFrames
     .map(frame => (
