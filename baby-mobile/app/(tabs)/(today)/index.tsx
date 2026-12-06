@@ -12,7 +12,7 @@ import { runningFeed } from "@/lib/feed-reducer";
 import { dayKey, summaryLine } from "@/lib/tracker";
 import { dayOverlay } from "@/lib/care-summary";
 import { useCareSummary } from "@/lib/use-care-summary";
-import { Button, Card, Copy, Grouped, PressTarget, Icon, Notice, Row, Screen, radii, typeScale, useColors, type IconName } from "@/components/ui";
+import { Button, Card, Copy, Grouped, PressTarget, Icon, Notice, Row, Screen, radii, tap, typeScale, useColors, type IconName } from "@/components/ui";
 import { kindIcon } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
@@ -108,10 +108,24 @@ export default function Today() {
     const timer = setTimeout(() => setContractionExpiry((n) => n + 1), remaining);
     return () => clearTimeout(timer);
   }, [nextContractionExpiry]);
+  const timingRow = activeContractions.length > 0 && <Row
+    title={activeContractions.length > 1 ? `${activeContractions.length} contractions timing now` : "Contraction timing now"}
+    numericDetail
+    detail={`Started ${friendlyTime(activeContractions[0].occurred_at, now, timezone)} · Tap to open timer`}
+    icon="pulse-outline"
+    onPress={() => router.push("/contractions")}
+  />;
+  // From 37 weeks the timer leads, above the week and every one-time card, so in labor it's on a small phone's first screen.
+  // Switched off in What shows, it isn't promoted, and a contraction timing now keeps its usual place.
+  const timerTile = tiles.find((tracker) => tracker.id === "contractions"),
+    timerFirst = pregnant && !!timerTile && (pregnancyProgress(child!.due_date!, today)?.week ?? 0) >= 37,
+    gridTiles = timerFirst ? tiles.filter((tracker) => tracker !== timerTile) : tiles;
   if (expecting && child) return (
     <Screen scrollRef={scroller} title={titleText}>
       <Stack.Screen options={{ title: titleText }} />
       <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>
+      {timerFirst && (timingRow || <Row title={timerTile!.label} detail={timerTile!.detail} icon={timerTile!.icon}
+        onPress={() => { tap(); router.push("/contractions"); }} />)}
       <SyncStatus />
       <DueReminders />
       <NewsAsk />
@@ -119,19 +133,13 @@ export default function Today() {
       <WaitingShares />
       {children.length > 1 && <ChildFilter />}
       <LegacyTimer />
-      {activeContractions.length > 0 && <Row
-        title={activeContractions.length > 1 ? `${activeContractions.length} contractions timing now` : "Contraction timing now"}
-        numericDetail
-        detail={`Started ${friendlyTime(activeContractions[0].occurred_at, now, timezone)} · Tap to open timer`}
-        icon="pulse-outline"
-        onPress={() => router.push("/contractions")}
-      />}
+      {!timerFirst && timingRow}
       {pregnant ? <PregnancyHero child={child} now={today} /> : <Card tone="hero" style={{ gap: 12 }}>
         <Copy kind="label">Add the birth date</Copy>
         <Copy numeric kind="small" tone="muted">{`${dueLine(child.due_date!, today)}. Add the birth date to start feeding, sleep and diaper logs and see tips for this age.`}</Copy>
         <Button title="Add the birth date" onPress={addBirth} />
       </Card>}
-      {tiles.length ? <MoreLogs child={child} now={now} shown={tiles} title="" big onOpen={(open, y) => { if (open) scroller.current?.scrollTo({ y, animated: true }); }} /> : whatShows}
+      {tiles.length ? <MoreLogs child={child} now={now} shown={gridTiles} title="" big onOpen={(open, y) => { if (open) scroller.current?.scrollTo({ y, animated: true }); }} /> : whatShows}
       {/* Right under the tiles, so in labour she needn't scroll for it. */}
       {pregnant && parentHere && <Row title="Baby’s here?" wrapDetail detail="Add the day and time, tell your family, and start the care logs" icon="heart-outline"
         hint="Opens one short screen" onPress={() => router.push({ pathname: "/birth", params: { id: child.id } })} />}

@@ -355,6 +355,11 @@ export function callSheetLines(bootstrap: Account, today: Date): CallLine[] {
   if (!people) return callLines(bootstrap, today).filter((line) => line.key === "delivery");
   return people.call_sheet.flatMap((id) => people.entries.filter((one) => one.id === id).map(personLine));
 }
+/** The timer's one pinned button: the first person on the call sheet, when they have a number to dial and a call button. */
+export function pinnedCall(sheet: CallLine[]): CallLine | null {
+  const first = sheet[0];
+  return first && first.dial !== false && dialUrl(first.contact.phone) ? first : null;
+}
 /**
  * The one thing worth adding next, as a single quiet line. Whoever's expecting starts with her own doctor, and once a baby's
  * here, theirs. Nothing to a caregiver about a baby they can't change.
