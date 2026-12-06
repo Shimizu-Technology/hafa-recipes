@@ -1042,6 +1042,8 @@ describe("the running-sleep card", () => {
     expect(card()!.findAll((n) => String(n.type) === "Text" && n.props.children === "Sleeping").map((n) => n.props.maxFontSizeMultiplier)).toEqual([2]);
     // Its tap target doesn't shrink with the words.
     expect(undo.props.style).toMatchObject({ minHeight: quickTarget, minWidth: quickTarget });
+    // A long time wraps under Undo rather than leaving the card, and a full clearance stays between them.
+    expect(undo.parent!.props.style).toMatchObject({ flexWrap: "wrap", gap: 16 });
     scope.fontScale = 1;
     await refresh();
     expect(target("Undo Sleep started")!.parent!.findAll((n) => n === target("Saved: Sleep started"))).toHaveLength(1);
@@ -1258,6 +1260,18 @@ describe("Undo that can't be hit by accident", () => {
     const undo = undoNode();
     expect(undo.props.accessibilityLabel).toMatch(/^Undo Slept/);
     expect(undo.parent!.children[0]).toBe(undo);
+  });
+
+  it("at the largest text, with Undo on the left of the stacked row, the time chip reaches nothing toward it", async () => {
+    scope.fontScale = 3.1;
+    setup();
+    await mount();
+    await press("Diaper");
+    await touchAt(340);
+    await press("Pee");
+    const undo = undoNode(), chip = target("Change time")!;
+    expect(undo.parent!.children[0]).toBe(undo);
+    expect(chip.props.hitSlop).toEqual({ top: 8, bottom: 8, left: 0, right: 8 });
   });
 
   it("after a tap on the left half, keeps Undo on the right, with the time chip 16 pt clear of it and no reach toward it", async () => {

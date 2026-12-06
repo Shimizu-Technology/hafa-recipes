@@ -357,15 +357,16 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       : <View style={{ flex: stacked ? undefined : 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>,
     chip = !!saved.at && <TimeChip label={friendlyTime(saved.at, now, timeZone)} open={choosing} onPress={() => { if (!settled()) return; tap(); setChoosing(!choosing); }}
       // Nothing of the chip reaches toward Undo.
-      hitSlop={{ top: 8, bottom: 8, left: 8, right: saved.undoLeft || !saved.undo ? 8 : 0 }} />;
+      hitSlop={{ top: 8, bottom: 8, left: stacked && saved.undoLeft && saved.undo ? 0 : 8, right: saved.undoLeft || !saved.undo ? 8 : 0 }} />;
   return <Animated.View pointerEvents={saved.faded ? "none" : undefined} accessibilityElementsHidden={saved.faded ? true : undefined} importantForAccessibility={saved.faded ? "no-hide-descendants" : undefined}
     style={{ opacity: fade, borderRadius: radii.toast, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline }}>
     {stacked
       // The largest text: what saved on its own lines, then the time and Undo on theirs, at opposite ends and a full
-      // clearance below the words, so nothing squeezes the words to a letter a line.
+      // clearance below the words, so nothing squeezes the words to a letter a line. A long time ("Yesterday 11:45 PM")
+      // wraps under Undo rather than pushing out of the card.
       ? <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 4, gap: undoClearance }}>
         {words}
-        {(chip || undo) && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: chip && undo ? "space-between" : saved.undoLeft ? "flex-start" : "flex-end", gap: rowGap }}>
+        {(chip || undo) && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: chip && undo ? "space-between" : saved.undoLeft ? "flex-start" : "flex-end", flexWrap: "wrap", gap: undoClearance }}>
           {saved.undoLeft && undo}
           {chip}
           {!saved.undoLeft && undo}

@@ -401,8 +401,11 @@ export function Screen({
     if (leadKey === leadShown.current) return;
     leadShown.current = leadKey;
     const y = restingY(restingTop);
-    if (!leadKey || y === null) return;
-    void AccessibilityInfo.isReduceMotionEnabled().then((still) => scroller.current?.scrollTo({ y, animated: !still }));
+    // Never while she's typing: a partner's sleep arriving mid-note leaves the page where it is.
+    if (!leadKey || y === null || Keyboard.isVisible()) return;
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((still) => { if (active) scroller.current?.scrollTo({ y, animated: !still }); }).catch(() => undefined);
+    return () => { active = false; };
   }, [leadKey]);
   // A floating button steps aside for the keyboard, so it never sits on a field being typed in.
   const watchKeyboard = hasFooter || !!floating;

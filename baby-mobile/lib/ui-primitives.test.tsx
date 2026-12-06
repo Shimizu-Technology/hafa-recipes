@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
   back: vi.fn(), replace: vi.fn(), canGoBack: false,
   options: [] as any[],
-  fontScale: 1, reduced: false, scheme: "light", listener: null as null | ((value: boolean) => void),
+  fontScale: 1, reduced: false, keyboard: false, scheme: "light", listener: null as null | ((value: boolean) => void),
   timings: [] as { toValue: number; duration: number; useNativeDriver: boolean }[],
   baby: { online: true, unreachable: false, syncing: false, error: "", state: { outbox: [] as any[], feedNotices: undefined as string[] | undefined } }, push: vi.fn(),
   scrollToTop: [] as { current: { scrollToTop: () => void } }[],
@@ -14,7 +14,7 @@ const headerElement = (options: any) => options?.headerRight?.() ?? options?.uns
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput",
   ActivityIndicator: "ActivityIndicator", InputAccessoryView: "InputAccessoryView", KeyboardAvoidingView: "KeyboardAvoidingView",
-  Platform: { OS: "ios" }, Keyboard: { dismiss: vi.fn() },
+  Platform: { OS: "ios" }, Keyboard: { dismiss: vi.fn(), isVisible: () => mock.keyboard },
   useColorScheme: () => mock.scheme, useWindowDimensions: () => ({ fontScale: mock.fontScale }),
   AccessibilityInfo: { isReduceMotionEnabled: async () => mock.reduced, isScreenReaderEnabled: async () => false,
     addEventListener: (_: string, callback: (value: boolean) => void) => { mock.listener = callback; return { remove() {} }; } },
@@ -56,7 +56,7 @@ async function mount(element: React.ReactElement) {
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mock.push.mockClear(); mock.back.mockClear(); mock.replace.mockClear(); mock.canGoBack = false; mock.options = []; mock.scrollToTop = [];
-  mock.fontScale = 1; mock.reduced = false; mock.scheme = "light"; mock.timings = [];
+  mock.fontScale = 1; mock.reduced = false; mock.keyboard = false; mock.scheme = "light"; mock.timings = [];
   mock.baby = { online: true, unreachable: false, syncing: false, error: "", state: { outbox: [], feedNotices: undefined } };
 });
 afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
@@ -495,6 +495,12 @@ it("puts a screen's lead above its title, and brings it back into view only when
   mock.reduced = true;
   await act(async () => renderer!.update(tab(3)));
   expect(scrollTo).toHaveBeenLastCalledWith({ y: -152, animated: false });
+  // Something new arriving while she's typing leaves the page where it is.
+  scrollTo.mockClear();
+  mock.keyboard = true;
+  await act(async () => renderer!.update(tab(4)));
+  expect(scrollTo).not.toHaveBeenCalled();
+  mock.keyboard = false;
 });
 it("keeps toasts at the bottom edge while a screen asks for it, and above it again once that screen goes", async () => {
   function Trigger() {
