@@ -376,6 +376,87 @@ describe("each baby's doctor, kept on the baby", () => {
     expect(labels[0]).toBe("Doctor’s name");
     expect(fields("Doctor’s name")[0].props.autoFocus).toBe(true);
   });
+  const withDoctor = (doctor: object, revision = 5) => { f.boot = { ...f.boot, children: [{ ...kai, revision, details: { ...kai.details, doctor } }] }; };
+  const redraw = () => act(async () => { view.update(<PeopleScreen />); });
+  it("a name-only edit sends the newest number another phone saved meanwhile, never the one she saw", async () => {
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
+    await redraw();
+    await type("Doctor’s name", 0, "Dr. Lee Cruz");
+    // The other parent's new number arrives in a refresh while she's typing.
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0199" });
+    await redraw();
+    expect(fields("Office phone")[0].props.value).toBe("671-555-0199");
+    await press("Save");
+    expect(f.child.mock.calls.at(-1)![0]).toEqual({ id: "k", details: { doctor: { name: "Dr. Lee Cruz", phone: "671-555-0199" } }, revision: 5 });
+  });
+  it("after a 409 and the reload it asks for, Save sends her name over the newest number", async () => {
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
+    await redraw();
+    await type("Doctor’s name", 0, "Dr. Lee Cruz");
+    f.child.mockRejectedValueOnce(new f.ApiError("changed", 409));
+    f.refresh.mockImplementationOnce(async () => { withDoctor({ name: "Dr. Lee", phone: "671-555-0199" }); });
+    await press("Save");
+    expect(notice()[0]).toMatch(/Kai’s profile just changed on another phone/);
+    await redraw();
+    expect(fields("Doctor’s name")[0].props.value).toBe("Dr. Lee Cruz");
+    expect(fields("Office phone")[0].props.value).toBe("671-555-0199");
+    await press("Save");
+    expect(f.child).toHaveBeenCalledTimes(2);
+    expect(f.child.mock.calls[1][0]).toEqual({ id: "k", details: { doctor: { name: "Dr. Lee Cruz", phone: "671-555-0199" } }, revision: 5 });
+  });
+  it("when both phones changed the number, shows theirs beside hers and sends nothing until she picks", async () => {
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
+    await redraw();
+    await type("Office phone", 0, "671-555-0150");
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0199" });
+    await redraw();
+    expect(notice()).toContain("Changed on another phone to 671-555-0199. Yours is 671-555-0150. Which should stay?");
+    expect(fields("Office phone")[0].props.value).toBe("671-555-0150");
+    await press("Save");
+    expect(f.child).not.toHaveBeenCalled();
+    expect(notice()).toContain("Kai’s doctor changed on another phone. Choose which to keep, then save.");
+    await press("Keep your Kai’s office phone");
+    expect(notice().some((one: string) => String(one).startsWith("Changed on another phone"))).toBe(false);
+    await press("Save");
+    expect(f.child.mock.calls[0][0]).toEqual({ id: "k", details: { doctor: { name: "Dr. Lee", phone: "671-555-0150" } }, revision: 5 });
+  });
+  it("taking the other phone's number drops her edit of it, leaving nothing to send", async () => {
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
+    await redraw();
+    await type("Office phone", 0, "671-555-0150");
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0199" });
+    await redraw();
+    await press("Use the newer Kai’s office phone");
+    expect(fields("Office phone")[0].props.value).toBe("671-555-0199");
+    await press("Save");
+    expect(f.child).not.toHaveBeenCalled();
+    expect(f.back).toHaveBeenCalled();
+  });
+  it("holds the doctor boxes still while Save is on its way, so nothing typed then is lost", async () => {
+    let release!: () => void, saving!: Promise<unknown>;
+    f.child.mockImplementationOnce((write: any) => new Promise((resolve) => { release = () => resolve({ ...kai, revision: 5, details: { ...kai.details, ...write.details } }); }));
+    await type("Doctor’s name", 0, "Dr. Lee");
+    expect(fields("Doctor’s name")[0].props.disabled).toBe(false);
+    await act(async () => { saving = Promise.resolve(view.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Save")[0].props.onPress()); });
+    await vi.waitFor(() => expect(f.child).toHaveBeenCalled());
+    expect(fields("Doctor’s name")[0].props.disabled).toBe(true);
+    expect(fields("Office phone")[0].props.disabled).toBe(true);
+    await act(async () => { release(); await saving; });
+    expect(fields("Doctor’s name")[0].props.disabled).toBe(false);
+  });
+  it("opened for the second of two babies, puts that baby's card first and the other after", async () => {
+    const mia = { id: "m", name: "Mia", revision: 2, birth_date: "2026-11-01", space_id: "f", details: {} };
+    f.boot = { ...f.boot, children: [mia, kai] };
+    f.params = { doctor: "k" };
+    await reopen();
+    const cards = view.root.findAll((n) => String(n.type) === "Card" && n.findAll((m) => String(m.type) === "Field" && m.props.label === "Doctor’s name").length > 0);
+    expect(cards.map((card) => card.findAll((m) => String(m.type) === "Copy")[0].props.children)).toEqual(["Kai’s doctor", "Mia’s doctor"]);
+    expect(fields("Doctor’s name").map((n) => n.props.autoFocus)).toEqual([true, false]);
+    f.params = {};
+    await reopen();
+    expect(view.root.findAll((n) => String(n.type) === "Card" && n.findAll((m) => String(m.type) === "Field" && m.props.label === "Doctor’s name").length > 0)
+      .map((card) => card.findAll((m) => String(m.type) === "Copy")[0].props.children)).toEqual(["Mia’s doctor", "Kai’s doctor"]);
+  });
   it("gives a caregiver no doctor boxes, as the baby's profile doesn't", async () => {
     f.boot = { ...f.boot, spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], personal_space_id: "p" };
     await reopen();
