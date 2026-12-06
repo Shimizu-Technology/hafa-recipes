@@ -44,6 +44,7 @@ import {
   upgradedState,
   withKnownSpaces,
   withoutFamily,
+  withoutReturned,
   heldUntil,
   mutationRecordId,
   settledSplit,
@@ -289,7 +290,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     const order = api.bootstrapOrder?.(bootstrap) ?? 0;
     let older = false;
     await commit((s) => {
-      if (mergedBootstrap.current.api === api && order < mergedBootstrap.current.order) {
+      // Nor over a family's removal that /changes applied after it was sent (api.fenceBootstraps).
+      if ((mergedBootstrap.current.api === api && order < mergedBootstrap.current.order) || (order > 0 && order <= (api.bootstrapFence?.() ?? 0))) {
         older = true;
         return s;
       }
@@ -302,14 +304,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
           : promotedInFamily(s.bootstrap, bootstrap) ? rejoined(left, bootstrap, false) : left, bootstrap),
         familyBaby = bootstrap.children.find((child) => familySpaces(bootstrap).some((space) => space.id === child.space_id));
       // Whatever this says she's no longer an active parent of, same family id or not (a parent made a caregiver), its contacts go.
-      return purgeEndedFamilies(upgradedState({
+      return purgeEndedFamilies(withoutReturned(upgradedState({
         ...next,
         bootstrap,
         selectedChild: grew && familyBaby && !familySpaces(bootstrap).some((space) => space.id === bootstrap.children.find((child) => child.id === next.selectedChild)?.space_id)
           // Joining: what she logs next is for the family's baby. Her own stays, and queued work and drafts keep their destinations.
           ? familyBaby.id
           : bootstrap.children.some((child) => child.id === next.selectedChild) ? next.selectedChild : null,
-      }));
+      }), bootstrap));
     }, lease);
     if (older || !current() || closing.current || deleting.current) return false;
     setReady(true);
@@ -414,7 +416,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (!current() || closing.current || deleting.current || AppState.currentState === "background") return;
         const held = ref.current.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
         let result: ReturnType<typeof applyChanges> | undefined;
-        await commit((s) => { result = applyChanges(s, answer, Crypto.randomUUID); return result.state; }, lease);
+        await commit((s) => {
+          result = applyChanges(s, answer, Crypto.randomUUID);
+          // A bootstrap sent before this removal can't bring the family back.
+          if (answer.removed_space_ids.length) api.fenceBootstraps?.();
+          return result.state;
+        }, lease);
         if (result?.changed && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
         if (!result?.more || JSON.stringify(result.state.changes) === JSON.stringify(held)) return;

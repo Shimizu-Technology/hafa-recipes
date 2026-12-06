@@ -131,7 +131,9 @@ export function settledDraft(draft: EditorDraft, state: DeviceState): EditorDraf
 export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "generation" | "spaces">) {
   const generation = typeof next === "number" ? next : next.generation, spaces = typeof next === "number" ? undefined : next.spaces,
     families = familySpaces(state.bootstrap),
-    retired = new Set(families.filter((space) => spaces?.some((now) => now.id === space.id && now.generation !== space.generation)).map((space) => space.id)),
+    retired = new Set([...families.filter((space) => spaces?.some((now) => now.id === space.id && now.generation !== space.generation)).map((space) => space.id),
+      // A family this phone left, back now under the same id at another generation.
+      ...Object.entries(state.leftFamilies ?? {}).filter(([id, was]) => spaces?.some((now) => now.id === id && now.generation !== was)).map(([id]) => id)]),
     surviving = new Set(families.filter((space) => !retired.has(space.id) && spaces?.some((now) => now.id === space.id)).map((space) => space.id));
   if (
     (state.bootstrap && state.bootstrap.generation !== generation) ||
@@ -177,6 +179,13 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
     };
   }
   return state;
+}
+/** Once bootstrap lists a family this phone had left, whatever its generation, `fencedState` has dealt with it: it's no longer left. */
+export function withoutReturned(state: DeviceState, bootstrap: Pick<Bootstrap, "spaces">): DeviceState {
+  const left = state.leftFamilies, back = Object.keys(left ?? {}).filter((id) => bootstrap.spaces?.some((now) => now.id === id));
+  if (!left || !back.length) return state;
+  const { leftFamilies: _, ...rest } = state, still = Object.fromEntries(Object.entries(left).filter(([id]) => !back.includes(id)));
+  return Object.keys(still).length ? { ...rest, leftFamilies: still } : rest;
 }
 /** An older build saved no spaces, and all of it was personal. The first bootstrap that lists them says so, and nothing else moves. */
 export function withKnownSpaces(state: DeviceState, bootstrap: Bootstrap): DeviceState {
@@ -333,8 +342,10 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
   }
   const { [space]: _, ...cursor } = state.changes?.cursor ?? {}, { [space]: __, ...access } = state.changes?.access ?? {};
   // The family's contacts, and every draft for them, aren't hers to keep once she's left. Nor is her place there, which a
-  // late write would otherwise be checked against (mayHold) until the next bootstrap says so.
-  state = purgeFamilyContacts(state, space);
+  // late write would otherwise be checked against (mayHold) until the next bootstrap says so; its generation is kept
+  // (`leftFamilies`), so if it comes back as another generation, what's queued for this one still retires.
+  const was = generationOf(state.bootstrap, space);
+  state = { ...purgeFamilyContacts(state, space), ...(was !== undefined ? { leftFamilies: { ...state.leftFamilies, [space]: was } } : {}) };
   return withNotice({ ...state, version: deviceVersion, drafts, heldDrafts,
     ...(state.bootstrap ? { bootstrap: { ...state.bootstrap, children: state.bootstrap.children.filter((child) => child.space_id !== space),
       ...(state.bootstrap.spaces ? { spaces: state.bootstrap.spaces.filter((one) => one.id !== space) } : {}) } } : {}),

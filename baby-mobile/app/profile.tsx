@@ -27,7 +27,8 @@ export default function ProfileDetails() {
     // The people to call as she's changing them, with the record and list she started from (lib/contacts.ts). One started
     // for a record she no longer saves to holds someone else's list: it isn't shown, and the next write drops it.
     people = savedPeople(b.state.bootstrap),
-    [peopleDraft, setPeopleDraft] = useState<PeopleDraft | null>(() => draftHere(b.state.peopleDraft, b.state.bootstrap) ? b.state.peopleDraft! : null),
+    // One for a family she's still a parent of is held even while it isn't where she saves (a 069 revert), unshown.
+    [peopleDraft, setPeopleDraft] = useState<PeopleDraft | null>(() => withPeopleDraft(b.state, b.state.peopleDraft ?? null, generation).peopleDraft ?? null),
     livePeople = draftHere(peopleDraft, b.state.bootstrap) ? peopleDraft : null,
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -66,7 +67,8 @@ export default function ProfileDetails() {
   useEffect(() => () => keep(), []);
   const latestPeople = useRef(peopleDraft);
   latestPeople.current = peopleDraft;
-  const keepPeople = () => finished.current ? undefined : void b.commit((s) => withPeopleDraft(s, latestPeople.current, generation)).catch(() => undefined);
+  // Always, even once saved and leaving: a save clears it first, and a change made while the last request was out stays.
+  const keepPeople = () => void b.commit((s) => withPeopleDraft(s, latestPeople.current, generation)).catch(() => undefined);
   useEffect(() => {
     const timer = setTimeout(keepPeople, 400);
     return () => clearTimeout(timer);
@@ -95,7 +97,7 @@ export default function ProfileDetails() {
   async function savePeople() {
     const started = latestPeople.current;
     if (!draftHere(started, b.latest().bootstrap) || samePeople(started.base, started.people)) return "";
-    const route = contactRoute(started.to, peopleDestination(b.latest().bootstrap)), sent = started.people;
+    const route = contactRoute(started.to, peopleDestination(b.latest().bootstrap)), sent = started.people, startedFor = started.to;
     const stranded = "Can’t save the people to call right now. Your changes are kept on this phone, so you can try Save again later.";
     if (route.via !== "care") return stranded;
     const { space_id, epoch, revision, seed } = route.to;
@@ -109,8 +111,10 @@ export default function ProfileDetails() {
     } catch (e) {
       if (!(e instanceof ContactsChanged)) return "The people to call aren’t saved yet. Your changes are kept on this phone, so you can try Save again.";
       const after = { ...b.latest().bootstrap!, care_contacts: e.current }, now = peopleDestination(after), theirs = e.current.people;
-      // Saved somewhere else now, such as after leaving the family: that list isn't hers to keep, so the draft goes.
+      // Saved somewhere else now. Still a parent there (069 reverted, her own record in its place): it waits, unshown and
+      // never sent to that record. Not a parent there any more: that list isn't hers to keep, so the draft goes.
       if (!draftHere(started, after)) {
+        if (mayHold(b.latest().bootstrap, startedFor.space_id, startedFor.space_generation)) return stranded;
         await movePeople(() => null, e.current);
         return "Where these numbers are saved has changed, so your changes to the list weren’t kept. This is the list as it is now.";
       }
@@ -180,8 +184,13 @@ export default function ProfileDetails() {
     const strandedMessage = () => `Can’t save ${Object.values(edits).some((typed) => typed?.after_hours_phone !== undefined) ? "the after-hours number" : "these numbers"} right now. What you typed is kept on this phone, so you can try Save again later.`;
     try {
       // First, like the numbers below, since the profile save can change which parent's list a family's first save is made against.
-      const listed = await savePeople();
+      const revision = b.latest().bootstrap?.care_contacts?.revision, listed = await savePeople();
       if (listed) return setError(listed);
+      // The list save just moved the record on: a carried contacts draft for it goes against the revision it made, not
+      // the one it was typed on, or it would be turned down by this phone's own save.
+      const moved = contactDestination(b.latest().bootstrap);
+      if (route?.via === "care" && moved && moved.revision !== revision && contactRoute(typedFor, moved).via === "care")
+        route = { via: "care", to: { ...moved, ...(typedFor.space_generation !== undefined ? { space_generation: typedFor.space_generation } : {}) } };
       // Before the profile save, which can change which parent's numbers a family's first save is made against.
       if (route?.via === "care") {
         const change = contactPatch(base, edits), { space_id, epoch, revision, seed } = route.to;
@@ -205,6 +214,12 @@ export default function ProfileDetails() {
       if (route?.via === "stale") return setError("These numbers changed since you started typing. The newest are showing, with what you typed kept. Check them, then save again.");
       // Named, so an API that has rolled forward since saves it only to the record it was typed for, or turns it down.
       if (route?.via === "older") held = await settle({ contacts: await b.api.contacts(contactChanges(base, edits), generation, destinationHeader(typedFor)) }, edits, typedFor, base);
+      // A change to the list made while all that was out wasn't in the save: it's kept, and she's asked to save again.
+      const after = latestPeople.current;
+      if (after && draftHere(after, b.latest().bootstrap) && !samePeople(after.base, after.people)) {
+        keepPeople();
+        return setError("Saved. What you changed in the list while it was saving is kept here. Tap Save again to save it too.");
+      }
       if (Object.keys(typedSince(edits, latestDraft.current.edits)).length) return setError(held
         ? "Saved. What you typed while it was saving is kept on this phone, but can’t be saved right now, so you can try Save again later."
         : "Saved. What you typed while it was saving is kept here. Tap Save again to save it too.");

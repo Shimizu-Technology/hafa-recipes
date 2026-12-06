@@ -149,6 +149,16 @@ describe("when someone else saved first", () => {
     // Without a reorder of hers, theirs stands, and her additions follow.
     expect(mergedPeople(list([a, b]), list([a, b, d]), list([b, a, c])).entries.map((one) => one.id)).toEqual(["b", "a", "c", "d"]);
   });
+  it("keeps her call-sheet reorder when the other phone only changed a note", () => {
+    const two = list([clinic, hospital], ["c", "g"]), mine = moveOnSheet(two, "g", -1);
+    const merged = mergedPeople(two, mine, list([{ ...clinic, note: "Weekdays" }, hospital], ["c", "g"]));
+    expect(merged.call_sheet).toEqual(["g", "c"]);
+    expect(merged.entries[0].note).toBe("Weekdays");
+    expect(samePeople(merged, list([{ ...clinic, note: "Weekdays" }, hospital], ["c", "g"]))).toBe(false);
+    // Her reorder among those kept, with their addition kept in its place.
+    const three = list([clinic, sheih, hospital], ["c", "s"]);
+    expect(mergedPeople(three, moveOnSheet(three, "s", -1), list([clinic, sheih, hospital], ["c", "g", "s"])).call_sheet).toEqual(["s", "g", "c"]);
+  });
   it("someone she removed comes back if they changed them since, and stays gone if not", () => {
     const mine = removePerson(removePerson(base, "g"), "s");
     const merged = mergedPeople(base, mine, list([clinic, sheih, { ...hospital, phone: "671-555-0333" }], ["c"]));
@@ -195,6 +205,16 @@ describe("whose contacts this phone holds", () => {
     expect(fenced.peopleDraft).toBeUndefined();
     expect(fenced.contactDraft).toBeUndefined();
   });
+  it("never lets a save's late answer put back an older list, or a new epoch or record that only a bootstrap brings", () => {
+    const state = holding({ spaces: [parent] }), held = state.bootstrap!.care_contacts!;
+    expect(withCareContacts(state, { ...held, revision: 2 }).bootstrap?.care_contacts?.revision).toBe(3);
+    expect(withCareContacts(state, { ...held, revision: 3 }).bootstrap?.care_contacts?.revision).toBe(3);
+    expect(withCareContacts(state, { ...held, revision: 4 }).bootstrap?.care_contacts?.revision).toBe(4);
+    expect(withCareContacts(state, { ...held, epoch: "e2", revision: 9 }).bootstrap?.care_contacts?.epoch).toBe("e1");
+    expect(withCareContacts(state, { space_id: null, epoch: null, revision: 9, shared: false }).bootstrap?.care_contacts?.space_id).toBe("f");
+    const none = { ...state, bootstrap: { ...state.bootstrap!, care_contacts: undefined } };
+    expect(withCareContacts(none, held).bootstrap?.care_contacts).toEqual(held);
+  });
   it("records the family's generation in where a draft is for", () => {
     expect(peopleDestination(withList(list([clinic])))?.space_generation).toBe(1);
   });
@@ -215,9 +235,13 @@ describe("where a list is saved", () => {
     const family = { ...withList(list([clinic])), generation: 2 }, started = peopleDestination(family)!, draft = { generation: 2, to: started, base: list([clinic]), people: list([{ ...clinic, note: "Secret" }]) };
     expect(draftHere(draft, family)).toBe(true);
     expect(draftHere({ ...draft, to: { ...started, revision: 9 } }, family)).toBe(true);
-    const left = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), generation: 2 };
+    const left = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), spaces: [], generation: 2 };
     expect(draftHere(draft, left)).toBe(false);
     expect(draftHere(draft, { ...family, generation: 3 })).toBe(false);
-    expect(withPeopleDraft({ bootstrap: left, peopleDraft: draft } as DeviceState, draft, 2).peopleDraft).toBeUndefined();
+    expect(withPeopleDraft({ bootstrap: left, peopleDraft: draft } as unknown as DeviceState, draft, 2).peopleDraft).toBeUndefined();
+    // Still a parent there, with her own record in its place (069 reverted): it waits, unshown.
+    const reverted = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), generation: 2 };
+    expect(draftHere(draft, reverted)).toBe(false);
+    expect(withPeopleDraft({ bootstrap: reverted } as DeviceState, draft, 2).peopleDraft).toEqual(draft);
   });
 });

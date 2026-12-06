@@ -3,14 +3,15 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => {
   class ContactsChanged extends Error { constructor(readonly current: any) { super("These numbers were just changed on another phone."); } }
-  return { boot: {} as any, latest: undefined as any, people: undefined as any, profile: vi.fn(), careContacts: vi.fn(), toast: vi.fn(), back: vi.fn(), ContactsChanged };
+  return { boot: {} as any, latest: undefined as any, people: undefined as any, contact: undefined as any, profile: vi.fn(), careContacts: vi.fn(), toast: vi.fn(), back: vi.fn(), ContactsChanged };
 });
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => ({}) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-person" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, peopleDraft: f.people }, latest: () => ({ bootstrap: f.latest ?? f.boot }), api: { profile: f.profile, careContacts: f.careContacts },
-  commit: async (change: (s: any) => any) => { const next = change({ bootstrap: f.boot, peopleDraft: f.people }); f.boot = next.bootstrap; f.people = next.peopleDraft; } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact }, latest: () => ({ bootstrap: f.latest ?? f.boot, contactDraft: f.contact }),
+  api: { profile: f.profile, careContacts: f.careContacts },
+  commit: async (change: (s: any) => any) => { const next = change({ bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact }); f.boot = next.bootstrap; f.people = next.peopleDraft; f.contact = next.contactDraft; } }) }));
 vi.mock("./api", () => ({ ContactsChanged: f.ContactsChanged }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/timing", () => import("./timing"));
@@ -38,7 +39,7 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   f.boot = { generation: 2, active: true, profile: { display_name: "Leon", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }],
     spaces: [{ id: "f", kind: "family", role: "parent" }], contacts: {}, care_contacts: care(3, { entries: [clinic, late, hospital], call_sheet: ["doctor", "doctor-after-hours"] }) };
-  f.latest = undefined; f.people = undefined;
+  f.latest = undefined; f.people = undefined; f.contact = undefined;
   f.profile.mockReset().mockResolvedValue(f.boot.profile); f.careContacts.mockReset(); f.toast.mockClear(); f.back.mockClear();
   await act(async () => { view = create(<ProfileDetails />); });
 });
@@ -238,6 +239,72 @@ it("saves her name and an unrelated change with someone on the list an older bui
   expect(notice()).toEqual([]);
   expect(f.careContacts.mock.calls[0][0].people.entries[0]).toEqual({ id: "doctor", name: null, phone: null, note: "Clinic", call: false });
   expect(f.profile).toHaveBeenCalledWith(expect.objectContaining({ display_name: "Leon S" }), 2);
+});
+
+it("keeps a list change made while her name was saving, asks her to save again, and doesn't close", async () => {
+  await type("Your name", 0, "Leon S");
+  let release!: () => void, saving!: Promise<unknown>;
+  f.profile.mockImplementation(() => new Promise((resolve) => { release = () => resolve(f.boot.profile); }));
+  await act(async () => { saving = Promise.resolve(view.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Save")[0].props.onPress()); });
+  await vi.waitFor(() => expect(f.profile).toHaveBeenCalled());
+  // While her name saves, she edits a note: not in this save.
+  await type("When to call", 1, "Only if bleeding");
+  await act(async () => { release(); await saving; });
+  expect(f.careContacts).not.toHaveBeenCalled();
+  expect(notice()[0]).toMatch(/What you changed in the list while it was saving is kept here. Tap Save again/);
+  expect(f.back).not.toHaveBeenCalled();
+  expect(f.people.people.entries[1].note).toBe("Only if bleeding");
+});
+
+it("sends a carried contacts draft against the revision a list save just made, not the one it was typed on", async () => {
+  await act(async () => view.unmount());
+  f.contact = { generation: 2, to: { kind: "family", space_id: "f", epoch: "e1", revision: 3 }, base: {}, edits: { doctor: { after_hours_phone: "671-555-0188" } } };
+  await act(async () => { view = create(<ProfileDetails />); });
+  await type("When to call", 1, "Emergencies");
+  f.careContacts.mockImplementation(async (body: any) => body.people ? care(4, body.people) : { ...care(5, f.boot.care_contacts.people), contacts: {} });
+  await press("Save");
+  expect(f.careContacts.mock.calls.map(([body]) => [body.expected_revision, Object.keys(body).filter((key) => key === "people" || key === "doctor")])).toEqual([[3, ["people"]], [4, ["doctor"]]]);
+  expect(notice()).toEqual([]);
+});
+
+it("names each person on the call sheet's buttons the same way they're shown", async () => {
+  await act(async () => view.unmount());
+  f.boot = { ...f.boot, care_contacts: care(3, { entries: [{ id: "doctor", note: "Clinic", call: true, role: "doctor" }, hospital], call_sheet: ["delivery", "doctor"] }) };
+  await act(async () => { view = create(<ProfileDetails />); });
+  const labels = view.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.accessibilityLabel);
+  expect(labels).toEqual(expect.arrayContaining(["Call Person 1 earlier", "Call Person 1 later", "Call Guam Memorial earlier"]));
+  expect(labels).not.toContain("Call Person 2 earlier");
+});
+
+it("a save answering after a newer list arrived doesn't put the older one back", async () => {
+  await type("When to call", 1, "Emergencies");
+  f.careContacts.mockImplementation(async (body: any) => {
+    // A refresh brings revision 6 from another phone while this save is out.
+    f.boot = { ...f.boot, care_contacts: care(6, { entries: [clinic, late, hospital, { id: "tita", name: "Tita", call: false }], call_sheet: ["doctor"] }) };
+    return care(4, body.people);
+  });
+  await press("Save");
+  expect(f.boot.care_contacts.revision).toBe(6);
+  expect(f.boot.care_contacts.people.entries.map((one: any) => one.id)).toContain("tita");
+});
+
+it("a 409 pointing at her own record while she's still a parent keeps the family's list draft, unsent there", async () => {
+  await type("When to call", 1, "Emergencies");
+  f.careContacts.mockRejectedValueOnce(new f.ContactsChanged({ space_id: null, epoch: null, revision: 0, shared: false, contacts: {}, people: { entries: [], call_sheet: [] }, seed: "own" }));
+  await press("Save");
+  expect(notice()[0]).toMatch(/Can’t save the people to call right now/);
+  expect(f.careContacts).toHaveBeenCalledTimes(1);
+  expect(f.careContacts.mock.calls[0][0].space_id).toBe("f");
+  await act(async () => view.unmount());
+  expect(f.people.people.entries[1].note).toBe("Emergencies");
+  expect(f.people.to.space_id).toBe("f");
+  // Bootstrap gives her own record back while she's still a parent there: held, not shown.
+  f.boot = { ...f.boot, care_contacts: { space_id: null, epoch: null, revision: 0, shared: false, contacts: {}, people: { entries: [], call_sheet: [] }, seed: "own" } };
+  await act(async () => { view = create(<ProfileDetails />); });
+  expect(JSON.stringify(values())).not.toContain("Emergencies");
+  await act(async () => view.unmount());
+  expect(f.people?.to.space_id).toBe("f");
+  await act(async () => { view = create(<ProfileDetails />); });
 });
 
 it("keeps the changes on this phone and sends nothing once the API no longer keeps a list or the record moved", async () => {

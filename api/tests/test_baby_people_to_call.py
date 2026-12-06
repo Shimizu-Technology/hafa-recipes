@@ -102,6 +102,22 @@ def test_an_older_build_clearing_a_number_keeps_the_entry_its_note_and_its_place
     assert "doctor" not in cleared, "an older build sees no doctor"
 
 
+def test_a_cleared_office_name_stays_cleared_and_a_whole_clear_empties_both_entries():
+    office = {"id": "doctor", "name": "Clinic", "phone": "671-555-0100", "note": "Office hours", "call": True, "role": "doctor"}
+    late = {"id": "doctor-after-hours", "name": "On-call", "phone": "671-555-0199", "note": "Nights", "call": True, "role": "doctor_after_hours"}
+    listed = {"doctor": {"name": "Clinic", "phone": "671-555-0100", "after_hours_phone": "671-555-0199"}, "people": people(office, late, sheet=["doctor", "doctor-after-hours"])}
+    renamed = patched(listed, {"doctor": {"name": None}})
+    assert renamed["doctor"] == {"phone": "671-555-0100", "after_hours_phone": "671-555-0199"}, "no after-hours label in its place"
+    assert renamed["people"]["entries"][1]["name"] == "On-call"
+    # Builds 50 and 51 clearing the doctor whole: both entries lose their names and numbers, and keep the rest.
+    cleared = patched(listed, {"doctor": None})
+    assert "doctor" not in cleared
+    assert cleared["people"] == people({"id": "doctor", "note": "Office hours", "call": True, "role": "doctor"},
+                                       {"id": "doctor-after-hours", "note": "Nights", "call": True, "role": "doctor_after_hours"}, sheet=["doctor", "doctor-after-hours"])
+    # With no office entry, the after-hours one still gives the doctor's name.
+    assert older_fields(people({**late, "role": "doctor_after_hours"})) == {"doctor": {"name": "On-call", "after_hours_phone": "671-555-0199"}}
+
+
 def test_same_named_entries_both_follow_an_older_rename():
     made_list = made({"doctor": SHEIH})
     renamed = patched({"doctor": SHEIH, "people": made_list}, {"doctor": {"name": "Dr. Sheih MD"}})
@@ -267,6 +283,52 @@ async def test_a_full_own_list_seeded_with_the_partners_doctor_stays_within_the_
     assert saved.status_code == 200, saved.text
 
 
+async def seed_with(baby_api, owners):
+    async with baby_api.sessions() as db:
+        for owner, contacts in owners:
+            member = await db.get(BabyMembership, owner)
+            member.profile = {**member.profile, "contacts": contacts}
+        await db.commit()
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_a_seed_whose_role_id_is_taken_reads_the_same_every_time_and_saves(baby_api, family):
+    """Leon's own list has someone he added under the id `doctor`; Kami's own doctor joins it in the family's seed."""
+    kami, _ = await both_parents(baby_api, family)
+    await seed_with(baby_api, (("owner", {"people": people({"id": "doctor", "name": "Mom", "phone": "671-555-0150", "call": True})}), ("other", {"doctor": SHEIH})))
+    first, second = (await state(baby_api, "other"))["care_contacts"], (await state(baby_api, "other"))["care_contacts"]
+    assert first["seed"] == second["seed"]
+    assert [one["id"] for one in first["people"]["entries"]] == ["doctor", "doctor-legacy", "doctor-after-hours"]
+    saved = await change(baby_api, kami, 0, family, people=first["people"])
+    assert saved.status_code == 200, saved.text
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_a_seed_never_refills_a_contact_the_list_emptied_and_fills_one_it_never_had(baby_api, family):
+    await both_parents(baby_api, family)
+    emptied = {"people": people({"id": "doctor", "note": "Clinic", "call": True, "role": "doctor"}, sheet=["doctor"])}
+    await seed_with(baby_api, (("owner", emptied), ("other", {"doctor": SHEIH, "delivery": GMH})))
+    shown = (await state(baby_api, "other"))["care_contacts"]
+    assert shown["people"]["entries"][0] == {"id": "doctor", "note": "Clinic", "call": True, "role": "doctor"}
+    assert "doctor" not in shown["contacts"], "the list's emptied doctor stays empty"
+    assert shown["contacts"]["delivery"] == GMH and shown["people"]["entries"][-1]["role"] == "delivery"
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_builds_50_and_51_clearing_the_doctor_leave_no_name_behind(baby_api, family):
+    kami, _ = await both_parents(baby_api, family)
+    await change(baby_api, kami, 0, family, doctor=SHEIH)
+    await change(baby_api, kami, 1, family, people=people({**CLINIC, "name": "Clinic"}, {**SHEIH_CELL, "name": "On-call"}, sheet=["doctor", "doctor-after-hours"]))
+    cleared = await change(baby_api, kami, 2, family, doctor=None)
+    assert cleared.status_code == 200 and "doctor" not in cleared.json()["contacts"]
+    assert cleared.json()["people"] == people({"id": "doctor", "note": CLINIC["note"], "call": True, "role": "doctor"},
+                                              {"id": "doctor-after-hours", "note": "Emergencies", "call": True, "role": "doctor_after_hours"},
+                                              sheet=["doctor", "doctor-after-hours"])
+
+
 @needs_database
 @FAMILY_RECORD
 async def test_a_caregiver_and_a_parent_who_left_read_nobodys_list(baby_api, family):
@@ -281,7 +343,8 @@ async def test_a_caregiver_and_a_parent_who_left_read_nobodys_list(baby_api, fam
         assert care(seen) == NOBODYS and seen["care_contacts"]["people"] == people(), (role, status)
         assert "Emergencies" not in json.dumps(seen) and "Sheih" not in json.dumps(await state(baby_api, client=None))
         exported = await baby_api.client.get("/api/v1/baby/export", headers={"X-Baby-Client": "3"})
-        assert "Emergencies" not in exported.text, (role, status)
+        assert exported.status_code == 200, (role, status, exported.text)
+        assert "family_contacts" not in exported.json() and "Emergencies" not in exported.text, (role, status)
         assert (await change(baby_api, leon, 1, family, people=people(CLINIC))).status_code in (403, 409)
     assert (await family_row(baby_api, family)).contacts_revision == 1
 

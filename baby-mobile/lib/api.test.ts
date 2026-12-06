@@ -551,23 +551,46 @@ describe("the client level", () => {
       await api.bootstrap();
       expect(api.lease()).toBe(lease + 1);
     });
-    it("of two bootstraps, drops the earlier-sent one's answer if it lands after the later one's, so a taken-back grant can't return", async () => {
+    const queued = () => {
       const pending: ((response: Response) => void)[] = [];
       const api = createBabyApi("https://api.test", async () => "token", () => true, () => new Promise<Response>((resolve) => pending.push(resolve)), () => live as never);
+      const answer = async (index: number, value: object) => { await vi.waitFor(() => expect(pending.length).toBeGreaterThan(index)); pending[index](Response.json(value)); };
+      return { api, answer };
+    };
+    it("of two bootstraps, drops the earlier-sent one's answer if it lands after the later one's, so a taken-back grant can't return", async () => {
+      const { api, answer: reply } = queued();
+      // One already merged, so the pair share a lease and only the send order can tell them apart.
+      const initial = api.bootstrap();
+      await reply(0, answer([familySpace()]));
+      await initial;
       const first = api.bootstrap(), second = api.bootstrap();
-      await vi.waitFor(() => expect(pending).toHaveLength(2));
-      // Same family, same generation: the later answer has her as a caregiver now.
-      pending[1](Response.json(answer([{ ...familySpace(), role: "caregiver" }])));
+      // Same family, same generation and access version: the later answer has her as a caregiver now.
+      await reply(2, answer([{ ...familySpace(), role: "caregiver" }]));
       const newer = await second;
       expect(newer.spaces?.find((one) => one.id === family)?.role).toBe("caregiver");
-      pending[0](Response.json(answer([familySpace()])));
+      await reply(1, answer([familySpace()]));
       await expect(first).rejects.toMatchObject({ status: 410, local: true });
-      expect(api.bootstrapOrder(newer)).toBe(2);
-      // In order, both are answers, each newer than the last.
+      expect(api.bootstrapOrder(newer)).toBe(3);
+      // In order, each answer is newer than the last.
       const third = api.bootstrap();
-      await vi.waitFor(() => expect(pending).toHaveLength(3));
-      pending[2](Response.json(answer([familySpace()])));
-      expect(api.bootstrapOrder(await third)).toBe(3);
+      await reply(3, answer([familySpace()]));
+      expect(api.bootstrapOrder(await third)).toBe(4);
+    });
+    it("drops a bootstrap sent before /changes removed a family, so it can't bring the family or its contacts back", async () => {
+      const { api, answer: reply } = queued();
+      const initial = api.bootstrap();
+      await reply(0, answer([familySpace()]));
+      await initial;
+      const sentBefore = api.bootstrap();
+      // /changes says she's out of the family; the phone applies it before that bootstrap answers.
+      api.fenceBootstraps();
+      expect(api.bootstrapFence()).toBe(2);
+      await reply(1, { ...answer([familySpace()]), care_contacts: { space_id: family, revision: 2, shared: true, contacts: {} } });
+      await expect(sentBefore).rejects.toMatchObject({ status: 410, local: true });
+      // One sent after it says what's true now.
+      const after = api.bootstrap();
+      await reply(2, answer([]));
+      expect(api.bootstrapOrder(await after)).toBe(3);
     });
     it("refuses an answer naming a space at an older access_version than one already seen at that generation", async () => {
       const { api, answers } = wire(() => live);

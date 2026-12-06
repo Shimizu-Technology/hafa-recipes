@@ -39,8 +39,8 @@ export function PeopleToCall({ people, roles, change, whoSees }: { people: Peopl
       <Copy kind="label">Contraction call sheet order</Copy>
       {sheet.map((one, index) => <View key={one.id} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <View style={{ flexGrow: 1, flexBasis: 140 }}><Copy>{`${index + 1}. ${named(one, people.entries.indexOf(one))}`}</Copy></View>
-        <Button secondary icon="arrow-up" title="Up" accessibilityLabel={`Call ${named(one, index)} earlier`} disabled={index === 0} onPress={() => change((list) => moveOnSheet(list, one.id, -1))} />
-        <Button secondary icon="arrow-down" title="Down" accessibilityLabel={`Call ${named(one, index)} later`} disabled={index === sheet.length - 1} onPress={() => change((list) => moveOnSheet(list, one.id, 1))} />
+        <Button secondary icon="arrow-up" title="Up" accessibilityLabel={`Call ${named(one, people.entries.indexOf(one))} earlier`} disabled={index === 0} onPress={() => change((list) => moveOnSheet(list, one.id, -1))} />
+        <Button secondary icon="arrow-down" title="Down" accessibilityLabel={`Call ${named(one, people.entries.indexOf(one))} later`} disabled={index === sheet.length - 1} onPress={() => change((list) => moveOnSheet(list, one.id, 1))} />
       </View>)}
     </View>}
   </View>;

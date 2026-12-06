@@ -730,6 +730,8 @@ export interface DeviceState {
   childDrafts?: Record<string, ChildDraft>;
   /** Doctor and delivery numbers typed and not saved yet, with the record they were typed for. */
   contactDraft?: import("./contacts").ContactDraft;
+  /** Families this phone took itself out of (`withoutFamily`), by id, at the generation it last knew: one coming back at another generation is another family, and what's queued for the old one retires. */
+  leftFamilies?: Record<string, number>;
   /** The people to call as she's changing them and hasn't saved, with the record and list she started from. */
   peopleDraft?: import("./contacts").PeopleDraft;
   imports: ImportJob[];

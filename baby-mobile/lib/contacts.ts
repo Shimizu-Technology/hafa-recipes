@@ -162,11 +162,17 @@ export function withContactDraft(state: DeviceState, draft: ContactDraft | null,
   return draft && to && Object.keys(draft.edits).length && mayHold(state.bootstrap, to.space_id, to.space_generation) ? { ...rest, contactDraft: draft } : rest;
 }
 /**
- * What's saved now, onto this phone, unless it's a family's she isn't an active parent of by then, or, for the answer to
- * a save, of the `generation` that save was for: that write is dropped.
+ * A save's or a 409's answer, onto this phone. It's dropped unless it's for the record this phone holds now, at the same
+ * epoch and at least the revision it holds, so a late answer never puts back an older list: a new epoch or another
+ * record only comes in with a fresher bootstrap. And dropped if it's a family's she isn't an active parent of by then,
+ * or, for the answer to a save, of the `generation` that save was for.
  */
-export const withCareContacts = (state: DeviceState, care: CareContactsState, generation?: number): DeviceState =>
-  state.bootstrap && mayHold(state.bootstrap, care.space_id, generation) ? { ...state, bootstrap: { ...state.bootstrap, care_contacts: care } } : state;
+export function withCareContacts(state: DeviceState, care: CareContactsState, generation?: number): DeviceState {
+  const held = state.bootstrap?.care_contacts;
+  if (!state.bootstrap || !mayHold(state.bootstrap, care.space_id, generation)) return state;
+  if (held && (held.space_id !== care.space_id || (held.epoch ?? null) !== (care.epoch ?? null) || care.revision < held.revision)) return state;
+  return { ...state, bootstrap: { ...state.bootstrap, care_contacts: care } };
+}
 /** Everything of a family's contacts this phone holds: what bootstrap read of its record, and any draft for it. */
 export function purgeFamilyContacts(state: DeviceState, space: string): DeviceState {
   const { peopleDraft, contactDraft, ...rest } = state, { care_contacts: care, ...bootstrap } = state.bootstrap ?? {} as Bootstrap;
@@ -249,7 +255,8 @@ function editedOver(base: Person, mine: Person, theirs: Person): Person {
  * edited has her changed fields over their newest, someone she removed is gone unless they've changed them since,
  * someone they removed stays gone unless she changed their name or number, and anyone else is as they are now, so
  * nobody's typing is lost and no number goes back to an older one. The order is hers if she changed it, otherwise
- * theirs; the call sheet is theirs with her additions and removals made on it.
+ * theirs; the call sheet is theirs with her additions and removals made on it, and her order among those she kept on
+ * it if she moved them.
  */
 export function mergedPeople(base: People, mine: People, theirs: People): People {
   const index = (people: People) => new Map(people.entries.map((one) => [one.id, one])), was = index(base), have = index(mine), now = index(theirs),
@@ -267,8 +274,12 @@ export function mergedPeople(base: People, mine: People, theirs: People): People
     entries = [...new Set(ids)].map(pick).filter((one): one is Person => !!one),
     // Her adds and removals since `base`, made on their call sheet, which keeps its order for everyone else.
     added = mine.call_sheet.filter((id) => !base.call_sheet.includes(id)), dropped = new Set(base.call_sheet.filter((id) => !mine.call_sheet.includes(id))),
-    sheet = [...new Set([...theirs.call_sheet.filter((id) => !dropped.has(id)), ...added])];
-  return { entries, call_sheet: sheet.filter((id) => entries.some((one) => one.id === id)) };
+    sheet = [...new Set([...theirs.call_sheet.filter((id) => !dropped.has(id)), ...added])].filter((id) => entries.some((one) => one.id === id)),
+    // And if she reordered those already on it, they take her order, in the places they hold on the merged sheet.
+    kept = mine.call_sheet.filter((id) => base.call_sheet.includes(id)),
+    moved = JSON.stringify(kept) !== JSON.stringify(base.call_sheet.filter((id) => mine.call_sheet.includes(id))),
+    hers = kept.filter((id) => sheet.includes(id)), places = new Set(hers);
+  return { entries, call_sheet: moved ? sheet.map((id) => places.has(id) ? hers.shift()! : id) : sheet };
 }
 /**
  * The list as she's changing it, kept on this phone until it's saved, with the record it's for (`to`) and the list it
@@ -284,11 +295,16 @@ export const draftHere = (draft: PeopleDraft | null | undefined, bootstrap: (Hol
   const now = contactDestination(bootstrap);
   return !!draft && draft.generation === bootstrap?.generation && !!now && sameRecord(now, draft.to) && mayHold(bootstrap, draft.to.space_id, draft.to.space_generation);
 };
-/** Only into the account generation that started it, only while it's for the record she saves to (`draftHere`), and only while it differs from where it started. */
+/**
+ * Only into the account generation that started it, only while it differs from where it started, and only while she may
+ * hold it (`mayHold`, with its family generation). One for a family she's still a parent of waits even while it isn't
+ * where she saves (a 069 revert gives her own record back), unshown and unsent (`draftHere`).
+ */
 export function withPeopleDraft(state: DeviceState, draft: PeopleDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;
   const { peopleDraft: _, ...rest } = state;
-  return draftHere(draft, state.bootstrap) && mayHold(state.bootstrap, draft.to.space_id) && !samePeople(draft.base, draft.people) ? { ...rest, peopleDraft: draft } : rest;
+  return draft && draft.generation === generation && mayHold(state.bootstrap, draft.to.space_id, draft.to.space_generation) && !samePeople(draft.base, draft.people)
+    ? { ...rest, peopleDraft: draft } : rest;
 }
 
 /** Anyone not known to be born, since a profile with no dates yet may well be a pregnancy. */

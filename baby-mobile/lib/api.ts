@@ -141,7 +141,7 @@ export function createBabyApi(
    * caregiver, same space and generation). Each is numbered as it's sent; one answering after a later-sent one has, or
    * naming a space at an `access_version` below one already seen at its generation, is stopped like an older account.
    */
-  let bootstrapsSent = 0, newestBootstrap = 0;
+  let bootstrapsSent = 0, newestBootstrap = 0, fencedThrough = 0;
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
   const lease = () => epoch;
   const assertLease = (captured: number) => {
@@ -307,7 +307,7 @@ export function createBabyApi(
         const answer = value as Bootstrap, generation = answer.generation, stale = new ApiError("An older account response was stopped.", 410, true);
         if (knownGeneration !== undefined && generation < knownGeneration) throw stale;
         if (path === "/bootstrap") {
-          if (sent < newestBootstrap) throw stale;
+          if (sent < newestBootstrap || sent <= fencedThrough) throw stale;
           for (const { id, generation: now, access_version: version } of answer.spaces ?? []) {
             const before = accessVersions.get(`${id}:${now}`);
             if (before !== undefined && version < before) throw stale;
@@ -357,6 +357,12 @@ export function createBabyApi(
     bootstrap: () => request<Bootstrap>("/bootstrap", "POST", {}),
     /** When a bootstrap was sent, among this client's: a later one's answer is newer. 0 for one this client didn't fetch. */
     bootstrapOrder: (answer: Bootstrap) => bootstrapOrder.get(answer) ?? 0,
+    /**
+     * Something newer than every bootstrap sent so far has been applied (`/changes` removing a family), so none of their
+     * answers may land over it: each is stopped, and `bootstrapFence` tells a merge already under way.
+     */
+    fenceBootstraps: () => { fencedThrough = bootstrapsSent; },
+    bootstrapFence: () => fencedThrough,
     enroll: (g: number) => {
       epoch++;
       return request<Bootstrap>("/enroll", "POST", {}, g);

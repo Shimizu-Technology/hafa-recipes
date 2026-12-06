@@ -29,7 +29,6 @@ newer build's save is checked (`relisted`) and an older build's, or a seed, can 
 """
 import hashlib
 import json
-import uuid
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -83,9 +82,12 @@ def holding(entries, role):
 
 
 def free_id(entries, role):
-    taken = {entry["id"] for entry in entries}
-    wanted = role.replace("_", "-")
-    return wanted if wanted not in taken else uuid.uuid4().hex[:12]
+    """The role's own id, or if someone already has it, the same id marked legacy and numbered: never random, so every
+    read of a seed (bootstrap's, and the save's under lock) hashes the same list."""
+    taken, wanted = {entry["id"] for entry in entries}, role.replace("_", "-")
+    if wanted not in taken:
+        return wanted
+    return next(one for n in range(1, len(taken) + 2) if (one := f"{wanted}-legacy" if n == 1 else f"{wanted}-legacy-{n}") not in taken)
 
 
 def made(contacts):
@@ -115,11 +117,13 @@ def people_of(contacts):
 
 
 def older_fields(people):
-    """The doctor and delivery a build before #905 shows, from the entries holding their roles."""
+    """The doctor and delivery a build before #905 shows, from the entries holding their roles. The name is the office
+    entry's, even cleared; the after-hours entry's only stands in when there's no office entry at all."""
     result = {}
     for key, office, late in ROLES:
-        o, a = holding(people["entries"], office) or {}, holding(people["entries"], late) or {}
-        if fields := shown({"name": o.get("name") or a.get("name"), "phone": o.get("phone"), "after_hours_phone": a.get("phone")}):
+        o, a = holding(people["entries"], office), holding(people["entries"], late) or {}
+        name = o.get("name") if o is not None else a.get("name")
+        if fields := shown({"name": name, "phone": (o or {}).get("phone"), "after_hours_phone": a.get("phone")}):
             result[key] = fields
     return result
 
@@ -143,14 +147,24 @@ def relisted(contacts, entries, call_sheet):
     return {**older_fields(people), PEOPLE: people}
 
 
-def placed(people, before, after):
+def owned(people):
+    """The contacts a list has an entry for, emptied or not: those are the list's, and nobody else's copy fills them."""
+    return {key for key, office, late in ROLES if holding(people["entries"], office) or holding(people["entries"], late)}
+
+
+def placed(people, before, after, cleared=()):
     """What an older build changed in the doctor or delivery (`before` to `after`), made in the entries holding those
     roles: a number in its own entry, and the name in the office one, or the after-hours one if there's no office entry,
     and in the after-hours one too while it had the same name. It only ever sets or clears those fields: an entry it
     empties keeps its id, note and place on the call sheet, and shows as text until it has a number again. It adds an
-    entry only for a role nobody holds, so the list stays within its cap."""
+    entry only for a role nobody holds, so the list stays within its cap. A contact `cleared` whole (builds 50 and 51 send
+    it as null) clears both its entries' names and numbers, keeping their ids, notes and places."""
     entries, sheet = [dict(entry) for entry in people["entries"]], list(people["call_sheet"])
     for key, office, late in ROLES:
+        if key in cleared:
+            for entry in filter(None, (holding(entries, office), holding(entries, late))):
+                entry["name"] = entry["phone"] = None
+            continue
         was, now = before.get(key, {}), after.get(key, {})
         for field, role in (("phone", office), ("after_hours_phone", late)):
             if was.get(field) != now.get(field):
@@ -223,7 +237,7 @@ FAMILY = f"""SELECT s.id, s.contacts, s.contacts_revision, s.contacts_epoch,
 
 def seeded(seeds):
     """Each contact from the first parent who has it, and the list of the first who saved one. That list has the final
-    say on the doctor or delivery it holds; the others only add one it has nothing for."""
+    say on the doctor or delivery it has an entry for, even an emptied one; the others only add one it has no entry for."""
     seed, people = {}, None
     for contacts in seeds or ():
         for key, fields in shown_all(contacts).items():
@@ -231,7 +245,8 @@ def seeded(seeds):
         people = people or listed(contacts)
     if people is None:
         return seed
-    people = placed(people, older_fields(people), {**seed, **older_fields(people)})
+    mine = {key: fields for key, fields in seed.items() if key not in owned(people)}
+    people = placed(people, older_fields(people), {**mine, **older_fields(people)})
     return {**older_fields(people), PEOPLE: people}
 
 
@@ -280,7 +295,7 @@ def patched(contacts, changes):
             result.pop(key, None)
     if (people := listed(contacts)) is None:
         return result
-    people = placed(people, before, result)
+    people = placed(people, before, result, {key for key, fields in changes.items() if fields is None})
     return {**older_fields(people), PEOPLE: people}
 
 
