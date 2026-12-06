@@ -141,8 +141,10 @@ it("keeps the session after a stop, and starts a new one after a break of over 2
   expect(strip()).toBe("This session: 0 timed");
   expect(json()).toContain("Earlier");
   // Past sessions sit under the call sheet, so the call button never moves down as they pile up.
-  expect(json().indexOf("Earlier")).toBeGreaterThan(json().indexOf("L&D call sheet"));
-  expect(json().indexOf("Earlier")).toBeGreaterThan(json().indexOf("When to call"));
+  for (const heading of ["L&D call sheet", "When to call"]) {
+    expect(json().indexOf(heading)).toBeGreaterThanOrEqual(0);
+    expect(json().indexOf("Earlier")).toBeGreaterThan(json().indexOf(heading));
+  }
   // Its own session, with no "apart" back to the last one.
   await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
   expect(strip()).toBe("This session: 1 timed");

@@ -398,6 +398,20 @@ it("keeps care-only history pushed with Back and disclosed care search", async (
   expect(mock.stack.at(-1)).toEqual({ pathname: "/(tabs)" });
 });
 
+it("leads Saved's header with one Help, beside Select and the account, and fits at the largest text", async () => {
+  await mount(<Library />);
+  const labels = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).map(n => n.props.accessibilityLabel);
+  expect(labels().filter(l => l === "Help")).toHaveLength(1);
+  expect(labels()).toContain("Select");
+  await act(async () => renderer!.unmount());
+  mock.fontScale = 2;
+  await mount(<Library />);
+  // At the largest text Select is an icon, so the collapsed bar keeps room for the title on an SE.
+  expect(renderer!.root.findAll(n => n.props.children === "Select")).toHaveLength(0);
+  expect(labels()).toContain("Select");
+  expect(labels().filter(l => l === "Help")).toHaveLength(1);
+  mock.fontScale = 1;
+});
 it("keeps untitled sources distinguishable when selecting posts for categories", async () => {
   const record = mock.baby.records.find((entry: any) => entry.kind === "source");
   record.title = "Saved source";
