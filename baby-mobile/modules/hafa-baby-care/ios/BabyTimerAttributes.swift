@@ -225,10 +225,12 @@ struct BabyTimerTap: Equatable {
 /// What reconciling this phone's activities with what the app says is running does, worked out without ActivityKit so
 /// it can be tested. The controller (BabyTimerActivities, app only) applies it.
 enum BabyTimerPlan: Equatable {
-  /// A card may start only for the session's own baby, read when it starts: a sign-out (or a sign-in as someone else)
-  /// while a reconcile waited mustn't leave a card for the account that left.
-  static func startable(_ attributes: BabyTimerAttributes, session: BabyCareSession?) -> Bool {
-    session?.binding == BabyCareBinding(spaceId: attributes.spaceId, childId: attributes.childId, generation: attributes.generation)
+  /// A card may start only for the session's own baby, read when it starts, and never once the token is revoked: a
+  /// sign-out, a sign-in as someone else, or a 401 (which keeps the session but takes the token and snapshot) while a
+  /// reconcile waited mustn't leave a card behind.
+  static func startable(_ attributes: BabyTimerAttributes, state: BabyCareState?) -> Bool {
+    guard let state, !revoked(state) else { return false }
+    return state.session?.binding == BabyCareBinding(spaceId: attributes.spaceId, childId: attributes.childId, generation: attributes.generation)
   }
 
   /// The API revoked the token (a 401: the family may be gone), so the cards go. A 403 or a network failure isn't this.

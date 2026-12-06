@@ -274,7 +274,8 @@ enum BabyTimerTaps {
       current.note = note
       await BabyTimerActivities.update(recordId, current)
     }
-    let queued = taps.contains { $0.recordId == recordId && $0.queued }
+    // A queue that couldn't be read counts as queued: a Start still waiting to go mustn't have its card ended.
+    let queued = read.map { $0.contains { $0.recordId == recordId && $0.queued } } ?? true
     if fetched, let snapshot = state?.snapshot, !queued, !snapshot.running.contains(where: { $0.recordId == recordId }) {
       await BabyTimerActivities.end(recordId, at: BabyTimerRequests.endedAt(of: recordId, in: snapshot) ?? now, immediately: !snapshot.isBorn)
     }

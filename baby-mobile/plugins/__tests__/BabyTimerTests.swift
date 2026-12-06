@@ -591,11 +591,18 @@ struct BabyTimerTests {
       // The reconcile's own rules.
       let attributes = BabyTimerAttributes(recordId: "a", kind: "feeding", spaceId: "space-a", childId: "child-a", generation: 1)
       let care = try store("plan-rules")
-      try check(BabyTimerPlan.startable(attributes, session: try care.state().session), "the session's own baby can start")
+      try check(BabyTimerPlan.startable(attributes, state: try care.state()), "the session's own baby can start")
       try care.clearSession()
-      try check(!BabyTimerPlan.startable(attributes, session: try care.state().session), "signed out (the store cleared meanwhile): no start")
+      try check(!BabyTimerPlan.startable(attributes, state: try care.state()) && !BabyTimerPlan.startable(attributes, state: nil),
+                "signed out (the store cleared meanwhile): no start")
       let other = try store("plan-rules-other", Data(String(data: snapshot(), encoding: .utf8)!.replacingOccurrences(of: "child-a", with: "child-b").utf8))
-      try check(!BabyTimerPlan.startable(attributes, session: try other.state().session), "another baby's session: no start")
+      try check(!BabyTimerPlan.startable(attributes, state: try other.state()), "another baby's session: no start")
+      // A 401 keeps the session but takes the token and snapshot: no start for it either. A 403 (reconnect) isn't revoked.
+      let gone = try store("plan-start-revoked"), refusedOnly = try store("plan-start-403")
+      try gone.requireReconnect(revoked: true, token: "hfbc_v1.one.secret")
+      try refusedOnly.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
+      try check(try gone.state().session != nil && !BabyTimerPlan.startable(attributes, state: try gone.state()), "revoked: no start, though the session stays")
+      try check(BabyTimerPlan.startable(attributes, state: try refusedOnly.state()), "a 403 alone doesn't block a start")
       // Revoked is a 401 (token and snapshot gone), not a 403 or a network failure.
       let refused = try store("plan-revoked"), forbidden = try store("plan-forbidden")
       try check(!BabyTimerPlan.revoked(try refused.state()) && !BabyTimerPlan.revoked(nil), "a working session isn't revoked")

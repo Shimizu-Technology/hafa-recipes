@@ -23,7 +23,9 @@ enum BabyCareShared {
   /// How long the widget offers Undo after a diaper (#938), and how long a feed Start, Switch or Stop tapped on the widget
   /// or the Lock Screen is held on this phone before it's sent, so its Undo takes it back before anyone else sees it (M4).
   static let undoShown: TimeInterval = 10
-  /// How long a sent feed tap is remembered, so the app's older rows don't undo it on the Lock Screen before its sync.
+  /// How long a sent feed tap is remembered, so the app's older rows don't undo it on the Lock Screen before its sync,
+  /// and a sent Start blocks a second one. A limit, not a guarantee: past it, a snapshot that still hasn't caught up no
+  /// longer stops a second widget Start (the app's sync, every 15 seconds while it's open, normally catches up first).
   static let feedSentKept: TimeInterval = 5 * 60
   /// How long after a diaper an undo can still reach the API (care_widget.UNDO_WINDOW).
   static let undoReach: TimeInterval = 15 * 60
@@ -327,7 +329,7 @@ struct BabyCareState: Codable, Hashable {
   var queueIdentity: BabyCareIdentity?
   /// The last few diapers logged from the widget, for "Wet logged · Undo" and to keep an undone one uncounted.
   var recentLogs: [BabyCareRecentLog]?
-  /// Feed taps from here the API took in the last `feedSentKept` (M4): IDs and the action only.
+  /// Feed taps from here the API took in the last `feedSentKept` (5 minutes, M4): IDs and the action only.
   var sentFeedTaps: [BabyCareSentFeedTap]?
 }
 
@@ -800,8 +802,8 @@ final class BabyCareStore: @unchecked Sendable {
       let stopped = Set(mine.compactMap(\.feedAction).filter { $0.action == "finish" }.map(\.recordId)).union(finished)
       if mine.contains(where: { $0.feedStart.map { !stopped.contains($0.recordId) } == true }) { return nil }
       if snapshot.running.contains(where: { $0.kind == "feeding" && !stopped.contains($0.recordId) }) { return nil }
-      // A Start that already went, and that no snapshot since has shown stopped: that feed is still running, even if the
-      // snapshot on disk is from before it reached the API. A Stop sent for it ends it.
+      // A Start that went in the last 5 minutes, and that no snapshot since has shown stopped: that feed is still
+      // running, even if the snapshot on disk is from before it reached the API. A Stop sent for it ends it.
       if Self.acceptedStarts(sent, snapshot: snapshot).contains(where: { !stopped.contains($0) }) { return nil }
       let side = snapshot.nextSide ?? "left"
       let recordId = UUID().uuidString.lowercased()
@@ -857,8 +859,9 @@ final class BabyCareStore: @unchecked Sendable {
     }
   }
 
-  /// Starts from here the API took that no snapshot since has shown: still running, unless a Stop for them went too.
-  /// A snapshot newer than the send that doesn't list the feed means it was stopped elsewhere.
+  /// Starts from here the API took in the last `feedSentKept` (5 minutes) that no snapshot since has shown: still
+  /// running, unless a Stop for them went too. A snapshot newer than the send that doesn't list the feed means it was
+  /// stopped elsewhere. After 5 minutes a sent Start no longer counts here, newer snapshot or not.
   static func acceptedStarts(_ sent: [BabyCareSentFeedTap], snapshot: BabyCareSnapshot) -> [String] {
     let finished = Set(sent.filter { $0.action == "finish" }.map(\.recordId)), asOf = BabyCareShared.instant(snapshot.asOf) ?? .distantPast
     return sent.filter { tap in

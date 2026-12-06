@@ -109,7 +109,7 @@ enum BabyTimerActivities {
     for step in BabyTimerPlan.plan(current: current, feeds: desired.feeds, keep: keep) {
       switch step {
       case .start(let attributes, let state):
-        guard BabyTimerPlan.startable(attributes, session: (try? store.state())?.session), await start(attributes, state) else {
+        guard BabyTimerPlan.startable(attributes, state: try? store.state()), await start(attributes, state) else {
           done = false
           continue
         }

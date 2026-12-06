@@ -252,7 +252,11 @@ describe("Håfa Baby care widget target", () => {
     // change a waiting tap held back leaves the reconcile unfinished. (The rules are tested in the Swift harness.)
     expect(reconcile).toContain("guard let taps = try? store.feedTaps() else { return false }");
     expect(reconcile).toMatch(/BabyTimerPlan\.revoked\(try\? store\.state\(\)\)\s*\{\s*await endAll\(\)/);
+    expect(reconcile.indexOf("BabyTimerPlan.startable(attributes")).toBeGreaterThanOrEqual(0);
+    expect(reconcile.indexOf("await start(attributes")).toBeGreaterThanOrEqual(0);
     expect(reconcile.indexOf("BabyTimerPlan.startable(attributes")).toBeLessThan(reconcile.indexOf("await start(attributes"));
+    // settle's running-card branch treats an unreadable queue as queued, so it doesn't end a card whose Start waits.
+    expect(readFileSync(sourcePath("TimerIntents.swift"), "utf8")).toContain("let queued = read.map { $0.contains { $0.recordId == recordId && $0.queued } } ?? true");
     expect(reconcile).toContain("!BabyTimerPlan.blocked(current: current, feeds: desired.feeds, keep: keep)");
     // A revoked token ends the cards, and only counts as done when the app asked for none.
     expect(reconcile).toMatch(/await endAll\(\)[\s\S]*return desired\.feeds\.isEmpty/);
