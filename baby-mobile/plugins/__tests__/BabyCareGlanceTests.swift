@@ -1,6 +1,6 @@
 import Foundation
 
-// Compiled with modules/hafa-baby-care/ios/BabyCareShared.swift and widget/ios/BabyCareGlance.swift
+// Compiled with modules/hafa-baby-care/ios/BabyCareShared.swift, widget/ios/BabyCareGlance.swift and LogDiaperIntent.swift
 // (with-baby-care-widget.test.mjs): what each widget timeline entry says, from the files the real store writes.
 
 final class MemoryTokens: BabyCareTokenStore {
@@ -13,7 +13,7 @@ final class MemoryTokens: BabyCareTokenStore {
 func at(_ text: String) -> Date { BabyCareTimeline.instant(text)! }
 
 /// Guam's Dec 6: 2026-12-05T14:00Z to 2026-12-06T14:00Z. The API writes its times as "+00:00" with microseconds.
-func glanceSnapshot(asOf: String = "2026-12-06T03:12:00.123456+00:00", showName: Bool = false, label: String = "",
+func glanceSnapshot(asOf: String = "2026-12-06T03:12:00.123456+00:00", confirmed: String? = "2026-12-06T03:12:00.123456+00:00", showName: Bool = false, label: String = "",
                     running: String = "", lastFeed: String = #"{"record_id":"r1","at":"2026-12-06T01:02:00Z","method":"breast","side":"left"}"#) -> Data {
   Data("""
   {"as_of":"\(asOf)","signed_in":true,"space_id":"space-a","child_id":"child-a","generation":1,
@@ -22,7 +22,7 @@ func glanceSnapshot(asOf: String = "2026-12-06T03:12:00.123456+00:00", showName:
    "today":{"feeds":3,"total":3,"wet":2,"dirty":2,"diapers":[
      {"at":"2026-12-05T14:30:00.000Z","type":"both"},{"at":"2026-12-06T02:00:00.000000+00:00","type":"wet"},
      {"at":"2026-12-06T02:30:00Z","type":"dirty"}]},
-   "running":[\(running)],"show_child_name":\(showName),"child_label":"\(label)"}
+   "running":[\(running)],"show_child_name":\(showName),"child_label":"\(label)"\(confirmed.map { #","access_confirmed_at":"\#($0)""# } ?? "")}
   """.utf8)
 }
 
@@ -45,7 +45,7 @@ struct BabyCareGlanceTests {
       let root = folder.appendingPathComponent(name)
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
       let store = BabyCareStore(directory: root, tokens: MemoryTokens())
-      try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshot)
+      try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshot, owner: "leon", installation: "install-1")
       return store
     }
     func glance(_ store: BabyCareStore, at date: Date) throws -> BabyCareGlance? {
@@ -80,6 +80,16 @@ struct BabyCareGlanceTests {
       let care = try store("lapse")
       try check(try glance(care, at: at("2026-12-07T03:12:00Z")) != nil, "just under a day still shows the glance")
       try check(BabyCareTimeline.content(at: at("2026-12-07T03:12:01Z"), state: try care.state(), pending: []) == .openApp, "over a day opens the app")
+      // It's the confirmation that counts, not how new the snapshot is.
+      let old = try store("lapse-confirmed", glanceSnapshot(asOf: "2026-12-07T03:00:00Z", confirmed: "2026-12-06T03:00:00Z"))
+      try check(BabyCareTimeline.content(at: at("2026-12-07T03:00:01Z"), state: try old.state(), pending: []) == .openApp, "a fresh snapshot with day-old access opens the app")
+      let unsaid = try store("lapse-unsaid", glanceSnapshot(confirmed: nil))
+      try check(BabyCareTimeline.content(at: at("2026-12-06T03:13:00Z"), state: try unsaid.state(), pending: []) == .openApp, "unconfirmed access opens the app")
+      // An accepted fetch by the extension confirms it again.
+      let fetched = try store("lapse-fetched")
+      let session = try fetched.state().session!
+      try fetched.publishFetched(glanceSnapshot(asOf: "2026-12-07T03:00:00Z", confirmed: nil), identity: session.identity, credential: session.credential)
+      try check(try glance(fetched, at: at("2026-12-08T02:59:00Z")) != nil, "a day from the extension's fetch")
     }
 
     do {
@@ -129,24 +139,48 @@ struct BabyCareGlanceTests {
       let sent = String(data: glanceSnapshot(asOf: "2026-12-06T03:22:00Z"), encoding: .utf8)!
         .replacingOccurrences(of: #"{"at":"2026-12-06T02:30:00Z","type":"dirty"}"#,
                               with: #"{"at":"2026-12-06T02:30:00Z","type":"dirty"},{"at":"2026-12-06T03:20:00.000000+00:00","type":"wet"}"#)
-      try care.publish(Data(sent.utf8))
+      try care.publish(Data(sent.utf8), owner: "leon", installation: "install-1")
       let synced = try glance(care, at: at("2026-12-06T03:23:00Z"))!
       try check(synced.wet == 4 && synced.dirty == 3, "the same diaper isn't counted twice")
+      let identity = try care.state().session!.identity
+      func queued(_ id: String, _ body: BabyCareJSON, child: String = "child-a", identity: BabyCareIdentity) -> BabyCarePendingTap {
+        BabyCarePendingTap(id: id, kind: .log, recordId: nil, body: body, createdAt: "", attempts: 0, spaceId: "space-a", childId: child,
+                           generation: 1, identity: identity)
+      }
       // A same-second diaper of another type is another diaper.
       try check(BabyCareTimeline.diaperCounts(at: at("2026-12-06T03:23:00Z"), snapshot: try care.state().snapshot!,
-                                              pending: [BabyCarePendingTap(id: "x", kind: .log, recordId: nil, body: diaper("dirty", at: "2026-12-06T02:00:00Z"),
-                                                                           createdAt: "", attempts: 0, spaceId: "space-a", childId: "child-a",
-                                                                           generation: 1)]).dirty == 3, "another type counts")
-      // Another baby's or generation's taps never count here.
-      let other = BabyCarePendingTap(id: "y", kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:00:00Z"), createdAt: "", attempts: 0,
-                                     spaceId: "space-a", childId: "child-b", generation: 1)
-      guard case .glance(let elsewhere) = BabyCareTimeline.content(at: at("2026-12-06T03:23:00Z"), state: try care.state(), pending: [other]) else {
-        return try check(false, "glance")
+                                              pending: [queued("x", diaper("dirty", at: "2026-12-06T02:00:00Z"), identity: identity)]).dirty == 3, "another type counts")
+      // Another baby's taps, or another session's (another account, or from before a sign-out), never count here.
+      var stranger = identity
+      stranger.owner = "bee"
+      for (label, other) in [("baby", queued("y", diaper("wet", at: "2026-12-06T03:00:00Z"), child: "child-b", identity: identity)),
+                             ("session", queued("z", diaper("wet", at: "2026-12-06T03:00:00Z"), identity: stranger))] {
+        guard case .glance(let elsewhere) = BabyCareTimeline.content(at: at("2026-12-06T03:23:00Z"), state: try care.state(), pending: [other]) else {
+          return try check(false, "glance")
+        }
+        try check(elsewhere.wet == 3 && elsewhere.note == nil, "another \(label)'s tap doesn't count or wait here")
       }
-      try check(elsewhere.wet == 3 && elsewhere.note == nil, "another baby's tap doesn't count or wait here")
       try care.complete(try care.pending()[0].id)
       try care.complete(try care.pending()[0].id)
       try check(try glance(care, at: at("2026-12-06T03:23:00Z"))!.note == nil, "sent taps stop waiting")
+    }
+
+    do {
+      // Wet, Dirty and Both queue the API's diaper body, with a client ID, and show at once.
+      let care = try store("intent")
+      let body = LogDiaperIntent.body(type: .both, id: "client-id", at: at("2026-12-06T03:20:00Z"))
+      try check(body == .object(["id": .string("client-id"), "kind": .string("diaper"), "occurred_at": .string("2026-12-06T03:20:00Z"),
+                                 "data": .object(["type": .string("both")])]), "the care records body")
+      for type in [BabyDiaperType.wet, .dirty, .both] {
+        try care.enqueue(kind: .log, recordId: nil, body: LogDiaperIntent.body(type: type, at: at("2026-12-06T03:20:00Z")))
+      }
+      let tapped = try glance(care, at: at("2026-12-06T03:20:30Z"))!
+      try check(tapped.wet == 4 && tapped.dirty == 4 && tapped.note == .waiting, "three taps: wet +2, dirty +2")
+      try check(Set(try care.pending().compactMap { tap -> String? in
+        guard case .object(let body) = tap.body, case .string(let id)? = body["id"] else { return nil }
+        return id
+      }).count == 3, "each tap has its own client ID")
+      try check(BabyCareTimeline.widgetKind == "HafaBabyCare", "the kind the intent reloads")
     }
 
     do {

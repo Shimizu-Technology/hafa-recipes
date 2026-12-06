@@ -7,7 +7,6 @@ enum BabyCareShared {
   static let appGroup = "group.com.shimizutechnology.hafababy"
   /// Everything the widgets and timers share lives under this folder of the App Group.
   static let directoryName = "care"
-  static let placeholderKind = "HafaBabyCarePlaceholder"
   static let keychainGroupInfoKey = "BabyCareKeychainGroup"
   static let stateFile = "care-state-v1.json"
   static let pendingFile = "care-pending-v1.json"

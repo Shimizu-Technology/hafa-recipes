@@ -46,7 +46,8 @@ enum BabyCareTimeline {
   static func content(at date: Date, state: BabyCareState?, pending: [BabyCarePendingTap]) -> BabyCareContent {
     guard let state, let snapshot = state.snapshot, snapshot.signedIn, let asOf = instant(snapshot.asOf),
       let confirmed = accessConfirmedAt(state), date.timeIntervalSince(confirmed) <= accessLapse else { return .openApp }
-    let mine = pending.filter { $0.spaceId == snapshot.spaceId && $0.childId == snapshot.childId && $0.generation == snapshot.generation }
+    // Only this session's taps for this baby: another account's, or one from before a sign-out, never shows here.
+    let mine = pending.filter { $0.identity == state.session?.identity && $0.binding == snapshot.binding }
     let feed = snapshot.running.first { $0.kind == "feeding" }
     let (wet, dirty) = diaperCounts(at: date, snapshot: snapshot, pending: mine)
     return .glance(BabyCareGlance(
@@ -64,9 +65,10 @@ enum BabyCareTimeline {
     ))
   }
 
-  /// When access was last confirmed: a snapshot is only written after a sign-in the API accepted.
+  /// When the API last confirmed this phone's access: the app's last successful bootstrap, or the extension's last
+  /// accepted fetch. A snapshot that doesn't say is treated as unconfirmed.
   static func accessConfirmedAt(_ state: BabyCareState) -> Date? {
-    state.snapshot.flatMap { instant($0.asOf) }
+    state.snapshot?.accessConfirmedAt.flatMap(instant)
   }
 
   /// Wet and dirty for the profile's day that holds `date`. A both counts once in each. Taps still queued count until a
