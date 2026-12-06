@@ -10,7 +10,6 @@ struct BabyTimerActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: BabyTimerAttributes.self) { context in
       BabyTimerLockScreen(context: context)
-        .activityBackgroundTint(BabyCarePalette.background)
         .activitySystemActionForegroundColor(BabyCarePalette.text)
         .widgetURL(timerTodayURL)
     } dynamicIsland: { context in
@@ -78,6 +77,8 @@ private struct TimerText: View {
 
 private struct BabyTimerLockScreen: View {
   let context: ActivityViewContext<BabyTimerAttributes>
+  /// The Lock Screen's scheme (usually dark): the card's sand follows it, so the ink is always readable on it.
+  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     let state = context.state, stale = stillFeeding(context), undo = undoOpen(context)
@@ -105,6 +106,7 @@ private struct BabyTimerLockScreen: View {
       TimerControls(context: context)
     }
     .padding(16)
+    .activityBackgroundTint(BabyCarePalette.background(scheme))
   }
 }
 
@@ -116,12 +118,14 @@ private struct TimerControls: View {
   var body: some View {
     if let undo = context.state.undo, undoOpen(context) {
       HStack(spacing: 10) {
-        Text(BabyTimerWords.undoLine(undo))
-          .font(.headline)
-          .foregroundStyle(BabyCarePalette.text)
-          .lineLimit(1)
-          .minimumScaleFactor(0.7)
-          .frame(maxWidth: .infinity, alignment: .leading)
+        if let line = BabyTimerWords.undoLine(undo) {
+          Text(line)
+            .font(.headline)
+            .foregroundStyle(BabyCarePalette.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
         Button(intent: UndoFeedTapIntent(tapId: undo.tapId)) {
           TimerButtonFace(title: "Undo", strong: true)
         }

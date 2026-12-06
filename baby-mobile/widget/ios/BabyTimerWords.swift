@@ -19,12 +19,12 @@ enum BabyTimerWords {
 
   static func ended(_ state: BabyTimerAttributes.ContentState, undoOpen: Bool) -> String { undoOpen ? "Feed stopped" : "Feed ended" }
 
-  /// Beside Undo: what it takes back.
-  static func undoLine(_ undo: BabyTimerAttributes.ContentState.Undo) -> String {
+  /// Beside Undo: what it takes back. Nil for a Stop, whose headline already says "Feed stopped".
+  static func undoLine(_ undo: BabyTimerAttributes.ContentState.Undo) -> String? {
     switch undo.action {
     case "start": return "Feed started"
     case "switch": return "Switched to \(other(undo.side))"
-    default: return "Feed stopped"
+    default: return nil
     }
   }
 

@@ -270,7 +270,8 @@ struct BabyTimerTests {
       try check(BabyTimerWords.headline(stopped, stale: false, undoOpen: true) == "Feed stopped" && BabyTimerWords.headline(stopped, stale: false) == "Feed ended",
                 "stopped while Undo is open, ended after")
       try check(BabyTimerWords.spoken(stopped, stale: false, undoOpen: true, at: Date()) == "Feed stopped, 14 minutes. Left 14 minutes, right 0 minutes.", "spoken stopped")
-      try check(BabyTimerWords.undoLine(stopped.undo!) == "Feed stopped" && BabyTimerWords.spokenUndo(stopped.undo!) == "Undo stopping the feed", "Undo a Stop")
+      try check(BabyTimerWords.undoLine(stopped.undo!) == nil && BabyTimerWords.spokenUndo(stopped.undo!) == "Undo stopping the feed",
+                "Undo a Stop: the headline says it, so the row is just Undo")
       let switchedUndo = fresh.switched(at: Date()).undoable("t", action: "switch", until: Date(), before: fresh).undo!
       try check(BabyTimerWords.undoLine(switchedUndo) == "Switched to Right" && BabyTimerWords.spokenUndo(switchedUndo) == "Undo the switch, back to left", "Undo a Switch")
       let startUndo = fresh.undoable("t", action: "start", until: Date(), before: fresh).undo!
