@@ -39,8 +39,8 @@ struct LogDiaperIntent: AppIntent {
         return .result()
       }
     } catch {
-      // Signed out, not set up, or its token refused: nothing is queued that couldn't be sent, and the widget already
-      // says "Open Håfa Baby" (or "to reconnect").
+      // Signed out (the widget says "Open Håfa Baby"), or no usable token: the store has saved that the app is needed,
+      // so the reload shows "Open Håfa Baby to reconnect". Nothing is queued that couldn't be sent.
       WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
       return .result()
     }

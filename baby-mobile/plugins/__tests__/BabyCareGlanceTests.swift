@@ -285,6 +285,21 @@ struct BabyCareGlanceTests {
     }
 
     do {
+      // A tap with a token that isn't the session's own isn't swallowed: nothing is queued, and the widget says to reconnect.
+      let care = try store("reconnect-tap")
+      try care.tokens.write("hfbc_v1.stranger.secret")
+      do { try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z")); try check(false, "the tap is refused") }
+      catch BabyCareError.reconnectRequired { count += 1 }
+      let refused = try glance(care, at: at("2026-12-06T03:20:30Z"))!
+      try check(try care.pending().isEmpty && refused.wet == 2, "nothing queued or counted")
+      try check(BabyCareWords.note(refused) == "Open Håfa Baby to reconnect", "the widget says to reconnect")
+      // The app renews the token: taps go in again, and the note goes.
+      try care.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: glanceSnapshot(), owner: "leon", installation: "install-1")
+      try check(try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:21:00Z")) != nil, "renewed: the tap goes in")
+      try check(try glance(care, at: at("2026-12-06T03:21:30Z"))!.note == .waiting, "and waits to sync")
+    }
+
+    do {
       // A refused (403) token keeps the glance and says what to do.
       let care = try store("reconnect")
       try care.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")

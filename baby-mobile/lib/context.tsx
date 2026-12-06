@@ -896,8 +896,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       // Whatever this pass merged, a family lost or a generation moved on included, the widgets follow it. A pass whose
       // bootstrap failed publishes nothing from the cache, and the widget's snapshot ages out instead.
-      if (confirmedAt && current() && !closing.current && !reauthenticating.current && storageReady.current)
-        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current, () => current() && !closing.current, confirmedAt);
+      if (confirmedAt && current() && !closing.current && !deleting.current && !reauthenticating.current && storageReady.current)
+        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
+          () => current() && !closing.current && !deleting.current, confirmedAt);
       busy.current = false;
       if (alive.current) setSyncing(false);
       // Come back for anything still inside its Undo window, not only on the next 15-second pass.
