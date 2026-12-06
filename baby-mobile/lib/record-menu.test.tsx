@@ -4,10 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ account: null as any, reader: false, toast: vi.fn(), alert: vi.fn(), back: vi.fn() }));
+const scope = vi.hoisted(() => ({ account: null as any, reader: false, fontScale: 1, toast: vi.fn(), alert: vi.fn(), back: vi.fn() }));
 vi.mock("react-native", () => ({
   Alert: { alert: (...args: unknown[]) => scope.alert(...args) },
-  Platform: { OS: "ios" }, Share: { share: vi.fn() }, View: "View",
+  Platform: { OS: "ios" }, Share: { share: vi.fn() }, View: "View", useWindowDimensions: () => ({ fontScale: scope.fontScale }),
   AccessibilityInfo: { isScreenReaderEnabled: async () => scope.reader },
 }));
 vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { back: () => scope.back(), push: vi.fn() } }));
@@ -46,7 +46,7 @@ async function remove(record: BabyRecord, title: string) {
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.toast.mockReset(); scope.alert.mockReset(); scope.back.mockReset();
+  scope.reader = false; scope.fontScale = 1; scope.toast.mockReset(); scope.alert.mockReset(); scope.back.mockReset();
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -124,4 +124,19 @@ it("asks Still delete? where she deleted the log, on Today and on its page, with
   await act(async () => { button("Keep").props.onPress(); });
   expect(b.state.outbox).toEqual([]);
   expect(pendingRecords(b.state)).toEqual([theirs]);
+});
+
+it.each([[1, 0], [1.3, "100%"], [3.1, "100%"]])("at text size %s, gives Delete and Keep each a full-size button, stacked once the words need the width", async (fontScale, basis) => {
+  scope.fontScale = fontScale;
+  const b = setup([row("diaper")]), change = { id: "gone", generation: 2, type: "delete", record: row("diaper"), label: "Diaper" } as Extract<Mutation, { type: "delete" }>;
+  b.state = withDeleteQuestion({ ...b.state, outbox: [change] }, change, { ...row("diaper"), revision: 3 });
+  await act(async () => { renderer = create(<DeleteQuestions />); });
+  const buttons = renderer!.root.findAllByType("Button" as React.ElementType);
+  expect(buttons.map((n) => n.props.title)).toEqual(["Delete", "Keep"]);
+  for (const button of buttons) {
+    // No cap on the words, and the slot grows to them.
+    expect(button.props.maxFontSizeMultiplier).toBeUndefined();
+    expect(button.parent!.props.style).toEqual({ flexGrow: 1, flexBasis: basis });
+  }
+  expect(buttons.map((n) => n.props.accessibilityLabel)).toEqual(["Still delete Diaper", "Keep Diaper with the other phone's change"]);
 });

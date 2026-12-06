@@ -82,7 +82,8 @@ export async function takeBack(b: Pick<Account, "commit">, ids: readonly string[
   await b.commit((state) => {
     taken = ids.every((id) => {
       const queued = state.outbox.find((m) => m.id === id);
-      return (queued?.type === "save" || queued?.type === "delete") && !queued.sent && !queued.conflict && !queued.error && !!heldUntil(queued);
+      // A retry's wait isn't an Undo window: by then it has been sent at least once.
+      return (queued?.type === "save" || queued?.type === "delete") && !queued.sent && !queued.attempts && !queued.conflict && !queued.error && !!heldUntil(queued);
     });
     return taken ? withoutQueued(state, ids) : state;
   });

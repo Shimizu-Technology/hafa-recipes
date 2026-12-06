@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, Platform, Share, View } from "react-native";
+import { AccessibilityInfo, Alert, Platform, Share, View, useWindowDimensions } from "react-native";
 import { Stack, router } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
@@ -64,7 +64,9 @@ export function HeldDeletes() {
  * it, rather than only in Sync. `recordId` keeps it to that entry's page.
  */
 export function DeleteQuestions({ recordId }: { recordId?: string }) {
-  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone,
+  const b = useBaby(), toast = useToast(), { fontScale } = useWindowDimensions(), timeZone = b.state.bootstrap?.profile.timezone,
+    // Side by side until the words need the width; then one above the other, each the full width.
+    half = { flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" as const : 0 },
     asking = b.state.outbox.filter((m) => askingAgain(m) && m.type === "delete" && (!recordId || m.record.id === recordId));
   return <>{asking.map((m) => {
     if (m.type !== "delete") return null;
@@ -73,8 +75,8 @@ export function DeleteQuestions({ recordId }: { recordId?: string }) {
     return <Card key={m.id} style={{ gap: 10, padding: 16 }}>
       <Copy numeric>{recordId ? changedElsewhereMessage : `${name} at ${friendlyTime(row.occurred_at, undefined, timeZone)} changed on the other phone. Still delete?`}</Copy>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <View style={{ flexGrow: 1 }}><Button variant="destructive" title="Delete" accessibilityLabel={`Still delete ${name}`} onPress={() => answer(() => deleteAnyway(b, m.id))} /></View>
-        <View style={{ flexGrow: 1 }}><Button secondary title="Keep" accessibilityLabel={`Keep ${name} with the other phone's change`} onPress={() => answer(() => keepChanged(b, m.id))} /></View>
+        <View style={half}><Button variant="destructive" title="Delete" accessibilityLabel={`Still delete ${name}`} onPress={() => answer(() => deleteAnyway(b, m.id))} /></View>
+        <View style={half}><Button secondary title="Keep" accessibilityLabel={`Keep ${name} with the other phone's change`} onPress={() => answer(() => keepChanged(b, m.id))} /></View>
       </View>
     </Card>;
   })}</>;

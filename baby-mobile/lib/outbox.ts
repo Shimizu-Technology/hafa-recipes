@@ -644,7 +644,8 @@ export function withDeleteQuestion(state: DeviceState, change: Extract<Mutation,
 /**
  * A sleep's End refused because the row changed since. Gone: nothing to end. Ended on the other phone: theirs stands, and
  * this End is dropped with nothing left to undo. Changed some other way: the End goes again on that version, so only
- * `end_at` changes and when it began stays theirs.
+ * `end_at` changes and when it began stays theirs. Straight away the first time; after that it backs off like any retry,
+ * so a row that keeps changing can't keep it asking.
  */
 export function sleepEndRefused(state: DeviceState, change: Extract<Mutation, { type: "save" }>, server: BabyRecord | null): DeviceState {
   const id = change.record.id;
@@ -652,7 +653,11 @@ export function sleepEndRefused(state: DeviceState, change: Extract<Mutation, { 
     outbox: state.outbox.filter((m) => m.id !== change.id) }, change.id, { discarded: true });
   const end_at = new Date(Math.max(Date.parse(change.record.data.end_at!), Date.parse(server.occurred_at))).toISOString();
   return { ...state, records: replaceRecord(state.records, server),
-    outbox: state.outbox.map((m) => (m.id === change.id && m.type === "save" ? { ...m, sent: false, record: { ...server, data: { ...server.data, end_at } } } : m)) };
+    outbox: state.outbox.map((m) => {
+      if (m.id !== change.id || m.type !== "save") return m;
+      const again = { ...m, sent: false, rebased: (m.rebased ?? 0) + 1, record: { ...server, data: { ...server.data, end_at } } };
+      return again.rebased > 1 ? retryLater(again) : again;
+    }) };
 }
 /** Take queued changes off this phone, all together, with nothing after them. Undo and Keep use it, so they can't take her later changes too. */
 export function withoutQueued(state: DeviceState, ids: readonly string[]): DeviceState {

@@ -687,14 +687,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
               try {
                 result = await api.save(feedEdit(value), fenceOf(next));
               } catch (failure) {
-                if (next.sleep_end && failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && failure.status === 409 && current()) {
-                  // Unread, it tries again later rather than waiting in Sync.
-                  const server = await readRow(next.record.id).catch(() => undefined);
+                if (next.sleep_end && failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && [404, 409].includes(failure.status) && current()) {
+                  // Gone means the other phone deleted the sleep while this End was held. Unread, it tries again later rather than waiting in Sync.
+                  const server = failure.status === 404 ? null : await readRow(next.record.id).catch(() => undefined);
                   if (!current() || reauthenticating.current) return;
                   await commit((s) => server === undefined
                     ? { ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "save" ? { ...retryLater(m), sent: false } : m)) }
                     : sleepEndRefused(s, next, server));
-                  rerun.current = true;
+                  // Only an End that isn't waiting goes again in this sync.
+                  const again = ref.current.outbox.find((m) => m.id === next.id);
+                  if (again && !heldUntil(again)) rerun.current = true;
                   continue;
                 }
                 if (next.record.kind !== "diaper" || !next.record.revision || files.length ||
@@ -779,7 +781,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "reminder_prefs" ? { ...retryLater(m), sent: false } : m)) }));
             continue;
           }
-          if ((next.type === "reminder_prefs" || next.type === "feed_action" || next.type === "session_action" || next.type === "child_birth" || next.type === "child_tracking" || next.type === "event_split" || next.type === "delete" || retriedSave(next)) && shouldRetry(status)) {
+          if ((next.type === "reminder_prefs" || next.type === "feed_action" || next.type === "session_action" || next.type === "child_birth" || next.type === "child_tracking" || next.type === "event_split" || next.type === "delete" || (next.type === "save" && next.sleep_end) || retriedSave(next)) && shouldRetry(status)) {
             await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type !== "import" ? retryLater(m) : m)) }));
             continue;
           }

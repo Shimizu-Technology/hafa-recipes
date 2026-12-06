@@ -522,6 +522,8 @@ export type Mutation = {
       sleep_end?: boolean;
       /** A held change whose request has begun, so the API may have it and Undo can no longer take it back. */
       sent?: boolean;
+      /** How many times an End has gone again on a version the other phone changed. Past the first, it backs off. */
+      rebased?: number;
     }
   | { id: string; generation: number; type: "delete"; record: BabyRecord; hold_until?: string; attempts?: number; error?: string; conflict?: boolean;
       /** Its request has begun, so the API may have it and Undo can no longer take it back. */
