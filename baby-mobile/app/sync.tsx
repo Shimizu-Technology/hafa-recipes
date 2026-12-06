@@ -6,7 +6,7 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/lib/models";
-import { canSendHeldToFamily, keepInPersonal, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport } from "@/lib/outbox";
+import { backupState, canKeepVisitPrivately, canSendHeldToFamily, keepableAfterLeaving, keepInPersonal, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport } from "@/lib/outbox";
 import { exportFile } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { savedDetails } from "../lib/saved-details";
@@ -169,25 +169,29 @@ export default function Sync() {
                 <Copy>{m.record.body || "Care details and attachments are saved with this change."}</Copy>
               )}
               {m.error && <Notice error>{m.error}</Notice>}
-              {!!m.left_space && !(m.type === "save" && m.record.kind === "journal") && queuedChain(b.state.outbox, m).some((row) => row.type === "save") && (
+              {!(m.type === "save" && m.record.kind === "journal") && keepableAfterLeaving(b.state.outbox, m) && (
                 <Button
                   secondary
                   title="Keep in my personal space"
                   disabled={b.syncing || busy}
                   onPress={() =>
                     void run(async () => {
-                      await b.commit((s) => { const held = s.outbox.find((row) => row.id === m.id); return held ? keepInPersonal(s, held, Crypto.randomUUID) : s; });
+                      await b.commit((s) => { const held = s.outbox.find((row) => row.id === m.id); return held && keepableAfterLeaving(s.outbox, held) ? keepInPersonal(s, held, Crypto.randomUUID) : s; });
                       toast("Kept in your personal space.");
                       await b.sync();
                     })
                   }
                 />
               )}
-              {m.type === "save" && !!m.error && (m.record.kind === "journal" || m.record.kind === "question" && !!m.record.data.event_id) && <>
+              {m.type === "save" && !!m.error && (m.record.kind === "journal" || m.record.kind === "question" && !!m.record.data.event_id) && canKeepVisitPrivately(b.state, m) && <>
                 <Notice>This keeps one private Journal entry without unavailable baby or visit links. Stopped changes to this entry are combined.</Notice>
                 <Button secondary title="Save privately in Journal" disabled={b.syncing || busy} onPress={() => void run(async () => {
-                  await b.commit((s) => { const held = s.outbox.find((row) => row.id === m.id); return held ? keepVisitInPersonal(s, held, Crypto.randomUUID) : s; });
-                  toast("Kept privately in Journal. Not attached to the shared visit.");
+                  // Checked again in the write: a family she's lost, or whose access changed, since she tapped copies nothing.
+                  const before = b.state.bootstrap?.spaces;
+                  let kept = false;
+                  await b.commit((s) => { const held = s.outbox.find((row) => row.id === m.id), next = held ? keepVisitInPersonal(s, held, Crypto.randomUUID, before) : s; kept = next !== s; return next; });
+                  if (kept) toast("Kept privately in Journal. Not attached to the shared visit.");
+                  else setError("Nothing was copied: your access to this family changed. You can still discard this change.");
                   await b.sync();
                 })} />
               </>}
@@ -345,7 +349,7 @@ export default function Sync() {
               {
                 created_at: new Date().toISOString(),
                 note: "Device text backup. Local file references are not embedded attachments.",
-                data: b.state,
+                data: backupState(b.state),
               },
               b.owner
             );

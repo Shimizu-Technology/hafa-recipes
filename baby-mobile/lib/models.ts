@@ -524,6 +524,8 @@ export type Mutation = {
       sent?: boolean;
       /** How many times an End has gone again on a version the other phone changed. Past the first, it backs off. */
       rebased?: number;
+      /** An edit the API answered 404: its log was deleted, or this account can't see it now. It waits in Sync, and its copy isn't shown (`pendingRecords`). */
+      gone?: boolean;
     }
   | { id: string; generation: number; type: "delete"; record: BabyRecord; hold_until?: string; attempts?: number; error?: string; conflict?: boolean;
       /** Its request has begun, so the API may have it and Undo can no longer take it back. */

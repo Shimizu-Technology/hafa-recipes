@@ -853,6 +853,115 @@ describe("a log that leaves its space while this phone holds or asks about its d
     expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
   });
 });
+describe("#920: a reread or a refused save brings no family content back", () => {
+  const family = { id: "f", kind: "family" as const, role: "parent" as const, generation: 2, access_version: 1 },
+    live = { ...bootstrap, active: true, personal_space_id: "p", spaces: [{ id: "p", kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 }, family] },
+    outOfFamily = { ...live, spaces: [live.spaces[0]] },
+    page = (id: string) => ({ id, generation: id === "f" ? 2 : 1, access_version: 1, cursor: 3, has_more: false, reset: false, items: [] }),
+    quiet = { spaces: [page("p"), page("f")], cursor: { p: 3, f: 3 }, has_more: false, removed_space_ids: [] },
+    feed = { ...optimisticRecord({ id: "feed", kind: "feeding", title: "Feed", body: "Their note", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { state: "running", actions: [] } }), revision: 3, space_id: "f", generation: 2 },
+    tap = { id: "tap", generation: 2, space_id: "f", type: "feed_action" as const, record_id: "feed", action: { id: "tap", action: "finish", at: "2026-11-04T12:05:00.000Z" } },
+    diaper = { ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "Their note", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { type: "wet" } }), revision: 1, space_id: "f", generation: 2 },
+    color = { id: "color", generation: 2, space_id: "f", type: "save" as const, files: [], record: { ...diaper, data: { type: "wet", color: "yellow" } } },
+    flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
+    pending = () => { let answer!: (row: BabyRecord) => void; mock.api.record = vi.fn(() => new Promise((done) => { answer = done; })); return (row: BabyRecord) => answer(row); },
+    purge = () => act(async () => { mock.api.bootstrap.mockResolvedValue(outOfFamily); await baby.commit((s) => withoutFamily(s, "f", () => "left")); await settle(); }),
+    reaccess = () => act(async () => { await baby.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: s.bootstrap!.spaces!.map((one) => (one.id === "f" ? { ...one, access_version: 2 } : one)) } })); await settle(); }),
+    join = () => act(async () => { await baby.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: [...s.bootstrap!.spaces!, { id: "g", kind: "family", role: "parent", generation: 7, access_version: 1 }] } })); await settle(); });
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.api = { ...mock.api, bootstrap: vi.fn(async () => live), changes: vi.fn(async () => quiet),
+      feedAction: vi.fn(async () => { throw new ApiError("Changed", 409); }), save: vi.fn(async () => { throw new ApiError("Changed", 409); }) };
+  });
+  describe("a feed tap's reread (item 4)", () => {
+    const answers = [["the tap landed", { state: "finished", actions: [{ id: "tap", action: "finish", at: tap.action.at }] }], ["it's still settling", { state: "running", actions: [{ id: "other", action: "pause", at: tap.action.at }] }]] as const;
+    it.each(answers)("installs nothing of the family's when it's purged while the read is out and the answer says %s", async (_what, data) => {
+      mock.saved = { ...emptyState(), bootstrap: live, records: [feed], outbox: [tap] } as unknown as DeviceState;
+      const answer = pending();
+      await mount(); await flush();
+      expect(mock.api.record).toHaveBeenCalledWith("feed");
+      await purge();
+      await act(async () => { answer({ ...feed, revision: 5, body: "Their later note", data: data as any }); await settle(); });
+      await flush();
+      expect(baby.state.records.find((r) => r.id === "feed")).toBeUndefined();
+      expect(JSON.stringify(baby.state.records)).not.toContain("Their later note");
+    });
+    it("installs nothing when her access there changed while the read was out, and the tap waits to go again", async () => {
+      mock.saved = { ...emptyState(), bootstrap: live, records: [feed], outbox: [tap] } as unknown as DeviceState;
+      const answer = pending();
+      await mount(); await flush();
+      await reaccess();
+      await act(async () => { answer({ ...feed, revision: 5, body: "Their later note", data: answers[0][1] as any }); await settle(); });
+      await flush();
+      expect(baby.state.records.find((r) => r.id === "feed")?.body).toBe("Their note");
+      expect(baby.state.outbox.map((m) => m.id)).toEqual(["tap"]);
+    });
+    it("installs nothing from a family that arrived while the read was out", async () => {
+      const own = { ...feed, space_id: "p", generation: 1, body: "" };
+      mock.saved = { ...emptyState(), bootstrap: live, records: [own], outbox: [{ ...tap, space_id: "p", generation: 1 }] } as unknown as DeviceState;
+      const answer = pending();
+      await mount(); await flush();
+      await join();
+      await act(async () => { answer({ ...own, revision: 5, space_id: "g", generation: 7, body: "Moved into the new family", data: answers[0][1] as any }); await settle(); });
+      await flush();
+      expect(JSON.stringify(baby.state.records)).not.toContain("Moved into the new family");
+    });
+  });
+  describe("a diaper edit's 409 check (item 5)", () => {
+    const saved = () => ({ ...color.record, revision: 2, occurred_at: "2026-11-04T12:00:00+00:00" }) as BabyRecord;
+    it("installs nothing of the family's when it's purged while the read is out", async () => {
+      mock.saved = { ...emptyState(), bootstrap: live, records: [diaper], outbox: [color] } as unknown as DeviceState;
+      const answer = pending();
+      await mount(); await flush();
+      expect(mock.api.record).toHaveBeenCalledWith("diaper");
+      await purge();
+      await act(async () => { answer(saved()); await settle(); });
+      await flush();
+      expect(baby.state.records.find((r) => r.id === "diaper")).toBeUndefined();
+      expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+    });
+    it("installs nothing when her access there changed while the read was out, and the edit goes again", async () => {
+      mock.saved = { ...emptyState(), bootstrap: live, records: [diaper], outbox: [color] } as unknown as DeviceState;
+      const answer = pending();
+      await mount(); await flush();
+      await reaccess();
+      await act(async () => { answer(saved()); await settle(); });
+      await flush();
+      expect(baby.state.records.find((r) => r.id === "diaper")?.revision).toBe(1);
+      expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "color" })]);
+      expect((baby.state.outbox[0] as any).error).toBeUndefined();
+    });
+  });
+  describe("an edit to a log the other phone deleted (item 6)", () => {
+    const note = { ...color, id: "note", base: { after: ["color"] }, record: { ...color.record, body: "My note" } };
+    beforeEach(() => { mock.api.save = vi.fn(async () => { throw new ApiError(unavailableMessage, 404); }); });
+    it("waits in Sync with its error, and the deleted log doesn't show again from it or what's queued after it", async () => {
+      mock.saved = { ...emptyState(), bootstrap: live, records: [diaper], outbox: [color, note] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(mock.api.save).toHaveBeenCalledOnce();
+      expect(baby.state.outbox.map((m) => m.id)).toEqual(["color", "note"]);
+      expect(baby.state.outbox[0]).toMatchObject({ error: unavailableMessage, gone: true });
+      expect(baby.state.records.find((r) => r.id === "diaper")).toBeUndefined();
+      expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+    });
+    it("goes from this phone, with its copy of the family's log, once she's out of the family", async () => {
+      mock.saved = { ...emptyState(), bootstrap: live, records: [diaper], outbox: [color] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(baby.state.outbox[0]).toMatchObject({ gone: true });
+      await purge();
+      expect(baby.state.outbox).toEqual([]);
+      expect(JSON.stringify(baby.state)).not.toContain("Their note");
+    });
+    it("still shows a new entry the API refused, since there was no log to be gone", async () => {
+      const made = { ...color, id: "made", record: { ...color.record, id: "new-log", revision: undefined } };
+      mock.saved = { ...emptyState(), bootstrap: live, records: [], outbox: [made] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(baby.state.outbox[0]).toMatchObject({ error: unavailableMessage });
+      expect(baby.state.outbox[0]).not.toHaveProperty("gone");
+      expect(baby.records.find((r) => r.id === "new-log")).toBeDefined();
+    });
+  });
+});
 describe("two phones ending the same sleep", () => {
   const nap = { ...optimisticRecord({ id: "nap", kind: "sleep", title: "Sleep", body: "", child_id: null, occurred_at: "2026-11-04T11:00:00.000Z", data: {} }), revision: 2, space_id: undefined },
     flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });

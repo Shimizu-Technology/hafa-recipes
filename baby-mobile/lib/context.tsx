@@ -22,6 +22,7 @@ import {
   emptyState,
   messageFor,
   type BabyRecord,
+  type BabySpace,
   type Bootstrap,
   type DeviceState,
   type EditorDraft,
@@ -83,6 +84,7 @@ import {
   askingAgain,
   withoutQueued,
   withRereadRow,
+  rereadHeld,
   withEndReread,
 } from "./outbox";
 import { revokeShareSession } from "./share-session-state";
@@ -513,7 +515,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           continue;
         }
         try {
-          let result: BabyRecord | undefined;
+          let result: BabyRecord | undefined, reread: BabySpace[] | undefined;
           if (next.type === "event_split") {
             let done: Awaited<ReturnType<typeof api.splitEvent>>;
             try {
@@ -637,6 +639,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 : await api.sessionAction(next.record_id, next.action, fenceOf(next));
             } catch (failure) {
               if (failure instanceof MovedError || !(failure instanceof ApiError && !failure.local && (failure.status === 404 || failure.status === 409)) || !current()) throw failure;
+              // A purge while this read is out can't be undone by its answer (`rereadHeld`).
+              const before = ref.current.bootstrap?.spaces;
               let row: BabyRecord | null = null;
               try { row = await api.record(next.record_id); }
               catch (reading) {
@@ -654,12 +658,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
               if (outcome === "unresolved") {
                 // The feed still takes taps, so this was a passing race. It's kept, and asks her if it doesn't clear.
                 const tries = (next.attempts ?? 0) + 1;
-                await commit((s) => ({ ...s, records: row ? replaceRecord(s.records, row) : s.records,
+                await commit((s) => !rereadHeld(s, next.id, row, before) ? s : ({ ...s, records: row ? replaceRecord(s.records, row) : s.records,
                   outbox: s.outbox.map((m) => m.id !== next.id || (m.type !== "feed_action" && m.type !== "session_action") ? m
                     : tries >= unresolvedAttempts ? { ...m, error: stuckTapMessage } : retryLater(m)) }));
                 continue;
               }
-              await commit((s) => ({ ...(outcome === "applied" ? s : withNotice(s, outcome === "plain" ? plainFeedNotice : next.type === "feed_action" ? removedFeedNotice : removedSessionNotice)),
+              await commit((s) => !rereadHeld(s, next.id, row, before) ? s : ({ ...(outcome === "applied" ? s : withNotice(s, outcome === "plain" ? plainFeedNotice : next.type === "feed_action" ? removedFeedNotice : removedSessionNotice)),
                 settled: withSettled(s, next.id, outcome === "applied" && row ? { made: producedRevision(next, row) } : {}).settled,
                 records: row ? replaceRecord(s.records, row) : s.records.filter((r) => r.id !== next.record_id),
                 outbox: s.outbox.filter((m) => m.id !== next.id).map((m) => (row && outcome === "applied" ? advancePending(m, next, row) : m)),
@@ -721,6 +725,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 if (next.record.kind !== "diaper" || !next.record.revision || files.length ||
                     !(failure instanceof ApiError) || failure instanceof MovedError ||
                     failure.local || failure.reason || failure.status !== 409 || !current() || reauthenticating.current) throw failure;
+                reread = ref.current.bootstrap?.spaces;
                 const saved = await api.record(value.id).catch(() => undefined);
                 if (!current() || reauthenticating.current) return;
                 if (!saved || !matchesDiaperEdit(next, saved)) throw failure;
@@ -756,7 +761,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 ...s.imports.filter((j) => j.id !== job.id)] }));
             }
           }
-          await commit((s) => ({
+          // A diaper's 409 was settled by reading the row, fenced like any reread (`rereadHeld`).
+          await commit((s) => reread && !rereadHeld(s, next.id, result, reread) ? s : ({
             ...(next.type === "feed_action" && result && switchTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
             ...(result ? { settled: withSettled(s, next.id, { made: producedRevision(next, result) }).settled } : {}),
             records: result
@@ -809,10 +815,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type !== "import" ? retryLater(m) : m)) }));
             continue;
           }
+          // An edit to a log that's gone, or that she can't see now, waits in Sync, and the log doesn't show again from it.
+          const gone = status === 404 && next.type === "save" && !!next.record.revision;
           await commit((s) => ({
             ...s,
+            ...(gone ? { records: s.records.filter((r) => r.id !== next.record.id) } : {}),
             outbox: s.outbox.map((m) =>
-              m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && ["journal", "question"].includes(next.record.kind) && next.record.data.event_id ? visitLinkMessage : messageFor(e), conflict: status === 409 } : m
+              m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && ["journal", "question"].includes(next.record.kind) && next.record.data.event_id ? visitLinkMessage : messageFor(e), conflict: status === 409, ...(gone ? { gone: true } : {}) } : m
             ),
           }));
         }

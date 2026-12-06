@@ -157,10 +157,10 @@ export const mayHold = (bootstrap: Partial<Pick<Bootstrap, "spaces" | "active">>
     && (generation === undefined || one.generation === generation)));
 /** Where the row a change carries lives. An End carries the whole sleep it was made from. */
 const rowSpace = (record: object) => ("space_id" in record ? record.space_id as string | undefined : undefined);
-/** A queued change on a log that's held on this phone with a copy of it: a delete or "Still delete?", or a sleep's End. */
-const pendingOn = (m: Mutation): m is Extract<Mutation, { type: "delete" | "save" }> => m.type === "delete" || (m.type === "save" && !!m.sleep_end);
+/** A queued change on a log that's held on this phone with a copy of it: a delete or "Still delete?", a sleep's End, or an edit to a log that's gone (`gone`). */
+const pendingOn = (m: Mutation): m is Extract<Mutation, { type: "delete" | "save" }> => m.type === "delete" || (m.type === "save" && (!!m.sleep_end || !!m.gone));
 /**
- * A family's pending deletes, "Still delete?" questions and sleep Ends, wherever they were first scoped: none of them
+ * A family's pending deletes, "Still delete?" questions, sleep Ends and edits to gone logs, wherever they were first scoped: none of them
  * outlasts her place in that family, and an End's copy of the sleep (the other parent's note included) goes with it,
  * rather than waiting as Not sent. Her own space's are never touched.
  */
