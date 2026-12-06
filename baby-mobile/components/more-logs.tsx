@@ -42,7 +42,7 @@ export function MoreLogs({ child, now, pastDay, shown, title = "More to log", bi
     if (open?.about !== "her") flow.close();
   }, [child.id]);
   if (!shown.length && !flow.saved) return null;
-  return <View onLayout={(event) => { top.current = event.nativeEvent.layout.y; }} style={{ gap: 8 }}>
+  return <View onLayout={(event) => { top.current = event.nativeEvent.layout.y; }} onTouchStart={flow.track} style={{ gap: 8 }}>
     {!!title && <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.muted }}>{title}</Text>}
     <SavedLog flow={flow} now={now} day={pastDay} timeZone={b.state.bootstrap!.profile.timezone} />
     {open && <TrackerPanel tracker={open} child={child} now={now} pastDay={pastDay} flow={flow} />}

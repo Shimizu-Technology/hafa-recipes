@@ -1,9 +1,10 @@
 import { useState } from "react";
-import * as Crypto from "expo-crypto";
+import { AccessibilityInfo } from "react-native";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { duration } from "@/lib/care-format";
 import { feedLengthAt, suggestedFeedEnd, validFeedEnd } from "@/lib/feed-reducer";
+import { endFeedAt, undoGrace, undoShown } from "../lib/running-feed";
 import { DateField } from "./date-field";
 import { Button, Copy, Notice, useToast } from "./ui";
 
@@ -20,10 +21,13 @@ export function FeedEnded({ record, timeZone, strong }: { record: BabyRecord; ti
     if (!validFeedEnd(record, at)) { setError("Choose a time after the last side tap and no later than now."); return; }
     setBusy(true); setError("");
     try {
-      const id = Crypto.randomUUID();
-      await b.queue({ id, generation: b.state.bootstrap!.generation, type: "feed_action", record_id: record.id,
-        action: { id, action: "finish", at } });
-      setAt(null); toast("Feed end saved.");
+      // Held on this phone while Undo shows, like Done.
+      const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)), until = Date.now() + shown,
+        undo = await endFeedAt(b, record.id, at, shown + undoGrace);
+      setAt(null);
+      toast("Feed end saved.", { label: "Undo", until, onPress: async () => {
+        try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
+      } });
     } catch (e) { setError(messageFor(e)); }
     finally { setBusy(false); }
   }

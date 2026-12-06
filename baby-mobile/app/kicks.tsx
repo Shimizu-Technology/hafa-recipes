@@ -51,7 +51,16 @@ export default function Kicks() {
     // Taking back the only movement takes back the session it began.
     run(() => (taps.length > 1 ? queueSessionAction(b, open.id, { action: "undo", target: last.id, at: new Date().toISOString() }) : undoSaved(b, open)()));
   };
-  const finish = (session: BabyRecord) => run(() => queueSessionAction(b, session.id, { action: "finish", at: new Date().toISOString() }));
+  /** Finished by mistake? Undo takes the finish back and the count carries on, on both phones. */
+  const finish = (session: BabyRecord) => run(async () => {
+    const finished = await queueSessionAction(b, session.id, { action: "finish", at: new Date().toISOString() });
+    toast("Session finished.", { label: "Undo", onPress: async () => {
+      try {
+        await queueSessionAction(b, session.id, { action: "undo", target: finished, at: new Date().toISOString() });
+        toast("Undone.");
+      } catch (e) { toast(messageFor(e)); }
+    } });
+  });
   return <Screen title="Kick counter" back>
     <Notice>Baby moving less or stopped? Seek medical care immediately. Don’t wait to finish a count.</Notice>
     <Button title="Open Help" onPress={() => router.push("/help")} />

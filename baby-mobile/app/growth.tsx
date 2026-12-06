@@ -52,7 +52,7 @@ export default function Growth() {
       {!sex && chooser}
       {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {sex && <GrowthChart sex={sex} measure={measure} unit={unit} points={points} label={summary} />}
-      <View onLayout={(event) => { panelTop.current = event.nativeEvent.layout.y; }} style={{ gap: 8 }}>
+      <View onLayout={(event) => { panelTop.current = event.nativeEvent.layout.y; }} onTouchStart={flow.track} style={{ gap: 8 }}>
         <SavedLog flow={flow} now={now} timeZone={timeZone} />
         {flow.panel === tracker.id ? <TrackerPanel tracker={tracker} child={child} now={now} flow={flow} />
           : <Button secondary size="lg" icon="add" title="Add a measurement" onPress={() => flow.toggle(tracker.id)} />}

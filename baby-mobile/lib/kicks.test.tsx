@@ -224,3 +224,20 @@ it("leaves being offline to the one calm line, and still says when something els
   expect(notices()).toContain("Something else went wrong.");
   scope.careError = "";
 });
+
+it("offers Undo after Finish, and Undo opens the same session again so the count carries on", async () => {
+  setup();
+  await mount();
+  await movement();
+  await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
+  expect(session()?.data.end_at).toBeDefined();
+  const [message, action] = scope.toast.mock.calls.at(-1)!;
+  expect(message).toBe("Session finished.");
+  expect(action.label).toBe("Undo");
+  await act(async () => { await action.onPress(); }); await refresh();
+  expect(scope.toast).toHaveBeenLastCalledWith("Undone.");
+  expect(session()?.data.end_at).toBeUndefined();
+  expect(button("Finish")).toBeDefined();
+  await movement();
+  expect(ownSessions(pendingRecords(scope.account.state), "baby").map((row) => row.data.count)).toEqual([2]);
+});

@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false }));
+const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390 }));
 vi.mock("react-native", () => ({
-  View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667 }),
+  View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667, width: scope.width }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   Alert: { alert() {} },
   AccessibilityInfo: { isScreenReaderEnabled: () => scope.readerAnswer ?? Promise.resolve(scope.reader), announceForAccessibility: (text: string) => scope.announced.push(text) },
@@ -30,7 +30,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", Icon: "Icon", But
   Chips: ({ label, options, value, onChange }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void }) =>
     React.createElement("View", { accessibilityLabel: label }, options.map((option) =>
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
-  fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
+  get undoSettle() { return scope.settle; }, fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 import { QuickLog, quickTarget } from "../components/quick-log";
 import type { Tracker } from "./trackers";
@@ -80,7 +80,7 @@ const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false;
+  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -334,7 +334,7 @@ it("clears what saved on its own, and Undo goes with it", async () => {
   await press("Breastfeed");
   await press("Both");
   expect(target("Undo Both sides")).toBeDefined();
-  await act(async () => { await vi.advanceTimersByTimeAsync(5999); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(7999); });
   expect(target("Undo Both sides")).toBeDefined();
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(target("Undo Both sides")).toBeUndefined();
@@ -853,7 +853,7 @@ it.each([
   expect(lastSave().kind).toBe(kind);
   expect(target(choice)).toBeUndefined();
   expect(renderer!.root.findByProps({ testID: "today-content" }).findAll(
-    (node) => String(node.type) === "Text" && node.props.children === "Saved",
+    (node) => String(node.type) === "Text" && String(node.props.children).startsWith("Saved"),
   )).toHaveLength(1);
 });
 
@@ -1025,7 +1025,7 @@ describe("the Undo window", () => {
     await running();
     await press("Done");
     expect(held()).toBe(undoWindow(false));
-    await act(async () => { await vi.advanceTimersByTimeAsync(5900); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(7900); });
     expect(targets().some((n) => String(n.props.accessibilityLabel).startsWith("Undo Breastfeeding"))).toBe(true);
     await act(async () => { await vi.advanceTimersByTimeAsync(200); });
     await refresh();
@@ -1043,7 +1043,7 @@ describe("the Undo window", () => {
   it("doesn't restart when another panel opens, so it can't outlast the hold", async () => {
     await running();
     await press("Done");
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
     await press("Diaper");
     await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
     await refresh();
@@ -1143,5 +1143,113 @@ describe("ounces or milliliters", () => {
     await openBottle([bottle("last", { amount: 120, unit: "ml", contents: "formula" })]);
     expect(target("Milliliters")!.props.accessibilityState.selected).toBe(true);
     expect(texts()).toContain("120");
+  });
+});
+
+describe("Undo that can't be hit by accident", () => {
+  const undoNode = () => targets().find((n) => String(n.props.accessibilityLabel).startsWith("Undo"))!;
+  const touchAt = (pageX: number) => act(async () => { renderer!.root.findAll((n) => typeof n.props.onTouchStart === "function")[0].props.onTouchStart({ nativeEvent: { pageX } }); });
+  const running = async () => { const b = setup(); await mount(); await press("Breastfeed"); await press("Left"); return b; };
+
+  it("ignores a tap on Undo for 350 ms after it appears, so a double tap can't undo what it saved", async () => {
+    scope.settle = 350;
+    const b = setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Both");
+    await press("Undo Both sides");
+    expect(target("Undo Both sides")).toBeDefined();
+    expect(saves()).toHaveLength(1);
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save"]);
+    await act(async () => { vi.advanceTimersByTime(349); });
+    await press("Undo Both sides");
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save"]);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    await press("Undo Both sides");
+    expect(target("Undo Both sides")).toBeUndefined();
+    expect(pendingRecords(b.state)).toEqual([]);
+  });
+
+  it("after Done tapped on the right, puts Undo on the left of the row, away from where Done was", async () => {
+    await running();
+    expect(target("Done")).toBeDefined();
+    await touchAt(330);
+    await press("Done");
+    const undo = undoNode();
+    expect(undo.props.accessibilityLabel).toMatch(/^Undo Breastfeeding/);
+    expect(undo.parent!.children[0]).toBe(undo);
+  });
+
+  it("after End tapped on the right, the same: Undo goes left", async () => {
+    setup();
+    await mount();
+    await press("Sleep");
+    await press("Start");
+    await act(async () => { vi.advanceTimersByTime(9000); });
+    await refresh();
+    await touchAt(340);
+    await press("End");
+    const undo = undoNode();
+    expect(undo.props.accessibilityLabel).toMatch(/^Undo Slept/);
+    expect(undo.parent!.children[0]).toBe(undo);
+  });
+
+  it("after a tap on the left half, keeps Undo on the right, with the time chip 16 pt clear of it and no reach toward it", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await touchAt(40);
+    await press("Pee");
+    const undo = undoNode(), row = undo.parent!, chip = target("Change time")!;
+    expect(row.children.at(-1)).toBe(undo);
+    expect(chip.props.hitSlop).toEqual({ top: 8, bottom: 8, left: 8, right: 0 });
+    expect(undo.props.style.marginLeft + row.props.style.gap).toBeGreaterThanOrEqual(16);
+  });
+
+  it("opens what it saved when its words are tapped, including a Done, so a wrong time is one tap from fixing", async () => {
+    const b = await running();
+    const id = saves()[0].record.id;
+    await press("Done");
+    vi.mocked(router.push).mockClear();
+    const fix = targets().find((n) => String(n.props.accessibilityLabel).startsWith("Saved: Breastfeeding"))!;
+    expect(fix.props.accessibilityHint).toBe("Opens it so you can fix it");
+    await act(async () => fix.props.onPress());
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/edit", params: { id } });
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save", "feed_action"]);
+  });
+
+  it("shows for 8 seconds, not 6", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await press("Dry");
+    await act(async () => { await vi.advanceTimersByTimeAsync(7900); });
+    expect(target("Undo Dry")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(target("Undo Dry")).toBeUndefined();
+  });
+});
+
+describe("It ended at…", () => {
+  it("holds the end on this phone while Undo shows, and Undo takes it back so the feed runs on", async () => {
+    const b = setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    vi.setSystemTime(start.getTime() + runningLimit);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await refresh();
+    const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+    await act(async () => button("It ended at…").props.onPress());
+    await act(async () => button("Save end time").props.onPress());
+    const [finish] = feedActions();
+    expect(Date.parse(finish.hold_until!) - Date.now()).toBe(undoWindow(false));
+    const [message, action] = scope.toast.mock.calls.at(-1)!;
+    expect(message).toBe("Feed end saved.");
+    expect(action).toMatchObject({ label: "Undo", until: Date.now() + 8000 });
+    await act(async () => { await action.onPress(); });
+    expect(feedActions()).toEqual([]);
+    expect(scope.toast).toHaveBeenLastCalledWith("Undone.");
+    expect(runningFeed(pendingRecords(b.state), "baby", new Date())).toBeDefined();
   });
 });

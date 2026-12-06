@@ -34,7 +34,7 @@ vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: any = {}) => {
   mock.requests.push(options);
   return { all: mock.care, rows: mock.care, loading: false, error: options.occurred_from ? mock.error : "", refresh: vi.fn() };
 } }));
-const ui = vi.hoisted(() => ({
+const ui = vi.hoisted(() => ({ undoSettle: 0, 
   Button: "Button", FilterChips: "FilterChips", Segmented: "Segmented", QuietRow: "QuietRow", PressTarget: "Pressable", Icon: "Icon", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Empty: "Empty",
   fonts: {}, radii: {}, typeScale: { caption: {} }, useColors: () => ({}), sectionHeadingLimit: 2.2,
 }));

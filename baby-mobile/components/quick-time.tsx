@@ -12,9 +12,11 @@ const hours = [["8 AM", 8], ["12 PM", 12], ["4 PM", 16], ["8 PM", 20], ["11 PM",
 export type PastDay = { key: string; timezone?: string | null };
 
 /** The small chip on every log, and its row of times. Today it never blocks saving, because the default is now. */
-export function TimeChip({ label, open, asking, onPress }: { label: string; open: boolean; asking?: boolean; onPress: () => void }) {
+export function TimeChip({ label, open, asking, hitSlop = 8, onPress }: { label: string; open: boolean; asking?: boolean;
+  /** How far past its edges a tap still counts. Beside Undo, never toward it. */
+  hitSlop?: number | { top: number; bottom: number; left: number; right: number }; onPress: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
-  return <PressTarget accessibilityRole="button" accessibilityLabel={`Change time, ${label}`} accessibilityState={{ expanded: open }} hitSlop={8} onPress={onPress}
+  return <PressTarget accessibilityRole="button" accessibilityLabel={`Change time, ${label}`} accessibilityState={{ expanded: open }} hitSlop={hitSlop} onPress={onPress}
     style={{ minHeight: 44, minWidth: 44, justifyContent: "center" }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 3, minHeight: 32, paddingHorizontal: 10, borderRadius: 16, backgroundColor: asking ? c.accentTint : c.soft, borderWidth: asking ? 1 : 0, borderColor: c.accent }}>
       <Text key={fontScale} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 13, lineHeight: 17, color: asking ? c.accentText : c.text, fontVariant: ["tabular-nums"] }}>{label}</Text>

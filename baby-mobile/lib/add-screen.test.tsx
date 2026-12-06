@@ -30,7 +30,7 @@ vi.mock("@/lib/more-logs", () => import("./more-logs"));
 vi.mock("@/lib/trackers", () => import("./trackers"));
 vi.mock("@/lib/api", () => ({ sendsCareDetails: true }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: scope.care, rows: scope.care, loading: false, error: "", refresh: vi.fn() }) }));
-const ui = await vi.hoisted(async () => ({ KeyboardSave: (await import("react")).createContext(null), KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Screen: "Screen", OnSurface: "OnSurface", Field: "Field", Chips: "Chips",
+const ui = await vi.hoisted(async () => ({ undoSettle: 0, KeyboardSave: (await import("react")).createContext(null), KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Screen: "Screen", OnSurface: "OnSurface", Field: "Field", Chips: "Chips",
   easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 }, caption: {} }, useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
@@ -430,7 +430,7 @@ describe("Add", () => {
       const held = b.state.outbox.find((m) => m.type === "feed_action")! as Extract<Mutation, { type: "feed_action" }>;
       const action = scope.toast.mock.calls.at(-1)![1];
       expect(action.until).toBeLessThan(Date.parse(held.hold_until!));
-      expect(action.until).toBe(now.getTime() + 6000);
+      expect(action.until).toBe(now.getTime() + 8000);
     });
     it("gives a plain save no expiry of its own", async () => {
       setup([newborn]);

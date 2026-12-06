@@ -2,14 +2,15 @@ import { FeedEnded } from "../../components/feed-ended";
 import { sourceTitle } from "@/lib/source-title";
 import { writtenTitle } from "../../lib/journal-title";
 import { useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { AccessibilityInfo, View } from "react-native";
 import { Image } from "expo-image";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { careSummary, duration, friendlyTime, isCare, summaryHoldsTitle } from "@/lib/care-format";
 import { contractionDetail, contractionLimit, isContractionTiming, lasted, ownContractions, restBefore, secondsWords } from "../../lib/contractions";
-import { queueSessionAction } from "../../lib/quick-care";
+import { queueSessionAction, queueSleepEnds, sleepsChanged, takeBack } from "../../lib/quick-care";
+import { undoGrace, undoShown } from "../../lib/running-feed";
 import { feedOverdue, feedProgress } from "@/lib/feed-reducer";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { moreKinds } from "../../lib/more-logs";
@@ -42,6 +43,7 @@ export default function RecordDetail() {
     [missing, setMissing] = useState(false),
     [, setContractionTick] = useState(0),
     stopping = useRef(false),
+    ending = useRef(false),
     record = b.records.find((r) => r.id === id),
     pending = b.state.outbox.some((m) => mutationRecordId(m) === id && m.type !== "import");
   const contractionStartMs = record?.kind === "contraction" && !record.data.end_at
@@ -90,6 +92,28 @@ export default function RecordDetail() {
       toast("Saved.");
     } catch (e) {
       setError(messageFor(e));
+    }
+  }
+  /** The same held End as Today's, so Undo takes it back here and a change on the other phone is settled the same way. */
+  async function finishSleep() {
+    if (!record || ending.current) return;
+    ending.current = true;
+    setError("");
+    const at = new Date(), before = b.state.bootstrap?.spaces;
+    try {
+      const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)), until = Date.now() + shown,
+        ids = await queueSleepEnds(b, [record.id], at, shown + undoGrace, before);
+      if (!ids) return toast(sleepsChanged);
+      toast("Sleep ended.", { label: "Undo", until, onPress: async () => {
+        try {
+          if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker.");
+          toast("Undone.");
+        } catch (e) { toast(messageFor(e)); }
+      } });
+    } catch (e) {
+      setError(messageFor(e));
+    } finally {
+      ending.current = false;
     }
   }
   async function stopContraction() {
@@ -199,7 +223,7 @@ export default function RecordDetail() {
             <Button
               title="Finish this sleep now"
               icon="checkmark"
-              onPress={() => void update({ ...data, end_at: new Date().toISOString() })}
+              onPress={() => void finishSleep()}
             />
           )}
         </Card>

@@ -692,3 +692,19 @@ it("wraps a long screen title in content while retaining the native navigation t
   expect(heading.props.maxFontSizeMultiplier).toBe(0);
   expect(heading.props.accessibilityRole).toBe("header");
 });
+it("ignores a tap on a toast's Undo for 350 ms after it shows, so a double tap can't undo what it saved", async () => {
+  vi.useFakeTimers();
+  const undo = vi.fn();
+  let show: ReturnType<typeof useToast>;
+  const Host = () => { show = useToast(); return null; };
+  await mount(<ToastProvider><Host /></ToastProvider>);
+  await act(async () => { show("Diaper deleted.", { label: "Undo", onPress: undo }); await Promise.resolve(); await Promise.resolve(); });
+  const offered = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).filter(n => n.props.accessibilityLabel === "Undo");
+  await act(async () => { offered()[0].props.onPress(); });
+  expect(undo).not.toHaveBeenCalled();
+  expect(offered()).toHaveLength(1);
+  await act(async () => { vi.advanceTimersByTime(350); });
+  await act(async () => { offered()[0].props.onPress(); });
+  expect(undo).toHaveBeenCalledOnce();
+  vi.useRealTimers();
+});

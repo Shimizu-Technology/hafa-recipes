@@ -6,7 +6,7 @@ import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { askingAgain, changedElsewhereMessage, heldUntil, replaceRecord } from "@/lib/outbox";
 import { friendlyTime } from "../lib/care-format";
-import { deleteAnyway, keepChanged, removeCare, undoableDelete, undoDelete } from "../lib/quick-care";
+import { deleteAnyway, keepChanged, removeCare, takeBack, undoableDelete } from "../lib/quick-care";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { sourceTitle } from "../lib/source-title";
 import { CategoryPicker } from "@/components/category-picker";
@@ -43,14 +43,36 @@ export function recordMenuKeys(record: BabyRecord): ("category" | "edit" | "shar
 /** The delete whose toast is showing, and what takes that toast away. */
 let showing: { id: string; dismiss?: () => void } | undefined;
 /**
- * What a deleted log's toast offers, now or after a relaunch: Undo, for as long as the delete is held. It goes, label and
- * all, as soon as that delete isn't held here any more (`HeldDeletes`), say because her place in its family went.
+ * What a deleted log's toast offers, now or after a relaunch: Undo, for as long as the deletes are held. It goes, label and
+ * all, as soon as they aren't held here any more (`HeldDeletes`), say because her place in its family went.
  */
-function undoToast(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, label: string, id: string, until: number) {
-  showing = { id, dismiss: toast(`${label} deleted.`, { label: "Undo", until, onPress: async () => {
+function undoToast(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, label: string, ids: string[], until: number) {
+  showing = { id: ids[0], dismiss: toast(`${label} deleted.`, { label: "Undo", until, onPress: async () => {
     showing = undefined;
-    try { await undoDelete(b, id); toast("Undone."); } catch (e) { toast(messageFor(e)); }
+    try {
+      if (!(await takeBack(b, ids))) throw Error("This entry was already deleted.");
+      toast("Undone.");
+    } catch (e) { toast(messageFor(e)); }
   } }) };
+}
+
+/**
+ * Delete logs at once, held here while Undo shows: every one, or none if her place in their family changed since she
+ * tapped. `deleted` runs before the toast shows, say to leave the deleted entry's page. False when nothing was deleted.
+ */
+export async function deleteWithUndo(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, records: readonly BabyRecord[], label: string, deleted?: () => void) {
+  // The family as it is when she taps. If her place there goes while the screen reader is asked, nothing's deleted, and there's no toast.
+  const before = b.state.bootstrap?.spaces,
+    reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
+    until = Date.now() + undoShown(reader), ids: string[] = [];
+  for (const record of records) {
+    const id = Crypto.randomUUID();
+    if (await removeCare(b, record, undoWindow(reader), label, id, before)) ids.push(id);
+  }
+  if (!ids.length) return false;
+  deleted?.();
+  undoToast(b, toast, label, ids, until);
+  return true;
 }
 const held = (state: ReturnType<typeof useBaby>["state"], id: string) => state.outbox.some((m) => m.id === id && m.type === "delete" && !m.sent);
 
@@ -67,7 +89,7 @@ export function HeldDeletes() {
     if (offered.current) return;
     offered.current = true;
     const now = Date.now(), held = b.state.outbox.filter((m) => m.type === "delete" && !!m.label && !m.sent && heldUntil(m, now) - undoGrace > now).at(-1);
-    if (held?.type === "delete") undoToast(b, toast, held.label!, held.id, heldUntil(held, now) - undoGrace);
+    if (held?.type === "delete") undoToast(b, toast, held.label!, [held.id], heldUntil(held, now) - undoGrace);
   }, []);
   return null;
 }
@@ -102,15 +124,7 @@ export function DeleteQuestions({ recordId }: { recordId?: string }) {
 export function RecordMenu({ record, title, onError }: { record: BabyRecord; title: string; onError: (message: string) => void }) {
   const b = useBaby(), toast = useToast(), [open, setOpen] = useState(false), [organizing, setOrganizing] = useState(false);
   async function removeLog() {
-    // The family as it is when she taps. If her place there goes while the screen reader is asked, nothing's deleted, and there's no toast.
-    const before = b.state.bootstrap?.spaces;
-    try {
-      const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
-        until = Date.now() + undoShown(reader), id = Crypto.randomUUID();
-      if (!(await removeCare(b, record, undoWindow(reader), title, id, before))) return;
-      router.back();
-      undoToast(b, toast, title, id, until);
-    } catch (e) { onError(messageFor(e)); }
+    try { await deleteWithUndo(b, toast, [record], title, () => router.back()); } catch (e) { onError(messageFor(e)); }
   }
   function remove() {
     if (undoableDelete(record)) return void removeLog();

@@ -61,6 +61,9 @@ export async function logCare(b: Account, record: RecordWrite, alongside?: (stat
   return undoSaved(b, record, undone);
 }
 
+/** End or End both found the running sleeps changed under it, so it ended none. The toast is read out with VoiceOver on. */
+export const sleepsChanged = "The running sleeps changed. Try again.";
+
 /**
  * End running sleeps at `time`, each no earlier than it began: the same save as any change to it, with only `end_at` set,
  * so when it began never moves. Each waits on this phone as long as Undo is offered, so Undo takes it back from the queue
@@ -102,8 +105,9 @@ export async function takeBack(b: Pick<Account, "commit">, ids: readonly string[
   return taken;
 }
 
-/** A feed, diaper, sleep or other log. Deleting one goes at once, with Undo, as logging it did. */
-export const undoableDelete = (record: Pick<BabyRecord, "kind">) => isCare(record.kind) || moreKinds.includes(record.kind);
+const ownScreenLogs: readonly Kind[] = ["contraction", "kick_session", "milestone"];
+/** A feed, diaper, sleep, contraction, kick count, milestone or other log. Deleting one goes at once, with Undo, as logging it did. */
+export const undoableDelete = (record: Pick<BabyRecord, "kind">) => isCare(record.kind) || moreKinds.includes(record.kind) || ownScreenLogs.includes(record.kind);
 
 /** Undo for a held delete, the same before and after a relaunch: the entry is back exactly as it was. */
 export async function undoDelete(b: Pick<Account, "commit">, id: string) {

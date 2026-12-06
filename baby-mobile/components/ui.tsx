@@ -1050,6 +1050,8 @@ export function Row({
     </PressTarget>
   );
 }
+/** Undo ignores taps for this long after it appears, so the second tap of a double tap can't land on it. */
+export const undoSettle = 350;
 export interface ToastAction {
   label: string;
   onPress: () => void | Promise<void>;
@@ -1075,8 +1077,10 @@ export function ToastProvider({ children }: PropsWithChildren) {
     [still, setStill] = useState(false),
     [spent, setSpent] = useState<number | null>(null),
     shown = useRef(0),
+    appeared = useRef(0),
     show = useRef<ShowToast>((message, action) => {
       const key = ++shown.current;
+      appeared.current = Date.now();
       setToast(message ? { message, action, key } : null);
       return () => setToast((current) => (current?.key === key ? null : current));
     }),
@@ -1106,7 +1110,7 @@ export function ToastProvider({ children }: PropsWithChildren) {
               () => setToast((current) => (current?.key === toast.key ? null : current))
             ),
           // Leave time to reach Undo; plain confirmations clear sooner.
-          toast.action ? (reader ? 20000 : 6500) : 4500
+          toast.action ? (reader ? 20000 : 8000) : 4500
         );
       }
     );
@@ -1155,6 +1159,7 @@ export function ToastProvider({ children }: PropsWithChildren) {
               accessibilityRole="button"
               accessibilityLabel={action.label}
               onPress={() => {
+                if (Date.now() - appeared.current < undoSettle) return;
                 // A tap already on its way when the time came.
                 if (action.until && action.until <= Date.now()) return setSpent(toast.key);
                 setToast(null);

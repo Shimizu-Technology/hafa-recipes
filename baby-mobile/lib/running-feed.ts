@@ -11,7 +11,7 @@ import { careWrite, logCare } from "./quick-care";
 type Account = Pick<ReturnType<typeof useBaby>, "commit" | "queue" | "state" | "sync" | "records">;
 
 /** How long the saved row offers Undo. VoiceOver needs longer to reach it and read it. */
-export const undoShown = (reader: boolean) => (reader ? 20_000 : 6000);
+export const undoShown = (reader: boolean) => (reader ? 20_000 : 8000);
 /**
  * How long a Switch or Done stays on this phone before it syncs, so Undo can take it back: as long as Undo is on
  * screen, and a little more. The finish a server has accepted is terminal, by contract. It is durable the moment it's
@@ -79,8 +79,13 @@ export async function switchFeed(b: Account, feed: RunningFeed, now = new Date()
   };
 }
 
-export async function finishFeed(b: Account, feed: RunningFeed, now = new Date(), hold = undoWindow(false)) {
-  const id = await queueAction(b, feed.record.id, { action: "finish", at: now.toISOString() }, hold);
+export function finishFeed(b: Account, feed: RunningFeed, now = new Date(), hold = undoWindow(false)) {
+  return endFeedAt(b, feed.record.id, now.toISOString(), hold);
+}
+
+/** "It ended at…": the same held finish as Done, at the time she chose, so Undo takes it back the same way. */
+export async function endFeedAt(b: Account, recordId: string, at: string, hold = undoWindow(false)) {
+  const id = await queueAction(b, recordId, { action: "finish", at }, hold);
   return async () => {
     if (!(await cancelAction(b, id))) throw Error("This feed is already finished. You can change it in Tracker.");
   };

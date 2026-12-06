@@ -15,7 +15,7 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/growth-chart", () => import("./growth-chart"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/trackers", () => import("./trackers"));
-const ui = vi.hoisted(() => ({ Button: "Button", Chips: "Chips", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", fonts: {}, useColors: () => ({ muted: "m", accent: "a", outline: "o", surface: "s" }) }));
+const ui = vi.hoisted(() => ({ undoSettle: 0, Button: "Button", Chips: "Chips", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", fonts: {}, useColors: () => ({ muted: "m", accent: "a", outline: "o", surface: "s" }) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));

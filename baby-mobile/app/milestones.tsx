@@ -5,13 +5,14 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { acceptableDay, checkedMilestones, dayOfRecord, keepsakes, milestoneInstant, milestones, openingAge, type Milestone } from "@/lib/milestones";
 import { messageFor, type BabyRecord } from "@/lib/models";
-import { amendCare, careWrite, logCare, undoSaved } from "@/lib/quick-care";
+import { amendCare, careWrite, logCare } from "@/lib/quick-care";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
 import { dayKey, keyDate } from "@/lib/tracker";
 import { Button, Card, Copy, Empty, FilterChips, Grouped, Icon, Notice, PressTarget, Row, Screen, Section, radii, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
+import { deleteWithUndo } from "../components/record-menu";
 import { Disclosure } from "@/components/disclosure";
 import { MedicalSource } from "@/components/medical-source";
 import { useMinuteClock } from "@/components/care-glance";
@@ -69,9 +70,10 @@ export default function Milestones() {
     if (!acceptableDay(day, child?.birth_date, todayKey)) return toast(`Choose a date from ${longDay(child?.birth_date ?? todayKey)} to today.`);
     void amendCare(b, rows[0].id, () => ({ occurred_at: milestoneInstant(day, timeZone).toISOString() })).catch((e) => toast(messageFor(e)));
   }
+  /** Taken back like any log deleted: at once, with Undo. */
   function remove(rows: BabyRecord[]) {
     setOpenId(null);
-    void Promise.all(rows.map((row) => undoSaved(b, row)())).catch((e) => toast(messageFor(e)));
+    void deleteWithUndo(b, toast, rows, "Milestone").catch((e) => toast(messageFor(e)));
   }
   const notBorn = !child || todayStage(child, today) !== "baby";
   // CDC's terms want this prominent, so it leads the list, except where its lines at the largest sizes would fill the screen.
