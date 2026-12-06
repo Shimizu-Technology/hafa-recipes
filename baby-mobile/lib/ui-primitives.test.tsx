@@ -48,6 +48,7 @@ import * as uiForIcon from "../components/ui";
 import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
 import { Copy, PressTarget, Row, Chips, ToastProvider, Button, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
+import { heldReleased } from "./held-release";
 let renderer: ReactTestRenderer | undefined;
 async function mount(element: React.ReactElement) {
   await act(async () => { renderer = create(element); });
@@ -706,5 +707,20 @@ it("ignores a tap on a toast's Undo for 350 ms after it shows, so a double tap c
   await act(async () => { vi.advanceTimersByTime(350); });
   await act(async () => { offered()[0].props.onPress(); });
   expect(undo).toHaveBeenCalledOnce();
+  vi.useRealTimers();
+});
+it("takes away an Undo for a held change once leaving the app has sent it, and leaves any other Undo", async () => {
+  vi.useFakeTimers();
+  let show: ReturnType<typeof useToast>;
+  const Host = () => { show = useToast(); return null; };
+  const offered = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).filter(n => n.props.accessibilityLabel === "Undo");
+  await mount(<ToastProvider><Host /></ToastProvider>);
+  await act(async () => { show("Session finished.", { label: "Undo", onPress: vi.fn() }); await Promise.resolve(); });
+  await act(async () => { heldReleased(); });
+  expect(offered()).toHaveLength(1);
+  await act(async () => { show("Diaper deleted.", { label: "Undo", held: true, onPress: vi.fn() }); await Promise.resolve(); });
+  expect(offered()).toHaveLength(1);
+  await act(async () => { heldReleased(); });
+  expect(offered()).toHaveLength(0);
   vi.useRealTimers();
 });

@@ -1,4 +1,5 @@
 import { sanitizeFamilyAccess } from "./family-access";
+import { heldReleased } from "./held-release";
 import {
   installRoutineSnapshot,
   readAllRoutines,
@@ -49,6 +50,7 @@ import {
   withoutFamily,
   withoutReturned,
   heldUntil,
+  withHeldReleased,
   mutationRecordId,
   settledSplit,
   pendingRecords,
@@ -220,6 +222,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     reportAgain = useRef(false),
     lastReport = useRef(""),
     rerun = useRef(false),
+    /** A pass asked for while leaving the app found one running: its rerun runs in the background too, once. */
+    rerunLeaving = useRef(false),
     onlineRef = useRef(true),
     ownerRef = useRef(""),
     storageReady = useRef(false),
@@ -514,9 +518,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
     if (failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && failure.status === 404) return null;
     throw failure;
   });
-  async function sync() {
+  function sync() {
+    return pass(false);
+  }
+  /** One pass. `leavingNow`: the app is going to the background with held changes just released, so it runs anyway. */
+  async function pass(leavingNow: boolean) {
     // A change queued mid-sync (for example Undo right after a quick log) runs on the next pass.
-    if (busy.current) rerun.current = true;
+    if (busy.current) {
+      rerun.current = true;
+      if (leavingNow) rerunLeaving.current = true;
+    }
     if (
       deleting.current ||
       closing.current ||
@@ -525,7 +536,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       busy.current ||
       !current() ||
       !onlineRef.current ||
-      AppState.currentState === "background"
+      (AppState.currentState === "background" && !leavingNow)
     )
       return;
     if (!ref.current.bootstrap) {
@@ -762,7 +773,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                     : {}),
                 },
               };
-              if (next.sleep_end) {
+              if (next.sleep_end || next.held_create) {
                 // As for a delete: once the request begins the API may have it, and Undo sees this before it can take it back.
                 let taken = false;
                 await commit((s) => {
@@ -984,13 +995,25 @@ export function BabyProvider({ children }: PropsWithChildren) {
       if (held.length && alive.current)
         heldSync.current = setTimeout(() => void funcs.current.sync(), Math.max(0, Math.min(...held) - Date.now()) + 50);
       if (rerun.current && alive.current) {
+        const leavingAgain = rerunLeaving.current;
         rerun.current = false;
-        void funcs.current.sync();
+        rerunLeaving.current = false;
+        void funcs.current.pass(leavingAgain);
       }
     }
   }
-  const funcs = useRef({ refresh, sync });
-  funcs.current = { refresh, sync };
+  /** Leaving the app: held changes go now, in one last pass the background doesn't stop (`withHeldReleased`). */
+  async function release() {
+    // Offline, or before this phone knows its account, nothing could go now: the holds stay, and so does every Undo. With
+    // nothing held there's nothing to do.
+    // Mid-start-up the pass below wouldn't run, so releasing would only take Undo away.
+    if (!onlineRef.current || !ref.current.bootstrap || initializing.current || withHeldReleased(ref.current) === ref.current) return;
+    await commit((s) => withHeldReleased(s));
+    heldReleased();
+    await pass(true);
+  }
+  const funcs = useRef({ refresh, sync, release, pass });
+  funcs.current = { refresh, sync, release, pass };
   useLayoutEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
@@ -1060,6 +1083,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     void initialize();
     const app = AppState.addEventListener("change", (status) => {
       if (status === "active") void funcs.current.sync();
+      else if (status === "background") void funcs.current.release().catch(() => undefined);
     });
     const net = NetInfo.addEventListener((network) => {
       const on = network.isConnected !== false && network.isInternetReachable !== false;

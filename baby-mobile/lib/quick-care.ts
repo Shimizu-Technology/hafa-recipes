@@ -3,7 +3,7 @@ import type { useBaby } from "./context";
 import type { BabyRecord, Child, DeviceState, Kind, Mutation, RecordData, RecordWrite, SessionAction } from "./models";
 import { kindName } from "./models";
 import { newestFirst } from "./feed-reducer";
-import { addMutation, heldAsBefore, heldUntil, pendingRecords, withoutBirth, withoutEnd, withoutQueued } from "./outbox";
+import { addMutation, heldAsBefore, heldUntil, pendingRecords, withoutBirth, withoutChain, withoutEnd, withoutQueued } from "./outbox";
 import { isCare } from "./care-format";
 import { moreKinds } from "./trackers";
 
@@ -21,13 +21,44 @@ async function queueLatest(b: Account, build: (state: DeviceState) => Mutation, 
   void b.sync();
 }
 
-/** Undo queues an ordinary delete after the save. The outbox applies them in order, so an
- * unsynced save and its undo cancel locally and a synced one is removed at its current revision. */
-export function undoSaved(b: Account, record: BabyRecord | RecordWrite, alongside?: (state: DeviceState) => DeviceState) {
+/**
+ * A held new log, with whatever is queued after it on that log (a colour, a note, a new time), taken off this phone in one
+ * write. Only while it's unsent: the sync loop marks it sent before its request begins, so until then it has reached nobody.
+ */
+async function takeBackCreate(b: Pick<Account, "commit">, id: string, alongside = (state: DeviceState) => state) {
+  let taken = false;
+  await b.commit((state) => {
+    const queued = state.outbox.find((m) => m.id === id);
+    taken = queued?.type === "save" && !!queued.held_create && !queued.sent && !queued.attempts && !queued.conflict && !queued.error;
+    return taken ? alongside(withoutChain(state, queued!)) : state;
+  });
+  return taken;
+}
+
+/** Undo's time on screen started again: the held log waits as long, so it still can't reach the other phone first. */
+export async function holdCreate(b: Pick<Account, "commit" | "state"> & { latest?: () => DeviceState }, recordId: string, until: number) {
+  const longer = (m: Mutation): m is Extract<Mutation, { type: "save" }> => m.type === "save" && !!m.held_create && m.record.id === recordId && !m.sent && !m.attempts && !!heldUntil(m) && heldUntil(m) < until;
+  // What this phone holds now, not the copy a screen rendered with: a log saved since, or a hold already extended, is in it.
+  if (!(b.latest?.() ?? b.state).outbox.some(longer)) return;
+  await b.commit((state) => (state.outbox.some(longer) ? { ...state, outbox: state.outbox.map((m) => (longer(m) ? { ...m, hold_until: new Date(until).toISOString() } : m)) } : state));
+}
+
+/** A held log goes now, though its Undo still shows: she's fixing it, and what she saves would otherwise wait behind it. */
+export async function releaseCreate(b: Pick<Account, "commit" | "state" | "sync"> & { latest?: () => DeviceState }, recordId: string) {
+  const held = (m: Mutation) => m.type === "save" && !!m.held_create && m.record.id === recordId && !m.sent && !!heldUntil(m);
+  if (!(b.latest?.() ?? b.state).outbox.some(held)) return;
+  await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => (held(m) ? { ...m, hold_until: new Date().toISOString() } : m)) }));
+  void b.sync();
+}
+
+/** Undo takes back a held save (`held`) that hasn't gone yet. Otherwise it queues an ordinary delete after the save. The outbox
+ * applies them in order, so an unsynced save and its undo cancel locally and a synced one is removed at its current revision. */
+export function undoSaved(b: Account, record: BabyRecord | RecordWrite, alongside?: (state: DeviceState) => DeviceState, held?: string) {
   const id = Crypto.randomUUID(),
     generation = b.state.bootstrap!.generation;
-  return () =>
-    queueLatest(b, (state) => ({
+  return async () => {
+    if (held && (await takeBackCreate(b, held, alongside))) return;
+    await queueLatest(b, (state) => ({
       id,
       generation,
       type: "delete",
@@ -38,6 +69,7 @@ export function undoSaved(b: Account, record: BabyRecord | RecordWrite, alongsid
         revision: currentRevision(state, record.id, record.revision ?? 0),
       } as BabyRecord,
     }), alongside);
+  };
 }
 
 export function careWrite(kind: Kind, childId: string | null, data: RecordData, occurredAt = new Date()): RecordWrite {
@@ -53,12 +85,14 @@ export function careWrite(kind: Kind, childId: string | null, data: RecordData, 
 }
 
 /** Save a care entry in one tap and return its undo. `alongside` changes device state in the
- * same write (a feeding timer), so the entry and that change land or fail together; `undone` does the same for its undo. */
-export async function logCare(b: Account, record: RecordWrite, alongside?: (state: DeviceState) => DeviceState, undone?: (state: DeviceState) => DeviceState) {
-  const mutation: Mutation = { id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: [] };
+ * same write (a feeding timer), so the entry and that change land or fail together; `undone` does the same for its undo.
+ * With `hold`, it waits on this phone that long, as long as its Undo shows, so Undo never reaches the other phone. */
+export async function logCare(b: Account, record: RecordWrite, alongside?: (state: DeviceState) => DeviceState, undone?: (state: DeviceState) => DeviceState, hold?: number) {
+  const mutation: Mutation = { id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: [],
+    ...(hold ? { hold_until: new Date(Date.now() + hold).toISOString(), held_create: true } : {}) };
   if (alongside) await queueLatest(b, () => mutation, alongside);
   else await b.queue(mutation);
-  return undoSaved(b, record, undone);
+  return undoSaved(b, record, undone, hold ? mutation.id : undefined);
 }
 
 /** End or End both found the running sleeps changed under it, so it ended none. The toast is read out with VoiceOver on. */
@@ -119,8 +153,9 @@ export async function takeBack(b: Pick<Account, "commit">, ids: readonly string[
  */
 export async function holdLonger(b: Pick<Account, "commit">, ids: readonly string[], until: number) {
   await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => {
-    if (!ids.includes(m.id) || m.type === "import" || !m.hold_until || ("sent" in m && m.sent) || ("attempts" in m && m.attempts)) return m;
-    return { ...m, hold_until: new Date(Math.max(until, new Date(m.hold_until).getTime())).toISOString() };
+    // A hold already over (or released on leaving the app) isn't started again.
+    if (!ids.includes(m.id) || m.type === "import" || !heldUntil(m) || ("sent" in m && m.sent) || ("attempts" in m && m.attempts)) return m;
+    return { ...m, hold_until: new Date(Math.max(until, heldUntil(m))).toISOString() };
   }) }));
 }
 

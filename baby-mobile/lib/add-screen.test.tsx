@@ -436,6 +436,16 @@ describe("Add", () => {
       setup([newborn]);
       await mount(); await press("Diaper"); await press("Pee");
       expect(scope.toast.mock.calls.at(-1)![1].until).toBeUndefined();
+      // A new log's Undo still works once it's sent, as a delete, so leaving the app leaves it.
+      expect(scope.toast.mock.calls.at(-1)![1].held).toBe(false);
+    });
+    it("marks a Done's Undo as taking back a held change, so leaving the app takes that Undo away", async () => {
+      const b = setup([newborn]), at = new Date(now.getTime() - 60_000).toISOString();
+      scope.care = [{ ...feedWrite("baby", "left", new Date(at)), revision: 1, created_at: at, updated_at: at }];
+      b.state.records = scope.care;
+      await mount();
+      await act(async () => { await tile("Done")!.props.onPress(); });
+      expect(scope.toast.mock.calls.at(-1)![1]).toMatchObject({ label: "Undo", held: true });
     });
   });
 });

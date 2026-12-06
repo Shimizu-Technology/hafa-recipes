@@ -5,14 +5,22 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ focus: (() => () => undefined) as () => unknown, account: null as any, toast: vi.fn(), push: vi.fn(), rows: [] as unknown[], care: {} as Record<string, unknown>, options: [] as any[] }));
+const scope = vi.hoisted(() => ({ effects: new Set<() => (() => void) | void>(), focus: (() => () => undefined) as () => unknown, account: null as any, toast: vi.fn(), push: vi.fn(), rows: [] as unknown[], care: {} as Record<string, unknown>, options: [] as any[] }));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: 1 }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Alert: { alert() {} },
   AccessibilityInfo: { isScreenReaderEnabled: async () => false, announceForAccessibility() {} },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start(done?: (result: { finished: boolean }) => void) { done?.({ finished: true }); } }) },
 }));
-vi.mock("expo-router", () => ({ router: { push: scope.push }, useFocusEffect: (effect: () => () => void) => { scope.focus = effect; } }));
+// Every mounted screen effect, run together as one focus, with their blurs together as its cleanup.
+vi.mock("expo-router", async () => {
+  const React = await import("react");
+  scope.focus = () => { const blurs = [...scope.effects].map((effect) => effect()); return () => blurs.forEach((blur) => blur?.()); };
+  return { router: { push: scope.push }, useFocusEffect: (effect: () => () => void) => React.useEffect(() => {
+    scope.effects.add(effect);
+    return () => { scope.effects.delete(effect); };
+  }, [effect]) };
+});
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { scope.options.push(options); return { all: [...pendingRecords(scope.account.state), ...scope.rows], rows: [], loading: false, error: "", stale: false, refresh: vi.fn(), ...scope.care }; } }));
@@ -59,7 +67,7 @@ const type = async (label: string, text: string) => { await act(async () => rend
 const save = async (label: string) => { await act(async () => { renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.accessibilityLabel === label)!.props.onPress(); }); };
 const saved = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "save").map((m: any) => m.record as BabyRecord);
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.toast.mockReset(); scope.push.mockReset(); scope.rows = []; scope.care = {}; scope.options = []; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); scope.toast.mockReset(); scope.push.mockReset(); scope.rows = []; scope.care = {}; scope.options = []; scope.effects.clear(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 describe("the saved row beside tiles that don't move", () => {

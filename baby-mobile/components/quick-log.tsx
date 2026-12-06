@@ -3,14 +3,14 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useFocusEffect } from "expo-router";
 import { AccessibilityInfo, Animated, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { useBaby } from "@/lib/context";
-import { pendingRecords } from "../lib/outbox";
+import { pendingRecords, undoable } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
-import { amendCare, bottleStart, careWrite, changeUnit, holdLonger, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
-import { feedWrite, finishFeed, startFeed, switchFeed, undoGrace, undoShown } from "@/lib/running-feed";
+import { feedWrite, finishFeed, startFeed, switchFeed, undoGrace, undoShown, undoWindow } from "@/lib/running-feed";
 import { router } from "expo-router";
 import { Button, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useToast, type IconName } from "./ui";
 import { useReducedMotion } from "./motion";
@@ -26,6 +26,10 @@ const word = { left: "Left", right: "Right", both: "Both" } as const;
 const other = (side: FeedSide): FeedSide => (side === "left" ? "right" : "left");
 /** Every night target is at least this tall. */
 export const quickTarget = 56;
+/** How often a log held open while she edits it is held a little longer. */
+const holdRefresh = 2000;
+/** How long a row held open with nothing typed or chosen keeps holding. */
+export const holdIdle = 30_000;
 /** The least space between Undo and anything else on its row that takes a tap. */
 export const undoClearance = 16;
 const rowGap = 10;
@@ -33,6 +37,8 @@ const rowGap = 10;
 export type Saved = { key: number; label: string; undo?: () => Promise<unknown>; recordId?: string; at?: string; follow?: "note" | "color";
   /** A held tap: Undo goes at this moment, whatever else happens on screen, so it never outlasts the hold. */
   until?: number;
+  /** What a held tap queued. Undo shows only while all of it can still be taken back (`undoable`). */
+  held?: string[];
   /** Her finger was on the right half of the screen, so Undo goes on the left, away from where a second tap would land. */
   undoLeft?: boolean;
   /** Faded out, but still holding its place, so the tiles under it don't jump. See `keepPlace`. */
@@ -51,7 +57,7 @@ type TextureFollow = {
   texture?: Texture | null;
   textureNote?: string | null;
   onTexture?: (value: Texture | null) => void;
-  onTextureNote?: (note: string) => void;
+  onTextureNote?: (note: string) => unknown;
 };
 const swatches: { label: string; value?: PoopColor; fill?: string }[] = [...diaperColorSwatches, { label: "Other" }];
 const diaperChoices = [{ label: "Pee", type: "wet" }, { label: "Poo", type: "dirty" }, { label: "Both", type: "both" }, { label: "Dry", type: "dry" }] as const;
@@ -94,6 +100,8 @@ function Tile({ icon, label, hint, primary, open, many, twoColumns, onPress }: {
  */
 function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; timeZone?: string | null; onSwitch: () => void; onDone: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), now = useSecondClock(true),
+    // "Ended earlier…" open at the hour carries on as "It ended at…", with what she'd chosen.
+    ending = useState<string | null>(null), [, setEnding] = ending,
     open = feed.segments[feed.segments.length - 1], side = open.side,
     earlier = feed.segments.slice(0, -1)
       .map((s) => `${word[s.side]} ${clockText(new Date(s.ended_at!).getTime() - new Date(s.started_at).getTime())}`).join(", "),
@@ -107,6 +115,8 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
     opens = { accessibilityRole: "button" as const, accessibilityHint: "Opens this feed", onPress: () => router.push({ pathname: "/record/[id]", params: { id: feed.record.id } }) },
     eyebrow = (text: string) => <Text key={`e:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>,
     switchSide = <Option label="Switch" detail={`to ${word[other(side)]}`} spoken={`Switch to ${word[other(side)]}`} height={quickTarget} onPress={onSwitch} />;
+  // Another feed's card starts closed.
+  useEffect(() => setEnding(null), [feed.record.id]);
   if (overdue) return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 12, gap: 10, borderWidth: 2, borderColor: c.accent }}>
     <PressTarget {...opens} accessibilityLabel={`Still feeding? ${word[side]} side, started ${began}, ${length} ago`}
       style={{ paddingHorizontal: 4, gap: 2 }}>
@@ -118,7 +128,7 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
       {switchSide}
       <Option label="Done — ended now" detail={`${length} feed`} strong={recent} height={quickTarget} hint="Records that this feed ended just now" onPress={onDone} />
     </View>
-    <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} strong={!recent} />
+    <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} strong={!recent} ending={ending} />
   </View>;
   return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 10, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
     {/* Read as one line, and not again every second. */}
@@ -131,6 +141,10 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
       {switchSide}
       <Option label="Done" strong height={quickTarget} hint="Records how long this feed took" onPress={onDone} />
     </View>
+    {/* The timer ran on after the feed: say when it really ended, without waiting for the hour. */}
+    <View style={{ flexBasis: "100%", gap: 8 }}>
+      <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} label="Ended earlier…" quiet ending={ending} />
+    </View>
   </View>;
 }
 
@@ -138,8 +152,10 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
  * A running sleep, like a running feed: how long so far, and End in one tap. Ending says when it ended; when it began
  * stays as it was. Sleeps started on two phones end together, as they do from the Sleep panel.
  */
-function SleepCard({ sleeps, timeZone, onEnd }: { sleeps: BabyRecord[]; timeZone?: string | null; onEnd: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), now = useSecondClock(true), sleep = sleeps[0],
+function SleepCard({ sleeps, timeZone, onEnd, onStart }: { sleeps: BabyRecord[]; timeZone?: string | null; onEnd: () => void;
+  /** It began earlier than it says: the new start. "Now" means it just began. */
+  onStart: (iso: string) => void }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(), now = useSecondClock(true), sleep = sleeps[0], [moving, setMoving] = useState(false),
     spent = clockText(now.getTime() - new Date(sleep.occurred_at).getTime()),
     // Mid-sentence, "Yesterday 11:40 PM" reads as "yesterday 11:40 PM".
     since = friendlyTime(sleep.occurred_at, now, timeZone).replace(/^Yesterday\b/, "yesterday"),
@@ -149,17 +165,31 @@ function SleepCard({ sleeps, timeZone, onEnd }: { sleeps: BabyRecord[]; timeZone
     <PressTarget accessibilityRole="button" accessibilityHint="Opens this sleep" onPress={() => router.push({ pathname: "/record/[id]", params: { id: sleep.id } })}
       accessibilityLabel={sleeps.length > 1 ? `${sleeps.length} sleeps running, the newest since ${since}` : `Asleep since ${since}`}
       style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : "auto", minHeight: quickTarget, justifyContent: "center", paddingHorizontal: 4 }}>
-      <Text key={`e:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{sleeps.length > 1 ? `${sleeps.length} sleeps running` : `Sleeping · since ${since}`}</Text>
+      <Text key={`e:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{sleeps.length > 1 ? `${sleeps.length} sleeps running` : "Sleeping"}</Text>
       <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 26, lineHeight: 32, color: c.text, fontVariant: ["tabular-nums"] }}>{spent}</Text>
     </PressTarget>
     <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : 120, flexDirection: "row", gap: 8 }}>
       <Option label={end} strong height={quickTarget} hint={sleeps.length > 1 ? "Records that these sleeps ended just now" : "Records that this sleep ended just now"} onPress={onEnd} />
     </View>
+    {/* Started earlier than the tap? Its start, one tap from Today. */}
+    {sleeps.length === 1 && <View style={{ flexBasis: "100%", alignItems: "flex-start" }}>
+      <TimeChip label={`since ${since}`} open={moving} onPress={() => { tap(); setMoving(!moving); }} />
+    </View>}
+    {sleeps.length === 1 && moving && <View style={{ flexBasis: "100%" }}>
+      <TimeChoices value={sleep.occurred_at} now={now} timeZone={timeZone} onChange={(iso) => {
+        setMoving(false);
+        // Never later than now, or than it has already run.
+        onStart(new Date(Math.min(Date.now(), iso ? new Date(iso).getTime() : Date.now())).toISOString());
+      }} />
+    </View>}
   </View>;
 }
 
 /** The optional row after a diaper: colour for a poo, and a note. Skipping it costs nothing. */
-function Follow({ colors, color, texture, textureNote, undone, onColor, onTexture, onTextureNote, onNote, onFocusChange }: TextureFollow & { colors: boolean; color?: PoopColor; undone: { current: boolean }; onColor: (value?: PoopColor) => void; onNote: (note: string) => void; onFocusChange: (holding: boolean) => void }) {
+function Follow({ colors, color, texture, textureNote, undone, flush, onColor, onTexture, onTextureNote, onNote, onFocusChange, onTyping }: TextureFollow & { colors: boolean; color?: PoopColor; undone: { current: boolean };
+  /** Set here to what sends whatever she's written so far, for the row to call when she leaves. */
+  flush: { current?: () => Promise<unknown> };
+  onColor: (value?: PoopColor) => void; onNote: (note: string) => unknown; onFocusChange: (holding: boolean) => void; onTyping: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [note, setNote] = useState(""), [other, setOther] = useState(false),
     [typedTexture, setTypedTexture] = useState(textureNote ?? ""),
     latest = useRef({ note: "", sent: "", onNote, textureNote: textureNote ?? "", sentTexture: textureNote ?? "", onTextureNote });
@@ -168,13 +198,14 @@ function Follow({ colors, color, texture, textureNote, undone, onColor, onTextur
   latest.current.onTextureNote = onTextureNote;
   const send = () => {
     const text = latest.current.note.trim();
-    if (text !== latest.current.sent) { latest.current.sent = text; latest.current.onNote(text); }
+    if (text !== latest.current.sent) { latest.current.sent = text; return latest.current.onNote(text); }
   };
-  const sendTexture = () => {
+  flush.current = () => Promise.all([send(), sendTexture()]);
+  function sendTexture() {
     const text = latest.current.textureNote.trim();
     if (text !== latest.current.sentTexture) {
       latest.current.sentTexture = text;
-      latest.current.onTextureNote?.(text);
+      return latest.current.onTextureNote?.(text);
     }
   };
   // The row can leave while she's mid-note. What she wrote stays unless she undid the entry.
@@ -210,10 +241,10 @@ function Follow({ colors, color, texture, textureNote, undone, onColor, onTextur
       }} />
       {texture === "other" && <TextInput accessibilityLabel="Texture note" value={typedTexture} placeholder="Texture note (optional)"
         placeholderTextColor={c.muted} selectionColor={c.accentText} returnKeyType="done" maxLength={textureNoteLimit} maxFontSizeMultiplier={0}
-        onChangeText={(text) => { latest.current.textureNote = text; setTypedTexture(text); }} onFocus={() => onFocusChange(true)}
+        onChangeText={(text) => { latest.current.textureNote = text; setTypedTexture(text); onTyping(); }} onFocus={() => onFocusChange(true)}
         onBlur={() => { sendTexture(); onFocusChange(false); }} style={noteStyle} />}
     </>}
-    <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={setNote} placeholder={other ? "What colour? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
+    <TextInput key={fontScale} ref={input} accessibilityLabel="Add a note" value={note} onChangeText={(text) => { setNote(text); onTyping(); }} placeholder={other ? "What colour? (optional)" : "Add a note (optional)"} placeholderTextColor={c.muted} selectionColor={c.accentText}
       returnKeyType="done" maxLength={1000} maxFontSizeMultiplier={0} onFocus={() => onFocusChange(true)}
       onBlur={() => { send(); onFocusChange(false); }}
       style={noteStyle} />
@@ -221,34 +252,72 @@ function Follow({ colors, color, texture, textureNote, undone, onColor, onTextur
 }
 
 /** What just saved, with Undo. It fades on its own; nothing here needs an answer. */
-export function SavedRow({ saved, compact, color, texture, textureNote, now, day, timeZone, onUndo, onGone, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+export function SavedRow({ saved, compact, color, texture, textureNote, now, day, timeZone, onUndo, onGone, onArm, onFix, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+  /** She's opening it to fix it: what's held for it goes now, so the fix doesn't wait behind it. */
+  onFix?: () => unknown;
+  /** Undo is on screen until this moment, counted again whenever she changes something here. */
+  onArm?: (until: number) => void;
   /** Another log is open: one line with Undo, so the dock never buries the page. */
   compact?: boolean;
   color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
-  onMove: (iso: string | null) => void; onColor: (value?: PoopColor) => void; onNote: (note: string) => void }) {
+  onMove: (iso: string | null) => void; onColor: (value?: PoopColor) => void; onNote: (note: string) => unknown }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), reduced = useReducedMotion(), fade = useRef(new Animated.Value(1)).current,
+    // The newest, since the timers below outlive the render that set them.
+    arm = useRef(onArm),
     [choosing, setChoosing] = useState(false), [holding, setHolding] = useState(false), [touched, setTouched] = useState(0),
     undone = useRef(false),
     // A double tap's second tap lands just after this appears. Undo waits until it can't be that.
     appeared = useRef(Date.now()),
     /** The second tap of a double tap on Done or End lands here. Nothing on the row answers it. */
     settled = () => Date.now() - appeared.current >= undoSettle,
-    touch = () => setTouched((value) => value + 1);
+    touch = () => setTouched((value) => value + 1),
+    /** What she has written so far, sent (`Follow`). */
+    flush = useRef<() => Promise<unknown>>(undefined),
+    /** When she last typed. A note left open with nothing typed stops holding (`holdIdle`). */
+    lastInput = useRef(Date.now()),
+    /** The idle note stopped holding: typing again starts it again. */
+    idle = useRef(false),
+    /** Opening it to fix it is under way, so a second tap doesn't open it twice. */
+    opening = useRef(false),
+    /**
+     * She's leaving this row: what she wrote is kept (unless she undid the entry), and it goes back to fading, so nothing
+     * waits on a screen she can't see. Done when what she wrote is written.
+     */
+    letGo = async () => { setHolding(false); setChoosing(false); if (!undone.current) await flush.current?.(); };
+  arm.current = onArm;
+  useFocusEffect(useCallback(() => () => { void letGo(); }, []));
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
-    let active = true, timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true, timer: ReturnType<typeof setTimeout> | undefined, keeping: ReturnType<typeof setInterval> | undefined;
     fade.setValue(1);
     void AccessibilityInfo.isScreenReaderEnabled().then((reader) => {
       if (!active) return;
       if (reader && !touched) AccessibilityInfo.announceForAccessibility(`${saved.label} saved.${saved.undo ? " Undo available." : ""}`);
-      // Never fade while she is choosing a time or writing a note.
-      if ((holding || choosing) && !compact) return;
+      // Never fade while she is choosing a time or writing a note, and what Undo takes back keeps waiting meanwhile, so it
+      // never goes mid-change. Leaving the app still sends it.
+      if ((holding || choosing) && !compact) {
+        if (!saved.until && arm.current) {
+          lastInput.current = Date.now();
+          idle.current = false;
+          const keep = () => {
+            // A note open but untouched for a while: she's put the phone down. It's sent, and Undo still deletes it. Choosing
+            // a time never stops it; leaving the screen or tapping to fix ends that.
+            if (!choosing && Date.now() - lastInput.current > holdIdle) { idle.current = true; return clearInterval(keeping); }
+            arm.current?.(Date.now() + undoShown(reader));
+          };
+          keep();
+          keeping = setInterval(keep, holdRefresh);
+        }
+        return;
+      }
+      const shown = saved.until ? Math.max(0, saved.until - Date.now()) : undoShown(reader);
+      if (!saved.until) arm.current?.(Date.now() + shown);
       timer = setTimeout(() => {
         if (reduced) return onGone();
         Animated.timing(fade, { toValue: 0, duration: 240, easing: easeOut, useNativeDriver: true }).start(({ finished }) => { if (finished) onGone(); });
-      }, saved.until ? Math.max(0, saved.until - Date.now()) : undoShown(reader));
+      }, shown);
     });
-    return () => { active = false; if (timer) clearTimeout(timer); fade.stopAnimation(); };
+    return () => { active = false; if (timer) clearTimeout(timer); if (keeping) clearInterval(keeping); fade.stopAnimation(); };
   }, [saved.key, saved.faded, holding, choosing, touched, compact]);
   const said = (detail: string) => <>
       <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: c.addFill }}>
@@ -272,7 +341,15 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       {saved.undoLeft && undo}
       {saved.recordId && !saved.faded
         ? <PressTarget accessibilityRole="button" accessibilityLabel={`Saved: ${saved.label}`} accessibilityHint="Opens it so you can fix it"
-          onPress={() => { if (!settled()) return; tap(); router.push({ pathname: "/edit", params: { id: saved.recordId! } }); }} style={{ flex: 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
+          onPress={async () => {
+            if (!settled() || opening.current) return;
+            opening.current = true;
+            tap();
+            // What she wrote, and the log itself, are written first, so Edit opens on both.
+            try { await letGo(); await onFix?.(); } catch { /* Edit still opens, on what's there. */ }
+            opening.current = false;
+            router.push({ pathname: "/edit", params: { id: saved.recordId! } });
+          }} style={{ flex: 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
           {said("Saved · Tap to fix")}
         </PressTarget>
         : <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>}
@@ -284,9 +361,10 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     {choosing && !compact && !!saved.at && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />
     </View>}
-    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} textureNote={textureNote} undone={undone} onFocusChange={setHolding}
-      onTexture={(value) => { onTexture?.(value); touch(); }} onTextureNote={(note) => { onTextureNote?.(note); touch(); }}
-      onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { onNote(note); touch(); }} />}
+    {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} textureNote={textureNote} undone={undone} flush={flush} onFocusChange={setHolding}
+      onTyping={() => { lastInput.current = Date.now(); setHolding(true); if (idle.current) { idle.current = false; touch(); } }}
+      onTexture={(value) => { onTexture?.(value); touch(); }} onTextureNote={(note) => { touch(); return onTextureNote?.(note); }}
+      onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { touch(); return onNote(note); }} />}
   </Animated.View>;
 }
 
@@ -381,6 +459,9 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     /** Where her finger last came down on the log. What she tapped can go, and Undo mustn't take its place. */
     finger = useRef<number | null>(null),
     track = (event: GestureResponderEvent) => { finger.current = event.nativeEvent.pageX; },
+    reader = useRef(false),
+    /** How long a new log waits on this phone: as long as its Undo shows, and a little more. */
+    hold = () => undoWindow(reader.current),
     keys = useRef(0),
     /** Moves on whenever what's open changes, so a save finishing late leaves what she's doing now alone. */
     views = useRef(0),
@@ -393,6 +474,17 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
       return null;
     },
     change = (iso: string | null) => { setAt(iso); setNeedTime(false); };
+  useEffect(() => {
+    void Promise.resolve().then(() => AccessibilityInfo.isScreenReaderEnabled()).then((on) => { reader.current = on; }).catch(() => undefined);
+  }, []);
+  /** She's opening it to fix it: the held log goes now, so her fix doesn't queue behind it. */
+  function fix() {
+    return saved?.recordId ? releaseCreate(b, saved.recordId).catch(() => undefined) : undefined;
+  }
+  /** Undo shows until `until`, so what it would take back waits that long too. */
+  function arm(until: number) {
+    if (saved?.recordId) void holdCreate(b, saved.recordId, until + undoGrace).catch(() => undefined);
+  }
   /** `action` answers null when, by the time it ran, there was nothing it could do: then nothing shows as saved. */
   /** Which side Undo goes, from where her finger came down for this tap. Read once, so a later touch can't move it. */
   function side() {
@@ -402,7 +494,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
   }
   async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> = {},
     /** What's only known once the write is done, such as when Undo's time ends. */
-    after?: () => Pick<Saved, "until">) {
+    after?: () => Pick<Saved, "until" | "held">) {
     if (writing.current) return;
     writing.current = true;
     const view = views.current, undoLeft = details.undoLeft ?? side();
@@ -422,8 +514,9 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     finally { writing.current = false; }
   }
   /** A follow-up to what just saved. It is its own queued change, so it works offline and Undo still removes the entry. */
+  /** Returns when it's written, for anything that must wait for it. */
   function amend(change: Parameters<typeof amendCare>[2]) {
-    if (saved?.recordId) void amendCare(b, saved.recordId, change).catch((e) => toast(messageFor(e)));
+    return saved?.recordId ? amendCare(b, saved.recordId, change).catch((e) => toast(messageFor(e))) : undefined;
   }
   async function undo() {
     if (!saved?.undo) return;
@@ -449,7 +542,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     setNeedTime(false);
     setSaved(placeBack);
   }
-  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, side };
+  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, side, hold, arm, fix };
 }
 
 type QuickProps = {
@@ -489,34 +582,34 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     if (!time) return;
     if (choice === "both") {
       const record = careWrite("feeding", child.id, { method: "breast", side: "both" }, time);
-      return save("Both sides", () => (pastDay ? logCare(b, record) : startFeed(b, record)), { recordId: record.id, at: record.occurred_at });
+      return save("Both sides", () => (pastDay ? logCare(b, record, undefined, undefined, flow.hold()) : startFeed(b, record, flow.hold())), { recordId: record.id, at: record.occurred_at });
     }
     if (pastDay) {
       const plain = careWrite("feeding", child.id, { method: "breast", side: choice }, time);
-      return save(word[choice], () => logCare(b, plain), { recordId: plain.id, at: plain.occurred_at });
+      return save(word[choice], () => logCare(b, plain, undefined, undefined, flow.hold()), { recordId: plain.id, at: plain.occurred_at });
     }
     const record = feedWrite(child.id, choice, time);
-    return save(word[choice], () => startFeed(b, record), { recordId: record.id, at: record.occurred_at });
+    return save(word[choice], () => startFeed(b, record, flow.hold()), { recordId: record.id, at: record.occurred_at });
   }
   function bottle(choice: Pick<BottleChoice, "amount" | "unit" | "contents">) {
     const time = when();
     if (!time) return;
     const record = careWrite("feeding", child.id, { method: "bottle", amount: choice.amount, unit: choice.unit, ...(choice.contents ? { contents: choice.contents } : {}) }, time);
     return save(`${choice.contents ? contentWords[choice.contents] : "Bottle"}, ${choice.amount} ${choice.unit === "oz" ? "oz" : "mL"}`,
-      () => logCare(b, record), { recordId: record.id, at: record.occurred_at });
+      () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
   }
   function diaper(label: string, type: DiaperType) {
     const time = when();
     if (!time) return;
     const record = careWrite("diaper", child.id, { type }, time);
-    return save(label, () => logCare(b, record), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
+    return save(label, () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
   }
   /** On another day a sleep is logged whole: when it started, and how long. */
   function sleepFor(minutes: number) {
     const start = when();
     if (!start) return;
     const record = careWrite("sleep", child.id, { end_at: new Date(start.getTime() + minutes * 60_000).toISOString() }, start);
-    return save(careSummary("sleep", record.data, record.occurred_at), () => logCare(b, record), { recordId: record.id, at: record.occurred_at });
+    return save(careSummary("sleep", record.data, record.occurred_at), () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
   }
   /** Ends every running sleep at `time` by setting when it ended. When it began never moves. */
   function endSleeps(time: Date) {
@@ -538,20 +631,21 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     if (!time) return;
     if (openSleep) return endSleeps(time);
     const record = careWrite("sleep", child.id, {}, time);
-    return save("Sleep started", () => logCare(b, record), { recordId: record.id, at: record.occurred_at });
+    return save("Sleep started", () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
   }
   /** A Switch or Done waits on this phone as long as Undo is offered, however long that is for her. Tapping what saved opens `recordId`. */
   async function heldTap(label: string, action: (hold: number) => Promise<(() => Promise<unknown>) | null>, recordId?: string) {
     const undoLeft = flow.side(), shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
-    let until = 0;
+    let until = 0, held: string[] = [];
     return save(label, async () => {
       const before = new Set((b.latest?.() ?? b.state).outbox.map((m) => m.id)), undo = await action(shown + undoGrace);
       if (!undo) return undo;
       // Undo's time starts once the tap is written, however long that took, and what this tap queued waits that long too.
       until = Date.now() + shown;
-      await holdLonger(b, (b.latest?.() ?? b.state).outbox.filter((m) => !before.has(m.id)).map((m) => m.id), until + undoGrace);
+      held = (b.latest?.() ?? b.state).outbox.filter((m) => !before.has(m.id)).map((m) => m.id);
+      await holdLonger(b, held, until + undoGrace);
       return undo;
-    }, { recordId, undoLeft }, () => ({ until }));
+    }, { recordId, undoLeft }, () => ({ until, held }));
   }
   return { child, rows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, toggle, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
 }
@@ -571,12 +665,12 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
   section?: "all" | "status" | "panel";
   twoColumns?: boolean;
 }) {
-  const b = useBaby(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap } = quick,
+  const b = useBaby(), toast = useToast(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap } = quick,
     { at, saved, setSaved, needTime, change, amend, undo } = flow, whose = who ? `For ${who}` : undefined,
     panel = section === "status" ? null : flow.panel,
     showStatus = section !== "panel";
   return <>
-    {showStatus && !!saved && <SavedRow key={saved.key} saved={saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined}
+    {showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined} onArm={flow.arm} onFix={flow.fix}
       texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {
@@ -600,7 +694,8 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
           done = withFeedAction(running.record.data, { id: "preview", action: "finish", at: at.toISOString() });
         void heldTap(careSummary("feeding", done, running.started_at), (hold) => finishFeed(b, running, at, hold), running.record.id);
       }} />}
-    {showStatus && openSleep && <SleepCard sleeps={openSleeps} timeZone={timeZone} onEnd={() => void endSleeps(new Date())} />}
+    {showStatus && openSleep && <SleepCard sleeps={openSleeps} timeZone={timeZone} onEnd={() => void endSleeps(new Date())}
+      onStart={(occurred_at) => void amendCare(b, openSleep.id, () => ({ occurred_at })).catch((e) => toast(messageFor(e)))} />}
     {panel === "breast" && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {(["left", "right", "both"] as const).map((choice) => <Option key={choice} label={word[choice]} strong={choice === next} detail={choice === next ? "Next" : undefined} twoColumns={twoColumns}

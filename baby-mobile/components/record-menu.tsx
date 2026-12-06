@@ -47,7 +47,7 @@ let showing: { ids: string[]; dismiss?: () => void } | undefined;
  * all, as soon as they aren't held here any more (`HeldDeletes`), say because her place in its family went.
  */
 function undoToast(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, label: string, ids: string[], until: number) {
-  showing = { ids, dismiss: toast(`${label} deleted.`, { label: "Undo", until, onPress: async () => {
+  showing = { ids, dismiss: toast(`${label} deleted.`, { label: "Undo", until, held: true, onPress: async () => {
     showing = undefined;
     try { await undoDelete(b, ids); toast("Undone."); } catch (e) { toast(messageFor(e)); }
   } }) };

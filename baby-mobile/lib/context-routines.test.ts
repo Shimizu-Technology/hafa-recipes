@@ -93,7 +93,8 @@ import { unavailableMessage } from "./spaces";
 import { clearFiles, uploadFile, removeLocal } from "./files";
 import { runningFeed } from "./feed-reducer";
 import { switchFeed } from "./running-feed";
-import { deleteAnyway, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete } from "./quick-care";
+import { AppState } from "react-native";
+import { careWrite, deleteAnyway, logCare, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete } from "./quick-care";
 import { reminderNotificationData } from "./notification-route";
 import { routineSchedule } from "./routine-report";
 let baby!: ReturnType<typeof useBaby>, renderer: ReactTestRenderer | undefined;
@@ -530,6 +531,127 @@ describe("a deleted log's Undo window in the sync loop", () => {
     await flush();
     expect(baby.state.outbox).toEqual([]);
     expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+});
+describe("a new log held while its Undo shows, with the other phone reading the API", () => {
+  // What the other phone can see: whatever the API holds.
+  let server: Map<string, BabyRecord>;
+  const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
+    diaper = () => ({ ...careWrite("diaper", null, { type: "wet" }, new Date("2026-11-04T12:09:00.000Z")), id: "diaper" });
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap } as DeviceState;
+    server = new Map();
+    mock.api.save = vi.fn(async (r: BabyRecord) => { const row = { ...r, revision: (r.revision ?? 0) + 1, created_at: r.occurred_at, updated_at: r.occurred_at }; server.set(row.id, row); return row; });
+    mock.api.remove = vi.fn(async (r: BabyRecord) => { server.delete(r.id); });
+  });
+  it("never reaches the other phone when undone inside the window", async () => {
+    await mount(); await flush();
+    let undo!: () => Promise<unknown>;
+    await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, 8500); await settle(); });
+    await flush();
+    expect(baby.records.find((r) => r.id === "diaper")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(8000); await settle(); });
+    expect(mock.api.save).not.toHaveBeenCalled();
+    await act(async () => { await undo(); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); await baby.sync(); await settle(); });
+    expect(mock.api.save).not.toHaveBeenCalled();
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    expect(server.size).toBe(0);
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+  it("reaches it once the window ends, marked sent before its request; a late Undo then deletes it there too", async () => {
+    let finish!: () => void;
+    const save = mock.api.save;
+    mock.api.save = vi.fn((r: BabyRecord) => new Promise((done) => { finish = () => done(save(r)); }));
+    await mount(); await flush();
+    let undo!: () => Promise<unknown>;
+    await act(async () => { undo = await logCare(baby, diaper(), undefined, undefined, 8500); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(8600); await settle(); });
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(baby.state.outbox[0]).toMatchObject({ type: "save", held_create: true, sent: true });
+    await act(async () => { finish(); await settle(); });
+    await flush();
+    expect(server.has("diaper")).toBe(true);
+    expect(baby.state.outbox).toEqual([]);
+    await act(async () => { await undo(); await settle(); });
+    await flush();
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(server.size).toBe(0);
+  });
+});
+describe("leaving the app inside an Undo window", () => {
+  let server: Map<string, BabyRecord>;
+  const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
+    nap = { ...optimisticRecord({ id: "nap", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { type: "wet" } }), revision: 3, space_id: undefined };
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap, records: [nap] } as DeviceState;
+    server = new Map([[nap.id, nap]]);
+    mock.api.save = vi.fn(async (r: BabyRecord) => { const row = { ...r, revision: (r.revision ?? 0) + 1, created_at: r.occurred_at, updated_at: r.occurred_at }; server.set(row.id, row); return row; });
+    mock.api.remove = vi.fn(async (r: BabyRecord) => { server.delete(r.id); });
+  });
+  it("sends a held new log and a held delete as the phone locks, so the other phone isn't kept waiting", async () => {
+    await mount(); await flush();
+    await act(async () => { await logCare(baby, { ...careWrite("diaper", null, { type: "dirty" }), id: "new" }, undefined, undefined, 8500); await settle(); });
+    await act(async () => { await removeCare(baby, nap, 8500, "Diaper", "gone"); await settle(); });
+    await flush();
+    expect(mock.api.save).not.toHaveBeenCalled();
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(server.has("new")).toBe(true);
+    expect(server.has("nap")).toBe(false);
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("releases nothing while the phone is still starting up, since nothing could send yet", async () => {
+    const hold = new Date(Date.now() + 8500).toISOString();
+    mock.saved = { ...emptyState(), bootstrap, records: [nap], outbox: [{ id: "gone", generation: 1, type: "delete", record: nap, label: "Diaper", hold_until: hold }] } as DeviceState;
+    // Start-up waits on the account's first read.
+    mock.api.bootstrap = vi.fn(() => new Promise(() => undefined));
+    await mount(); await flush();
+    expect(baby.state.outbox).toHaveLength(1);
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(baby.state.outbox[0]).toMatchObject({ id: "gone", hold_until: hold });
+  });
+  it("does nothing on leaving when nothing is held: no write, no extra pass", async () => {
+    await mount(); await flush();
+    const before = baby.state, passes = mock.api.bootstrap.mock.calls.length;
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await flush();
+    expect(mock.api.bootstrap.mock.calls.length).toBe(passes);
+    expect(baby.state).toBe(before);
+  });
+  it("keeps holds with no signal, so coming back inside the window, Undo still works", async () => {
+    await mount(); await flush();
+    await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
+    let undo!: () => Promise<void>;
+    await act(async () => { undo = (await removeCare(baby, nap, 8500, "Diaper", "gone"))!; await settle(); });
+    await act(async () => { mock.foreground!("background"); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); mock.foreground!("active"); await settle(); });
+    await act(async () => { await undo(); await settle(); });
+    expect(baby.state.outbox).toEqual([]);
+    await act(async () => { network.listener!({ isConnected: true, isInternetReachable: true }); await settle(); });
+    await flush();
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    expect(server.has("nap")).toBe(true);
+  });
+  it("leaves nothing behind that lets a later pass run in the background", async () => {
+    await mount(); await flush();
+    await act(async () => { network.listener!({ isConnected: false, isInternetReachable: false }); await settle(); });
+    await act(async () => { await logCare(baby, { ...careWrite("diaper", null, { type: "dirty" }), id: "new" }, undefined, undefined, 8500); await settle(); });
+    (AppState as { currentState: string }).currentState = "background";
+    try {
+      await act(async () => { mock.foreground!("background"); await settle(); });
+      // Signal comes back while the phone is still locked.
+      await act(async () => { await vi.advanceTimersByTimeAsync(9000); network.listener!({ isConnected: true, isInternetReachable: true }); await settle(); });
+      await flush();
+      expect(mock.api.save).not.toHaveBeenCalled();
+    } finally { (AppState as { currentState: string }).currentState = "active"; }
   });
 });
 describe("a deleted log that the API answers awkwardly", () => {

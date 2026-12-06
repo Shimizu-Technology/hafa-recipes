@@ -5,7 +5,7 @@ import { DateField } from "./date-field";
 import { Icon, PressTarget, fonts, useColors } from "./ui";
 
 /** Minutes back from now, for a log she is entering a little late. */
-const presets = [["Now", 0], ["5 min ago", 5], ["15 min ago", 15], ["30 min ago", 30], ["1 hour ago", 60]] as const;
+const presets = [["Now", 0], ["5 min ago", 5], ["10 min ago", 10], ["15 min ago", 15], ["20 min ago", 20], ["30 min ago", 30], ["1 hour ago", 60]] as const;
 /** Times on another day, where "ago" means nothing. */
 const hours = [["8 AM", 8], ["12 PM", 12], ["4 PM", 16], ["8 PM", 20], ["11 PM", 23]] as const;
 /** The day being logged, when it isn't today. */
