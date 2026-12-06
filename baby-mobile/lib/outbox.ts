@@ -146,9 +146,11 @@ const withoutEndTime = (data: RecordData) => { const { end_at: _, ...rest } = da
 export function withoutEnd(state: DeviceState, end: Extract<Mutation, { type: "save" }>): DeviceState {
   const id = end.record.id, at = end.record.data.end_at;
   if (!at) return withoutQueued(state, [end.id]);
-  const gone = withSettled({ ...state, outbox: state.outbox.filter((m) => m.id !== end.id) }, end.id, { discarded: true, ended: at });
+  // Only what was queued after it was built on it.
+  const later = new Set(state.outbox.slice(state.outbox.findIndex((m) => m.id === end.id) + 1).map((m) => m.id)),
+    gone = withSettled({ ...state, outbox: state.outbox.filter((m) => m.id !== end.id) }, end.id, { discarded: true, ended: at });
   return { ...gone,
-    outbox: gone.outbox.map((m) => (m.type === "save" && m.record.id === id && m.record.data.end_at === at ? { ...m, record: { ...m.record, data: withoutEndTime(m.record.data) } } : m)) };
+    outbox: gone.outbox.map((m) => (later.has(m.id) && m.type === "save" && m.record.id === id && m.record.data.end_at === at ? { ...m, record: { ...m.record, data: withoutEndTime(m.record.data) } } : m)) };
 }
 /**
  * Pending work belongs to its space. A cleared personal space takes its own work and leaves a family's, and a family's

@@ -256,3 +256,17 @@ it("finishes once from a double tap on Finish, so Undo opens the session again",
   await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
   expect(session()?.data.end_at).toBeDefined();
 });
+
+it("lets Finish work again once the other phone's Undo opens the session", async () => {
+  const b = setup();
+  await mount();
+  await movement();
+  await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
+  const finish = b.state.outbox.find((m: Mutation) => m.type === "session_action" && m.action.action === "finish") as Extract<Mutation, { type: "session_action" }>;
+  // The other phone's Undo, arriving here as its own action.
+  b.state = { ...b.state, outbox: [...b.state.outbox, { id: "theirs", generation: 2, type: "session_action", record_id: finish.record_id, action: { id: "theirs", action: "undo", target: finish.action.id, at: new Date().toISOString() } }] };
+  await refresh();
+  expect(session()?.data.end_at).toBeUndefined();
+  await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
+  expect(session()?.data.end_at).toBeDefined();
+});

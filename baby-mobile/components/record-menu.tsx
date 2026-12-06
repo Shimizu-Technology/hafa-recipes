@@ -6,7 +6,7 @@ import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { askingAgain, changedElsewhereMessage, heldUntil, replaceRecord } from "@/lib/outbox";
 import { friendlyTime } from "../lib/care-format";
-import { deleteAnyway, keepChanged, removeCares, undoDelete, undoableDelete } from "../lib/quick-care";
+import { deleteAnyway, holdLonger, keepChanged, removeCares, takeable, undoDelete, undoableDelete } from "../lib/quick-care";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { sourceTitle } from "../lib/source-title";
 import { CategoryPicker } from "@/components/category-picker";
@@ -61,13 +61,17 @@ export async function deleteWithUndo(b: ReturnType<typeof useBaby>, toast: Retur
   // The family as it is when she taps. If her place there goes while the screen reader is asked, nothing's deleted, and there's no toast.
   const before = b.state.bootstrap?.spaces,
     reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
-    until = Date.now() + undoShown(reader), ids = records.map(() => Crypto.randomUUID());
+    shown = undoShown(reader), ids = records.map(() => Crypto.randomUUID());
   if (!(await removeCares(b, records, undoWindow(reader), label, ids, before))) return false;
+  // Undo's time starts once the deletes are written, however long that took, and they wait that long too.
+  const until = Date.now() + shown;
+  await holdLonger(b, ids, until + undoGrace);
   deleted?.();
   undoToast(b, toast, label, ids, until);
   return true;
 }
-const held = (state: ReturnType<typeof useBaby>["state"], id: string) => state.outbox.some((m) => m.id === id && m.type === "delete" && !m.sent);
+/** Undo's own rule (`takeable`): a toast stays only while every delete it would take back still can be. */
+const held = (state: ReturnType<typeof useBaby>["state"], id: string) => { const m = state.outbox.find((one) => one.id === id); return m?.type === "delete" && takeable(m); };
 type HeldDelete = Extract<ReturnType<typeof useBaby>["state"]["outbox"][number], { type: "delete" }>;
 
 /**
@@ -83,10 +87,14 @@ export function HeldDeletes() {
   useEffect(() => {
     if (offered.current) return;
     offered.current = true;
-    const now = Date.now(), waiting = b.state.outbox.filter((m): m is HeldDelete => m.type === "delete" && !!m.label && !m.sent && heldUntil(m, now) - undoGrace > now),
+    const now = Date.now(), waiting = b.state.outbox.filter((m): m is HeldDelete => m.type === "delete" && !!m.label && takeable(m, now) && heldUntil(m, now) - undoGrace > now),
       last = waiting.at(-1);
-    // The whole tap's deletes, so Undo after a relaunch takes back what it took back before one.
-    if (last) undoToast(b, toast, last.label!, last.batch ? b.state.outbox.filter((m) => m.type === "delete" && m.batch === last.batch).map((m) => m.id) : [last.id], heldUntil(last, now) - undoGrace);
+    if (!last) return;
+    // The whole tap's deletes, so Undo after a relaunch takes back what it took back before one. If any is gone or can't
+    // be taken back now, Undo would fail, so there's none.
+    const batch = last.batch ? b.state.outbox.filter((m): m is HeldDelete => m.type === "delete" && m.batch === last.batch) : [last];
+    if (batch.length !== (last.batch_size ?? 1) || !batch.every((m) => takeable(m, now))) return;
+    undoToast(b, toast, last.label!, batch.map((m) => m.id), Math.min(...batch.map((m) => heldUntil(m, now))) - undoGrace);
   }, []);
   return null;
 }

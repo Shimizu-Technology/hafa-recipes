@@ -92,14 +92,17 @@ export async function queueSleepEnds(b: Account, ids: readonly string[], time: D
  * begins, so one that's still held and unsent has reached nobody. False once any has gone, been refused, or been replaced
  * by the other phone's.
  */
+/**
+ * Whether Undo can still take this held change back: still waiting on this phone, never sent, not refused. Every Undo on
+ * screen goes by this, so none is offered that would then fail. A retry's wait isn't an Undo window: by then it has been sent once.
+ */
+export function takeable(queued: Mutation | undefined, now = Date.now()): queued is Extract<Mutation, { type: "save" | "delete" }> {
+  return (queued?.type === "save" || queued?.type === "delete") && !queued.sent && !queued.attempts && !queued.conflict && !queued.error && !!heldUntil(queued, now);
+}
 export async function takeBack(b: Pick<Account, "commit">, ids: readonly string[]) {
   let taken = false;
   await b.commit((state) => {
-    taken = ids.every((id) => {
-      const queued = state.outbox.find((m) => m.id === id);
-      // A retry's wait isn't an Undo window: by then it has been sent at least once.
-      return (queued?.type === "save" || queued?.type === "delete") && !queued.sent && !queued.attempts && !queued.conflict && !queued.error && !!heldUntil(queued);
-    });
+    taken = ids.every((id) => takeable(state.outbox.find((m) => m.id === id)));
     if (!taken) return state;
     // An End takes back what was built on its end time too (`withoutEnd`).
     return ids.reduce((next, id) => {
@@ -155,7 +158,7 @@ export async function removeCares(b: Account, records: readonly BabyRecord[], ho
     if (!rows.length || rows.some((row) => !row || !heldAsBefore(state, row, before))) return state;
     const hold_until = new Date(Date.now() + hold).toISOString(),
       next = (rows as BabyRecord[]).reduce((built, row, at) => addMutation(built, { id: ids[at], generation: state.bootstrap!.generation, type: "delete", record: row, hold_until,
-        ...(label ? { label } : {}), ...(batch ? { batch } : {}) }), state);
+        ...(label ? { label } : {}), ...(batch ? { batch, batch_size: rows.length } : {}) }), state);
     // A write this phone may not make is refused one by one; then none of them is.
     queued = ids.every((id) => next.outbox.some((m) => m.id === id));
     return queued ? next : state;

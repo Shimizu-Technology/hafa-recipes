@@ -540,6 +540,8 @@ export type Mutation = {
       label?: string;
       /** Deleted together with others in one tap, all sharing this: Undo, now or after a relaunch, takes them all back. */
       batch?: string;
+      /** How many deletes that tap made, so a relaunch can tell whether all of them are still here to take back. */
+      batch_size?: number;
       /** The other phone changed this log first. While it's a conflict the log shows again, and she's asked whether to still delete it. */
       changed_elsewhere?: boolean;
       /** `/changes` said the row left its space while she was being asked. Gone and moved look the same there, so the sync loop reads it again. */

@@ -417,7 +417,7 @@ describe("Add", () => {
       await act(async () => { await scope.toast.mock.calls.at(-1)![1].onPress(); });
       expect(b.records.filter((r: BabyRecord) => r.kind === "sleep" && !r.data.end_at).map((r: BabyRecord) => r.id).sort()).toEqual(["a", "b"]);
     });
-    it("hands a Done's own expiry to the toast, so Undo goes before the hold ends", async () => {
+    it("starts a Done's Undo when its toast can show, after a slow write, and holds the Done that long, so Undo goes before the hold ends", async () => {
       const b = setup([newborn]), at = new Date(now.getTime() - 60_000).toISOString();
       scope.care = [{ ...feedWrite("baby", "left", new Date(at)), revision: 1, created_at: at, updated_at: at }];
       b.state.records = scope.care;
@@ -425,12 +425,12 @@ describe("Add", () => {
       b.queue = vi.fn(async (m: Mutation) => { await wait; b.state = { ...b.state, outbox: [...b.state.outbox, m] }; });
       await mount();
       await act(async () => { tile("Done")!.props.onPress(); await Promise.resolve(); });
-      // A second to persist locally: the hold already began, and no toast exists until saving finishes.
+      // A second to persist locally: no toast exists until saving finishes, so Undo's 8 seconds start then.
       await act(async () => { vi.advanceTimersByTime(1000); release(); await wait; });
       const held = b.state.outbox.find((m) => m.type === "feed_action")! as Extract<Mutation, { type: "feed_action" }>;
       const action = scope.toast.mock.calls.at(-1)![1];
-      expect(action.until).toBeLessThan(Date.parse(held.hold_until!));
-      expect(action.until).toBe(now.getTime() + 8000);
+      expect(action.until).toBe(now.getTime() + 1000 + 8000);
+      expect(Date.parse(held.hold_until!)).toBe(action.until + 500);
     });
     it("gives a plain save no expiry of its own", async () => {
       setup([newborn]);

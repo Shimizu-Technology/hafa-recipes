@@ -304,3 +304,16 @@ describe("undoing an End that something else was built on", () => {
     vi.useRealTimers();
   });
 });
+
+it("undoing an End leaves alone a change queued before it, even one with the same end time", async () => {
+  vi.useFakeTimers({ now: new Date("2026-10-20T10:00:00.000Z") });
+  const b = account(), open = { ...careWrite("sleep", "baby", {}, new Date("2026-10-20T08:00:00.000Z")), revision: 4, created_at: "", updated_at: "" } as BabyRecord,
+    end = "2026-10-20T10:00:00.000Z";
+  b.state = { ...b.state, records: [open], outbox: [
+    { id: "earlier", generation: 3, type: "save", files: [], record: { ...open, body: "Contact nap", data: { end_at: end } } },
+    { id: "end", generation: 3, type: "save", files: [], record: { ...open, data: { end_at: end } }, sleep_end: true, hold_until: new Date(Date.now() + 8500).toISOString() },
+  ] };
+  expect(await takeBack(b, ["end"])).toBe(true);
+  expect((b.state.outbox[0] as Extract<Mutation, { type: "save" }>).record.data.end_at).toBe(end);
+  vi.useRealTimers();
+});
