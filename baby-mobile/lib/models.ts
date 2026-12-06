@@ -513,15 +513,23 @@ export type Mutation = {
       base?: SaveBase;
       /** A category chosen on the share sheet, filed once this lands. Best effort: it's saved either way. */
       file_into?: string;
-      /** Waiting to try again after the service said not yet. */
+      /** Waiting to try again after the service said not yet, or held on this phone while Undo shows. */
       hold_until?: string;
       attempts?: number;
       error?: string;
       conflict?: boolean;
+      /** Ends a running sleep, setting only `end_at`. If the other phone ended it first, theirs stands (`sleepEndRefused`). */
+      sleep_end?: boolean;
+      /** A held change whose request has begun, so the API may have it and Undo can no longer take it back. */
+      sent?: boolean;
     }
   | { id: string; generation: number; type: "delete"; record: BabyRecord; hold_until?: string; attempts?: number; error?: string; conflict?: boolean;
       /** Its request has begun, so the API may have it and Undo can no longer take it back. */
-      sent?: boolean }
+      sent?: boolean;
+      /** What it deleted, in words ("Diaper"), so Undo can be offered again after a relaunch inside its window. */
+      label?: string;
+      /** The other phone changed this log first. While it's a conflict the log shows again, and she's asked whether to still delete it. */
+      changed_elsewhere?: boolean }
   | {
       /** "All future" from a later date. One change, so the series can't end unless the next one starts. The id is the new event's, which makes a retry the same split. */
       id: string;

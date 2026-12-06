@@ -15,6 +15,7 @@ import { AccountGate } from "@/components/account-gate";
 import { SpaceBoundary } from "@/components/space-boundary";
 import { NotificationResponseHandler } from "@/components/notification-response-handler";
 import { NewsRunner } from "../components/news-runner";
+import { HeldDeletes } from "../components/record-menu";
 import { ShareSessionGuard } from "@/lib/use-share-session";
 import { StockShareBoundary } from "@/components/stock-share-boundary";
 import { ShareCapture } from "@/components/share-capture";
@@ -90,6 +91,7 @@ function Routes() {
           <SpaceBoundary><NativeHeaderContext.Provider value={true}>{stack}</NativeHeaderContext.Provider></SpaceBoundary>
           <NotificationResponseHandler />
           <NewsRunner />
+          <HeldDeletes />
         </AccountGate>
       </BabyProvider>
     </SignupGate>

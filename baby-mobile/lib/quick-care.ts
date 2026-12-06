@@ -3,7 +3,9 @@ import type { useBaby } from "./context";
 import type { BabyRecord, Child, DeviceState, Kind, Mutation, RecordData, RecordWrite, SessionAction } from "./models";
 import { kindName } from "./models";
 import { newestFirst } from "./feed-reducer";
-import { addMutation, heldUntil, pendingRecords, withoutBirth, withoutChain } from "./outbox";
+import { addMutation, heldUntil, pendingRecords, withoutBirth, withoutQueued } from "./outbox";
+import { isCare } from "./care-format";
+import { moreKinds } from "./trackers";
 
 type Account = Pick<ReturnType<typeof useBaby>, "commit" | "queue" | "state" | "sync">;
 
@@ -59,40 +61,65 @@ export async function logCare(b: Account, record: RecordWrite, alongside?: (stat
   return undoSaved(b, record, undone);
 }
 
-/** Change a saved entry's data (for example finishing a sleep) and return the undo that restores it. */
-export async function updateCare(b: Account, record: BabyRecord, data: RecordData, alongside?: (state: DeviceState) => DeviceState, undone?: (state: DeviceState) => DeviceState) {
-  const generation = b.state.bootstrap!.generation,
-    id = Crypto.randomUUID(),
-    change: Mutation = { id: Crypto.randomUUID(), generation, type: "save", record: { ...record, data }, files: [] };
-  if (alongside) await queueLatest(b, () => change, alongside);
-  else await b.queue(change);
-  return () =>
-    queueLatest(b, (state) => ({
-      id,
-      generation,
-      type: "save",
-      record: { ...record, data: record.data, revision: currentRevision(state, record.id, record.revision) },
-      files: [],
-    }), undone);
+/**
+ * End a running sleep: the same save as any change to it, with only `end_at` set, so when it began never moves. It waits
+ * on this phone as long as Undo is offered, so Undo takes it back from the queue and nothing ever queues behind it.
+ */
+export async function endSleep(b: Account, record: BabyRecord, endAt: string, hold: number) {
+  const id = Crypto.randomUUID();
+  await b.queue({ id, generation: b.state.bootstrap!.generation, type: "save", record: { ...record, data: { ...record.data, end_at: endAt } }, files: [],
+    sleep_end: true, hold_until: new Date(Date.now() + hold).toISOString() });
+  return id;
 }
 
 /**
- * Delete a log, held on this phone while Undo is offered, whether or not it has synced. The sync loop leaves a held
- * change alone and marks a delete sent before its request begins, so until then nothing has reached the API and Undo
- * only takes the delete out of the queue: the entry is back exactly as it was, with anything still queued for it.
+ * Take back held changes, all or none. The sync loop leaves a held change alone and marks it sent before its request
+ * begins, so one that's still held and unsent has reached nobody. False once any has gone, been refused, or been replaced
+ * by the other phone's.
  */
-export async function removeCare(b: Account, record: BabyRecord, hold: number) {
-  const id = Crypto.randomUUID();
-  await b.queue({ id, generation: b.state.bootstrap!.generation, type: "delete", record, hold_until: new Date(Date.now() + hold).toISOString() });
-  return async () => {
-    let undone = false;
-    await b.commit((state) => {
+export async function takeBack(b: Pick<Account, "commit">, ids: readonly string[]) {
+  let taken = false;
+  await b.commit((state) => {
+    taken = ids.every((id) => {
       const queued = state.outbox.find((m) => m.id === id);
-      undone = queued?.type === "delete" && !queued.sent && !!heldUntil(queued);
-      return undone ? withoutChain(state, queued!) : state;
+      return (queued?.type === "save" || queued?.type === "delete") && !queued.sent && !queued.conflict && !queued.error && !!heldUntil(queued);
     });
-    if (!undone) throw Error("This entry was already deleted.");
-  };
+    return taken ? withoutQueued(state, ids) : state;
+  });
+  return taken;
+}
+
+/** A feed, diaper, sleep or other log. Deleting one goes at once, with Undo, as logging it did. */
+export const undoableDelete = (record: Pick<BabyRecord, "kind">) => isCare(record.kind) || moreKinds.includes(record.kind);
+
+/** Undo for a held delete, the same before and after a relaunch: the entry is back exactly as it was. */
+export async function undoDelete(b: Pick<Account, "commit">, id: string) {
+  if (!(await takeBack(b, [id]))) throw Error("This entry was already deleted.");
+}
+
+/**
+ * Delete a log, held on this phone while Undo is offered, whether or not it has synced. Until the hold ends nothing has
+ * reached the API, so Undo only takes the delete out of the queue, with anything still queued for the entry left as it was.
+ * `label` names it, so a relaunch inside the window can offer Undo again.
+ */
+export async function removeCare(b: Account, record: BabyRecord, hold: number, label?: string, id = Crypto.randomUUID()) {
+  await b.queue({ id, generation: b.state.bootstrap!.generation, type: "delete", record, hold_until: new Date(Date.now() + hold).toISOString(), ...(label ? { label } : {}) });
+  return () => undoDelete(b, id);
+}
+
+/** "Still delete?", answered Delete: it goes again at the revision this phone has now, which is the other phone's. */
+export async function deleteAnyway(b: Pick<Account, "commit" | "sync">, id: string) {
+  await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => {
+    if (m.id !== id || m.type !== "delete") return m;
+    const { error: _, conflict: __, changed_elsewhere: ___, attempts: ____, sent: _____, ...rest } = m;
+    return { ...rest, record: state.records.find((row) => row.id === m.record.id) ?? m.record };
+  }) }));
+  void b.sync();
+}
+
+/** "Still delete?", answered Keep: the delete is forgotten and the other phone's version stays. */
+export function keepChanged(b: Pick<Account, "commit">, id: string) {
+  return b.commit((state) => withoutQueued(state, [id]));
 }
 
 /**

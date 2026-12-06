@@ -4,6 +4,7 @@ import { useFocusEffect } from "expo-router";
 import { useBaby } from "./context";
 import { otherDays } from "./care-days";
 import { spacesLive } from "./spaces";
+import { askingAgain } from "./outbox";
 import type { CareDay } from "./tracker";
 
 export const summaryPollMs = 15_000;
@@ -51,11 +52,12 @@ export function useOtherDays(childId: string | null, from: string, to: string) {
 
 /**
  * Everything deleted while this screen has been up. A delete leaves the queue before the next answer comes back, and its
- * dot goes with it. One taken back with Undo leaves the queue too, but its entry is still here, so its dot stays.
+ * dot goes with it. One taken back with Undo leaves the queue too, but its entry is still here, so its dot stays, as it does
+ * while she's asked whether to still delete a log the other phone changed.
  */
 export function useDeleted() {
   const b = useBaby(), gone = useRef(new Set<string>()), deleting = new Set<string>();
-  for (const change of b.state.outbox) if (change.type === "delete") { gone.current.add(change.record.id); deleting.add(change.record.id); }
+  for (const change of b.state.outbox) if (change.type === "delete" && !askingAgain(change)) { gone.current.add(change.record.id); deleting.add(change.record.id); }
   for (const row of b.state.records) if (gone.current.has(row.id) && !deleting.has(row.id)) gone.current.delete(row.id);
   return gone.current;
 }

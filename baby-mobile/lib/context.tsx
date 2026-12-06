@@ -15,6 +15,7 @@ import * as Crypto from "expo-crypto";
 import NetInfo from "@react-native-community/netinfo";
 import { configuration } from "./config";
 import { ApiError, MovedError, createBabyApi, type BabyApi } from "./api";
+import { undoableDelete } from "./quick-care";
 import { createVault, storageKey, type SecretStorage } from "./vault";
 import { createDeviceVault } from "./device-vault";
 import {
@@ -79,6 +80,8 @@ import {
   withSettled,
   withoutBirth,
   withoutChain,
+  withDeleteQuestion,
+  sleepEndRefused,
 } from "./outbox";
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
@@ -429,6 +432,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
       rerun.current = true;
     } catch { /* The next pass carries on from the saved cursor. */ }
   }
+  /** A row as the API has it now, or null once it's gone. Anything else it says goes to the caller, as the change's own failure. */
+  const readRow = (id: string) => api.record(id).catch((failure) => {
+    if (failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && failure.status === 404) return null;
+    throw failure;
+  });
   async function sync() {
     // A change queued mid-sync (for example Undo right after a quick log) runs on the next pass.
     if (busy.current) rerun.current = true;
@@ -513,7 +521,19 @@ export function BabyProvider({ children }: PropsWithChildren) {
               return { ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "delete" ? { ...m, sent: true } : m)) };
             });
             if (!taken) continue;
-            await api.remove(next.record, fenceOf(next));
+            try { await api.remove(next.record, fenceOf(next)); }
+            catch (failure) {
+              if (!(failure instanceof ApiError) || failure.local || failure instanceof MovedError || !current() || ![404, 409].includes(failure.status)) throw failure;
+              // Gone already counts as done: a lost response, or the other phone deleted it too. A log the other phone
+              // changed shows again with their change, and she's asked where she deleted it whether to still delete it.
+              const server = failure.status === 404 || !undoableDelete(next.record) ? null : await readRow(next.record.id);
+              if (!current() || reauthenticating.current) return;
+              if (failure.status === 409 && !undoableDelete(next.record)) throw failure;
+              if (server) {
+                await commit((s) => withDeleteQuestion(s, next, server));
+                continue;
+              }
+            }
           } else if (next.type === "child_birth") {
             const server = serverChildren.find((child) => child.id === next.child_id), step = birthStep(server, next);
             if (step === "gone" || step === "different") {
@@ -655,9 +675,28 @@ export function BabyProvider({ children }: PropsWithChildren) {
                     : {}),
                 },
               };
+              if (next.sleep_end) {
+                // As for a delete: once the request begins the API may have it, and Undo sees this before it can take it back.
+                let taken = false;
+                await commit((s) => {
+                  taken = s.outbox.some((m) => m.id === next.id);
+                  return { ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "save" ? { ...m, sent: true } : m)) };
+                });
+                if (!taken) continue;
+              }
               try {
                 result = await api.save(feedEdit(value), fenceOf(next));
               } catch (failure) {
+                if (next.sleep_end && failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && failure.status === 409 && current()) {
+                  // Unread, it tries again later rather than waiting in Sync.
+                  const server = await readRow(next.record.id).catch(() => undefined);
+                  if (!current() || reauthenticating.current) return;
+                  await commit((s) => server === undefined
+                    ? { ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "save" ? { ...retryLater(m), sent: false } : m)) }
+                    : sleepEndRefused(s, next, server));
+                  rerun.current = true;
+                  continue;
+                }
                 if (next.record.kind !== "diaper" || !next.record.revision || files.length ||
                     !(failure instanceof ApiError) || failure instanceof MovedError ||
                     failure.local || failure.reason || failure.status !== 409 || !current() || reauthenticating.current) throw failure;

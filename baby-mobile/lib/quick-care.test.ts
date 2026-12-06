@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, pumpStart, pumpStep, removeCare, stepAmount, updateCare } from "./quick-care";
-import { advancePending, pendingRecords } from "./outbox";
+import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, deleteAnyway, endSleep, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
+import { advancePending, pendingRecords, withDeleteQuestion } from "./outbox";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 
 function account() {
@@ -28,15 +28,34 @@ it("cancels an unsynced one-tap log locally through ordered outbox changes", asy
   expect((advancePending(b.state.outbox[1], saved, server) as Extract<Mutation, { type: "delete" }>).record.revision).toBe(1);
 });
 
-it("restores an open sleep when finishing it is undone", async () => {
+it("ends a sleep with only end_at, held while Undo shows, and Undo takes it back before it goes", async () => {
+  vi.useFakeTimers({ now: new Date("2026-10-20T10:00:00.000Z") });
   const b = account(),
-    open = { ...careWrite("sleep", "baby", {}), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
+    open = { ...careWrite("sleep", "baby", {}, new Date("2026-10-20T08:00:00.000Z")), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
   b.state = { ...b.state, records: [open] };
-  const undo = await updateCare(b, open, { end_at: "2026-10-20T10:00:00.000Z" });
-  expect(pendingRecords(b.state)[0].data.end_at).toBe("2026-10-20T10:00:00.000Z");
-  await undo();
-  expect(pendingRecords(b.state)[0].data.end_at).toBeUndefined();
-  expect(b.state.outbox.every((m) => m.generation === 3)).toBe(true);
+  const id = await endSleep(b, open, "2026-10-20T10:00:00.000Z", 6500);
+  expect(b.state.outbox[0]).toMatchObject({ id, type: "save", sleep_end: true, hold_until: "2026-10-20T10:00:06.500Z", generation: 3,
+    record: { revision: 4, occurred_at: "2026-10-20T08:00:00.000Z", data: { end_at: "2026-10-20T10:00:00.000Z" } } });
+  expect(await takeBack(b, [id])).toBe(true);
+  expect(b.state.outbox).toEqual([]);
+  expect(pendingRecords(b.state)[0]).toEqual(open);
+  vi.useRealTimers();
+});
+
+it("won't take back an End once it's sent, refused, or the other phone's end stood instead, and queues nothing behind it", async () => {
+  const b = account(), open = { ...careWrite("sleep", "baby", {}), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
+  b.state = { ...b.state, records: [open] };
+  const id = await endSleep(b, open, "2026-10-20T10:00:00.000Z", 6500);
+  for (const change of [{ sent: true }, { conflict: true, error: "Changed" }]) {
+    const before = b.state.outbox;
+    b.state = { ...b.state, outbox: before.map((m) => ({ ...m, ...change })) };
+    expect(await takeBack(b, [id])).toBe(false);
+    expect(b.state.outbox).toHaveLength(1);
+    b.state = { ...b.state, outbox: before };
+  }
+  b.state = { ...b.state, outbox: [] };
+  expect(await takeBack(b, [id])).toBe(false);
+  expect(b.state.outbox).toEqual([]);
 });
 
 it("removes an already-synced log at the revision the server returned", async () => {
@@ -49,18 +68,6 @@ it("removes an already-synced log at the revision the server returned", async ()
   const removed = b.state.outbox[0] as Extract<Mutation, { type: "delete" }>;
   expect(removed.type).toBe("delete");
   expect(removed.record.revision).toBe(1);
-});
-
-it("restores a synced sleep at its newest revision", async () => {
-  const b = account(),
-    open = { ...careWrite("sleep", "baby", {}), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
-  b.state = { ...b.state, records: [open] };
-  const undo = await updateCare(b, open, { end_at: "2026-10-20T10:00:00.000Z" });
-  b.state = { ...b.state, outbox: [], records: [{ ...open, revision: 5, data: { end_at: "2026-10-20T10:00:00.000Z" } }] };
-  await undo();
-  const restored = b.state.outbox[0] as Extract<Mutation, { type: "save" }>;
-  expect(restored.record.revision).toBe(5);
-  expect(restored.record.data.end_at).toBeUndefined();
 });
 
 it("applies an alongside change in the same write as the save, or neither", async () => {
@@ -165,5 +172,37 @@ describe("deleting a log with Undo", () => {
     await expect(late()).rejects.toThrow("already deleted");
     expect(deletes(b.state)).toHaveLength(1);
     vi.useRealTimers();
+  });
+});
+
+describe("Still delete? after the other phone changed a log", () => {
+  const theirs = (row: BabyRecord) => ({ ...row, revision: 6, body: "Changed on the other phone" });
+  async function asked() {
+    const b = account(), row = { ...careWrite("diaper", "baby", { type: "wet" }), revision: 5, created_at: "", updated_at: "" } as BabyRecord;
+    b.state = { ...b.state, records: [row] };
+    await removeCare(b, row, 6500, "Diaper");
+    const change = b.state.outbox[0] as Extract<Mutation, { type: "delete" }>;
+    b.state = withDeleteQuestion({ ...b.state, outbox: [{ ...change, sent: true }] }, change, theirs(row));
+    return { b, row, change };
+  }
+  it("shows the log again with their change while it asks", async () => {
+    const { b, row } = await asked();
+    expect(pendingRecords(b.state)).toEqual([theirs(row)]);
+    expect(b.state.outbox[0]).toMatchObject({ conflict: true, changed_elsewhere: true, sent: false, error: "Changed on the other phone. Still delete?" });
+    expect((b.state.outbox[0] as Extract<Mutation, { type: "delete" }>).hold_until).toBeUndefined();
+  });
+  it("Delete sends it again at their revision", async () => {
+    const { b, change } = await asked();
+    await deleteAnyway(b, change.id);
+    expect(b.state.outbox).toEqual([expect.objectContaining({ id: change.id, type: "delete", record: expect.objectContaining({ revision: 6 }) })]);
+    expect(b.state.outbox[0]).not.toHaveProperty("conflict");
+    expect(b.state.outbox[0]).not.toHaveProperty("error");
+    expect(pendingRecords(b.state)).toEqual([]);
+  });
+  it("Keep forgets the delete and keeps their version", async () => {
+    const { b, row } = await asked();
+    await keepChanged(b, b.state.outbox[0].id);
+    expect(b.state.outbox).toEqual([]);
+    expect(pendingRecords(b.state)).toEqual([theirs(row)]);
   });
 });

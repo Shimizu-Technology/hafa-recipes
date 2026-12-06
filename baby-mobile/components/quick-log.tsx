@@ -7,7 +7,7 @@ import { pendingRecords } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
-import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, stepAmount, updateCare, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, endSleep, logCare, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, finishFeed, startFeed, switchFeed, undoShown } from "@/lib/running-feed";
@@ -484,10 +484,11 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     if (!openSleep) return;
     // A sleep can't end before it began, even if the chosen time says so.
     const ending = openSleeps.map((row) => ({ row, data: { ...row.data, end_at: new Date(Math.max(time.getTime(), new Date(row.occurred_at).getTime())).toISOString() } }));
-    return save(ending.length > 1 ? `${ending.length} sleeps ended` : careSummary("sleep", ending[0].data, openSleep.occurred_at), async () => {
-      const undos: (() => Promise<unknown>)[] = [];
-      for (const { row, data } of ending) undos.push(await updateCare(b, row, data));
-      return async () => { for (const undo of undos) await undo(); };
+    // Held while Undo shows, like a feed's Done, so Undo only takes it back. Once the other phone's end has stood instead, there's nothing to undo.
+    return heldTap(ending.length > 1 ? `${ending.length} sleeps ended` : careSummary("sleep", ending[0].data, openSleep.occurred_at), async (hold) => {
+      const ids: string[] = [];
+      for (const { row, data } of ending) ids.push(await endSleep(b, row, data.end_at, hold));
+      return async () => { if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker."); };
     });
   }
   function sleep() {

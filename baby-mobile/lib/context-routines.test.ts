@@ -88,7 +88,7 @@ import { unavailableMessage } from "./spaces";
 import { clearFiles, uploadFile, removeLocal } from "./files";
 import { runningFeed } from "./feed-reducer";
 import { switchFeed } from "./running-feed";
-import { removeCare } from "./quick-care";
+import { deleteAnyway, endSleep, keepChanged, removeCare, takeBack, undoDelete } from "./quick-care";
 import { reminderNotificationData } from "./notification-route";
 import { routineSchedule } from "./routine-report";
 let baby!: ReturnType<typeof useBaby>, renderer: ReactTestRenderer | undefined;
@@ -525,6 +525,148 @@ describe("a deleted log's Undo window in the sync loop", () => {
     await flush();
     expect(baby.state.outbox).toEqual([]);
     expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+});
+describe("a deleted log that the API answers awkwardly", () => {
+  const row = { ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { type: "wet" } }), revision: 3, space_id: undefined },
+    theirs = { ...row, revision: 4, data: { type: "both" } },
+    flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
+    deleted = async () => { await act(async () => { await removeCare(baby, row, 6500, "Diaper"); await settle(); }); await act(async () => { await vi.advanceTimersByTimeAsync(6600); await settle(); }); };
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap, records: [row] } as DeviceState;
+  });
+  it("counts a 404 on a retry after a lost response as deleted, and drops the row", async () => {
+    let calls = 0;
+    mock.api.remove = vi.fn(async () => { if (!calls++) throw new ApiError("Lost", 0); throw new ApiError("Not found", 404); });
+    await mount(); await flush();
+    await deleted();
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(baby.state.outbox).toHaveLength(1);
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(mock.api.remove).toHaveBeenCalledTimes(2);
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+  it("shows a log the other phone changed again, asks, and Delete sends it again at their revision", async () => {
+    let calls = 0;
+    mock.api.remove = vi.fn(async () => { if (!calls++) throw new ApiError("Changed", 409); });
+    mock.api.record = vi.fn(async () => theirs);
+    await mount(); await flush();
+    await deleted();
+    expect(mock.api.record).toHaveBeenCalledWith("diaper");
+    expect(baby.records.find((r) => r.id === "diaper")).toEqual(theirs);
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ type: "delete", conflict: true, changed_elsewhere: true, error: "Changed on the other phone. Still delete?" })]);
+    // It waits for her answer rather than going again by itself.
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); await baby.sync(); await settle(); });
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    await act(async () => { await deleteAnyway(baby, baby.state.outbox[0].id); await settle(); });
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(mock.api.remove).toHaveBeenCalledTimes(2);
+    expect((mock.api.remove.mock.calls[1] as any)[0]).toMatchObject({ id: "diaper", revision: 4 });
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+  it("Keep leaves the other phone's change and sends nothing", async () => {
+    mock.api.remove = vi.fn(async () => { throw new ApiError("Changed", 409); });
+    mock.api.record = vi.fn(async () => theirs);
+    await mount(); await flush();
+    await deleted();
+    await act(async () => { await keepChanged(baby, baby.state.outbox[0].id); await settle(); });
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(mock.api.remove).toHaveBeenCalledOnce();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toEqual(theirs);
+  });
+  it("treats a 409 as deleted when reading it says it's gone", async () => {
+    mock.api.remove = vi.fn(async () => { throw new ApiError("Changed", 409); });
+    mock.api.record = vi.fn(async () => { throw new ApiError("Not found", 404); });
+    await mount(); await flush();
+    await deleted();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+  it("after a relaunch inside the window, still holds the delete and Undo works as before", async () => {
+    await mount(); await flush();
+    const id = "held-delete";
+    await act(async () => { await removeCare(baby, row, 6500, "Diaper", id); await settle(); });
+    const kept = baby.state;
+    await act(async () => { renderer!.unmount(); });
+    mock.saved = kept;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await mount(); await flush();
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ id, type: "delete", label: "Diaper" })]);
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    await act(async () => { await undoDelete(baby, id); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); await baby.sync(); await settle(); });
+    expect(mock.api.remove).not.toHaveBeenCalled();
+    expect(baby.records.find((r) => r.id === "diaper")).toEqual(row);
+  });
+});
+describe("two phones ending the same sleep", () => {
+  const nap = { ...optimisticRecord({ id: "nap", kind: "sleep", title: "Sleep", body: "", child_id: null, occurred_at: "2026-11-04T11:00:00.000Z", data: {} }), revision: 2, space_id: undefined },
+    flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap, records: [nap] } as DeviceState;
+    mock.api.save = vi.fn(async () => { throw new ApiError("Changed", 409); });
+  });
+  const ended = async () => {
+    let id = "";
+    await act(async () => { id = await endSleep(baby, nap, "2026-11-04T12:10:00.000Z", 6500); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(6600); await settle(); });
+    await flush();
+    return id;
+  };
+  it("lets the other phone's end stand: adopts it, drops this End, and leaves nothing to undo or queue behind", async () => {
+    const theirs = { ...nap, revision: 3, data: { end_at: "2026-11-04T12:05:00.000Z" } };
+    mock.api.record = vi.fn(async () => theirs);
+    await mount(); await flush();
+    const id = await ended();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "nap")).toEqual(theirs);
+    let taken = true;
+    await act(async () => { taken = await takeBack(baby, [id]); });
+    expect(taken).toBe(false);
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("sends the End again on a version changed some other way, keeping their start and only setting end_at", async () => {
+    const theirs = { ...nap, revision: 3, occurred_at: "2026-11-04T11:05:00.000Z", body: "Contact nap" };
+    let calls = 0;
+    mock.api.save = vi.fn(async (r: any) => { if (!calls++) throw new ApiError("Changed", 409); return { ...r, revision: r.revision + 1 }; });
+    mock.api.record = vi.fn(async () => theirs);
+    await mount(); await flush();
+    await ended();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(mock.api.save).toHaveBeenCalledTimes(2);
+    expect((mock.api.save.mock.calls[1] as any)[0]).toMatchObject({ id: "nap", revision: 3, occurred_at: "2026-11-04T11:05:00.000Z", body: "Contact nap", data: { end_at: "2026-11-04T12:10:00.000Z" } });
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "nap")?.data.end_at).toBe("2026-11-04T12:10:00.000Z");
+  });
+  it("tries the End again later when the row can't be read just then, rather than leaving it for Sync", async () => {
+    const theirs = { ...nap, revision: 3, data: { end_at: "2026-11-04T12:05:00.000Z" } };
+    let reads = 0;
+    mock.api.record = vi.fn(async () => { if (!reads++) throw new ApiError("Down", 503); return theirs; });
+    await mount(); await flush();
+    await ended();
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ type: "save", sleep_end: true, sent: false, attempts: 1 })]);
+    expect((baby.state.outbox[0] as any).error).toBeUndefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); await baby.sync(); await settle(); });
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "nap")).toEqual(theirs);
+  });
+  it("Undo inside the window takes the End back before anything is sent", async () => {
+    await mount(); await flush();
+    let id = "";
+    await act(async () => { id = await endSleep(baby, nap, "2026-11-04T12:10:00.000Z", 6500); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); await settle(); });
+    let taken = false;
+    await act(async () => { taken = await takeBack(baby, [id]); });
+    expect(taken).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); await baby.sync(); await settle(); });
+    expect(mock.api.save).not.toHaveBeenCalled();
+    expect(baby.records.find((r) => r.id === "nap")).toEqual(nap);
   });
 });
 describe("feed actions in the sync loop", () => {

@@ -30,7 +30,7 @@ export function pendingRecords(state: DeviceState) {
         const prior = rows.find((r) => r.id === record.id);
         rows = replaceRecord(rows, { ...record, revision: record.revision ?? 0, created_at: prior?.created_at ?? record.occurred_at, updated_at: record.occurred_at, ...(change.space_id ? { space_id: change.space_id } : {}) });
       }
-    } else if (change.type === "delete") rows = rows.filter((r) => r.id !== change.record.id);
+    } else if (change.type === "delete" && !askingAgain(change)) rows = rows.filter((r) => r.id !== change.record.id);
     else if (change.type === "feed_action")
       rows = rows.map((r) => (r.id === change.record_id ? withRecordAction(r, change.action) : r));
     else if (change.type === "session_action")
@@ -632,6 +632,31 @@ export function mutationRecordIds(change: Mutation) {
   if (change.type === "event_split") return [change.series.id, change.event.id];
   const id = mutationRecordId(change);
   return id ? [id] : [];
+}
+/** A log's delete the other phone got to first: it shows again until she says whether to still delete it. */
+export const askingAgain = (change: Mutation) => change.type === "delete" && !!change.changed_elsewhere && !!change.conflict;
+export const changedElsewhereMessage = "Changed on the other phone. Still delete?";
+/** A delete refused because the log changed since: the other phone's version shows again, and the delete waits for her answer. */
+export function withDeleteQuestion(state: DeviceState, change: Extract<Mutation, { type: "delete" }>, server: BabyRecord): DeviceState {
+  return { ...state, records: replaceRecord(state.records, server),
+    outbox: state.outbox.map((m) => (m.id === change.id && m.type === "delete" ? { ...m, sent: false, hold_until: undefined, conflict: true, changed_elsewhere: true, error: changedElsewhereMessage } : m)) };
+}
+/**
+ * A sleep's End refused because the row changed since. Gone: nothing to end. Ended on the other phone: theirs stands, and
+ * this End is dropped with nothing left to undo. Changed some other way: the End goes again on that version, so only
+ * `end_at` changes and when it began stays theirs.
+ */
+export function sleepEndRefused(state: DeviceState, change: Extract<Mutation, { type: "save" }>, server: BabyRecord | null): DeviceState {
+  const id = change.record.id;
+  if (!server || server.data.end_at) return withSettled({ ...state, records: server ? replaceRecord(state.records, server) : state.records.filter((r) => r.id !== id),
+    outbox: state.outbox.filter((m) => m.id !== change.id) }, change.id, { discarded: true });
+  const end_at = new Date(Math.max(Date.parse(change.record.data.end_at!), Date.parse(server.occurred_at))).toISOString();
+  return { ...state, records: replaceRecord(state.records, server),
+    outbox: state.outbox.map((m) => (m.id === change.id && m.type === "save" ? { ...m, sent: false, record: { ...server, data: { ...server.data, end_at } } } : m)) };
+}
+/** Take queued changes off this phone, all together, with nothing after them. Undo and Keep use it, so they can't take her later changes too. */
+export function withoutQueued(state: DeviceState, ids: readonly string[]): DeviceState {
+  return ids.reduce((next, id) => withSettled(next, id, { discarded: true }), { ...state, outbox: state.outbox.filter((m) => !ids.includes(m.id)) });
 }
 /** Still inside its Undo window; the sync loop comes back for it. */
 export function heldUntil(change: Mutation, now = Date.now()) {

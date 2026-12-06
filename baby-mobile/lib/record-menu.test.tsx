@@ -7,7 +7,7 @@ import { pendingRecords } from "./outbox";
 const scope = vi.hoisted(() => ({ account: null as any, reader: false, toast: vi.fn(), alert: vi.fn(), back: vi.fn() }));
 vi.mock("react-native", () => ({
   Alert: { alert: (...args: unknown[]) => scope.alert(...args) },
-  Platform: { OS: "ios" }, Share: { share: vi.fn() },
+  Platform: { OS: "ios" }, Share: { share: vi.fn() }, View: "View",
   AccessibilityInfo: { isScreenReaderEnabled: async () => scope.reader },
 }));
 vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { back: () => scope.back(), push: vi.fn() } }));
@@ -16,10 +16,12 @@ vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
-vi.mock("@/components/ui", () => ({ useToast: () => scope.toast }));
+vi.mock("@/components/ui", () => ({ useToast: () => scope.toast, Button: "Button", Card: "Card", Copy: "Copy" }));
 vi.mock("@/components/tab-stack", () => ({ headerActions: () => ({}) }));
 vi.mock("../components/detail-chrome", () => ({ MenuButton: () => null, ActionSheet: "ActionSheet" }));
-import { RecordMenu, undoableDelete } from "../components/record-menu";
+import { DeleteQuestions, HeldDeletes, RecordMenu } from "../components/record-menu";
+import { withDeleteQuestion } from "./outbox";
+import { undoableDelete } from "./quick-care";
 
 const start = new Date("2026-11-04T17:00:00.000Z");
 let renderer: ReactTestRenderer | undefined;
@@ -78,4 +80,48 @@ it("still asks first before deleting a journal entry or a saved post", async () 
   expect(b.state.outbox).toEqual([]);
   expect(["feeding", "sleep", "diaper", "medicine", "temperature"].every((kind) => undoableDelete({ kind: kind as BabyRecord["kind"] }))).toBe(true);
   expect(["journal", "source", "contraction"].some((kind) => undoableDelete({ kind: kind as BabyRecord["kind"] }))).toBe(false);
+});
+
+it("after a relaunch, offers Undo again for the rest of a held delete's time, and Undo puts the log back", async () => {
+  const b = setup([row("diaper")]);
+  const held = (id: string, until: number, extra = {}) => ({ id, generation: 2, type: "delete", record: row("diaper"), label: "Diaper", hold_until: new Date(until).toISOString(), ...extra }) as Mutation;
+  b.state = { ...b.state, outbox: [held("old", start.getTime() + 300), held("sent", start.getTime() + 4000, { sent: true }), held("nap", start.getTime() + 4000)] };
+  await act(async () => { renderer = create(<HeldDeletes />); });
+  expect(scope.toast).toHaveBeenCalledOnce();
+  const [message, action] = scope.toast.mock.calls[0];
+  expect(message).toBe("Diaper deleted.");
+  expect(action).toMatchObject({ label: "Undo", until: start.getTime() + 3500 });
+  await act(async () => { await action.onPress(); });
+  expect(b.state.outbox.map((m: Mutation) => m.id)).toEqual(["old", "sent"]);
+  expect(scope.toast).toHaveBeenLastCalledWith("Undone.");
+});
+
+it("offers nothing after a relaunch once the window has passed", async () => {
+  const b = setup([row("diaper")]);
+  b.state = { ...b.state, outbox: [{ id: "late", generation: 2, type: "delete", record: row("diaper"), label: "Diaper", hold_until: new Date(start.getTime() + 400).toISOString() }] };
+  await act(async () => { renderer = create(<HeldDeletes />); });
+  expect(scope.toast).not.toHaveBeenCalled();
+});
+
+it("asks Still delete? where she deleted the log, on Today and on its page, with Delete and Keep", async () => {
+  const b = setup([row("diaper")]), theirs = { ...row("diaper"), revision: 3, data: { type: "both" } } as BabyRecord,
+    change = { id: "gone", generation: 2, type: "delete", record: row("diaper"), label: "Diaper" } as Extract<Mutation, { type: "delete" }>;
+  b.state = withDeleteQuestion({ ...b.state, outbox: [change] }, change, theirs);
+  await act(async () => { renderer = create(<DeleteQuestions />); });
+  const copy = () => renderer!.root.findAllByType("Copy" as React.ElementType).map((n) => n.props.children);
+  expect(copy()).toEqual([expect.stringMatching(/^Diaper at 3:00.AM changed on the other phone\. Still delete\?$/)]);
+  await act(async () => { renderer!.update(<DeleteQuestions recordId="diaper" />); });
+  expect(copy()).toEqual(["Changed on the other phone. Still delete?"]);
+  await act(async () => { renderer!.update(<DeleteQuestions recordId="other" />); });
+  expect(copy()).toEqual([]);
+  await act(async () => { renderer!.update(<DeleteQuestions recordId="diaper" />); });
+  const button = (title: string) => renderer!.root.findAllByType("Button" as React.ElementType).find((n) => n.props.title === title)!;
+  await act(async () => { button("Delete").props.onPress(); });
+  expect(b.state.outbox).toEqual([expect.objectContaining({ id: "gone", record: expect.objectContaining({ revision: 3 }) })]);
+  expect(b.sync).toHaveBeenCalled();
+  b.state = withDeleteQuestion(b.state, change, theirs);
+  await act(async () => { renderer!.update(<DeleteQuestions recordId="diaper" />); });
+  await act(async () => { button("Keep").props.onPress(); });
+  expect(b.state.outbox).toEqual([]);
+  expect(pendingRecords(b.state)).toEqual([theirs]);
 });

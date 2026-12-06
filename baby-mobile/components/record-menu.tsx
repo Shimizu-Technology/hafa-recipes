@@ -1,17 +1,16 @@
-import { useState } from "react";
-import { AccessibilityInfo, Alert, Platform, Share } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Alert, Platform, Share, View } from "react-native";
 import { Stack, router } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
-import { messageFor, type BabyRecord } from "@/lib/models";
-import { replaceRecord } from "@/lib/outbox";
-import { isCare } from "../lib/care-format";
-import { moreKinds } from "../lib/more-logs";
-import { removeCare } from "../lib/quick-care";
-import { undoShown, undoWindow } from "../lib/running-feed";
+import { kindName, messageFor, type BabyRecord } from "@/lib/models";
+import { askingAgain, changedElsewhereMessage, heldUntil, replaceRecord } from "@/lib/outbox";
+import { friendlyTime } from "../lib/care-format";
+import { deleteAnyway, keepChanged, removeCare, undoableDelete, undoDelete } from "../lib/quick-care";
+import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { sourceTitle } from "../lib/source-title";
 import { CategoryPicker } from "@/components/category-picker";
-import { useToast } from "@/components/ui";
+import { Button, Card, Copy, useToast } from "@/components/ui";
 import { headerActions } from "@/components/tab-stack";
 import { ActionSheet, MenuButton, type MenuAction } from "./detail-chrome";
 
@@ -41,8 +40,45 @@ export function recordMenuKeys(record: BabyRecord): ("category" | "edit" | "shar
   ];
 }
 
-/** A feed, diaper, sleep or other log. Deleting one goes at once, with Undo, as logging it did. */
-export const undoableDelete = (record: Pick<BabyRecord, "kind">) => isCare(record.kind) || moreKinds.includes(record.kind);
+/** What a deleted log's toast offers, now or after a relaunch: Undo, for as long as the delete is held. */
+function undoToast(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, label: string, id: string, until: number) {
+  toast(`${label} deleted.`, { label: "Undo", until, onPress: async () => {
+    try { await undoDelete(b, id); toast("Undone."); } catch (e) { toast(messageFor(e)); }
+  } });
+}
+
+/** After a relaunch, the log deleted just before it still offers Undo, for the rest of its time and the same as before. */
+export function HeldDeletes() {
+  const b = useBaby(), toast = useToast(), offered = useRef(false);
+  useEffect(() => {
+    if (offered.current) return;
+    offered.current = true;
+    const now = Date.now(), held = b.state.outbox.filter((m) => m.type === "delete" && !!m.label && !m.sent && heldUntil(m, now) - undoGrace > now).at(-1);
+    if (held?.type === "delete") undoToast(b, toast, held.label!, held.id, heldUntil(held, now) - undoGrace);
+  }, []);
+  return null;
+}
+
+/**
+ * A log she deleted that the other phone changed first. It's back with their change, and asks here, where she deleted
+ * it, rather than only in Sync. `recordId` keeps it to that entry's page.
+ */
+export function DeleteQuestions({ recordId }: { recordId?: string }) {
+  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone,
+    asking = b.state.outbox.filter((m) => askingAgain(m) && m.type === "delete" && (!recordId || m.record.id === recordId));
+  return <>{asking.map((m) => {
+    if (m.type !== "delete") return null;
+    const row = b.state.records.find((r) => r.id === m.record.id) ?? m.record, name = m.label ?? kindName[row.kind],
+      answer = (action: () => Promise<unknown>) => void action().catch((e) => toast(messageFor(e)));
+    return <Card key={m.id} style={{ gap: 10, padding: 16 }}>
+      <Copy numeric>{recordId ? changedElsewhereMessage : `${name} at ${friendlyTime(row.occurred_at, undefined, timeZone)} changed on the other phone. Still delete?`}</Copy>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <View style={{ flexGrow: 1 }}><Button variant="destructive" title="Delete" accessibilityLabel={`Still delete ${name}`} onPress={() => answer(() => deleteAnyway(b, m.id))} /></View>
+        <View style={{ flexGrow: 1 }}><Button secondary title="Keep" accessibilityLabel={`Keep ${name} with the other phone's change`} onPress={() => answer(() => keepChanged(b, m.id))} /></View>
+      </View>
+    </Card>;
+  })}</>;
+}
 
 /**
  * An entry's actions, in the ⋯ menu at the top right instead of a pile at the bottom of the page:
@@ -53,12 +89,10 @@ export function RecordMenu({ record, title, onError }: { record: BabyRecord; tit
   async function removeLog() {
     try {
       const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
-        until = Date.now() + undoShown(reader),
-        undo = await removeCare(b, record, undoWindow(reader));
+        until = Date.now() + undoShown(reader), id = Crypto.randomUUID();
+      await removeCare(b, record, undoWindow(reader), title, id);
       router.back();
-      toast(`${title} deleted.`, { label: "Undo", until, onPress: async () => {
-        try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
-      } });
+      undoToast(b, toast, title, id, until);
     } catch (e) { onError(messageFor(e)); }
   }
   function remove() {
