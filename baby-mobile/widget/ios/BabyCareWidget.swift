@@ -1,0 +1,302 @@
+import SwiftUI
+import WidgetKit
+
+/// "Last feed and diapers": home small and medium, and the three Lock Screen sizes (design ticket M3).
+struct BabyCareWidget: Widget {
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: BabyCareTimeline.widgetKind, provider: BabyCareProvider()) { entry in
+      BabyCareEntryView(entry: entry)
+    }
+    .configurationDisplayName("Last feed and diapers")
+    .description("Time since the last feed, the side to offer next and today's diapers.")
+    .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline, .accessoryCircular])
+  }
+}
+
+struct BabyCareEntry: TimelineEntry {
+  let date: Date
+  let content: BabyCareContent
+}
+
+struct BabyCareProvider: TimelineProvider {
+  /// The gallery's example. It's made up, and never the family's own.
+  static func sample(at date: Date) -> BabyCareEntry {
+    BabyCareEntry(date: date, content: .glance(BabyCareGlance(
+      date: date, lastFeedAt: date.addingTimeInterval(-(2 * 3600 + 10 * 60)), feedingSide: nil, feeding: false, nextSide: "left",
+      wet: 6, dirty: 3, asOf: date, staleSince: nil, note: nil, childLabel: "")))
+  }
+
+  func placeholder(in context: Context) -> BabyCareEntry { Self.sample(at: .now) }
+
+  func getSnapshot(in context: Context, completion: @escaping (BabyCareEntry) -> Void) {
+    if context.isPreview { return completion(Self.sample(at: .now)) }
+    let now = Date()
+    completion(BabyCareEntry(date: now, content: BabyCareTimeline.content(at: now, state: try? BabyCareStore.shared.state(),
+                                                                          pending: (try? BabyCareStore.shared.pending()) ?? [])))
+  }
+
+  func getTimeline(in context: Context, completion: @escaping (Timeline<BabyCareEntry>) -> Void) {
+    Task {
+      let store = BabyCareStore.shared
+      // Waiting taps go first, then a fresh snapshot, when the one on disk is old. The app's publish reloads us too, and
+      // a fetch right after it would only spend the refresh budget.
+      if BabyCareTimeline.needsFetch(try? store.state(), pending: (try? store.pending()) ?? [], now: Date()) {
+        await BabyCareSyncClient.shared.refreshSnapshot()
+      }
+      let now = Date(), state = try? store.state(), pending = (try? store.pending()) ?? []
+      let entries = BabyCareTimeline.entryDates(from: now, state: state).map {
+        BabyCareEntry(date: $0, content: BabyCareTimeline.content(at: $0, state: state, pending: pending))
+      }
+      completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(BabyCareTimeline.reloadAfter))))
+    }
+  }
+}
+
+/// Tapping anywhere but a button opens Today, where the feed and diaper buttons are.
+private let todayURL = URL(string: "hafababy://")!
+
+struct BabyCareEntryView: View {
+  let entry: BabyCareEntry
+  @Environment(\.widgetFamily) private var family
+
+  var body: some View {
+    Group {
+      switch entry.content {
+      case .openApp: OpenAppView(family: family)
+      case .glance(let glance):
+        switch family {
+        case .systemMedium: MediumView(glance: glance)
+        case .accessoryRectangular: RectangularView(glance: glance)
+        case .accessoryInline: InlineView(glance: glance)
+        case .accessoryCircular: CircularView(glance: glance)
+        default: SmallView(glance: glance)
+        }
+      }
+    }
+    .widgetURL(todayURL)
+    .containerBackground(for: .widget) { BabyCarePalette.background }
+  }
+}
+
+private struct OpenAppView: View {
+  let family: WidgetFamily
+
+  var body: some View {
+    switch family {
+    case .accessoryInline:
+      Text(BabyCareWords.openApp)
+    case .accessoryCircular:
+      ZStack {
+        AccessoryWidgetBackground()
+        Text("Open")
+          .font(.headline)
+          .minimumScaleFactor(0.6)
+          .widgetAccentable()
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(BabyCareWords.openApp)
+    case .accessoryRectangular:
+      Text(BabyCareWords.openApp)
+        .font(.headline)
+        .minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .widgetAccentable()
+    default:
+      Text(BabyCareWords.openApp)
+        .font(.title3.weight(.semibold))
+        .foregroundStyle(BabyCarePalette.text)
+        .multilineTextAlignment(.center)
+        .minimumScaleFactor(0.6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+}
+
+/// The feed line, the side, and the counts, stacked. Shared by the small and medium widgets.
+private struct GlanceText: View {
+  let glance: BabyCareGlance
+  let showCounts: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if !glance.childLabel.isEmpty {
+        Text(glance.childLabel)
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(BabyCarePalette.muted)
+          .lineLimit(1)
+      }
+      Text(BabyCareWords.feed(glance))
+        .font(.title3.weight(.bold))
+        .foregroundStyle(BabyCarePalette.text)
+        .lineLimit(2)
+        .minimumScaleFactor(0.6)
+        .widgetAccentable()
+        .accessibilityLabel(BabyCareWords.spokenFeed(glance))
+      if let next = BabyCareWords.next(glance) {
+        Text(next)
+          .font(.headline)
+          .foregroundStyle(BabyCarePalette.accentText)
+          .lineLimit(1)
+          .minimumScaleFactor(0.7)
+          .accessibilityLabel(BabyCareWords.spokenNext(glance) ?? next)
+      }
+      if showCounts {
+        Text(BabyCareWords.counts(glance))
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(BabyCarePalette.text)
+          .lineLimit(2)
+          .minimumScaleFactor(0.7)
+          .accessibilityLabel(BabyCareWords.spokenCounts(glance))
+      }
+      Spacer(minLength: 0)
+      StatusText(glance: glance)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+  }
+}
+
+/// "Waiting to sync", "Open Håfa Baby to reconnect" and "as of 3:12 PM", only when they apply.
+private struct StatusText: View {
+  let glance: BabyCareGlance
+
+  var body: some View {
+    let lines = [BabyCareWords.note(glance), BabyCareWords.asOf(glance)].compactMap { $0 }
+    if !lines.isEmpty {
+      Text(lines.joined(separator: " · "))
+        .font(.caption.weight(.medium))
+        .foregroundStyle(BabyCarePalette.muted)
+        .lineLimit(2)
+        .minimumScaleFactor(0.7)
+    }
+  }
+}
+
+private struct SmallView: View {
+  let glance: BabyCareGlance
+  var body: some View { GlanceText(glance: glance, showCounts: false) }
+}
+
+private struct MediumView: View {
+  let glance: BabyCareGlance
+
+  var body: some View {
+    HStack(spacing: 12) {
+      GlanceText(glance: glance, showCounts: true)
+      Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+        GridRow {
+          DiaperButton(type: .wet, title: "Wet", spoken: "Log a wet diaper")
+          DiaperButton(type: .dirty, title: "Dirty", spoken: "Log a dirty diaper")
+        }
+        GridRow {
+          DiaperButton(type: .both, title: "Both", spoken: "Log a wet and dirty diaper")
+          StartFeedButton()
+        }
+      }
+      .frame(maxWidth: 168)
+    }
+  }
+}
+
+/// One big, plain button: the whole tile is the target, at least 44 points tall.
+private struct ButtonFace: View {
+  let title: String
+  let strong: Bool
+  @Environment(\.widgetRenderingMode) private var renderingMode
+
+  var body: some View {
+    let fullColor = renderingMode == .fullColor
+    Text(title)
+      .font(.headline)
+      .multilineTextAlignment(.center)
+      .lineLimit(2)
+      .minimumScaleFactor(0.6)
+      .foregroundStyle(fullColor ? (strong ? BabyCarePalette.onAction : BabyCarePalette.text) : Color.primary)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .frame(minHeight: 44)
+      .background(
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          // Tinted and clear modes flatten colour, so the tiles become a soft white plate the system tints.
+          .fill(fullColor ? (strong ? BabyCarePalette.action : BabyCarePalette.tile) : Color.primary.opacity(0.16))
+      )
+      .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+  }
+}
+
+private struct DiaperButton: View {
+  let type: BabyDiaperType
+  let title: String
+  let spoken: String
+
+  var body: some View {
+    Button(intent: LogDiaperIntent(type: type)) {
+      ButtonFace(title: title, strong: false)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(spoken)
+  }
+}
+
+/// Starting a feed from the widget arrives with the feed Live Activity (M4). Until then it opens Today, where the feed
+/// buttons are, so the tap still gets her there in one step.
+private struct StartFeedButton: View {
+  var body: some View {
+    Link(destination: todayURL) {
+      ButtonFace(title: "Start feed", strong: true)
+    }
+    .accessibilityLabel("Start feed")
+    .accessibilityHint("Opens Håfa Baby")
+  }
+}
+
+private struct RectangularView: View {
+  let glance: BabyCareGlance
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 1) {
+      Text(BabyCareWords.feed(glance))
+        .font(.headline)
+        .widgetAccentable()
+        .accessibilityLabel(BabyCareWords.spokenFeed(glance))
+      if let next = BabyCareWords.next(glance) {
+        Text(next).accessibilityLabel(BabyCareWords.spokenNext(glance) ?? next)
+      }
+      if let line = BabyCareWords.note(glance) ?? BabyCareWords.asOf(glance) {
+        Text(line).font(.caption)
+      }
+    }
+    .lineLimit(1)
+    .minimumScaleFactor(0.7)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+private struct InlineView: View {
+  let glance: BabyCareGlance
+
+  var body: some View {
+    Text(glance.staleSince == nil ? BabyCareWords.feed(glance) : "\(BabyCareWords.feed(glance)) · \(BabyCareWords.asOf(glance) ?? "")")
+      .accessibilityLabel(BabyCareWords.spokenFeed(glance))
+  }
+}
+
+private struct CircularView: View {
+  let glance: BabyCareGlance
+
+  var body: some View {
+    let face = BabyCareWords.circular(glance)
+    ZStack {
+      AccessoryWidgetBackground()
+      VStack(spacing: 0) {
+        Text(face.big)
+          .font(.title2.weight(.bold))
+          .minimumScaleFactor(0.5)
+          .widgetAccentable()
+        Text(face.small)
+          .font(.caption2)
+      }
+      .lineLimit(1)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(glance.staleSince == nil ? face.spoken : "\(face.spoken), \(BabyCareWords.asOf(glance) ?? "")")
+  }
+}
