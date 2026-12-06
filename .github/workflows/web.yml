@@ -17,6 +17,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same PR replaces its run. Other runs each get their own group, so they never wait or get bumped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   web:
     name: Marketing website
