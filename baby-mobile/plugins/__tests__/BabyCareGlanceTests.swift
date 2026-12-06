@@ -1,0 +1,387 @@
+import Foundation
+
+// Compiled with modules/hafa-baby-care/ios/BabyCareShared.swift, widget/ios/BabyCareGlance.swift and LogDiaperIntent.swift
+// (with-baby-care-widget.test.mjs): what each widget timeline entry says, from the files the real store writes.
+
+final class MemoryTokens: BabyCareTokenStore {
+  var token: String?
+  func read() -> String? { token }
+  func write(_ token: String) throws { self.token = token }
+  func delete() throws { token = nil }
+}
+
+func at(_ text: String) -> Date { BabyCareTimeline.instant(text)! }
+/// The small widget's two lines, as one.
+func line(_ glance: BabyCareGlance) -> String { [BabyCareWords.feed(glance), BabyCareWords.next(glance)].compactMap { $0 }.joined(separator: " · ") }
+
+/// Guam's Dec 6: 2026-12-05T14:00Z to 2026-12-06T14:00Z. The API writes its times as "+00:00" with microseconds.
+func glanceSnapshot(asOf: String = "2026-12-06T03:12:00.123456+00:00", confirmed: String? = "2026-12-06T03:12:00.123456+00:00", showName: Bool = false, label: String = "",
+                    running: String = "", lastFeed: String = #"{"record_id":"r1","at":"2026-12-06T01:02:00Z","method":"breast","side":"left"}"#) -> Data {
+  Data("""
+  {"as_of":"\(asOf)","signed_in":true,"space_id":"space-a","child_id":"child-a","generation":1,
+   "time_zone":"Pacific/Guam","today_start":"2026-12-05T14:00:00+00:00","next_midnight":"2026-12-06T14:00:00+00:00",
+   "last_feed":\(lastFeed),"next_side":"right",
+   "today":{"feeds":3,"total":3,"wet":2,"dirty":2,"diapers":[
+     {"at":"2026-12-05T14:30:00.000Z","type":"both"},{"at":"2026-12-06T02:00:00.000000+00:00","type":"wet"},
+     {"at":"2026-12-06T02:30:00Z","type":"dirty"}]},
+   "running":[\(running)],"show_child_name":\(showName),"child_label":"\(label)"\(confirmed.map { #","access_confirmed_at":"\#($0)""# } ?? "")}
+  """.utf8)
+}
+
+func diaper(_ type: String, at time: String, id: String = UUID().uuidString.lowercased()) -> BabyCareJSON {
+  .object(["id": .string(id), "kind": .string("diaper"), "occurred_at": .string(time), "data": .object(["type": .string(type)])])
+}
+
+@main
+struct BabyCareGlanceTests {
+  static func main() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Håfa care glance " + UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    var count = 0
+    func check(_ condition: @autoclosure () throws -> Bool, _ label: String) throws {
+      guard try condition() else { print("FAILED: " + label); throw NSError(domain: label, code: count) }
+      count += 1
+    }
+    func store(_ name: String, _ snapshot: Data = glanceSnapshot()) throws -> BabyCareStore {
+      let root = folder.appendingPathComponent(name)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      let store = BabyCareStore(directory: root, tokens: MemoryTokens())
+      try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshot, owner: "leon", installation: "install-1")
+      return store
+    }
+    func glance(_ store: BabyCareStore, at date: Date) throws -> BabyCareGlance? {
+      guard case .glance(let glance) = BabyCareTimeline.content(at: date, state: try store.state(), pending: try store.pending()) else { return nil }
+      return glance
+    }
+    let utc = TimeZone(identifier: "UTC")!, english = Locale(identifier: "en_US_POSIX")
+    // The system puts a narrow no-break space before AM.
+    func asOf(_ glance: BabyCareGlance) -> String? { BabyCareWords.asOf(glance, timeZone: utc, locale: english)?.replacingOccurrences(of: "\u{202F}", with: " ") }
+
+    do {
+      // Signed out, cleared, or never set up: only "Open Håfa Baby", whatever the files held before.
+      try check(BabyCareTimeline.content(at: Date(), state: nil, pending: []) == .openApp, "no state opens the app")
+      try check(BabyCareTimeline.content(at: Date(), state: BabyCareState(), pending: []) == .openApp, "no snapshot opens the app")
+      let now = at("2026-12-06T03:20:30Z")
+      try check(BabyCareTimeline.entryDates(from: now, state: nil) == [now] && BabyCareTimeline.entryDates(from: now, state: BabyCareState()) == [now],
+                "signed out: one entry")
+      let signedOut = try store("signed-out")
+      try signedOut.enqueue(kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:20:00Z"))
+      try signedOut.clearSession()
+      try check(BabyCareTimeline.content(at: at("2026-12-06T03:30:00Z"), state: try signedOut.state(), pending: try signedOut.pending()) == .openApp,
+                "sign-out leaves only Open Håfa Baby")
+      var notSignedIn = try store("not-signed-in").state()
+      notSignedIn.snapshot?.signedIn = false
+      try check(BabyCareTimeline.content(at: at("2026-12-06T03:30:00Z"), state: notSignedIn, pending: []) == .openApp, "signed_in false opens the app")
+      // A revoked token (401) takes the snapshot with it.
+      let revoked = try store("revoked")
+      try revoked.requireReconnect(revoked: true, token: "hfbc_v1.one.secret")
+      try check(BabyCareTimeline.content(at: at("2026-12-06T03:30:00Z"), state: try revoked.state(), pending: []) == .openApp, "401 opens the app")
+      try check(BabyCareWords.openApp == "Open Håfa Baby", "the words")
+    }
+
+    do {
+      // Access nobody has confirmed for a day shows only "Open Håfa Baby", not a day-old glance.
+      let care = try store("lapse")
+      try check(try glance(care, at: at("2026-12-07T03:12:00Z")) != nil, "just under a day still shows the glance")
+      try check(BabyCareTimeline.content(at: at("2026-12-07T03:12:01Z"), state: try care.state(), pending: []) == .openApp, "over a day opens the app")
+      // It's the confirmation that counts, not how new the snapshot is.
+      let old = try store("lapse-confirmed", glanceSnapshot(asOf: "2026-12-07T03:00:00Z", confirmed: "2026-12-06T03:00:00Z"))
+      try check(BabyCareTimeline.content(at: at("2026-12-07T03:00:01Z"), state: try old.state(), pending: []) == .openApp, "a fresh snapshot with day-old access opens the app")
+      let garbled = try store("lapse-garbled", glanceSnapshot(confirmed: "not a time"))
+      try check(BabyCareTimeline.content(at: at("2026-12-06T03:13:00Z"), state: try garbled.state(), pending: []) == .openApp, "an unreadable confirmation opens the app")
+      let ahead = try store("lapse-ahead", glanceSnapshot(confirmed: "2026-12-06T03:15:00Z"))
+      try check(try glance(ahead, at: at("2026-12-06T03:13:00Z")) != nil, "a confirmation a couple of minutes ahead (clock skew) still shows")
+      let unsaid = try store("lapse-unsaid", glanceSnapshot(confirmed: nil))
+      try check(BabyCareTimeline.content(at: at("2026-12-06T03:13:00Z"), state: try unsaid.state(), pending: []) == .openApp, "unconfirmed access opens the app")
+      // An accepted fetch by the extension confirms it again.
+      let fetched = try store("lapse-fetched")
+      let session = try fetched.state().session!
+      try fetched.publishFetched(glanceSnapshot(asOf: "2026-12-07T03:00:00Z", confirmed: nil), identity: session.identity, tokenVersion: session.tokenVersion)
+      try check(try glance(fetched, at: at("2026-12-08T02:59:00Z")) != nil, "a day from the extension's fetch")
+    }
+
+    do {
+      // Staleness: "as of" appears once the snapshot is over 30 minutes old, with the date once it's another day.
+      let care = try store("stale")
+      try check(try glance(care, at: at("2026-12-06T03:42:00Z"))?.staleSince == nil, "30 minutes is still fresh")
+      let stale = try glance(care, at: at("2026-12-06T03:43:00Z"))!
+      try check(stale.staleSince == at("2026-12-06T03:12:00.123456+00:00"), "31 minutes is stale")
+      try check(asOf(stale) == "as of 3:12 AM", "as of the time")
+      try check(asOf(try glance(care, at: at("2026-12-06T03:20:00Z"))!) == nil, "fresh says nothing")
+      let tomorrow = try glance(care, at: at("2026-12-07T01:00:00Z"))!
+      try check(asOf(tomorrow) == "as of Dec 6 at 3:12 AM", "as of another day names it")
+    }
+
+    do {
+      // Today's counts in the profile's zone (Guam), and back to 0 at its midnight, however long since the last snapshot.
+      let care = try store("midnight")
+      let before = try glance(care, at: at("2026-12-06T13:59:59Z"))!
+      try check(before.wet == 2 && before.dirty == 2, "a both counts once in each")
+      try check(BabyCareWords.counts(before) == "2 wet / 2 dirty today", "counts line")
+      try check(BabyCareWords.spokenCounts(before) == "2 wet and 2 dirty diapers today", "spoken counts")
+      let after = try glance(care, at: at("2026-12-06T14:00:00Z"))!
+      try check(after.wet == 0 && after.dirty == 0, "midnight in Guam resets them")
+      try check(after.lastFeedAt == at("2026-12-06T01:02:00Z"), "the last feed doesn't reset")
+      let dates = BabyCareTimeline.entryDates(from: at("2026-12-06T03:20:30Z"), state: try care.state())
+      try check(dates.contains(at("2026-12-06T14:00:00Z")), "a midnight entry")
+      try check(dates.contains(at("2026-12-07T14:00:00Z")), "and the one after, for a phone that doesn't reload")
+      try check(dates.contains(at("2026-12-06T03:12:00.123456+00:00").addingTimeInterval(30 * 60 + 1)), "an entry where it goes stale")
+      try check(dates.contains(at("2026-12-06T03:12:00.123456+00:00").addingTimeInterval(24 * 3600 + 1)), "an entry where access lapses")
+      try check(dates.first == at("2026-12-06T03:20:30Z") && dates == dates.sorted() && Set(dates).count == dates.count, "starts now, in order")
+      try check((1...60).allSatisfy { dates.contains(at("2026-12-06T03:20:00Z").addingTimeInterval(Double($0) * 60)) }, "every minute for an hour")
+      try check(dates.last! <= at("2026-12-06T03:20:30Z").addingTimeInterval(2 * 86_400), "nothing past two days")
+      // The phone in another zone changes nothing: the day is the profile's.
+      let entries = dates.map { BabyCareTimeline.content(at: $0, state: try? care.state(), pending: []) }
+      try check(entries.contains { if case .glance(let one) = $0 { return one.wet == 0 } else { return false } }, "an entry past midnight shows 0")
+    }
+
+    do {
+      // A Wet tapped on the widget shows at once, offline too, and isn't counted again once a snapshot has it.
+      let care = try store("pending")
+      try care.enqueue(kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:20:00Z"))
+      try care.enqueue(kind: .log, recordId: nil, body: diaper("both", at: "2026-12-06T02:30:00Z"))
+      let waiting = try glance(care, at: at("2026-12-06T03:21:00Z"))!
+      try check(waiting.wet == 4 && waiting.dirty == 3, "queued taps count")
+      try check(waiting.note == .waiting && BabyCareWords.note(waiting) == "Waiting to sync", "and say they're waiting")
+      // The server has the wet now: its snapshot lists it as "+00:00" with microseconds, the same instant.
+      let sent = String(data: glanceSnapshot(asOf: "2026-12-06T03:22:00Z"), encoding: .utf8)!
+        .replacingOccurrences(of: #"{"at":"2026-12-06T02:30:00Z","type":"dirty"}"#,
+                              with: #"{"at":"2026-12-06T02:30:00Z","type":"dirty"},{"at":"2026-12-06T03:20:00.000000+00:00","type":"wet"}"#)
+      try care.publish(Data(sent.utf8), owner: "leon", installation: "install-1")
+      let synced = try glance(care, at: at("2026-12-06T03:23:00Z"))!
+      try check(synced.wet == 4 && synced.dirty == 3, "the same diaper isn't counted twice")
+      let identity = try care.state().session!.identity
+      func queued(_ id: String, _ body: BabyCareJSON, child: String = "child-a", identity: BabyCareIdentity) -> BabyCarePendingTap {
+        BabyCarePendingTap(id: id, kind: .log, recordId: nil, body: body, createdAt: "", attempts: 0, spaceId: "space-a", childId: child,
+                           generation: 1, identity: identity)
+      }
+      // A same-second diaper of another type is another diaper.
+      try check(BabyCareTimeline.diaperCounts(at: at("2026-12-06T03:23:00Z"), snapshot: try care.state().snapshot!,
+                                              pending: [queued("x", diaper("dirty", at: "2026-12-06T02:00:00Z"), identity: identity)]).dirty == 3, "another type counts")
+      // Another baby's taps, or another session's (another account, or from before a sign-out), never count here.
+      var stranger = identity
+      stranger.owner = "bee"
+      for (label, other) in [("baby", queued("y", diaper("wet", at: "2026-12-06T03:00:00Z"), child: "child-b", identity: identity)),
+                             ("session", queued("z", diaper("wet", at: "2026-12-06T03:00:00Z"), identity: stranger))] {
+        guard case .glance(let elsewhere) = BabyCareTimeline.content(at: at("2026-12-06T03:23:00Z"), state: try care.state(), pending: [other]) else {
+          return try check(false, "glance")
+        }
+        try check(elsewhere.wet == 3 && elsewhere.note == nil, "another \(label)'s tap doesn't count or wait here")
+      }
+      try care.complete(try care.pending()[0].id)
+      try care.complete(try care.pending()[0].id)
+      try check(try glance(care, at: at("2026-12-06T03:23:00Z"))!.note == nil, "sent taps stop waiting")
+    }
+
+    do {
+      // Wet, Dirty and Both queue the API's diaper body, with a client ID, and show at once.
+      let care = try store("intent")
+      let body = LogDiaperIntent.body(type: .both, id: "client-id", at: at("2026-12-06T03:20:00Z"))
+      try check(body == .object(["id": .string("client-id"), "kind": .string("diaper"), "occurred_at": .string("2026-12-06T03:20:00Z"),
+                                 "data": .object(["type": .string("both")])]), "the care records body")
+      for type in [BabyDiaperType.wet, .dirty, .both] {
+        try care.enqueue(kind: .log, recordId: nil, body: LogDiaperIntent.body(type: type, at: at("2026-12-06T03:20:00Z")))
+      }
+      let tapped = try glance(care, at: at("2026-12-06T03:20:30Z"))!
+      try check(tapped.wet == 4 && tapped.dirty == 4 && tapped.note == .waiting, "three taps: wet +2, dirty +2")
+      try check(Set(try care.pending().compactMap { tap -> String? in
+        guard case .object(let body) = tap.body, case .string(let id)? = body["id"] else { return nil }
+        return id
+      }).count == 3, "each tap has its own client ID")
+      try check(BabyCareTimeline.widgetKind == "HafaBabyCare", "the kind the intent reloads")
+    }
+
+    do {
+      // A double tap logs one diaper; Wet then Dirty is two; the same type again after 5 seconds is another diaper.
+      let care = try store("double-tap")
+      let first = try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z"))
+      let again = try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:01Z"))
+      try check(first != nil && again == nil && care.pending().count == 1, "a double tap queues one")
+      try check(try glance(care, at: at("2026-12-06T03:20:02Z"))!.wet == 3, "and the widget shows that one")
+      try check(try care.enqueueDiaper(type: "dirty", now: at("2026-12-06T03:20:02Z")) != nil, "Wet then Dirty is two diapers")
+      try check(try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:06Z")) != nil, "the same type 6 seconds later is another")
+      try check(try care.pending().count == 3, "three queued")
+      // A repeat of a diaper the widget already has from the snapshot (sent, or logged in the app a moment ago) is one too.
+      try check(try care.enqueueDiaper(type: "dirty", now: at("2026-12-06T02:30:03Z")) == nil, "a repeat of the snapshot's diaper")
+      // Two processes tapping at once still log one: the check and the write are under one lock.
+      let other = BabyCareStore(directory: folder.appendingPathComponent("double-tap"), tokens: care.tokens)
+      let firstBoth = try other.enqueueDiaper(type: "both", now: at("2026-12-06T03:21:00Z"))
+      let secondBoth = try care.enqueueDiaper(type: "both", now: at("2026-12-06T03:21:01Z"))
+      try check(firstBoth != nil && secondBoth == nil, "across stores")
+    }
+
+    do {
+      // Sent, but the snapshot fetch after it failed: the diaper still counts, and "as of" and the confirmation don't move.
+      let care = try store("sent-fetch-failed")
+      let before = try care.state().snapshot!
+      try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z"))
+      let client = BabyCareSyncClient(store: care, transport: { request in
+        if request.httpMethod == "GET" { throw URLError(.timedOut) }
+        return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!)
+      })
+      let refreshed = await client.refreshSnapshot()
+      let after = try care.state().snapshot!
+      try check(!refreshed && care.pending().isEmpty, "sent, not refreshed")
+      try check(after.today.diapers.contains { $0.type == "wet" && at($0.at) == at("2026-12-06T03:20:00Z") } && after.today.wet == before.today.wet + 1,
+                "folded into today's diapers")
+      try check(after.asOf == before.asOf && after.accessConfirmedAt == before.accessConfirmedAt, "as of and the confirmation unchanged")
+      try check(try glance(care, at: at("2026-12-06T03:21:00Z"))!.wet == 3, "the widget still counts it")
+      // Folding twice, or the API's own copy arriving later, doesn't count it again.
+      try care.publish(String(data: glanceSnapshot(asOf: "2026-12-06T03:22:00Z"), encoding: .utf8)!
+        .replacingOccurrences(of: #"{"at":"2026-12-06T02:30:00Z","type":"dirty"}"#,
+                              with: #"{"at":"2026-12-06T02:30:00Z","type":"dirty"},{"at":"2026-12-06T03:20:00.000000+00:00","type":"wet"}"#)
+        .data(using: .utf8)!, owner: "leon", installation: "install-1")
+      try check(try glance(care, at: at("2026-12-06T03:23:00Z"))!.wet == 3, "the API's copy replaces it")
+    }
+
+    do {
+      // Status lines: the note and "as of" together, never one hiding the other; the inline line reads "as of" aloud.
+      let care = try store("status")
+      try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z"))
+      let stale = try glance(care, at: at("2026-12-06T04:00:00Z"))!
+      try check(BabyCareWords.status(stale, timeZone: utc, locale: english)?.replacingOccurrences(of: "\u{202F}", with: " ")
+                == "Waiting to sync · as of 3:12 AM", "both on the rectangular widget")
+      let inline = BabyCareWords.inline(stale, timeZone: utc, locale: english)
+      try check(inline.spoken.replacingOccurrences(of: "\u{202F}", with: " ") == "Last fed 2 hours 58 minutes ago, as of 3:12 AM", "VoiceOver hears as of")
+      try check(inline.text.replacingOccurrences(of: "\u{202F}", with: " ") == "Fed 2h 58m ago · as of 3:12 AM", "and sees it")
+      let fresh = try glance(care, at: at("2026-12-06T03:21:00Z"))!
+      try check(BabyCareWords.inline(fresh).spoken == "Last fed 2 hours 19 minutes ago" && BabyCareWords.status(fresh) == "Waiting to sync", "fresh says no as of")
+    }
+
+    do {
+      // Day boundaries across DST, in the profile's zone, whatever zone the phone is in.
+      let phone = TimeZone.current.identifier
+      func setPhone(_ zone: String) { setenv("TZ", zone, 1); tzset(); NSTimeZone.resetSystemTimeZone() }
+      defer { setPhone(phone) }
+      setPhone("Asia/Tokyo")
+      try check(TimeZone.current.identifier == "Asia/Tokyo", "the phone is in Tokyo")
+      func bounds(_ zone: String, _ moment: String) throws -> (Date, Date) {
+        var snapshot = try store("dst-\(zone.replacingOccurrences(of: "/", with: "-"))-\(moment)").state().snapshot!
+        snapshot.timeZone = zone
+        return BabyCareTimeline.day(containing: at(moment), snapshot: snapshot)
+      }
+      // New York, spring forward (23 hours) and fall back (25 hours).
+      let spring = try bounds("America/New_York", "2026-03-08T12:00:00Z")
+      try check(spring == (at("2026-03-08T05:00:00Z"), at("2026-03-09T04:00:00Z")), "New York's 23-hour day")
+      let fall = try bounds("America/New_York", "2026-11-01T12:00:00Z")
+      try check(fall == (at("2026-11-01T04:00:00Z"), at("2026-11-02T05:00:00Z")), "New York's 25-hour day")
+      // Havana skips midnight on 2026-03-08: the day starts at 01:00, and the next one at the next midnight, not 01:00.
+      let havana = try bounds("America/Havana", "2026-03-08T12:00:00Z")
+      try check(havana == (at("2026-03-08T05:00:00Z"), at("2026-03-09T04:00:00Z")), "Havana's day without a midnight: \(havana)")
+      let eve = try bounds("America/Havana", "2026-03-07T12:00:00Z")
+      try check(eve == (at("2026-03-07T05:00:00Z"), at("2026-03-08T05:00:00Z")), "the day before it: \(eve)")
+      // Guam's day, with the phone in Tokyo.
+      let guam = try bounds("Pacific/Guam", "2026-12-06T03:12:00Z")
+      try check(guam == (at("2026-12-05T14:00:00Z"), at("2026-12-06T14:00:00Z")), "the profile's day, not the phone's")
+      // Only a zone the phone can't read falls back to the phone's.
+      let unknown = try bounds("Nowhere/Invalid", "2026-12-06T03:12:00Z")
+      try check(unknown == (at("2026-12-05T15:00:00Z"), at("2026-12-06T15:00:00Z")), "an unreadable profile zone uses Tokyo's day")
+      // A Havana diaper at 00:30 on Mar 9 is Mar 9's, not Mar 8's.
+      var snapshot = try store("dst-count").state().snapshot!
+      snapshot.timeZone = "America/Havana"
+      snapshot.today.diapers = [BabyCareDiaper(at: "2026-03-09T04:30:00Z", type: "wet")]
+      try check(BabyCareTimeline.diaperCounts(at: at("2026-03-08T20:00:00Z"), snapshot: snapshot, pending: []).wet == 0, "not counted on Mar 8")
+    }
+
+    do {
+      // A tap with a token that isn't the session's own isn't swallowed: nothing is queued, and the widget says to reconnect.
+      let care = try store("reconnect-tap")
+      try care.tokens.write("hfbc_v1.stranger.secret")
+      do { try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z")); try check(false, "the tap is refused") }
+      catch BabyCareError.reconnectRequired { count += 1 }
+      let refused = try glance(care, at: at("2026-12-06T03:20:30Z"))!
+      try check(try care.pending().isEmpty && refused.wet == 2, "nothing queued or counted")
+      try check(BabyCareWords.note(refused) == "Open Håfa Baby to reconnect", "the widget says to reconnect")
+      // The app renews the token: taps go in again, and the note goes.
+      try care.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: glanceSnapshot(), owner: "leon", installation: "install-1")
+      try check(try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:21:00Z")) != nil, "renewed: the tap goes in")
+      try check(try glance(care, at: at("2026-12-06T03:21:30Z"))!.note == .waiting, "and waits to sync")
+    }
+
+    do {
+      // A refused (403) token keeps the glance and says what to do.
+      let care = try store("reconnect")
+      try care.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
+      let glance = try glance(care, at: at("2026-12-06T03:20:00Z"))!
+      try check(BabyCareWords.note(glance) == "Open Håfa Baby to reconnect", "403 says reconnect")
+    }
+
+    do {
+      // The words: "Fed 2h 10m ago · Left next", and what VoiceOver reads.
+      let care = try store("words", glanceSnapshot(lastFeed: #"{"record_id":"r1","at":"2026-12-06T01:02:00Z","method":"breast","side":"right"}"#))
+      var glance = try glance(care, at: at("2026-12-06T03:12:30Z"))!
+      glance.nextSide = "left"
+      try check(line(glance) == "Fed 2h 10m ago · Left next", "the small widget's line")
+      try check(BabyCareWords.spokenFeed(glance) == "Last fed 2 hours 10 minutes ago", "spoken feed")
+      try check(BabyCareWords.spokenNext(glance) == "Left side next", "spoken side")
+      try check(BabyCareWords.circular(glance) == ("L", "next", "Left side next"), "circular shows the next side")
+      let elapsed = [0, 59, 60, 3540, 3600, 7800, 86_400, 97_200].map { BabyCareWords.elapsed(from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: Double($0))) }
+      try check(elapsed == ["just now", "just now", "1m", "59m", "1h", "2h 10m", "1d", "1d 3h"], "elapsed: \(elapsed)")
+      try check(BabyCareWords.spokenElapsed(from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 3660)) == "1 hour 1 minute ago", "singular")
+      glance.lastFeedAt = at("2026-12-06T03:12:10Z")
+      try check(BabyCareWords.feed(glance) == "Fed just now", "just now")
+      glance.lastFeedAt = nil
+      glance.nextSide = nil
+      try check(line(glance) == "No feeds yet" && BabyCareWords.circular(glance).big == "–", "no feed yet")
+      glance.lastFeedAt = at("2026-12-06T00:12:30Z")
+      try check(BabyCareWords.circular(glance) == ("3h", "fed", "Last fed 3 hours ago"), "circular with no side shows the time")
+    }
+
+    do {
+      // A running feed is "Feeding now", never "Fed 2m ago".
+      let running = #"{"record_id":"f1","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#
+      let care = try store("feeding", glanceSnapshot(running: running))
+      let glance = try glance(care, at: at("2026-12-06T03:10:00Z"))!
+      try check(line(glance) == "Feeding now · Left side", "feeding line")
+      try check(BabyCareWords.spokenFeed(glance) == "Feeding now, left side", "feeding spoken")
+      try check(BabyCareWords.circular(glance).big == "L" && BabyCareWords.circular(glance).small == "now", "circular feeding")
+      var unknown = glance
+      unknown.feedingSide = nil
+      try check(BabyCareWords.circular(unknown) == ("Feed", "now", "Feeding now"), "a running feed with no side still shows as a feed")
+    }
+
+    do {
+      // The name is off by default (grill-10 Q2), and only the first name when it's on.
+      try check(try glance(try store("no-name", glanceSnapshot(label: "Mia")), at: at("2026-12-06T03:20:00Z"))!.childLabel == "", "off by default")
+      try check(try glance(try store("name", glanceSnapshot(showName: true, label: "Mia Rose")), at: at("2026-12-06T03:20:00Z"))!.childLabel == "Mia",
+                "first name when on")
+    }
+
+    do {
+      // The extension fetches only when taps wait or the snapshot is old, so the app's own publish doesn't cost a fetch.
+      let care = try store("fetch")
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: [], now: at("2026-12-06T03:20:00Z")), "fresh: no fetch")
+      try check(BabyCareTimeline.needsFetch(try care.state(), pending: [], now: at("2026-12-06T03:23:00Z")), "over 10 minutes: fetch")
+      try care.enqueue(kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:20:00Z"))
+      try check(BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: at("2026-12-06T03:13:00Z")), "taps waiting: fetch")
+      try check(!BabyCareTimeline.needsFetch(BabyCareState(), pending: [], now: Date()), "no session: no fetch")
+      // Only this session's taps for this baby, and only while the token isn't refused.
+      let session = try care.state().session!
+      var stranger = session.identity
+      stranger.owner = "bee"
+      let foreign = BabyCarePendingTap(id: "f", kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:20:00Z"), createdAt: "", attempts: 0,
+                                       spaceId: "space-a", childId: "child-a", generation: 1, identity: stranger)
+      let otherBaby = BabyCarePendingTap(id: "o", kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:20:00Z"), createdAt: "", attempts: 0,
+                                         spaceId: "space-a", childId: "child-b", generation: 1, identity: session.identity)
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: [foreign, otherBaby], now: at("2026-12-06T03:13:00Z")), "foreign or other-baby taps don't fetch")
+      let refused = try store("fetch-refused")
+      try refused.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z"))
+      try refused.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
+      try check(!BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: at("2026-12-06T03:21:00Z")), "a refused token's taps don't fetch")
+      try check(BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: at("2026-12-06T03:40:00Z")), "but an old snapshot still refreshes (reads work)")
+      try refused.requireReconnect(revoked: true, token: "hfbc_v1.one.secret")
+      try check(!BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: at("2026-12-06T05:00:00Z")), "revoked: nothing to fetch with")
+    }
+
+    do {
+      // Every way the app, the API and the intents write a time.
+      let base = at("2026-12-06T03:12:00Z")
+      try check(at("2026-12-06T03:12:00.000Z") == base && at("2026-12-06T03:12:00+00:00") == base && at("2026-12-06T13:12:00+10:00") == base, "same instant")
+      try check(abs(at("2026-12-06T03:12:00.123456+00:00").timeIntervalSince(base) - 0.123456) < 0.0001, "microseconds")
+      try check(BabyCareTimeline.instant("yesterday") == nil && BabyCareTimeline.instant("2026-12-06T03:12:00.Z") == nil, "rubbish is nil")
+    }
+
+    print("care widget timeline cases passed: \(count)")
+  }
+}

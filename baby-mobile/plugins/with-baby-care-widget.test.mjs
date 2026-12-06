@@ -157,10 +157,22 @@ describe("Håfa Baby care widget target", () => {
     expect(config.ios.infoPlist.NSSupportsLiveActivities).toBe(true);
     expect(config.ios.bundleIdentifier).toBe("com.shimizutechnology.hafababy");
   });
-  it("keeps the placeholder free of health claims", () => {
-    const placeholder = readFileSync(join(widgetRoot, "HafaBabyCarePlaceholder.swift"), "utf8");
-    expect(placeholder).toContain('.configurationDisplayName("Håfa Baby")');
-    expect(placeholder).not.toMatch(/health|medical|safe|track/i);
+  it("names the widget plainly, with no health claims, and puts it in its own bundle file", () => {
+    const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
+    expect(widget).toContain('.configurationDisplayName("Last feed and diapers")');
+    for (const file of ["BabyCareWidget.swift", "BabyCareGlance.swift", "LogDiaperIntent.swift"])
+      expect(readFileSync(join(widgetRoot, file), "utf8")).not.toMatch(/health|medical|safe|track/i);
+    expect(readFileSync(join(widgetRoot, "HafaBabyCareBundle.swift"), "utf8")).toMatch(/@main[\s\S]*BabyCareWidgets\(\)\.body/);
+    expect(readFileSync(join(widgetRoot, "BabyCareWidgetBundle.swift"), "utf8")).toContain("struct BabyCareWidgets: WidgetBundle");
+    expect(SOURCE_FILES).not.toContain("HafaBabyCarePlaceholder.swift");
+  });
+  it("uses only the Baby palette from components/ui.tsx", () => {
+    const ui = readFileSync(new URL("../components/ui.tsx", import.meta.url), "utf8").toUpperCase();
+    const colours = [...readFileSync(join(widgetRoot, "BabyCarePalette.swift"), "utf8").matchAll(/0x([0-9A-F]{6})/gi)].map((match) => match[1].toUpperCase());
+    expect(colours.length).toBeGreaterThan(10);
+    for (const colour of colours) expect(ui).toContain(`#${colour}`);
+    for (const file of ["BabyCareWidget.swift", "BabyCareGlance.swift"])
+      expect(readFileSync(join(widgetRoot, file), "utf8")).not.toMatch(/0x[0-9A-F]{6}|Color\(red|\.(red|blue|green|orange|pink)\b/i);
   });
   it.skipIf(process.platform !== "darwin")(
     "typechecks the extension's Swift against the iOS SDK",
@@ -175,6 +187,22 @@ describe("Håfa Baby care widget target", () => {
       }
     },
     120_000
+  );
+  it.skipIf(process.platform !== "darwin")(
+    "runs the widget timeline: the midnight reset, staleness, lapsed access and signed out",
+    () => {
+      const directory = mkdtempSync(join(tmpdir(), "Håfa care glance ")), executable = join(directory, "care-glance-tests");
+      try {
+        execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
+          sourcePath("BabyCareShared.swift"), sourcePath("BabyCareGlance.swift"), sourcePath("LogDiaperIntent.swift"),
+          fileURLToPath(new URL("./__tests__/BabyCareGlanceTests.swift", import.meta.url)), "-o", executable],
+        { timeout: 110_000, stdio: "pipe" });
+        expect(execFileSync(executable, { encoding: "utf8", timeout: 60_000 })).toContain("care widget timeline cases passed");
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    180_000
   );
   it.skipIf(process.platform !== "darwin")(
     "runs the shared store and tap queue against crashes between persisting and removing",

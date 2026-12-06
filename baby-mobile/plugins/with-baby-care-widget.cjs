@@ -13,7 +13,8 @@ const APP_GROUP = "group.com.shimizutechnology.hafababy";
 const KEYCHAIN_GROUP = "$(AppIdentifierPrefix)com.shimizutechnology.hafababy.care";
 const ENTITLEMENTS_FILE = `${TARGET_NAME}.entitlements`;
 const SHARED_SOURCE = "BabyCareShared.swift";
-const SOURCE_FILES = ["HafaBabyCareBundle.swift", "HafaBabyCarePlaceholder.swift", SHARED_SOURCE];
+const SOURCE_FILES = ["HafaBabyCareBundle.swift", "BabyCareWidgetBundle.swift", "BabyCareWidget.swift", "BabyCareGlance.swift",
+  "BabyCarePalette.swift", "LogDiaperIntent.swift", SHARED_SOURCE];
 const RESOURCE_FILES = ["PrivacyInfo.xcprivacy"];
 const CONFIG_FILES = ["Info.plist", ENTITLEMENTS_FILE];
 const widgetRoot = path.join(__dirname, "../widget/ios");
