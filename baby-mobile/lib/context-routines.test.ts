@@ -83,7 +83,7 @@ vi.mock("./share-session-state", () => ({ revokeShareSession: mock.revoke }));
 vi.mock("./push-native", () => ({ nativePushDevice: () => ({ ensure: mock.pushEnsure, end: mock.pushEnd, installation: async () => "install-1", forget: mock.pushForget }) }));
 import { BabyProvider, useBaby } from "./context";
 import { ApiError, MovedError } from "./api";
-import { notSentMessage } from "./outbox";
+import { notSentMessage, withoutFamily } from "./outbox";
 import { unavailableMessage } from "./spaces";
 import { clearFiles, uploadFile, removeLocal } from "./files";
 import { runningFeed } from "./feed-reducer";
@@ -605,7 +605,8 @@ describe("a deleted log that the API answers awkwardly", () => {
 });
 describe("a log that leaves its space while this phone holds or asks about its delete", () => {
   const family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 },
-    live = { ...bootstrap, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, family] },
+    live = { ...bootstrap, active: true, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, family] },
+    outOfFamily = { ...live, spaces: [live.spaces[0]] },
     row = { ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { type: "wet" } }), revision: 3, space_id: "p" },
     page = (id: string, cursor: number, items: any[] = []) => ({ id, generation: id === "f" ? 2 : 1, access_version: 1, cursor, has_more: false, reset: false, items }),
     quiet = { spaces: [page("p", 3), page("f", 3)], cursor: { p: 3, f: 3 }, has_more: false, removed_space_ids: [] },
@@ -657,7 +658,8 @@ describe("a log that leaves its space while this phone holds or asks about its d
     expect(baby.state.outbox).toEqual([]);
   });
   it("clears the question once a reread shows a real deletion, and keeps a note queued behind it in Sync, saying so", async () => {
-    mock.api.save = vi.fn(async () => { throw new ApiError("Gone", 410); });
+    // The note is a revisioned edit: a PATCH, which the API answers 404 for a deleted entry.
+    mock.api.save = vi.fn(async () => { throw new ApiError("Item unavailable", 404); });
     await mount(); await flush();
     await asked();
     // A note typed on the log while the question showed waits behind it.
@@ -673,8 +675,73 @@ describe("a log that leaves its space while this phone holds or asks about its d
     expect(mock.api.save).toHaveBeenCalledOnce();
     expect(baby.state.outbox).toEqual([]);
     expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
-    expect(baby.state.heldDrafts).toEqual([expect.objectContaining({ draft: expect.objectContaining({ id: "diaper", kind: "diaper", body: "Pediatrician said watch for rash" }) })]);
+    expect(baby.state.heldDrafts).toEqual([expect.objectContaining({ recovered: true, draft: expect.objectContaining({ id: "diaper", kind: "diaper", space_id: "p", generation: 1, body: "Pediatrician said watch for rash", data: {} }) })]);
     expect(baby.state.feedNotices).toContain("This log was deleted on another phone. Your note is saved in Sync.");
+  });
+  it("keeps the words of a replayed create the API answers 410, as an entry deleted since", async () => {
+    mock.api.save = vi.fn(async () => { throw new ApiError("This entry was removed; create a new entry", 410); });
+    mock.saved = { ...mock.saved!, records: [] };
+    await mount(); await flush();
+    await act(async () => { await baby.queue({ id: "create", generation: 1, type: "save", record: { id: "fresh", kind: "diaper", title: "Diaper", body: "Blowout", child_id: null, occurred_at: row.occurred_at, data: { type: "dirty" } }, files: [] }); await settle(); });
+    await act(async () => { await baby.sync(); await settle(); });
+    await flush();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.heldDrafts).toEqual([expect.objectContaining({ recovered: true, draft: expect.objectContaining({ id: "fresh", body: "Blowout", data: {} }) })]);
+  });
+  it.each(["note", "End"])("makes no draft when access to the family is lost while a %s is out, and the API then answers 404", async (what) => {
+    const theirs = { ...row, id: "nap", kind: "sleep" as const, title: "Sleep", body: "Their note", data: {}, space_id: "f", generation: 2 };
+    mock.saved = { ...mock.saved!, records: [theirs] };
+    mock.api.save = vi.fn(async () => {
+      // Removed from the family while the request is out, and the API says so from then on.
+      mock.api.bootstrap.mockResolvedValue(outOfFamily);
+      await baby.commit((s) => withoutFamily(s, "f", () => "left"));
+      throw new ApiError("Item unavailable", 404);
+    });
+    await mount(); await flush();
+    await act(async () => {
+      if (what === "End") await endSleep(baby, theirs, "2026-11-04T12:10:00.000Z", 0);
+      else await baby.queue({ id: "note", generation: 2, type: "save", record: { ...theirs, body: "Rash" }, files: [] });
+      await settle();
+    });
+    await act(async () => { await baby.sync(); await settle(); });
+    await flush();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect((baby.state.heldDrafts ?? []).filter((held) => held.recovered)).toEqual([]);
+    expect(baby.state.feedNotices ?? []).not.toContain("This log was deleted on another phone. Your note is saved in Sync.");
+    expect(baby.records.find((r) => r.id === "nap")).toBeUndefined();
+  });
+  it("brings nothing back when the family is purged while the reread is out and the stale answer then arrives", async () => {
+    await mount(); await flush();
+    await asked();
+    let answer!: (row: BabyRecord) => void;
+    mock.api.record.mockImplementation(() => new Promise((done) => { answer = done; }));
+    mock.api.changes.mockResolvedValueOnce(left);
+    let syncing!: Promise<void>;
+    await act(async () => { syncing = baby.sync(); await settle(); });
+    expect(mock.api.record).toHaveBeenCalledTimes(2);
+    // The log moved into the family, and she's taken out of the family before the read answers.
+    mock.api.bootstrap.mockResolvedValue(outOfFamily);
+    await act(async () => { await baby.commit((s) => withoutFamily(s, "f", () => "left")); await settle(); });
+    await act(async () => { answer({ ...row, revision: 5, space_id: "f", generation: 2 }); await syncing; await settle(); });
+    await flush();
+    expect(baby.state.outbox.filter((m) => m.type === "delete")).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
+    expect(baby.state.records.find((r) => r.id === "diaper")).toBeUndefined();
+  });
+  it("drops a family's pending delete and its question when she's out of it, whatever space the delete was first scoped to", async () => {
+    await mount(); await flush();
+    await asked();
+    const moved = { ...row, revision: 5, space_id: "f", generation: 2 };
+    mock.api.record.mockResolvedValue(moved);
+    mock.api.changes.mockResolvedValueOnce(left);
+    await act(async () => { await baby.sync(); await settle(); });
+    await flush();
+    // Asked about where it lives now, in the family; it was first scoped to her own space.
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "del", space_id: "f", changed_elsewhere: true })]);
+    mock.api.bootstrap.mockResolvedValue(outOfFamily);
+    await act(async () => { await baby.commit((s) => withoutFamily(s, "f", () => "left")); await settle(); });
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
   });
 });
 describe("two phones ending the same sleep", () => {

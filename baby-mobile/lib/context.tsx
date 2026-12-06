@@ -81,9 +81,8 @@ import {
   withoutBirth,
   withoutChain,
   askingAgain,
-  withDeleteQuestion,
   withGoneSave,
-  withoutQueued,
+  withRereadRow,
   sleepEndRefused,
 } from "./outbox";
 import { revokeShareSession } from "./share-session-state";
@@ -443,14 +442,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
   async function recheckDeletes() {
     for (const change of ref.current.outbox) {
       if (change.type !== "delete" || !change.recheck || !askingAgain(change)) continue;
+      const before = ref.current.bootstrap?.spaces;
       let server: BabyRecord | null;
       try { server = await readRow(change.record.id); } catch { continue; }
       if (!current() || reauthenticating.current) return;
-      await commit((s) => {
-        const still = s.outbox.find((m) => m.id === change.id);
-        if (still?.type !== "delete" || !askingAgain(still)) return s;
-        return server ? withDeleteQuestion(s, still, server) : { ...withoutQueued(s, [still.id]), records: s.records.filter((r) => r.id !== still.record.id) };
-      });
+      // A purge while this read was out can't be undone by its answer (`withRereadRow`).
+      await commit((s) => (s.outbox.some((m) => m.id === change.id && askingAgain(m)) ? withRereadRow(s, change.id, server, before) : s));
       if (current()) setChangeTick((tick) => tick + 1);
     }
   }
@@ -548,11 +545,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
               if (!(failure instanceof ApiError) || failure.local || failure instanceof MovedError || !current() || ![404, 409].includes(failure.status)) throw failure;
               // Gone already counts as done: a lost response, or the other phone deleted it too. A log the other phone
               // changed shows again with their change, and she's asked where she deleted it whether to still delete it.
-              const server = failure.status === 404 || !undoableDelete(next.record) ? null : await readRow(next.record.id);
-              if (!current() || reauthenticating.current) return;
               if (failure.status === 409 && !undoableDelete(next.record)) throw failure;
+              const before = ref.current.bootstrap?.spaces,
+                server = failure.status === 404 ? null : await readRow(next.record.id);
+              if (!current() || reauthenticating.current) return;
               if (server) {
-                await commit((s) => withDeleteQuestion(s, next, server));
+                await commit((s) => withRereadRow(s, next.id, server, before));
                 continue;
               }
             }
@@ -782,7 +780,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
           }
           const status = e instanceof ApiError ? e.status : -1;
           // A replayed save whose entry was removed elsewhere. It would refuse every pass, and hold everything behind it. With a file, the upload may be what expired.
-          if (status === 410 && next.type === "save" && !next.files.length) {
+          // A save for an entry deleted elsewhere: a revisioned edit hears 404, and a replayed create 410.
+          if ((status === 410 || status === 404) && next.type === "save" && !next.files.length) {
             await commit((s) => withGoneSave(s, next, Crypto.randomUUID));
             continue;
           }

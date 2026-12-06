@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, deleteAnyway, endSleep, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
-import { advancePending, noticeTitle, pendingRecords, withDeleteQuestion, withGoneSave } from "./outbox";
+import { addMutation, advancePending, keepHeldDraft, noticeTitle, pendingRecords, withDeleteQuestion, withGoneSave, withoutFamily } from "./outbox";
+import { purgeEndedFamilies } from "./contacts";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 
 function account() {
@@ -208,27 +209,71 @@ describe("Still delete? after the other phone changed a log", () => {
 });
 
 describe("a save whose log was deleted on another phone", () => {
-  const synced = { ...careWrite("diaper", "baby", { type: "dirty" }), revision: 2, created_at: "", updated_at: "", body: "Already on the server" } as BabyRecord;
-  const gone = (record: Partial<BabyRecord>, data = {}) => {
-    const b = account(), change = { id: "change", generation: 3, type: "save", record: { ...synced, ...record, data: { ...synced.data, ...data } }, files: [] } as Extract<Mutation, { type: "save" }>;
-    b.state = { ...b.state, records: [synced], outbox: [change] };
-    let n = 0;
-    return withGoneSave(b.state, change, () => `held-${++n}`);
-  };
-  it("drops a change with nothing typed quietly, with the row", () => {
-    for (const state of [gone({}, { color: "yellow" }), gone({ occurred_at: "2026-10-20T09:00:00.000Z" })]) {
+  const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }] as const;
+  const family = (state: DeviceState, list: readonly object[] = spaces, active = true) => ({ ...state, bootstrap: { ...state.bootstrap!, active, personal_space_id: "p", spaces: list as any } }) as DeviceState;
+  // Their row, with the other phone's note already on it.
+  const theirs = { ...careWrite("diaper", "baby", { type: "dirty" }), revision: 2, created_at: "", updated_at: "", body: "Their note", space_id: "f", generation: 2 } as BabyRecord;
+  let n = 0;
+  const uuid = () => `held-${++n}`;
+  function queued(changes: { body?: string; data?: object }[], list?: readonly object[]) {
+    let state = family({ ...account().state, records: [theirs] }, list);
+    for (const [at, change] of changes.entries())
+      state = addMutation(state, { id: `change-${at}`, generation: 2, type: "save", files: [], record: { ...pendingRecords(state)[0], ...(change.body !== undefined ? { body: change.body } : {}), data: { ...pendingRecords(state)[0].data, ...change.data } } });
+    return state;
+  }
+  const gone = (state: DeviceState) => withGoneSave(state, state.outbox.at(-1) as Extract<Mutation, { type: "save" }>, uuid);
+  it("drops a change with nothing typed quietly, with the row, even when the row carries the other phone's note", () => {
+    for (const state of [gone(queued([{ data: { color: "yellow" } }])), gone(queued([{ data: { end_at: "2026-10-20T10:00:00.000Z" } }]))]) {
       expect(state.outbox).toEqual([]);
       expect(state.records).toEqual([]);
       expect(state.heldDrafts ?? []).toEqual([]);
       expect(state.feedNotices ?? []).toEqual([]);
     }
   });
-  it("keeps a typed note or free-text field as a draft in Sync, with a notice", () => {
-    for (const state of [gone({ body: "New words" }), gone({}, { texture_note: "Seedy" })]) {
-      expect(state.outbox).toEqual([]);
-      expect(state.heldDrafts).toEqual([{ id: "held-1", draft: expect.objectContaining({ id: synced.id, kind: "diaper", generation: 3, files: [] }) }]);
-      expect(state.feedNotices).toEqual(["This log was deleted on another phone. Your note is saved in Sync."]);
-    }
+  it("keeps only what she typed, never the note it carried along, even with the row already gone here", () => {
+    n = 0;
+    const state = queued([{ data: { texture_note: "Seedy" } }]);
+    expect((state.outbox[0] as Extract<Mutation, { type: "save" }>).typed).toEqual({ texture_note: "Seedy" });
+    const after = gone({ ...state, records: [] });
+    expect(after.outbox).toEqual([]);
+    expect(after.heldDrafts).toEqual([{ id: "held-1", recovered: true, draft: { id: theirs.id, space_id: "f", generation: 2, kind: "diaper", title: "Diaper", body: "",
+      child_id: "baby", occurred_at: theirs.occurred_at, data: { texture_note: "Seedy" }, files: [] } }]);
+    expect(JSON.stringify(after.heldDrafts)).not.toContain("Their note");
+    expect(after.feedNotices).toEqual(["This log was deleted on another phone. Your note is saved in Sync."]);
     expect(noticeTitle("This log was deleted on another phone. Your note is saved in Sync.")).toBe("Your note is kept");
+  });
+  it("keeps one draft for several edits, with the latest words", () => {
+    const after = gone(queued([{ body: "Rash" }, { body: "Rash on the left cheek" }]));
+    expect(after.outbox).toEqual([]);
+    expect(after.heldDrafts).toHaveLength(1);
+    expect(after.heldDrafts![0].draft.body).toBe("Rash on the left cheek");
+  });
+  it("makes no draft once this phone may no longer hold that family: left, a new generation, or her membership inactive", () => {
+    for (const list of [[spaces[0]], [spaces[0], { ...spaces[1], generation: 5 }]]) {
+      const after = gone(family(queued([{ body: "Rash" }]), list));
+      expect(after.outbox).toEqual([]);
+      expect(after.heldDrafts ?? []).toEqual([]);
+      expect(after.feedNotices ?? []).toEqual([]);
+    }
+    expect(gone(family(queued([{ body: "Rash" }]), spaces, false)).heldDrafts ?? []).toEqual([]);
+    // A caregiver there still holds its care logs, and what she typed into them.
+    expect(gone(family(queued([{ body: "Rash" }]), [spaces[0], { ...spaces[1], role: "caregiver" }])).heldDrafts).toHaveLength(1);
+  });
+  it("removes a family's draft when she leaves it or bootstrap no longer lists her there, and leaves her own space's", () => {
+    const withDraft = gone(queued([{ body: "Rash" }])),
+      own = { id: "own", recovered: true, draft: { ...withDraft.heldDrafts![0].draft, space_id: "p", generation: 3 } },
+      both = { ...withDraft, heldDrafts: [...withDraft.heldDrafts!, own] };
+    expect(withoutFamily(both, "f", uuid).heldDrafts).toEqual([own]);
+    expect(purgeEndedFamilies(family(both, [spaces[0]])).heldDrafts).toEqual([own]);
+    expect(purgeEndedFamilies(both).heldDrafts).toHaveLength(2);
+  });
+  it("Keep as a new entry checks again: a family she's out of loses the draft rather than copying it into her own space", () => {
+    const withDraft = gone(queued([{ body: "Rash" }])), id = withDraft.heldDrafts![0].id;
+    const out = keepHeldDraft(family(withDraft, [spaces[0]]), id, uuid);
+    expect(out.heldDrafts).toEqual([]);
+    expect(out.outbox).toEqual([]);
+    const kept = keepHeldDraft(withDraft, id, uuid);
+    expect(kept.heldDrafts).toEqual([]);
+    expect(kept.outbox).toEqual([expect.objectContaining({ type: "save", space_id: "p", record: expect.objectContaining({ body: "Rash", kind: "diaper" }) })]);
   });
 });

@@ -1,11 +1,11 @@
 import { importFinished } from "./import-status";
 import { instant, reduceFeed, withRecordAction } from "./feed-reducer";
 import { withSessionAction } from "./session-actions";
-import { deviceVersion, careKinds, pendingChanges } from "./models";
+import { deviceVersion, careKinds, kindName, pendingChanges, typedFields } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
-import { purgeFamilyContacts } from "./contacts";
-import type { BabyRecord, Bootstrap, Child, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordWrite, SaveBase, SettledChange } from "./models";
+import { mayHoldRecord, purgeFamilyContacts } from "./contacts";
+import type { BabyRecord, BabySpace, Bootstrap, Child, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordWrite, SaveBase, SettledChange, TypedText } from "./models";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
     b.occurred_at.localeCompare(a.occurred_at)
@@ -56,10 +56,22 @@ export function addMutation(state: DeviceState, mutation: Mutation) {
   const space = spacesLive(state.bootstrap) ? mutation.space_id ?? targetOf(state, mutation) : undefined,
     stamped = space ? { ...mutation, space_id: space, generation: generationOf(state.bootstrap, space) ?? mutation.generation } : mutation,
     unbased = stamped.type === "save" && !stamped.base;
-  const queued = unbased && stamped.type === "save" ? { ...stamped, base: baseOf(state, stamped.record.id) } : stamped,
+  const based = unbased && stamped.type === "save" ? { ...stamped, base: baseOf(state, stamped.record.id) } : stamped,
+    typed = based.type === "save" && !based.typed ? typedIn(based.record, pendingRecords(state).find((row) => row.id === based.record.id)) : undefined,
+    queued = typed && based.type === "save" ? { ...based, typed } : based,
     heldDrafts = queued.type === "save" ? state.heldDrafts?.filter((held) => held.followups?.length || held.draft.space_id !== space ||
       !(["id", "kind", "title", "body", "child_id", "occurred_at", "revision"] as const).every((key) => held.draft[key] === queued.record[key]) || !same(held.draft.data, queued.record.data) || !same(held.draft.files, queued.files)) : state.heldDrafts;
   return { ...rest, ...(heldDrafts ? { heldDrafts } : {}), outbox: [...state.outbox, queued] };
+}
+/** What a save changes in the text fields of the copy it was made from, or undefined if nothing: only ever what she typed. */
+function typedIn(record: RecordWrite, prior?: BabyRecord): TypedText | undefined {
+  const typed: TypedText = {}, check = (key: keyof TypedText, value: unknown, was: unknown) => {
+    if (typeof value === "string" && value.trim() && value !== was) typed[key] = value;
+  };
+  check("body", record.body, prior?.body);
+  if (record.kind === "custom") check("title", record.title, prior?.title);
+  for (const key of typedFields) check(key, record.data[key], prior?.data[key]);
+  return Object.keys(typed).length ? typed : undefined;
 }
 /** The queued changes already in the copy she sees. An editor keeps this from the moment it opens. */
 export function baseOf(state: DeviceState, id: string): SaveBase {
@@ -334,7 +346,7 @@ export const leftFamilyNotice = "No longer in this family. Anything not sent is 
 export function withoutFamily(state: DeviceState, space: string, uuid: () => string): DeviceState {
   state = quarantineEditorSaves(state);
   const lost = new Set(state.bootstrap?.children.filter((child) => child.space_id === space).map((child) => child.id)),
-    heldDrafts = [...(state.heldDrafts ?? [])], drafts: DeviceState["drafts"] = {};
+    heldDrafts = (state.heldDrafts ?? []).filter((held) => !(held.recovered && held.draft.space_id === space)), drafts: DeviceState["drafts"] = {};
   for (const [slot, draft] of Object.entries(state.drafts)) {
     if (draft.space_id === space) {
       heldDrafts.push({ id: uuid(), slot, draft: { ...draft, generation: generationOf(state.bootstrap, space) ?? draft.generation } });
@@ -440,6 +452,8 @@ export function holdEditor(state: DeviceState, slot: string, draft: EditorDraft,
 export function keepHeldDraft(state: DeviceState, id: string, uuid: () => string, latest = false): DeviceState {
   const held = state.heldDrafts?.find((one) => one.id === id);
   if (!held || !state.bootstrap) return state;
+  // A family's words she may no longer hold are gone, never copied into her own space.
+  if (held.recovered && !mayHoldRecord(state.bootstrap, held.draft.space_id, held.draft.generation)) return withoutHeldDraft(state, id);
   const saved = latest ? latestHeldSave(held) : undefined, draft = saved ? { ...saved.record, files: saved.files } : held.draft;
   const { kind, title, body, child_id, occurred_at, data } = draft,
     personal = state.bootstrap.personal_space_id,
@@ -649,24 +663,38 @@ export function withDeleteQuestion(state: DeviceState, change: Extract<Mutation,
     }) };
 }
 export const deletedElsewhereNotice = "This log was deleted on another phone. Your note is saved in Sync.";
-/** Fields she types into, as against ones chosen from a list. */
-const typedFields = ["texture_note", "label", "name", "dose", "results", "follow_up", "doctor", "location", "user_text"] as const;
-/** Words in a save that the copy this phone last had from the API doesn't: what she typed, which nobody else has seen. */
-export function typedText(change: Extract<Mutation, { type: "save" }>, synced?: BabyRecord) {
-  const typed = (value: unknown, was: unknown) => typeof value === "string" && !!value.trim() && value !== was;
-  return typed(change.record.body, synced?.body) || typedFields.some((key) => typed(change.record.data[key], synced?.data[key]));
-}
 /**
- * A save whose row was deleted elsewhere: it goes, and so does the row. Words she typed are never lost quietly: they stay
- * on this phone as an unfinished draft in Sync, with a notice saying so. A save with nothing typed just goes.
+ * A save whose row was deleted elsewhere: it goes, with everything else queued to save or delete that row, and so does
+ * the row. Words she typed are never lost quietly: they stay on this phone as an unfinished draft in Sync, with a notice.
+ * The draft holds only those words (`typed`), from the space and generation they were for, and only if this phone may
+ * still hold that family's logs (`mayHoldRecord`). Anything held for a family she's left is the access-loss path's.
  */
 export function withGoneSave(state: DeviceState, change: Extract<Mutation, { type: "save" }>, uuid: () => string): DeviceState {
-  const synced = state.records.find((row) => row.id === change.record.id),
-    next = withSettled({ ...state, outbox: state.outbox.filter((m) => m.id !== change.id), records: state.records.filter((row) => row.id !== change.record.id) }, change.id, { discarded: true });
-  if (!typedText(change, synced)) return next;
-  const { id, kind, title, body, child_id, occurred_at, data } = change.record;
-  return withNotice({ ...next, heldDrafts: [...(next.heldDrafts ?? []),
-    { id: uuid(), draft: { id, ...(change.space_id ? { space_id: change.space_id } : {}), generation: change.generation, kind, title, body, child_id, occurred_at, data, files: [] } }] }, deletedElsewhereNotice);
+  const id = change.record.id,
+    gone = state.outbox.filter((m) => (m.type === "save" || m.type === "delete") && m.record.id === id && !m.left_space),
+    typed: TypedText = Object.assign({}, ...gone.map((m) => (m.type === "save" ? m.typed ?? {} : {}))),
+    space = change.space_id ?? state.bootstrap?.personal_space_id, generation = change.generation,
+    next = gone.reduce((after, m) => withSettled(after, m.id, { discarded: true }),
+      { ...state, outbox: state.outbox.filter((m) => !gone.includes(m)), records: state.records.filter((row) => row.id !== id) });
+  if (!Object.keys(typed).length || !mayHoldRecord(state.bootstrap, space, generation)) return next;
+  const { title, body, ...data } = typed, kind = change.record.kind;
+  return withNotice({ ...next, heldDrafts: [...(next.heldDrafts ?? []), { id: uuid(), recovered: true,
+    draft: { id, ...(space ? { space_id: space } : {}), generation, kind, title: title ?? kindName[kind], body: body ?? "", child_id: change.record.child_id, occurred_at: change.record.occurred_at, data, files: [] } }] }, deletedElsewhereNotice);
+}
+/**
+ * A delete's reread row, installed only if the delete is still queued and the row lives in a space this phone holds
+ * now, at the generation and access it had when the read began (`before`): #908's fence. Otherwise the answer is
+ * dropped, and so is the delete, with the copy here: there's nothing to delete in a space this phone no longer holds.
+ */
+export function withRereadRow(state: DeviceState, id: string, server: BabyRecord | null, before?: readonly BabySpace[]): DeviceState {
+  const still = state.outbox.find((m) => m.id === id);
+  if (still?.type !== "delete") return state;
+  const done = { ...withoutQueued(state, [id]), records: state.records.filter((row) => row.id !== still.record.id) };
+  if (!server) return done;
+  const space = server.space_id, was = before?.find((one) => one.id === space), now = state.bootstrap?.spaces?.find((one) => one.id === space),
+    own = !space || space === state.bootstrap?.personal_space_id,
+    fenced = own || (!!now && (!was || (was.generation === now.generation && was.access_version === now.access_version)));
+  return fenced && mayHoldRecord(state.bootstrap, space, server.generation) ? withDeleteQuestion(state, still, server) : done;
 }
 /**
  * A sleep's End refused because the row changed since. Gone: nothing to end, though words typed into it are kept. Ended on the other phone: theirs stands, and

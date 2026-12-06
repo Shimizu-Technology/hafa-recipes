@@ -461,6 +461,9 @@ export interface EventEdit {
 export type LogFormDraft = import("./more-logs").LogForm;
 export const deviceVersion = 4;
 /** Unfinished editor work is recovery content, never an outbox mutation. */
+/** Fields she types into, as against ones chosen from a list. A custom log's title is hers too. */
+export const typedFields = ["texture_note", "label", "name", "dose", "results", "follow_up", "doctor", "location", "user_text"] as const;
+export type TypedText = Partial<Record<"title" | "body" | (typeof typedFields)[number], string>>;
 export interface HeldDraft {
   id: string;
   slot?: string;
@@ -471,6 +474,11 @@ export interface HeldDraft {
   draft: EditorDraft;
   /** Legacy actions whose uncertain ancestor must be reviewed first. Never automatically replayed. */
   followups?: Mutation[];
+  /**
+   * Only words she typed into a log the other phone then deleted (`withGoneSave`), from the space and generation in
+   * `draft`. A family's go when her place in it does (`purgeFamilyRecovery`).
+   */
+  recovered?: boolean;
 }
 export interface EditorDraft {
   id: string;
@@ -524,6 +532,8 @@ export type Mutation = {
       sent?: boolean;
       /** How many times an End has gone again on a version the other phone changed. Past the first, it backs off. */
       rebased?: number;
+      /** The text fields this save changed from the copy it was made from: what she typed, and nothing it carried along. */
+      typed?: TypedText;
     }
   | { id: string; generation: number; type: "delete"; record: BabyRecord; hold_until?: string; attempts?: number; error?: string; conflict?: boolean;
       /** Its request has begun, so the API may have it and Undo can no longer take it back. */

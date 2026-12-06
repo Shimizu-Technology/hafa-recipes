@@ -1,5 +1,5 @@
 import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareContactsState, CareLine, Child, DeviceState, People, Person } from "./models";
-import { babyLabel, isCaregiver } from "./spaces";
+import { babyLabel, isCaregiver, spacesLive } from "./spaces";
 import { todayStage, trackerStage } from "./timing";
 
 type Account = Pick<Bootstrap, "contacts" | "care_contacts" | "children" | "spaces" | "personal_space_id"> | null | undefined;
@@ -154,6 +154,25 @@ export const destinationHeader = (typedFor: ContactDestination) => typedFor.kind
 export const mayHold = (bootstrap: Partial<Pick<Bootstrap, "spaces" | "active">> | null | undefined, space: string | null | undefined, generation?: number) =>
   !space || (bootstrap?.active === true && !!bootstrap.spaces?.some((one) => one.id === space && one.kind === "family" && one.role === "parent"
     && (generation === undefined || one.generation === generation)));
+/**
+ * The same for a log, and for words typed into one: her own space always; a family's only while this phone's bootstrap
+ * lists her in it now, at that generation, as a parent (`mayHold`) or as a caregiver, who holds its care logs too.
+ */
+export const mayHoldRecord = (bootstrap: Partial<Pick<Bootstrap, "spaces" | "active" | "personal_space_id">> | null | undefined, space: string | null | undefined, generation?: number) =>
+  !space || space === bootstrap?.personal_space_id || mayHold(bootstrap, space, generation)
+  || (bootstrap?.active === true && !!bootstrap.spaces?.some((one) => one.id === space && one.kind === "family" && one.role === "caregiver" && (generation === undefined || one.generation === generation)));
+/**
+ * Words kept from a family's logs deleted elsewhere, and deletes or "Still delete?" questions about its logs, wherever
+ * they were first scoped: none of it outlasts her place in that family. Her own space's are never touched.
+ */
+export function purgeFamilyRecovery(state: DeviceState, space: string): DeviceState {
+  if (space === state.bootstrap?.personal_space_id || (!state.outbox?.length && !state.heldDrafts?.length)) return state;
+  const theirs = (id: string) => state.records?.find((row) => row.id === id)?.space_id === space,
+    outbox = state.outbox.filter((m) => !(m.type === "delete" && (m.space_id === space || m.record.space_id === space || theirs(m.record.id)))),
+    heldDrafts = state.heldDrafts?.filter((held) => !(held.recovered && held.draft.space_id === space));
+  return outbox.length === state.outbox.length && heldDrafts?.length === state.heldDrafts?.length ? state
+    : { ...state, outbox, ...(heldDrafts ? { heldDrafts } : {}) };
+}
 /** Only into the account generation that typed it, so a late write can't bring it back after her data was cleared, and only for a record she may hold (`mayHold`). */
 export function withContactDraft(state: DeviceState, draft: ContactDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;
@@ -173,18 +192,26 @@ export function withCareContacts(state: DeviceState, care: CareContactsState, ge
   if (held && (held.space_id !== care.space_id || (held.epoch ?? null) !== (care.epoch ?? null) || care.revision < held.revision)) return state;
   return { ...state, bootstrap: { ...state.bootstrap, care_contacts: care } };
 }
-/** Everything of a family's contacts this phone holds: what bootstrap read of its record, and any draft for it. */
+/** Everything of a family's contacts this phone holds: what bootstrap read of its record, and any draft for it. Its recovery goes too (`purgeFamilyRecovery`). */
 export function purgeFamilyContacts(state: DeviceState, space: string): DeviceState {
-  const { peopleDraft, contactDraft, ...rest } = state, { care_contacts: care, ...bootstrap } = state.bootstrap ?? {} as Bootstrap;
+  const { peopleDraft, contactDraft, ...rest } = purgeFamilyRecovery(state, space), { care_contacts: care, ...bootstrap } = state.bootstrap ?? {} as Bootstrap;
   return { ...rest,
     ...(state.bootstrap ? { bootstrap: care?.space_id === space ? bootstrap as Bootstrap : state.bootstrap } : {}),
     ...(peopleDraft && peopleDraft.to.space_id !== space ? { peopleDraft } : {}),
     ...(contactDraft && draftDestination(contactDraft).space_id !== space ? { contactDraft } : {}) };
 }
-/** Each family this phone holds contacts for that she's no longer an active parent of, by its bootstrap now, purged. */
+/**
+ * Each family this phone holds contacts for that she's no longer an active parent of, by its bootstrap now, purged. So is
+ * recovery for any family she's no longer in (`mayHoldRecord`), once the API lists spaces at all.
+ */
 export function purgeEndedFamilies(state: DeviceState): DeviceState {
   const care = state.bootstrap?.care_contacts?.space_id,
-    next = care && !mayHold(state.bootstrap, care) ? purgeFamilyContacts(state, care) : state,
+    held = (space?: string, generation?: number) => !spacesLive(state.bootstrap) || mayHoldRecord(state.bootstrap, space, generation),
+    ended = new Set((state.outbox ?? []).flatMap((m) => (m.type === "delete" ? [m.space_id, m.record.space_id] : [])).filter((space): space is string => !!space && !held(space))),
+    swept = [...ended].reduce(purgeFamilyRecovery, state),
+    recovered = swept.heldDrafts?.filter((held_) => !held_.recovered || held(held_.draft.space_id, held_.draft.generation)),
+    kept = recovered && recovered.length !== swept.heldDrafts?.length ? { ...swept, heldDrafts: recovered } : swept,
+    next = care && !mayHold(kept.bootstrap, care) ? purgeFamilyContacts(kept, care) : kept,
     // A draft for another generation of a family she's still in goes on its own, leaving that family's record as it is.
     { peopleDraft, contactDraft, ...rest } = next, to = contactDraft && draftDestination(contactDraft);
   return { ...rest,
