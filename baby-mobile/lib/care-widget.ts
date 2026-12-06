@@ -3,10 +3,12 @@ import type { PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
 import { careGlance, glanceChild, nextSide } from "./care-glance";
 import { newestFirst, runningFeed } from "./feed-reducer";
-import type { BabyRecord, Bootstrap, DeviceState } from "./models";
+import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { accessConfirmed, holdsSpace } from "./family-access";
 import { spacesLive } from "./spaces";
 import { dayRange, recordDay } from "./tracker";
+import { careStage, type CareStage } from "./timing";
+import { currentSession, ownContractions } from "./contractions";
 import { storageKey, type SecretStorage } from "./vault";
 
 /**
@@ -52,6 +54,12 @@ export interface CareSnapshot {
   child_label: string;
   /** When this sync's bootstrap confirmed she still has access. The widgets show only "Open Håfa Baby" a day after it. */
   access_confirmed_at: string;
+  /** #940: the widget follows the stage. Only "born" shows care and logs diapers or feeds. */
+  stage: CareStage;
+  /** While expecting: the due date, and the week, day and days to go on the profile's calendar today. */
+  pregnancy: { due_date: string; week: number; day: number; days_to_go: number } | null;
+  /** While expecting: the contraction session still going (how many, and when the last began), or null. */
+  contractions: { count: number; last_at: string } | null;
 }
 export interface IssuedCareToken { credential_id: string; token: string; space_id: string; child_id: string; generation: number; expires_at: string }
 interface Saved {
@@ -121,7 +129,15 @@ export function buildCareSnapshot(state: Pick<DeviceState, "bootstrap">, rows: B
     show_child_name: options.showChildName,
     child_label: options.showChildName ? child?.name.trim().split(/\s+/)[0] ?? "" : "",
     access_confirmed_at: options.confirmedAt.toISOString(),
+    ...stageOf(child, rows, binding.child_id, now, zone),
   };
+}
+
+/** The widget's stage, as the API's snapshot says it (care_stage, contraction_session): a removed child is "unknown". */
+function stageOf(child: Child | undefined, rows: BabyRecord[], childId: string, now: Date, zone?: string | null) {
+  const { stage, pregnancy } = child ? careStage(child, now, zone) : { stage: "unknown" as CareStage, pregnancy: null },
+    session = stage === "expecting" ? currentSession(ownContractions(rows, childId), now) : [];
+  return { stage, pregnancy, contractions: session.length ? { count: session.length, last_at: session[0].occurred_at } : null };
 }
 
 /**

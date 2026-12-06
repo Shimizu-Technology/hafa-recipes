@@ -39,9 +39,14 @@ struct BabyCareProvider: TimelineProvider {
     Task {
       let store = BabyCareStore.shared
       // Waiting taps go first, then a fresh snapshot, when the one on disk is old. The app's publish reloads us too, and
-      // a fetch right after it would only spend the refresh budget.
+      // a fetch right after it would only spend the refresh budget. The redraw waits at most a second for the network
+      // (#940: a tap must show at once); a slower send carries on and redraws when it's done.
       if BabyCareTimeline.needsFetch(try? store.state(), pending: (try? store.pending()) ?? [], now: Date()) {
-        await BabyCareSyncClient.shared.refreshSnapshot()
+        _ = await BabyCareTimeline.settle(within: BabyCareTimeline.redrawWait, {
+          _ = await BabyCareSyncClient.shared.refreshSnapshot()
+        }, later: {
+          WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
+        })
       }
       let now = Date(), state = try? store.state(), pending = (try? store.pending()) ?? []
       let entries = BabyCareTimeline.entryDates(from: now, state: state).map {
@@ -71,6 +76,10 @@ struct BabyCareEntryView: View {
         case .accessoryCircular: CircularView(glance: glance)
         default: SmallView(glance: glance)
         }
+      case .expecting(let expecting):
+        BabyExpectingView(expecting: expecting, family: family)
+      case .addDates(let message):
+        AddDatesView(message: message, family: family)
       }
     }
     .widgetURL(todayURL)
@@ -152,9 +161,160 @@ private struct GlanceText: View {
           .accessibilityLabel(BabyCareWords.spokenCounts(glance))
       }
       Spacer(minLength: 0)
-      StatusText(glance: glance)
+      // Just logged from here: the medium widget offers Undo for about ten seconds, in place of the status line.
+      if showCounts, let undo = glance.undo {
+        UndoRow(log: undo)
+      } else {
+        StatusText(glance: glance)
+      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+  }
+}
+
+/// "Wet logged · Undo": a big Undo, since a wrong tap at 3 a.m. should be one tap to fix.
+private struct UndoRow: View {
+  let log: BabyCareRecentLog
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Text(BabyCareWords.logged(log))
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(BabyCarePalette.text)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+      Button(intent: UndoDiaperIntent(recordId: log.recordId)) {
+        ButtonFace(title: "Undo", strong: false)
+      }
+      .buttonStyle(.plain)
+      .frame(maxWidth: 76)
+      .accessibilityLabel(BabyCareWords.spokenUndo(log))
+    }
+  }
+}
+
+/// Before birth (#940): the week and day and the days to go, a contraction session if one is going, and on the medium
+/// widget the two things she reaches for now: the contraction timer and the kick counter. No care, no care buttons.
+private struct BabyExpectingView: View {
+  let expecting: BabyCareExpecting
+  let family: WidgetFamily
+
+  var body: some View {
+    switch family {
+    case .accessoryInline:
+      Text(expectingInline).accessibilityLabel(BabyCareWords.spokenExpecting(expecting))
+    case .accessoryCircular:
+      ZStack {
+        AccessoryWidgetBackground()
+        VStack(spacing: 0) {
+          Text("\(expecting.week)w").font(.title2.weight(.bold)).minimumScaleFactor(0.5).widgetAccentable()
+          Text("\(expecting.day)d").font(.caption2)
+        }
+        .lineLimit(1)
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(BabyCareWords.spokenExpecting(expecting))
+    case .accessoryRectangular:
+      VStack(alignment: .leading, spacing: 1) {
+        Text(BabyCareWords.expectingLine(expecting)).font(.headline).widgetAccentable()
+        if let line = BabyCareWords.contractions(expecting) ?? status { Text(line).font(.caption) }
+      }
+      .lineLimit(1)
+      .minimumScaleFactor(0.7)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(BabyCareWords.spokenExpecting(expecting))
+    case .systemMedium:
+      HStack(spacing: 12) {
+        text
+        VStack(spacing: 8) {
+          Link(destination: URL(string: "hafababy://contractions")!) { ButtonFace(title: "Contraction timer", strong: true) }
+            .accessibilityLabel("Open the contraction timer")
+          Link(destination: URL(string: "hafababy://kicks")!) { ButtonFace(title: "Kick counter", strong: false) }
+            .accessibilityLabel("Open the kick counter")
+        }
+        .frame(maxWidth: 150)
+      }
+      .dynamicTypeSize(...homeTypeLimit)
+    default:
+      text.dynamicTypeSize(...homeTypeLimit)
+    }
+  }
+
+  private var status: String? {
+    let lines = [BabyCareWords.note(expecting.note), BabyCareWords.asOf(expecting.staleSince, at: expecting.date)].compactMap { $0 }
+    return lines.isEmpty ? nil : lines.joined(separator: " · ")
+  }
+
+  private var expectingInline: String {
+    BabyCareWords.asOf(expecting.staleSince, at: expecting.date).map { "\(BabyCareWords.expectingLine(expecting)) · \($0)" }
+      ?? BabyCareWords.expectingLine(expecting)
+  }
+
+  private var text: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if !expecting.childLabel.isEmpty {
+        Text(expecting.childLabel)
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(BabyCarePalette.muted)
+          .lineLimit(1)
+          .minimumScaleFactor(0.7)
+      }
+      Text(BabyCareWords.weekDay(expecting))
+        .font(.title3.weight(.bold))
+        .foregroundStyle(BabyCarePalette.text)
+        .lineLimit(2)
+        .minimumScaleFactor(0.6)
+        .widgetAccentable()
+      Text(BabyCareWords.daysToGo(expecting))
+        .font(.headline)
+        .foregroundStyle(BabyCarePalette.accentText)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+      if let line = BabyCareWords.contractions(expecting) {
+        Text(line)
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(BabyCarePalette.text)
+          .lineLimit(2)
+          .minimumScaleFactor(0.7)
+      }
+      Spacer(minLength: 0)
+      if let status {
+        Text(status).font(.caption.weight(.medium)).foregroundStyle(BabyCarePalette.muted).lineLimit(2).minimumScaleFactor(0.7)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(BabyCareWords.spokenExpecting(expecting))
+  }
+}
+
+/// No due date or birth date the widget can use: one plain line, and a tap opens the app.
+private struct AddDatesView: View {
+  let message: String
+  let family: WidgetFamily
+
+  var body: some View {
+    switch family {
+    case .accessoryInline: Text(message)
+    case .accessoryCircular:
+      ZStack {
+        AccessoryWidgetBackground()
+        Text("Open").font(.headline).minimumScaleFactor(0.6).widgetAccentable()
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(message)
+    case .accessoryRectangular:
+      Text(message).font(.headline).lineLimit(2).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
+    default:
+      Text(message)
+        .font(.headline)
+        .foregroundStyle(BabyCarePalette.text)
+        .multilineTextAlignment(.center)
+        .minimumScaleFactor(0.6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .dynamicTypeSize(...homeTypeLimit)
+    }
   }
 }
 

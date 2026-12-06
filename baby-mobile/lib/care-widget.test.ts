@@ -22,7 +22,7 @@ function bootstrap(overrides: Partial<Bootstrap> = {}): Bootstrap {
   return {
     profile: { display_name: "Leon Shimizu", timezone: "Pacific/Guam", ai_consent: false },
     children: [
-      { id: "baby", name: "Mia Rose", revision: 1, space_id: "family", generation: 4 },
+      { id: "baby", name: "Mia Rose", revision: 1, space_id: "family", generation: 4, birth_date: "2026-11-20" },
       { id: "own", name: "Ollie", revision: 1, space_id: "personal", generation: 1 },
     ],
     generation: 1, ai_available: false, active: true, personal_space_id: "personal", spaces: [personal, family],
@@ -180,6 +180,7 @@ describe("the Lock Screen snapshot", () => {
         { record_id: "s1", kind: "sleep", started_at: "2026-12-06T02:00:00Z", mine: false },
       ],
       show_child_name: false, child_label: "", access_confirmed_at: "2026-12-06T03:12:00.000Z",
+      stage: "born", pregnancy: null, contractions: null,
     });
     const text = JSON.stringify(snapshot);
     for (const word of ["Private note", "yellow", "seedy", "rash", "sleepy", "fussy", "crib", "38.2", "Mia", "Leon", "kami", "Ollie"]) expect(text).not.toContain(word);
@@ -201,6 +202,36 @@ describe("the Lock Screen snapshot", () => {
     expect(careTapLabel(tap("x"))).toBe("Wet diaper");
     expect(careTapLabel({ kind: "log", body: { kind: "feeding" } })).toBe("Feed started");
     expect(careTapLabel({ kind: "feed_action", body: { action: "switch" } })).toBe("Switched sides");
+  });
+});
+
+describe("an expecting child (#940)", () => {
+  const expecting = (due: string | null = "2026-12-10") => state({ children: [
+    { id: "baby", name: "Mia Rose", revision: 1, space_id: "family", generation: 4, due_date: due },
+    { id: "own", name: "Ollie", revision: 1, space_id: "personal", generation: 1 },
+  ] });
+  const contraction = (id: string, at: string) => row(id, "contraction", at, {}, { created_by: "leon" });
+  it("says the week, day and days to go on the profile's calendar, and no care", () => {
+    const snapshot = buildCareSnapshot(expecting(), [], binding, { owner: "leon", now, confirmedAt: now, showChildName: false });
+    expect(snapshot).toMatchObject({ stage: "expecting", pregnancy: { due_date: "2026-12-10", week: 39, day: 3, days_to_go: 4 }, contractions: null,
+      last_feed: null, today: { total: 0, wet: 0, dirty: 0, diapers: [] }, running: [] });
+  });
+  it("carries the contraction session still going", () => {
+    const rows = [contraction("c1", "2026-12-06T02:47:00Z"), contraction("c2", "2026-12-06T02:57:00Z"), contraction("c3", "2026-12-06T03:07:00Z")];
+    expect(buildCareSnapshot(expecting(), rows, binding, { owner: "leon", now, confirmedAt: now, showChildName: false }).contractions)
+      .toEqual({ count: 3, last_at: "2026-12-06T03:07:00Z" });
+  });
+  it("is unknown with no dates, and born from the birth date on", () => {
+    expect(buildCareSnapshot(expecting(null), [], binding, { owner: "leon", now, confirmedAt: now, showChildName: false }).stage).toBe("unknown");
+    expect(buildCareSnapshot(state(), rows, binding, { owner: "leon", now, confirmedAt: now, showChildName: false }).stage).toBe("born");
+  });
+  it("binds and publishes for an expecting child, so the widget shows the pregnancy rather than care", async () => {
+    expect(careBinding(expecting())).toEqual(binding);
+    const { native, store } = fakeNative();
+    const { widget, issue } = fixture(native);
+    await widget.publish(expecting(), [], "leon", alive, now);
+    expect(issue).toHaveBeenCalledWith("install-1", binding);
+    expect(store.snapshot).toMatchObject({ stage: "expecting", pregnancy: { week: 39, day: 3, days_to_go: 4 } });
   });
 });
 

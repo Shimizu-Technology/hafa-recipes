@@ -31,21 +31,32 @@ struct LogDiaperIntent: AppIntent {
     BabyCareStore.diaperBody(type: type.rawValue, id: id, at: at)
   }
 
+  /// Queue it and return (#940): the widget redraws at once with the tap counted, and its timeline sends and fetches.
+  /// Waiting on the network here was what made a tap feel stuck.
   func perform() async throws -> some IntentResult {
-    do {
-      // A double tap logs one diaper: the store ignores a repeat of the same type within 5 seconds.
-      guard try BabyCareStore.shared.enqueueDiaper(type: type.rawValue) != nil else {
-        WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
-        return .result()
-      }
-    } catch {
-      // Signed out (the widget says "Open Håfa Baby"), or no usable token: the store has saved that the app is needed,
-      // so the reload shows "Open Håfa Baby to reconnect". Nothing is queued that couldn't be sent.
-      WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
-      return .result()
-    }
+    // A double tap logs one diaper; before birth nothing is queued at all; without a usable token the store saves that
+    // the app is needed, so the redraw says "Open Håfa Baby to reconnect".
+    _ = try? BabyCareStore.shared.enqueueDiaper(type: type.rawValue)
     WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
-    await BabyCareSyncClient.shared.refreshSnapshot()
+    return .result()
+  }
+}
+
+/// "Undo" beside "Wet logged" on the medium widget, for about ten seconds after the tap (#940).
+struct UndoDiaperIntent: AppIntent {
+  static let title: LocalizedStringResource = "Undo the diaper"
+  static let isDiscoverable = false
+  static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+  @Parameter(title: "Diaper")
+  var recordId: String
+
+  init() {}
+  init(recordId: String) { self.recordId = recordId }
+
+  /// Out of the queue if it's still here, or an undo queued behind it; the count drops at once and the timeline sends.
+  func perform() async throws -> some IntentResult {
+    _ = try? BabyCareStore.shared.undoDiaper(recordId: recordId)
     WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
     return .result()
   }

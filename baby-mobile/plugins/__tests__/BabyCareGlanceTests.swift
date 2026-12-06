@@ -11,12 +11,20 @@ final class MemoryTokens: BabyCareTokenStore {
 }
 
 func at(_ text: String) -> Date { BabyCareTimeline.instant(text)! }
+
+final class Flag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value = false
+  func set() { lock.lock(); value = true; lock.unlock() }
+  var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+}
 /// The small widget's two lines, as one.
 func line(_ glance: BabyCareGlance) -> String { [BabyCareWords.feed(glance), BabyCareWords.next(glance)].compactMap { $0 }.joined(separator: " · ") }
 
 /// Guam's Dec 6: 2026-12-05T14:00Z to 2026-12-06T14:00Z. The API writes its times as "+00:00" with microseconds.
 func glanceSnapshot(asOf: String = "2026-12-06T03:12:00.123456+00:00", confirmed: String? = "2026-12-06T03:12:00.123456+00:00", showName: Bool = false, label: String = "",
-                    running: String = "", lastFeed: String = #"{"record_id":"r1","at":"2026-12-06T01:02:00Z","method":"breast","side":"left"}"#) -> Data {
+                    running: String = "", lastFeed: String = #"{"record_id":"r1","at":"2026-12-06T01:02:00Z","method":"breast","side":"left"}"#,
+                    stage: String? = "born", extra: String = "") -> Data {
   Data("""
   {"as_of":"\(asOf)","signed_in":true,"space_id":"space-a","child_id":"child-a","generation":1,
    "time_zone":"Pacific/Guam","today_start":"2026-12-05T14:00:00+00:00","next_midnight":"2026-12-06T14:00:00+00:00",
@@ -24,7 +32,7 @@ func glanceSnapshot(asOf: String = "2026-12-06T03:12:00.123456+00:00", confirmed
    "today":{"feeds":3,"total":3,"wet":2,"dirty":2,"diapers":[
      {"at":"2026-12-05T14:30:00.000Z","type":"both"},{"at":"2026-12-06T02:00:00.000000+00:00","type":"wet"},
      {"at":"2026-12-06T02:30:00Z","type":"dirty"}]},
-   "running":[\(running)],"show_child_name":\(showName),"child_label":"\(label)"\(confirmed.map { #","access_confirmed_at":"\#($0)""# } ?? "")}
+   "running":[\(running)],"show_child_name":\(showName),"child_label":"\(label)"\(confirmed.map { #","access_confirmed_at":"\#($0)""# } ?? "")\(stage.map { #","stage":"\#($0)""# } ?? "")\(extra)}
   """.utf8)
 }
 
@@ -297,6 +305,144 @@ struct BabyCareGlanceTests {
       try care.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: glanceSnapshot(), owner: "leon", installation: "install-1")
       try check(try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:21:00Z")) != nil, "renewed: the tap goes in")
       try check(try glance(care, at: at("2026-12-06T03:21:30Z"))!.note == .waiting, "and waits to sync")
+    }
+
+    do {
+      // #940, before birth: the week, day and days to go on the profile's calendar (turning over at its midnight), any
+      // contraction session, and nothing of care.
+      let pregnancy = #","pregnancy":{"due_date":"2026-12-10","week":39,"day":3,"days_to_go":4}"#
+      let contractions = #","contractions":{"count":3,"last_at":"2026-12-06T03:10:00Z"}"#
+      let care = try store("expecting", glanceSnapshot(stage: "expecting", extra: pregnancy + contractions))
+      guard case .expecting(let now) = BabyCareTimeline.content(at: at("2026-12-06T03:12:00Z"), state: try care.state(), pending: []) else {
+        return try check(false, "expecting")
+      }
+      try check(now.week == 39 && now.day == 3 && now.daysToGo == 4, "39w 3d, 4 days to go")
+      try check(BabyCareWords.weekDay(now) == "Week 39 · Day 3" && BabyCareWords.daysToGo(now) == "4 days to go", "the small widget's lines")
+      try check(BabyCareWords.expectingLine(now) == "39w 3d · 4 days to go", "the Lock Screen line")
+      try check(BabyCareWords.contractions(now) == "Contractions · last 2m ago", "the contraction line")
+      try check(BabyCareWords.spokenExpecting(now) == "Week 39, day 3. 4 days to go. 3 contractions this session, the last 2 minutes ago.", "spoken")
+      // Guam's midnight is 14:00Z: the next day is 39w 4d with 3 to go, with no new snapshot.
+      guard case .expecting(let tomorrow) = BabyCareTimeline.content(at: at("2026-12-06T14:00:00Z"), state: try care.state(), pending: []) else {
+        return try check(false, "expecting tomorrow")
+      }
+      try check(tomorrow.week == 39 && tomorrow.day == 4 && tomorrow.daysToGo == 3, "turns over at the profile's midnight")
+      try check(tomorrow.contractions == nil && BabyCareWords.contractions(tomorrow) == nil, "a session over two hours old isn't shown")
+      let dates = BabyCareTimeline.entryDates(from: at("2026-12-06T03:12:30Z"), state: try care.state())
+      try check(dates.contains(at("2026-12-06T05:10:01Z")), "an entry where the session lapses")
+      for (due, expected) in [("2026-12-06", "Due today"), ("2026-12-07", "1 day to go"), ("2026-12-03", "3 days past due")] {
+        let dated = try store("expecting-\(due)", glanceSnapshot(stage: "expecting", extra: #","pregnancy":{"due_date":"\#(due)","week":0,"day":0,"days_to_go":0}"#))
+        guard case .expecting(let shown) = BabyCareTimeline.content(at: at("2026-12-06T03:12:00Z"), state: try dated.state(), pending: []) else {
+          return try check(false, due)
+        }
+        try check(BabyCareWords.daysToGo(shown) == expected, expected)
+      }
+      // No care: a diaper tap is refused before birth, and nothing is queued.
+      do { _ = try care.enqueueDiaper(type: "wet", now: at("2026-12-06T03:12:00Z")); try check(false, "refused before birth") }
+      catch BabyCareError.notBorn { count += 1 }
+      try check(try care.pending().isEmpty, "nothing queued for an unborn baby")
+      // The other stages: a plain line asking for the date the app needs; a snapshot that doesn't say waits for the app.
+      for (stage, message) in [("unknown", "Add a due date or birth date in Håfa Baby"), ("needs_birth", "Add the birth date in Håfa Baby")] {
+        let other = try store("stage-\(stage)", glanceSnapshot(stage: stage))
+        try check(BabyCareTimeline.content(at: at("2026-12-06T03:12:00Z"), state: try other.state(), pending: []) == .addDates(message), message)
+        do { _ = try other.enqueueDiaper(type: "wet", now: at("2026-12-06T03:12:00Z")); try check(false, "refused \(stage)") }
+        catch BabyCareError.notBorn { count += 1 }
+      }
+      let unsaid = try store("stage-unsaid", glanceSnapshot(stage: nil))
+      try check(BabyCareTimeline.content(at: at("2026-12-06T03:12:00Z"), state: try unsaid.state(), pending: []) == .openApp, "no stage: open the app")
+      do { _ = try unsaid.enqueueDiaper(type: "wet", now: at("2026-12-06T03:12:00Z")); try check(false, "refused without a stage") }
+      catch BabyCareError.notBorn { count += 1 }
+      // An API from before stages: its fetch keeps the stage the app published.
+      let session = try care.state().session!
+      try care.publishFetched(glanceSnapshot(asOf: "2026-12-06T03:20:00Z", stage: nil), identity: session.identity, tokenVersion: session.tokenVersion)
+      try check(try care.state().snapshot?.stage == "expecting" && care.state().snapshot?.pregnancy?.week == 39, "an old API's fetch keeps the stage")
+      // The birth date added: the next publish switches it to care.
+      try care.publish(glanceSnapshot(asOf: "2026-12-06T03:25:00Z"), owner: "leon", installation: "install-1")
+      guard case .glance = BabyCareTimeline.content(at: at("2026-12-06T03:26:00Z"), state: try care.state(), pending: []) else {
+        return try check(false, "born now")
+      }
+      count += 1
+    }
+
+    do {
+      // Undo (#940): "Wet logged · Undo" for ten seconds. Still queued: taken out. Already sent: an undo queued behind
+      // it, and the count drops at once and stays down even if a snapshot still lists it.
+      let care = try store("undo")
+      let tapped = at("2026-12-06T03:20:00Z")
+      guard let tap = try care.enqueueDiaper(type: "wet", now: tapped), case .object(let body) = tap.body, case .string(let record)? = body["id"] else {
+        return try check(false, "logged")
+      }
+      guard case .glance(let shown) = BabyCareTimeline.content(at: tapped.addingTimeInterval(3), state: try care.state(), pending: try care.pending()) else {
+        return try check(false, "glance")
+      }
+      try check(shown.undo?.recordId == record && BabyCareWords.logged(shown.undo!) == "Wet logged" && shown.wet == 3, "Wet logged · Undo")
+      guard case .glance(let later) = BabyCareTimeline.content(at: tapped.addingTimeInterval(10), state: try care.state(), pending: try care.pending()) else {
+        return try check(false, "glance later")
+      }
+      try check(later.undo == nil, "gone after ten seconds")
+      try check(BabyCareTimeline.entryDates(from: tapped, state: try care.state()).contains(tapped.addingTimeInterval(10)), "an entry where it goes")
+      try check(try care.undoDiaper(recordId: record, now: tapped.addingTimeInterval(4)) == .removed, "still queued: removed")
+      try check(try care.pending().isEmpty, "nothing will be sent")
+      guard case .glance(let undone) = BabyCareTimeline.content(at: tapped.addingTimeInterval(5), state: try care.state(), pending: try care.pending()) else {
+        return try check(false, "glance undone")
+      }
+      try check(undone.wet == 2 && undone.undo == nil, "the count drops and Undo goes")
+      try check(try care.undoDiaper(recordId: record) == .nothing, "a second Undo does nothing")
+      // Sent already (folded into the snapshot): an undo goes to the API.
+      guard let sentTap = try care.enqueueDiaper(type: "dirty", now: tapped.addingTimeInterval(20)), case .object(let sentBody) = sentTap.body,
+        case .string(let sent)? = sentBody["id"] else { return try check(false, "second log") }
+      try care.complete(sentTap.id)
+      try check(try care.state().snapshot!.today.dirty == 3, "folded in once sent")
+      try check(try care.undoDiaper(recordId: sent, now: tapped.addingTimeInterval(24)) == .queued, "sent: an undo is queued")
+      guard case .glance(let rightAway) = BabyCareTimeline.content(at: tapped.addingTimeInterval(25), state: try care.state(), pending: try care.pending()) else {
+        return try check(false, "glance right away")
+      }
+      try check(rightAway.dirty == 2, "the count drops at once")
+      let queued = try care.pending()
+      try check(queued.count == 1 && queued[0].kind == .undo && queued[0].path == "api/v1/baby/care/records/\(sent)/undo", "to the undo route")
+      try check(BabyCareTimeline.needsFetch(try care.state(), pending: queued, now: tapped.addingTimeInterval(25)), "the timeline sends it")
+      // A snapshot fetched before the API heard the undo still lists the diaper: it isn't counted.
+      let stale = String(data: glanceSnapshot(asOf: "2026-12-06T03:20:30Z"), encoding: .utf8)!
+        .replacingOccurrences(of: #"{"at":"2026-12-06T02:30:00Z","type":"dirty"}"#,
+                              with: #"{"at":"2026-12-06T02:30:00Z","type":"dirty"},{"at":"2026-12-06T03:20:20.000000+00:00","type":"dirty"}"#)
+      try care.publish(Data(stale.utf8), owner: "leon", installation: "install-1")
+      guard case .glance(let afterSent) = BabyCareTimeline.content(at: tapped.addingTimeInterval(40), state: try care.state(), pending: try care.pending()) else {
+        return try check(false, "glance after sent")
+      }
+      try check(afterSent.dirty == 2, "an undone diaper isn't counted from an older snapshot")
+      // In flight (held by a sender): an undo is queued behind it, never in front.
+      guard let flying = try care.enqueueDiaper(type: "both", now: Date()), case .object(let flyingBody) = flying.body,
+        case .string(let flyingId)? = flyingBody["id"] else { return try check(false, "third log") }
+      guard case .tap(let claimed, _, _) = try care.claimNext(claim: "sender", now: .now()) else { return try check(false, "claimed") }
+      try check(claimed.kind == .undo, "the earlier undo goes first, in order")
+      try care.complete(claimed.id)
+      guard case .tap(let held, _, _) = try care.claimNext(claim: "sender", now: .now()) else { return try check(false, "claimed log") }
+      try check(held.id == flying.id && care.undoDiaper(recordId: flyingId) == .queued, "in flight: queued, not removed")
+      try check(try care.pending().map(\.kind) == [.log, .undo], "behind the log")
+    }
+
+    do {
+      // A tap redraws at once: the redraw waits at most a second for the network, and a slower send redraws when done.
+      let fast = await BabyCareTimeline.settle(within: 1, { try? await Task.sleep(nanoseconds: 50_000_000) }, later: {})
+      try check(fast, "a quick send is waited for")
+      let redrawn = Flag()
+      let started = Date()
+      let slow = await BabyCareTimeline.settle(within: 0.3, { try? await Task.sleep(nanoseconds: 900_000_000) }, later: { redrawn.set() })
+      let waited = Date().timeIntervalSince(started)
+      try check(!slow && waited < 0.6, "a slow send isn't waited for (\(waited)s)")
+      try await Task.sleep(nanoseconds: 900_000_000)
+      try check(redrawn.isSet, "and redraws when it finishes")
+      // What a tap costs before the redraw: queueing it and working out the entry, on this Mac.
+      let care = try store("timing")
+      var times: [Double] = []
+      for index in 0..<20 {
+        let begin = Date()
+        _ = try care.enqueueDiaper(type: ["wet", "dirty", "both"][index % 3], now: Date().addingTimeInterval(Double(index) * 6))
+        _ = BabyCareTimeline.content(at: Date(), state: try care.state(), pending: try care.pending())
+        times.append(Date().timeIntervalSince(begin) * 1000)
+      }
+      times.sort()
+      print(String(format: "perform-to-entry: median %.1f ms, max %.1f ms over %d taps", times[times.count / 2], times.last!, times.count))
+      try check(times[times.count / 2] < 100, "queueing and the entry take well under a second")
     }
 
     do {

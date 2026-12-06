@@ -7,6 +7,14 @@ it("preserves ordinary internal paths while rejecting dangerous incoming links",
   }
 });
 
+it("opens the contraction timer and the kick counter from the expecting widget, and no other screen by hostname", () => {
+  expect(redirectSystemPath({ path: "hafababy://contractions", initial: true })).toBe("/contractions");
+  expect(redirectSystemPath({ path: "hafababy://kicks", initial: false })).toBe("/kicks");
+  expect(redirectSystemPath({ path: "hafababy://kicks/", initial: true })).toBe("/kicks");
+  for (const path of ["hafababy://settings", "hafababy://contractions/../settings", "hafababy://kicks?next=/settings", "hafababy://record/123", "https://example.test/contractions"])
+    expect(redirectSystemPath({ path, initial: true })).not.toMatch(/^\/(contractions|kicks|settings|record)/);
+});
+
 import { callbackNonce } from "./oauth-callback";
 it("distinguishes provider failures from cancellation and rejects unverified callbacks", () => {
   expect(() => callbackNonce("hafababy://oauth-callback?error=access_denied&error_description=private-provider-detail"))
