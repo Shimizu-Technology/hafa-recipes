@@ -216,7 +216,7 @@ async def test_async_extraction_replays_do_not_consume_or_need_quota(monkeypatch
             db.add(AppUser(id=user.id))
             await db.commit()
 
-        request = extract.ExtractRequest(url="https://example.com/rice")
+        request = extract.ExtractRequest(url="https://example.com/rice", is_public=False)
         async with sessions() as db:
             first = await extract.start_extraction_job(
                 request, idempotency_key="share:one", db=db, user=user
@@ -238,7 +238,7 @@ async def test_async_extraction_replays_do_not_consume_or_need_quota(monkeypatch
         async with sessions() as db:
             with pytest.raises(extract.HTTPException) as limited:
                 await extract.start_extraction_job(
-                    extract.ExtractRequest(url="https://example.com/beans"),
+                    extract.ExtractRequest(url="https://example.com/beans", is_public=False),
                     idempotency_key="share:two",
                     db=db,
                     user=user,

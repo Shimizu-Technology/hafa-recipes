@@ -29,6 +29,7 @@ const queryClient = { invalidateQueries: vi.fn() };
 vi.mock('@/hooks/useRecipes', () => ({ extractionJobKeys: { all: ['jobs'] }, useCurrentUserIdentity: () => ({ data: { id: 'durable-owner' } }) }));
 vi.mock('@/hooks/useImportInbox', () => ({ useImportInboxProcessor: () => undefined }));
 vi.mock('@/hooks/useImportPreferences', () => ({ useImportPreferences: () => ({ ready: true, isPublic: true, location: 'Guam' }) }));
+vi.mock('@/hooks/useRecipeDefaults', () => ({ useSyncRecipeDefaults: () => undefined }));
 vi.mock('@/hooks/useShareSession', () => ({ useShareSession: () => undefined }));
 import { useHandleShareIntent } from '../hooks/useShareIntent';
 function Harness() { useHandleShareIntent(); return null; }
@@ -112,17 +113,16 @@ describe('durable share intake', () => {
     expect(mocks.add.mock.calls[1][0].request.is_public).toBe(false);
     expect(mocks.add.mock.calls[1][0].request.notes).toBe('2 cups rice\nSimmer 20 minutes.');
   });
-  it('takes Public picked on the share card as this recipe\'s confirmation', async () => {
+  it('leaves every public share for the inbox to check against the publishing agreement', async () => {
     mocks.payload._hafa = { ...mocks.payload._hafa, requestedIsPublic: true, confirmed: true, visibilityFromCard: true };
     await render();
-    expect(mocks.add.mock.calls[0][0]).toMatchObject({ state: 'ready', publicConfirmed: true, request: { is_public: true } });
-    // A saved-default Public from an older extension, or one Håfa has to finish, still asks.
+    expect(mocks.add.mock.calls[0][0]).toMatchObject({ state: 'ready', request: { is_public: true } });
     for (const [key, extra] of [['key-b', { confirmed: undefined }], ['key-c', { confirmed: true, visibilityFromCard: true, publicNeedsApp: true }],
       ['key-d', { confirmed: true }]] as const) {
       mocks.payload = { ...mocks.payload, _hafa: { captureKey: key, captureId: `capture-${key}`, accountScopeId: 'scope-a', requestedIsPublic: true, ...extra } };
       await act(async () => renderer.update(<Harness />));
     }
-    expect(mocks.add.mock.calls.map(([entry]) => entry.publicConfirmed)).toEqual([true, undefined, undefined, undefined]);
+    expect(mocks.add.mock.calls.map(([entry]) => entry.publicConfirmed)).toEqual([undefined, undefined, undefined, undefined]);
   });
   it('retains visibility for shared text and images awaiting review', async () => {
     mocks.action = { kind: 'text', text: 'Rice recipe' };

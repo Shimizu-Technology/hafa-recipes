@@ -22,7 +22,7 @@ beforeEach(async () => {
   await importInbox.hydrate();
   for (const entry of importInbox.snapshot()) await importInbox.remove(entry.id);
   mocks.reset.mockResolvedValue(undefined); mocks.start.mockResolvedValue({ jobId: 'job-b' });
-  mocks.recover.mockResolvedValue(undefined);
+  mocks.recover.mockResolvedValue(undefined); mocks.disclosure.mockResolvedValue({ requires_acceptance: false });
 });
 afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; });
 describe('import intake coordinator', () => {
@@ -108,6 +108,7 @@ describe('import intake coordinator', () => {
   });
 
   it('keeps the public capture with its original owner when accounts switch', async () => {
+    mocks.disclosure.mockResolvedValue({ requires_acceptance: true });
     await importInbox.add({ id: 'a', ownerId: 'owner-a', createdAt: 1, state: 'ready',
       capture: { kind: 'url', url: 'https://example.com/a' }, request: { url: 'https://example.com/a', is_public: true } });
     mocks.extraction.isExtracting = false;
@@ -139,12 +140,30 @@ describe('import intake coordinator', () => {
     expect(mocks.reset).not.toHaveBeenCalled();
     expect(importInbox.snapshot()[0]).toMatchObject({ state: 'waiting', request: { is_public: true } });
   });
-  it('requires foreground confirmation for every public capture', async () => {
+  it('starts a public share without asking once the publishing agreement is accepted', async () => {
+    const request = { url: 'https://example.com/public', location: 'Guam', notes: '', is_public: true };
+    await importInbox.add({ id: 'public', ownerId: 'owner-a', createdAt: 1, state: 'ready', capture: { kind: 'url', url: request.url }, request });
+    mocks.extraction.isExtracting = false; mocks.extraction.jobId = null;
+    await act(async () => { renderer = create(<Harness />); });
+    expect(mocks.disclosure).toHaveBeenCalledOnce();
+    expect(mocks.start).toHaveBeenCalledExactlyOnceWith(request, 'share:public');
+    expect(importInbox.snapshot()[0]).toMatchObject({ state: 'accepted', jobId: 'job-b' });
+  });
+  it('parks a card share saved offline before the agreement instead of submitting it into a 409', async () => {
+    mocks.disclosure.mockResolvedValueOnce({ requires_acceptance: true });
+    await importInbox.add({ id: 'card', ownerId: 'owner-a', createdAt: 1, state: 'ready', preferences: { isPublic: true, location: 'Guam' },
+      capture: { kind: 'url', url: 'https://example.com/card' }, request: { url: 'https://example.com/card', location: 'Guam', notes: '', is_public: true } });
+    mocks.extraction.isExtracting = false; mocks.extraction.jobId = null;
+    await act(async () => { renderer = create(<Harness />); });
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(importInbox.snapshot()[0]).toMatchObject({ state: 'waiting', request: { is_public: true } });
+  });
+  it('parks a public share for the agreement when acceptance cannot be checked', async () => {
+    mocks.disclosure.mockRejectedValueOnce(new Error('Offline'));
     await importInbox.add({ id: 'public', ownerId: 'owner-a', createdAt: 1, state: 'ready', capture: { kind: 'url', url: 'https://example.com/public' }, request: { url: 'https://example.com/public', is_public: true } });
     mocks.extraction.isExtracting = false;
     await act(async () => { renderer = create(<Harness />); });
     expect(mocks.start).not.toHaveBeenCalled();
-    expect(mocks.disclosure).not.toHaveBeenCalled();
     expect(importInbox.snapshot()).toMatchObject([{ id: 'public', state: 'waiting', request: { is_public: true } }]);
   });
   it('does not auto-submit unassigned or another account captures', async () => {

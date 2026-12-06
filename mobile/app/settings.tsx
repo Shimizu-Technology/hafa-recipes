@@ -14,7 +14,10 @@ import Constants from 'expo-constants';
 import { View, Text, Card, Divider, useColors, TextScaleContext } from '@/components/Themed';
 import { BrandMark } from '@/components/BrandMark';
 import { SettingsProfileCard } from '@/components/SettingsProfileCard';
-import { useRecipeCount } from '@/hooks/useRecipes';
+import { useCurrentUserIdentity, useRecipeCount } from '@/hooks/useRecipes';
+import { useImportPreferences } from '@/hooks/useImportPreferences';
+import { useRecipeDefaults } from '@/hooks/useRecipeDefaults';
+import type { DefaultVisibility } from '@/lib/recipeDefaults';
 import { API_BASE_URL, SHOW_DEVELOPER_TOOLS } from '@/lib/api';
 import { captureMessage, captureError } from '@/lib/sentry';
 import { useTheme, ThemePreference } from '@/contexts/ThemeContext';
@@ -39,6 +42,53 @@ const PRIVACY_URL = 'https://hafa-recipes.com/privacy';
 const SUPPORT_URL = 'https://hafa-recipes.com/support';
 const DEVELOPER_URL = 'https://shimizu-technology.com';
 const APP_VERSION = resolveAppVersion(Constants.expoConfig?.version);
+
+/** New recipes start as Public or Private. Saved on the account, so every phone and the web share it. */
+function NewRecipeVisibilityRow({ colors, sheet }: { colors: ReturnType<typeof useColors>; sheet: { backgroundColor: string; borderColor: string } }) {
+  const { isSignedIn } = useAuth();
+  const identity = useCurrentUserIdentity(Boolean(isSignedIn));
+  const ownerId = isSignedIn ? identity.data?.id ?? null : null;
+  const preferences = useImportPreferences(ownerId);
+  const { save, isSaving } = useRecipeDefaults(ownerId);
+  const current: DefaultVisibility = preferences.isPublic ? 'public' : 'private';
+  const choose = (visibility: DefaultVisibility) => {
+    if (!ownerId || !preferences.ready || isSaving) return;
+    void save({ visibility }).catch(() => Alert.alert('Couldn’t save this setting', 'Please check your connection and try again.'));
+  };
+  const options = [{ key: 'public', label: 'Public' }, { key: 'private', label: 'Private' }] as const;
+  return (
+    <RNView style={[styles.compactCard, sheet, { marginTop: spacing.sm }]}>
+      <RNView style={styles.compactRow}>
+        <Text style={[styles.compactLabel, { color: colors.text }]}>New recipes start as</Text>
+        <RNView accessibilityRole="radiogroup" style={[styles.segmentedControl, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
+          {options.map((option, index) => (
+            <Pressable
+              key={option.key}
+              onPress={() => choose(option.key)}
+              disabled={!ownerId || !preferences.ready || isSaving}
+              accessibilityRole="radio"
+              accessibilityLabel={`New recipes start as ${option.label}`}
+              accessibilityState={{ checked: current === option.key, disabled: !ownerId || !preferences.ready || isSaving }}
+              style={[
+                styles.segmentedOption,
+                current === option.key && { backgroundColor: colors.chromeSegment },
+                index === 0 && styles.segmentedFirst,
+                index === options.length - 1 && styles.segmentedLast,
+              ]}
+            >
+              <Text style={[styles.segmentedText, { color: current === option.key ? colors.text : colors.textSecondary }]}>{option.label}</Text>
+            </Pressable>
+          ))}
+        </RNView>
+        <Text style={{ fontSize: fontSize.sm, color: colors.textMuted }}>
+          {current === 'public'
+            ? 'Anyone can find your new recipes in Discover. You can still make any recipe private.'
+            : 'Only you can open your new recipes. You can still make any recipe public.'}
+        </Text>
+      </RNView>
+    </RNView>
+  );
+}
 
 function SectionHeader({ title }: { title: string }) {
   const colors = useColors();
@@ -423,6 +473,7 @@ export default function SettingsScreen() {
                 colors={colors}
               />
             </RNView>
+            <NewRecipeVisibilityRow colors={colors} sheet={groupSheet} />
           </RNView>
         )}
 

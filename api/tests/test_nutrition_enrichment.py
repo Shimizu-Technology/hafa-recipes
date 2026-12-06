@@ -416,6 +416,7 @@ async def test_every_new_recipe_save_flow_enriches_missing_nutrition(
                     "servings": 4,
                     "ingredients": original["components"][0]["ingredients"],
                     "steps": original["components"][0]["steps"],
+                    "is_public": False,
                 }
             ),
             image=None,
@@ -467,7 +468,7 @@ async def test_invalid_ocr_nutrition_does_not_lose_valid_import(monkeypatch, fak
     extracted = recipe()
     extracted["nutrition"]["perServing"] = {"calories": -200, "protein": float("nan")}
     response = await recipes._save_captured_recipe(
-        recipes.CaptureRecipeCreate(extracted=extracted, source_type="photo"), db, _user()
+        recipes.CaptureRecipeCreate(extracted=extracted, source_type="photo", is_public=False), db, _user()
     )
     assert response.extracted.components[0].ingredients[0].name == "rice"
     assert response.extracted.nutrition.perServing.calories == 200
@@ -494,6 +495,7 @@ async def test_manual_import_draft_preserves_publisher_portion_through_save(fake
                 "nutrition_serving_basis": "source",
                 "nutrition_source_serving_size": "1 cookie",
                 "nutrition_source_per_serving": source,
+                "is_public": False,
             }
         ),
         image=None,

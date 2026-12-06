@@ -40,6 +40,7 @@ from app.recipe_review import (
     require_recipe_publishable,
     review_response_fields,
 )
+from app.recipe_visibility import new_recipe_is_public
 from app.services import recipe_extractor, storage_service, video_service
 from app.services.extractor import ExtractionProgress
 from app.services.llm_client import ImageClassificationResult, llm_service
@@ -493,7 +494,8 @@ class ExtractRequest(BaseModel):
     location: str = Field(default="Guam", min_length=1, max_length=100)
     notes: str = Field(default="", max_length=4_000)
     quick_check: bool = False  # If true, only check for existing
-    is_public: bool = False  # Private unless the user explicitly publishes it
+    # Omitted: the account's default for new recipes applies (public unless they chose private).
+    is_public: bool | None = None
 
 
 class ExtractResponse(BaseModel):
@@ -579,6 +581,13 @@ async def extract_recipe(
             status_code=404,
             detail="Recipe not found"
         )
+
+    request = request.model_copy(update={"is_public": await new_recipe_is_public(db, user.id, request.is_public)})
+    if request.is_public:
+        # Refuse before spending quota or extraction time, as /extract/async does. The save
+        # below checks again under the account lock; release it while the extraction runs.
+        await require_current_publishing_disclosure(db, user.id)
+        await db.commit()
 
     await consume_extraction_quota(user)
 
@@ -759,6 +768,7 @@ async def start_extraction_job(
     """
     from app.services.video import VideoService
     
+    request = request.model_copy(update={"is_public": await new_recipe_is_public(db, user.id, request.is_public)})
     original_url = request.url.strip()
     idempotency_key = _normalized_idempotency_key(idempotency_key)
 

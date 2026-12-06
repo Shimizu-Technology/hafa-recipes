@@ -113,6 +113,8 @@ async def test_video_import_sync_and_job_save_advisory_recipes(monkeypatch, back
     else:
         await extract.extract_recipe(extract.ExtractRequest(url=url, is_public=public), db, _user())
     _assert_advisory(saved[0], public)
+    # The sync import checks once before extracting and again under the lock when it saves.
+    checks = 1 if background else 2
     assert saved[0].thumbnail_url is None
     assert "thumbnail" not in saved[0].extracted.get("media", {})
     upload_thumbnail.assert_awaited_once_with(
@@ -120,7 +122,7 @@ async def test_video_import_sync_and_job_save_advisory_recipes(monkeypatch, back
         candidate_url=source_thumbnail,
         recipe_id=str(saved[0].id),
     )
-    assert disclosure.await_count == int(public)
+    assert disclosure.await_count == checks * int(public)
 
 
 @pytest.mark.asyncio

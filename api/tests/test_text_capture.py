@@ -302,6 +302,7 @@ def test_edited_text_capture_preserves_its_source():
                         "ingredients": [{"name": "rice", "quantity": "2", "unit": "cups"}],
                         "steps": ["Cook the rice."],
                         "source_type": "text",
+                        "is_public": False,
                     }
                 )
             },

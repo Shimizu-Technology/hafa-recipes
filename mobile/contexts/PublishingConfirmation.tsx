@@ -3,7 +3,7 @@ import { BackHandler, Keyboard, Pressable, ScrollView, Text, View } from 'react-
 import { useTheme } from '@/contexts/ThemeContext';
 import Colors, { fontFamily } from '@/constants/Colors';
 
-type Prompt = { message: string; label: string };
+type Prompt = { message: string; label: string; cancelLabel?: string };
 type Confirm = ((prompt: Prompt) => Promise<boolean>) & { cancel?: () => void };
 type Controller = { confirm: (prompt: Prompt, consumer: symbol) => Promise<boolean>; cancel: (consumer: symbol) => void };
 const Context = createContext<Controller>({ confirm: async () => false, cancel: () => {} });
@@ -75,7 +75,7 @@ export function PublishingConfirmationProvider({ children }: { children: React.R
           <Text style={{ fontSize: 17, lineHeight: 25, fontFamily: fontFamily.regular, color: colors.text }}>Anyone can find it in Discover and open its link.</Text>
           <Text style={{ fontSize: 16, lineHeight: 24, fontFamily: fontFamily.regular, color: colors.textSecondary }}>{prompt.message}</Text>
           <Pressable accessibilityRole="button" onPress={() => finish(true)} style={{ padding: 16, borderRadius: 14, backgroundColor: colors.tint }}><Text style={{ color: colors.onTint, textAlign: 'center', fontSize: 17, fontFamily: fontFamily.semibold }}>{prompt.label}</Text></Pressable>
-          <Pressable accessibilityRole="button" onPress={() => finish(false)} style={{ padding: 16 }}><Text style={{ color: colors.actionText, textAlign: 'center', fontSize: 17, fontFamily: fontFamily.semibold }}>Cancel · Keep private</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => finish(false)} style={{ padding: 16 }}><Text style={{ color: colors.actionText, textAlign: 'center', fontSize: 17, fontFamily: fontFamily.semibold }}>{prompt.cancelLabel ?? 'Cancel · Keep private'}</Text></Pressable>
         </ScrollView>
       </View>}
     </View>

@@ -138,12 +138,13 @@ export function createImportInbox(storage: Storage, cleanup?: AttachmentCleanup)
         ? { ...entry, state: 'error' as const, submissionClaimed: false, error }
         : entry)),
     /** Claim after all preparatory awaits, atomically with local removal. */
-    claimForSubmit: (id: string, ownerId: string, expected: ImportInboxEntry) => transaction(async () => {
+    /** `agreed`: the owner has accepted the current publishing agreement, so a public share needs no per-recipe ask. */
+    claimForSubmit: (id: string, ownerId: string, expected: ImportInboxEntry, options?: { agreed?: boolean }) => transaction(async () => {
       await load();
       const entry = entries.find((item) => item.id === id);
       if (!entry || entry !== expected || entry.ownerId !== ownerId || entry.state !== 'ready' ||
           entry.submissionClaimed || entry.jobId || entry.capture.kind !== 'url' ||
-          (entry.request?.is_public && !entry.publicConfirmed)) return null;
+          (entry.request?.is_public && !entry.publicConfirmed && !options?.agreed)) return null;
       const claimed = { ...entry, request: importInboxRequest(entry),
         state: 'submitting' as const, submissionClaimed: true, publicConfirmed: undefined, error: undefined };
       const next = entries.map((item) => item === entry ? claimed : item);

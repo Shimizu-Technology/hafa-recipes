@@ -16,6 +16,7 @@ import { extractionJobKeys, useCurrentUserIdentity } from '@/hooks/useRecipes';
 import { useImportInboxProcessor } from './useImportInbox';
 import { useShareSession } from './useShareSession';
 import { useImportPreferences } from './useImportPreferences';
+import { useSyncRecipeDefaults } from './useRecipeDefaults';
 
 export type NativeCaptureMetadata = {
   captureKey: string;
@@ -27,7 +28,7 @@ export type NativeCaptureMetadata = {
   confirmed?: boolean;
   location?: string;
   requestedIsPublic?: boolean;
-  /** The card opened on Private, so a public capture with this was tapped Public. */
+  /** Chosen on the card: it showed this visibility when Save was tapped. */
   visibilityFromCard?: boolean;
   /** The extension's public send needs Håfa: Discover's agreement, or an older server. */
   publicNeedsApp?: boolean;
@@ -62,6 +63,7 @@ export function useHandleShareIntent() {
   const payloadIds = useRef(new WeakMap<object, string>());
   useImportInboxProcessor();
   useShareSession();
+  useSyncRecipeDefaults(ownerId);
 
   // URL delivery and queue events can arrive in either order. Open only after
   // the matching capture is durable, even if its explicit URL arrives later.
@@ -142,10 +144,9 @@ export function useHandleShareIntent() {
           createdAt: Date.now(),
           state: submitted ? 'accepted' : captureOwner && action.kind === 'url' && native?.confirmed !== false ? 'ready' : 'waiting',
           jobId: native?.jobId ?? undefined, recipeId: native?.recipeId ?? undefined,
+          // No per-recipe approval here, even for Public picked on the card: the inbox processor checks the
+          // publishing agreement, submitting if it's accepted and parking the share for the agreement otherwise.
           preferences: capturedPreferences,
-          // Public tapped on the share card and Saved is this recipe's confirmation.
-          ...(action.kind === 'url' && capturedPreferences.isPublic && native?.confirmed === true &&
-            native.visibilityFromCard === true && !native.publicNeedsApp ? { publicConfirmed: true } : {}),
           ...(action.kind === 'url' ? { request: {
             url: action.url, location: capturedPreferences.location, notes: action.notes || '',
             is_public: capturedPreferences.isPublic,

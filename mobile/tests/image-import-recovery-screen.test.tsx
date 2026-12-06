@@ -80,6 +80,9 @@ const mocks = vi.hoisted(() => ({
   })),
   push: vi.fn(),
   requestPublishing: vi.fn(),
+  makePrivate: vi.fn(),
+  disclosure: vi.fn(async () => ({ requires_acceptance: true })),
+  completedRecipe: undefined as { is_public: boolean } | undefined,
   clipboard: vi.fn(async () => 'https://example.com/copied'),
 }));
 
@@ -184,7 +187,8 @@ vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, sectio
 vi.mock('@/hooks/useImportPreferences', () => ({ useImportPreferences: () => mocks.preferences }));
 vi.mock('@/hooks/useRecipes', () => ({
   useCurrentUserIdentity: () => ({ data: { id: mocks.ownerId } }),
-  useRecipe: () => ({ data: undefined }),
+  useRecipe: () => ({ data: mocks.completedRecipe }),
+  useToggleRecipeSharing: () => ({ mutate: mocks.makePrivate, isPending: false }),
   useSaveCapturedRecipe: () => ({ mutateAsync: mocks.save }),
   useCheckDuplicate: () => ({ mutateAsync: mocks.checkDuplicate }),
   useExtractionJobs: () => ({ data: mocks.jobs }),
@@ -200,6 +204,7 @@ vi.mock('@/lib/api', () => ({
   api: {
     extractRecipeFromImage: vi.fn(),
     extractRecipeFromMultipleImages: mocks.extractMultiple,
+    getPublishingDisclosure: mocks.disclosure,
   },
 }));
 vi.mock('@/lib/shareCapture', () => ({ consumePendingShareCapture: () => mocks.pendingCapture, stagePendingShareCapture: (capture: any) => { mocks.pendingCapture = capture; return 'token'; } }));
@@ -271,6 +276,8 @@ describe('classified image recovery', () => {
     mocks.clipboard.mockReset();
     mocks.clipboard.mockResolvedValue('https://example.com/copied');
     mocks.requestPublishing.mockReset();
+    mocks.makePrivate.mockReset(); mocks.completedRecipe = undefined;
+    mocks.disclosure.mockReset(); mocks.disclosure.mockResolvedValue({ requires_acceptance: true });
     mocks.requestPublishing.mockResolvedValue(true);
     mocks.jobs = []; mocks.removeWaiting.mockClear();
     mocks.extraction.jobId = null; mocks.extraction.requestKey = null; mocks.extraction.canRetryStart = false; mocks.extraction.canSaveDraft = false;
@@ -307,7 +314,7 @@ describe('classified image recovery', () => {
     expect(mocks.extraction.startExtraction).not.toHaveBeenCalled();
     await act(async () => touchableWithText(renderer, 'Finish')!.props.onPress());
     await act(async () => renderer.update(<><ExtractScreen /><InboxProcessor /></>));
-    expect(mocks.requestPublishing).toHaveBeenCalledOnce();
+    expect(mocks.requestPublishing).toHaveBeenCalledExactlyOnceWith(undefined, { agreementOnly: true });
     expect(mocks.extraction.startExtraction).toHaveBeenCalledExactlyOnceWith(
       { url: 'https://example.com/public', is_public: approved }, 'share:public-url');
     expect(importInbox.snapshot()[0]).toMatchObject({ state: 'accepted', jobId: 'job-public' });
@@ -315,7 +322,27 @@ describe('classified image recovery', () => {
     await act(async () => renderer.unmount());
   });
 
-  it('asks for the one publishing confirmation when Open Håfa names a waiting public share', async () => {
+  it('starts a public share without any prompt once the agreement is accepted', async () => {
+    mocks.realInbox = true;
+    mocks.disclosure.mockResolvedValue({ requires_acceptance: false });
+    await importInbox.hydrate();
+    for (const entry of importInbox.snapshot()) await importInbox.remove(entry.id);
+    await importInbox.add({ id: 'card-public', ownerId: 'owner-a', createdAt: 1, state: 'ready',
+      capture: { kind: 'url', url: 'https://example.com/card' },
+      request: { url: 'https://example.com/card', is_public: true } });
+    mocks.params.inboxCaptureId = 'card-public';
+    mocks.extraction.startExtraction.mockResolvedValue({ jobId: 'job-card' });
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(<><ExtractScreen /><InboxProcessor /></>); });
+      await act(async () => renderer.update(<><ExtractScreen /><InboxProcessor /></>));
+      expect(mocks.extraction.startExtraction).toHaveBeenCalledExactlyOnceWith(
+        { url: 'https://example.com/card', is_public: true }, 'share:card-public');
+      expect(mocks.requestPublishing).not.toHaveBeenCalled();
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('asks for the one publishing agreement when Open Håfa names a waiting public share', async () => {
     mocks.realInbox = true;
     await importInbox.hydrate();
     for (const entry of importInbox.snapshot()) await importInbox.remove(entry.id);
@@ -400,7 +427,7 @@ describe('classified image recovery', () => {
     let renderer!: ReactTestRenderer;
     try {
       await act(async () => { renderer = create(<ExtractScreen />); });
-      const hint = hintFor(renderer, 'Waiting · Tap Finish to confirm it’s public');
+      const hint = hintFor(renderer, 'Waiting · Tap Finish to agree to publishing');
       expect(hint).toBeDefined();
       expect(hint!.props.style).toContainEqual({ color: '#666' });
       expect(touchableWithText(renderer, 'Finish')).toBeDefined();
@@ -414,7 +441,7 @@ describe('classified image recovery', () => {
     try {
       await act(async () => { renderer = create(<ExtractScreen />); });
       expect(hintFor(renderer, 'Sign in to finish importing')).toBeDefined();
-      expect(hintFor(renderer, 'Waiting · Tap Finish to confirm it’s public')).toBeUndefined();
+      expect(hintFor(renderer, 'Waiting · Tap Finish to agree to publishing')).toBeUndefined();
     } finally { await act(async () => renderer.unmount()); }
   });
 
@@ -435,6 +462,24 @@ describe('classified image recovery', () => {
         'share:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
       expect(importInbox.snapshot()[0]).toMatchObject({ ownerId: 'owner-a', state: 'accepted', jobId: 'composer-job' });
       expect(importInbox.snapshot()[0].publicConfirmed).toBeUndefined();
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('follows a Settings change to Private while Import stays open, but keeps a pick for this draft', async () => {
+    mocks.realInbox = true;
+    await importInbox.hydrate();
+    for (const entry of importInbox.snapshot()) await importInbox.remove(entry.id);
+    mocks.extraction.startExtraction.mockResolvedValue({ jobId: 'settings-job' });
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<><ExtractScreen /><InboxProcessor /></>); });
+    try {
+      mocks.preferences.isPublic = false;
+      await act(async () => renderer.update(<><ExtractScreen /><InboxProcessor /></>));
+      await act(async () => renderer.root.findByProps({ placeholder: 'Paste a recipe link' }).props.onChangeText('https://example.com/private'));
+      await act(async () => renderer.root.findAllByType('Button' as unknown as React.ComponentType).find(node => node.props.children === 'Import Recipe')!.props.onPress());
+      expect(mocks.requestPublishing).not.toHaveBeenCalled();
+      expect(mocks.extraction.startExtraction).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ url: 'https://example.com/private', is_public: false }), expect.any(String));
     } finally { await act(async () => renderer.unmount()); }
   });
 
@@ -755,6 +800,27 @@ describe('classified image recovery', () => {
     mocks.inboxEntries = [];
   });
 
+  it('offers one-tap Make private on a public saved import', async () => {
+    mocks.extraction.isComplete = true;
+    mocks.extraction.recipeId = 'public-recipe';
+    mocks.completedRecipe = { is_public: true };
+    let renderer: ReactTestRenderer;
+    await act(async () => { renderer = create(<ExtractScreen />); });
+    await act(async () => touchableWithText(renderer!, 'Make private')!.props.onPress());
+    expect(mocks.makePrivate).toHaveBeenCalledExactlyOnceWith({ id: 'public-recipe', isPublic: false }, expect.any(Object));
+    await act(async () => renderer!.unmount());
+  });
+
+  it('has no Make private on a saved import that is already private', async () => {
+    mocks.extraction.isComplete = true;
+    mocks.extraction.recipeId = 'private-recipe';
+    mocks.completedRecipe = { is_public: false };
+    let renderer: ReactTestRenderer;
+    await act(async () => { renderer = create(<ExtractScreen />); });
+    expect(touchableWithText(renderer!, 'Make private')).toBeUndefined();
+    await act(async () => renderer!.unmount());
+  });
+
   it('opens a completed recipe only after an explicit action and preserves the next draft', async () => {
     mocks.extraction.isComplete = true;
     mocks.extraction.recipeId = 'saved-recipe';
@@ -994,6 +1060,19 @@ it('clears a Keep private link after asynchronous inbox persistence', async () =
       expect(mocks.setParams).toHaveBeenCalledWith({ entry: undefined });
       expect(preserveDraftImage).not.toHaveBeenCalled();
       expect(mocks.alert.mock.calls.some(([title]) => title === 'Permission Required')).toBe(false);
+    } finally { await act(async () => renderer.unmount()); mocks.params.entry = undefined; }
+  });
+
+  it('waits for the account default before opening the scan entry', async () => {
+    mocks.params.entry = 'photos'; mocks.preferences.ready = false;
+    mocks.launchLibrary.mockResolvedValueOnce({ canceled: true, assets: null } as any);
+    let renderer!: ReactTestRenderer;
+    try {
+      await act(async () => { renderer = create(<ExtractScreen />); });
+      expect(mocks.launchLibrary).not.toHaveBeenCalled();
+      mocks.preferences.ready = true;
+      await act(async () => renderer.update(<ExtractScreen />));
+      expect(mocks.launchLibrary).toHaveBeenCalledOnce();
     } finally { await act(async () => renderer.unmount()); mocks.params.entry = undefined; }
   });
 

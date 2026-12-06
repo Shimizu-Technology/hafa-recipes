@@ -35,7 +35,7 @@ def payload(*ingredients, title="Rice"):
 
 
 async def create(client, *ingredients, source_type="manual"):
-    data = {**payload(*ingredients), "source_type": source_type}
+    data = {**payload(*ingredients), "source_type": source_type, "is_public": False}
     response = await client.post("/api/recipes/manual", data={"recipe_data": json.dumps(data)})
     assert response.status_code == 200, response.text
     return response.json()

@@ -374,7 +374,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
             : 'Add a recipe to get a surprise from your library.',
           [
             { text: 'Close', style: 'cancel' },
-            { text: 'Add a recipe', onPress: () => router.push({ pathname: '/add-recipe', params: { isPublic: 'false' } }) },
+            { text: 'Add a recipe', onPress: () => router.push('/add-recipe') },
           ],
         );
       } else {

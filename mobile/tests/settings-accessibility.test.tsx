@@ -9,6 +9,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 const mocks = vi.hoisted(() => ({
   cachedOwner: undefined as { id: string } | undefined,
+  recipePreferences: { ready: true, isPublic: true },
+  saveRecipeDefaults: vi.fn(async (_input: { visibility: 'public' | 'private' }) => ({ default_visibility: 'public', chosen: true })),
   alert: vi.fn(),
   getIdentity: vi.fn(),
   deleteAccount: vi.fn(),
@@ -79,7 +81,10 @@ vi.mock('@/components/Themed', async () => {
 });
 vi.mock('@/components/BrandMark', () => ({ BrandMark: () => null }));
 vi.mock('@/components/SettingsProfileCard', () => ({ SettingsProfileCard: () => null }));
+vi.mock('@/hooks/useImportPreferences', () => ({ useImportPreferences: () => mocks.recipePreferences }));
+vi.mock('@/hooks/useRecipeDefaults', () => ({ useRecipeDefaults: () => ({ save: mocks.saveRecipeDefaults, isSaving: false }) }));
 vi.mock('@/hooks/useRecipes', () => ({
+  useCurrentUserIdentity: () => ({ data: { id: 'owner-a' } }),
   useRecipeCount: () => ({
     data: mocks.countError ? undefined : { count: 7 },
     isError: mocks.countError,
@@ -178,6 +183,8 @@ describe('SettingsScreen accessibility', () => {
 
   beforeEach(() => {
     mocks.cachedOwner = undefined;
+    mocks.recipePreferences = { ready: true, isPublic: true };
+    mocks.saveRecipeDefaults.mockClear();
     mocks.countError = false;
     mocks.showDeveloperTools = true;
     mocks.setThemePreference.mockClear();
@@ -196,6 +203,33 @@ describe('SettingsScreen accessibility', () => {
     expect(mocks.getIdentity).toHaveBeenCalled();
     expect(mocks.deleteAccount).not.toHaveBeenCalled();
     expect(mocks.alert).toHaveBeenLastCalledWith('Error', 'Failed to delete account. Please try again.');
+  });
+
+  it('shows what new recipes start as and saves a change to the account', async () => {
+    const renderer = await renderSettings();
+
+    const publicOption = byLabel(renderer, 'New recipes start as Public')!;
+    const privateOption = byLabel(renderer, 'New recipes start as Private')!;
+    expect(publicOption.props.accessibilityRole).toBe('radio');
+    expect(publicOption.props.accessibilityState).toEqual({ checked: true, disabled: false });
+    expect(privateOption.props.accessibilityState).toEqual({ checked: false, disabled: false });
+
+    await act(async () => privateOption.props.onPress());
+    expect(mocks.saveRecipeDefaults).toHaveBeenCalledExactlyOnceWith({ visibility: 'private' });
+  });
+
+  it('keeps the setting disabled until the account default has loaded', async () => {
+    mocks.recipePreferences = { ready: false, isPublic: false };
+    const renderer = await renderSettings();
+    expect(byLabel(renderer, 'New recipes start as Public')!.props.disabled).toBe(true);
+    await act(async () => byLabel(renderer, 'New recipes start as Public')!.props.onPress());
+    expect(mocks.saveRecipeDefaults).not.toHaveBeenCalled();
+  });
+
+  it('marks Private when the account chose it', async () => {
+    mocks.recipePreferences = { ready: true, isPublic: false };
+    const renderer = await renderSettings();
+    expect(byLabel(renderer, 'New recipes start as Private')!.props.accessibilityState).toEqual({ checked: true, disabled: false });
   });
 
   it('labels the theme segments and marks only the active theme selected', async () => {

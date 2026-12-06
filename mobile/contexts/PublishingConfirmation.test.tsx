@@ -27,6 +27,14 @@ describe('screen-local publishing confirmation', () => {
     await act(async () => tree.root.findAllByType('Pressable' as any)[0].props.onPress());
     expect(await result).toBe(true);
   });
+  it('offers Agree and publish or Save private instead for a first public save', async () => {
+    let result!: Promise<boolean>;
+    await act(async () => { result = confirm({ message: 'Terms', label: 'Agree and publish', cancelLabel: 'Save private instead' }); });
+    const buttons = tree.root.findAllByType('Pressable' as any);
+    expect(buttons.map(button => button.findByType('Text' as any).props.children)).toEqual(['Agree and publish', 'Save private instead']);
+    await act(async () => buttons[1].props.onPress());
+    expect(await result).toBe(false);
+  });
   it('draws every label in a face the app loads', async () => {
     await act(async () => { confirm({ message: 'Rice', label: 'Make public' }).catch(() => undefined); });
     const families = tree.root.findAllByType('Text' as any).map(node => node.props.style?.fontFamily);
