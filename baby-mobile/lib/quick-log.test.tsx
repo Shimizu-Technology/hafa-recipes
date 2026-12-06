@@ -989,7 +989,7 @@ describe("the running-sleep card", () => {
     await act(async () => card()!.props.onPress());
     expect(router.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "nap" } });
   });
-  it.each([["End", 1], ["End both", 2]] as const)("%s queues nothing, says nothing, and leaves the card when her access to the family changes while the screen reader is asked", async (label, count) => {
+  it.each([["End", 1], ["End both", 2]] as const)("%s queues nothing, says the sleeps changed, and leaves the card when her access to the family changes while the screen reader is asked", async (label, count) => {
     const b = setup(), spaces = [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }];
     b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, active: true, personal_space_id: "p", spaces } as any,
       records: ["nap", "nap2"].slice(0, count).map((id, at) => ({ ...sleep(id, `2026-11-04T1${5 + at}:00:00.000Z`), space_id: "f", generation: 2, body: "The other parent's note" }) as BabyRecord) };
@@ -1005,7 +1005,8 @@ describe("the running-sleep card", () => {
     expect(b.state.outbox).toEqual([]);
     expect(targets().some((n) => String(n.props.accessibilityLabel).startsWith("Undo"))).toBe(false);
     expect(texts()).not.toContain("Saved");
-    expect(scope.toast).not.toHaveBeenCalled();
+    // One short line instead, so it doesn't look like a tap that didn't land.
+    expect(scope.toast.mock.calls).toEqual([["The running sleeps changed. Try again."]]);
     expect(scope.taps).not.toContain("success");
     expect(card()).toBeDefined();
   });

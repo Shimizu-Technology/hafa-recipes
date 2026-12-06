@@ -20,6 +20,8 @@ import { zonedInstant } from "@/lib/tracker";
 import { trackerRoute, trackers, type Tracker } from "../lib/trackers";
 
 const quickTiles = trackers.filter((tracker) => tracker.opens === "quick-log");
+/** End or End both found the running sleeps changed under it, so it ended none. The toast is read out with VoiceOver on. */
+export const sleepsChanged = "The running sleeps changed. Try again.";
 const word = { left: "Left", right: "Right", both: "Both" } as const;
 const other = (side: FeedSide): FeedSide => (side === "left" ? "right" : "left");
 /** Every night target is at least this tall. */
@@ -484,14 +486,15 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
   /** Ends every running sleep at `time` by setting when it ended. When it began never moves. */
   function endSleeps(time: Date) {
     if (!openSleep) return;
-    // The family as it is when she taps. If her place there changes while the screen reader is asked, nothing ends, nothing
-    // says it did, and the card stays as it was.
+    // The family as it is when she taps. If her place there changes while the screen reader is asked, nothing ends and the
+    // card stays as it was. All or none, and she's told, so it doesn't look like a tap that didn't land.
     const before = b.state.bootstrap?.spaces,
       // A sleep can't end before it began, even if the chosen time says so.
       first = { ...openSleep.data, end_at: new Date(Math.max(time.getTime(), new Date(openSleep.occurred_at).getTime())).toISOString() };
     // Held while Undo shows, like a feed's Done, so Undo only takes it back. Once the other phone's end has stood instead, there's nothing to undo.
     return heldTap(openSleeps.length > 1 ? `${openSleeps.length} sleeps ended` : careSummary("sleep", first, openSleep.occurred_at), async (hold) => {
       const ids = await queueSleepEnds(b, openSleeps.map((row) => row.id), time, hold, before);
+      if (!ids) toast(sleepsChanged);
       return ids && (async () => { if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker."); });
     });
   }
