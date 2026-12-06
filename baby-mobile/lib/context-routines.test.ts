@@ -657,7 +657,7 @@ describe("a log that leaves its space while this phone holds or asks about its d
     expect((mock.api.remove.mock.calls[0] as any)[0]).toMatchObject({ id: "diaper", revision: 5, space_id: "f" });
     expect(baby.state.outbox).toEqual([]);
   });
-  it("clears the question once a reread shows a real deletion, and keeps a note queued behind it in Sync, saying so", async () => {
+  it("clears the question once a reread shows a real deletion, and leaves a note queued behind it in Sync, failed, saying so", async () => {
     // The note is a revisioned edit: a PATCH, which the API answers 404 for a deleted entry.
     mock.api.save = vi.fn(async () => { throw new ApiError("Item unavailable", 404); });
     await mount(); await flush();
@@ -673,22 +673,25 @@ describe("a log that leaves its space while this phone holds or asks about its d
     await flush();
     expect(mock.api.remove).toHaveBeenCalledOnce();
     expect(mock.api.save).toHaveBeenCalledOnce();
-    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "note", deleted_elsewhere: true, error: "This log was deleted on another phone." })]);
     expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
-    expect(baby.state.heldDrafts).toEqual([expect.objectContaining({ recovered: true, draft: expect.objectContaining({ id: "diaper", kind: "diaper", space_id: "p", generation: 1, body: "Pediatrician said watch for rash", data: {} }) })]);
-    expect(baby.state.feedNotices).toContain("This log was deleted on another phone. Your note is saved in Sync.");
+    expect(baby.state.heldDrafts ?? []).toEqual([]);
+    // It stays put: it isn't sent again by itself.
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); await baby.sync(); await settle(); });
+    expect(mock.api.save).toHaveBeenCalledOnce();
   });
-  it("keeps the words of a replayed create the API answers 410, as an entry deleted since", async () => {
+  it("leaves a replayed create the API answers 410 in Sync the same way, as an entry deleted since", async () => {
     mock.api.save = vi.fn(async () => { throw new ApiError("This entry was removed; create a new entry", 410); });
     mock.saved = { ...mock.saved!, records: [] };
     await mount(); await flush();
     await act(async () => { await baby.queue({ id: "create", generation: 1, type: "save", record: { id: "fresh", kind: "diaper", title: "Diaper", body: "Blowout", child_id: null, occurred_at: row.occurred_at, data: { type: "dirty" } }, files: [] }); await settle(); });
     await act(async () => { await baby.sync(); await settle(); });
     await flush();
-    expect(baby.state.outbox).toEqual([]);
-    expect(baby.state.heldDrafts).toEqual([expect.objectContaining({ recovered: true, draft: expect.objectContaining({ id: "fresh", body: "Blowout", data: {} }) })]);
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ id: "create", deleted_elsewhere: true, error: "This log was deleted on another phone." })]);
+    expect(baby.records.find((r) => r.id === "fresh")).toBeUndefined();
+    expect(baby.state.heldDrafts ?? []).toEqual([]);
   });
-  it.each(["note", "End"])("makes no draft when access to the family is lost while a %s is out, and the API then answers 404", async (what) => {
+  it.each(["note", "End"])("keeps nothing of the family's when access is lost while a %s is out and the API then answers 404", async (what) => {
     const theirs = { ...row, id: "nap", kind: "sleep" as const, title: "Sleep", body: "Their note", data: {}, space_id: "f", generation: 2 };
     mock.saved = { ...mock.saved!, records: [theirs] };
     mock.api.save = vi.fn(async () => {
@@ -706,9 +709,46 @@ describe("a log that leaves its space while this phone holds or asks about its d
     await act(async () => { await baby.sync(); await settle(); });
     await flush();
     expect(mock.api.save).toHaveBeenCalledOnce();
-    expect((baby.state.heldDrafts ?? []).filter((held) => held.recovered)).toEqual([]);
-    expect(baby.state.feedNotices ?? []).not.toContain("This log was deleted on another phone. Your note is saved in Sync.");
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.heldDrafts ?? []).toEqual([]);
     expect(baby.records.find((r) => r.id === "nap")).toBeUndefined();
+  });
+  it.each([["already ended", { end_at: "2026-11-04T12:05:00.000Z" }], ["still running", {}]])("brings no family sleep back when the family is purged while an End's reread is out and the answer says %s", async (_branch, data) => {
+    const nap = { ...row, id: "nap", kind: "sleep" as const, title: "Sleep", data: {}, space_id: "f", generation: 2 };
+    mock.saved = { ...mock.saved!, records: [nap] };
+    mock.api.save = vi.fn(async () => { throw new ApiError("Changed", 409); });
+    let answer!: (row: BabyRecord) => void;
+    mock.api.record.mockImplementation(() => new Promise((done) => { answer = done; }));
+    await mount(); await flush();
+    await act(async () => { await endSleep(baby, nap, "2026-11-04T12:10:00.000Z", 0); await settle(); });
+    let syncing!: Promise<void>;
+    await act(async () => { syncing = baby.sync(); await settle(); });
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(mock.api.record).toHaveBeenCalledWith("nap");
+    mock.api.bootstrap.mockResolvedValue(outOfFamily);
+    await act(async () => { await baby.commit((s) => withoutFamily(s, "f", () => "left")); await settle(); });
+    await act(async () => { answer({ ...nap, revision: 3, data }); await syncing; await settle(); });
+    await flush();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.records.find((r) => r.id === "nap")).toBeUndefined();
+    expect(baby.records.find((r) => r.id === "nap")).toBeUndefined();
+    expect(mock.api.save).toHaveBeenCalledOnce();
+  });
+  it("drops an End whose access to its family changed while its reread was out, and brings nothing back", async () => {
+    const nap = { ...row, id: "nap", kind: "sleep" as const, title: "Sleep", data: {}, space_id: "f", generation: 2 };
+    mock.saved = { ...mock.saved!, records: [nap] };
+    mock.api.save = vi.fn(async () => { throw new ApiError("Changed", 409); });
+    let answer!: (row: BabyRecord) => void;
+    mock.api.record.mockImplementation(() => new Promise((done) => { answer = done; }));
+    await mount(); await flush();
+    await act(async () => { await endSleep(baby, nap, "2026-11-04T12:10:00.000Z", 0); await settle(); });
+    let syncing!: Promise<void>;
+    await act(async () => { syncing = baby.sync(); await settle(); });
+    // Her access there changed while the read was out: same family, another access version.
+    await act(async () => { await baby.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: s.bootstrap!.spaces!.map((one) => (one.id === "f" ? { ...one, access_version: 2 } : one)) } })); await settle(); });
+    await act(async () => { answer({ ...nap, revision: 3 }); await syncing; await settle(); });
+    expect(baby.state.outbox.filter((m) => m.type === "save")).toEqual([]);
+    expect(baby.state.records.find((r) => r.id === "nap")).toBeUndefined();
   });
   it("brings nothing back when the family is purged while the reread is out and the stale answer then arrives", async () => {
     await mount(); await flush();

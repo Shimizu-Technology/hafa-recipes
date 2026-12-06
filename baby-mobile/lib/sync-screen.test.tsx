@@ -358,3 +358,14 @@ describe("saving my version of a contraction after review", () => {
     expect(rebased.record).toMatchObject({ revision: 3, occurred_at: "2026-12-06T10:00:30.000Z" });
   });
 });
+
+it("offers only Discard for a log deleted on another phone: nothing to retry, keep or copy", async () => {
+  const b = setup([{ ...save("note"), record: { ...(save("note") as any).record, kind: "diaper", body: "Rash" }, deleted_elsewhere: true, error: "This log was deleted on another phone." } as Mutation]);
+  await act(async () => { renderer = create(<Sync />); });
+  expect(notices()).toContain("This log was deleted on another phone.");
+  const card = renderer!.root.findAll((n) => String(n.type) === "Card")[0];
+  expect(card.findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).toEqual(["Discard this queued change"]);
+  await act(async () => card.findAll((n) => String(n.type) === "Button")[0].props.onPress());
+  await act(async () => { await scope.alerts.at(-1)!.buttons.find((one) => one.text === "Discard change")!.onPress!(); });
+  expect(b.discardQueued).toHaveBeenCalledWith("note", undefined);
+});

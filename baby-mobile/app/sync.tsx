@@ -60,6 +60,8 @@ export default function Sync() {
     } else await b.discardQueued(m.id, remote[m.id]);
     // Other offline revisions may share these private original files. Explicit device cleanup clears them safely.
   }
+  /** Deleted on another phone: there's nothing to send it to or keep, only Discard. */
+  const goneElsewhere = (m: Mutation) => m.type === "save" && !!m.deleted_elsewhere;
   /** One durable write takes these together, so she's told how many before it happens. */
   const alsoGone = (m: Mutation) => laterChangesNotice(queuedChain(b.state.outbox, m).length - 1);
   async function retry(m: Mutation) {
@@ -300,13 +302,13 @@ export default function Sync() {
                   }
                 />
               )}
-              {!m.left_space && !m.localOnly && (m.error || m.conflict) && (
+              {!m.left_space && !m.localOnly && !goneElsewhere(m) && (m.error || m.conflict) && (
                 <Button secondary title="Keep on this phone" disabled={b.syncing || busy}
                   onPress={() => void run(async () => {
                     await b.commit(s => ({ ...s, outbox: s.outbox.map(row => row.id === m.id ? { ...row, localOnly: true } : row) }));
                   })} />
               )}
-              {!m.left_space && !m.conflict && (m.error || m.localOnly) && (
+              {!m.left_space && !m.conflict && !goneElsewhere(m) && (m.error || m.localOnly) && (
                 <Button secondary title="Retry" busy={busy} onPress={() => void run(() => retry(m))} />
               )}
               <Button

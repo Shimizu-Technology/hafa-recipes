@@ -83,7 +83,7 @@ import {
   askingAgain,
   withGoneSave,
   withRereadRow,
-  sleepEndRefused,
+  withEndReread,
 } from "./outbox";
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
@@ -708,12 +708,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 result = await api.save(feedEdit(value), fenceOf(next));
               } catch (failure) {
                 if (next.sleep_end && failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && [404, 409].includes(failure.status) && current()) {
-                  // Gone means the other phone deleted the sleep while this End was held. Unread, it tries again later rather than waiting in Sync.
-                  const server = failure.status === 404 ? null : await readRow(next.record.id).catch(() => undefined);
+                  // Gone means the other phone deleted the sleep while this End was held. A purge while the read was out can't be undone by its answer.
+                  const before = ref.current.bootstrap?.spaces,
+                    server = failure.status === 404 ? null : await readRow(next.record.id).catch(() => undefined);
                   if (!current() || reauthenticating.current) return;
-                  await commit((s) => server === undefined
-                    ? { ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "save" ? { ...retryLater(m), sent: false } : m)) }
-                    : sleepEndRefused(s, next, server, Crypto.randomUUID));
+                  await commit((s) => withEndReread(s, next.id, server, before));
                   // Only an End that isn't waiting goes again in this sync.
                   const again = ref.current.outbox.find((m) => m.id === next.id);
                   if (again && !heldUntil(again)) rerun.current = true;
@@ -782,7 +781,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           // A replayed save whose entry was removed elsewhere. It would refuse every pass, and hold everything behind it. With a file, the upload may be what expired.
           // A save for an entry deleted elsewhere: a revisioned edit hears 404, and a replayed create 410.
           if ((status === 410 || status === 404) && next.type === "save" && !next.files.length) {
-            await commit((s) => withGoneSave(s, next, Crypto.randomUUID));
+            await commit((s) => withGoneSave(s, next));
             continue;
           }
           if (status === 410) {
