@@ -79,16 +79,16 @@ export async function switchFeed(b: Account, feed: RunningFeed, now = new Date()
   };
 }
 
-export function finishFeed(b: Account, feed: RunningFeed, now = new Date(), hold = undoWindow(false)) {
-  return endFeedAt(b, feed.record.id, now.toISOString(), hold);
+export async function finishFeed(b: Account, feed: RunningFeed, now = new Date(), hold = undoWindow(false)) {
+  return (await endFeedAt(b, feed.record.id, now.toISOString(), hold)).undo;
 }
 
-/** "It ended at…": the same held finish as Done, at the time she chose, so Undo takes it back the same way. */
+/** "It ended at…": the same held finish as Done, at the time she chose, so Undo takes it back the same way. `id` is the finish. */
 export async function endFeedAt(b: Account, recordId: string, at: string, hold = undoWindow(false)) {
   const id = await queueAction(b, recordId, { action: "finish", at }, hold);
-  return async () => {
+  return { id, undo: async () => {
     if (!(await cancelAction(b, id))) throw Error("This feed is already finished. You can change it in Tracker.");
-  };
+  } };
 }
 
 /** The record this timer's feed is already saved as, by its identity. A feed that merely began during it is someone else's. */

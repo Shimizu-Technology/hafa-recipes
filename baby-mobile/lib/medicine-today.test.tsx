@@ -3,12 +3,13 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState } from "./models";
 
-const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), toast: vi.fn(), logCare: vi.fn(), undo: vi.fn(), alert: vi.fn() }));
-vi.mock("react-native", () => ({ View: "View", Alert: { alert: scope.alert } }));
+const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), toast: vi.fn(), logCare: vi.fn(), undo: vi.fn(), alert: vi.fn(), platform: { OS: "ios" } }));
+vi.mock("react-native", () => ({ View: "View", Alert: { alert: scope.alert }, Platform: scope.platform }));
 vi.mock("expo-router", () => ({ router: { push: scope.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/medicine-checks", () => import("./medicine-checks"));
+vi.mock("@/lib/care-format", () => import("./care-format"));
 
 vi.mock("@/lib/quick-care", () => ({ careWrite: (kind: string, child_id: string, data: unknown) => ({ id: "new", kind, title: "Medicine", body: "", child_id, occurred_at: new Date().toISOString(), data }), logCare: scope.logCare }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", PressTarget: "PressTarget", tap: vi.fn(), useToast: () => scope.toast }));
@@ -23,7 +24,7 @@ function setup(state: Partial<DeviceState> = {}) {
 }
 const buttons = () => view.root.findAll((n) => String(n.type) === "Button");
 const words = () => view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
-beforeEach(() => { vi.useFakeTimers({ now, toFake: ["Date"] }); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("React", React); vi.clearAllMocks(); scope.logCare.mockResolvedValue(scope.undo); });
+beforeEach(() => { vi.useFakeTimers({ now, toFake: ["Date"] }); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("React", React); vi.clearAllMocks(); scope.platform.OS = "ios"; scope.logCare.mockResolvedValue(scope.undo); });
 afterEach(async () => { await act(async () => view?.unmount()); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it("shows nothing with no medicine in the last few days and no daily check", async () => {
@@ -113,5 +114,22 @@ describe("a second dose within 30 minutes", () => {
     scope.undo.mockRejectedValueOnce(Error("This dose already synced."));
     await act(async () => { await undo.onPress(); });
     expect(scope.toast).toHaveBeenLastCalledWith("This dose already synced.");
+  });
+});
+
+describe("on the web, where Alert never answers", () => {
+  it("asks with the browser's dialog, so the card never waits for good, and logs only on yes", async () => {
+    scope.platform.OS = "web";
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    setup();
+    await act(async () => { view = create(<MedicineToday child={child} rows={[given({ occurred_at: "2026-12-20T17:50:00.000Z" })]} now={now} />); });
+    await act(async () => { buttons()[0].props.onPress(); });
+    expect(confirm).toHaveBeenCalledWith("Logged 10 min ago. Log another dose of Vitamin D?");
+    expect(scope.alert).not.toHaveBeenCalled();
+    expect(scope.logCare).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    await act(async () => { buttons()[0].props.onPress(); });
+    expect(scope.logCare).toHaveBeenCalledOnce();
   });
 });

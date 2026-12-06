@@ -70,7 +70,7 @@ function Track({ child, now, stage, scroller, opening }: { opening?: string; chi
     </View>;
   return <>
     {/* The padding keeps an open panel clear of the sheet's header, where the heading goes when she's brought up to it. */}
-    <View style={{ gap: 8, paddingTop: 30 }}>
+    <View onTouchStart={(event) => { quick.flow.track(event); more.track(event); }} style={{ gap: 8, paddingTop: 30 }}>
       <Copy kind="heading">{who ? `Track for ${who}` : "Track"}</Copy>
       <LegacyTimer />
       <QuickPanels quick={quick} />

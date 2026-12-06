@@ -12,7 +12,7 @@ import { dayKey, keyDate } from "@/lib/tracker";
 import { Button, Card, Copy, Empty, FilterChips, Grouped, Icon, Notice, PressTarget, Row, Screen, Section, radii, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
-import { deleteWithUndo } from "../components/record-menu";
+import { deleteWithUndo } from "@/components/record-menu";
 import { Disclosure } from "@/components/disclosure";
 import { MedicalSource } from "@/components/medical-source";
 import { useMinuteClock } from "@/components/care-glance";

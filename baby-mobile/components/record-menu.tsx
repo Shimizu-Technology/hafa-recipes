@@ -6,7 +6,7 @@ import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { askingAgain, changedElsewhereMessage, heldUntil, replaceRecord } from "@/lib/outbox";
 import { friendlyTime } from "../lib/care-format";
-import { deleteAnyway, keepChanged, removeCare, takeBack, undoableDelete } from "../lib/quick-care";
+import { deleteAnyway, keepChanged, removeCares, undoDelete, undoableDelete } from "../lib/quick-care";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { sourceTitle } from "../lib/source-title";
 import { CategoryPicker } from "@/components/category-picker";
@@ -40,19 +40,16 @@ export function recordMenuKeys(record: BabyRecord): ("category" | "edit" | "shar
   ];
 }
 
-/** The delete whose toast is showing, and what takes that toast away. */
-let showing: { id: string; dismiss?: () => void } | undefined;
+/** The deletes whose toast is showing, and what takes that toast away. */
+let showing: { ids: string[]; dismiss?: () => void } | undefined;
 /**
  * What a deleted log's toast offers, now or after a relaunch: Undo, for as long as the deletes are held. It goes, label and
  * all, as soon as they aren't held here any more (`HeldDeletes`), say because her place in its family went.
  */
 function undoToast(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, label: string, ids: string[], until: number) {
-  showing = { id: ids[0], dismiss: toast(`${label} deleted.`, { label: "Undo", until, onPress: async () => {
+  showing = { ids, dismiss: toast(`${label} deleted.`, { label: "Undo", until, onPress: async () => {
     showing = undefined;
-    try {
-      if (!(await takeBack(b, ids))) throw Error("This entry was already deleted.");
-      toast("Undone.");
-    } catch (e) { toast(messageFor(e)); }
+    try { await undoDelete(b, ids); toast("Undone."); } catch (e) { toast(messageFor(e)); }
   } }) };
 }
 
@@ -64,17 +61,14 @@ export async function deleteWithUndo(b: ReturnType<typeof useBaby>, toast: Retur
   // The family as it is when she taps. If her place there goes while the screen reader is asked, nothing's deleted, and there's no toast.
   const before = b.state.bootstrap?.spaces,
     reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
-    until = Date.now() + undoShown(reader), ids: string[] = [];
-  for (const record of records) {
-    const id = Crypto.randomUUID();
-    if (await removeCare(b, record, undoWindow(reader), label, id, before)) ids.push(id);
-  }
-  if (!ids.length) return false;
+    until = Date.now() + undoShown(reader), ids = records.map(() => Crypto.randomUUID());
+  if (!(await removeCares(b, records, undoWindow(reader), label, ids, before))) return false;
   deleted?.();
   undoToast(b, toast, label, ids, until);
   return true;
 }
 const held = (state: ReturnType<typeof useBaby>["state"], id: string) => state.outbox.some((m) => m.id === id && m.type === "delete" && !m.sent);
+type HeldDelete = Extract<ReturnType<typeof useBaby>["state"]["outbox"][number], { type: "delete" }>;
 
 /**
  * After a relaunch, the log deleted just before it still offers Undo, for the rest of its time and the same as before.
@@ -83,13 +77,16 @@ const held = (state: ReturnType<typeof useBaby>["state"], id: string) => state.o
 export function HeldDeletes() {
   const b = useBaby(), toast = useToast(), offered = useRef(false);
   useEffect(() => {
-    if (showing && !held(b.state, showing.id)) { showing.dismiss?.(); showing = undefined; }
+    // Undo takes them all back or none, so it goes once any of them can't be.
+    if (showing && !showing.ids.every((id) => held(b.state, id))) { showing.dismiss?.(); showing = undefined; }
   }, [b.state.outbox]);
   useEffect(() => {
     if (offered.current) return;
     offered.current = true;
-    const now = Date.now(), held = b.state.outbox.filter((m) => m.type === "delete" && !!m.label && !m.sent && heldUntil(m, now) - undoGrace > now).at(-1);
-    if (held?.type === "delete") undoToast(b, toast, held.label!, [held.id], heldUntil(held, now) - undoGrace);
+    const now = Date.now(), waiting = b.state.outbox.filter((m): m is HeldDelete => m.type === "delete" && !!m.label && !m.sent && heldUntil(m, now) - undoGrace > now),
+      last = waiting.at(-1);
+    // The whole tap's deletes, so Undo after a relaunch takes back what it took back before one.
+    if (last) undoToast(b, toast, last.label!, last.batch ? b.state.outbox.filter((m) => m.type === "delete" && m.batch === last.batch).map((m) => m.id) : [last.id], heldUntil(last, now) - undoGrace);
   }, []);
   return null;
 }

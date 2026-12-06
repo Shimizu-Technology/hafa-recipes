@@ -1,11 +1,11 @@
 import { useRef, useState } from "react";
-import { Alert, View } from "react-native";
+import { Alert, Platform, View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type Child, type RecordData } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { againData, checkWords, medicineDetail, medicineLines, type MedicineLine } from "@/lib/medicine-checks";
-import { timeAgo } from "../lib/care-format";
+import { timeAgo } from "@/lib/care-format";
 import { Button, Card, Copy, PressTarget, tap, useToast } from "./ui";
 
 /** A second dose this soon after the last is far more likely a double tap or a second parent than a plan, so it asks first. */
@@ -13,7 +13,10 @@ export const doseRecheck = 30 * 60_000;
 
 /** "Logged 4 min ago. Log another dose?", answered. The only "are you sure" on a log, because a double dose can hurt. */
 function anotherDose(line: MedicineLine, last: BabyRecord, now: Date) {
-  return new Promise<boolean>((resolve) => Alert.alert(`Logged ${timeAgo(last.occurred_at, now)}.`, `Log another dose of ${line.name}?`, [
+  const title = `Logged ${timeAgo(last.occurred_at, now)}.`, question = `Log another dose of ${line.name}?`;
+  // On the web Alert never answers, which would leave the card waiting for good. The browser's own dialog always does.
+  if (Platform.OS === "web") return Promise.resolve(globalThis.confirm?.(`${title} ${question}`) ?? false);
+  return new Promise<boolean>((resolve) => Alert.alert(title, question, [
     { text: "Don’t log", style: "cancel", onPress: () => resolve(false) },
     { text: "Log another dose", onPress: () => resolve(true) },
   ], { onDismiss: () => resolve(false) }));

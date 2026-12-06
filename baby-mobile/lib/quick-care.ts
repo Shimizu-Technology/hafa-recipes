@@ -3,7 +3,7 @@ import type { useBaby } from "./context";
 import type { BabyRecord, Child, DeviceState, Kind, Mutation, RecordData, RecordWrite, SessionAction } from "./models";
 import { kindName } from "./models";
 import { newestFirst } from "./feed-reducer";
-import { addMutation, heldAsBefore, heldUntil, pendingRecords, withoutBirth, withoutQueued } from "./outbox";
+import { addMutation, heldAsBefore, heldUntil, pendingRecords, withoutBirth, withoutEnd, withoutQueued } from "./outbox";
 import { isCare } from "./care-format";
 import { moreKinds } from "./trackers";
 
@@ -100,18 +100,35 @@ export async function takeBack(b: Pick<Account, "commit">, ids: readonly string[
       // A retry's wait isn't an Undo window: by then it has been sent at least once.
       return (queued?.type === "save" || queued?.type === "delete") && !queued.sent && !queued.attempts && !queued.conflict && !queued.error && !!heldUntil(queued);
     });
-    return taken ? withoutQueued(state, ids) : state;
+    if (!taken) return state;
+    // An End takes back what was built on its end time too (`withoutEnd`).
+    return ids.reduce((next, id) => {
+      const queued = next.outbox.find((m) => m.id === id);
+      return queued?.type === "save" && queued.sleep_end ? withoutEnd(next, queued) : withoutQueued(next, [id]);
+    }, state);
   });
   return taken;
+}
+
+/**
+ * Its Undo showed later than planned, say after a slow write: what Undo takes back waits until then too, so the Undo on
+ * screen can still work. Only changes that haven't begun to send, and never sooner than they already wait.
+ */
+export async function holdLonger(b: Pick<Account, "commit">, ids: readonly string[], until: number) {
+  await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => {
+    if (!ids.includes(m.id) || m.type === "import" || !m.hold_until || ("sent" in m && m.sent) || ("attempts" in m && m.attempts)) return m;
+    return { ...m, hold_until: new Date(Math.max(until, new Date(m.hold_until).getTime())).toISOString() };
+  }) }));
 }
 
 const ownScreenLogs: readonly Kind[] = ["contraction", "kick_session", "milestone"];
 /** A feed, diaper, sleep, contraction, kick count, milestone or other log. Deleting one goes at once, with Undo, as logging it did. */
 export const undoableDelete = (record: Pick<BabyRecord, "kind">) => isCare(record.kind) || moreKinds.includes(record.kind) || ownScreenLogs.includes(record.kind);
 
-/** Undo for a held delete, the same before and after a relaunch: the entry is back exactly as it was. */
-export async function undoDelete(b: Pick<Account, "commit">, id: string) {
-  if (!(await takeBack(b, [id]))) throw Error("This entry was already deleted.");
+export const alreadyDeleted = "This entry was already deleted.";
+/** Undo for held deletes, the same before and after a relaunch: the entries are back exactly as they were, all or none. */
+export async function undoDelete(b: Pick<Account, "commit">, ids: string | readonly string[]) {
+  if (!(await takeBack(b, typeof ids === "string" ? [ids] : ids))) throw Error(alreadyDeleted);
 }
 
 /**
@@ -121,17 +138,31 @@ export async function undoDelete(b: Pick<Account, "commit">, id: string) {
  * queued, and only if its space is still held as it was when she tapped (`before`): a purge in between leaves nothing
  * to delete and nothing to undo, and then this queues nothing and answers null.
  */
-export async function removeCare(b: Account, record: BabyRecord, hold: number, label?: string, id = Crypto.randomUUID(), before = b.state.bootstrap?.spaces) {
+export function removeCare(b: Account, record: BabyRecord, hold: number, label?: string, id = Crypto.randomUUID(), before = b.state.bootstrap?.spaces) {
+  return removeCares(b, [record], hold, label, [id], before);
+}
+
+/**
+ * The same for logs deleted in one tap: in one write, all or none. Every row is read and checked against `before` in that
+ * write, so a change to her place in their family between the tap and the write queues none, rather than some with an
+ * Undo for only those. Together they carry one `batch`, so Undo after a relaunch takes them all back.
+ */
+export async function removeCares(b: Account, records: readonly BabyRecord[], hold: number, label?: string, ids = records.map(() => Crypto.randomUUID()), before = b.state.bootstrap?.spaces) {
   let queued = false;
+  const batch = records.length > 1 ? ids[0] : undefined;
   await b.commit((state) => {
-    const row = pendingRecords(state).find((one) => one.id === record.id);
-    if (!row || !heldAsBefore(state, row, before)) return state;
-    queued = true;
-    return addMutation(state, { id, generation: state.bootstrap!.generation, type: "delete", record: row, hold_until: new Date(Date.now() + hold).toISOString(), ...(label ? { label } : {}) });
+    const rows = records.map((record) => pendingRecords(state).find((one) => one.id === record.id));
+    if (!rows.length || rows.some((row) => !row || !heldAsBefore(state, row, before))) return state;
+    const hold_until = new Date(Date.now() + hold).toISOString(),
+      next = (rows as BabyRecord[]).reduce((built, row, at) => addMutation(built, { id: ids[at], generation: state.bootstrap!.generation, type: "delete", record: row, hold_until,
+        ...(label ? { label } : {}), ...(batch ? { batch } : {}) }), state);
+    // A write this phone may not make is refused one by one; then none of them is.
+    queued = ids.every((id) => next.outbox.some((m) => m.id === id));
+    return queued ? next : state;
   });
   if (!queued) return null;
   void b.sync();
-  return () => undoDelete(b, id);
+  return () => undoDelete(b, ids);
 }
 
 /** "Still delete?", answered Delete: it goes again at the revision this phone has now, which is the other phone's. */
