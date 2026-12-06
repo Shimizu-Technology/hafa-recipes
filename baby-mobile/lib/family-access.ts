@@ -43,13 +43,16 @@ export function holdsSpace(bootstrap: Pick<Bootstrap, "personal_space_id" | "spa
   return !!family && (generation === undefined || family.generation === generation);
 }
 
-/** Holds the access she had when she tapped Export. A check throws if her spaces, generations, access versions or role changed since. */
-export function accessFence(readState: () => DeviceState) {
+/**
+ * Holds the access she had when she tapped Export. A check throws if her spaces, generations, access versions or role changed since.
+ * Pass `shown` when the export is built from what the screen rendered, so a commit React hasn't drawn yet still counts as a change.
+ */
+export function accessFence(readState: () => DeviceState, shown: DeviceState = readState()) {
   const access = ({ bootstrap }: DeviceState) => JSON.stringify([
     bootstrap?.active, bootstrap?.personal_space_id, bootstrap?.generation,
     bootstrap?.spaces?.map(({ id, kind, role, generation, access_version }) => [id, kind, role, generation, access_version]).sort(),
   ]);
-  const before = access(readState());
+  const before = access(shown);
   return (state = readState()) => {
     if (access(state) !== before) throw Error("Access changed, so nothing was shared. Try again.");
   };
@@ -136,7 +139,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   const keepsReminder = (row: { space_id?: string }) =>
     held(row.space_id, row.space_id ? previouslyHeld.get(row.space_id)?.generation : undefined);
 
-  return purgeUnheldContacts(withoutParentOnly({
+  return purgeUnheldContacts(withoutParentOnly(previousRecords, {
     ...rest,
     ...(bootstrap ? { bootstrap: { ...bootstrap, children } } : {}),
     records: state.records.filter(keeps),
@@ -191,12 +194,13 @@ function redactCaregiverDraft(draft: EditorDraft, caregiverSpaces: ReadonlySet<s
  * A caregiver's view of each family she's a caregiver in: care kinds only, visits without their private fields, and none of
  * a parent's visit defaults, news, baby drafts or reminders. Only a listed role decides it, so an unknown one keeps everything.
  */
-function withoutParentOnly(state: DeviceState): DeviceState {
+function withoutParentOnly(previousRecords: DeviceState["records"], state: DeviceState): DeviceState {
   const caregiverSpaces = new Set(familySpaces(state.bootstrap).filter((space) => space.role === "caregiver").map((space) => space.id));
   if (!caregiverSpaces.size) return state;
   const { bootstrap, heldDrafts, visitDefaults, pendingNews, childDrafts, dueReminders, upcomingReminders } = state;
   const childSpaces = new Map((bootstrap?.children ?? []).map((child) => [child.id, child.space_id]));
-  const recordSpaces = new Map(state.records.map((row) => [row.id, row.space_id]));
+  // Earlier records too, so a commit that demotes her and clears records still finds each import's family.
+  const recordSpaces = new Map([...previousRecords, ...state.records].map((row) => [row.id, row.space_id]));
   const inCaregiverSpace = (space?: string | null) => !!space && caregiverSpaces.has(space);
   const caregiverKeepsKind = (kind: Kind, space?: string | null) => !inCaregiverSpace(space) || caregiverCanWrite(kind);
   const caregiverKeepsImport = (job: ImportJob) =>

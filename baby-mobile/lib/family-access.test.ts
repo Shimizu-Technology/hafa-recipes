@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { backupState, sanitizeFamilyAccess } from "./family-access";
-import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type Mutation } from "./models";
+import { accessFence, backupState, sanitizeFamilyAccess } from "./family-access";
+import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type ImportJob, type Mutation } from "./models";
 import { retargeted } from "./outbox";
 
 const personal = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 } as const;
@@ -326,6 +326,14 @@ describe("a parent made a caregiver in the same family", () => {
     expect(result.upcomingReminders?.map((row) => row.id)).toEqual(["timer", "mine"]);
   });
 
+  it("still finds an import's family when the same commit demotes her and clears records", () => {
+    const before = held([personal, family]);
+    const loose = { id: "loose-job", status: "queued", generation: 2, record_id: "fam-src" } as ImportJob;
+    const result = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, caregiver] }, records: [], imports: [job, loose] },
+      { previous: before });
+    expect(result.imports).toEqual([job]);
+  });
+
   it("touches nothing while her role is unknown", () => {
     const before = held([personal, family]);
     const unknown = { ...before, bootstrap: { ...before.bootstrap!, spaces: undefined } };
@@ -444,4 +452,13 @@ it("tracks event_split series and event space in chainSpace so dependent mutatio
   };
   const result = sanitizeFamilyAccess(next);
   expect(result.outbox).toEqual([]);
+});
+
+describe("the export access fence", () => {
+  it("counts a change the screen hasn't drawn yet", () => {
+    const shown = phone([personal, family]);
+    const latest = { ...shown, bootstrap: { ...shown.bootstrap!, spaces: [personal, { ...family, role: "caregiver" as const }] } };
+    expect(() => accessFence(() => latest, shown)()).toThrow("Access changed");
+    expect(() => accessFence(() => latest)()).not.toThrow();
+  });
 });

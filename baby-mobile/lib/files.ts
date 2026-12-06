@@ -146,13 +146,14 @@ async function writeExport(value: () => unknown, owner: string, check: () => voi
 }
 /**
  * Prints each level in turn until it fits one page and shares that. One that never fits isn't shared. Keeps no copy of any try.
- * `check` throws when access changed since the tap; it runs after each file write and right before sharing.
+ * `check` throws when access changed since the tap; it runs before the first print, after each file write and right before sharing.
  */
 export async function exportOnePagePdf(html: (level: number) => string, lastLevel: number, owner: string, name: string, check: () => void) {
   if (Platform.OS === "web") throw Error("Share your summary from the installed app.");
   await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
   const target = directory(owner) + name, printed: string[] = [];
   let level = 0;
+  check();
   try {
     for (;;) {
       const page = await Print.printToFileAsync({ html: html(level), width: 612, height: 792, margins: { top: 36, bottom: 36, left: 36, right: 36 } });

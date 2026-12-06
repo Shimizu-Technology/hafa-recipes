@@ -116,7 +116,8 @@ export default function DoctorSummary() {
   }
   async function share() {
     setBusy("full"); setError(""); setOutcome("");
-    const check = accessFence(b.latest);
+    // From what's on screen: the page is built from b.state.
+    const check = accessFence(b.latest, b.state);
     try {
       const latest = await answer.refresh();
       if (current.current.key !== key) return;
@@ -130,7 +131,7 @@ export default function DoctorSummary() {
   }
   async function sharePicked() {
     setBusy("picked"); setError(""); setOutcome("");
-    try { await send(null, accessFence(b.latest)); }
+    try { await send(null, accessFence(b.latest, b.state)); }
     catch (e) { setError(messageFor(e)); }
     finally { setBusy(null); }
   }

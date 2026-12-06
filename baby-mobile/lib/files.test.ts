@@ -126,6 +126,17 @@ describe("sharing a one-page PDF", () => {
     expect(native.remove).toHaveBeenCalledWith("file:///cache/a.pdf", { idempotent: true });
     expect(native.remove.mock.calls.some(([uri]) => String(uri).endsWith("s.pdf"))).toBe(true);
   });
+  it("prints nothing when access changes while the export folder is made", async () => {
+    let changed = false, made!: () => void;
+    native.makeDirectory.mockImplementationOnce(() => new Promise<void>((resolve) => { made = resolve; }));
+    const sharing = exportOnePagePdf(() => "x", 0, "owner", "s.pdf", () => { if (changed) throw Error("Access changed, so nothing was shared. Try again."); });
+    await vi.waitFor(() => expect(made).toBeTypeOf("function"));
+    changed = true;
+    made();
+    await expect(sharing).rejects.toThrow("Access changed");
+    expect(native.print).not.toHaveBeenCalled();
+    expect(native.share).not.toHaveBeenCalled();
+  });
   it("checks access once more after the move, right before sharing", async () => {
     native.print.mockResolvedValue({ uri: "file:///cache/a.pdf", numberOfPages: 1 });
     let moved = false;
