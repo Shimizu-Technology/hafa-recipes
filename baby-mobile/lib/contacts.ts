@@ -1,6 +1,6 @@
 import { queuedChain } from "./mutation-chain";
 import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareContactsState, CareLine, Child, DeviceState, Mutation, People, Person } from "./models";
-import { babyLabel, isCaregiver, spacesLive } from "./spaces";
+import { accessConfirmed, babyLabel, canChangeBaby, isCaregiver } from "./spaces";
 import { todayStage, trackerStage } from "./timing";
 
 type Account = Pick<Bootstrap, "contacts" | "care_contacts" | "children" | "spaces" | "personal_space_id"> | null | undefined;
@@ -199,19 +199,28 @@ export function withCareContacts(state: DeviceState, care: CareContactsState, ge
 }
 /** Everything of a family's contacts this phone holds: what bootstrap read of its record, and any draft for it. Its pending deletes and Ends go too (`purgeFamilyPending`). */
 export function purgeFamilyContacts(state: DeviceState, space: string): DeviceState {
-  const { peopleDraft, contactDraft, ...rest } = purgeFamilyPending(state, space), { care_contacts: care, ...bootstrap } = state.bootstrap ?? {} as Bootstrap;
+  const { peopleDraft, contactDraft, doctorDrafts, ...rest } = purgeFamilyPending(state, space), { care_contacts: care, ...bootstrap } = state.bootstrap ?? {} as Bootstrap;
+  const keptDoctors = doctorDrafts && Object.fromEntries(
+    Object.entries(doctorDrafts).filter(([id, draft]) => draft.space_id !== space && state.bootstrap?.children?.find((one) => one.id === id)?.space_id !== space),
+  );
   return { ...rest,
     ...(state.bootstrap ? { bootstrap: care?.space_id === space ? bootstrap as Bootstrap : state.bootstrap } : {}),
     ...(peopleDraft && peopleDraft.to.space_id !== space ? { peopleDraft } : {}),
-    ...(contactDraft && draftDestination(contactDraft).space_id !== space ? { contactDraft } : {}) };
+    ...(contactDraft && draftDestination(contactDraft).space_id !== space ? { contactDraft } : {}),
+    ...(keptDoctors && Object.keys(keptDoctors).length ? { doctorDrafts: keptDoctors } : {}) };
 }
 /**
  * Each family this phone holds contacts for that she's no longer an active parent of, by its bootstrap now, purged. So
  * are pending deletes and Ends (`purgeFamilyPending`) for any family bootstrap no longer lists her in, once the API lists spaces at all.
  */
 export function purgeEndedFamilies(state: DeviceState): DeviceState {
-  const confirmed = spacesLive(state.bootstrap) || (state.bootstrap?.active === false && Array.isArray(state.bootstrap.spaces));
-  if (!confirmed) return state;
+  if (!accessConfirmed(state.bootstrap)) {
+    if (!state.doctorDrafts || !state.bootstrap) return state;
+    const kept = Object.fromEntries(Object.entries(state.doctorDrafts).filter(([, draft]) => draft.generation === state.bootstrap!.generation));
+    if (Object.keys(kept).length === Object.keys(state.doctorDrafts).length) return state;
+    const { doctorDrafts: _, ...rest } = state;
+    return Object.keys(kept).length ? { ...rest, doctorDrafts: kept } : rest;
+  }
   const listed = (space: string) => space === state.bootstrap?.personal_space_id
       || (state.bootstrap?.active === true && !!state.bootstrap.spaces?.some((one) => one.id === space)),
     ended = new Set((state.outbox ?? []).flatMap((m) => (pendingOn(m) ? [m.space_id, rowSpace(m.record)] : []))
@@ -226,10 +235,14 @@ export function purgeUnheldContacts(next: DeviceState): DeviceState {
     const { care_contacts: _, ...bootstrap } = next.bootstrap;
     next = { ...next, bootstrap };
   }
-  const { peopleDraft, contactDraft, ...rest } = next, to = contactDraft && draftDestination(contactDraft);
+  const { peopleDraft, contactDraft, doctorDrafts, ...rest } = next, to = contactDraft && draftDestination(contactDraft);
+  const keptDoctors = doctorDrafts && Object.fromEntries(
+    Object.entries(doctorDrafts).filter(([id, draft]) => doctorDraftKept(id, draft, next.bootstrap, true)),
+  );
   return { ...rest,
     ...(peopleDraft && mayHold(next.bootstrap, peopleDraft.to.space_id, peopleDraft.to.space_generation) ? { peopleDraft } : {}),
-    ...(contactDraft && to && mayHold(next.bootstrap, to.space_id, to.space_generation) ? { contactDraft } : {}) };
+    ...(contactDraft && to && mayHold(next.bootstrap, to.space_id, to.space_generation) ? { contactDraft } : {}),
+    ...(keptDoctors && Object.keys(keptDoctors).length ? { doctorDrafts: keptDoctors } : {}) };
 }
 
 /** People she added. The entries standing for the doctor's and delivery's numbers (`role`) don't count. */
@@ -254,15 +267,22 @@ export function peopleProblem(people: People, base: People) {
   return people.entries.filter((one) => !samePerson(one, before.get(one.id))).map((one) => personProblem(one, before.get(one.id))).find(Boolean) ?? "";
 }
 /** One person as it's sent: cleaned up like any number, blanks as nothing. The role is the API's, so it isn't sent. */
-const personToSend = ({ id, name, phone, note, call }: Person): Person => {
+const personToSend = ({ id, name, phone, note, call, delivery }: Person): Person => {
   const who = name?.trim() || null, number = phone ? plainPhone(phone) || null : null;
   // Someone with neither (an older build emptied them) has no call button to offer.
-  return { id, name: who, phone: number, note: note?.trim() || null, call: call && !!(who || number) };
+  return { id, name: who, phone: number, note: note?.trim() || null, call: call && !!(who || number), ...(delivery !== undefined ? { delivery } : {}) };
 };
 export const peopleToSend = (people: People): People =>
   ({ entries: people.entries.map(personToSend), call_sheet: people.call_sheet.filter((id) => people.entries.some((one) => one.id === id)) });
-export const samePeople = (a: People, b: People) => JSON.stringify(peopleToSend(a)) === JSON.stringify(peopleToSend(b));
-const samePerson = (a?: Person, b?: Person) => JSON.stringify(a && personToSend(a)) === JSON.stringify(b && personToSend(b));
+const isLegacyDelivery = (one: Pick<Person, "role">) => one.role === "delivery" || one.role === "delivery_after_hours";
+/** What's sent, except an explicit unmark on someone who was never the delivery place reads as no mark, so mark-then-unmark is no change. */
+const comparable = (one: Person) => {
+  const { delivery, ...sent } = personToSend(one);
+  return delivery === false && !isLegacyDelivery(one) ? sent : { ...sent, ...(delivery !== undefined ? { delivery } : {}) };
+};
+const shape = (people: People) => ({ entries: people.entries.map(comparable), call_sheet: peopleToSend(people).call_sheet });
+export const samePeople = (a: People, b: People) => JSON.stringify(shape(a)) === JSON.stringify(shape(b));
+const samePerson = (a?: Person, b?: Person) => JSON.stringify(a && comparable(a)) === JSON.stringify(b && comparable(b));
 
 /* Her edits, each a whole new list. */
 export const newPerson = (id: string): Person => ({ id, name: "", phone: "", note: "", call: true });
@@ -283,6 +303,28 @@ export const movePerson = (people: People, id: string, by: -1 | 1): People => ({
 export const moveOnSheet = (people: People, id: string, by: -1 | 1): People => ({ ...people, call_sheet: swapped(people.call_sheet, people.call_sheet.indexOf(id), by) });
 export const toggleOnSheet = (people: People, id: string): People =>
   ({ ...people, call_sheet: people.call_sheet.includes(id) ? people.call_sheet.filter((one) => one !== id) : [...people.call_sheet, id] });
+
+/** Which entry is marked as "Where we'll deliver": an explicit mark wins, otherwise the migrated legacy delivery entry unless unmarked. */
+export function deliveryId(people: People): string | null {
+  const marked = people.entries.find((one) => one.delivery === true);
+  if (marked) return marked.id;
+  const legacy = people.entries.find((one) => one.role === "delivery" && one.delivery !== false)
+    ?? people.entries.find((one) => one.role === "delivery_after_hours" && one.delivery !== false);
+  return legacy?.id ?? null;
+}
+/** Set or clear which entry is marked as "Where we'll deliver" (only one at a time), sending explicit `delivery: false` when clearing so the server distinguishes an explicit clear from an older build omitting the key. */
+export function setDeliveryPlace(people: People, id: string | null): People {
+  return {
+    ...people,
+    entries: people.entries.map((one) => {
+      const { delivery, ...rest } = one;
+      if (id !== null && one.id === id) return { ...rest, delivery: true };
+      return delivery !== undefined || isLegacyDelivery(one) ? { ...rest, delivery: false } : rest;
+    }),
+  };
+}
+export const toggleDeliveryPlace = (people: People, id: string): People =>
+  setDeliveryPlace(people, deliveryId(people) === id ? null : id);
 
 const personFields = ["name", "phone", "note", "call"] as const;
 /** Someone she edited, over their newer entry: only the fields she changed are hers, so the other phone's other edits stay. */
@@ -318,8 +360,22 @@ export function mergedPeople(base: People, mine: People, theirs: People): People
     // And if she reordered those already on it, they take her order, in the places they hold on the merged sheet.
     kept = mine.call_sheet.filter((id) => base.call_sheet.includes(id)),
     moved = JSON.stringify(kept) !== JSON.stringify(base.call_sheet.filter((id) => mine.call_sheet.includes(id))),
-    hers = kept.filter((id) => sheet.includes(id)), places = new Set(hers);
-  return { entries, call_sheet: moved ? sheet.map((id) => places.has(id) ? hers.shift()! : id) : sheet };
+    hers = kept.filter((id) => sheet.includes(id)), places = new Set(hers),
+    merged: People = { entries, call_sheet: moved ? sheet.map((id) => places.has(id) ? hers.shift()! : id) : sheet },
+    baseDelivery = deliveryId(base), mineDelivery = deliveryId(mine), theirsDelivery = deliveryId(theirs),
+    mineChangedDelivery = mineDelivery !== baseDelivery && (mineDelivery !== null || have.has(baseDelivery!));
+  if (mineChangedDelivery) {
+    if (mineDelivery === null) {
+      // Clear only if the other phone didn't move the marker to another entry.
+      if (theirsDelivery === baseDelivery || theirsDelivery === null) return setDeliveryPlace(merged, null);
+    } else if (entries.some((one) => one.id === mineDelivery)) {
+      return setDeliveryPlace(merged, mineDelivery);
+    } else if (theirsDelivery === baseDelivery) {
+      // The one she picked was removed on the other phone: her unmark of the old one still stands.
+      return setDeliveryPlace(merged, null);
+    }
+  }
+  return merged.entries.filter((one) => one.delivery === true).length > 1 ? setDeliveryPlace(merged, theirsDelivery) : merged;
 }
 /**
  * The list as she's changing it, kept on this phone until it's saved, with the record it's for (`to`) and the list it
@@ -343,8 +399,79 @@ export const draftHere = (draft: PeopleDraft | null | undefined, bootstrap: (Hol
 export function withPeopleDraft(state: DeviceState, draft: PeopleDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;
   const { peopleDraft: _, ...rest } = state;
-  return draft && draft.generation === generation && mayHold(state.bootstrap, draft.to.space_id, draft.to.space_generation) && !samePeople(draft.base, draft.people)
+  const allowed = !accessConfirmed(state.bootstrap) || mayHold(state.bootstrap, draft?.to.space_id, draft?.to.space_generation);
+  return draft && draft.generation === generation && allowed && !samePeople(draft.base, draft.people)
     ? { ...rest, peopleDraft: draft } : rest;
+}
+
+export type DoctorField = "name" | "phone";
+/**
+ * Her edit of one baby's doctor: only the boxes she typed in, each with the saved value she typed over. A box she didn't
+ * touch always shows, and sends, the newest saved value, so a name-only edit can't send an older number back.
+ */
+export type DoctorEdit = Partial<Record<DoctorField, { value: string; over: string }>>;
+/**
+ * Unfinished edits to one baby's doctor, kept on this phone per baby until saved or discarded.
+ * Stamped with account generation (`generation`) and the baby's space (`space_id` null for personal, or the family id
+ * and `space_generation`), so it's only ever shown for that baby in that space and purged on family loss (`mayHold`).
+ */
+export interface DoctorDraft {
+  generation: number;
+  space_id: string | null;
+  space_generation?: number;
+  edits: DoctorEdit;
+}
+export const hasDoctorEdit = (edit: DoctorEdit | undefined) => !!edit && (edit.name !== undefined || edit.phone !== undefined);
+/** Where a baby's doctor draft belongs: null for personal, or the family space id and generation. */
+export function doctorDestination(
+  child: Pick<Child, "space_id" | "generation">,
+  bootstrap: Partial<Pick<Bootstrap, "spaces" | "personal_space_id">> | null | undefined,
+): { space_id: string | null; space_generation?: number } {
+  const space = child.space_id;
+  if (!space || space === bootstrap?.personal_space_id || bootstrap?.spaces?.some((one) => one.id === space && one.kind === "personal")) {
+    return { space_id: null };
+  }
+  const generation = child.generation ?? spaceGeneration(bootstrap, space);
+  return { space_id: space, ...(generation !== undefined ? { space_generation: generation } : {}) };
+}
+/** Whether a persisted doctor draft still belongs to this baby in this space and generation. */
+export function doctorDraftHere(
+  draft: DoctorDraft | null | undefined,
+  child: Pick<Child, "space_id" | "generation"> | null | undefined,
+  bootstrap: Partial<Pick<Bootstrap, "spaces" | "active" | "personal_space_id" | "generation">> | null | undefined,
+): draft is DoctorDraft {
+  if (!draft || !child || !hasDoctorEdit(draft.edits)) return false;
+  if (bootstrap?.generation !== undefined && draft.generation !== bootstrap.generation) return false;
+  if (!canChangeBaby(bootstrap, child) || !mayHold(bootstrap, draft.space_id, draft.space_generation)) return false;
+  const now = doctorDestination(child, bootstrap);
+  return draft.space_id === now.space_id
+    && (draft.space_generation === undefined || now.space_generation === undefined || draft.space_generation === now.space_generation);
+}
+function doctorDraftKept(
+  id: string,
+  draft: DoctorDraft | undefined,
+  bootstrap: Partial<Pick<Bootstrap, "spaces" | "active" | "personal_space_id" | "generation" | "children">> | null | undefined,
+  strict = false,
+): boolean {
+  if (!draft || !hasDoctorEdit(draft.edits)) return false;
+  if (bootstrap?.generation !== undefined && draft.generation !== bootstrap.generation) return false;
+  if (!strict && !accessConfirmed(bootstrap ?? undefined)) return true;
+  if (!mayHold(bootstrap, draft.space_id, draft.space_generation)) return false;
+  if (bootstrap && Array.isArray(bootstrap.children)) {
+    const child = bootstrap.children.find((one) => one.id === id);
+    return !!child && doctorDraftHere(draft, child, bootstrap);
+  }
+  return true;
+}
+/** Persist per-baby doctor drafts only for the account generation that started them, purging on confirmed loss only. */
+export function withDoctorDrafts(state: DeviceState, drafts: Record<string, DoctorDraft> | null | undefined, generation: number): DeviceState {
+  if (state.bootstrap?.generation !== generation) return state;
+  const { doctorDrafts: _, ...rest } = state;
+  if (accessConfirmed(state.bootstrap) && state.bootstrap.active === false) return rest;
+  const kept = Object.fromEntries(
+    Object.entries(drafts ?? {}).filter(([id, draft]) => draft.generation === generation && doctorDraftKept(id, draft, state.bootstrap, false)),
+  );
+  return Object.keys(kept).length ? { ...rest, doctorDrafts: kept } : rest;
 }
 
 /** Anyone not known to be born, since a profile with no dates yet may well be a pregnancy. */
@@ -402,9 +529,11 @@ export const peopleEditable = (bootstrap: Account) => {
 };
 /** A baby's doctor with a number to call, kept on the baby (`details.doctor`), where the fever line and caregivers read it. */
 export const babyDoctorSaved = (child: Pick<Child, "details">) => !!dialUrl(child.details?.doctor?.phone);
-/** Where she plans to deliver is on the list, by name: the entry standing for it (`role`). A number isn't needed, since it may have no call button. */
-export const deliveryListed = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) =>
-  !!savedPeople(bootstrap)?.entries.some((one) => (one.role === "delivery" || one.role === "delivery_after_hours") && !!one.name?.trim());
+/** Where she plans to deliver is on the list, by name: the marked entry (or the migrated legacy entry). A number isn't needed, since it may have no call button. */
+export const deliveryListed = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => {
+  const people = savedPeople(bootstrap), id = people && deliveryId(people);
+  return !!id && !!people!.entries.find((one) => one.id === id)?.name?.trim();
+};
 /** The timer's one pinned button: the first person on the call sheet, when they have a number to dial and a call button. */
 export function pinnedCall(sheet: CallLine[]): CallLine | null {
   const first = sheet[0];

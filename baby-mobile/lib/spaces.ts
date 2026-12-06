@@ -4,6 +4,13 @@ import { trackerFor } from "./trackers";
 
 /** The API listed this account's spaces, which it only does with the family stack on. */
 export const spacesLive = (bootstrap?: Pick<Bootstrap, "spaces"> | null) => !!bootstrap?.spaces?.length;
+/**
+ * Whether this bootstrap says which spaces she holds: the spaces listed, or an inactive account with its (empty or not)
+ * list. Anything else is unknown, and unknown is never loss. Everything that drops data for a lost space asks this first.
+ */
+export function accessConfirmed(bootstrap: Pick<Bootstrap, "active" | "spaces"> | undefined) {
+  return spacesLive(bootstrap) || (bootstrap?.active === false && Array.isArray(bootstrap.spaces));
+}
 export const familySpaces = (bootstrap?: Pick<Bootstrap, "spaces"> | null): BabySpace[] => (bootstrap?.spaces ?? []).filter((space) => space.kind === "family");
 /** Whether to offer Family at all. Someone already in one keeps it, whatever the rehearsal's list says. */
 export const familyOpen = (bootstrap?: Pick<Bootstrap, "spaces" | "family_available"> | null) =>

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_PEOPLE, addPerson, callLines, callSheetLines, canAddPerson, changePerson, contactRoute, draftHere, feverCallNumber, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination, pinnedCall,
-  peopleOn, peopleProblem, peopleToSend, removePerson, samePeople, savedPeople, toggleOnSheet, withPeopleDraft,
+  MAX_PEOPLE, addPerson, callLines, callSheetLines, canAddPerson, changePerson, contactRoute, deliveryId, deliveryListed, doctorDestination, doctorDraftHere, draftHere, feverCallNumber, mergedPeople, moveOnSheet, movePerson, nextContactPrompt, peopleDestination, pinnedCall,
+  peopleOn, peopleProblem, peopleToSend, removePerson, samePeople, savedPeople, toggleDeliveryPlace, toggleOnSheet, withDoctorDrafts, withPeopleDraft,
   mayHold, purgeEndedFamilies, withCareContacts, withContactDraft,
 } from "./contacts";
+import { sanitizeFamilyAccess } from "./family-access";
 import { fencedState } from "./outbox";
 import type { Bootstrap, DeviceState, People, Person } from "./models";
 
@@ -133,6 +134,45 @@ describe("changing the list", () => {
       list([{ id: "a", name: "Mom", phone: "671-555-0150", note: null, call: true }], ["a"]));
     expect(samePeople(three, list([{ ...clinic, name: "Dr. Sheih’s clinic " }, sheih, hospital], ["c"]))).toBe(true);
   });
+  it("marks and unmarks Where we'll deliver, one at a time, including legacy entries", () => {
+    const freshA: Person = { id: "a", name: "Guam Memorial", call: false },
+      freshB: Person = { id: "b", name: "Naval Hospital", call: false },
+      fresh = list([freshA, freshB]);
+    expect(deliveryId(fresh)).toBeNull();
+    expect(deliveryListed(withList(fresh))).toBe(false);
+    // Marking A marks only A and completes deliveryListed with a name alone (no phone required).
+    const markedA = toggleDeliveryPlace(fresh, "a");
+    expect(deliveryId(markedA)).toBe("a");
+    expect(markedA.entries.map((one) => one.delivery)).toEqual([true, undefined]);
+    expect(deliveryListed(withList(markedA))).toBe(true);
+    // Marking B moves the marker from A to B (only one at a time, sending explicit false for A).
+    const markedB = toggleDeliveryPlace(markedA, "b");
+    expect(deliveryId(markedB)).toBe("b");
+    expect(markedB.entries.map((one) => one.delivery)).toEqual([false, true]);
+    // Toggling B again unmarks it with explicit delivery: false so the server clears it.
+    const unmarked = toggleDeliveryPlace(markedB, "b");
+    expect(deliveryId(unmarked)).toBeNull();
+    expect(unmarked.entries.map((one) => one.delivery)).toEqual([false, false]);
+    expect(peopleToSend(unmarked).entries.map((one) => one.delivery)).toEqual([false, false]);
+    // Marking and unmarking on a list that never had a mark is no change, so nothing is saved or sent.
+    expect(samePeople(toggleDeliveryPlace(markedA, "a"), fresh)).toBe(true);
+    expect(samePeople(markedA, fresh)).toBe(false);
+    // Unmarking a saved mark is a change.
+    expect(samePeople(unmarked, markedB)).toBe(false);
+    // Legacy migrated entry counts as marked, even with both office and after-hours legacy entries (one at a time).
+    const legacyLate: Person = { id: "ga", name: "Guam Memorial", phone: "671-555-0104", call: true, role: "delivery_after_hours" };
+    const migrated = list([clinic, hospital, legacyLate]);
+    expect(deliveryId(migrated)).toBe("g");
+    expect(deliveryListed(withList(migrated))).toBe(true);
+    // Unmarking clears both legacy roles so after-hours doesn't silently become marked.
+    const unmarkedLegacy = toggleDeliveryPlace(migrated, "g");
+    expect(deliveryId(unmarkedLegacy)).toBeNull();
+    expect(deliveryListed(withList(unmarkedLegacy))).toBe(false);
+    // Moving marker to a fresh entry and then removing that entry does not silently re-mark the legacy entry.
+    const moved = toggleDeliveryPlace(list([freshA, hospital]), "a");
+    expect(deliveryId(moved)).toBe("a");
+    expect(deliveryId(removePerson(moved, "a"))).toBeNull();
+  });
 });
 
 describe("when someone else saved first", () => {
@@ -196,6 +236,31 @@ describe("when someone else saved first", () => {
     const mine = removePerson(removePerson(base, "g"), "s");
     const merged = mergedPeople(base, mine, list([clinic, sheih, { ...hospital, phone: "671-555-0333" }], ["c"]));
     expect(merged.entries.map((one) => one.id)).toEqual(["c", "g"]);
+  });
+  it("merges the delivery place marker with at most one entry marked on 409", () => {
+    const a: Person = { id: "a", name: "GMH", call: false }, b: Person = { id: "b", name: "Naval", call: false };
+    const start = list([a, b]);
+    // Both phones mark different entries: hers wins, only one marked.
+    const both = mergedPeople(start, toggleDeliveryPlace(start, "a"), toggleDeliveryPlace(start, "b"));
+    expect(deliveryId(both)).toBe("a");
+    expect(both.entries.filter((one) => one.delivery === true)).toHaveLength(1);
+    // She only changed a note while they marked B: their mark stays with her note.
+    const noteOnly = mergedPeople(start, changePerson(start, "b", { note: "Labor" }), toggleDeliveryPlace(start, "b"));
+    expect(deliveryId(noteOnly)).toBe("b");
+    expect(noteOnly.entries[1].note).toBe("Labor");
+    // She unmarked the legacy entry while they updated its phone: unmarked with their new phone.
+    const unmarked = mergedPeople(base, toggleDeliveryPlace(base, "g"), list([clinic, sheih, { ...hospital, phone: "671-555-0333" }], ["c"]));
+    expect(deliveryId(unmarked)).toBeNull();
+    expect(unmarked.entries.find((one) => one.id === "g")?.phone).toBe("671-555-0333");
+    // She unmarked X while the other parent moved the marker to Y: Y survives.
+    const startWithA = toggleDeliveryPlace(start, "a");
+    const movedElsewhere = mergedPeople(startWithA, toggleDeliveryPlace(startWithA, "a"), toggleDeliveryPlace(startWithA, "b"));
+    expect(deliveryId(movedElsewhere)).toBe("b");
+    expect(movedElsewhere.entries.filter((one) => one.delivery === true)).toHaveLength(1);
+    // She moved the marker off the legacy entry to the clinic, and the other phone removed the clinic: nothing is marked.
+    const pickGone = mergedPeople(base, toggleDeliveryPlace(base, "c"), removePerson(base, "c"));
+    expect(pickGone.entries.map((one) => one.id)).not.toContain("c");
+    expect(deliveryId(pickGone)).toBeNull();
   });
 });
 
@@ -268,13 +333,74 @@ describe("where a list is saved", () => {
     const family = { ...withList(list([clinic])), generation: 2 }, started = peopleDestination(family)!, draft = { generation: 2, to: started, base: list([clinic]), people: list([{ ...clinic, note: "Secret" }]) };
     expect(draftHere(draft, family)).toBe(true);
     expect(draftHere({ ...draft, to: { ...started, revision: 9 } }, family)).toBe(true);
-    const left = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), spaces: [], generation: 2 };
+    const left = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), spaces: [{ id: "p", kind: "personal" as const, role: "parent" as const, generation: 2, access_version: 1 }], generation: 2 };
     expect(draftHere(draft, left)).toBe(false);
     expect(draftHere(draft, { ...family, generation: 3 })).toBe(false);
     expect(withPeopleDraft({ bootstrap: left, peopleDraft: draft } as unknown as DeviceState, draft, 2).peopleDraft).toBeUndefined();
+    // Unconfirmed bootstrap (no spaces listed / unknown access) keeps the family draft rather than treating unknown as loss.
+    const unconfirmed = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), spaces: undefined, active: undefined, generation: 2 };
+    expect(withPeopleDraft({ bootstrap: unconfirmed, peopleDraft: draft } as unknown as DeviceState, draft, 2).peopleDraft).toEqual(draft);
     // Still a parent there, with her own record in its place (069 reverted): it waits, unshown.
     const reverted = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), generation: 2 };
     expect(draftHere(draft, reverted)).toBe(false);
     expect(withPeopleDraft({ bootstrap: reverted } as DeviceState, draft, 2).peopleDraft).toEqual(draft);
+  });
+});
+
+describe("per-baby doctor drafts", () => {
+  const personalSpace = { id: "p", kind: "personal" as const, role: "parent" as const, generation: 2, access_version: 1 };
+  const familySpace = { id: "f", kind: "family" as const, role: "parent" as const, generation: 1, access_version: 1 };
+  const ownKid = { id: "own", name: "Noa", revision: 1, space_id: "p", generation: 2 };
+  const famKid = { id: "fam", name: "Kai", revision: 2, space_id: "f", generation: 1 };
+  const boot = (extra: Partial<Bootstrap> = {}) => account({
+    generation: 2,
+    personal_space_id: "p",
+    spaces: [personalSpace, familySpace],
+    children: [ownKid, famKid],
+    ...extra,
+  });
+  const ownDraft = { generation: 2, space_id: null, edits: { name: { value: "Dr. Own", over: "" } } };
+  const famDraft = { generation: 2, space_id: "f", space_generation: 1, edits: { name: { value: "Dr. Fam", over: "" } } };
+  const baseState = (extra: Partial<Bootstrap> = {}): DeviceState => ({
+    version: 4, fileUploads: {}, records: [], outbox: [], drafts: {}, imports: [], selectedChild: null,
+    bootstrap: boot(extra),
+    doctorDrafts: { own: ownDraft, fam: famDraft },
+  });
+
+  it("stamps personal babies with space_id null and family babies with their space id and generation", () => {
+    expect(doctorDestination(ownKid, boot())).toEqual({ space_id: null });
+    expect(doctorDestination(famKid, boot())).toEqual({ space_id: "f", space_generation: 1 });
+    expect(doctorDraftHere(famDraft, famKid, boot())).toBe(true);
+    expect(doctorDraftHere(famDraft, { ...famKid, space_id: "p", generation: 2 }, boot())).toBe(false);
+    expect(doctorDraftHere(famDraft, famKid, boot({ generation: 3 }))).toBe(false);
+  });
+  it("persists only valid drafts for the matching account generation, dropping inactive or unheld drafts", () => {
+    const empty = { ...baseState(), doctorDrafts: undefined };
+    expect(withDoctorDrafts(empty, { own: ownDraft, fam: famDraft }, 2).doctorDrafts).toEqual({ own: ownDraft, fam: famDraft });
+    expect(withDoctorDrafts(empty, { own: ownDraft, fam: famDraft }, 3)).toBe(empty);
+    expect(withDoctorDrafts(baseState({ active: false }), { own: ownDraft, fam: famDraft }, 2).doctorDrafts).toBeUndefined();
+    expect(withDoctorDrafts(baseState(), {}, 2).doctorDrafts).toBeUndefined();
+  });
+  it("purges family doctor drafts on family loss, generation change, caregiver demotion, and inactive membership while keeping personal ones", () => {
+    expect(Object.keys(sanitizeFamilyAccess(baseState({ spaces: [personalSpace] })).doctorDrafts ?? {})).toEqual(["own"]);
+    expect(Object.keys(sanitizeFamilyAccess(baseState({ spaces: [personalSpace, { ...familySpace, generation: 2 }] })).doctorDrafts ?? {})).toEqual(["own"]);
+    expect(Object.keys(sanitizeFamilyAccess(baseState({ spaces: [personalSpace, { ...familySpace, role: "caregiver" }] })).doctorDrafts ?? {})).toEqual(["own"]);
+    expect(Object.keys(sanitizeFamilyAccess(baseState({ active: false, spaces: [] })).doctorDrafts ?? {})).toEqual(["own"]);
+    expect(Object.keys(purgeEndedFamilies(baseState({ active: false, spaces: [personalSpace, familySpace] })).doctorDrafts ?? {})).toEqual(["own"]);
+    const fenced = fencedState(baseState(), { generation: 2, spaces: [personalSpace, { ...familySpace, generation: 2 }] } as Bootstrap);
+    expect(Object.keys(fenced.doctorDrafts ?? {})).toEqual(["own"]);
+  });
+  it("drops doctorDrafts when the account generation changes in fencedState", () => {
+    const fenced = fencedState(baseState(), 3);
+    expect(fenced.doctorDrafts).toBeUndefined();
+  });
+  it("keeps family and personal doctor drafts when access is unconfirmed (unknown access is not loss)", () => {
+    const noSpaces = baseState({ active: undefined, spaces: undefined, children: [] });
+    expect(withDoctorDrafts(noSpaces, noSpaces.doctorDrafts, 2).doctorDrafts).toEqual({ own: ownDraft, fam: famDraft });
+    // Inactive, but with no list of spaces, isn't a confirmed removal either.
+    const inactiveNoSpaces = baseState({ active: false, spaces: undefined });
+    expect(withDoctorDrafts(inactiveNoSpaces, inactiveNoSpaces.doctorDrafts, 2).doctorDrafts).toEqual({ own: ownDraft, fam: famDraft });
+    const emptySpacesActive = baseState({ active: true, spaces: [], children: [ownKid] });
+    expect(withDoctorDrafts(emptySpacesActive, emptySpacesActive.doctorDrafts, 2).doctorDrafts).toEqual({ own: ownDraft, fam: famDraft });
   });
 });

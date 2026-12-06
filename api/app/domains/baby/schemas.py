@@ -135,13 +135,15 @@ MAX_ENTRIES = MAX_PEOPLE + 4
 
 
 class Person(CareContact):
-    """One of the people to call: a name, a number, when to call them, and whether Help shows a call button. Someone
-    new needs a name or a number (contacts.py). `role` is the API's, so it's read back and never taken."""
+    """One of the people to call: a name, a number, when to call them, whether Help shows a call button, and whether
+    this entry is marked as where they plan to deliver (`delivery`). Someone new needs a name or a number
+    (contacts.py). `role` is the API's, so it's read back and never taken."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     id: str = Field(pattern=PERSON_ID)
     note: str | None = Field(default=None, max_length=80)
     call: StrictBool = True
+    delivery: StrictBool | None = None
     role: str | None = Field(default=None, max_length=40, exclude=True)
 
     @field_validator("note", mode="before")
@@ -163,6 +165,8 @@ class PeopleToCall(DomainModel):
             raise ValueError("Two people have the same id")
         if len(set(self.call_sheet)) != len(self.call_sheet) or not set(self.call_sheet) <= set(ids):
             raise ValueError("The call sheet names someone twice, or someone who isn't on the list")
+        if sum(entry.delivery is True for entry in self.entries) > 1:
+            raise ValueError("Choose only one place where you plan to deliver")
         return self
 
 

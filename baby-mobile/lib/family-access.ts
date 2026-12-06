@@ -4,7 +4,7 @@ import { mutationRecordIds } from "./mutation-chain";
 import type { OrganizeRun } from "./organize-waiting";
 import { medicalVisit } from "./prenatal";
 import { stillHers } from "./reminder-due";
-import { caregiverCanWrite, familySpaces, spacesLive } from "./spaces";
+import { accessConfirmed, caregiverCanWrite, familySpaces } from "./spaces";
 
 type Scoped = { space_id?: string | null; generation?: number };
 
@@ -29,13 +29,7 @@ function heldFamilies(bootstrap?: Pick<Bootstrap, "spaces">) {
   return new Map((bootstrap?.spaces ?? []).filter((space) => space.kind === "family").map((space) => [space.id, space]));
 }
 
-/**
- * Whether this bootstrap says which spaces she holds: the spaces listed, or an inactive account with its (empty or not)
- * list. Anything else is unknown, and unknown is never loss. Everything that drops data for a lost space asks this first.
- */
-export function accessConfirmed(bootstrap: Pick<Bootstrap, "active" | "spaces"> | undefined) {
-  return spacesLive(bootstrap) || (bootstrap?.active === false && Array.isArray(bootstrap.spaces));
-}
+export { accessConfirmed } from "./spaces";
 
 export function holdsSpace(bootstrap: Pick<Bootstrap, "personal_space_id" | "spaces"> | undefined, space?: string | null, generation?: number) {
   if (!space || space === bootstrap?.personal_space_id) return true;

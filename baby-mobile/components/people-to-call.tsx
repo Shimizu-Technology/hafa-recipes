@@ -1,6 +1,6 @@
 import * as Crypto from "expo-crypto";
 import { View } from "react-native";
-import { MAX_PEOPLE, addPerson, canAddPerson, changePerson, moveOnSheet, movePerson, removePerson, toggleOnSheet } from "../lib/contacts";
+import { MAX_PEOPLE, addPerson, canAddPerson, changePerson, deliveryId, moveOnSheet, movePerson, removePerson, toggleDeliveryPlace, toggleOnSheet } from "../lib/contacts";
 import type { People, Person, PersonRole } from "../lib/models";
 import { Button, Card, Choice, Copy, Field } from "@/components/ui";
 
@@ -25,6 +25,7 @@ export function PeopleToCall({ people, roles, change, whoSees }: { people: Peopl
       <Field label="When to call" placeholder="Emergencies, or office hours" value={one.note ?? ""} maxLength={80} onChange={(note) => change((list) => changePerson(list, one.id, { note }))} />
       <Choice label="Call button" detail="On Help and the call sheet" selected={one.call} onPress={() => change((list) => changePerson(list, one.id, { call: !list.entries.find((it) => it.id === one.id)?.call }))} />
       <Choice label="On the contraction call sheet" selected={people.call_sheet.includes(one.id)} onPress={() => change((list) => toggleOnSheet(list, one.id))} />
+      <Choice label="Where we’ll deliver" selected={deliveryId(people) === one.id} onPress={() => change((list) => toggleDeliveryPlace(list, one.id))} />
       {!!roles[one.id] && <Copy kind="small" tone="muted">{`Older versions of the app show this as ${olderAs[roles[one.id]]}.`}</Copy>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <Button secondary icon="arrow-up" title="Up" accessibilityLabel={`Move ${named(one, index)} up`} disabled={index === 0} onPress={() => change((list) => movePerson(list, one.id, -1))} />

@@ -4,16 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => {
   class ContactsChanged extends Error { constructor(readonly current: any) { super("These numbers were just changed on another phone."); } }
   class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
-  return { boot: {} as any, latest: undefined as any, people: undefined as any, contact: undefined as any, params: {} as { doctor?: string }, profile: vi.fn(), careContacts: vi.fn(), child: vi.fn(), refresh: vi.fn(async () => undefined),
+  return { boot: {} as any, latest: undefined as any, people: undefined as any, contact: undefined as any, doctors: undefined as any, commitError: undefined as Error | undefined, params: {} as { doctor?: string }, profile: vi.fn(), careContacts: vi.fn(), child: vi.fn(), refresh: vi.fn(async () => undefined),
     toast: vi.fn(), back: vi.fn(), ContactsChanged, ApiError };
 });
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => f.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-person" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact }, latest: () => ({ bootstrap: f.latest ?? f.boot, contactDraft: f.contact }),
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact, doctorDrafts: f.doctors }, latest: () => ({ bootstrap: f.latest ?? f.boot, contactDraft: f.contact, doctorDrafts: f.doctors }),
   api: { profile: f.profile, careContacts: f.careContacts, child: f.child }, refresh: f.refresh,
-  commit: async (change: (s: any) => any) => { const next = change({ bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact }); f.boot = next.bootstrap; f.people = next.peopleDraft; f.contact = next.contactDraft; } }) }));
+  commit: async (change: (s: any) => any) => { if (f.commitError) { const e = f.commitError; f.commitError = undefined; throw e; } const next = change({ bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact, doctorDrafts: f.doctors }); f.boot = next.bootstrap; f.people = next.peopleDraft; f.contact = next.contactDraft; f.doctors = next.doctorDrafts; } }) }));
 vi.mock("./api", () => ({ ContactsChanged: f.ContactsChanged, ApiError: f.ApiError }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/timing", () => import("./timing"));
@@ -23,6 +23,7 @@ import PeopleScreen from "../app/people";
 import { withoutFamily } from "./outbox";
 import { applyChanges } from "./changes";
 import { callLines, callSheetLines, purgeEndedFamilies, summaryDoctor } from "./contacts";
+import { sanitizeFamilyAccess } from "./family-access";
 
 // Leon's list as the API made it from his old doctor and delivery, before anyone changed it.
 const clinic = { id: "doctor", name: "Dr. Sheih", phone: "671-555-0100", note: "Office hours", call: true, role: "doctor" };
@@ -41,7 +42,7 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   f.boot = { generation: 2, active: true, profile: { display_name: "Leon", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }],
     spaces: [{ id: "f", kind: "family", role: "parent" }], contacts: {}, care_contacts: care(3, { entries: [clinic, late, hospital], call_sheet: ["doctor", "doctor-after-hours"] }) };
-  f.latest = undefined; f.people = undefined; f.contact = undefined; f.params = {}; f.child.mockReset(); f.refresh.mockClear();
+  f.latest = undefined; f.people = undefined; f.contact = undefined; f.doctors = undefined; f.commitError = undefined; f.params = {}; f.child.mockReset(); f.refresh.mockClear();
   f.profile.mockReset().mockResolvedValue(f.boot.profile); f.careContacts.mockReset(); f.toast.mockClear(); f.back.mockClear();
   await act(async () => { view = create(<PeopleScreen />); });
 });
@@ -115,7 +116,7 @@ it("on a 409 keeps every change, shows theirs too, and saves against what's ther
 });
 
 const values = () => view.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.value);
-const personal = (people: object) => ({ ...f.boot, spaces: [], care_contacts: { space_id: null, epoch: null, revision: 0, shared: false, contacts: {}, people } });
+const personal = (people: object) => ({ ...f.boot, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }], care_contacts: { space_id: null, epoch: null, revision: 0, shared: false, contacts: {}, people } });
 
 it("after leaving the family, none of its numbers or notes show, and the draft is gone from this phone", async () => {
   await type("When to call", 1, "Only if bleeding");
@@ -514,6 +515,202 @@ describe("each baby's doctor, kept on the baby", () => {
     await reopen();
     expect(fields("Doctor’s name")).toHaveLength(0);
   });
+  it("keeps the doctor draft per baby across Back and reopen, and clears it on Save", async () => {
+    const mia = { id: "m", name: "Mia", revision: 2, birth_date: "2026-11-01", space_id: "f", details: {} };
+    f.boot = { ...f.boot, children: [mia, kai] };
+    f.child.mockImplementation(async (write: any) => {
+      const target = write.id === "m" ? mia : kai;
+      return { ...target, revision: target.revision + 1, details: { ...target.details, ...write.details } };
+    });
+    await reopen();
+    await type("Doctor’s name", 0, "Dr. Cruz");
+    await type("Doctor’s name", 1, "Dr. Lee");
+    await type("Office phone", 1, "671-555-0102");
+    // Go Back immediately before Save: nothing sent, drafts persisted per baby.
+    await act(async () => view.unmount());
+    expect(f.child).not.toHaveBeenCalled();
+    expect(f.doctors).toBeDefined();
+    expect(Object.keys(f.doctors).sort()).toEqual(["k", "m"]);
+    // Reopen: both babies' doctor drafts are restored.
+    await act(async () => { view = create(<PeopleScreen />); });
+    expect(fields("Doctor’s name").map((n) => n.props.value)).toEqual(["Dr. Cruz", "Dr. Lee"]);
+    expect(fields("Office phone").map((n) => n.props.value)).toEqual(["", "671-555-0102"]);
+    // Save clears the persisted drafts.
+    await press("Save");
+    expect(f.child).toHaveBeenCalledTimes(2);
+    expect(f.doctors).toBeUndefined();
+    expect(f.back).toHaveBeenCalled();
+  });
+  it("restored doctor draft keeps #919 per-field intent: name-only edit sends the newest phone saved meanwhile", async () => {
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
+    await redraw();
+    await type("Doctor’s name", 0, "Dr. Lee Cruz");
+    await act(async () => view.unmount());
+    // Another phone changes the office phone while she's away.
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0199" }, 5);
+    await act(async () => { view = create(<PeopleScreen />); });
+    expect(fields("Doctor’s name")[0].props.value).toBe("Dr. Lee Cruz");
+    expect(fields("Office phone")[0].props.value).toBe("671-555-0199");
+    await press("Save");
+    expect(f.child).toHaveBeenCalledTimes(1);
+    expect(f.child.mock.calls[0][0]).toEqual({ id: "k", details: { doctor: { name: "Dr. Lee Cruz", phone: "671-555-0199" } }, revision: 5 });
+    expect(f.doctors).toBeUndefined();
+  });
+  it("restored doctor draft keeps #919 conflict prompt and clears persisted draft when discarded via Use theirs", async () => {
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
+    await redraw();
+    await type("Office phone", 0, "671-555-0150");
+    await act(async () => view.unmount());
+    // Another phone changes the same field while she's away.
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0199" }, 5);
+    await act(async () => { view = create(<PeopleScreen />); });
+    expect(notice()).toContain("Changed on another phone to 671-555-0199. Yours is 671-555-0150. Which should stay?");
+    await press("Save");
+    expect(f.child).not.toHaveBeenCalled();
+    // Choosing Use theirs discards her edit and clears the persisted draft.
+    await press("Use the newer Kai’s office phone");
+    expect(fields("Office phone")[0].props.value).toBe("671-555-0199");
+    await act(async () => view.unmount());
+    expect(f.doctors).toBeUndefined();
+    await act(async () => { view = create(<PeopleScreen />); });
+    expect(fields("Office phone")[0].props.value).toBe("671-555-0199");
+  });
+  it("purges family doctor drafts on family loss via sanitizeFamilyAccess and withoutFamily, keeping personal baby drafts", async () => {
+    const mine = { id: "p-kid", name: "Noa", revision: 1, birth_date: "2026-11-01", space_id: "p", details: {} };
+    f.boot = { ...f.boot, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 2 }, { id: "f", kind: "family", role: "parent", generation: 1 }], children: [mine, kai] };
+    await reopen();
+    await type("Doctor’s name", 0, "Dr. Own");
+    await type("Doctor’s name", 1, "Dr. Family");
+    await act(async () => view.unmount());
+    expect(Object.keys(f.doctors).sort()).toEqual(["k", "p-kid"]);
+    // sanitizeFamilyAccess on family loss drops Kai's family doctor draft and keeps Noa's personal one.
+    const sanitized = sanitizeFamilyAccess({
+      version: 4, fileUploads: {}, records: [], outbox: [], drafts: {}, imports: [], selectedChild: null,
+      bootstrap: { ...f.boot, spaces: [{ id: "p", kind: "personal", role: "parent", generation: 2 }] },
+      doctorDrafts: f.doctors,
+    } as any);
+    expect(Object.keys(sanitized.doctorDrafts ?? {})).toEqual(["p-kid"]);
+    // withoutFamily drops Kai's family doctor draft and keeps Noa's personal one.
+    const left = withoutFamily({
+      version: 4, fileUploads: {}, records: [], outbox: [], drafts: {}, imports: [], selectedChild: null,
+      bootstrap: f.boot, doctorDrafts: f.doctors,
+    } as any, "f", () => "u");
+    expect(Object.keys(left.doctorDrafts ?? {})).toEqual(["p-kid"]);
+  });
+  it("keeps her doctor typing when the phone can't write the saved doctor", async () => {
+    await type("Doctor’s name", 0, "Dr. Kept");
+    f.commitError = Error("Storage is full.");
+    await press("Save");
+    expect(f.child).toHaveBeenCalledTimes(1);
+    expect(notice().join()).toContain("isn’t saved yet");
+    expect(fields("Doctor’s name")[0].props.value).toBe("Dr. Kept");
+    await reopen();
+    expect(f.doctors?.k?.edits.name?.value).toBe("Dr. Kept");
+  });
+  it("persists the doctor draft after the 400 ms debounce without unmounting", async () => {
+    vi.useFakeTimers();
+    try {
+      await type("Doctor’s name", 0, "Dr. Debounced");
+      expect(f.doctors).toBeUndefined();
+      await act(async () => { vi.advanceTimersByTime(400); });
+      expect(f.doctors?.k?.edits).toEqual({ name: { value: "Dr. Debounced", over: "" } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("typing back to the saved value clears that field from the doctor draft", async () => {
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
+    await redraw();
+    await type("Doctor’s name", 0, "Dr. Lee Cruz");
+    await act(async () => view.unmount());
+    expect(f.doctors?.k?.edits).toEqual({ name: { value: "Dr. Lee Cruz", over: "Dr. Lee" } });
+    await act(async () => { view = create(<PeopleScreen />); });
+    await type("Doctor’s name", 0, "Dr. Lee");
+    await act(async () => view.unmount());
+    expect(f.doctors).toBeUndefined();
+    await act(async () => { view = create(<PeopleScreen />); });
+  });
+  it("a restored draft whose over equals the new saved value sends cleanly with no conflict prompt", async () => {
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
+    await redraw();
+    await type("Doctor’s name", 0, "Dr. Lee Cruz");
+    await act(async () => view.unmount());
+    // Profile revision moved on another phone, while doctor.name still equals `over`.
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 5);
+    await act(async () => { view = create(<PeopleScreen />); });
+    expect(notice()).toEqual([]);
+    await press("Save");
+    expect(f.child).toHaveBeenCalledTimes(1);
+    expect(f.child.mock.calls[0][0]).toEqual({ id: "k", details: { doctor: { name: "Dr. Lee Cruz", phone: "671-555-0102" } }, revision: 5 });
+    expect(f.doctors).toBeUndefined();
+    expect(f.back).toHaveBeenCalled();
+  });
+  it("prunes a stale personal doctor draft for a baby no longer on this phone instead of blocking Save", async () => {
+    const gone = { id: "gone", name: "Noa", revision: 1, birth_date: "2026-11-01", space_id: "p", details: {} };
+    f.boot = { ...f.boot, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 2 }, { id: "f", kind: "family", role: "parent", generation: 1 }], children: [gone, kai] };
+    await reopen();
+    await type("Doctor’s name", 0, "Dr. Gone");
+    await type("Doctor’s name", 1, "Dr. Lee");
+    // Personal baby `gone` disappears before Save is tapped.
+    f.boot = { ...f.boot, children: [kai] };
+    await press("Save");
+    expect(notice()).toEqual([]);
+    expect(f.child).toHaveBeenCalledTimes(1);
+    expect(f.child.mock.calls[0][0].id).toBe("k");
+    expect(f.doctors).toBeUndefined();
+    expect(f.back).toHaveBeenCalled();
+  });
+  it("keeps a family baby's doctor draft when that baby is missing while access is unconfirmed", async () => {
+    const away = { id: "away", name: "Noa", revision: 1, birth_date: "2026-11-01", space_id: "f", generation: 1, details: {} };
+    f.boot = { ...f.boot, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 2 }, { id: "f", kind: "family", role: "parent", generation: 1 }], children: [away, kai] };
+    await reopen();
+    await type("Doctor’s name", 0, "Dr. Away");
+    // The family baby is missing from a bootstrap that doesn't say which spaces she holds.
+    f.boot = { ...f.boot, spaces: undefined, children: [kai] };
+    await press("Save");
+    expect(f.child).not.toHaveBeenCalled();
+    await reopen();
+    expect(f.doctors?.away?.edits).toEqual({ name: { value: "Dr. Away", over: "" } });
+  });
+  it("shows Discard changes only when a restored doctor draft exists, and clears it on press", async () => {
+    const discardButtons = () => view.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Discard changes");
+    withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
+    await redraw();
+    // Fresh typing has no Discard changes link yet.
+    await type("Doctor’s name", 0, "Dr. Lee Cruz");
+    expect(discardButtons()).toHaveLength(0);
+    // Go Back and reopen: restored draft shows Discard changes.
+    await act(async () => view.unmount());
+    await act(async () => { view = create(<PeopleScreen />); });
+    expect(discardButtons()).toHaveLength(1);
+    expect(fields("Doctor’s name")[0].props.value).toBe("Dr. Lee Cruz");
+    // Tapping Discard changes restores the saved value, hides the button, and clears persisted draft.
+    await press("Discard changes to Kai’s doctor");
+    expect(fields("Doctor’s name")[0].props.value).toBe("Dr. Lee");
+    expect(discardButtons()).toHaveLength(0);
+    expect(f.doctors).toBeUndefined();
+  });
+});
+
+it("marks and unmarks Where we’ll deliver, one at a time, including legacy delivery entry", async () => {
+  const deliveryChoices = () => view.root.findAll((n) => String(n.type) === "Choice" && n.props.label === "Where we’ll deliver");
+  // Legacy migrated hospital entry starts selected; others are not.
+  expect(deliveryChoices().map((n) => n.props.selected)).toEqual([false, false, true]);
+  // Marking another entry moves the marker (only one at a time).
+  await choose("Where we’ll deliver", 0);
+  expect(deliveryChoices().map((n) => n.props.selected)).toEqual([true, false, false]);
+  // Toggling the marked entry again unmarks it (none selected).
+  await choose("Where we’ll deliver", 0);
+  expect(deliveryChoices().map((n) => n.props.selected)).toEqual([false, false, false]);
+  // Save sends explicit delivery: false for the cleared entries so server clears stored marker.
+  f.careContacts.mockImplementation(async (body: any) => care(4, body.people));
+  await press("Save");
+  expect(f.careContacts).toHaveBeenCalledTimes(1);
+  expect(f.careContacts.mock.calls[0][0].people.entries).toEqual([
+    sent({ ...clinic, delivery: false }),
+    sent(late),
+    sent({ ...hospital, delivery: false }),
+  ]);
 });
 
 it("keeps what she typed when she goes straight Back and opens it again from the other way in, with nothing sent", async () => {

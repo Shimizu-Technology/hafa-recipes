@@ -41,7 +41,7 @@ const words = (voice: Voice) => {
     finishBag: { id: "bag", label: them("Finish packing your bag", "Finish packing the bag", "Finish packing the bag"), link: "bag" },
     bagReady: { id: "bag", label: them("Keep your bag by the door", "Keep the bag by the door", "Keep the bag by the door"), link: "bag" },
     babyDoctor: { id: "baby_doctor", label: "Choose your baby’s doctor", link: "baby_doctor" },
-    delivery: { id: "delivery", label: them("Save where you’ll deliver, and their number", `Save where ${name} will deliver, and their number`, "Save where the baby will be born, and their number"), link: "delivery" },
+    delivery: { id: "delivery", label: them("Save where you’ll deliver", `Save where ${name} will deliver`, "Save where the baby will be born"), link: "delivery" },
     questions: { id: "question", label: them("Write down questions for your next visit", `Write down questions for ${name}’s next visit`, "Write down questions for the next visit"), link: "question" },
     whenToCall: { id: "question", label: them("Ask your provider when to call or come in once contractions start", `Ask ${name}’s provider when to call or come in once contractions start`,
       "Ask the provider when to call or come in once contractions start"), link: "question" },
