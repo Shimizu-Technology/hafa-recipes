@@ -15,6 +15,7 @@ import * as Crypto from "expo-crypto";
 import NetInfo from "@react-native-community/netinfo";
 import { configuration } from "./config";
 import { ApiError, MovedError, createBabyApi, type BabyApi } from "./api";
+import { undoableDelete } from "./quick-care";
 import { createVault, storageKey, type SecretStorage } from "./vault";
 import { createDeviceVault } from "./device-vault";
 import {
@@ -79,6 +80,10 @@ import {
   withSettled,
   withoutBirth,
   withoutChain,
+  askingAgain,
+  withoutQueued,
+  withRereadRow,
+  withEndReread,
 } from "./outbox";
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
@@ -429,6 +434,28 @@ export function BabyProvider({ children }: PropsWithChildren) {
       rerun.current = true;
     } catch { /* The next pass carries on from the saved cursor. */ }
   }
+  /**
+   * "Still delete?" deletes whose row `/changes` said left its space. That says the same for a deletion as for a move, so
+   * the row is read again: gone, and the delete is done; still there, wherever it lives now, and she's still asked. One
+   * that can't be read just now is read again on the next pass.
+   */
+  async function recheckDeletes() {
+    for (const change of ref.current.outbox) {
+      if (change.type !== "delete" || !change.recheck || !askingAgain(change)) continue;
+      const before = ref.current.bootstrap?.spaces;
+      let server: BabyRecord | null;
+      try { server = await readRow(change.record.id); } catch { continue; }
+      if (!current() || reauthenticating.current) return;
+      // A purge while this read was out can't be undone by its answer (`withRereadRow`).
+      await commit((s) => (s.outbox.some((m) => m.id === change.id && askingAgain(m)) ? withRereadRow(s, change.id, server, before) : s));
+      if (current()) setChangeTick((tick) => tick + 1);
+    }
+  }
+  /** A row as the API has it now, or null once it's gone. Anything else it says goes to the caller, as the change's own failure. */
+  const readRow = (id: string) => api.record(id).catch((failure) => {
+    if (failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && failure.status === 404) return null;
+    throw failure;
+  });
   async function sync() {
     // A change queued mid-sync (for example Undo right after a quick log) runs on the next pass.
     if (busy.current) rerun.current = true;
@@ -506,7 +533,27 @@ export function BabyProvider({ children }: PropsWithChildren) {
               }) }));
             continue;
           } else if (next.type === "delete") {
-            await api.remove(next.record, fenceOf(next));
+            // As for a tap: once the request begins the API may have it, and Undo sees this before it can take it back.
+            let taken = false;
+            await commit((s) => {
+              taken = s.outbox.some((m) => m.id === next.id);
+              return { ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "delete" ? { ...m, sent: true } : m)) };
+            });
+            if (!taken) continue;
+            try { await api.remove(next.record, fenceOf(next)); }
+            catch (failure) {
+              if (!(failure instanceof ApiError) || failure.local || failure instanceof MovedError || !current() || ![404, 409].includes(failure.status)) throw failure;
+              // Gone already counts as done: a lost response, or the other phone deleted it too. A log the other phone
+              // changed shows again with their change, and she's asked where she deleted it whether to still delete it.
+              if (failure.status === 409 && !undoableDelete(next.record)) throw failure;
+              const before = ref.current.bootstrap?.spaces,
+                server = failure.status === 404 ? null : await readRow(next.record.id);
+              if (!current() || reauthenticating.current) return;
+              if (server) {
+                await commit((s) => withRereadRow(s, next.id, server, before));
+                continue;
+              }
+            }
           } else if (next.type === "child_birth") {
             const server = serverChildren.find((child) => child.id === next.child_id), step = birthStep(server, next);
             if (step === "gone" || step === "different") {
@@ -648,9 +695,29 @@ export function BabyProvider({ children }: PropsWithChildren) {
                     : {}),
                 },
               };
+              if (next.sleep_end) {
+                // As for a delete: once the request begins the API may have it, and Undo sees this before it can take it back.
+                let taken = false;
+                await commit((s) => {
+                  taken = s.outbox.some((m) => m.id === next.id);
+                  return { ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "save" ? { ...m, sent: true } : m)) };
+                });
+                if (!taken) continue;
+              }
               try {
                 result = await api.save(feedEdit(value), fenceOf(next));
               } catch (failure) {
+                if (next.sleep_end && failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && [404, 409].includes(failure.status) && current()) {
+                  // Gone means the other phone deleted the sleep while this End was held. A purge while the read was out can't be undone by its answer.
+                  const before = ref.current.bootstrap?.spaces,
+                    server = failure.status === 404 ? null : await readRow(next.record.id).catch(() => undefined);
+                  if (!current() || reauthenticating.current) return;
+                  await commit((s) => withEndReread(s, next.id, server, before));
+                  // Only an End that isn't waiting goes again in this sync.
+                  const again = ref.current.outbox.find((m) => m.id === next.id);
+                  if (again && !heldUntil(again)) rerun.current = true;
+                  continue;
+                }
                 if (next.record.kind !== "diaper" || !next.record.revision || files.length ||
                     !(failure instanceof ApiError) || failure instanceof MovedError ||
                     failure.local || failure.reason || failure.status !== 409 || !current() || reauthenticating.current) throw failure;
@@ -704,6 +771,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
         } catch (e) {
           if (!current() || reauthenticating.current) return;
           if (e instanceof ApiError && e.local) break;
+          if (e instanceof MovedError && next.type === "save" && next.sleep_end) {
+            // A sleep that's moved isn't this End's to finish, as for a 409 that finds it elsewhere (`withEndReread`).
+            await commit((s) => ({ ...withoutQueued(s, [next.id]), records: s.records.filter((r) => r.id !== next.record.id) }));
+            continue;
+          }
           if (e instanceof MovedError) {
             // The same change, to where its row lives now. It goes again straight after this pass.
             await commit((s) => { const held = s.outbox.find((m) => m.id === next.id); return held ? retargeted(s, held, e.moved, Crypto.randomUUID) : s; });
@@ -733,7 +805,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "reminder_prefs" ? { ...retryLater(m), sent: false } : m)) }));
             continue;
           }
-          if ((next.type === "reminder_prefs" || next.type === "feed_action" || next.type === "session_action" || next.type === "child_birth" || next.type === "child_tracking" || next.type === "event_split" || next.type === "delete" || retriedSave(next)) && shouldRetry(status)) {
+          if ((next.type === "reminder_prefs" || next.type === "feed_action" || next.type === "session_action" || next.type === "child_birth" || next.type === "child_tracking" || next.type === "event_split" || next.type === "delete" || (next.type === "save" && next.sleep_end) || retriedSave(next)) && shouldRetry(status)) {
             await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type !== "import" ? retryLater(m) : m)) }));
             continue;
           }
@@ -747,6 +819,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       // Before the releases: one that keeps failing mustn't stop the other phone's changes arriving.
       if (spacesLive(latest)) await pullChanges();
+      await recheckDeletes();
       if (latest.reminders?.push) {
         await sendDismissals(api, commit, () => ref.current);
         await refreshDue(api, commit);

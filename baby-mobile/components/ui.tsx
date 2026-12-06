@@ -1056,8 +1056,9 @@ export interface ToastAction {
   /** When it stops being able to work, as an absolute time. It goes then, whatever else the toast is doing. */
   until?: number;
 }
-type ShowToast = (value: string, action?: ToastAction) => void;
-const ToastContext = createContext<ShowToast>(() => undefined);
+/** Shows a toast, and returns what takes that one away early, say once its Undo has nothing left to undo. */
+type ShowToast = (value: string, action?: ToastAction) => () => void;
+const ToastContext = createContext<ShowToast>(() => () => undefined);
 export function useToast() {
   return useContext(ToastContext);
 }
@@ -1073,7 +1074,12 @@ export function ToastProvider({ children }: PropsWithChildren) {
     enter = useRef(new Animated.Value(0)).current,
     [still, setStill] = useState(false),
     [spent, setSpent] = useState<number | null>(null),
-    show = useRef<ShowToast>((message, action) => setToast(message ? { message, action, key: Date.now() } : null)),
+    shown = useRef(0),
+    show = useRef<ShowToast>((message, action) => {
+      const key = ++shown.current;
+      setToast(message ? { message, action, key } : null);
+      return () => setToast((current) => (current?.key === key ? null : current));
+    }),
     action = toast?.action && spent !== toast.key && !(toast.action.until && toast.action.until <= Date.now()) ? toast.action : undefined;
   useEffect(() => {
     const until = toast?.action?.until;

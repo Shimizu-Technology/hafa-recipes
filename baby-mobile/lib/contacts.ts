@@ -1,5 +1,5 @@
-import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareContactsState, CareLine, Child, DeviceState, People, Person } from "./models";
-import { babyLabel, isCaregiver } from "./spaces";
+import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareContactsState, CareLine, Child, DeviceState, Mutation, People, Person } from "./models";
+import { babyLabel, isCaregiver, spacesLive } from "./spaces";
 import { todayStage, trackerStage } from "./timing";
 
 type Account = Pick<Bootstrap, "contacts" | "care_contacts" | "children" | "spaces" | "personal_space_id"> | null | undefined;
@@ -155,6 +155,21 @@ export const destinationHeader = (typedFor: ContactDestination) => typedFor.kind
 export const mayHold = (bootstrap: Partial<Pick<Bootstrap, "spaces" | "active">> | null | undefined, space: string | null | undefined, generation?: number) =>
   !space || (bootstrap?.active === true && !!bootstrap.spaces?.some((one) => one.id === space && one.kind === "family" && one.role === "parent"
     && (generation === undefined || one.generation === generation)));
+/** Where the row a change carries lives. An End carries the whole sleep it was made from. */
+const rowSpace = (record: object) => ("space_id" in record ? record.space_id as string | undefined : undefined);
+/** A queued change on a log that's held on this phone with a copy of it: a delete or "Still delete?", or a sleep's End. */
+const pendingOn = (m: Mutation): m is Extract<Mutation, { type: "delete" | "save" }> => m.type === "delete" || (m.type === "save" && !!m.sleep_end);
+/**
+ * A family's pending deletes, "Still delete?" questions and sleep Ends, wherever they were first scoped: none of them
+ * outlasts her place in that family, and an End's copy of the sleep (the other parent's note included) goes with it,
+ * rather than waiting as Not sent. Her own space's are never touched.
+ */
+export function purgeFamilyPending(state: DeviceState, space: string): DeviceState {
+  if (space === state.bootstrap?.personal_space_id || !state.outbox?.length) return state;
+  const theirs = (id: string) => state.records?.find((row) => row.id === id)?.space_id === space,
+    outbox = state.outbox.filter((m) => !(pendingOn(m) && (m.space_id === space || rowSpace(m.record) === space || theirs(m.record.id))));
+  return outbox.length === state.outbox.length ? state : { ...state, outbox };
+}
 /** Only into the account generation that typed it, so a late write can't bring it back after her data was cleared, and only for a record she may hold (`mayHold`). */
 export function withContactDraft(state: DeviceState, draft: ContactDraft | null, generation: number): DeviceState {
   if (state.bootstrap?.generation !== generation) return state;
@@ -174,18 +189,26 @@ export function withCareContacts(state: DeviceState, care: CareContactsState, ge
   if (held && (held.space_id !== care.space_id || (held.epoch ?? null) !== (care.epoch ?? null) || care.revision < held.revision)) return state;
   return { ...state, bootstrap: { ...state.bootstrap, care_contacts: care } };
 }
-/** Everything of a family's contacts this phone holds: what bootstrap read of its record, and any draft for it. */
+/** Everything of a family's contacts this phone holds: what bootstrap read of its record, and any draft for it. Its pending deletes and Ends go too (`purgeFamilyPending`). */
 export function purgeFamilyContacts(state: DeviceState, space: string): DeviceState {
-  const { peopleDraft, contactDraft, ...rest } = state, { care_contacts: care, ...bootstrap } = state.bootstrap ?? {} as Bootstrap;
+  const { peopleDraft, contactDraft, ...rest } = purgeFamilyPending(state, space), { care_contacts: care, ...bootstrap } = state.bootstrap ?? {} as Bootstrap;
   return { ...rest,
     ...(state.bootstrap ? { bootstrap: care?.space_id === space ? bootstrap as Bootstrap : state.bootstrap } : {}),
     ...(peopleDraft && peopleDraft.to.space_id !== space ? { peopleDraft } : {}),
     ...(contactDraft && draftDestination(contactDraft).space_id !== space ? { contactDraft } : {}) };
 }
-/** Each family this phone holds contacts for that she's no longer an active parent of, by its bootstrap now, purged. */
+/**
+ * Each family this phone holds contacts for that she's no longer an active parent of, by its bootstrap now, purged. So
+ * are pending deletes and Ends (`purgeFamilyPending`) for any family bootstrap no longer lists her in, once the API lists spaces at all.
+ */
 export function purgeEndedFamilies(state: DeviceState): DeviceState {
   const care = state.bootstrap?.care_contacts?.space_id,
-    next = care && !mayHold(state.bootstrap, care) ? purgeFamilyContacts(state, care) : state,
+    listed = (space: string) => !spacesLive(state.bootstrap) || space === state.bootstrap?.personal_space_id
+      || (state.bootstrap?.active === true && !!state.bootstrap.spaces?.some((one) => one.id === space)),
+    ended = new Set((state.outbox ?? []).flatMap((m) => (pendingOn(m) ? [m.space_id, rowSpace(m.record)] : []))
+      .filter((space): space is string => !!space && !listed(space))),
+    swept = [...ended].reduce(purgeFamilyPending, state),
+    next = care && !mayHold(swept.bootstrap, care) ? purgeFamilyContacts(swept, care) : swept,
     // A draft for another generation of a family she's still in goes on its own, leaving that family's record as it is.
     { peopleDraft, contactDraft, ...rest } = next, to = contactDraft && draftDestination(contactDraft);
   return { ...rest,

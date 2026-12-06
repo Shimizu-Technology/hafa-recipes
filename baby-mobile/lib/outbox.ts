@@ -5,7 +5,7 @@ import { deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
 import { purgeFamilyContacts } from "./contacts";
-import type { BabyRecord, Bootstrap, Child, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordWrite, SaveBase, SettledChange } from "./models";
+import type { BabyRecord, BabySpace, Bootstrap, Child, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordWrite, SaveBase, SettledChange } from "./models";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
     b.occurred_at.localeCompare(a.occurred_at)
@@ -30,7 +30,7 @@ export function pendingRecords(state: DeviceState) {
         const prior = rows.find((r) => r.id === record.id);
         rows = replaceRecord(rows, { ...record, revision: record.revision ?? 0, created_at: prior?.created_at ?? record.occurred_at, updated_at: record.occurred_at, ...(change.space_id ? { space_id: change.space_id } : {}) });
       }
-    } else if (change.type === "delete") rows = rows.filter((r) => r.id !== change.record.id);
+    } else if (change.type === "delete" && !askingAgain(change)) rows = rows.filter((r) => r.id !== change.record.id);
     else if (change.type === "feed_action")
       rows = rows.map((r) => (r.id === change.record_id ? withRecordAction(r, change.action) : r));
     else if (change.type === "session_action")
@@ -172,7 +172,8 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       records: state.records.filter((row) => !gone(row.space_id)),
       ...(heldDrafts ? { heldDrafts: heldDrafts.filter((held) => !gone(held.draft.space_id)) } : {}),
       drafts: Object.fromEntries(Object.entries(state.drafts).filter(([, draft]) => !gone(draft.space_id))),
-      outbox: state.outbox.filter((m) => !gone(m.space_id)),
+      // From what the purge left: it takes held work carrying the family's rows, whatever its own scope.
+      outbox: rest.outbox.filter((m) => !gone(m.space_id)),
       ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((item) => !gone(item.space_id)) } : {}),
       ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((item) => !gone(item.space_id)) } : {}),
       ...(state.changes ? { changes: { cursor: Object.fromEntries(Object.entries(state.changes.cursor).filter(([id]) => !gone(id))), access: Object.fromEntries(Object.entries(state.changes.access).filter(([id]) => !gone(id))) } } : {}),
@@ -632,6 +633,80 @@ export function mutationRecordIds(change: Mutation) {
   if (change.type === "event_split") return [change.series.id, change.event.id];
   const id = mutationRecordId(change);
   return id ? [id] : [];
+}
+/** A log's delete the other phone got to first: it shows again until she says whether to still delete it. */
+export const askingAgain = (change: Mutation) => change.type === "delete" && !!change.changed_elsewhere && !!change.conflict;
+export const changedElsewhereMessage = "Changed on the other phone. Still delete?";
+/** A delete refused because the log changed since: the other phone's version shows again, and the delete waits for her answer. */
+export function withDeleteQuestion(state: DeviceState, change: Extract<Mutation, { type: "delete" }>, server: BabyRecord): DeviceState {
+  const space = server.space_id ?? undefined;
+  return { ...state, records: replaceRecord(state.records, server),
+    outbox: state.outbox.map((m) => {
+      if (m.id !== change.id || m.type !== "delete") return m;
+      const { recheck: _, ...rest } = m;
+      // A row the other phone moved is asked about, and deleted, where it lives now.
+      return { ...rest, ...(space && space !== m.space_id ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? m.generation } : {}),
+        sent: false, hold_until: undefined, conflict: true, changed_elsewhere: true, error: changedElsewhereMessage };
+    }) };
+}
+/**
+ * Whether a row read back from the API may come onto this phone: her own space, or a family this phone already held when
+ * the read began (`before`) and still holds now, at the same generation and access version, and at the row's own
+ * generation. #908's fence: a purge while the read was out can't be undone by its answer, and a family that arrived
+ * while it was out comes in with a fresh bootstrap, never through an answer.
+ */
+export function heldAsBefore(state: DeviceState, row: BabyRecord, before?: readonly BabySpace[]) {
+  const space = row.space_id;
+  if (!space || space === state.bootstrap?.personal_space_id) return true;
+  const was = before?.find((one) => one.id === space), now = state.bootstrap?.spaces?.find((one) => one.id === space);
+  return state.bootstrap?.active === true && !!was && now?.kind === "family" && (row.generation === undefined || row.generation === now.generation)
+    && was.generation === now.generation && was.access_version === now.access_version;
+}
+/**
+ * A delete's reread row, installed only if the delete is still queued and the row may come onto this phone
+ * (`heldAsBefore`). Otherwise the answer is dropped, and so is the delete, with the copy here: there's nothing to delete
+ * in a space this phone no longer holds.
+ */
+export function withRereadRow(state: DeviceState, id: string, server: BabyRecord | null, before?: readonly BabySpace[]): DeviceState {
+  const still = state.outbox.find((m) => m.id === id);
+  if (still?.type !== "delete") return state;
+  const done = { ...withoutQueued(state, [id]), records: state.records.filter((row) => row.id !== still.record.id) };
+  return server && heldAsBefore(state, server, before) ? withDeleteQuestion(state, still, server) : done;
+}
+/**
+ * An End's reread after a 409, fenced the same way: only for an End still queued for a family this phone writes to, and
+ * a row that may come onto this phone and still lives in the space the End is for. Otherwise the answer is dropped, and
+ * so is the End, with the copy here. Unread (`undefined`), it tries again later rather than waiting in Sync.
+ */
+export function withEndReread(state: DeviceState, id: string, server: BabyRecord | null | undefined, before?: readonly BabySpace[]): DeviceState {
+  const still = state.outbox.find((m) => m.id === id);
+  if (still?.type !== "save" || !still.sleep_end) return state;
+  if (server === undefined) return { ...state, outbox: state.outbox.map((m) => (m.id === id && m.type === "save" ? { ...retryLater(m), sent: false } : m)) };
+  // A sleep that's moved to another space isn't this End's to finish: it would carry that space's row under this one's scope.
+  const personal = state.bootstrap?.personal_space_id, moved = !!server && (server.space_id ?? personal) !== (still.space_id ?? personal);
+  return !still.left_space && !moved && (!server || heldAsBefore(state, server, before)) ? sleepEndRefused(state, still, server)
+    : { ...withoutQueued(state, [id]), records: state.records.filter((row) => row.id !== still.record.id) };
+}
+/**
+ * A sleep's End refused because the row changed since. Gone: nothing to end. Ended on the other phone: theirs stands, and
+ * this End is dropped with nothing left to undo. Changed some other way: the End goes again on that version, so only
+ * `end_at` changes and when it began stays theirs. Straight away the first time; after that it backs off like any retry,
+ * so a row that keeps changing can't keep it asking.
+ */
+export function sleepEndRefused(state: DeviceState, change: Extract<Mutation, { type: "save" }>, server: BabyRecord | null): DeviceState {
+  if (!server) return withSettled({ ...state, records: state.records.filter((row) => row.id !== change.record.id), outbox: state.outbox.filter((m) => m.id !== change.id) }, change.id, { discarded: true });
+  if (server.data.end_at) return withSettled({ ...state, records: replaceRecord(state.records, server), outbox: state.outbox.filter((m) => m.id !== change.id) }, change.id, { discarded: true });
+  const end_at = new Date(Math.max(Date.parse(change.record.data.end_at!), Date.parse(server.occurred_at))).toISOString();
+  return { ...state, records: replaceRecord(state.records, server),
+    outbox: state.outbox.map((m) => {
+      if (m.id !== change.id || m.type !== "save") return m;
+      const again = { ...m, sent: false, rebased: (m.rebased ?? 0) + 1, record: { ...server, data: { ...server.data, end_at } } };
+      return again.rebased > 1 ? retryLater(again) : again;
+    }) };
+}
+/** Take queued changes off this phone, all together, with nothing after them. Undo and Keep use it, so they can't take her later changes too. */
+export function withoutQueued(state: DeviceState, ids: readonly string[]): DeviceState {
+  return ids.reduce((next, id) => withSettled(next, id, { discarded: true }), { ...state, outbox: state.outbox.filter((m) => !ids.includes(m.id)) });
 }
 /** Still inside its Undo window; the sync loop comes back for it. */
 export function heldUntil(change: Mutation, now = Date.now()) {

@@ -7,7 +7,7 @@ import { pendingRecords } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
-import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, stepAmount, updateCare, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, queueSleepEnds, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, finishFeed, startFeed, switchFeed, undoShown } from "@/lib/running-feed";
@@ -20,6 +20,8 @@ import { zonedInstant } from "@/lib/tracker";
 import { trackerRoute, trackers, type Tracker } from "../lib/trackers";
 
 const quickTiles = trackers.filter((tracker) => tracker.opens === "quick-log");
+/** End or End both found the running sleeps changed under it, so it ended none. The toast is read out with VoiceOver on. */
+export const sleepsChanged = "The running sleeps changed. Try again.";
 const word = { left: "Left", right: "Right", both: "Both" } as const;
 const other = (side: FeedSide): FeedSide => (side === "left" ? "right" : "left");
 /** Every night target is at least this tall. */
@@ -123,6 +125,30 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
     <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : 168, flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {switchSide}
       <Option label="Done" strong height={quickTarget} hint="Records how long this feed took" onPress={onDone} />
+    </View>
+  </View>;
+}
+
+/**
+ * A running sleep, like a running feed: how long so far, and End in one tap. Ending says when it ended; when it began
+ * stays as it was. Sleeps started on two phones end together, as they do from the Sleep panel.
+ */
+function SleepCard({ sleeps, timeZone, onEnd }: { sleeps: BabyRecord[]; timeZone?: string | null; onEnd: () => void }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(), now = useSecondClock(true), sleep = sleeps[0],
+    spent = clockText(now.getTime() - new Date(sleep.occurred_at).getTime()),
+    // Mid-sentence, "Yesterday 11:40 PM" reads as "yesterday 11:40 PM".
+    since = friendlyTime(sleep.occurred_at, now, timeZone).replace(/^Yesterday\b/, "yesterday"),
+    end = sleeps.length === 2 ? "End both" : sleeps.length > 2 ? `End all ${sleeps.length}` : "End";
+  return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 10, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+    {/* Read as one line, and not again every second. */}
+    <PressTarget accessibilityRole="button" accessibilityHint="Opens this sleep" onPress={() => router.push({ pathname: "/record/[id]", params: { id: sleep.id } })}
+      accessibilityLabel={sleeps.length > 1 ? `${sleeps.length} sleeps running, the newest since ${since}` : `Asleep since ${since}`}
+      style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : "auto", minHeight: quickTarget, justifyContent: "center", paddingHorizontal: 4 }}>
+      <Text key={`e:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{sleeps.length > 1 ? `${sleeps.length} sleeps running` : `Sleeping · since ${since}`}</Text>
+      <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 26, lineHeight: 32, color: c.text, fontVariant: ["tabular-nums"] }}>{spent}</Text>
+    </PressTarget>
+    <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : 120, flexDirection: "row", gap: 8 }}>
+      <Option label={end} strong height={quickTarget} hint={sleeps.length > 1 ? "Records that these sleeps ended just now" : "Records that this sleep ended just now"} onPress={onEnd} />
     </View>
   </View>;
 }
@@ -340,12 +366,14 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
       return null;
     },
     change = (iso: string | null) => { setAt(iso); setNeedTime(false); };
-  async function save(label: string, action: () => Promise<() => Promise<unknown>>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature"> = {}) {
+  /** `action` answers null when, by the time it ran, there was nothing it could do: then nothing shows as saved. */
+  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature"> = {}) {
     if (writing.current) return;
     writing.current = true;
     const view = views.current;
     try {
       const undo = await action(), current = view === views.current;
+      if (!undo) return;
       tap("success");
       if (current) {
         setPanel(null);
@@ -455,27 +483,34 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     const record = careWrite("sleep", child.id, { end_at: new Date(start.getTime() + minutes * 60_000).toISOString() }, start);
     return save(careSummary("sleep", record.data, record.occurred_at), () => logCare(b, record), { recordId: record.id, at: record.occurred_at });
   }
+  /** Ends every running sleep at `time` by setting when it ended. When it began never moves. */
+  function endSleeps(time: Date) {
+    if (!openSleep) return;
+    // The family as it is when she taps. If her place there changes while the screen reader is asked, nothing ends and the
+    // card stays as it was. All or none, and she's told, so it doesn't look like a tap that didn't land.
+    const before = b.state.bootstrap?.spaces,
+      // A sleep can't end before it began, even if the chosen time says so.
+      first = { ...openSleep.data, end_at: new Date(Math.max(time.getTime(), new Date(openSleep.occurred_at).getTime())).toISOString() };
+    // Held while Undo shows, like a feed's Done, so Undo only takes it back. Once the other phone's end has stood instead, there's nothing to undo.
+    return heldTap(openSleeps.length > 1 ? `${openSleeps.length} sleeps ended` : careSummary("sleep", first, openSleep.occurred_at), async (hold) => {
+      const ids = await queueSleepEnds(b, openSleeps.map((row) => row.id), time, hold, before);
+      if (!ids) toast(sleepsChanged);
+      return ids && (async () => { if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker."); });
+    });
+  }
   function sleep() {
     const time = when();
     if (!time) return;
-    if (openSleep) {
-      // A sleep can't end before it began, even if the chosen time says so.
-      const ending = openSleeps.map((row) => ({ row, data: { ...row.data, end_at: new Date(Math.max(time.getTime(), new Date(row.occurred_at).getTime())).toISOString() } }));
-      return save(ending.length > 1 ? `${ending.length} sleeps ended` : careSummary("sleep", ending[0].data, openSleep.occurred_at), async () => {
-        const undos: (() => Promise<unknown>)[] = [];
-        for (const { row, data } of ending) undos.push(await updateCare(b, row, data));
-        return async () => { for (const undo of undos) await undo(); };
-      });
-    }
+    if (openSleep) return endSleeps(time);
     const record = careWrite("sleep", child.id, {}, time);
     return save("Sleep started", () => logCare(b, record), { recordId: record.id, at: record.occurred_at });
   }
   /** A Switch or Done waits on this phone as long as Undo is offered, however long that is for her. */
-  async function heldTap(label: string, action: (hold: number) => Promise<() => Promise<unknown>>) {
+  async function heldTap(label: string, action: (hold: number) => Promise<(() => Promise<unknown>) | null>) {
     const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
     return save(label, () => action(shown + 500), { until: Date.now() + shown });
   }
-  return { child, rows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, toggle, side, bottle, diaper, sleepFor, sleep, heldTap };
+  return { child, rows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, toggle, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
 }
 type Quick = ReturnType<typeof useQuickLog>;
 
@@ -486,14 +521,14 @@ export function quickFace({ running, legacyTimer, openSleep, openSleeps, pastDay
   return { icon: tracker.icon, label: tracker.label, hint: tracker.detail! };
 }
 
-/** What just saved, a running feed, and whichever quick panel is open. Its tiles can be anywhere. */
+/** What just saved, a running feed or sleep, and whichever quick panel is open. Its tiles can be anywhere. */
 export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: { quick: Quick;
   /** The tiles are right under this, rather than docked at the bottom where it can't move them. */
   keepsPlace?: boolean;
   section?: "all" | "status" | "panel";
   twoColumns?: boolean;
 }) {
-  const b = useBaby(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, side, bottle, diaper, sleepFor, sleep, heldTap } = quick,
+  const b = useBaby(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap } = quick,
     { at, saved, setSaved, needTime, change, amend, undo } = flow, whose = who ? `For ${who}` : undefined,
     panel = section === "status" ? null : flow.panel,
     showStatus = section !== "panel";
@@ -522,6 +557,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
           done = withFeedAction(running.record.data, { id: "preview", action: "finish", at: at.toISOString() });
         void heldTap(careSummary("feeding", done, running.started_at), (hold) => finishFeed(b, running, at, hold));
       }} />}
+    {showStatus && openSleep && <SleepCard sleeps={openSleeps} timeZone={timeZone} onEnd={() => void endSleeps(new Date())} />}
     {panel === "breast" && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {(["left", "right", "both"] as const).map((choice) => <Option key={choice} label={word[choice]} strong={choice === next} detail={choice === next ? "Next" : undefined} twoColumns={twoColumns}
@@ -546,7 +582,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
 /** Large layouts give the status and optional trackers room inside the page. */
 const tilesInline = 1.5;
 export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props }: QuickProps & {
-  /** Another log on the page is open, and may need the keyboard: the tiles step out of its way. A running feed stays. */
+  /** Another log on the page is open, and may need the keyboard: the tiles step out of its way. A running feed or sleep stays. */
   tilesAside?: boolean;
   /** What this baby has on. A tile with no quick panel goes where it goes. */
   tiles?: readonly Tracker[];
@@ -572,7 +608,7 @@ export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props 
       </ScrollView>
       <Button title="Close" accessibilityLabel="Close quick log" variant="ghost" maxFontSizeMultiplier={1.6} onPress={quick.flow.close} />
     </View> : tileGrid(coreTiles, true);
-    const status = (quick.flow.saved || quick.running) && <View style={{ gap: 8 }}>
+    const status = (quick.flow.saved || quick.running || quick.openSleep) && <View style={{ gap: 8 }}>
       <QuickPanels quick={quick} section="status" />
     </View>;
     return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")));

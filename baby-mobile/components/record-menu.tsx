@@ -1,13 +1,16 @@
-import { useState } from "react";
-import { Alert, Platform, Share } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Alert, Platform, Share, View, useWindowDimensions } from "react-native";
 import { Stack, router } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
-import { messageFor, type BabyRecord } from "@/lib/models";
-import { replaceRecord } from "@/lib/outbox";
+import { kindName, messageFor, type BabyRecord } from "@/lib/models";
+import { askingAgain, changedElsewhereMessage, heldUntil, replaceRecord } from "@/lib/outbox";
+import { friendlyTime } from "../lib/care-format";
+import { deleteAnyway, keepChanged, removeCare, undoableDelete, undoDelete } from "../lib/quick-care";
+import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { sourceTitle } from "../lib/source-title";
 import { CategoryPicker } from "@/components/category-picker";
-import { useToast } from "@/components/ui";
+import { Button, Card, Copy, useToast } from "@/components/ui";
 import { CareActions, headerActions } from "@/components/tab-stack";
 import { ActionSheet, MenuButton, type MenuAction } from "./detail-chrome";
 
@@ -37,13 +40,80 @@ export function recordMenuKeys(record: BabyRecord): ("category" | "edit" | "shar
   ];
 }
 
+/** The delete whose toast is showing, and what takes that toast away. */
+let showing: { id: string; dismiss?: () => void } | undefined;
+/**
+ * What a deleted log's toast offers, now or after a relaunch: Undo, for as long as the delete is held. It goes, label and
+ * all, as soon as that delete isn't held here any more (`HeldDeletes`), say because her place in its family went.
+ */
+function undoToast(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, label: string, id: string, until: number) {
+  showing = { id, dismiss: toast(`${label} deleted.`, { label: "Undo", until, onPress: async () => {
+    showing = undefined;
+    try { await undoDelete(b, id); toast("Undone."); } catch (e) { toast(messageFor(e)); }
+  } }) };
+}
+const held = (state: ReturnType<typeof useBaby>["state"], id: string) => state.outbox.some((m) => m.id === id && m.type === "delete" && !m.sent);
+
+/**
+ * After a relaunch, the log deleted just before it still offers Undo, for the rest of its time and the same as before.
+ * Now or after a relaunch, a delete's toast goes once that delete isn't held here any more.
+ */
+export function HeldDeletes() {
+  const b = useBaby(), toast = useToast(), offered = useRef(false);
+  useEffect(() => {
+    if (showing && !held(b.state, showing.id)) { showing.dismiss?.(); showing = undefined; }
+  }, [b.state.outbox]);
+  useEffect(() => {
+    if (offered.current) return;
+    offered.current = true;
+    const now = Date.now(), held = b.state.outbox.filter((m) => m.type === "delete" && !!m.label && !m.sent && heldUntil(m, now) - undoGrace > now).at(-1);
+    if (held?.type === "delete") undoToast(b, toast, held.label!, held.id, heldUntil(held, now) - undoGrace);
+  }, []);
+  return null;
+}
+
+/**
+ * A log she deleted that the other phone changed first. It's back with their change, and asks here, where she deleted
+ * it, rather than only in Sync. `recordId` keeps it to that entry's page.
+ */
+export function DeleteQuestions({ recordId }: { recordId?: string }) {
+  const b = useBaby(), toast = useToast(), { fontScale } = useWindowDimensions(), timeZone = b.state.bootstrap?.profile.timezone,
+    // Side by side until the words need the width; then one above the other, each the full width.
+    half = { flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" as const : 0 },
+    asking = b.state.outbox.filter((m) => askingAgain(m) && m.type === "delete" && (!recordId || m.record.id === recordId));
+  return <>{asking.map((m) => {
+    if (m.type !== "delete") return null;
+    const row = b.state.records.find((r) => r.id === m.record.id) ?? m.record, name = m.label ?? kindName[row.kind],
+      answer = (action: () => Promise<unknown>) => void action().catch((e) => toast(messageFor(e)));
+    return <Card key={m.id} style={{ gap: 10, padding: 16 }}>
+      <Copy numeric>{recordId ? changedElsewhereMessage : `${name} at ${friendlyTime(row.occurred_at, undefined, timeZone)} changed on the other phone. Still delete?`}</Copy>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <View style={half}><Button variant="destructive" title="Delete" accessibilityLabel={`Still delete ${name}`} onPress={() => answer(() => deleteAnyway(b, m.id))} /></View>
+        <View style={half}><Button secondary title="Keep" accessibilityLabel={`Keep ${name} with the other phone's change`} onPress={() => answer(() => keepChanged(b, m.id))} /></View>
+      </View>
+    </Card>;
+  })}</>;
+}
+
 /**
  * An entry's actions, in the ⋯ menu at the top right instead of a pile at the bottom of the page:
- * organize, edit, share and delete. Delete still asks first, with the same words as before.
+ * organize, edit, share and delete. A log is deleted at once with Undo; anything else still asks first.
  */
 export function RecordMenu({ record, title, onError }: { record: BabyRecord; title: string; onError: (message: string) => void }) {
   const b = useBaby(), toast = useToast(), [open, setOpen] = useState(false), [organizing, setOrganizing] = useState(false);
+  async function removeLog() {
+    // The family as it is when she taps. If her place there goes while the screen reader is asked, nothing's deleted, and there's no toast.
+    const before = b.state.bootstrap?.spaces;
+    try {
+      const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
+        until = Date.now() + undoShown(reader), id = Crypto.randomUUID();
+      if (!(await removeCare(b, record, undoWindow(reader), title, id, before))) return;
+      router.back();
+      undoToast(b, toast, title, id, until);
+    } catch (e) { onError(messageFor(e)); }
+  }
   function remove() {
+    if (undoableDelete(record)) return void removeLog();
     Alert.alert(
       "Delete this entry?",
       "This removes the saved entry from your Baby history. This action cannot be undone after syncing.",

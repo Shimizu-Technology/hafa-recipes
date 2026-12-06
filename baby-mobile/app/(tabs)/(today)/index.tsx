@@ -19,6 +19,7 @@ import { SyncStatus } from "@/components/sync-status";
 import { DueReminders } from "@/components/due-reminders";
 import { NewsAsk } from "@/components/news-ask";
 import { NotifyPrompt } from "@/components/notify-prompt";
+import { DeleteQuestions } from "../../../components/record-menu";
 import { WaitingShares } from "@/components/waiting-shares";
 import { CareGlance, useMinuteClock } from "@/components/care-glance";
 import { WhileYouSlept } from "@/components/while-you-slept";
@@ -127,6 +128,7 @@ export default function Today() {
       {timerFirst && (timingRow || <Row title={timerTile!.label} detail={timerTile!.detail} icon={timerTile!.icon}
         onPress={() => { tap(); router.push("/contractions"); }} />)}
       <SyncStatus />
+      <DeleteQuestions />
       <DueReminders />
       <NewsAsk />
       <NotifyPrompt />
@@ -165,6 +167,7 @@ export default function Today() {
       <Stack.Screen options={{ title: titleText }} />
       <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>
       <SyncStatus />
+      <DeleteQuestions />
       <DueReminders />
       <NotifyPrompt />
       <WaitingShares />

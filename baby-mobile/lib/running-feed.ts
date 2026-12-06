@@ -17,7 +17,9 @@ export const undoShown = (reader: boolean) => (reader ? 20_000 : 6000);
  * screen, and a little more. The finish a server has accepted is terminal, by contract. It is durable the moment it's
  * tapped, and keeps the time she tapped.
  */
-export const undoWindow = (reader: boolean) => undoShown(reader) + 500;
+export const undoWindow = (reader: boolean) => undoShown(reader) + undoGrace;
+/** How much longer a held change waits than its Undo shows. */
+export const undoGrace = 500;
 
 function queueAction(b: Account, recordId: string, action: Omit<FeedAction, "id">, hold: number) {
   const id = Crypto.randomUUID();

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, pumpStart, pumpStep, stepAmount, updateCare } from "./quick-care";
-import { advancePending, pendingRecords } from "./outbox";
+import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
+import { addMutation, advancePending, fencedState, pendingRecords, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { purgeEndedFamilies } from "./contacts";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 
 function account() {
@@ -28,15 +29,34 @@ it("cancels an unsynced one-tap log locally through ordered outbox changes", asy
   expect((advancePending(b.state.outbox[1], saved, server) as Extract<Mutation, { type: "delete" }>).record.revision).toBe(1);
 });
 
-it("restores an open sleep when finishing it is undone", async () => {
+it("ends a sleep with only end_at, held while Undo shows, and Undo takes it back before it goes", async () => {
+  vi.useFakeTimers({ now: new Date("2026-10-20T10:00:00.000Z") });
   const b = account(),
-    open = { ...careWrite("sleep", "baby", {}), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
+    open = { ...careWrite("sleep", "baby", {}, new Date("2026-10-20T08:00:00.000Z")), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
   b.state = { ...b.state, records: [open] };
-  const undo = await updateCare(b, open, { end_at: "2026-10-20T10:00:00.000Z" });
-  expect(pendingRecords(b.state)[0].data.end_at).toBe("2026-10-20T10:00:00.000Z");
-  await undo();
-  expect(pendingRecords(b.state)[0].data.end_at).toBeUndefined();
-  expect(b.state.outbox.every((m) => m.generation === 3)).toBe(true);
+  const [id] = (await queueSleepEnds(b, [open.id], new Date("2026-10-20T10:00:00.000Z"), 6500))!;
+  expect(b.state.outbox[0]).toMatchObject({ id, type: "save", sleep_end: true, hold_until: "2026-10-20T10:00:06.500Z", generation: 3,
+    record: { revision: 4, occurred_at: "2026-10-20T08:00:00.000Z", data: { end_at: "2026-10-20T10:00:00.000Z" } } });
+  expect(await takeBack(b, [id])).toBe(true);
+  expect(b.state.outbox).toEqual([]);
+  expect(pendingRecords(b.state)[0]).toEqual(open);
+  vi.useRealTimers();
+});
+
+it("won't take back an End once it's sent, refused, or the other phone's end stood instead, and queues nothing behind it", async () => {
+  const b = account(), open = { ...careWrite("sleep", "baby", {}), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
+  b.state = { ...b.state, records: [open] };
+  const [id] = (await queueSleepEnds(b, [open.id], new Date("2026-10-20T10:00:00.000Z"), 6500))!;
+  for (const change of [{ sent: true }, { conflict: true, error: "Changed" }]) {
+    const before = b.state.outbox;
+    b.state = { ...b.state, outbox: before.map((m) => ({ ...m, ...change })) };
+    expect(await takeBack(b, [id])).toBe(false);
+    expect(b.state.outbox).toHaveLength(1);
+    b.state = { ...b.state, outbox: before };
+  }
+  b.state = { ...b.state, outbox: [] };
+  expect(await takeBack(b, [id])).toBe(false);
+  expect(b.state.outbox).toEqual([]);
 });
 
 it("removes an already-synced log at the revision the server returned", async () => {
@@ -49,18 +69,6 @@ it("removes an already-synced log at the revision the server returned", async ()
   const removed = b.state.outbox[0] as Extract<Mutation, { type: "delete" }>;
   expect(removed.type).toBe("delete");
   expect(removed.record.revision).toBe(1);
-});
-
-it("restores a synced sleep at its newest revision", async () => {
-  const b = account(),
-    open = { ...careWrite("sleep", "baby", {}), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
-  b.state = { ...b.state, records: [open] };
-  const undo = await updateCare(b, open, { end_at: "2026-10-20T10:00:00.000Z" });
-  b.state = { ...b.state, outbox: [], records: [{ ...open, revision: 5, data: { end_at: "2026-10-20T10:00:00.000Z" } }] };
-  await undo();
-  const restored = b.state.outbox[0] as Extract<Mutation, { type: "save" }>;
-  expect(restored.record.revision).toBe(5);
-  expect(restored.record.data.end_at).toBeUndefined();
 });
 
 it("applies an alongside change in the same write as the save, or neither", async () => {
@@ -122,5 +130,140 @@ describe("which unit an amount starts in", () => {
     const stepped = { amount: stepAmount(there, 1), unit: there.unit };
     expect(stepped).toEqual({ amount: 1, unit: "oz" });
     expect(changeUnit(stepped)).toMatchObject({ amount: 30, unit: "ml" });
+  });
+});
+
+describe("deleting a log with Undo", () => {
+  const deletes = (state: DeviceState) => state.outbox.filter((m) => m.type === "delete") as Extract<Mutation, { type: "delete" }>[];
+  it("removes an unsynced log at once, held while Undo shows, and Undo puts it back with its save still queued", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-04T17:00:00.000Z") });
+    const b = account(), write = careWrite("diaper", "baby", { type: "wet" });
+    await logCare(b, write);
+    const local = pendingRecords(b.state)[0];
+    const undo = (await removeCare(b, local, 6500))!;
+    expect(pendingRecords(b.state)).toEqual([]);
+    expect(deletes(b.state)[0].hold_until).toBe("2026-11-04T17:00:06.500Z");
+    vi.advanceTimersByTime(6000);
+    await undo();
+    expect(b.state.outbox.map((m) => m.type)).toEqual(["save"]);
+    expect(pendingRecords(b.state)).toEqual([expect.objectContaining({ id: write.id, data: { type: "wet" } })]);
+    vi.useRealTimers();
+  });
+  it("removes a synced shared log the same way, and Undo restores it untouched without asking the API", async () => {
+    const b = account(), shared = { ...careWrite("feeding", "baby", { method: "bottle", amount: 3, unit: "oz" }), revision: 4, created_at: "", updated_at: "", space_id: "family" } as BabyRecord;
+    b.state = { ...b.state, records: [shared], bootstrap: { ...b.state.bootstrap!, active: true, personal_space_id: "p",
+      spaces: [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "family", kind: "family", role: "parent", generation: 3, access_version: 1 }] } };
+    const undo = (await removeCare(b, shared, 6500))!;
+    expect(pendingRecords(b.state)).toEqual([]);
+    expect(deletes(b.state)[0].record.revision).toBe(4);
+    await undo();
+    expect(b.state.outbox).toEqual([]);
+    expect(pendingRecords(b.state)).toEqual([shared]);
+  });
+  it("won't take back a delete whose request has begun or whose hold has ended, so nothing comes back that the API removed", async () => {
+    vi.useFakeTimers({ now: new Date("2026-11-04T17:00:00.000Z") });
+    const b = account(), row = { ...careWrite("sleep", "baby", {}), revision: 2, created_at: "", updated_at: "" } as BabyRecord;
+    b.state = { ...b.state, records: [row] };
+    const sent = (await removeCare(b, row, 6500))!;
+    b.state = { ...b.state, outbox: b.state.outbox.map((m) => (m.type === "delete" ? { ...m, sent: true } : m)) };
+    await expect(sent()).rejects.toThrow("already deleted");
+    expect(deletes(b.state)).toHaveLength(1);
+    b.state = { ...b.state, outbox: [] };
+    const late = (await removeCare(b, row, 6500))!;
+    vi.advanceTimersByTime(6500);
+    await expect(late()).rejects.toThrow("already deleted");
+    expect(deletes(b.state)).toHaveLength(1);
+    vi.useRealTimers();
+  });
+});
+
+describe("Still delete? after the other phone changed a log", () => {
+  const theirs = (row: BabyRecord) => ({ ...row, revision: 6, body: "Changed on the other phone" });
+  async function asked() {
+    const b = account(), row = { ...careWrite("diaper", "baby", { type: "wet" }), revision: 5, created_at: "", updated_at: "" } as BabyRecord;
+    b.state = { ...b.state, records: [row] };
+    await removeCare(b, row, 6500, "Diaper");
+    const change = b.state.outbox[0] as Extract<Mutation, { type: "delete" }>;
+    b.state = withDeleteQuestion({ ...b.state, outbox: [{ ...change, sent: true }] }, change, theirs(row));
+    return { b, row, change };
+  }
+  it("shows the log again with their change while it asks", async () => {
+    const { b, row } = await asked();
+    expect(pendingRecords(b.state)).toEqual([theirs(row)]);
+    expect(b.state.outbox[0]).toMatchObject({ conflict: true, changed_elsewhere: true, sent: false, error: "Changed on the other phone. Still delete?" });
+    expect((b.state.outbox[0] as Extract<Mutation, { type: "delete" }>).hold_until).toBeUndefined();
+  });
+  it("Delete sends it again at their revision", async () => {
+    const { b, change } = await asked();
+    await deleteAnyway(b, change.id);
+    expect(b.state.outbox).toEqual([expect.objectContaining({ id: change.id, type: "delete", record: expect.objectContaining({ revision: 6 }) })]);
+    expect(b.state.outbox[0]).not.toHaveProperty("conflict");
+    expect(b.state.outbox[0]).not.toHaveProperty("error");
+    expect(pendingRecords(b.state)).toEqual([]);
+  });
+  it("Keep forgets the delete and keeps their version", async () => {
+    const { b, row } = await asked();
+    await keepChanged(b, b.state.outbox[0].id);
+    expect(b.state.outbox).toEqual([]);
+    expect(pendingRecords(b.state)).toEqual([theirs(row)]);
+  });
+});
+
+describe("an End's reread, fenced like a delete's", () => {
+  const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }] as const,
+    nap = { ...careWrite("sleep", "baby", {}), id: "nap", revision: 2, created_at: "", updated_at: "", space_id: "f", generation: 2 } as BabyRecord,
+    ended = { ...nap, revision: 3, data: { end_at: "2026-10-20T10:05:00.000Z" } }, running = { ...nap, revision: 3, body: "Contact nap" };
+  function queued() {
+    const state = { ...account().state, records: [nap], bootstrap: { ...account().state.bootstrap!, active: true, personal_space_id: "p", spaces: [...spaces] as any } } as DeviceState;
+    return addMutation(state, { id: "end", generation: 2, type: "save", files: [], sleep_end: true, sent: true, record: { ...nap, data: { end_at: "2026-10-20T10:10:00.000Z" } } });
+  }
+  it.each([["already ended", ended], ["still running", running]])("installs nothing once the family is purged while the read was out, when the answer says %s", (_branch, server) => {
+    const before = queued().bootstrap!.spaces, state = withEndReread(withoutFamily(queued(), "f", () => "u"), "end", server, before);
+    expect(state.outbox).toEqual([]);
+    expect(state.records).toEqual([]);
+  });
+  it.each([["already ended", ended], ["still running", running]])("drops the End and the copy when access there changed while the read was out (%s)", (_branch, server) => {
+    const start = queued(), before = start.bootstrap!.spaces,
+      moved = { ...start, bootstrap: { ...start.bootstrap!, spaces: before!.map((one) => (one.id === "f" ? { ...one, access_version: 2 } : one)) } },
+      state = withEndReread(moved, "end", server, before);
+    expect(state.outbox).toEqual([]);
+    expect(state.records).toEqual([]);
+  });
+  it.each([["already ended", ended], ["still running", running]])("drops the End when the row's family wasn't held when the read began (%s)", (_branch, server) => {
+    const start = queued(), before = start.bootstrap!.spaces!.filter((one) => one.id !== "f");
+    expect(withEndReread(start, "end", server, before)).toMatchObject({ outbox: [], records: [] });
+  });
+  it.each([["already ended", ended], ["still running", running]])("drops an End whose sleep now lives in another space, and purging that space leaves nothing behind (%s)", (_branch, server) => {
+    const start = queued(),
+      // Her own sleep, ended here; the read finds it in the family, which this phone held all along.
+      own = { ...nap, space_id: "p", generation: 3 }, state = addMutation({ ...start, outbox: [], records: [own] }, { id: "end", generation: 3, type: "save", files: [], sleep_end: true, sent: true, record: { ...own, data: { end_at: "2026-10-20T10:10:00.000Z" } } });
+    expect(state.outbox[0].space_id).toBe("p");
+    const after = withEndReread(state, "end", { ...server, space_id: "f", generation: 2 }, start.bootstrap!.spaces);
+    expect(after).toMatchObject({ outbox: [], records: [] });
+    expect(withoutFamily(after, "f", () => "u")).toMatchObject({ outbox: [], records: [] });
+  });
+  it("drops a personal-scoped End carrying a family's sleep when that family's generation changes", () => {
+    const start = queued(), carrying = { ...start, outbox: start.outbox.map((m) => ({ ...m, space_id: "p", generation: 3 })) } as DeviceState;
+    expect(carrying.outbox).toEqual([expect.objectContaining({ id: "end", space_id: "p", record: expect.objectContaining({ space_id: "f" }) })]);
+    const regenerated = fencedState(carrying, { generation: 3, spaces: [spaces[0], { ...spaces[1], generation: 5 }] as any });
+    expect(regenerated.outbox).toEqual([]);
+    expect(regenerated.records).toEqual([]);
+  });
+  it("takes a family's held End, and its copy of the sleep, with her place there: removed, not kept as Not sent", () => {
+    const start = { ...queued(), outbox: queued().outbox.map((m) => ({ ...m, sent: false, hold_until: "2099-01-01T00:00:00.000Z", record: { ...(m as any).record, body: "The other parent's note" } })) } as DeviceState,
+      own = addMutation({ ...start, records: [...start.records, { ...nap, id: "mine", space_id: "p", generation: 3 }] }, { id: "mine-end", generation: 3, type: "save", files: [], sleep_end: true, record: { ...nap, id: "mine", space_id: "p", generation: 3, data: { end_at: "2026-10-20T10:10:00.000Z" } } as BabyRecord });
+    const left = withoutFamily(own, "f", () => "u"),
+      regenerated = fencedState(own, { generation: 3, spaces: [spaces[0], { ...spaces[1], generation: 5 }] as any }),
+      unlisted = purgeEndedFamilies({ ...own, bootstrap: { ...own.bootstrap!, spaces: [spaces[0]] as any } });
+    for (const state of [left, regenerated, unlisted]) {
+      expect(state.outbox.map((m) => m.id)).toEqual(["mine-end"]);
+      expect(JSON.stringify(state.outbox)).not.toContain("The other parent's note");
+    }
+    expect(purgeEndedFamilies(own).outbox.map((m) => m.id)).toEqual(["end", "mine-end"]);
+  });
+  it("adopts or goes again as before while the fence holds", () => {
+    const before = queued().bootstrap!.spaces;
+    expect(withEndReread(queued(), "end", ended, before)).toMatchObject({ outbox: [], records: [ended] });
+    expect(withEndReread(queued(), "end", running, before).outbox).toEqual([expect.objectContaining({ id: "end", rebased: 1, record: expect.objectContaining({ revision: 3, body: "Contact nap" }) })]);
   });
 });
