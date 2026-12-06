@@ -844,16 +844,45 @@ class SessionActionRequest(SessionAction):
     id: UUID = Field(validation_alias="action_id")
 
 
+# The set ends one replaced, so a retry of one still finds it in. Bounded: past this, a retry is told it's stale.
+END_SET_EARLIER = 20
+
+
+class EarlierEnd(DomainModel):
+    """A set end a later one replaced, kept whole so its retry is checked against what it said."""
+
+    id: UUID
+    at: AwareDatetime
+    base: UUID | None = None
+
+    @model_validator(mode="after")
+    def not_far_ahead(self):
+        # As on SessionAction: a phone's clock a day ahead is wrong, not a contraction that ends tomorrow.
+        if self.at > datetime.now(UTC) + timedelta(days=1):
+            raise ValueError("Check this phone's date and time")
+        return self
+
+
+class EndSet(EarlierEnd):
+    """A timed contraction's end, chosen by hand. It replaces the one named by `base` (none: the timer's stops)."""
+
+    revision: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    earlier: list[EarlierEnd] = Field(default_factory=list, max_length=END_SET_EARLIER, exclude_if=lambda value: not value)
+
+
 class ContractionData(DomainModel):
     end_at: AwareDatetime | None = None
     session_actions: list[SessionAction] = Field(
         default_factory=list, max_length=20, exclude_if=lambda value: not value
     )
+    end_set: EndSet | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def only_stops(self):
         if any(item.action == "tap" for item in self.session_actions):
             raise ValueError("A contraction has no taps")
+        if self.end_set and not self.session_actions:
+            raise ValueError("Only a contraction the timer stopped has its end set this way")
         return self
 
 
@@ -973,6 +1002,10 @@ class RecordCreate(DomainModel):
                 self.occurred_at = instant(started)
         if self.kind == "event":
             EventData.model_validate(self.data).check_times(self.occurred_at)
+        end_set = self.data.get("end_set")
+        if end_set and instant(end_set["at"]) <= self.occurred_at:
+            # Held to the start it would stand beside an end_at it no longer gives, so it's refused, as an end_at is.
+            raise ValueError(f"{self.kind.replace('_', ' ').capitalize()} cannot end before it starts")
         if self.data.get("session_actions"):
             self.data = with_session(self.kind, self.data, self.occurred_at)
         end_field = END_FIELDS.get(self.kind)

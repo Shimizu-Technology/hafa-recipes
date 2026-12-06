@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from app.domains.baby.chat import local_data
+from app.domains.baby.feeds import instant
 from app.domains.baby.sessions import reduce_session, with_session
 from tests import test_baby_integration as shared
 from tests.test_baby_care_kinds import allow_new_kinds
@@ -44,6 +45,18 @@ def test_an_undone_stop_opens_it_again_and_a_stop_behind_the_start_is_clamped():
 
 def test_the_model_never_reads_each_tap():
     assert local_data({"count": 1, "session_actions": [item("tap", 1)]}, None) == {"count": 1}
+    assert local_data({"end_at": at(7), "end_set": {"id": str(uuid4()), "at": at(7)}}, None) == {"end_at": at(7)}
+
+
+def test_a_set_end_stands_over_every_stop_in_any_order():
+    stop = item("finish", 5)
+    actions = [stop, item("finish", 4), item("undo", 6, stop["id"])]
+    end_set = {"id": str(uuid4()), "at": at(7), "base": None}
+    results = {reduce_session(list(order), end_set)["end_at"] for order in permutations(actions)}
+    assert results == {at(7)}
+    # What a build that knows nothing of it reads: the stored end, worked out here.
+    started = datetime.fromisoformat(at(0))
+    assert with_session("contraction", {"session_actions": actions, "end_set": end_set}, started)["end_at"] == at(7)
 
 
 async def create(baby_api, kind="kick_session", **data):
@@ -151,3 +164,93 @@ async def test_actions_are_scoped_and_bounded(baby_api):
     full = await create(baby_api, count=1000, session_actions=many)
     assert full["data"]["count"] == 1000
     assert (await send(baby_api, full["id"], item("tap", 1))).status_code == 422
+
+
+async def stopped_contraction(baby_api, minute=5):
+    row = await create(baby_api, "contraction")
+    stopped = await send(baby_api, row["id"], item("finish", minute))
+    assert stopped.status_code == 200 and stopped.json()["data"]["end_at"] == at(minute)
+    return stopped.json()
+
+
+@needs_database
+async def test_an_edit_cannot_set_an_end_around_the_action(baby_api):
+    row = await stopped_contraction(baby_api)
+    forged = {"id": str(uuid4()), "at": at(9), "base": None}
+    edit = await baby_api.client.patch(f"{API}/records/{row['id']}", headers=GEN, json={
+        "revision": row["revision"], "body": "Note", "data": {"end_at": at(9), "end_set": forged},
+    })
+    assert edit.status_code == 200, edit.text
+    assert edit.json()["data"]["end_at"] == at(5) and "end_set" not in edit.json()["data"]
+    plain = await create(baby_api, "contraction", end_at=at(4))
+    untimed = await baby_api.client.patch(f"{API}/records/{plain['id']}", headers=GEN, json={
+        "revision": plain["revision"], "data": {"end_at": at(6), "end_set": forged},
+    })
+    assert untimed.status_code == 200 and untimed.json()["data"] == {"end_at": at(6)}
+
+
+def same_end(stored, sent):
+    """The same set end, earlier ones included, whatever offset its times were written in."""
+    def plain(end):
+        return {**end, "at": instant(end["at"]), "earlier": [{**item, "at": instant(item["at"])} for item in end.get("earlier", [])]}
+    return plain(stored) == plain(sent)
+
+
+@needs_database
+async def test_a_contraction_holding_a_set_end_keeps_it_through_every_write(baby_api):
+    """What the field alone guarantees, so a revert of what writes it leaves every such row working."""
+    await allow_new_kinds(baby_api)
+    stop = item("finish", 5)
+    # The shape #947 writes: the end it replaced kept whole, and the revision it made.
+    first, second = str(uuid4()), str(uuid4())
+    end_set = {"id": str(uuid4()), "at": at(7), "base": second, "revision": 3,
+               "earlier": [{"id": first, "at": at(9), "base": None}, {"id": second, "at": at(8), "base": first}]}
+    body = shared.payload("contraction", occurred_at=at(0), data={"session_actions": [stop], "end_set": end_set})
+    created = await baby_api.client.post(f"{API}/records", headers=GEN, json=body)
+    assert created.status_code == 200, created.text
+    assert created.json()["data"]["end_at"] == at(7)
+    late = await send(baby_api, body["id"], item("finish", 4))
+    assert late.status_code == 200 and late.json()["data"]["end_at"] == at(7)
+    undone = await send(baby_api, body["id"], item("undo", 9, stop["id"]))
+    assert undone.status_code == 200 and undone.json()["data"]["end_at"] == at(7)
+    edit = await baby_api.client.patch(f"{API}/records/{body['id']}", headers=GEN, json={
+        "revision": undone.json()["revision"], "body": "Strong one", "data": {"end_at": at(5)},
+    })
+    assert edit.status_code == 200, edit.text
+    assert edit.json()["data"]["end_at"] == at(7) and same_end(edit.json()["data"]["end_set"], end_set)
+    untimed = shared.payload("contraction", occurred_at=at(0), data={"end_at": at(4), "end_set": end_set})
+    assert (await baby_api.client.post(f"{API}/records", headers=GEN, json=untimed)).status_code == 422
+
+
+@needs_database
+async def test_a_set_end_follows_its_start_as_an_end_at_does(baby_api):
+    """Held to the start, it would sit beside an end_at it no longer gives: refused instead, on create and on a moved start."""
+    await allow_new_kinds(baby_api)
+    stop = item("finish", 5)
+
+    def timed(**data):
+        return shared.payload("contraction", occurred_at=at(3), data={"session_actions": [stop], **data})
+
+    post = baby_api.client.post
+    plain = await post(f"{API}/records", headers=GEN, json=shared.payload("contraction", occurred_at=at(3), data={"end_at": at(2)}))
+    assert plain.status_code == 422
+    for moment in (at(2), at(3)):
+        refused = await post(f"{API}/records", headers=GEN, json=timed(end_set={"id": str(uuid4()), "at": moment}))
+        assert refused.status_code == 422, moment
+        assert [error["msg"] for error in refused.json()["detail"]] == [error["msg"] for error in plain.json()["detail"]]
+    ahead = {"id": str(uuid4()), "at": (datetime.now(UTC) + timedelta(days=2)).isoformat()}
+    assert (await post(f"{API}/records", headers=GEN, json=timed(end_set=ahead))).status_code == 422
+    held = await post(f"{API}/records", headers=GEN, json=timed(end_set={"id": str(uuid4()), "at": at(7)}))
+    assert held.status_code == 200, held.text
+    untimed = await create(baby_api, "contraction", end_at=at(7))
+    # Moving the start to the set end or past it is refused, as moving it past an end_at is. Nothing is dropped or clamped.
+    patch = baby_api.client.patch
+    past_end = await patch(f"{API}/records/{untimed['id']}", headers=GEN, json={"revision": untimed["revision"], "occurred_at": at(8)})
+    assert past_end.status_code == 422
+    for moment in (at(7), at(8)):
+        moved = await patch(f"{API}/records/{held.json()['id']}", headers=GEN, json={"revision": 1, "occurred_at": moment})
+        assert moved.status_code == 422 and moved.json() == past_end.json(), moment
+    read = (await baby_api.client.get(f"{API}/records/{held.json()['id']}", headers=GEN)).json()
+    assert read["revision"] == 1 and instant(read["occurred_at"]) == instant(at(3))
+    assert instant(read["data"]["end_at"]) == instant(at(7))
+

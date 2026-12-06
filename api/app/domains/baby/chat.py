@@ -186,8 +186,8 @@ def local_data(data, zone):
     """Care times the model reads in the parent's own timezone, so answers quote local clock times."""
     if not isinstance(data, dict):
         return data
-    # Each tap's identity says nothing the count and times don't.
-    shifted = {key: value for key, value in data.items() if key != "session_actions"}
+    # Each tap's identity, and a set end's, says nothing the count and times don't.
+    shifted = {key: value for key, value in data.items() if key not in ("session_actions", "end_set")}
     if zone is None:
         return shifted
     for key in ("end_at", "reminder_at"):
