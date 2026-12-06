@@ -140,8 +140,8 @@ function AuthTokenSync({ children }: { children: React.ReactNode }) {
   // Commit token lookup and its account authority together before request dispatch.
   useLayoutEffect(() => {
     const owner = isLoaded && isSignedIn ? user?.id ?? null : null;
-    api.setAuthContext(owner ? async () => {
-      return await getToken({ template: "recipe-extractor-public-metadata" });
+    api.setAuthContext(owner ? async (options) => {
+      return await getToken({ ...options, template: "recipe-extractor-public-metadata" });
     } : null, owner);
   }, [isSignedIn, isLoaded, getToken, user?.id]);
 

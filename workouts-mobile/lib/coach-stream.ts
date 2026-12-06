@@ -51,6 +51,7 @@ export async function streamCoachRequest(options: {
   url: string; headers: Record<string, string>; body: { request_id: string; message: string; attachment_id?: string } & CoachFocus;
   generation: number; signal?: AbortSignal; current(): void; onText(text: string): Promise<void> | void;
   fetchImpl?: ExpoFetch;
+  refreshToken?: () => Promise<string | null>;
 }): Promise<CoachMessage> {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -62,9 +63,20 @@ export async function streamCoachRequest(options: {
   try {
     current();
     const requestFetch = options.fetchImpl ?? (await import("expo/fetch")).fetch;
-    const response = await requestFetch(options.url, { method: "POST", headers: { ...options.headers,
+    const send = (headers: Record<string, string>) => requestFetch(options.url, { method: "POST", headers: { ...headers,
       "Content-Type": "application/json", Accept: "application/x-ndjson" }, body: JSON.stringify(options.body), signal: controller.signal });
+    let response = await send(options.headers);
     current();
+    if (response.status === 401 && options.refreshToken) {
+      const fresh = await options.refreshToken();
+      current();
+      if (fresh) {
+        await response.body?.cancel().catch(() => undefined);
+        current();
+        response = await send({ ...options.headers, Authorization: `Bearer ${fresh}` });
+        current();
+      }
+    }
     if (!response.ok) throw Object.assign(unavailable(), { status: response.status });
     if (!response.headers.get("Content-Type")?.toLowerCase().startsWith("application/x-ndjson") || !response.body?.getReader) throw unavailable();
     reader = response.body.getReader();

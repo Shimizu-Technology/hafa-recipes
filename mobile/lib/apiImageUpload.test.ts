@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
       patch: vi.fn(),
       post,
       put: vi.fn(),
+      request: vi.fn(),
     },
     addBreadcrumb,
     captureError,
@@ -616,4 +617,35 @@ it('checks combined original-page bytes before uploading a rejected 32 MB bundle
       .rejects.toMatchObject({ savedRecipeId: 'saved-recipe' });
     expect(mocks.post).toHaveBeenCalledOnce();
   } finally { mocks.fileSize = 0; }
+});
+
+it.each([200, 401, 503])('refreshes only an HTTP 401 (final status %i)', async (status) => {
+  vi.stubGlobal('__DEV__', false);
+  const first = status === 503 ? 503 : 401;
+  const getToken = vi.fn().mockResolvedValueOnce('cached').mockResolvedValueOnce('fresh');
+  const prepare = mocks.client.interceptors.request.use.mock.calls[0][0];
+  const reject = mocks.client.interceptors.response.use.mock.calls[0][1];
+  const config = { url: '/api/recipes/count', headers: {} };
+  const rejection = (code: number) => ({ config, response: { status: code } });
+  api.setTokenGetter(getToken);
+  mocks.client.request.mockImplementation(async (retryConfig) => {
+    await prepare(retryConfig);
+    if (status === 401) return reject(rejection(401));
+    return { data: { count: 1 } };
+  });
+  try {
+    await prepare(config);
+    const request = reject(rejection(first));
+    if (status === 200) await expect(request).resolves.toEqual({ data: { count: 1 } });
+    else await expect(request).rejects.toMatchObject({ response: { status } });
+    expect(mocks.client.request).toHaveBeenCalledTimes(first === 401 ? 1 : 0);
+    if (first === 401) {
+      expect(getToken).toHaveBeenLastCalledWith({ skipCache: true });
+      expect(config.headers).toEqual({ Authorization: 'Bearer fresh' });
+    } else expect(getToken).toHaveBeenCalledTimes(1);
+  } finally {
+    api.setTokenGetter(null);
+    mocks.client.request.mockReset();
+    vi.unstubAllGlobals();
+  }
 });

@@ -93,6 +93,7 @@ interface StreamChatRequestOptions {
   signal?: AbortSignal;
   onDelta?: ChatDeltaHandler;
   fetchImpl?: ExpoFetch;
+  refreshToken?: () => Promise<string | null>;
 }
 
 /** Read one authenticated NDJSON response and surface progressive text safely. */
@@ -103,20 +104,29 @@ export async function streamChatRequest({
   signal,
   onDelta,
   fetchImpl,
+  refreshToken,
 }: StreamChatRequestOptions): Promise<ChatResponse> {
   let response: Awaited<ReturnType<ExpoFetch>>;
   try {
     const requestFetch = fetchImpl ?? (await import('expo/fetch')).fetch;
-    response = await requestFetch(url, {
+    const send = (bearer: string | null) => requestFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/x-ndjson',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
       },
       body: JSON.stringify(payload),
       signal,
     });
+    response = await send(token);
+    if (response.status === 401 && refreshToken) {
+      const fresh = await refreshToken();
+      if (fresh) {
+        await response.body?.cancel().catch(() => undefined);
+        response = await send(fresh);
+      }
+    }
   } catch (error) {
     if (signal?.aborted) throw error;
     throw Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK', cause: error });

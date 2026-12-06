@@ -462,3 +462,22 @@ it("never uploads watch heart rate at the API boundary while preserving its Heal
   expect(sent).not.toHaveProperty("heart_rate"); expect(sent.recorded_on).toBe("watch");
   expect(sent.apple_workout_uuid).toBe("health-id"); expect(request.heart_rate.avg).toBe(145);
 });
+
+it.each([200, 401, 503])("refreshes only an HTTP 401 (final status %i)", async (status) => {
+  const first = status === 503 ? 503 : 401;
+  const getToken = vi.fn().mockResolvedValueOnce("cached").mockResolvedValueOnce("fresh");
+  const transport = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: first }))
+    .mockResolvedValueOnce(new Response(status === 200 ? "[]" : null, { status }));
+  const request = createWorkoutsApi("https://example.test", getToken, transport).library();
+  if (status === 200) await expect(request).resolves.toEqual([]);
+  else await expect(request).rejects.toMatchObject({
+    status,
+    message: expect.stringContaining(status === 401 ? "Your session expired" : "unavailable"),
+  });
+  expect(transport).toHaveBeenCalledTimes(first === 401 ? 2 : 1);
+  if (first === 401) {
+    expect(getToken).toHaveBeenLastCalledWith({ skipCache: true });
+    expect(transport.mock.calls[1][1].headers.Authorization).toBe("Bearer fresh");
+  } else expect(getToken).toHaveBeenCalledTimes(1);
+});

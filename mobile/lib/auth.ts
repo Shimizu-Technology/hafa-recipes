@@ -1,12 +1,4 @@
-/**
- * Clerk authentication utilities for React Native.
- * 
- * Uses the official Clerk token cache from @clerk/expo/token-cache
- * which handles secure storage with expo-secure-store.
- */
-
-// Re-export the official token cache from Clerk
-export { tokenCache } from '@clerk/expo/token-cache';
+export { clerkTokenCache as tokenCache } from './clerk-token-cache';
 
 /**
  * Clerk publishable key - loaded from environment.

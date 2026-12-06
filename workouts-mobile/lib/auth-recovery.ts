@@ -20,6 +20,10 @@ export function safeAuthFailure(error: unknown, verification: Verification | nul
   ].filter((code) => typeof code === "string" && code.length <= 64);
   if (codes.includes("apple_credential_missing"))
     return "Apple did not return a sign-in credential. Try signing in with Apple again.";
+  if (codes.includes("form_password_length_too_short"))
+    return "Use a password with at least 8 characters.";
+  if (codes.includes("form_password_pwned"))
+    return "That password has appeared in a data breach elsewhere. Choose a different one.";
   if (verification && codes.some((code) => ["verification_expired", "form_code_expired"].includes(String(code))))
     return verification === "totp"
       ? "That code expired. Use the current code from your authenticator app."
