@@ -668,6 +668,12 @@ describe("the contraction timer leads Today from 37 weeks (#912)", () => {
     await render();
     expect(order()).toEqual(cards);
   });
+  it("switched off, a contraction timing now isn't promoted either: it keeps its usual place", async () => {
+    const account = expecting("2026-11-10", { tracking: { expecting_contractions: false } });
+    account.records = [optimisticRecord({ id: "c-live", kind: "contraction", child_id: "baby", title: "Contraction", body: "", occurred_at: start.toISOString(), data: {} })];
+    await render();
+    expect(order()).toEqual([...cards.slice(0, -1), "Contraction timing now", "PregnancyHero"]);
+  });
   it("once the baby's here, Today has no timer row", async () => {
     const account = setup();
     Object.assign(account.state.bootstrap!.children[0], { due_date: "2026-11-10", birth_date: "2026-10-18" });

@@ -116,15 +116,16 @@ export default function Today() {
     onPress={() => router.push("/contractions")}
   />;
   // From 37 weeks the timer leads, above the week and every one-time card, so in labor it's on a small phone's first screen.
-  const timerFirst = pregnant && (pregnancyProgress(child!.due_date!, today)?.week ?? 0) >= 37,
-    timerTile = tiles.find((tracker) => tracker.id === "contractions"),
+  // Switched off in What shows, it isn't promoted, and a contraction timing now keeps its usual place.
+  const timerTile = tiles.find((tracker) => tracker.id === "contractions"),
+    timerFirst = pregnant && !!timerTile && (pregnancyProgress(child!.due_date!, today)?.week ?? 0) >= 37,
     gridTiles = timerFirst ? tiles.filter((tracker) => tracker !== timerTile) : tiles;
   if (expecting && child) return (
     <Screen scrollRef={scroller} title={titleText}>
       <Stack.Screen options={{ title: titleText }} />
       <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>
-      {timerFirst && (timingRow || (timerTile && <Row title={timerTile.label} detail={timerTile.detail} icon={timerTile.icon}
-        onPress={() => { tap(); router.push("/contractions"); }} />))}
+      {timerFirst && (timingRow || <Row title={timerTile!.label} detail={timerTile!.detail} icon={timerTile!.icon}
+        onPress={() => { tap(); router.push("/contractions"); }} />)}
       <SyncStatus />
       <DueReminders />
       <NewsAsk />

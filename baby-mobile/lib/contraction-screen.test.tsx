@@ -186,8 +186,9 @@ describe("the first screen", () => {
     const b = setup();
     b.state = { ...b.state, records: [ended("b", 7, 58), ended("a", 12, 60)] };
     await mount();
-    const { pregnancyProgress } = await import("./timing");
-    const progress = pregnancyProgress("2026-12-10", new Date(start))!;
+    // Counted on the profile's calendar (Guam), as the screen does, not the test machine's.
+    const { pregnancyProgress, profileToday } = await import("./timing");
+    const progress = pregnancyProgress("2026-12-10", profileToday(new Date(start), "Pacific/Guam"))!;
     expect(words()).toContain(`${progress.week}w ${progress.day}d`);
     expect(words()).toMatch(/Timing began \d{1,2}:\d{2}/);
   });
