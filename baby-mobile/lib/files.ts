@@ -5,7 +5,8 @@ import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import type { BabyApi, Fence } from "./api";
-import type { LocalFile } from "./models";
+import { backupState } from "./outbox";
+import type { DeviceState, LocalFile } from "./models";
 import { storageKey } from "./vault";
 import { fileExtension, supportedFileMime } from "./file-type";
 export function directory(owner: string) {
@@ -109,11 +110,30 @@ export async function openAttachment(
     await removeLocal(owner, target);
   }
 }
-export async function exportFile(value: unknown, owner: string) {
+export function exportFile(value: unknown, owner: string) {
+  return writeExport(() => value, owner);
+}
+export function exportDeviceBackup(readState: () => DeviceState, owner: string) {
+  const access = ({ bootstrap }: DeviceState) => JSON.stringify([
+    bootstrap?.active, bootstrap?.personal_space_id, bootstrap?.generation,
+    bootstrap?.spaces?.map(({ id, kind, generation, access_version }) => [id, kind, generation, access_version]).sort(),
+  ]);
+  const before = access(readState());
+  return writeExport(() => {
+    const state = readState();
+    if (access(state) !== before) throw Error("Access changed. Try exporting again.");
+    return {
+      created_at: new Date().toISOString(),
+      note: "Device text backup. Local file references are not embedded attachments.",
+      data: backupState(state),
+    };
+  }, owner);
+}
+async function writeExport(value: () => unknown, owner: string) {
   if (Platform.OS === "web") throw Error("Export your private data from the iPhone or Android app.");
   await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
   const target = directory(owner) + "hafa-baby-export.json";
-  await FileSystem.writeAsStringAsync(target, JSON.stringify(value, null, 2));
+  await FileSystem.writeAsStringAsync(target, JSON.stringify(value(), null, 2));
   try {
     await Sharing.shareAsync(target, { mimeType: "application/json", UTI: "public.json" });
   } finally {

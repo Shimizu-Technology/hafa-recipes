@@ -1,3 +1,4 @@
+import { queuedChain } from "./outbox";
 import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareContactsState, CareLine, Child, DeviceState, Mutation, People, Person } from "./models";
 import { babyLabel, isCaregiver, spacesLive } from "./spaces";
 import { todayStage, trackerStage } from "./timing";
@@ -167,7 +168,13 @@ const pendingOn = (m: Mutation): m is Extract<Mutation, { type: "delete" | "save
 export function purgeFamilyPending(state: DeviceState, space: string): DeviceState {
   if (space === state.bootstrap?.personal_space_id || !state.outbox?.length) return state;
   const theirs = (id: string) => state.records?.find((row) => row.id === id)?.space_id === space,
-    outbox = state.outbox.filter((m) => !(pendingOn(m) && (m.space_id === space || rowSpace(m.record) === space || theirs(m.record.id))));
+    removed = new Set<string>();
+  for (const m of state.outbox) {
+    if (!pendingOn(m) || !(m.space_id === space || rowSpace(m.record) === space || theirs(m.record.id))) continue;
+    if (m.type === "save" && m.gone) queuedChain(state.outbox, m).forEach((row) => removed.add(row.id));
+    else removed.add(m.id);
+  }
+  const outbox = state.outbox.filter((m) => !removed.has(m.id));
   return outbox.length === state.outbox.length ? state : { ...state, outbox };
 }
 /** Only into the account generation that typed it, so a late write can't bring it back after her data was cleared, and only for a record she may hold (`mayHold`). */

@@ -13,7 +13,7 @@ vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/api", () => import("./api"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
-vi.mock("@/lib/files", () => ({ exportFile: vi.fn() }));
+vi.mock("@/lib/files", () => ({ exportDeviceBackup: vi.fn() }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Notice: "Notice", Screen: "Screen", Section: "Section", useToast: () => scope.toast }));
 import Sync, { rebase } from "../app/sync";
@@ -181,21 +181,11 @@ describe("what a former family's queue offers", () => {
     expect(titles()).not.toContain("Save privately in Journal");
     expect(titles()).toContain("Discard this queued change");
   });
-  it("copies nothing from a family log's edit even if Keep is pressed from a stale screen", async () => {
-    const b = setup([made()]);
+  it("offers Discard only even for a new or conflicted save", async () => {
+    setup([made({ conflict: true })]);
     await act(async () => { renderer = create(<Sync />); });
-    await act(async () => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Keep in my personal space")!.props.onPress());
-    // By the write, the same queued change is an edit to the family's log.
-    const now = { ...b.state, outbox: [stopped()], bootstrap: { generation: 1, personal_space_id: "p", children: [] } };
-    expect(b.commit.mock.calls[0][0](now)).toBe(now);
-  });
-  it("offers Keep and Discard for a new entry, and never Retry", async () => {
-    setup([made()]);
-    await act(async () => { renderer = create(<Sync />); });
-    expect(titles()).toEqual(expect.arrayContaining(["Keep in my personal space", "Discard this queued change"]));
-    expect(titles()).not.toContain("Retry");
-    expect(titles()).not.toContain("Keep on this phone");
-    expect(notices()).toContain("Not sent: you’re no longer in this family.");
+    expect(titles().filter((title) => !["Sync now", "Export a private device text backup"].includes(title)))
+      .toEqual(["Discard this queued change"]);
   });
   it("offers only Discard for a tap, which has nothing to copy", async () => {
     setup([action({ space_id: "f", left_space: "f", error: "Not sent: you’re no longer in this family." })]);
@@ -203,15 +193,7 @@ describe("what a former family's queue offers", () => {
     expect(titles()).not.toContain("Keep in my personal space");
     expect(titles()).toContain("Discard this queued change");
   });
-  it("copies it when she chooses Keep", async () => {
-    const b = setup([made()]);
-    await act(async () => { renderer = create(<Sync />); });
-    await act(async () => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Keep in my personal space")!.props.onPress());
-    const changed = b.commit.mock.calls[0][0]({ ...b.state, bootstrap: { generation: 1, personal_space_id: "p", children: [] } });
-    expect(changed.outbox).toMatchObject([{ space_id: "p", record: { title: "q" } }]);
-    expect(changed.outbox[0].record.id).not.toBe("entry");
-    expect(b.sync).toHaveBeenCalled();
-  });
+
 });
 
 describe("reviewing a conflict before replacing the saved version", () => {
@@ -389,45 +371,17 @@ describe("#920: what Sync copies or exports of a family's", () => {
       const b = setup(outbox); b.state = { ...b.state, bootstrap, records } as DeviceState; return b;
     },
     titles = () => renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title),
-    press = async (title: string) => { await act(async () => { await renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === title)[0].props.onPress(); }); };
-  it("Save privately keeps only what this phone changed on a family's question, while she still holds the family", async () => {
-    const b = family([mine()]);
-    await act(async () => { renderer = create(<Sync />); });
-    await press("Save privately in Journal");
-    const next = b.commit.mock.calls[0][0](b.state);
-    expect(next.outbox).toHaveLength(1);
-    expect(next.outbox[0]).toMatchObject({ space_id: "p", record: { kind: "journal", title: "Private note", body: "My words", child_id: null, data: { answer: "My answer" } } });
-    expect(JSON.stringify(next.outbox)).not.toMatch(/Their question|Their note|their-scan|sleep|visit/);
-  });
-  it("copies all of a new family question this phone made, but not the family baby's link", async () => {
-    const b = family([mine({ record: { ...(mine() as any).record, revision: undefined } })], []);
-    await act(async () => { renderer = create(<Sync />); });
-    await press("Save privately in Journal");
-    expect(b.commit.mock.calls[0][0](b.state).outbox[0]).toMatchObject({ space_id: "p", record: { kind: "journal", title: "Their question", body: "My words", child_id: null } });
-  });
-  it.each([
-    ["she no longer holds the family", { ...held, spaces: [p], children: [] }, [theirs]],
-    ["the family is at another generation now", { ...held, spaces: [p, { ...f, generation: 3 }] }, [theirs]],
-    ["there's no saved copy here to say what she changed", held, []],
-  ] as const)("doesn't offer Save privately when %s", async (_why, bootstrap, records) => {
-    family([mine()], [...records], bootstrap);
-    await act(async () => { renderer = create(<Sync />); });
+    render = async () => { await act(async () => { renderer = create(<Sync />); }); };
+  it.each([false, true])("offers only retry or discard for a held family question (conflict: %s)", async (conflict) => {
+    family([mine({ conflict })]);
+    await render();
     expect(titles()).not.toContain("Save privately in Journal");
+    expect(titles()).not.toContain("Keep my version as a new entry");
+    expect(titles()).not.toContain("Keep on this phone");
     expect(titles()).toContain("Discard this queued change");
   });
-  it.each([
-    ["she's out of the family", { ...held, spaces: [p], children: [] }],
-    ["her access there changed", { ...held, spaces: [p, { ...f, access_version: 2 }] }],
-  ])("copies nothing when %s between the tap and the write, and says so", async (_why, bootstrap) => {
-    const b = family([mine()]);
-    await act(async () => { renderer = create(<Sync />); });
-    await press("Save privately in Journal");
-    const now = { ...b.state, bootstrap } as DeviceState;
-    expect(b.commit.mock.calls[0][0](now)).toBe(now);
-  });
   it("exports only what this phone may hold now", async () => {
-    const { exportFile } = await import("@/lib/files");
-    vi.mocked(exportFile).mockClear();
+    const { backupState } = await import("./outbox");
     const old = { ...theirs, id: "old", body: "Old generation's note", generation: 1 },
       gone = { ...theirs, id: "gone", body: "Another family's note", space_id: "g", generation: 1 },
       own = { ...theirs, id: "own", body: "My own note", space_id: "p", generation: 1 },
@@ -436,13 +390,20 @@ describe("#920: what Sync copies or exports of a family's", () => {
     const b = family([mine({ id: "kept" }), left, stale], [theirs, old, gone, own]);
     b.state = { ...b.state, drafts: { a: { ...gone, body: "Draft for g", files: [] }, b: { ...own, body: "My draft", files: [] } },
       heldDrafts: [{ id: "h", slot: "x", draft: { ...gone, body: "Held for g", files: [] } }] } as unknown as DeviceState;
-    await act(async () => { renderer = create(<Sync />); });
-    await press("Export a private device text backup");
-    const data = vi.mocked(exportFile).mock.calls[0][0] as { data: DeviceState };
+    const data = { data: backupState(b.state) };
     expect(data.data.records.map((r) => r.id).sort()).toEqual(["own", "q"]);
     expect(data.data.outbox.map((m) => m.id)).toEqual(["kept"]);
     expect(Object.keys(data.data.drafts)).toEqual(["b"]);
     expect(data.data.heldDrafts).toEqual([]);
     expect(JSON.stringify(data)).not.toMatch(/Old generation|Another family|Not sent to g|old generation|Draft for g|Held for g/);
+  });
+  it.each([[undefined], [[]]])("excludes family entries without a space list (%j)", async (spaces) => {
+    const { backupState } = await import("./outbox");
+    const own = { ...theirs, id: "own", space_id: "p" };
+    const b = family([mine()], [theirs, own], { ...held, spaces });
+    const backup = backupState(b.state);
+    expect(backup.records).toEqual([own]);
+    expect(backup.outbox).toEqual([]);
+    expect(backup.bootstrap?.children).toEqual([]);
   });
 });

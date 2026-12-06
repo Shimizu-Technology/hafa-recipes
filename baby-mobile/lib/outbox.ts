@@ -4,7 +4,7 @@ import { withSessionAction } from "./session-actions";
 import { deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
-import { purgeFamilyContacts } from "./contacts";
+import { draftDestination, purgeFamilyContacts } from "./contacts";
 import type { BabyRecord, BabySpace, Bootstrap, Child, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordWrite, SaveBase, SettledChange } from "./models";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
@@ -266,52 +266,19 @@ export function retryVisitLinks(state: DeviceState, before: DeviceState): Device
   });
   return changed ? { ...state, outbox } : state;
 }
-/** The family a stopped change is for, held now at its generation, and as it was when she tapped (`before`): the same generation and access version. */
-function familyHeldAsBefore(state: DeviceState, space: string, generation: number, before?: readonly BabySpace[]) {
-  const now = state.bootstrap?.spaces?.find((one) => one.id === space && one.kind === "family"), was = before ? before.find((one) => one.id === space) : now;
-  return state.bootstrap?.active === true && !!now && !!was && now.generation === generation && was.generation === now.generation && was.access_version === now.access_version;
+/** Only personal-space writes can be recovered as private copies. */
+export function personalRecovery(state: DeviceState, change: Mutation) {
+  return !change.left_space && (!change.space_id || change.space_id === state.bootstrap?.personal_space_id);
 }
-/** The first save queued on a stopped change's entry, which says whether this phone made it or edited a saved one. */
-const firstSave = (state: DeviceState, change: Extract<Mutation, { type: "save" }>) =>
-  state.outbox.find((m): m is Extract<Mutation, { type: "save" }> => m.type === "save" && m.record.id === change.record.id);
-/**
- * Whether Save privately in Journal may copy a stopped change. One for her own space always may. One for a family only
- * while this phone holds that family as when she tapped (`familyHeldAsBefore`), and only what this phone changed. An edit
- * to a family row with no saved copy here to compare with can't say what that was, so it isn't offered.
- */
-export function canKeepVisitPrivately(state: DeviceState, change: Mutation, before?: readonly BabySpace[]) {
-  if (change.type !== "save" || change.left_space) return false;
-  if (!change.space_id || change.space_id === state.bootstrap?.personal_space_id) return true;
-  const first = firstSave(state, change) ?? change;
-  return familyHeldAsBefore(state, change.space_id, change.generation, before) && (!first.record.revision || state.records.some((row) => row.id === change.record.id));
-}
-export const privateNoteTitle = "Private note";
-/**
- * What this phone changed on a family's saved row: each field that differs from the saved copy here, and nothing else of
- * it. A title that's the family's own gives way to a plain one, and a family baby's link goes.
- */
-function onlyMine(state: DeviceState, record: RecordWrite, saved?: BabyRecord): RecordWrite {
-  const child = state.bootstrap?.children.find((one) => one.id === record.child_id), own = !child?.space_id || child.space_id === state.bootstrap?.personal_space_id;
-  if (!saved) return own ? record : { ...record, child_id: null };
-  const { attachment_ids, ...rest } = record.data, was = new Set(saved.data.attachment_ids ?? []), added = (attachment_ids ?? []).filter((id) => !was.has(id)),
-    data = Object.fromEntries(Object.entries(rest).filter(([key, value]) => !same(value, (saved.data as Record<string, unknown>)[key])));
-  return { ...record, title: record.title !== saved.title ? record.title : privateNoteTitle, body: record.body !== saved.body ? record.body : "",
-    child_id: own ? record.child_id : null, data: added.length ? { ...data, attachment_ids: added } : data };
-}
-/**
- * An explicit Save from recovery makes a new personal journal; the old write and its chain are removed atomically. A
- * family's is checked in the same write (`canKeepVisitPrivately`, with `before` as she tapped), and copies only what this phone changed.
- */
-export function keepVisitInPersonal(state: DeviceState, change: Mutation, uuid: () => string, before?: readonly BabySpace[]) {
-  if (change.type !== "save" || !state.outbox.some((m) => m.id === change.id) || !canKeepVisitPrivately(state, change, before)) return state;
+/** An explicit Save from personal recovery replaces the stopped chain with one private journal. */
+export function keepVisitInPersonal(state: DeviceState, change: Mutation, uuid: () => string) {
+  if (change.type !== "save" || !state.outbox.some((m) => m.id === change.id) || !personalRecovery(state, change)) return state;
   const first = state.outbox.find((m) => mutationRecordIds(m).includes(change.record.id))!;
   const ids = new Set(queuedChain(state.outbox, first).map((m) => m.id));
   const last = [...state.outbox].reverse().find((m): m is Extract<Mutation, { type: "save" }> => ids.has(m.id) && m.type === "save"), attachments = new Set(last?.record.data.attachment_ids ?? []),
     earlier = state.outbox.flatMap((m) => ids.has(m.id) && m.type === "save" ? m.files : []).filter((file) => attachments.has(file.uploaded_id ?? state.fileUploads[file.id]));
-  const family = !!change.space_id && change.space_id !== state.bootstrap?.personal_space_id,
-    saved = family && firstSave(state, change)?.record.revision ? state.records.find((row) => row.id === change.record.id) : undefined;
   return keepInPersonal({ ...state, outbox: state.outbox.map((m) => ids.has(m.id) && m.type === "save" ? { ...m,
-    record: { ...(family && m === last ? onlyMine(state, m.record, saved) : m.record), kind: "journal" },
+    record: { ...m.record, kind: "journal" },
     ...(m === last ? { files: [...new Map([...earlier, ...m.files].map((file) => [file.id, file])).values()] } : {}) } : m) }, first, uuid);
 }
 /** Where the API says a row went: `409 {code: "moved"}`. For new care it's the baby that moved, and `record` is the baby. */
@@ -435,22 +402,23 @@ export function keepInPersonal(state: DeviceState, change: Mutation, uuid: () =>
   return missing ? withNotice(next, `Saved to your own space. Add its ${missing === 1 ? "file" : `${missing} files`} again.`) : next;
 }
 /**
- * Whether a former family's queued change may be kept in her personal space: only a new entry this phone made, never an
- * edit to one of the family's logs, which carries that log with anyone else's words in it. Those are only discarded.
- */
-export function keepableAfterLeaving(outbox: Mutation[], change: Mutation) {
-  const chain = queuedChain(outbox, change);
-  return !!change.left_space && !!chain.length && chain.every((m) => m.type === "save" && !m.record.revision);
-}
-/**
  * What a device text backup may take off this phone: only what it holds now. Records, drafts and queued work for a family
  * it no longer holds at that generation stay out, and so does anything held as Not sent for a family she's left.
  */
 export function backupState(state: DeviceState): DeviceState {
-  const personal = state.bootstrap?.personal_space_id, live = spacesLive(state.bootstrap),
-    held = (space?: string | null, generation?: number) => !space || space === personal || !live ||
+  const personal = state.bootstrap?.personal_space_id,
+    held = (space?: string | null, generation?: number) => !space || space === personal ||
       (state.bootstrap?.active === true && familySpaces(state.bootstrap).some((one) => one.id === space && (generation === undefined || one.generation === generation)));
-  return { ...state,
+  const { bootstrap, contactDraft, peopleDraft, ...rest } = state;
+  const contactTo = contactDraft && draftDestination(contactDraft);
+  const care = bootstrap?.care_contacts;
+  return { ...rest,
+    ...(bootstrap ? { bootstrap: { ...bootstrap, children: bootstrap.children.filter((child) => held(child.space_id, child.generation)),
+      care_contacts: held(care?.space_id) ? care : undefined } } : {}),
+    ...(contactDraft && held(contactTo?.space_id, contactTo?.space_generation) ? { contactDraft } : {}),
+    ...(peopleDraft && held(peopleDraft.to.space_id, peopleDraft.to.space_generation) ? { peopleDraft } : {}),
+    ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((row) => held(row.space_id)) } : {}),
+    ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((row) => held(row.space_id)) } : {}),
     records: state.records.filter((row) => held(row.space_id, row.generation)),
     drafts: Object.fromEntries(Object.entries(state.drafts).filter(([, draft]) => held(draft.space_id, draft.generation))),
     ...(state.heldDrafts ? { heldDrafts: state.heldDrafts.filter((one) => held(one.draft.space_id, one.draft.generation)) } : {}),
@@ -721,7 +689,7 @@ export function withDeleteQuestion(state: DeviceState, change: Extract<Mutation,
  * generation. #908's fence: a purge while the read was out can't be undone by its answer, and a family that arrived
  * while it was out comes in with a fresh bootstrap, never through an answer.
  */
-export function heldAsBefore(state: DeviceState, row: BabyRecord, before?: readonly BabySpace[]) {
+export function heldAsBefore(state: DeviceState, row: Pick<BabyRecord, "space_id" | "generation">, before?: readonly BabySpace[]) {
   const space = row.space_id;
   if (!space || space === state.bootstrap?.personal_space_id) return true;
   const was = before?.find((one) => one.id === space), now = state.bootstrap?.spaces?.find((one) => one.id === space);

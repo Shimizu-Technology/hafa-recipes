@@ -944,10 +944,23 @@ describe("#920: a reread or a refused save brings no family content back", () =>
       expect(baby.state.records.find((r) => r.id === "diaper")).toBeUndefined();
       expect(baby.records.find((r) => r.id === "diaper")).toBeUndefined();
     });
-    it("goes from this phone, with its copy of the family's log, once she's out of the family", async () => {
+    it("keeps the newer cached log if the mutation is removed before its 404 arrives", async () => {
+      let rejectSave!: (failure: Error) => void;
+      mock.api.save = vi.fn(() => new Promise((_resolve, reject) => { rejectSave = reject; }));
       mock.saved = { ...emptyState(), bootstrap: live, records: [diaper], outbox: [color] } as unknown as DeviceState;
       await mount(); await flush();
+      expect(mock.api.save).toHaveBeenCalledOnce();
+      const newer = { ...diaper, revision: 3 };
+      await act(async () => { await baby.commit((s) => ({ ...s, records: [newer], outbox: [] })); });
+      await act(async () => { rejectSave(new ApiError(unavailableMessage, 404)); await settle(); });
+      await flush();
+      expect(baby.state.records).toContainEqual(newer);
+    });
+    it("goes from this phone, with its queued successors, once she's out of the family", async () => {
+      mock.saved = { ...emptyState(), bootstrap: live, records: [diaper], outbox: [color, note] } as unknown as DeviceState;
+      await mount(); await flush();
       expect(baby.state.outbox[0]).toMatchObject({ gone: true });
+      expect(baby.state.outbox.map((m) => m.id)).toEqual(["color", "note"]);
       await purge();
       expect(baby.state.outbox).toEqual([]);
       expect(JSON.stringify(baby.state)).not.toContain("Their note");

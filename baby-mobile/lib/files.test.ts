@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BabyApi } from "./api";
+import type { DeviceState } from "./models";
 
-const native = vi.hoisted(() => ({ list: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])) }));
+const native = vi.hoisted(() => ({ list: vi.fn(), makeDirectory: vi.fn(), write: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])) }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
-vi.mock("expo-file-system/legacy", () => ({ documentDirectory: "file:///private/", makeDirectoryAsync: vi.fn(), copyAsync: native.copy, deleteAsync: native.remove, moveAsync: native.move, readDirectoryAsync: native.list, downloadAsync: native.download, FileSystemSessionType: { BACKGROUND: 0, FOREGROUND: 1 } }));
+vi.mock("expo-file-system/legacy", () => ({ documentDirectory: "file:///private/", makeDirectoryAsync: native.makeDirectory, writeAsStringAsync: native.write, copyAsync: native.copy, deleteAsync: native.remove, moveAsync: native.move, readDirectoryAsync: native.list, downloadAsync: native.download, FileSystemSessionType: { BACKGROUND: 0, FOREGROUND: 1 } }));
 vi.mock("expo-file-system", () => ({
   File: class {
     get size() { return native.size; }
@@ -14,7 +15,22 @@ vi.mock("expo-crypto", () => ({ randomUUID: () => "copy-id" }));
 vi.mock("expo-sharing", () => ({ shareAsync: native.share, isAvailableAsync: async () => true }));
 vi.mock("expo-print", () => ({ printToFileAsync: native.print }));
 import { readdirSync, readFileSync } from "node:fs";
-import { clearFiles, directory, exportOnePagePdf, openAttachment, preserveFile, uploadFile } from "./files";
+import { clearFiles, directory, exportDeviceBackup, exportOnePagePdf, openAttachment, preserveFile, uploadFile } from "./files";
+
+it("writes nothing if family access is purged while preparing the backup directory", async () => {
+  let finishDirectory!: () => void;
+  native.makeDirectory.mockImplementationOnce(() => new Promise<void>((resolve) => { finishDirectory = resolve; }));
+  native.write.mockClear();
+  const family = { id: "f", kind: "family", generation: 2, access_version: 1 };
+  let state = { bootstrap: { active: true, spaces: [family], children: [] },
+    records: [{ id: "note", space_id: "f", generation: 2, body: "Family note" }],
+    drafts: {}, outbox: [], imports: [] } as unknown as DeviceState;
+  const exporting = exportDeviceBackup(() => state, "owner");
+  state = { ...state, bootstrap: { ...state.bootstrap!, spaces: [] }, records: [] };
+  finishDirectory();
+  await expect(exporting).rejects.toThrow("Access changed");
+  expect(native.write).not.toHaveBeenCalled();
+});
 
 describe("sharing a one-page PDF", () => {
   beforeEach(() => { native.print.mockReset(); native.move.mockReset(); native.remove.mockReset().mockResolvedValue(undefined); native.share.mockReset().mockResolvedValue(undefined); });

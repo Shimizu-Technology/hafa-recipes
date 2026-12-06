@@ -84,6 +84,7 @@ import {
   askingAgain,
   withoutQueued,
   withRereadRow,
+  heldAsBefore,
   rereadHeld,
   withEndReread,
 } from "./outbox";
@@ -124,6 +125,7 @@ interface BabyContext {
   api: BabyApi;
   owner: string;
   state: DeviceState;
+  readState: () => DeviceState;
   records: BabyRecord[];
   ready: boolean;
   error: string;
@@ -514,6 +516,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           await commit((s) => ({ ...s, outbox: s.outbox.map((m) => m.id === next.id ? { ...m, error: visitLinkMessage, conflict: false } : m) }));
           continue;
         }
+        const beforeWrite = ref.current.bootstrap?.spaces;
         try {
           let result: BabyRecord | undefined, reread: BabySpace[] | undefined;
           if (next.type === "event_split") {
@@ -817,13 +820,17 @@ export function BabyProvider({ children }: PropsWithChildren) {
           }
           // An edit to a log that's gone, or that she can't see now, waits in Sync, and the log doesn't show again from it.
           const gone = status === 404 && next.type === "save" && !!next.record.revision;
-          await commit((s) => ({
-            ...s,
-            ...(gone ? { records: s.records.filter((r) => r.id !== next.record.id) } : {}),
-            outbox: s.outbox.map((m) =>
-              m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && ["journal", "question"].includes(next.record.kind) && next.record.data.event_id ? visitLinkMessage : messageFor(e), conflict: status === 409, ...(gone ? { gone: true } : {}) } : m
-            ),
-          }));
+          await commit((s) => {
+            if (gone && (!s.outbox.some((m) => m.id === next.id && m.type === "save" && !m.left_space &&
+              m.space_id === next.space_id && m.generation === next.generation) || !heldAsBefore(s, next, beforeWrite))) return s;
+            return {
+              ...s,
+              ...(gone ? { records: s.records.filter((r) => r.id !== next.record.id) } : {}),
+              outbox: s.outbox.map((m) =>
+                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && ["journal", "question"].includes(next.record.kind) && next.record.data.event_id ? visitLinkMessage : messageFor(e), conflict: status === 409, ...(gone ? { gone: true } : {}) } : m
+              ),
+            };
+          });
         }
       }
       // Before the releases: one that keeps failing mustn't stop the other phone's changes arriving.
@@ -1075,6 +1082,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         api,
         owner,
         state,
+        readState: () => ref.current,
         records: pendingRecords(state),
         ready,
         error,
