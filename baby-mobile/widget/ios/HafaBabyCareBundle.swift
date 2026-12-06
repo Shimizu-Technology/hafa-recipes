@@ -5,5 +5,6 @@ import WidgetKit
 struct HafaBabyCareBundle: WidgetBundle {
   var body: some Widget {
     BabyCareWidgets().body
+    BabyTimerWidgets().body
   }
 }

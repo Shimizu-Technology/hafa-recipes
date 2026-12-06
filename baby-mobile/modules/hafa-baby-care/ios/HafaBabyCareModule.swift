@@ -58,17 +58,33 @@ public final class HafaBabyCareModule: Module {
     Function("purgeSpace") { (spaceId: String, keepGeneration: Int?, owner: String) -> Int in
       let dropped = try BabyCareStore.shared.purge(spaceId: spaceId, keepGeneration: keepGeneration, owner: owner)
       WidgetCenter.shared.reloadAllTimelines()
+      // That family's feed timers go from the Lock Screen at once too.
+      Task { await BabyTimerActivities.endWhere { $0.spaceId == spaceId && $0.generation != keepGeneration } }
       return dropped
     }
     // Another account's session, queue or taps go; true if anything did.
     Function("evictForeign") { (owner: String) -> Bool in
       let evicted = try BabyCareStore.shared.evictForeign(owner: owner)
-      if evicted { WidgetCenter.shared.reloadAllTimelines() }
+      if evicted {
+        WidgetCenter.shared.reloadAllTimelines()
+        // Another account's feed timers go from the Lock Screen at once too.
+        Task { await BabyTimerActivities.endAll() }
+      }
       return evicted
     }
+    // The feeds this phone started that are running, from the app's rows after every change: activities start, update
+    // or end to match. A feed with a tap from here the app's rows don't have yet (held for Undo, unsent, or sent moments
+    // ago) keeps its activity as this phone drew it.
+    AsyncFunction("reconcileFeedActivities") { (desired: String) async in
+      let taps = (try? BabyCareStore.shared.feedTaps()) ?? []
+      await BabyTimerActivities.reconcile(BabyTimerDesired.decode(Data(desired.utf8)), taps: taps)
+    }
     Function("dropSession") { (owner: String) in
+      let child = (try? BabyCareStore.shared.state())?.session.flatMap { $0.identity.owner == owner ? $0.binding.childId : nil }
       try BabyCareStore.shared.dropSession(owner: owner)
       WidgetCenter.shared.reloadAllTimelines()
+      // The removed baby's feed timer goes too.
+      if let child { Task { await BabyTimerActivities.endWhere { $0.childId == child } } }
     }
     Function("discardTaps") { (ids: [String], owner: String) -> Int in
       let dropped = try BabyCareStore.shared.discard(ids, owner: owner)
@@ -76,6 +92,8 @@ public final class HafaBabyCareModule: Module {
       return dropped
     }
     Function("clearSession") {
+      // Sign-out and erase end every feed timer at once (design section 3), whatever the store does next.
+      Task { await BabyTimerActivities.endAll() }
       try BabyCareStore.shared.clearSession()
       WidgetCenter.shared.reloadAllTimelines()
     }

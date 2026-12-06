@@ -1,3 +1,4 @@
+import type { FeedActivity } from "../modules/hafa-baby-care/src";
 import type { BabyRecord, FeedAction, RecordData } from "./models";
 
 type Side = "left" | "right";
@@ -127,6 +128,25 @@ export function runningFeed(rows: readonly BabyRecord[], childId: string | null,
   const reduced = reduceFeed(newest.data.actions);
   if (reduced?.state !== "running" || !reduced.segments.length || !reduced.started_at) return undefined;
   return { ...reduced, record: newest, started_at: reduced.started_at };
+}
+
+/**
+ * A running feed as its Live Activity shows it (M4): the side now and since when, the finished time on each side, and
+ * when "Still feeding?" takes over (the start plus `runningLimit`, as the app's own card). The name only with the setting on.
+ */
+export function feedActivityState(feed: RunningFeed, childLabel = ""): Omit<FeedActivity, "space_id" | "child_id" | "generation"> {
+  const segments = feed.segments, current = segments[segments.length - 1];
+  let left = 0, right = 0;
+  for (const segment of segments.slice(0, -1)) {
+    const seconds = Math.max(0, (Date.parse(segment.ended_at ?? current.started_at) - Date.parse(segment.started_at)) / 1000);
+    if (segment.side === "left") left += seconds;
+    else right += seconds;
+  }
+  return {
+    record_id: feed.record.id, side: current.side === "right" ? "right" : "left", started_at: feed.started_at, side_started_at: current.started_at,
+    left_seconds: left, right_seconds: right, stale_at: new Date(Date.parse(feed.started_at) + runningLimit).toISOString(), child_label: childLabel,
+    action_ids: (feed.record.data.actions ?? []).map((action) => action.id),
+  };
 }
 
 /** What one timed feed is now, for any screen naming it: everything but the one running feed has an end or has none. */

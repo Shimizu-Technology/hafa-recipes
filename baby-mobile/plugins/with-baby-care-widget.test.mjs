@@ -10,12 +10,12 @@ const require = createRequire(import.meta.url);
 const plist = require("@expo/plist").default;
 const { IOSConfig } = require("@expo/config-plugins");
 const plugin = require("./with-baby-care-widget.cjs");
-const { APP_GROUP, BUNDLE_SUFFIX, CONFIG_FILES, KEYCHAIN_GROUP, RESOURCE_FILES, SOURCE_FILES, TARGET_NAME, configureEasExtension, mainAppKeychainGroups,
+const { APP_GROUP, BUNDLE_SUFFIX, CONFIG_FILES, EXTENSION_CONDITION, KEYCHAIN_GROUP, RESOURCE_FILES, SHARED_SOURCES, SOURCE_FILES, TARGET_NAME, configureEasExtension, mainAppKeychainGroups,
   updateWidgetTarget } =
   plugin._testing;
 const widgetRoot = fileURLToPath(new URL("../widget/ios/", import.meta.url));
 const moduleRoot = fileURLToPath(new URL("../modules/hafa-baby-care/", import.meta.url));
-const sourcePath = (file) => (file === "BabyCareShared.swift" ? join(moduleRoot, "ios", file) : join(widgetRoot, file));
+const sourcePath = (file) => (SHARED_SOURCES.includes(file) || file === "BabyTimerActivities.swift" ? join(moduleRoot, "ios", file) : join(widgetRoot, file));
 const shareGroup = "$(AppIdentifierPrefix)com.shimizutechnology.hafababy.share";
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
@@ -160,9 +160,10 @@ describe("Håfa Baby care widget target", () => {
   it("names the widget plainly, with no health claims, and puts it in its own bundle file", () => {
     const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
     expect(widget).toContain('.configurationDisplayName("Last feed and diapers")');
-    for (const file of ["BabyCareWidget.swift", "BabyCareGlance.swift", "LogDiaperIntent.swift"])
-      expect(readFileSync(join(widgetRoot, file), "utf8")).not.toMatch(/health|medical|safe|track/i);
-    expect(readFileSync(join(widgetRoot, "HafaBabyCareBundle.swift"), "utf8")).toMatch(/@main[\s\S]*BabyCareWidgets\(\)\.body/);
+    for (const file of ["BabyCareWidget.swift", "BabyCareGlance.swift", "LogDiaperIntent.swift", "BabyTimerActivity.swift", "BabyTimerWords.swift", "TimerIntents.swift"])
+      expect(readFileSync(sourcePath(file), "utf8")).not.toMatch(/health|medical|safe|track/i);
+    expect(readFileSync(join(widgetRoot, "HafaBabyCareBundle.swift"), "utf8")).toMatch(/@main[\s\S]*BabyCareWidgets\(\)\.body\s+BabyTimerWidgets\(\)\.body/);
+    expect(readFileSync(join(widgetRoot, "BabyTimerWidgetBundle.swift"), "utf8")).toContain("struct BabyTimerWidgets: WidgetBundle");
     expect(readFileSync(join(widgetRoot, "BabyCareWidgetBundle.swift"), "utf8")).toContain("struct BabyCareWidgets: WidgetBundle");
     expect(SOURCE_FILES).not.toContain("HafaBabyCarePlaceholder.swift");
   });
@@ -171,7 +172,7 @@ describe("Håfa Baby care widget target", () => {
     const colours = [...readFileSync(join(widgetRoot, "BabyCarePalette.swift"), "utf8").matchAll(/0x([0-9A-F]{6})/gi)].map((match) => match[1].toUpperCase());
     expect(colours.length).toBeGreaterThan(10);
     for (const colour of colours) expect(ui).toContain(`#${colour}`);
-    for (const file of ["BabyCareWidget.swift", "BabyCareGlance.swift"])
+    for (const file of ["BabyCareWidget.swift", "BabyCareGlance.swift", "BabyTimerActivity.swift"])
       expect(readFileSync(join(widgetRoot, file), "utf8")).not.toMatch(/0x[0-9A-F]{6}|Color\(red|\.(red|blue|green|orange|pink)\b/i);
   });
   it.skipIf(process.platform !== "darwin")(
@@ -180,13 +181,41 @@ describe("Håfa Baby care widget target", () => {
       const directory = mkdtempSync(join(tmpdir(), "Håfa care typecheck "));
       try {
         const sdk = execFileSync("xcrun", ["--sdk", "iphonesimulator", "--show-sdk-path"], { encoding: "utf8" }).trim();
-        execFileSync("xcrun", ["swiftc", "-typecheck", "-parse-as-library", "-swift-version", "5", "-sdk", sdk, "-target", "arm64-apple-ios17.0-simulator",
-          "-module-cache-path", directory, ...SOURCE_FILES.map(sourcePath)], { timeout: 110_000, stdio: "pipe" });
+        const ios = ["-typecheck", "-parse-as-library", "-swift-version", "5", "-sdk", sdk, "-target", "arm64-apple-ios17.0-simulator", "-module-cache-path", directory];
+        // As the extension target builds them, with its compilation condition.
+        execFileSync("xcrun", ["swiftc", ...ios, "-D", EXTENSION_CONDITION, ...SOURCE_FILES.map(sourcePath)], { timeout: 110_000, stdio: "pipe" });
+        // As the module builds them in the app (ExpoModulesCore aside): the intents' perform() and ActivityKit's app-only calls.
+        execFileSync("xcrun", ["swiftc", ...ios, ...[...SHARED_SOURCES, "BabyTimerActivities.swift"].map(sourcePath)], { timeout: 110_000, stdio: "pipe" });
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
     },
-    120_000
+    240_000
+  );
+  it("sets the extension-only condition on the widget target and copies every shared source", () => {
+    expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);
+    for (const file of SHARED_SOURCES) expect(SOURCE_FILES).toContain(file);
+    const intents = readFileSync(sourcePath("TimerIntents.swift"), "utf8");
+    // perform() does nothing in the extension; ActivityKit's app-only calls live in the module only.
+    expect(intents).toMatch(/#if !HAFA_BABY_CARE_EXTENSION\s+await BabyTimerTaps\.start\(\)/);
+    expect(SOURCE_FILES).not.toContain("BabyTimerActivities.swift");
+    expect(readFileSync(new URL("./with-baby-care-widget.cjs", import.meta.url), "utf8")).toContain("SWIFT_ACTIVE_COMPILATION_CONDITIONS = `\"$(inherited) ${EXTENSION_CONDITION}\"`");
+  });
+  it.skipIf(process.platform !== "darwin")(
+    "runs the feed timer: attributes, Start/Switch/Stop requests, the double-tap rule and activity reconcile",
+    () => {
+      const directory = mkdtempSync(join(tmpdir(), "Håfa timer ")), executable = join(directory, "timer-tests");
+      try {
+        execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
+          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), sourcePath("BabyTimerWords.swift"), sourcePath("BabyCareGlance.swift"),
+          fileURLToPath(new URL("./__tests__/BabyTimerTests.swift", import.meta.url)), "-o", executable],
+        { timeout: 110_000, stdio: "pipe" });
+        expect(execFileSync(executable, { encoding: "utf8", timeout: 60_000 })).toContain("feed timer cases passed");
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    180_000
   );
   it.skipIf(process.platform !== "darwin")(
     "runs the widget timeline: the midnight reset, staleness, lapsed access and signed out",
@@ -194,7 +223,7 @@ describe("Håfa Baby care widget target", () => {
       const directory = mkdtempSync(join(tmpdir(), "Håfa care glance ")), executable = join(directory, "care-glance-tests");
       try {
         execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
-          sourcePath("BabyCareShared.swift"), sourcePath("BabyCareGlance.swift"), sourcePath("LogDiaperIntent.swift"),
+          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), sourcePath("BabyCareGlance.swift"), sourcePath("LogDiaperIntent.swift"),
           fileURLToPath(new URL("./__tests__/BabyCareGlanceTests.swift", import.meta.url)), "-o", executable],
         { timeout: 110_000, stdio: "pipe" });
         expect(execFileSync(executable, { encoding: "utf8", timeout: 60_000 })).toContain("care widget timeline cases passed");
@@ -210,7 +239,7 @@ describe("Håfa Baby care widget target", () => {
       const directory = mkdtempSync(join(tmpdir(), "Håfa care store ")), executable = join(directory, "care-store-tests");
       try {
         execFileSync("xcrun", ["swiftc", "-D", "HAFA_BABY_CARE_TESTS", "-parse-as-library", "-module-cache-path", directory,
-          sourcePath("BabyCareShared.swift"), fileURLToPath(new URL("./__tests__/BabyCareSharedTests.swift", import.meta.url)), "-o", executable],
+          sourcePath("BabyCareShared.swift"), sourcePath("BabyTimerAttributes.swift"), fileURLToPath(new URL("./__tests__/BabyCareSharedTests.swift", import.meta.url)), "-o", executable],
         { timeout: 110_000, stdio: "pipe" });
         expect(execFileSync(executable, { encoding: "utf8", timeout: 60_000 })).toContain("native care store cases passed");
       } finally {

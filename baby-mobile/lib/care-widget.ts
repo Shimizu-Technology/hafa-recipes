@@ -2,7 +2,7 @@ import * as Native from "../modules/hafa-baby-care/src";
 import type { PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
 import { careGlance, glanceChild, nextSide } from "./care-glance";
-import { newestFirst, runningFeed } from "./feed-reducer";
+import { feedActivityState, newestFirst, runningFeed } from "./feed-reducer";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { accessConfirmed, holdsSpace } from "./family-access";
 import { spacesLive } from "./spaces";
@@ -69,7 +69,8 @@ interface Saved {
   failed?: CareBinding & { owner: string; attempts: number; retry_after: string };
 }
 type CareNative = Pick<typeof Native, "nativeCareAvailable" | "careSessionState" | "configureCareSession" | "publishCareSnapshot"
-  | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession" | "evictForeignCare">;
+  | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession" | "evictForeignCare"
+  | "reconcileFeedActivities">;
 
 const sameBinding = (a?: Partial<CareBinding> | null, b?: Partial<CareBinding> | null) =>
   !!a && !!b && a.space_id === b.space_id && a.child_id === b.child_id && a.generation === b.generation;
@@ -140,6 +141,32 @@ function stageOf(child: Child | undefined, rows: BabyRecord[], childId: string, 
   return { stage, pregnancy, contractions: session.length ? { count: session.length, last_at: session[0].occurred_at } : null };
 }
 
+/** How far back the app's feeds are listed as known to it, for a Lock Screen tap it hasn't heard of yet. */
+const knownFeedsFor = day;
+
+/**
+ * The feeds this phone started that are running, one per born baby in a live space, as their Live Activities show them.
+ * Stage 1: another parent's feed never gets one here. A feed still queued here counts as this phone's. Before birth
+ * there's none (#938), whatever the rows say. The first name only with the setting on. `known` is every feed of the
+ * last day the rows have, running or not.
+ */
+export function feedActivities(state: Pick<DeviceState, "bootstrap">, rows: BabyRecord[],
+                               options: { owner: string; now: Date; showChildName: boolean }): Native.FeedActivities {
+  const bootstrap = state.bootstrap, { now } = options;
+  if (!bootstrap || bootstrap.active === false || !spacesLive(bootstrap)) return { feeds: [], known: [] };
+  const mine = (row: BabyRecord) => row.created_by === undefined || row.created_by === options.owner;
+  const feeds = bootstrap.children.flatMap((child) => {
+    if (careStage(child, now, bootstrap.profile.timezone).stage !== "born") return [];
+    const space = bootstrap.spaces?.find((one) => one.id === (child.space_id ?? bootstrap.personal_space_id));
+    const feed = runningFeed(rows, child.id, now);
+    if (!space || !feed || !mine(feed.record)) return [];
+    const label = options.showChildName ? child.name.trim().split(/\s+/)[0] ?? "" : "";
+    return [{ ...feedActivityState(feed, label), space_id: space.id, child_id: child.id, generation: space.generation }];
+  });
+  const known = rows.filter((row) => row.kind === "feeding" && now.getTime() - Date.parse(row.occurred_at) < knownFeedsFor).map((row) => row.id);
+  return { feeds, known };
+}
+
 /**
  * Due with no token, a token for another binding, account or installation (another parent signed in on this phone), one
  * the extension lost or holds a stranger to, or within the renewal window of its end.
@@ -188,6 +215,8 @@ export function createCareWidget(env: CareWidgetEnvironment) {
   const native = env.native ?? Native, key = storageKey("care:" + env.account), nameKey = storageKey("care-name:" + env.account),
     clock = () => env.now?.() ?? new Date();
   let chain: Promise<unknown> = Promise.resolve(), retired = false, published = { content: "", at: 0 },
+    // The feed activities last sent, so an unchanged list isn't sent again on every state change.
+    activitiesSent = "",
     // Moved by erase(): a publish that began before it writes nothing after it.
     epoch = 0,
     // A token request still out. Sign-out waits for it, so the revocation is the last thing the API hears.
@@ -360,6 +389,8 @@ export function createCareWidget(env: CareWidgetEnvironment) {
    * longer is revoked again once it answers.
    */
   async function wipe() {
+    // Sign-out and erase end the activities natively; the next list is sent afresh.
+    activitiesSent = "";
     const pending = issuing, written = configured;
     let saved: Saved = {}, failure: unknown;
     try { saved = await readSaved(); } catch { /* Revoke anyway below: a token may exist. */ }
@@ -419,6 +450,18 @@ export function createCareWidget(env: CareWidgetEnvironment) {
      * `issueWait`) before revoking, so the API never issues a token after it heard the revocation; one that takes longer is
      * revoked again once it answers.
      */
+    /**
+     * After every change to her rows (a feed started, switched or finished here, or a sync): this phone's feed Live
+     * Activities follow (M4). Nothing after sign-out, so a late call can't bring one back.
+     */
+    async activities(state: Pick<DeviceState, "bootstrap">, rows: BabyRecord[], owner: string) {
+      if (!native.nativeCareAvailable || retired || !owner) return;
+      const desired = feedActivities(state, rows, { owner, now: clock(), showChildName: (await env.secret.getItemAsync(nameKey)) === "on" }),
+        sent = JSON.stringify(desired);
+      if (retired || sent === activitiesSent) return;
+      activitiesSent = sent;
+      await native.reconcileFeedActivities(desired).catch(() => { activitiesSent = ""; });
+    },
     /** As soon as the signed-in account is known (opening, offline too): another account's widget state goes. */
     adopt: (owner: string) => {
       const next = chain.catch(() => undefined).then(() => adopt(owner));

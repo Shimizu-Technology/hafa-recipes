@@ -49,7 +49,7 @@ struct BabyCareProvider: TimelineProvider {
         })
       }
       let now = Date(), state = try? store.state(), pending = (try? store.pending()) ?? []
-      let entries = BabyCareTimeline.entryDates(from: now, state: state).map {
+      let entries = BabyCareTimeline.entryDates(from: now, state: state, pending: pending).map {
         BabyCareEntry(date: $0, content: BabyCareTimeline.content(at: $0, state: state, pending: pending))
       }
       completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(BabyCareTimeline.reloadAfter))))
@@ -186,6 +186,29 @@ private struct UndoPanel: View {
       }
       .buttonStyle(.plain)
       .accessibilityLabel(BabyCareWords.spokenUndo(log))
+    }
+  }
+}
+
+/// "Feed stopped" over a big Undo, the same way, after a feed Start, Switch or Stop from here (M4). The tap waits on this
+/// phone meanwhile, so Undo takes it back before anyone else sees it.
+private struct FeedUndoPanel: View {
+  let undo: BabyCareFeedUndo
+
+  var body: some View {
+    VStack(spacing: 8) {
+      Text(BabyCareWords.fed(undo))
+        .font(.headline)
+        .foregroundStyle(BabyCarePalette.text)
+        .multilineTextAlignment(.center)
+        .lineLimit(2)
+        .minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      Button(intent: UndoFeedTapIntent(tapId: undo.tapId)) {
+        ButtonFace(title: "Undo", strong: true)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(BabyCareWords.spokenUndo(undo))
     }
   }
 }
@@ -345,6 +368,8 @@ private struct MediumView: View {
         // Just logged from here: "Wet logged" and Undo, for about ten seconds.
         if let undo = glance.undo {
           UndoPanel(log: undo)
+        } else if let undo = glance.feedUndo {
+          FeedUndoPanel(undo: undo)
         } else {
           Grid(horizontalSpacing: 8, verticalSpacing: 8) {
             GridRow {
@@ -353,7 +378,7 @@ private struct MediumView: View {
             }
             GridRow {
               DiaperButton(type: .both, title: "Both", spoken: "Log a wet and dirty diaper")
-              StartFeedButton()
+              FeedButton(glance: glance)
             }
           }
         }
@@ -409,15 +434,24 @@ private struct DiaperButton: View {
   }
 }
 
-/// Starting a feed from the widget arrives with the feed Live Activity (M4). Until then it opens Today, where the feed
-/// buttons are, so the tap still gets her there in one step.
-private struct StartFeedButton: View {
+/// Start feed (breast, the side to offer next) through the store, with the app closed (M4). While a feed runs, Stop.
+private struct FeedButton: View {
+  let glance: BabyCareGlance
+
   var body: some View {
-    Link(destination: todayURL) {
-      ButtonFace(title: "Start feed", strong: true)
+    if glance.feeding, let record = glance.feedingRecordId {
+      Button(intent: StopFeedIntent(recordId: record)) {
+        ButtonFace(title: "Stop feed", strong: true)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Stop the feed")
+    } else {
+      Button(intent: StartFeedIntent()) {
+        ButtonFace(title: "Start feed", strong: true)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(BabyCareWords.side(glance.nextSide).map { "Start a feed, \($0.lowercased()) side" } ?? "Start a feed")
     }
-    .accessibilityLabel("Start feed")
-    .accessibilityHint("Opens Håfa Baby")
   }
 }
 

@@ -1,0 +1,163 @@
+import ActivityKit
+import AppIntents
+import SwiftUI
+import WidgetKit
+
+/// The feed timer on the Lock Screen and in the Dynamic Island (design ticket M4): the side and a live elapsed time,
+/// Switch and Stop that work with the app closed, Undo for 10 seconds after either (or a Start), and "Still feeding?"
+/// past the app's threshold. No name unless the phone's setting is on. Sand & Cocoa from BabyCarePalette, nothing else.
+struct BabyTimerActivity: Widget {
+  var body: some WidgetConfiguration {
+    ActivityConfiguration(for: BabyTimerAttributes.self) { context in
+      BabyTimerLockScreen(context: context)
+        .activityBackgroundTint(BabyCarePalette.background)
+        .activitySystemActionForegroundColor(BabyCarePalette.text)
+        .widgetURL(timerTodayURL)
+    } dynamicIsland: { context in
+      DynamicIsland {
+        DynamicIslandExpandedRegion(.leading) {
+          Text(context.state.endedAt == nil ? "\(BabyTimerWords.side(context.state.side)) side" : BabyTimerWords.ended(context.state, undoOpen: undoOpen(context)))
+            .font(.headline)
+            .foregroundStyle(BabyCarePalette.accentText)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .accessibilityLabel(BabyTimerWords.spoken(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
+        }
+        DynamicIslandExpandedRegion(.trailing) {
+          TimerText(state: context.state).font(.title2.weight(.semibold))
+        }
+        DynamicIslandExpandedRegion(.bottom) {
+          TimerControls(context: context)
+        }
+      } compactLeading: {
+        Text(String(BabyTimerWords.side(context.state.side).prefix(1)))
+          .font(.headline)
+          .foregroundStyle(BabyCarePalette.accentText)
+          .accessibilityLabel("\(BabyTimerWords.side(context.state.side)) side")
+      } compactTrailing: {
+        TimerText(state: context.state).font(.subheadline.weight(.semibold)).frame(maxWidth: 52)
+      } minimal: {
+        Text(String(BabyTimerWords.side(context.state.side).prefix(1)))
+          .font(.headline)
+          .foregroundStyle(BabyCarePalette.accentText)
+          .accessibilityLabel(BabyTimerWords.spoken(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
+      }
+      .widgetURL(timerTodayURL)
+    }
+  }
+}
+
+/// Opens Today, where the running feed card is, including its "Still feeding?" fix.
+private let timerTodayURL = URL(string: "hafababy://")
+
+/// While a tap's Undo is open the system's stale date is its end, so stale with an Undo means it ran out; stale without
+/// one is the running feed's "Still feeding?".
+private func undoOpen(_ context: ActivityViewContext<BabyTimerAttributes>) -> Bool { context.state.undo != nil && !context.isStale }
+private func stillFeeding(_ context: ActivityViewContext<BabyTimerAttributes>) -> Bool {
+  context.isStale && context.state.undo == nil && context.state.endedAt == nil
+}
+
+/// The elapsed time, counting with no updates while running, and the feed's length once it's ended.
+private struct TimerText: View {
+  let state: BabyTimerAttributes.ContentState
+
+  var body: some View {
+    Group {
+      if let ended = state.endedAt {
+        Text(BabyTimerWords.length(ended.timeIntervalSince(state.startedAt)))
+      } else {
+        Text(timerInterval: state.startedAt...Date.distantFuture, countsDown: false)
+      }
+    }
+    .monospacedDigit()
+    .multilineTextAlignment(.trailing)
+    .foregroundStyle(BabyCarePalette.text)
+    .accessibilityLabel(state.endedAt == nil ? "Elapsed time" : "Feed length")
+  }
+}
+
+private struct BabyTimerLockScreen: View {
+  let context: ActivityViewContext<BabyTimerAttributes>
+
+  var body: some View {
+    let state = context.state, stale = stillFeeding(context), undo = undoOpen(context)
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(BabyTimerWords.headline(state, stale: stale, undoOpen: undo))
+            .font(.headline)
+            .foregroundStyle(BabyCarePalette.text)
+            .lineLimit(2)
+            .minimumScaleFactor(0.7)
+          if let line = stale ? BabyTimerWords.staleHint : state.note ?? (state.endedAt != nil ? BabyTimerWords.sides(state, at: state.endedAt!) : nil) {
+            Text(line)
+              .font(.subheadline)
+              .foregroundStyle(BabyCarePalette.muted)
+              .lineLimit(2)
+              .minimumScaleFactor(0.7)
+          }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(BabyTimerWords.spoken(state, stale: stale, undoOpen: undo, at: .now))
+        Spacer(minLength: 8)
+        TimerText(state: state).font(.title.weight(.semibold))
+      }
+      TimerControls(context: context)
+    }
+    .padding(16)
+  }
+}
+
+/// Switch and Stop: whole-tile buttons at least 44 points tall. For 10 seconds after a tap here, "Feed stopped" and one
+/// big Undo instead. Gone once it's ended or asks "Still feeding?", where the fix is in the app.
+private struct TimerControls: View {
+  let context: ActivityViewContext<BabyTimerAttributes>
+
+  var body: some View {
+    if let undo = context.state.undo, undoOpen(context) {
+      HStack(spacing: 10) {
+        Text(BabyTimerWords.undoLine(undo))
+          .font(.headline)
+          .foregroundStyle(BabyCarePalette.text)
+          .lineLimit(1)
+          .minimumScaleFactor(0.7)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Button(intent: UndoFeedTapIntent(tapId: undo.tapId)) {
+          TimerButtonFace(title: "Undo", strong: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(BabyTimerWords.spokenUndo(undo))
+      }
+    } else if context.state.endedAt == nil && !stillFeeding(context) {
+      HStack(spacing: 10) {
+        Button(intent: SwitchFeedSideIntent(recordId: context.attributes.recordId)) {
+          TimerButtonFace(title: BabyTimerWords.switchTitle(context.state), strong: false)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(BabyTimerWords.switchTitle(context.state))
+        Button(intent: StopFeedIntent(recordId: context.attributes.recordId)) {
+          TimerButtonFace(title: BabyTimerWords.stop, strong: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Stop the feed")
+      }
+    }
+  }
+}
+
+private struct TimerButtonFace: View {
+  let title: String
+  let strong: Bool
+
+  var body: some View {
+    Text(title)
+      .font(.headline)
+      .lineLimit(1)
+      .minimumScaleFactor(0.7)
+      .padding(.horizontal, 8)
+      .foregroundStyle(strong ? BabyCarePalette.onAction : BabyCarePalette.text)
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(strong ? BabyCarePalette.action : BabyCarePalette.tile))
+      .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+  }
+}
