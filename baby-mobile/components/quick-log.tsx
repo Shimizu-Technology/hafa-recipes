@@ -7,7 +7,7 @@ import { pendingRecords } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
-import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, holdLonger, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, finishFeed, startFeed, switchFeed, undoGrace, undoShown, undoWindow } from "@/lib/running-feed";
@@ -445,7 +445,9 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     finger.current = null;
     return left;
   }
-  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> = {}) {
+  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> = {},
+    /** What's only known once the write is done, such as when Undo's time ends. */
+    after?: () => Pick<Saved, "until">) {
     if (writing.current) return;
     writing.current = true;
     const view = views.current, undoLeft = details.undoLeft ?? side();
@@ -458,7 +460,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
         setAt(null);
         setNeedTime(false);
       }
-      const done = { key: ++keys.current, label, undo, ...details, undoLeft };
+      const done = { key: ++keys.current, label, undo, ...details, ...after?.(), undoLeft };
       if (current && done.temperature) setNotice(done);
       if (afterSave) afterSave(done, current); else setSaved(done);
     } catch (e) { toast(messageFor(e)); }
@@ -512,7 +514,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
   const b = useBaby(), toast = useToast(),
     flow = useLogFlow<QuickPanelName>(pastDay, afterSave),
     { when } = flow,
-    save: typeof flow.save = (label, action, details) => flow.save(who ? `${label}, for ${who}` : label, action, details),
+    save: typeof flow.save = (label, action, details, after) => flow.save(who ? `${label}, for ${who}` : label, action, details, after),
     timeZone = b.state.bootstrap!.profile.timezone,
     // A timer started on an older build is still running; it finishes on its own card first.
     legacyTimer = activeTimer(b.state)?.child_id === child.id,
@@ -586,7 +588,15 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
   /** A Switch or Done waits on this phone as long as Undo is offered, however long that is for her. Tapping what saved opens `recordId`. */
   async function heldTap(label: string, action: (hold: number) => Promise<(() => Promise<unknown>) | null>, recordId?: string) {
     const undoLeft = flow.side(), shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
-    return save(label, () => action(shown + undoGrace), { until: Date.now() + shown, recordId, undoLeft });
+    let until = 0;
+    return save(label, async () => {
+      const before = new Set((b.latest?.() ?? b.state).outbox.map((m) => m.id)), undo = await action(shown + undoGrace);
+      if (!undo) return undo;
+      // Undo's time starts once the tap is written, however long that took, and what this tap queued waits that long too.
+      until = Date.now() + shown;
+      await holdLonger(b, (b.latest?.() ?? b.state).outbox.filter((m) => !before.has(m.id)).map((m) => m.id), until + undoGrace);
+      return undo;
+    }, { recordId, undoLeft }, () => ({ until }));
   }
   return { child, rows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, toggle, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
 }

@@ -243,13 +243,29 @@ describe("deleting several logs in one tap", () => {
   });
   it("after a relaunch inside the window, Undo takes back every delete from that tap, and both come back", async () => {
     const b = family();
-    const held = (id: string, record: BabyRecord) => ({ id, generation: 2, type: "delete", record, label: "Milestone", batch: "one", hold_until: new Date(start.getTime() + 4000).toISOString() }) as Mutation;
+    const held = (id: string, record: BabyRecord) => ({ id, generation: 2, type: "delete", record, label: "Milestone", batch: "one", batch_size: 2, hold_until: new Date(start.getTime() + 4000).toISOString() }) as Mutation;
     b.state = { ...b.state, outbox: [held("one", mine), held("two", ours)] };
     await act(async () => { renderer = create(<HeldDeletes />); });
     await act(async () => { await scope.toast.mock.calls[0][1].onPress(); });
     expect(b.state.outbox).toEqual([]);
     expect(pendingRecords(b.state).map((r) => r.id).sort()).toEqual(["a", "b"]);
     expect(pendingRecords(b.state).find((r) => r.id === "a")!.occurred_at).toBe(mine.occurred_at);
+  });
+  it.each([["purged", (outbox: Mutation[]) => outbox.slice(1)], ["sent", (outbox: Mutation[]) => outbox.map((m, at) => (at ? m : { ...m, sent: true }))]] as const)(
+    "after a relaunch, offers no Undo when one of the tap's deletes was %s, since Undo couldn't take them all back", async (_case, change) => {
+      const b = family();
+      const held = (id: string, record: BabyRecord) => ({ id, generation: 2, type: "delete", record, label: "Milestone", batch: "one", batch_size: 2, hold_until: new Date(start.getTime() + 4000).toISOString() }) as Mutation;
+      b.state = { ...b.state, outbox: change([held("one", mine), held("two", ours)]) };
+      await act(async () => { renderer = create(<HeldDeletes />); });
+      expect(scope.toast).not.toHaveBeenCalled();
+    });
+  it("starts Undo's time once the deletes are written, after a slow write, and holds them that long", async () => {
+    const b = family(), commit = b.commit.getMockImplementation()!;
+    b.commit.mockImplementationOnce(async (change) => { vi.setSystemTime(Date.now() + 1000); await commit(change); });
+    await act(async () => { await deleteWithUndo(b as never, scope.toast, [mine, ours], "Milestone"); });
+    const action = scope.toast.mock.calls[0][1];
+    expect(action.until).toBe(start.getTime() + 1000 + 8000);
+    expect(b.state.outbox.map((m) => (m as Extract<Mutation, { type: "delete" }>).hold_until)).toEqual([new Date(action.until + 500).toISOString(), new Date(action.until + 500).toISOString()]);
   });
   it("takes the toast away once any delete from the tap can't be taken back", async () => {
     const b = family();

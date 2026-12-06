@@ -32,7 +32,13 @@ export default function Kicks() {
     // The session the first tap began, from that tap until it's on screen. Taps meanwhile are queued behind its create.
     reserved = useRef<string | null>(null),
     // Sessions finished from here, until Undo opens one again: a second tap on Finish can't queue a second finish Undo would leave behind.
-    finished = useRef(new Set<string>());
+    // Each is marked once it's shown finished, so an undo from the other phone that opens it again lets Finish work again.
+    finished = useRef(new Map<string, boolean>());
+  for (const [id, seen] of finished.current) {
+    const row = rows.find((one) => one.id === id);
+    if (row?.data.end_at) finished.current.set(id, true);
+    else if (seen) finished.current.delete(id);
+  }
   latest.current = { open };
   if (rows.some((row) => row.id === reserved.current)) reserved.current = null;
   /** Each tap is its own durable change, so taps a moment apart and taps on another phone all count. */
@@ -56,7 +62,7 @@ export default function Kicks() {
   /** Finished by mistake? Undo takes the finish back and the count carries on, on both phones. */
   const finish = (session: BabyRecord) => {
     if (finished.current.has(session.id)) return;
-    finished.current.add(session.id);
+    finished.current.set(session.id, false);
     run(async () => {
       let action: string;
       try { action = await queueSessionAction(b, session.id, { action: "finish", at: new Date().toISOString() }); }
