@@ -209,6 +209,11 @@ describe("Håfa Baby care widget target", () => {
     expect(timer).not.toContain('"Elapsed time"');
     expect(timer).toMatch(/BabyTimerWords\.length[\s\S]*accessibilityLabel\(BabyTimerWords\.spokenLength/);
     expect(timer.match(/accessibilityLabel/g)).toHaveLength(1);
+    // The card and its ink come from one fixed set per scheme: a dynamic colour can resolve to the other scheme than the
+    // background tint on the Lock Screen (light ink on a light card, found on iOS 26.5).
+    expect(activity).not.toMatch(/BabyCarePalette\.(background|text|muted|action|onAction|tile|accentText)\b/);
+    expect(activity).toContain("BabyCarePalette.ink(scheme)");
+    expect(activity).toContain("BabyCarePalette.ink(.dark)");
   });
   it("sets the extension-only condition on the widget target and copies every shared source", () => {
     expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);

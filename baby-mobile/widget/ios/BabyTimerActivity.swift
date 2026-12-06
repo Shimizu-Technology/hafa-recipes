@@ -12,28 +12,30 @@ struct BabyTimerActivity: Widget {
       BabyTimerLockScreen(context: context)
         .widgetURL(timerTodayURL)
     } dynamicIsland: { context in
-      DynamicIsland {
+      // The Island is always black: the dark set, whatever the phone's appearance.
+      let ink = BabyCarePalette.ink(.dark)
+      return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
           Text(context.state.endedAt == nil ? "\(BabyTimerWords.side(context.state.side)) side" : BabyTimerWords.ended(context.state, undoOpen: undoOpen(context)))
             .font(.headline)
-            .foregroundStyle(BabyCarePalette.accentText)
+            .foregroundStyle(ink.accentText)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .accessibilityLabel(BabyTimerWords.spoken(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
         }
         DynamicIslandExpandedRegion(.trailing) {
-          TimerText(state: context.state).font(.title2.weight(.semibold))
+          TimerText(state: context.state, ink: ink).font(.title2.weight(.semibold))
         }
         DynamicIslandExpandedRegion(.bottom) {
-          TimerControls(context: context)
+          TimerControls(context: context, ink: ink)
         }
       } compactLeading: {
         Text(String(BabyTimerWords.side(context.state.side).prefix(1)))
           .font(.headline)
-          .foregroundStyle(BabyCarePalette.accentText)
+          .foregroundStyle(ink.accentText)
           .accessibilityLabel("\(BabyTimerWords.side(context.state.side)) side")
       } compactTrailing: {
-        TimerText(state: context.state)
+        TimerText(state: context.state, ink: ink)
           .font(.subheadline.weight(.semibold))
           .lineLimit(1)
           .minimumScaleFactor(0.7)
@@ -41,7 +43,7 @@ struct BabyTimerActivity: Widget {
       } minimal: {
         Text(String(BabyTimerWords.side(context.state.side).prefix(1)))
           .font(.headline)
-          .foregroundStyle(BabyCarePalette.accentText)
+          .foregroundStyle(ink.accentText)
           .accessibilityLabel(BabyTimerWords.spoken(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
       }
       .widgetURL(timerTodayURL)
@@ -63,6 +65,7 @@ private func stillFeeding(_ context: ActivityViewContext<BabyTimerAttributes>) -
 /// running timer itself (a label would replace the time); the ended length is spoken as "Feed length, 14 minutes".
 private struct TimerText: View {
   let state: BabyTimerAttributes.ContentState
+  let ink: BabyCarePalette.Ink
 
   var body: some View {
     Group {
@@ -75,29 +78,30 @@ private struct TimerText: View {
     }
     .monospacedDigit()
     .multilineTextAlignment(.trailing)
-    .foregroundStyle(BabyCarePalette.text)
+    .foregroundStyle(ink.text)
   }
 }
 
 private struct BabyTimerLockScreen: View {
   let context: ActivityViewContext<BabyTimerAttributes>
-  /// The Lock Screen's scheme (usually dark): the card's sand follows it, so the ink is always readable on it.
+  /// The Lock Screen's scheme (usually dark). The card and all its ink come from this one scheme's set, so they never
+  /// disagree.
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
-    let state = context.state, stale = stillFeeding(context), undo = undoOpen(context)
+    let state = context.state, stale = stillFeeding(context), undo = undoOpen(context), ink = BabyCarePalette.ink(scheme)
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .firstTextBaseline) {
         VStack(alignment: .leading, spacing: 2) {
           Text(BabyTimerWords.headline(state, stale: stale, undoOpen: undo))
             .font(.headline)
-            .foregroundStyle(BabyCarePalette.text)
+            .foregroundStyle(ink.text)
             .lineLimit(2)
             .minimumScaleFactor(0.7)
           if let line = stale ? BabyTimerWords.staleHint : state.note ?? (state.endedAt != nil ? BabyTimerWords.sides(state, at: state.endedAt!) : nil) {
             Text(line)
               .font(.subheadline)
-              .foregroundStyle(BabyCarePalette.muted)
+              .foregroundStyle(ink.muted)
               .lineLimit(2)
               .minimumScaleFactor(0.7)
           }
@@ -105,13 +109,13 @@ private struct BabyTimerLockScreen: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(BabyTimerWords.spoken(state, stale: stale, undoOpen: undo, at: .now))
         Spacer(minLength: 8)
-        TimerText(state: state).font(.title.weight(.semibold))
+        TimerText(state: state, ink: ink).font(.title.weight(.semibold))
       }
-      TimerControls(context: context)
+      TimerControls(context: context, ink: ink)
     }
     .padding(16)
-    .activityBackgroundTint(BabyCarePalette.background(scheme))
-    .activitySystemActionForegroundColor(BabyCarePalette.text(scheme))
+    .activityBackgroundTint(ink.background)
+    .activitySystemActionForegroundColor(ink.text)
   }
 }
 
@@ -121,18 +125,19 @@ private struct BabyTimerLockScreen: View {
 /// the app.
 private struct TimerControls: View {
   let context: ActivityViewContext<BabyTimerAttributes>
+  let ink: BabyCarePalette.Ink
 
   var body: some View {
     if let undo = context.state.undo, undoOpen(context) {
       HStack(spacing: 10) {
         Button(intent: UndoFeedTapIntent(tapId: undo.tapId)) {
-          TimerButtonFace(title: "Undo", strong: true)
+          TimerButtonFace(title: "Undo", strong: true, ink: ink)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(BabyTimerWords.spokenUndo(undo))
         Text(BabyTimerWords.undoLine(undo) ?? "")
           .font(.headline)
-          .foregroundStyle(BabyCarePalette.text)
+          .foregroundStyle(ink.text)
           .lineLimit(1)
           .minimumScaleFactor(0.7)
           .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -141,12 +146,12 @@ private struct TimerControls: View {
     } else if context.state.endedAt == nil && !stillFeeding(context) {
       HStack(spacing: 10) {
         Button(intent: SwitchFeedSideIntent(recordId: context.attributes.recordId)) {
-          TimerButtonFace(title: BabyTimerWords.switchTitle(context.state), strong: false)
+          TimerButtonFace(title: BabyTimerWords.switchTitle(context.state), strong: false, ink: ink)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(BabyTimerWords.switchTitle(context.state))
         Button(intent: StopFeedIntent(recordId: context.attributes.recordId)) {
-          TimerButtonFace(title: BabyTimerWords.stop, strong: true)
+          TimerButtonFace(title: BabyTimerWords.stop, strong: true, ink: ink)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Stop the feed")
@@ -158,6 +163,7 @@ private struct TimerControls: View {
 private struct TimerButtonFace: View {
   let title: String
   let strong: Bool
+  let ink: BabyCarePalette.Ink
 
   var body: some View {
     Text(title)
@@ -165,9 +171,9 @@ private struct TimerButtonFace: View {
       .lineLimit(1)
       .minimumScaleFactor(0.7)
       .padding(.horizontal, 8)
-      .foregroundStyle(strong ? BabyCarePalette.onAction : BabyCarePalette.text)
+      .foregroundStyle(strong ? ink.onAction : ink.text)
       .frame(maxWidth: .infinity, minHeight: 44)
-      .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(strong ? BabyCarePalette.action : BabyCarePalette.tile))
+      .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(strong ? ink.action : ink.tile))
       .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 }
