@@ -801,3 +801,16 @@ covers its exact `ws` 8.21.0 pin, which remains pinned upstream.
 
 The iOS and Android Hermes source-map check rejects both `glob` and `minimatch`.
 These exceptions use the existing expiry. Reviewed lock SHA-256: `529ffa46dbef4f0688f91314d6e9d53c3a9ea44cb2d35e23289bced5c4a2895b`.
+
+### glob:1251594 (2026-12-06)
+
+[`glob:1251594`](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g), moderate: an absolute `ignore` pattern is silently
+bypassed when the `root` or `cwd` path contains braces. It affects `glob` 14.0.5 and earlier. The only installed copies
+are the three already reviewed under `glob:1250742` and `glob:1250818`: the Apple Watch target plugin's `glob` 10.5.0
+and its nested Expo config and config-plugins copies of 13.0.7. Their ranges can't install a fixed release, and npm
+reports no fix. They expand developer-controlled project paths and build-configuration globs during Expo prebuild,
+and the iOS and Android Hermes source-map check already rejects `glob`, so it isn't in the native bundles.
+
+Accepted under the existing 2027-01-15 deadline, with no lock change. The reviewed lock SHA-256 is unchanged:
+`529ffa46dbef4f0688f91314d6e9d53c3a9ea44cb2d35e23289bced5c4a2895b`.
+
