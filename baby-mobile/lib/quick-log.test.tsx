@@ -812,11 +812,11 @@ it("drops a half-written note when the entry itself is undone, and doesn't bring
 it("keeps a one-word tile label whole, and lets a longer one wrap between its words", async () => {
   setup();
   const tile = (id: string, label: string) => ({ id, label, icon: "thermometer-outline", opens: "/more" }) as unknown as Tracker;
-  await act(async () => { renderer = create(<QuickLog child={child} rows={[]} now={new Date()} tiles={[tile("temperature", "Temperature"), tile("vitamins", "Vitamins & medicine")]} />); });
+  await act(async () => { renderer = create(<QuickLog child={child} rows={[]} now={new Date()} tiles={[tile("temperature", "Temperature"), tile("vitamins", "My vitamins & medicine")]} />); });
   const text = (label: string) => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.children === label)[0].props;
   expect(text("Temperature")).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
-  expect(text("Vitamins & medicine").numberOfLines).toBeUndefined();
-  expect(text("Vitamins & medicine").adjustsFontSizeToFit).toBe(false);
+  expect(text("My vitamins & medicine").numberOfLines).toBeUndefined();
+  expect(text("My vitamins & medicine").adjustsFontSizeToFit).toBe(false);
 });
 
 it("gives each tile its own row at the largest text sizes, so no word breaks in half", async () => {

@@ -74,9 +74,11 @@ export function AccountButton() {
   </PressTarget>;
 }
 
-/** A screen's contextual action, then the account circle; Add lives in the tab bar. */
+/** Help on every tab, then a screen's contextual action, then the account circle; Add lives in the tab bar. */
 export function TabActions({ action }: { action?: ViewProps["children"] }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+    {/* One tap to 911 and the numbers to call from any tab, half asleep or mid-contraction. */}
+    <HeaderIconButton icon="medkit-outline" label="Help" onPress={() => router.push("/help")} />
     {action}
     <AccountButton />
   </View>;

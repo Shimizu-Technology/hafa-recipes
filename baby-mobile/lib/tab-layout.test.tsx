@@ -85,7 +85,7 @@ it("gives every tab and the centre Add a target of at least 44×44 around the sm
 
 it("opens the Add sheet from the centre and describes what it offers", async () => {
   await mount();
-  expect(targets()[2].props.accessibilityHint).toBe("Save a video or link, write in your journal, keep a doctor question, or make a list");
+  expect(targets()[2].props.accessibilityHint).toBe("Log a feed, diaper, sleep or medicine, or save a video, journal entry, doctor question or list");
   await act(async () => targets()[2].props.onPress());
   expect(mock.push).toHaveBeenCalledWith("/add");
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { View } from "react-native";
+import { View, useWindowDimensions } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { sourceTitle } from "@/lib/source-title";
@@ -18,7 +18,7 @@ import { ImportUpdates } from "@/components/import-updates";
 import { OrganizeWaiting } from "../../../components/organize-waiting";
 import { HeaderSearch } from "@/components/header-search";
 import { Swell } from "@/components/motion";
-import { HeaderPill, TabActions, headerActions } from "@/components/tab-stack";
+import { HeaderIconButton, HeaderPill, TabActions, headerActions } from "@/components/tab-stack";
 import { Disclosure } from "@/components/disclosure";
 import { SuggestionLine } from "@/components/tips";
 import { byStart, profileToday, timingChild, timingContext } from "@/lib/timing";
@@ -29,6 +29,8 @@ import { acceptMessage, acceptSuggestions, createsCategory, decidable, decisionE
 
 export default function Library() {
   const b = useBaby();
+  // At the largest text the pill becomes an icon, as on Ask, so Help, Select and the account fit beside the title on an SE.
+  const large = useWindowDimensions().fontScale >= 1.5;
   const [q, setQ] = useState(""), [view, setView] = useState("all"), [collection, setCollection] = useState("");
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
   const [organizing, setOrganizing] = useState(false), [error, setError] = useState("");
@@ -133,8 +135,11 @@ export default function Library() {
       {lastChange.added.length > 0 && <Button secondary title="Undo category change" busy={undoing} onPress={() => void undoCategory()} />}
       <Button variant="ghost" title="Dismiss confirmation" disabled={undoing} onPress={() => setLastChange(null)} />
     </Card></Swell> : undefined}>
-    <Stack.Screen options={headerActions(<TabActions action={<HeaderPill title={selecting ? "Cancel" : "Select"}
-      disabled={listingCategories || !history.rows.length} onPress={() => { setSelecting(!selecting); setSelected([]); }} />} />)} />
+    <Stack.Screen options={headerActions(<TabActions action={large
+      ? <HeaderIconButton icon={selecting ? "close" : "checkmark-circle-outline"} label={selecting ? "Cancel" : "Select"}
+        disabled={listingCategories || !history.rows.length} onPress={() => { setSelecting(!selecting); setSelected([]); }} />
+      : <HeaderPill title={selecting ? "Cancel" : "Select"}
+        disabled={listingCategories || !history.rows.length} onPress={() => { setSelecting(!selecting); setSelected([]); }} />} />)} />
     <HeaderSearch value={q} onChange={setQ} placeholder="Search saved posts" />
     <SyncStatus />
     <ChildFilter scroll />

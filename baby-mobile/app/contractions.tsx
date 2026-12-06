@@ -122,12 +122,6 @@ export default function Contractions() {
       {session.length ? <Grouped separatorInset={16}>{withGaps(session).slice(0, 30).map(listed)}</Grouped>
         : <Copy kind="small" tone="muted">Tap Start when one begins, and Stop when it ends.</Copy>}
     </View>
-    {older.length > 0 && <Section title="Earlier">
-      {older.map((one) => <View key={one[0].id} style={{ gap: 8 }}>
-        <Copy numeric kind="small" tone="muted">{`Timing began ${friendlyTime(one[one.length - 1].occurred_at, minute, timeZone)}`}</Copy>
-        <Grouped separatorInset={16}>{withGaps(one).map(listed)}</Grouped>
-      </View>)}
-    </Section>}
     <DoctorNote childId={childId} voice={family.voice} />
     <CallSheetCard sheet={sheet} delivery={callLines(b.state.bootstrap, today).find((line) => line.key === "delivery")} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
@@ -140,6 +134,13 @@ export default function Contractions() {
     <MedicalSource source="ACOG, when labor begins" url={contractionSourceUrl} />
     <MedicalSource source="ACOG, preterm labor" url={pretermSourceUrl} />
     <MedicalSource source="MedlinePlus, preterm labor" url={medlinePretermSourceUrl} />
+    {/* Past sessions last: the call sheet, the call button and when to call come first. */}
+    {older.length > 0 && <Section title="Earlier">
+      {older.map((one) => <View key={one[0].id} style={{ gap: 8 }}>
+        <Copy numeric kind="small" tone="muted">{`Timing began ${friendlyTime(one[one.length - 1].occurred_at, minute, timeZone)}`}</Copy>
+        <Grouped separatorInset={16}>{withGaps(one).map(listed)}</Grouped>
+      </View>)}
+    </Section>}
     <HealthNote />
   </Screen>;
 }
