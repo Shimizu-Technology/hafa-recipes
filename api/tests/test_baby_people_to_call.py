@@ -132,10 +132,28 @@ def test_same_named_entries_both_follow_an_older_rename():
     (people({"id": "a", "phone": "soon"}), "a number that can't be dialled"),
     (people({"id": "a", "name": "A", "note": "line\nbreak"}), "a note with a line break"),
     (people({"id": "a b", "name": "A"}), "an id with a space"),
+    (people({"id": "a", "name": "GMH", "delivery": True}, {"id": "b", "name": "Naval", "delivery": True}), "two delivery places"),
+    (people({"id": "a", "name": "GMH", "delivery": "yes"}), "a non-boolean delivery marker"),
 ])
 def test_a_list_is_checked(listed, why):
     with pytest.raises(ValidationError):
         PeopleToCall.model_validate(listed)
+
+
+def test_one_entry_can_be_marked_or_unmarked_as_the_delivery_place():
+    marked = PeopleToCall.model_validate(people({"id": "gmh", "name": "Guam Memorial", "call": False, "delivery": True},
+                                                {"id": "ob", "name": "Dr. Sheih", "call": True}))
+    dumped = marked.model_dump(mode="json")
+    saved = relisted({}, dumped["entries"], dumped["call_sheet"])
+    assert saved["people"]["entries"] == [
+        {"id": "gmh", "name": "Guam Memorial", "call": False, "delivery": True},
+        {"id": "ob", "name": "Dr. Sheih", "call": True},
+    ]
+    # Unmarking a legacy delivery entry stores delivery=False while preserving its role for older builds.
+    unmarked = PeopleToCall.model_validate(people({**HOSPITAL, "delivery": False}))
+    dumped_unmarked = unmarked.model_dump(mode="json")
+    saved_legacy = relisted({"delivery": GMH}, dumped_unmarked["entries"], dumped_unmarked["call_sheet"])
+    assert saved_legacy["people"]["entries"] == [{**HOSPITAL, "delivery": False, "role": "delivery"}]
 
 
 def test_a_list_is_sent_on_its_own():
@@ -362,3 +380,24 @@ async def test_her_own_list_saves_and_keeps_her_profile_readable(baby_api):
     refused = await c.patch(CHANGE, headers=shared.GEN, json={"space_id": None, "expected_epoch": None, "expected_revision": 1,
                                                                 "people": people(CLINIC), "delivery": GMH})
     assert refused.status_code == 422
+
+
+@needs_database
+@FAMILY_RECORD
+async def test_family_can_mark_one_delivery_place_with_name_only_and_unmark_legacy_entry(baby_api, family):
+    kami, leon = await both_parents(baby_api, family)
+    # Fresh family marks a name-only hospital (no phone, no call button).
+    gmh = {"id": "gmh", "name": "Guam Memorial", "call": False, "delivery": True}
+    ob = {"id": "ob", "name": "Dr. Sheih", "phone": "671-555-0100", "call": True}
+    saved = await change(baby_api, kami, 0, family, people=people(ob, gmh, sheet=["ob"]))
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["people"]["entries"] == [ob, gmh]
+    seen = (await state(baby_api, "other"))["care_contacts"]["people"]["entries"]
+    assert seen == [ob, gmh]
+    # Marking two entries as delivery place is rejected.
+    two = await change(baby_api, leon, 1, family, people=people({**ob, "delivery": True}, gmh, sheet=["ob"]))
+    assert two.status_code == 422 and (await family_row(baby_api, family)).contacts_revision == 1
+    # Unmarking clears the marker cleanly.
+    unmarked = await change(baby_api, leon, 1, family, people=people(ob, {"id": "gmh", "name": "Guam Memorial", "call": False}, sheet=["ob"]))
+    assert unmarked.status_code == 200, unmarked.text
+    assert "delivery" not in unmarked.json()["people"]["entries"][1]

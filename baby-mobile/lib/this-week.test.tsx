@@ -47,13 +47,25 @@ describe("before the birth", () => {
     expect(todoDone(todo, listed, { details: { doctor: { name: "Dr. Lee", phone: "call her" } } } as Child)).toBe(false);
     expect(todoDone(todo, null, { details: { doctor: { phone: "671-555-0102" } } } as Child)).toBe(true);
   });
-  it("counts where she delivers done once the list has its entry by name, with or without a number", () => {
+  it("counts where she delivers done once a marked entry has a name, with or without a number, and counts the legacy entry", () => {
     const care = (entries: object[]) => ({ contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people: { entries, call_sheet: [] } } }) as never,
       todo = { id: "delivery", label: "", link: "delivery" } as const, child = {} as Child;
+    // Legacy migrated entry counts as marked when named, unless explicitly unmarked.
     expect(todoDone(todo, care([{ id: "delivery", name: "Guam Memorial", call: false, role: "delivery" }]), child)).toBe(true);
+    expect(todoDone(todo, care([{ id: "delivery", name: "Guam Memorial", call: false, role: "delivery", delivery: false }]), child)).toBe(false);
     expect(todoDone(todo, care([{ id: "delivery", phone: "671-555-0103", call: true, role: "delivery" }]), child)).toBe(false);
-    expect(todoDone(todo, care([{ id: "g", name: "Guam Memorial", call: false }]), child)).toBe(false);
+    // Freshly added entry marked as "Where we'll deliver" completes with a name alone (no phone required).
+    expect(todoDone(todo, care([{ id: "g", name: "Guam Memorial", call: false, delivery: true }]), child)).toBe(true);
+    expect(todoDone(todo, care([{ id: "g", phone: "671-555-0103", call: true, delivery: true }]), child)).toBe(false);
+    // Unmarked entries never complete it.
+    expect(todoDone(todo, care([{ id: "g", name: "Guam Memorial", phone: "671-555-0103", call: true }]), child)).toBe(false);
     expect(todoDone(todo, care([]), child)).toBe(false);
+  });
+  it("aligns the delivery task wording with name-only completion (no phone required)", () => {
+    const deliveryTodo = (voice: Parameters<typeof weekPlan>[1]) => weekPlan(36, voice)!.prepare.find((t) => t.id === "delivery")!.label;
+    expect(deliveryTodo("mine")).toBe("Save where you’ll deliver");
+    expect(deliveryTodo({ name: "Kami" })).toBe("Save where Kami will deliver");
+    expect(deliveryTodo("neutral")).toBe("Save where the baby will be born");
   });
 });
 
@@ -123,7 +135,8 @@ describe("on Today", () => {
     const titles = () => all("Row").map((row) => row.props.title).join(" | ");
     expect(titles()).toContain("Finish packing the bag");
     expect(titles()).toContain("Ask Kami’s provider when to call or come in once contractions start");
-    expect(titles()).toContain("Save where Kami will deliver, and their number");
+    expect(titles()).toContain("Save where Kami will deliver");
+    expect(titles()).not.toContain("and their number");
     expect(words()).toContain("A few weeks before Kami’s due date, Kami’s provider checks for group B strep. You can ask when it is.");
     expect(`${titles()} ${words().join(" ")}`).not.toMatch(/\byour (bag|provider|due date|next visit)|where you/);
     await act(async () => renderer!.unmount());

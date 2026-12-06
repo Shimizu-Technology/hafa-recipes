@@ -32,6 +32,8 @@ export interface Person {
   phone?: string | null;
   note?: string | null;
   call: boolean;
+  /** Marked as "Where we'll deliver" (one at a time). Explicitly false unmarks a migrated legacy delivery entry. */
+  delivery?: boolean;
   role?: PersonRole | null;
 }
 /** The people to call, in order, and which of them the contraction call sheet shows, in its order. */
@@ -758,6 +760,8 @@ export interface DeviceState {
   leftFamilies?: Record<string, number>;
   /** The people to call as she's changing them and hasn't saved, with the record and list she started from. */
   peopleDraft?: import("./contacts").PeopleDraft;
+  /** Unfinished edits to each baby's doctor from People to call, by child id, stamped with the space they were typed for. */
+  doctorDrafts?: Record<string, import("./contacts").DoctorDraft>;
   imports: ImportJob[];
   /** "Organize everything waiting", while it runs and until she dismisses what it did. */
   organizeRun?: import("./organize-waiting").OrganizeRun;
