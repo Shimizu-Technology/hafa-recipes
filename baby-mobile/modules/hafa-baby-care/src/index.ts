@@ -37,7 +37,7 @@ const bridge = requireOptionalNativeModule<{
   sessionState(): CareSessionState;
   pendingTaps(owner: string): PendingCareTap[];
   flushPending(owner: string): Promise<CareFlushResult>;
-  reconcileFeedActivities(desired: string): Promise<void>;
+  reconcileFeedActivities(desired: string): Promise<boolean>;
   feedTaps(): { record_id: string; action: string; queued: boolean }[];
   evictForeign(owner: string): boolean;
   purgeSpace(spaceId: string, keepGeneration: number | null, owner: string): number;
@@ -99,9 +99,12 @@ export interface FeedActivities {
   feeds: FeedActivity[];
   known: string[];
 }
-/** Starts, updates or ends this phone's feed Live Activities to match. Nothing without the native module or with them off. */
-export async function reconcileFeedActivities(desired: FeedActivities): Promise<void> {
-  await bridge?.reconcileFeedActivities(JSON.stringify(desired));
+/**
+ * Starts, updates or ends this phone's feed Live Activities to match. False when a card it asked for couldn't start
+ * (Live Activities off, or the app not in front), so the caller sends the list again next time. True without the module.
+ */
+export async function reconcileFeedActivities(desired: FeedActivities): Promise<boolean> {
+  return bridge ? bridge.reconcileFeedActivities(JSON.stringify(desired)) : true;
 }
 /**
  * A Stop from the widget or Lock Screen for this feed that's queued here or the API took moments ago, which the app's

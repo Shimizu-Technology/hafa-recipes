@@ -214,6 +214,9 @@ export function createCareWidget(env: CareWidgetEnvironment) {
   let chain: Promise<unknown> = Promise.resolve(), retired = false, published = { content: "", at: 0 },
     // The feed activities last sent, so an unchanged list isn't sent again on every state change.
     activitiesSent = "",
+    // The Live Activities' own queue, one reconcile at a time: never behind the publish chain, whose token request can
+    // take up to 45 s, so a feed started during a renewal gets its card before she locks the phone.
+    activityChain: Promise<unknown> = Promise.resolve(),
     // Moved by erase(): a publish that began before it writes nothing after it.
     epoch = 0,
     // A token request still out. Sign-out waits for it, so the revocation is the last thing the API hears.
@@ -443,22 +446,24 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     },
     /**
      * After every change to her rows (a feed started, switched or finished here, or a sync): this phone's feed Live
-     * Activities follow (M4). In the publish chain, one at a time, and taken at the epoch it was asked in: nothing after
-     * sign-out or an erase, checked again after each wait, so a late call can't bring one back.
+     * Activities follow (M4). One at a time on their own queue, and taken at the epoch it was asked in: nothing after
+     * sign-out or an erase, checked again after each wait, so a late call can't bring one back. A card the system
+     * wouldn't start (the app not in front, say) is asked for again on the next call.
      */
     activities(state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) {
       if (!native.nativeCareAvailable || retired || !owner) return Promise.resolve();
       const at = epoch, live = () => !retired && epoch === at;
-      const next = chain.catch(() => undefined).then(async () => {
+      const next = activityChain.catch(() => undefined).then(async () => {
         if (!live()) return;
         const showChildName = (await env.secret.getItemAsync(nameKey)) === "on";
         if (!live()) return;
         const desired = feedActivities(state, rows, { owner, now: clock(), showChildName }), sent = JSON.stringify(desired);
         if (sent === activitiesSent) return;
         activitiesSent = sent;
-        await native.reconcileFeedActivities(desired).catch(() => { activitiesSent = ""; });
+        const started = await native.reconcileFeedActivities(desired).catch(() => false);
+        if (!started && activitiesSent === sent) activitiesSent = "";
       });
-      chain = next;
+      activityChain = next;
       return next.catch(() => undefined);
     },
     /** A Stop from the widget or Lock Screen for this feed, queued or just sent: the app's Done and Switch check it. */

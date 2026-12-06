@@ -75,9 +75,9 @@ public final class HafaBabyCareModule: Module {
     // The feeds this phone started that are running, from the app's rows after every change: activities start, update
     // or end to match. A feed with a tap from here the app's rows don't have yet (held for Undo, unsent, or sent moments
     // ago) keeps its activity as this phone drew it.
-    AsyncFunction("reconcileFeedActivities") { (desired: String) async in
-      let taps = (try? BabyCareStore.shared.feedTaps()) ?? []
-      await BabyTimerActivities.reconcile(BabyTimerDesired.decode(Data(desired.utf8)), taps: taps)
+    // True when every card it asked for started; false asks the app to send the list again next time.
+    AsyncFunction("reconcileFeedActivities") { (desired: String) async -> Bool in
+      await BabyTimerActivities.reconcile(BabyTimerDesired.decode(Data(desired.utf8)))
     }
     // The signed-in session's feed taps from the widget and Lock Screen: queued, or sent in the last few minutes. The
     // app's Done and Switch check them, so a feed stopped from the Lock Screen isn't finished twice.

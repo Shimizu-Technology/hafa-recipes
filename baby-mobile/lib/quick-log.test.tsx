@@ -909,6 +909,14 @@ describe("a timer from an older build", () => {
     expect(pendingRecords(b.state).find((row) => row.id === theirs.id)?.data.state).toBe("running");
     expect(b.state.feedTimer).toBeUndefined();
   });
+  it("doesn't finish the record it names when the Lock Screen already stopped it", async () => {
+    const b = setup(), started = feedWrite("baby", "right", new Date(start.getTime() + 60_000)), named = { ...timer(), record_id: started.id };
+    b.state = { ...b.state, feedTimer: named, outbox: [{ id: "create", generation: 2, type: "save", record: started, files: [] }] };
+    const stopped = Object.assign(b, { careStopped: (id: string) => id === started.id });
+    await expect(finishTimer(stopped as never, named, new Date(start.getTime() + 300_000))).rejects.toThrow(stoppedOutsideApp);
+    expect(feedActions()).toEqual([]);
+    expect(b.state.feedTimer).toEqual(named);
+  });
   it("finishes against the record it names, never a second log", async () => {
     const b = setup(), started = feedWrite("baby", "right", new Date(start.getTime() + 60_000)), named = { ...timer(), record_id: started.id };
     b.state = { ...b.state, feedTimer: named, outbox: [{ id: "create", generation: 2, type: "save", record: started, files: [] }] };

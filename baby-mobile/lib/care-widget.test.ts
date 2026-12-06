@@ -94,7 +94,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
     flushCareTaps: vi.fn(async (_owner: string) => { calls.push("flush"); return null; }),
     // As the Swift store: another account's session, queue and taps go; this account's stay.
     feedStoppedOutsideApp: vi.fn((recordId: string) => recordId === "stopped-on-lock-screen"),
-    reconcileFeedActivities: vi.fn(async (desired: FeedActivities) => { calls.push(`activities ${desired.feeds.map((one) => one.record_id).join(",")}`); }),
+    reconcileFeedActivities: vi.fn(async (desired: FeedActivities) => { calls.push(`activities ${desired.feeds.map((one) => one.record_id).join(",")}`); return true; }),
     evictForeignCare: vi.fn((owner: string) => {
       let evicted = false;
       const held = identity();
@@ -516,19 +516,35 @@ describe("the feed Live Activity (M4)", () => {
       expect(native.reconcileFeedActivities, end).not.toHaveBeenCalled();
     }
   });
-  it("takes turns with the publish chain, one at a time", async () => {
+  it("runs one at a time on its own queue, never behind a slow token request in the publish chain", async () => {
     const { native, calls } = fakeNative({ session: liveSession(binding) });
-    let release!: () => void;
-    const gate = new Promise<void>((done) => { release = done; });
-    const { widget } = fixture(native);
-    native.reconcileFeedActivities.mockImplementationOnce(async () => { calls.push("activities first"); await gate; calls.push("first done"); });
-    const first = widget.activities(state(), [...rows, mineRunning("leon")], "leon");
-    const second = widget.activities(state(), rows, "leon");
+    let releaseIssue!: () => void, releaseFirst!: () => void;
+    const issuing = new Promise<void>((done) => { releaseIssue = done; }), first = new Promise<void>((done) => { releaseFirst = done; });
+    const { widget } = fixture(native, { issue: async (_installation, to) => { await issuing; return issued(to); } });
+    // A publish that has to issue a token, and waits on it.
+    const publishing = widget.publish(state(), rows, "leon", alive, now);
+    native.reconcileFeedActivities.mockImplementationOnce(async () => { calls.push("activities first"); await first; calls.push("first done"); return true; });
+    const one = widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    const two = widget.activities(state(), rows, "leon");
     await new Promise((done) => setTimeout(done, 0));
+    // The card goes while the token is still out, and the second waits for the first.
     expect(calls.filter((call) => call.startsWith("activities") || call === "first done")).toEqual(["activities first"]);
-    release();
-    await Promise.all([first, second]);
+    releaseFirst();
+    await Promise.all([one, two]);
     expect(calls.filter((call) => call.startsWith("activities") || call === "first done")).toEqual(["activities first", "first done", "activities "]);
+    releaseIssue();
+    await publishing;
+  });
+  it("asks again for a card the system wouldn't start", async () => {
+    const { native } = fakeNative({ session: liveSession(binding) });
+    const { widget } = fixture(native);
+    native.reconcileFeedActivities.mockImplementationOnce(async () => false);
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(2);
+    // Started that time: the same list isn't sent a third time.
+    await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
+    expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(2);
   });
   it("sends the cards again after the name setting changes", async () => {
     const { native } = fakeNative({ session: liveSession(binding) });

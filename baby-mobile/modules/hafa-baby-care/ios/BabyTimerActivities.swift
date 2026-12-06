@@ -90,16 +90,22 @@ enum BabyTimerActivities {
   }
 
   /// The app's view of which feeds this phone started are running, applied: see BabyTimerPlan. Records with a tap from
-  /// here the app's rows don't have yet stay as this phone drew it.
-  static func reconcile(_ desired: (feeds: [String: BabyTimerWanted], known: Set<String>), taps: [BabyTimerTap]) async {
+  /// here the app's rows don't have yet stay as this phone drew it. The taps are read here, on the actor, with the
+  /// activities: read before it, an intent landing in between would have its Undo card overwritten or its new card ended.
+  /// False when a start was refused (Live Activities off, or the app in the background), so the app tries again.
+  @discardableResult
+  static func reconcile(_ desired: (feeds: [String: BabyTimerWanted], known: Set<String>), store: BabyCareStore = .shared) async -> Bool {
+    let taps = (try? store.feedTaps()) ?? []
     let current = Dictionary(live().map { ($0.attributes.recordId, $0.content.state) }, uniquingKeysWith: { first, _ in first })
     let keep = BabyTimerPlan.held(taps: taps, feeds: desired.feeds, known: desired.known)
+    var started = true
     for step in BabyTimerPlan.plan(current: current, feeds: desired.feeds, keep: keep) {
       switch step {
-      case .start(let attributes, let state): await start(attributes, state)
+      case .start(let attributes, let state): if !(await start(attributes, state)) { started = false }
       case .update(let record, let state): await update(record, state)
       case .end(let record): await end(record)
       }
     }
+    return started
   }
 }

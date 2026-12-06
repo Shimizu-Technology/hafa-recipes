@@ -195,11 +195,16 @@ describe("Håfa Baby care widget target", () => {
   it("never puts Undo under the finger that just tapped, and lets VoiceOver read the running timer", () => {
     const activity = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8"), widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
     const section = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-    // Lock Screen and Island: Stop is the right half, so Undo takes the left half (first in the row) and the right is words.
+    // Lock Screen and Island: Undo goes on the half the tap wasn't on. A Switch (left half) puts it on the right, after
+    // the words; a Stop (right half) or a Start puts it on the left, before them. The rule itself is in the Swift harness.
     const undoRow = section(activity, "if let undo = context.state.undo, undoOpen(context)", "} else if");
-    expect(undoRow.indexOf("UndoFeedTapIntent")).toBeGreaterThan(-1);
-    expect(undoRow.indexOf("UndoFeedTapIntent")).toBeLessThan(undoRow.indexOf("BabyTimerWords.undoLine(undo)"));
-    expect(undoRow).not.toMatch(/Text\([^)]*\)[\s\S]*Button\(intent: UndoFeedTapIntent/);
+    const onRight = section(undoRow, "if BabyTimerWords.undoOnRight(undo) {", "} else {"), onLeft = section(undoRow, "} else {", "\n      }\n");
+    expect(onRight.indexOf("undoWords(undo)")).toBeGreaterThan(-1);
+    expect(onRight.indexOf("undoWords(undo)")).toBeLessThan(onRight.indexOf("undoButton(undo)"));
+    expect(onLeft.indexOf("undoButton(undo)")).toBeGreaterThan(-1);
+    expect(onLeft.indexOf("undoButton(undo)")).toBeLessThan(onLeft.indexOf("undoWords(undo)"));
+    expect(activity).toMatch(/func undoButton[\s\S]*UndoFeedTapIntent/);
+    expect(readFileSync(join(widgetRoot, "BabyTimerWords.swift"), "utf8")).toContain('static func undoOnRight(_ undo: BabyTimerAttributes.ContentState.Undo) -> Bool { undo.action == "switch" }');
     // Medium widget: Start/Stop is bottom right, so Undo is the top half and the words below it.
     const panel = section(widget, "private struct FeedUndoPanel", "\n}\n");
     expect(panel.indexOf("UndoFeedTapIntent")).toBeGreaterThan(-1);
@@ -214,6 +219,17 @@ describe("Håfa Baby care widget target", () => {
     expect(activity).not.toMatch(/BabyCarePalette\.(background|text|muted|action|onAction|tile|accentText)\b/);
     expect(activity).toContain("BabyCarePalette.ink(scheme)");
     expect(activity).toContain("BabyCarePalette.ink(.dark)");
+  });
+  it("reads the Lock Screen taps on the timer actor, in the same step as the activities it reconciles", () => {
+    // ActivityKit isn't in the harness, so this is checked in the source: read before the actor hop, an intent landing in
+    // between would have its Undo card overwritten or its new card ended.
+    const activities = readFileSync(sourcePath("BabyTimerActivities.swift"), "utf8"), module = readFileSync(join(moduleRoot, "ios", "HafaBabyCareModule.swift"), "utf8");
+    const reconcile = activities.slice(activities.indexOf("static func reconcile("), activities.indexOf("return started"));
+    expect(activities).toMatch(/@BabyTimerActor\s+enum BabyTimerActivities/);
+    expect(reconcile.indexOf("store.feedTaps()")).toBeGreaterThan(-1);
+    expect(reconcile.indexOf("store.feedTaps()")).toBeLessThan(reconcile.indexOf("live()"));
+    const call = module.slice(module.indexOf('AsyncFunction("reconcileFeedActivities")'), module.indexOf('Function("feedTaps")'));
+    expect(call).not.toContain("feedTaps()");
   });
   it("sets the extension-only condition on the widget target and copies every shared source", () => {
     expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);

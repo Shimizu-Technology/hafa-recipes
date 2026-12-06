@@ -107,6 +107,8 @@ export function boundFeed(rows: readonly BabyRecord[], timer: FeedTimer, now = n
 export async function finishTimer(b: Account, timer: FeedTimer, now = new Date()) {
   const bound = boundFeed(b.records, timer, now), done = (state: DeviceState) => changeTimer(state, timer.started_at, () => undefined);
   if (bound) {
+    // The same check as Done: a widget or Lock Screen Stop of that feed already went or is waiting.
+    if (b.careStopped?.(bound.record.id)) throw Error(stoppedOutsideApp);
     const id = Crypto.randomUUID(), at = now.toISOString(),
       mutation: Mutation = { id, generation: b.state.bootstrap!.generation, type: "feed_action", record_id: bound.record.id, action: { id, action: "finish", at },
         hold_until: new Date(now.getTime() + undoWindow(false)).toISOString() };

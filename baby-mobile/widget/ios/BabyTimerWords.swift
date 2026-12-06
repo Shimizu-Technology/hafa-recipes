@@ -19,6 +19,10 @@ enum BabyTimerWords {
 
   static func ended(_ state: BabyTimerAttributes.ContentState, undoOpen: Bool) -> String { undoOpen ? "Feed stopped" : "Feed ended" }
 
+  /// Where Undo goes in the card's button row: on the half the tap wasn't on. Switch is the left half, so its Undo is on
+  /// the right; Stop is the right half (and Start comes from the widget), so theirs is on the left.
+  static func undoOnRight(_ undo: BabyTimerAttributes.ContentState.Undo) -> Bool { undo.action == "switch" }
+
   /// Beside Undo: what it takes back. Nil for a Stop, whose headline already says "Feed stopped".
   static func undoLine(_ undo: BabyTimerAttributes.ContentState.Undo) -> String? {
     switch undo.action {

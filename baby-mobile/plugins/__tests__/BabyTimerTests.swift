@@ -279,8 +279,11 @@ struct BabyTimerTests {
                 "Undo a Stop: the headline says it, so the row is just Undo")
       let switchedUndo = fresh.switched(at: Date()).undoable("t", action: "switch", until: Date(), before: fresh).undo!
       try check(BabyTimerWords.undoLine(switchedUndo) == "Switched to Right" && BabyTimerWords.spokenUndo(switchedUndo) == "Undo the switch, back to left", "Undo a Switch")
+      // Undo never on the half that was just tapped: Switch is the left half, Stop the right.
+      try check(BabyTimerWords.undoOnRight(switchedUndo) && !BabyTimerWords.undoOnRight(stopped.undo!), "a Switch's Undo on the right, a Stop's on the left")
       let startUndo = fresh.undoable("t", action: "start", until: Date(), before: fresh).undo!
       try check(BabyTimerWords.undoLine(startUndo) == "Feed started" && BabyTimerWords.spokenUndo(startUndo) == "Undo starting the feed", "Undo a Start")
+      try check(!BabyTimerWords.undoOnRight(startUndo), "a Start's Undo on the left")
       try check([59, 60, 3600, 3900].map { BabyTimerWords.length(Double($0)) } == ["0m", "1m", "1h", "1h 5m"], "lengths")
     }
 
@@ -526,8 +529,6 @@ struct BabyTimerTests {
       try check(BabyTimerWords.spokenLength(14 * 60) == "Feed length, 14 minutes" && BabyTimerWords.spokenLength(60) == "Feed length, 1 minute",
                 "VoiceOver's ended length")
     }
-
-    print("feed timer cases passed: \(count)")
 
     print("feed timer cases passed: \(count)")
   }

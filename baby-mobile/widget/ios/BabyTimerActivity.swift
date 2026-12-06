@@ -120,8 +120,8 @@ private struct BabyTimerLockScreen: View {
 }
 
 /// Switch and Stop: whole-tile buttons at least 44 points tall. For 10 seconds after a tap here, Undo instead, on the
-/// left half where Switch was: never under the finger that just tapped Stop, so a sleepy double tap can't undo it. The
-/// right half is words, or nothing, and takes no tap. Gone once it's ended or asks "Still feeding?", where the fix is in
+/// half the tap wasn't on (`BabyTimerWords.undoOnRight`), so a sleepy double tap can't undo it. The other half is
+/// words, or nothing, and takes no tap. Gone once it's ended or asks "Still feeding?", where the fix is in
 /// the app.
 private struct TimerControls: View {
   let context: ActivityViewContext<BabyTimerAttributes>
@@ -130,18 +130,13 @@ private struct TimerControls: View {
   var body: some View {
     if let undo = context.state.undo, undoOpen(context) {
       HStack(spacing: 10) {
-        Button(intent: UndoFeedTapIntent(tapId: undo.tapId)) {
-          TimerButtonFace(title: "Undo", strong: true, ink: ink)
+        if BabyTimerWords.undoOnRight(undo) {
+          undoWords(undo)
+          undoButton(undo)
+        } else {
+          undoButton(undo)
+          undoWords(undo)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(BabyTimerWords.spokenUndo(undo))
-        Text(BabyTimerWords.undoLine(undo) ?? "")
-          .font(.headline)
-          .foregroundStyle(ink.text)
-          .lineLimit(1)
-          .minimumScaleFactor(0.7)
-          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-          .accessibilityHidden(BabyTimerWords.undoLine(undo) == nil)
       }
     } else if context.state.endedAt == nil && !stillFeeding(context) {
       HStack(spacing: 10) {
@@ -157,6 +152,26 @@ private struct TimerControls: View {
         .accessibilityLabel("Stop the feed")
       }
     }
+  }
+}
+
+private extension TimerControls {
+  func undoButton(_ undo: BabyTimerAttributes.ContentState.Undo) -> some View {
+    Button(intent: UndoFeedTapIntent(tapId: undo.tapId)) {
+      TimerButtonFace(title: "Undo", strong: true, ink: ink)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(BabyTimerWords.spokenUndo(undo))
+  }
+
+  func undoWords(_ undo: BabyTimerAttributes.ContentState.Undo) -> some View {
+    Text(BabyTimerWords.undoLine(undo) ?? "")
+      .font(.headline)
+      .foregroundStyle(ink.text)
+      .lineLimit(1)
+      .minimumScaleFactor(0.7)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .accessibilityHidden(BabyTimerWords.undoLine(undo) == nil)
   }
 }
 
