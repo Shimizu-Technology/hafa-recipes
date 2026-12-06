@@ -68,3 +68,9 @@ describe('account identity errors', () => {
     expect(shouldNavigateAfterSessionActivation('unknown')).toBe(true);
   });
 });
+
+it('uses the 8-character minimum for Clerk password-length errors', () => {
+  expect(clerkErrorMessage({
+    errors: [{ code: 'form_password_length_too_short', longMessage: 'Provider message' }],
+  }, 'Fallback')).toBe('Use a password with at least 8 characters.');
+});

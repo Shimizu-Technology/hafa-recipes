@@ -10,7 +10,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 /**
  * `@clerk/expo`'s cache deletes the credential when a read fails. This one tries again briefly and then answers null,
- * leaving it there. It doesn't throw instead: Clerk's load treats that as fatal, and she'd be left on a spinner. Saves and
+ * leaving it there. It doesn't throw instead: Clerk's load treats that as fatal, and the loading spinner would stay on screen. Saves and
  * clears go straight through, so a new empty client answering a tokenless request does replace the credential. That means
  * a sign-in prompt, and it takes a keychain failure in the foreground that lasts through the retries.
  */

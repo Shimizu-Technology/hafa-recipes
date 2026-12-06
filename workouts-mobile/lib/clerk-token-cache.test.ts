@@ -86,7 +86,7 @@ async function sent(hooks: Hooks) {
 }
 
 beforeEach(() => {
-  store.items = new Map([[key, "her-session"]]);
+  store.items = new Map([[key, "saved-session"]]);
   store.failNext = 0;
   store.reads = 0;
   store.deleted = [];
@@ -94,7 +94,7 @@ beforeEach(() => {
 });
 
 describe("the package's own cache", () => {
-  it("is why this exists: a failed read deletes her credential", async () => {
+  it("deletes the stored credential after a failed read", async () => {
     store.failNext = always;
     expect(await packageCache().getToken(key)).toBeNull();
     expect(store.deleted).toEqual([key]);
@@ -110,7 +110,7 @@ describe("the package's own cache", () => {
 
 describe("through Clerk's real request hooks", () => {
   it("normal launch: the saved credential goes out", async () => {
-    expect(await sent(clerkHooks(cache()))).toBe("her-session");
+    expect(await sent(clerkHooks(cache()))).toBe("saved-session");
   });
   it("first sign-in on this phone: nothing to send, then what Clerk answers is kept", async () => {
     store.items.clear();
@@ -129,7 +129,7 @@ describe("through Clerk's real request hooks", () => {
   it("a response with no credential changes nothing", async () => {
     const hooks = clerkHooks(cache());
     await hooks.after(null, answer());
-    expect(store.items.get(key)).toBe("her-session");
+    expect(store.items.get(key)).toBe("saved-session");
   });
   it("sign-out: Clerk's clear goes through, and nothing is sent afterwards", async () => {
     const tokenCache = nativeSync(cache(), []), hooks = clerkHooks(tokenCache);
@@ -166,7 +166,7 @@ describe("through Clerk's real request hooks", () => {
 describe("a read error", () => {
   it("that passes in a moment is never noticed: the credential still goes out", async () => {
     store.failNext = 2;
-    expect(await sent(clerkHooks(cache()))).toBe("her-session");
+    expect(await sent(clerkHooks(cache()))).toBe("saved-session");
     expect(store.reads).toBe(3);
   });
   it("is retried only briefly, inside the second Clerk's native sync allows a read", async () => {
@@ -181,9 +181,9 @@ describe("a read error", () => {
     store.failNext = always;
     expect(await sent(hooks)).toBe("");
     expect(store.deleted).toEqual([]);
-    expect(store.items.get(key)).toBe("her-session");
+    expect(store.items.get(key)).toBe("saved-session");
     store.failNext = 0;
-    expect(await sent(hooks)).toBe("her-session");
+    expect(await sent(hooks)).toBe("saved-session");
   });
   it("accepted: an empty client answering that tokenless request replaces the credential, which means a sign-in prompt", async () => {
     const hooks = clerkHooks(cache());

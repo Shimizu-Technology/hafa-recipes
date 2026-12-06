@@ -106,30 +106,32 @@ export async function streamChatRequest({
   fetchImpl,
   refreshToken,
 }: StreamChatRequestOptions): Promise<ChatResponse> {
-  let response: Awaited<ReturnType<ExpoFetch>>;
-  try {
-    const requestFetch = fetchImpl ?? (await import('expo/fetch')).fetch;
-    const send = (bearer: string | null) => requestFetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/x-ndjson',
-        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
-      },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    response = await send(token);
-    if (response.status === 401 && refreshToken) {
-      const fresh = await refreshToken();
-      if (fresh) {
-        await response.body?.cancel().catch(() => undefined);
-        response = await send(fresh);
-      }
+  const requestFetch = fetchImpl ?? (await import('expo/fetch')).fetch;
+  const send = async (bearer: string | null) => {
+    try {
+      return await requestFetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/x-ndjson',
+          ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+        },
+        body: JSON.stringify(payload),
+        signal,
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK', cause: error });
     }
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    throw Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK', cause: error });
+  };
+
+  let response = await send(token);
+  if (response.status === 401 && refreshToken) {
+    const fresh = await refreshToken();
+    if (fresh) {
+      await response.body?.cancel().catch(() => undefined);
+      response = await send(fresh);
+    }
   }
 
   if ([404, 405, 501].includes(response.status)) {

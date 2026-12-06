@@ -68,7 +68,14 @@ export async function streamCoachRequest(options: {
     let response = await send(options.headers);
     current();
     if (response.status === 401 && options.refreshToken) {
-      const fresh = await options.refreshToken();
+      const refresh = options.refreshToken;
+      const fresh = await new Promise<string | null>((resolve, reject) => {
+        const onAbort = () => reject(unavailable());
+        if (controller.signal.aborted) { onAbort(); return; }
+        controller.signal.addEventListener("abort", onAbort, { once: true });
+        Promise.resolve().then(refresh).then(resolve, reject)
+          .finally(() => controller.signal.removeEventListener("abort", onAbort));
+      });
       current();
       if (fresh) {
         await response.body?.cancel().catch(() => undefined);

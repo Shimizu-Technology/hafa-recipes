@@ -9,3 +9,10 @@ export { clerkTokenCache as tokenCache } from './clerk-token-cache';
  * 3. Add to .env file as EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY
  */
 export const CLERK_PUBLISHABLE_KEY = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY || '';
+
+export function getRecipesApiToken(
+  getToken: (options: { template: string; skipCache?: boolean }) => Promise<string | null>,
+  options?: { skipCache: boolean },
+) {
+  return getToken({ ...options, template: 'recipe-extractor-public-metadata' });
+}

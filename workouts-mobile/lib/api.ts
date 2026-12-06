@@ -247,7 +247,7 @@ export function createWorkoutsApi(
         if (options.generation != null) headers["X-Workouts-Generation"] = String(options.generation);
         if (options.revision != null) headers["If-Match"] = `"${options.revision}"`;
         if (options.creationKey) headers["Idempotency-Key"] = options.creationKey;
-        if (options.beforeDispatch) {
+        if (!tokenOptions && options.beforeDispatch) {
           await bounded(options.beforeDispatch);
           guardAccount();
         }

@@ -373,7 +373,9 @@ class ApiClient {
     await response.body?.cancel().catch(() => undefined);
     guard?.();
     if (scope !== this.authScope) throw new Error('Authentication changed; reopen this request.');
-    return fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${fresh}` } });
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', `Bearer ${fresh}`);
+    return fetch(url, { ...init, headers });
   }
 
   /** Get a fresh session token with the same bounded retry for Axios and streams. */

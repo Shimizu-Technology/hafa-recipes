@@ -649,3 +649,44 @@ it.each([200, 401, 503])('refreshes only an HTTP 401 (final status %i)', async (
     vi.unstubAllGlobals();
   }
 });
+
+describe.each(['create', 'edit'] as const)('multipart %s auth retry', (operation) => {
+  const save = () => operation === 'create'
+    ? api.createManualRecipe({ title: 'Recipe', ingredients: [], steps: [] }, 'file:///dish.JPG')
+    : api.editRecipe('recipe-1', { title: 'Recipe', ingredients: [], steps: [] }, 'file:///dish.JPG');
+
+  it.each(['success', 'unauthorized', 'null token', 'account change'] as const)('handles %s after a 401', async (outcome) => {
+    const rejected = { status: 401, ok: false, json: vi.fn(async () => ({ detail: 'Session expired' })),
+      body: { cancel: vi.fn(async () => undefined) } };
+    const accepted = { status: 200, ok: true, json: async () => ({ id: 'recipe-1' }) };
+    const fetchMock = vi.fn().mockResolvedValueOnce(rejected)
+      .mockResolvedValueOnce(outcome === 'success' ? accepted : rejected);
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('FormData', InspectableFormData);
+    const getToken = vi.fn(async (options?: { skipCache: boolean }) => {
+      if (!options?.skipCache) return 'cached';
+      if (outcome === 'account change') api.setAuthContext(async () => 'other-account', 'owner-b');
+      return outcome === 'null token' ? null : 'fresh';
+    });
+    api.setAuthContext(getToken, 'owner-a');
+    try {
+      const request = save();
+      if (outcome === 'success') await expect(request).resolves.toEqual({ id: 'recipe-1' });
+      else if (outcome === 'account change') await expect(request).rejects.toThrow('Authentication changed');
+      else await expect(request).rejects.toThrow('Session expired');
+      expect(getToken).toHaveBeenLastCalledWith({ skipCache: true });
+      const replayed = outcome === 'success' || outcome === 'unauthorized';
+      expect(fetchMock).toHaveBeenCalledTimes(replayed ? 2 : 1);
+      if (replayed) {
+        const [first, second] = fetchMock.mock.calls;
+        expect(second[0]).toBe(first[0]);
+        expect(second[1].body).toBe(first[1].body);
+        expect(second[1].headers.get('Authorization')).toBe('Bearer fresh');
+        expect(rejected.body.cancel).toHaveBeenCalledOnce();
+      }
+    } finally {
+      api.setAuthContext(null, null);
+      vi.unstubAllGlobals();
+    }
+  });
+});
