@@ -81,7 +81,6 @@ import {
   withoutBirth,
   withoutChain,
   askingAgain,
-  withGoneSave,
   withRereadRow,
   withEndReread,
 } from "./outbox";
@@ -779,9 +778,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
           }
           const status = e instanceof ApiError ? e.status : -1;
           // A replayed save whose entry was removed elsewhere. It would refuse every pass, and hold everything behind it. With a file, the upload may be what expired.
-          // A save for an entry deleted elsewhere: a revisioned edit hears 404, and a replayed create 410.
-          if ((status === 410 || status === 404) && next.type === "save" && !next.files.length) {
-            await commit((s) => withGoneSave(s, next));
+          if (status === 410 && next.type === "save" && !next.files.length) {
+            await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id), records: s.records.filter((r) => r.id !== next.record.id) }));
             continue;
           }
           if (status === 410) {

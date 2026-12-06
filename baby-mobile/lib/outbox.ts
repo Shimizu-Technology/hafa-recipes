@@ -13,11 +13,9 @@ export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
 }
 export function pendingRecords(state: DeviceState) {
   let rows = state.records;
-  // Deleted on another phone: what's queued for it waits in Sync, and none of it is an entry here.
-  const gone = new Set(state.outbox.flatMap((m) => (m.type === "save" && m.deleted_elsewhere ? [m.record.id] : [])));
   for (const change of state.outbox) {
     // From a family this account has left. It's not an entry here any more, only something to keep or discard.
-    if (change.left_space || (gone.size && mutationRecordIds(change).some((id) => gone.has(id)))) continue;
+    if (change.left_space) continue;
     if (change.type === "save") {
       const prior = rows.find((r) => r.id === change.record.id);
       rows = replaceRecord(rows, {
@@ -650,32 +648,18 @@ export function withDeleteQuestion(state: DeviceState, change: Extract<Mutation,
         sent: false, hold_until: undefined, conflict: true, changed_elsewhere: true, error: changedElsewhereMessage };
     }) };
 }
-export const deletedElsewhereMessage = "This log was deleted on another phone.";
-/** Fields she types words into, as against ones chosen from a list. */
-const wordFields = ["texture_note", "label", "name", "dose", "results", "follow_up", "doctor", "location", "user_text"] as const;
-const hasWords = (record: RecordWrite) => !!record.body.trim() || wordFields.some((key) => typeof record.data[key] === "string" && !!(record.data[key] as string).trim());
 /**
- * A save whose entry was deleted on another phone: a revisioned edit's 404, or a replayed create's 410. One with words in
- * it stays in Sync, failed, with that said, for her to discard; nothing of it shows as an entry, and nothing is copied
- * anywhere. One with none just goes, as before. A family's goes with her place there (`purgeFamilyPending`).
- */
-export function withGoneSave(state: DeviceState, change: Extract<Mutation, { type: "save" }>): DeviceState {
-  const records = state.records.filter((row) => row.id !== change.record.id);
-  if (!hasWords(change.record)) return withSettled({ ...state, records, outbox: state.outbox.filter((m) => m.id !== change.id) }, change.id, { discarded: true });
-  return { ...state, records,
-    outbox: state.outbox.map((m) => (m.id === change.id && m.type === "save" ? { ...m, deleted_elsewhere: true, error: deletedElsewhereMessage, conflict: false } : m)) };
-}
-/**
- * Whether a row read back from the API may come onto this phone: her own space, or a family listed for her now at the
- * generation and access version it had when the read began (`before`), and at the row's own generation. #908's fence:
- * a purge while the read was out can't be undone by its answer.
+ * Whether a row read back from the API may come onto this phone: her own space, or a family this phone already held when
+ * the read began (`before`) and still holds now, at the same generation and access version, and at the row's own
+ * generation. #908's fence: a purge while the read was out can't be undone by its answer, and a family that arrived
+ * while it was out comes in with a fresh bootstrap, never through an answer.
  */
 function heldAsBefore(state: DeviceState, row: BabyRecord, before?: readonly BabySpace[]) {
   const space = row.space_id;
   if (!space || space === state.bootstrap?.personal_space_id) return true;
   const was = before?.find((one) => one.id === space), now = state.bootstrap?.spaces?.find((one) => one.id === space);
-  return state.bootstrap?.active === true && now?.kind === "family" && (row.generation === undefined || row.generation === now.generation)
-    && (!was || (was.generation === now.generation && was.access_version === now.access_version));
+  return state.bootstrap?.active === true && !!was && now?.kind === "family" && (row.generation === undefined || row.generation === now.generation)
+    && was.generation === now.generation && was.access_version === now.access_version;
 }
 /**
  * A delete's reread row, installed only if the delete is still queued and the row may come onto this phone

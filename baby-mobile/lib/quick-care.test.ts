@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, deleteAnyway, endSleep, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
-import { addMutation, advancePending, fencedState, pendingRecords, withDeleteQuestion, withEndReread, withGoneSave, withoutFamily } from "./outbox";
-import { purgeEndedFamilies } from "./contacts";
+import { addMutation, advancePending, pendingRecords, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 
 function account() {
@@ -208,46 +207,6 @@ describe("Still delete? after the other phone changed a log", () => {
   });
 });
 
-describe("a save whose log was deleted on another phone", () => {
-  const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }] as const;
-  const live = (state: DeviceState, list: readonly object[] = spaces) => ({ ...state, bootstrap: { ...state.bootstrap!, active: true, personal_space_id: "p", spaces: list as any } }) as DeviceState;
-  const theirs = (space: string) => ({ ...careWrite("diaper", "baby", { type: "dirty" }), id: `row-${space}`, revision: 2, created_at: "", updated_at: "", body: "Their note", space_id: space, generation: space === "f" ? 2 : 3 }) as BabyRecord;
-  /** A note queued on each of a family log and her own, then both deleted on another phone. */
-  function failed() {
-    let state = live({ ...account().state, records: [theirs("f"), theirs("p")] });
-    for (const space of ["f", "p"]) state = addMutation(state, { id: `note-${space}`, generation: space === "f" ? 2 : 3, type: "save", files: [], record: { ...theirs(space), body: "Rash" } });
-    for (const space of ["f", "p"]) state = withGoneSave(state, state.outbox.find((m) => m.id === `note-${space}`) as Extract<Mutation, { type: "save" }>);
-    return state;
-  }
-  it("keeps the save in Sync as failed, saying so, and shows nothing of it as an entry; nothing is copied anywhere", () => {
-    const state = failed();
-    expect(state.outbox).toEqual([expect.objectContaining({ id: "note-f", deleted_elsewhere: true, error: "This log was deleted on another phone.", conflict: false }),
-      expect.objectContaining({ id: "note-p", deleted_elsewhere: true })]);
-    expect(state.records).toEqual([]);
-    expect(pendingRecords(state)).toEqual([]);
-    expect(state.heldDrafts ?? []).toEqual([]);
-    expect(state.feedNotices ?? []).toEqual([]);
-  });
-  it("lets a save with no words in it go quietly, as before", () => {
-    let state = live({ ...account().state, records: [theirs("p")] });
-    state = addMutation(state, { id: "color", generation: 3, type: "save", files: [], record: { ...theirs("p"), body: "", data: { type: "dirty", color: "yellow" } } });
-    state = withGoneSave(state, state.outbox[0] as Extract<Mutation, { type: "save" }>);
-    expect(state.outbox).toEqual([]);
-    expect(state.records).toEqual([]);
-  });
-  it("hides later changes to that log too, while they wait behind it", () => {
-    const state = addMutation(failed(), { id: "later", generation: 3, type: "save", files: [], record: { ...theirs("p"), body: "Rash, better" } });
-    expect(pendingRecords(state)).toEqual([]);
-  });
-  it("goes with her place in the family, by every path #908's purge takes, and her own space's stays", () => {
-    const left = withoutFamily(failed(), "f", () => "u"),
-      regenerated = fencedState(failed(), { generation: 3, spaces: [spaces[0], { ...spaces[1], generation: 5 }] as any }),
-      unlisted = purgeEndedFamilies(live(failed(), [spaces[0]]));
-    for (const state of [left, regenerated, unlisted]) expect(state.outbox.map((m) => m.id)).toEqual(["note-p"]);
-    expect(purgeEndedFamilies(failed()).outbox.map((m) => m.id)).toEqual(["note-f", "note-p"]);
-  });
-});
-
 describe("an End's reread, fenced like a delete's", () => {
   const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }] as const,
     nap = { ...careWrite("sleep", "baby", {}), id: "nap", revision: 2, created_at: "", updated_at: "", space_id: "f", generation: 2 } as BabyRecord,
@@ -267,6 +226,10 @@ describe("an End's reread, fenced like a delete's", () => {
       state = withEndReread(moved, "end", server, before);
     expect(state.outbox).toEqual([]);
     expect(state.records).toEqual([]);
+  });
+  it.each([["already ended", ended], ["still running", running]])("drops the End when the row's family wasn't held when the read began (%s)", (_branch, server) => {
+    const start = queued(), before = start.bootstrap!.spaces!.filter((one) => one.id !== "f");
+    expect(withEndReread(start, "end", server, before)).toMatchObject({ outbox: [], records: [] });
   });
   it("adopts or goes again as before while the fence holds", () => {
     const before = queued().bootstrap!.spaces;
