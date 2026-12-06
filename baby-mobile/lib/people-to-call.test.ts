@@ -145,14 +145,15 @@ describe("changing the list", () => {
     expect(deliveryId(markedA)).toBe("a");
     expect(markedA.entries.map((one) => one.delivery)).toEqual([true, undefined]);
     expect(deliveryListed(withList(markedA))).toBe(true);
-    // Marking B moves the marker from A to B (only one at a time).
+    // Marking B moves the marker from A to B (only one at a time, sending explicit false for A).
     const markedB = toggleDeliveryPlace(markedA, "b");
     expect(deliveryId(markedB)).toBe("b");
-    expect(markedB.entries.map((one) => one.delivery)).toEqual([undefined, true]);
-    // Toggling B again unmarks it cleanly back to the original list.
+    expect(markedB.entries.map((one) => one.delivery)).toEqual([false, true]);
+    // Toggling B again unmarks it with explicit delivery: false so the server clears it.
     const unmarked = toggleDeliveryPlace(markedB, "b");
     expect(deliveryId(unmarked)).toBeNull();
-    expect(samePeople(unmarked, fresh)).toBe(true);
+    expect(unmarked.entries.map((one) => one.delivery)).toEqual([false, false]);
+    expect(peopleToSend(unmarked).entries.map((one) => one.delivery)).toEqual([false, false]);
     // Legacy migrated entry counts as marked, even with both office and after-hours legacy entries (one at a time).
     const legacyLate: Person = { id: "ga", name: "Guam Memorial", phone: "671-555-0104", call: true, role: "delivery_after_hours" };
     const migrated = list([clinic, hospital, legacyLate]);
@@ -246,6 +247,11 @@ describe("when someone else saved first", () => {
     const unmarked = mergedPeople(base, toggleDeliveryPlace(base, "g"), list([clinic, sheih, { ...hospital, phone: "671-555-0333" }], ["c"]));
     expect(deliveryId(unmarked)).toBeNull();
     expect(unmarked.entries.find((one) => one.id === "g")?.phone).toBe("671-555-0333");
+    // She unmarked X while the other parent moved the marker to Y: Y survives.
+    const startWithA = toggleDeliveryPlace(start, "a");
+    const movedElsewhere = mergedPeople(startWithA, toggleDeliveryPlace(startWithA, "a"), toggleDeliveryPlace(startWithA, "b"));
+    expect(deliveryId(movedElsewhere)).toBe("b");
+    expect(movedElsewhere.entries.filter((one) => one.delivery === true)).toHaveLength(1);
   });
 });
 
@@ -318,10 +324,13 @@ describe("where a list is saved", () => {
     const family = { ...withList(list([clinic])), generation: 2 }, started = peopleDestination(family)!, draft = { generation: 2, to: started, base: list([clinic]), people: list([{ ...clinic, note: "Secret" }]) };
     expect(draftHere(draft, family)).toBe(true);
     expect(draftHere({ ...draft, to: { ...started, revision: 9 } }, family)).toBe(true);
-    const left = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), spaces: [], generation: 2 };
+    const left = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), spaces: [{ id: "p", kind: "personal" as const, role: "parent" as const, generation: 2, access_version: 1 }], generation: 2 };
     expect(draftHere(draft, left)).toBe(false);
     expect(draftHere(draft, { ...family, generation: 3 })).toBe(false);
     expect(withPeopleDraft({ bootstrap: left, peopleDraft: draft } as unknown as DeviceState, draft, 2).peopleDraft).toBeUndefined();
+    // Unconfirmed bootstrap (no spaces listed / unknown access) keeps the family draft rather than treating unknown as loss.
+    const unconfirmed = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), spaces: undefined, active: undefined, generation: 2 };
+    expect(withPeopleDraft({ bootstrap: unconfirmed, peopleDraft: draft } as unknown as DeviceState, draft, 2).peopleDraft).toEqual(draft);
     // Still a parent there, with her own record in its place (069 reverted): it waits, unshown.
     const reverted = { ...withList(list([]), { space_id: null, epoch: null, shared: false }), generation: 2 };
     expect(draftHere(draft, reverted)).toBe(false);
@@ -371,5 +380,15 @@ describe("per-baby doctor drafts", () => {
     expect(Object.keys(purgeEndedFamilies(baseState({ active: false, spaces: [personalSpace, familySpace] })).doctorDrafts ?? {})).toEqual(["own"]);
     const fenced = fencedState(baseState(), { generation: 2, spaces: [personalSpace, { ...familySpace, generation: 2 }] } as Bootstrap);
     expect(Object.keys(fenced.doctorDrafts ?? {})).toEqual(["own"]);
+  });
+  it("drops doctorDrafts when the account generation changes in fencedState", () => {
+    const fenced = fencedState(baseState(), 3);
+    expect(fenced.doctorDrafts).toBeUndefined();
+  });
+  it("keeps family and personal doctor drafts when access is unconfirmed (unknown access is not loss)", () => {
+    const noSpaces = baseState({ active: undefined, spaces: undefined, children: [] });
+    expect(withDoctorDrafts(noSpaces, noSpaces.doctorDrafts, 2).doctorDrafts).toEqual({ own: ownDraft, fam: famDraft });
+    const emptySpacesActive = baseState({ active: true, spaces: [], children: [ownKid] });
+    expect(withDoctorDrafts(emptySpacesActive, emptySpacesActive.doctorDrafts, 2).doctorDrafts).toEqual({ own: ownDraft, fam: famDraft });
   });
 });

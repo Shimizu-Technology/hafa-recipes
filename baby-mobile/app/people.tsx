@@ -3,6 +3,7 @@ import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { contactDestination, contactFrom, contactProblem, contactRoute, contactsShared, doctorDestination, doctorDraftHere, draftHere, mayHold, mergedPeople, peopleDestination, peopleProblem, peopleToSend, purgeEndedFamilies, samePeople, savedPeople, withCareContacts, withDoctorDrafts, withPeopleDraft, type DoctorDraft, type DoctorEdit, type DoctorField, type PeopleDraft } from "../lib/contacts";
+import { accessConfirmed } from "../lib/family-access";
 import { ApiError, ContactsChanged } from "../lib/api";
 import { messageFor, type CareContactsState, type Child, type People, type PersonRole } from "@/lib/models";
 import { sameSpace } from "../lib/child-setup";
@@ -39,6 +40,7 @@ export default function PeopleScreen() {
     // Only babies she can change; a caregiver doesn't get the boxes, as on the baby's profile.
     babies = b.state.bootstrap!.children.filter((child) => canChangeBaby(b.state.bootstrap, child)),
     [doctorDrafts, setDoctorDrafts] = useState<Record<string, DoctorDraft>>(() => withDoctorDrafts(b.state, b.state.doctorDrafts, generation).doctorDrafts ?? {}),
+    [restoredDoctors, setRestoredDoctors] = useState<Set<string>>(() => new Set(Object.keys(doctorDrafts))),
     liveDoctor = (child: Child): DoctorEdit | undefined => {
       const draft = doctorDrafts[child.id];
       return doctorDraftHere(draft, child, b.state.bootstrap) ? draft.edits : undefined;
@@ -159,6 +161,15 @@ export default function PeopleScreen() {
       return Object.keys(rest).length ? { ...current, [child.id]: { ...existing, edits: rest } } : withoutKey(current, child.id);
     });
   };
+  /** Drop a restored doctor draft for one baby and clear it from storage. */
+  const discardDoctor = (id: string) => {
+    setError("");
+    const next = withoutKey(latestDoctors.current, id);
+    latestDoctors.current = next;
+    setDoctorDrafts(next);
+    setRestoredDoctors((prev) => { const copy = new Set(prev); copy.delete(id); return copy; });
+    void b.commit((s) => withDoctorDrafts(s, next, generation)).catch(() => undefined);
+  };
   /**
    * Each baby's doctor she changed, through the baby's own update (only `details.doctor`, against the revision this phone
    * holds): the boxes she typed in, over the newest saved values for the rest. What she tells her is returned, or "" once
@@ -167,16 +178,9 @@ export default function PeopleScreen() {
   async function saveDoctors() {
     for (const [id, draft] of Object.entries(latestDoctors.current)) {
       const live = b.latest().bootstrap, child = live?.children.find((one) => one.id === id);
-      if (!child) {
-        if (!mayHold(live, draft.space_id, draft.space_generation)) {
-          latestDoctors.current = withoutKey(latestDoctors.current, id);
-          setDoctorDrafts((current) => withoutKey(current, id));
-          await b.commit((s) => withDoctorDrafts(s, latestDoctors.current, generation)).catch(() => undefined);
-          continue;
-        }
-        return "That baby’s profile isn’t on this phone now, so their doctor wasn’t saved.";
-      }
-      if (!doctorDraftHere(draft, child, live)) {
+      if (!child || !doctorDraftHere(draft, child, live)) {
+        // Keep a family draft untouched while access is unconfirmed; prune stale personal or confirmed-lost drafts.
+        if (draft.space_id !== null && !accessConfirmed(live)) continue;
         latestDoctors.current = withoutKey(latestDoctors.current, id);
         setDoctorDrafts((current) => withoutKey(current, id));
         await b.commit((s) => withDoctorDrafts(s, latestDoctors.current, generation)).catch(() => undefined);
@@ -255,6 +259,9 @@ export default function PeopleScreen() {
       {doctorClash(child, "name")}
       <Field label="Office phone" purpose="phone" value={shownField(child, liveDoctor(child), "phone")} maxLength={40} disabled={busy} onChange={typeDoctor(child, "phone")} />
       {doctorClash(child, "phone")}
+      {restoredDoctors.has(child.id) && !!liveDoctor(child) && (
+        <Button variant="ghost" title="Discard changes" accessibilityLabel={`Discard changes to ${babyLabel(child, b.state.bootstrap)}’s doctor`} disabled={busy} onPress={() => discardDoctor(child.id)} />
+      )}
     </Card>)}
   </View>;
   const { fontScale } = useWindowDimensions(), action = (shownPeople || babies.length > 0) && <View style={{ gap: 8 }}>

@@ -132,18 +132,49 @@ class Refused(ValueError):
     """A newer build's list that can't be saved as it is."""
 
 
+DELIVERY_ROLES = {"delivery", "delivery_after_hours"}
+
+
 def relisted(contacts, entries, call_sheet):
     """A newer build's list, sent whole. Roles stay with the entries that had them, so nobody sets one. Someone new
-    needs a name or a number; one already there may have been emptied by an older build, and comes back as it is."""
+    needs a name or a number; one already there may have been emptied by an older build, and comes back as it is.
+    Builds 52-54 omit `delivery`, so an omitted key carries over what was stored unless another entry is explicitly
+    marked `delivery: True`; explicit `delivery: False` clears it."""
     current = people_of(contacts)["entries"]
     roles = {entry["id"]: entry["role"] for entry in current if entry.get("role")}
+    stored_delivery = {entry["id"]: entry["delivery"] for entry in current if isinstance(entry.get("delivery"), bool)}
     if sum(entry["id"] not in roles for entry in entries) > MAX_PEOPLE:
         raise Refused(f"Up to {MAX_PEOPLE} people fit, besides the doctor and delivery numbers")
     if any(entry["id"] not in {one["id"] for one in current} and not (entry.get("name") or entry.get("phone")) for entry in entries):
         raise Refused("Each person needs a name or a number")
-    people = {"entries": [{**{key: value for key, value in entry.items() if value not in (None, "")}, "call": entry["call"],
-                           **({"role": roles[entry["id"]]} if entry["id"] in roles else {})} for entry in entries],
-              "call_sheet": list(call_sheet)}
+    explicit_true = [entry["id"] for entry in entries if entry.get("delivery") is True]
+    if len(explicit_true) > 1:
+        raise Refused("Choose only one place where you plan to deliver")
+    merged_entries = []
+    for entry in entries:
+        entry_id = entry["id"]
+        role = roles.get(entry_id)
+        sent = entry.get("delivery")
+        if sent is True:
+            delivery = True
+        elif sent is False:
+            delivery = False if role in DELIVERY_ROLES else None
+        elif explicit_true:
+            # Another entry was explicitly marked: clear any carried-over marker on this entry.
+            delivery = False if role in DELIVERY_ROLES else None
+        else:
+            carried = stored_delivery.get(entry_id)
+            delivery = carried if (carried is True or (carried is False and role in DELIVERY_ROLES)) else None
+        cleaned = {key: value for key, value in entry.items() if key != "delivery" and value not in (None, "")}
+        cleaned["call"] = entry["call"]
+        if delivery is not None:
+            cleaned["delivery"] = delivery
+        if role:
+            cleaned["role"] = role
+        merged_entries.append(cleaned)
+    if sum(entry.get("delivery") is True for entry in merged_entries) > 1:
+        raise Refused("Choose only one place where you plan to deliver")
+    people = {"entries": merged_entries, "call_sheet": list(call_sheet)}
     return {**older_fields(people), PEOPLE: people}
 
 

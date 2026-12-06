@@ -149,11 +149,38 @@ def test_one_entry_can_be_marked_or_unmarked_as_the_delivery_place():
         {"id": "gmh", "name": "Guam Memorial", "call": False, "delivery": True},
         {"id": "ob", "name": "Dr. Sheih", "call": True},
     ]
-    # Unmarking a legacy delivery entry stores delivery=False while preserving its role for older builds.
+    # An older build (52-54) omits `delivery`; saving its payload keeps the stored delivery marker.
+    old_build = PeopleToCall.model_validate(people({"id": "gmh", "name": "Guam Memorial", "call": False},
+                                                   {"id": "ob", "name": "Dr. Sheih", "note": "Office", "call": True}))
+    kept = relisted(saved, old_build.model_dump(mode="json")["entries"], old_build.model_dump(mode="json")["call_sheet"])
+    assert kept["people"]["entries"] == [
+        {"id": "gmh", "name": "Guam Memorial", "call": False, "delivery": True},
+        {"id": "ob", "name": "Dr. Sheih", "note": "Office", "call": True},
+    ]
+    # Moving the marker to another entry clears the previously marked one even if its key is omitted.
+    moved_implicit = PeopleToCall.model_validate(people({"id": "gmh", "name": "Guam Memorial", "call": False},
+                                                        {"id": "ob", "name": "Dr. Sheih", "call": True, "delivery": True}))
+    moved = relisted(kept, moved_implicit.model_dump(mode="json")["entries"], moved_implicit.model_dump(mode="json")["call_sheet"])
+    assert moved["people"]["entries"] == [
+        {"id": "gmh", "name": "Guam Memorial", "call": False},
+        {"id": "ob", "name": "Dr. Sheih", "call": True, "delivery": True},
+    ]
+    # Explicit delivery=False clears the marker.
+    cleared_in = PeopleToCall.model_validate(people({"id": "gmh", "name": "Guam Memorial", "call": False},
+                                                    {"id": "ob", "name": "Dr. Sheih", "call": True, "delivery": False}))
+    cleared = relisted(moved, cleared_in.model_dump(mode="json")["entries"], cleared_in.model_dump(mode="json")["call_sheet"])
+    assert cleared["people"]["entries"] == [
+        {"id": "gmh", "name": "Guam Memorial", "call": False},
+        {"id": "ob", "name": "Dr. Sheih", "call": True},
+    ]
+    # Unmarking a legacy delivery entry stores delivery=False while preserving its role for older builds,
+    # and an older build saving afterward keeps it unmarked.
     unmarked = PeopleToCall.model_validate(people({**HOSPITAL, "delivery": False}))
     dumped_unmarked = unmarked.model_dump(mode="json")
     saved_legacy = relisted({"delivery": GMH}, dumped_unmarked["entries"], dumped_unmarked["call_sheet"])
     assert saved_legacy["people"]["entries"] == [{**HOSPITAL, "delivery": False, "role": "delivery"}]
+    legacy_after_old = relisted(saved_legacy, [{**HOSPITAL, "note": "Updated"}], [])
+    assert legacy_after_old["people"]["entries"] == [{**HOSPITAL, "note": "Updated", "delivery": False, "role": "delivery"}]
 
 
 def test_a_list_is_sent_on_its_own():
@@ -394,10 +421,19 @@ async def test_family_can_mark_one_delivery_place_with_name_only_and_unmark_lega
     assert saved.json()["people"]["entries"] == [ob, gmh]
     seen = (await state(baby_api, "other"))["care_contacts"]["people"]["entries"]
     assert seen == [ob, gmh]
+    # An older build (52-54) saves an unrelated edit without the `delivery` key: the marker survives.
+    old_build = await change(baby_api, leon, 1, family, people=people({**ob, "note": "Office"}, {"id": "gmh", "name": "Guam Memorial", "call": False}, sheet=["ob"]))
+    assert old_build.status_code == 200, old_build.text
+    assert old_build.json()["people"]["entries"][1] == gmh
     # Marking two entries as delivery place is rejected.
-    two = await change(baby_api, leon, 1, family, people=people({**ob, "delivery": True}, gmh, sheet=["ob"]))
-    assert two.status_code == 422 and (await family_row(baby_api, family)).contacts_revision == 1
-    # Unmarking clears the marker cleanly.
-    unmarked = await change(baby_api, leon, 1, family, people=people(ob, {"id": "gmh", "name": "Guam Memorial", "call": False}, sheet=["ob"]))
+    two = await change(baby_api, leon, 2, family, people=people({**ob, "note": "Office", "delivery": True}, gmh, sheet=["ob"]))
+    assert two.status_code == 422 and (await family_row(baby_api, family)).contacts_revision == 2
+    # Moving the marker to `ob` clears `gmh` (both with explicit false and when `gmh` omits the key).
+    moved = await change(baby_api, leon, 2, family, people=people({**ob, "note": "Office", "delivery": True}, {"id": "gmh", "name": "Guam Memorial", "call": False, "delivery": False}, sheet=["ob"]))
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["people"]["entries"] == [{**ob, "note": "Office", "delivery": True}, {"id": "gmh", "name": "Guam Memorial", "call": False}]
+    # Explicit delivery=False clears the marker.
+    unmarked = await change(baby_api, leon, 3, family, people=people({**ob, "note": "Office", "delivery": False}, {"id": "gmh", "name": "Guam Memorial", "call": False}, sheet=["ob"]))
     assert unmarked.status_code == 200, unmarked.text
+    assert "delivery" not in unmarked.json()["people"]["entries"][0]
     assert "delivery" not in unmarked.json()["people"]["entries"][1]
