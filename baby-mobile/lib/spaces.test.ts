@@ -388,7 +388,7 @@ describe("where a new draft is going", () => {
     expect(stampedDraft(here, undefined, draft())).toMatchObject({ space_id: f, generation: 3 });
   });
   it("follows the baby when she changes which one it's for, and stays there on the next save", () => {
-    const first = stampedDraft(here, undefined, draft()), moved = stampedDraft(here, first, { ...first, child_id: "mine" });
+    const first = stampedDraft(here, undefined, draft())!, moved = stampedDraft(here, first, { ...first, child_id: "mine" })!;
     expect(moved).toMatchObject({ space_id: p, generation: 1 });
     // The open editor still holds the old stamp on its next save.
     expect(stampedDraft(here, moved, { ...first, child_id: "mine" })).toMatchObject({ space_id: p });
@@ -444,5 +444,16 @@ describe("a new event once there's a family", () => {
   it("is stamped where the choice says, and never sets just_me, which an event can't hold", () => {
     expect(stampedDraft({ bootstrap: boot() }, undefined, { ...(draft() as object), id: "e", title: "", body: "", occurred_at: "", files: [], data: {} } as never)).toMatchObject({ shared: true, space_id: family });
     expect(stampedDraft({ bootstrap: boot() }, undefined, { ...(draft({ shared: false }) as object), id: "e", title: "", body: "", occurred_at: "", files: [], data: {} } as never)).toMatchObject({ shared: false, space_id: personal });
+  });
+  it("never falls back to another family and rejects a draft whose space_id or generation is no longer held", () => {
+    const familyB = { id: "family-b", kind: "family" as const, role: "parent" as const, generation: 1, access_version: 1 };
+    const bBoot = boot([own, familyB]);
+    const former = { ...(draft({ space_id: family, generation: 1, shared: true }) as object), id: "next-visit", title: "Pediatrician", body: "", occurred_at: "", files: [], data: {} } as never;
+    expect(choiceFor(bBoot, former)).toBeNull();
+    expect(stampedDraft({ bootstrap: bBoot }, undefined, former)).toBeNull();
+    const staleGen = { ...(draft({ space_id: family, generation: 1, shared: true }) as object), id: "stale-visit", title: "Pediatrician", body: "", occurred_at: "", files: [], data: {} } as never;
+    const bumped = boot([own, { ...shared, generation: 2 }]);
+    expect(choiceFor(bumped, staleGen)).toBeNull();
+    expect(stampedDraft({ bootstrap: bumped }, undefined, staleGen)).toBeNull();
   });
 });

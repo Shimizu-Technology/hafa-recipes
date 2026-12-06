@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepInPersonal, addMutation, localFileUris, noticeTitle, notSentMessage, pendingRecords, retargeted, rejoined, retryUnavailable, withoutFamily, type Moved, recoveredNotice, upgradedState, retryMutation, draftsBeforeFamily, promotedInFamily, settledDraft, queuedChain, keepHeldDraft, inheritedFiles, baseOf, waitingForEarlier, heldDraftWarning, deviceVersion, fencedState, holdEditor, sendHeldToFamily } from "./outbox";
+import { keepInPersonal, personalRecovery, addMutation, localFileUris, noticeTitle, notSentMessage, pendingRecords, retargeted, rejoined, retryUnavailable, withoutFamily, type Moved, recoveredNotice, upgradedState, retryMutation, draftsBeforeFamily, promotedInFamily, settledDraft, queuedChain, keepHeldDraft, inheritedFiles, baseOf, waitingForEarlier, heldDraftWarning, deviceVersion, fencedState, holdEditor, sendHeldToFamily } from "./outbox";
 import legacy from "./fixtures/legacy-family-39-40.json";
 import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type EditorDraft, type Mutation, type RecordData } from "./models";
 import { retryVisitLinks, visitWriteProblem, visitLinkMessage, keepVisitInPersonal, leftFamilyNotice, withoutReturned } from "./outbox";
@@ -146,7 +146,8 @@ describe("leaving a family, or being removed", () => {
     expect(notice).toMatch(/no longer in this family/i);
     // A row shows two lines of this at normal text size, and what to do next has to fit in them.
     expect(notice.length).toBeLessThanOrEqual(68);
-    expect(notice).toMatch(/Sync & recovery/);
+    expect(notice).not.toMatch(/Sync & recovery/);
+    expect(notice).toMatch(/removed/i);
     expect(noticeTitle(notice)).toBe("Your family");
     expect(noticeTitle("This feed was removed.")).toBe("A tap wasn’t added");
     expect(noticeTitle(recoveredNotice)).toBe("Back on this phone");
@@ -201,15 +202,13 @@ describe("leaving a family, or being removed", () => {
     expect(kept).toHaveLength(1);
     expect(left.heldDrafts![0].draft.body).toBe("unsaved");
   });
-  it("holds ambiguous saves stopped by the old build for an explicit personal save", () => {
+  it("blocks copying an ambiguous family save to personal", () => {
     const old = state({ version: 2, outbox: [{ ...queued, base: undefined, left_space: family, error: notSentMessage }] });
     const next = rejoined(upgradedState(old), boot());
     expect(next.outbox).toEqual([]);
     expect(next.heldDrafts![0].draft.body).toBe("words");
     const kept = keepHeldDraft(next, next.heldDrafts![0].id, uuid);
-    expect(kept.outbox[0].space_id).toBe(personal);
-    expect(kept.outbox[0].error).toBeUndefined();
-    expect(kept.heldDrafts).toEqual([]);
+    expect(kept).toBe(next);
     expect(upgradedState(upgradedState(old))).toEqual(upgradedState(old));
   });
   it("takes a new draft's lost baby off it, and leaves the words", () => {
@@ -234,7 +233,7 @@ describe("leaving a family, or being removed", () => {
 
 describe("Keep in my personal space", () => {
   const stopped = (over: Partial<Extract<Mutation, { type: "save" }>> = {}): Extract<Mutation, { type: "save" }> =>
-    ({ id: "q", generation: 1, space_id: family, left_space: family, error: notSentMessage, type: "save", files: [], record: write("q", "custom", "baby", { label: "Note", attachment_ids: ["gone-upload"], event_id: "event" }), ...over });
+    ({ id: "q", generation: 2, space_id: personal, error: "Save refused", type: "save", files: [], record: write("q", "custom", "baby", { label: "Note", attachment_ids: ["gone-upload"], event_id: "event" }), ...over });
   it("copies it under a new id, in the personal space, with the words she wrote", () => {
     const next = keepInPersonal(state({ outbox: [stopped()] }), stopped(), uuid);
     expect(next.outbox).toHaveLength(1);
@@ -337,25 +336,31 @@ describe("unfinished work stays outside the queue", () => {
     expect(back.heldDrafts![0].draft.files[0].name).toBe("private.jpg");
   });
   it("keeps exactly one of two shown drafts, retaining the other's different words and files", () => {
-    const left = withoutFamily(state({ drafts: { a: draft("long unsaved words"), b: draft("original words") } }), family, uuid);
+    const left = state({ heldDrafts: [{ id: "a", draft: { ...draft("long unsaved words"), space_id: personal } }, { id: "b", draft: { ...draft("original words"), space_id: personal } }] });
     const first = keepHeldDraft(left, left.heldDrafts![0].id, uuid);
     expect((first.outbox[0] as any).record.body).toBe("long unsaved words");
     expect(first.heldDrafts![0].draft.body).toBe("original words");
     expect(keepHeldDraft(first, left.heldDrafts![0].id, uuid)).toBe(first);
     expect(heldDraftWarning(2)).toContain("2 later saved changes");
   });
-  it.each(["event", "feeding", "question", "journal"] as const)("keeps a held %s personal after rejoin without a baby link that could move it back", (kind) => {
+  it.each(["event", "feeding", "question", "journal"] as const)("cannot copy a held family %s to personal after rejoin", (kind) => {
     const left = withoutFamily(state({ drafts: { d: { ...draft("only my words"), kind } } }), family, uuid),
       back = { ...rejoined(left, boot()), bootstrap: boot() },
       kept = keepHeldDraft(back, back.heldDrafts![0].id, uuid);
-    expect(kept.outbox).toHaveLength(1);
-    expect(kept.outbox[0]).toMatchObject({ space_id: personal, generation: 2, record: { kind, child_id: null, body: "only my words" } });
+    expect(kept).toBe(back);
   });
-  it.each([undefined, "a-former-family"])("never gives a personal non-journal copy a family baby, even with origin %s", (left_space) => {
-    const change: Mutation = { id: "stopped", generation: 1, type: "save", space_id: family, left_space, files: [], record: write("entry", "event", "baby") };
-    expect(keepInPersonal(state({ outbox: [change] }), change, uuid).outbox[0]).toMatchObject({ space_id: personal, record: { child_id: null } });
-    const mine = { ...change, record: { ...change.record, child_id: "mine" } };
-    expect(keepInPersonal(state({ outbox: [mine] }), mine, uuid).outbox[0]).toMatchObject({ space_id: personal, record: { child_id: "mine" } });
+  it.each([undefined, "a-former-family"])("rejects copying a record carrying a family space, even with left_space %s", (left_space) => {
+    const change: Mutation = { id: "stopped", generation: 1, type: "save", space_id: personal, left_space, files: [], record: { ...write("entry", "event", "baby"), space_id: family } };
+    const before = state({ outbox: [change] });
+    expect(keepInPersonal(before, change, uuid)).toBe(before);
+  });
+  it("rejects personalRecovery for an event_split carrying a family series or event", () => {
+    const ownRow = { ...write("own", "event"), space_id: personal };
+    const famRow = { ...write("fam", "event"), space_id: family };
+    const seriesFamily: Mutation = { id: "s1", generation: 2, space_id: personal, type: "event_split", series: famRow, event: ownRow, from_start: "2026-11-10T00:00:00Z", files: [] };
+    const eventFamily: Mutation = { id: "s2", generation: 2, space_id: personal, type: "event_split", series: ownRow, event: famRow, from_start: "2026-11-10T00:00:00Z", files: [] };
+    expect(personalRecovery(state(), seriesFamily)).toBe(false);
+    expect(personalRecovery(state(), eventFamily)).toBe(false);
   });
   it.each(["event", "journal"] as const)("keeps only a personal baby on a held %s copy even if an older origin is missing", (kind) => {
     const held = { id: "held", draft: { ...draft("my words"), kind, space_id: undefined } };
@@ -366,7 +371,7 @@ describe("unfinished work stays outside the queue", () => {
     const stopped: Mutation = { id: "old-save", generation: 1, type: "save", files: [], space_id: undefined, left_space: family, record: write("entry", "event", "baby") },
       upgraded = upgradedState(state({ version: 3, outbox: [stopped] }));
     expect(upgraded.heldDrafts![0].draft.space_id).toBe(family);
-    expect(keepHeldDraft(upgraded, stopped.id, uuid).outbox[0]).toMatchObject({ space_id: personal, record: { child_id: null } });
+    expect(keepHeldDraft(upgraded, stopped.id, uuid)).toBe(upgraded);
   });
   it("migrates uncertain stopped ancestors with every follow-up, but releases a provably saved base", () => {
     const saved = { ...edit("saved", 2), base: { after: [] }, left_space: family, space_id: family, draft_only: true },
@@ -468,10 +473,10 @@ describe("shipped build39/40 queue migration", () => {
     expect(next.heldDrafts![0]).toEqual(departure);
     expect(next.heldDrafts![1].draft.body).toBe("latest 24");
   });
-  it("can keep the shown latest based Save instead of the earlier unfinished words", () => {
+  it("cannot copy the later saved family version to personal", () => {
     const first = { ...edit("entry"), space_id: family, localOnly: false }, later = { ...first, id: "real-save", base: { after: [first.id] }, record: { ...(first as any).record, body: "the real saved words" } };
     const next = upgradedState(state({ outbox: [first, later] }));
-    expect(keepHeldDraft(next, first.id, uuid, true).outbox[0]).toMatchObject({ record: { body: "the real saved words" } });
+    expect(keepHeldDraft(next, first.id, uuid, true)).toBe(next);
   });
 });
 
@@ -484,11 +489,15 @@ it("explicitly sends ambiguous shipped work once with its dependent import and s
   const former = { ...held, bootstrap: { ...boot(), spaces: boot().spaces!.filter((space) => space.id === personal) } };
   expect(sendHeldToFamily(former, "save-shared-source")).toBe(former);
 });
-it("deduplicates an identical departure snapshot only after an explicit late Save", () => {
+it("rejects a late Save for an unheld family and deduplicates an identical held snapshot when held", () => {
   const draft = { ...write("entry"), space_id: family, files: [] }, left = withoutFamily(state({ drafts: { d: draft } }), family, uuid);
-  const saved = addMutation(left, { id: "late-save", type: "save", space_id: family, generation: 1, record: write("entry"), files: [] });
+  // While the family is no longer held, addMutation refuses saves targeting it.
+  expect(addMutation(left, { id: "late-save", type: "save", space_id: family, generation: 1, record: write("entry"), files: [] })).toBe(left);
+  // When the family is held, an explicit Save matching a held snapshot deduplicates it.
+  const held = { ...left, bootstrap: boot() };
+  const saved = addMutation(held, { id: "late-save", type: "save", space_id: family, generation: 1, record: write("entry"), files: [] });
   expect(saved.heldDrafts).toEqual([]);expect(saved.outbox.map((m) => m.id)).toEqual(["late-save"]);
-  expect(addMutation(left, { id: "different-save", type: "save", space_id: family, generation: 1, record: { ...write("entry"), body: "different" }, files: [] }).heldDrafts).toHaveLength(1);
+  expect(addMutation(held, { id: "different-save", type: "save", space_id: family, generation: 1, record: { ...write("entry"), body: "different" }, files: [] }).heldDrafts).toHaveLength(1);
 });
 
 it("does not duplicate a held row re-added by older-build recovery, or its import", () => {

@@ -1,54 +1,68 @@
 /**
- * Calm: white sheets on a barely tinted page, 1pt hairlines, Figtree type and one deep-reef accent.
- * Dark mode uses a tinted ground and a deep reef fill that carries white text (never neon mint).
+ * Coffee & Cinnamon: velvety dark-roast coffee brown primary actions paired with warm
+ * spiced-cinnamon accents on creamy oat-milk surfaces, with a steamed-latte header band,
+ * cinnamon-sugar meta chips, mocha category tags and tinted grocery section strips.
+ * Dark mode pairs deep espresso grounds with warm caramel fills and bright cinnamon accents.
  */
 
 export const brand = {
-  cream: '#F7F7F5', bone: '#FFFFFF', parchment: '#F7F7F5', ink: '#222222', charcoal: '#1A1D1C',
-  clay: '#17695B', clayLight: 'rgba(34,34,34,0.05)',
-  reef: '#17695B', reefMid: '#17695B', reefBright: '#17695B', reefHighlight: '#8CCFBE',
-  reefLight: 'rgba(34,34,34,0.05)', herb: '#2F6B3A', banana: '#8A5A00',
-  border: '#DCDCD7',
+  cream: '#F6F0EA', bone: '#FFFFFF', parchment: '#EBE0D5', ink: '#281D18', charcoal: '#221B17',
+  clay: '#8E3F18', clayLight: '#F5E2D2',
+  reef: '#5B3827', reefMid: '#5B3827', reefBright: '#8E3F18', reefHighlight: '#EDA376',
+  reefLight: '#E9DDD2', herb: '#2F643E', banana: '#ECB556',
+  border: '#DFCFC2',
 } as const;
 
 const Colors = {
   light: {
     dark: false,
-    text: '#222222', secondaryLabel: '#6A6A66', textSecondary: '#6A6A66', textMuted: '#6A6A66',
-    tertiaryLabel: 'rgba(34,34,34,0.30)', background: '#F7F7F5', groupedBackground: '#F7F7F5',
-    backgroundSecondary: '#FFFFFF', backgroundElevated: '#FFFFFF', surface2: 'rgba(34,34,34,0.05)',
-    tint: '#17695B', onTint: '#FFFFFF', actionText: '#145E52', accent: '#145E52',
-    accentSoft: 'rgba(23,105,91,0.08)', accentTint: 'rgba(23,105,91,0.10)', border: '#DCDCD7', borderLight: '#E7E7E3',
-    tabIconDefault: '#6A6A66', tabIconSelected: '#222222', tabLabelSelected: '#222222',
+    text: '#281D18', secondaryLabel: '#68554B', textSecondary: '#68554B', textMuted: '#68554B',
+    tertiaryLabel: 'rgba(40,29,24,0.34)', background: '#F6F0EA', groupedBackground: '#F6F0EA',
+    backgroundSecondary: '#FFFFFF', backgroundElevated: '#FFFFFF', surface2: '#E9DDD2',
+    /** Steamed-latte header band for primary tab and navigation headers. */
+    headerBand: '#EBE0D5',
+    /** Warm mocha section strip for grouped grocery headers. */
+    sectionBand: '#F1E6DC',
+    tint: '#5B3827', onTint: '#FFFBF7', actionText: '#873B16', accent: '#8E3F18',
+    accentSoft: '#F5E2D2', accentTint: '#F5E2D2', border: '#DFCFC2', borderLight: '#ECE0D6',
+    /** Tinted meta chips (cook time, servings). */
+    chipBackground: '#F5E2D2', chipForeground: '#8E3F18', chipBorder: '#E6C7AE',
+    /** Mocha category tags. */
+    tagBackground: '#EFE0D3', tagForeground: '#6D3E24',
+    tabIconDefault: '#68554B', tabIconSelected: '#5B3827', tabLabelSelected: '#5B3827',
     card: '#FFFFFF', cardBackground: '#FFFFFF', cardBorder: 'transparent',
-    success: '#2F6B3A', onSuccess: '#FFFFFF', warning: '#8A5A00', destructive: '#C4322A', error: '#B42318', onError: '#FFFFFF', shadowColor: '#222222',
-    chromeBar: '#FFFFFF', chromeHairline: '#E7E7E3', chromeIndicator: 'rgba(34,34,34,0.06)', chromeSegment: '#FFFFFF',
+    success: '#2F643E', successSoft: '#E0ECE3', onSuccess: '#FFFBF7', warning: '#8B5306', destructive: '#B6322B', error: '#B6322B', onError: '#FFFBF7', shadowColor: '#281D18',
+    chromeBar: '#FFFDFB', chromeHairline: '#ECE0D6', chromeIndicator: 'rgba(91,56,39,0.08)', chromeSegment: '#FFFFFF',
     /** 1pt rules between rows and around sheets. */
-    hairline: '#E7E7E3',
-    /** A filled neutral object (selected chip, user chat bubble) and the text on it. */
-    ink: '#222222', onInk: '#FFFFFF',
+    hairline: '#ECE0D6',
+    /** A filled active object (selected chip, user chat bubble) and the text on it. */
+    ink: '#5B3827', onInk: '#FFFBF7',
     /** Solid circle behind header buttons over a photo. */
-    photoButton: 'rgba(255,255,255,0.96)',
+    photoButton: 'rgba(255,255,255,0.94)',
     /** The no-photo tile and the glyph on it. */
-    placeholder: '#EFEFEC', placeholderInk: '#55554F',
+    placeholder: '#EFE0D3', placeholderInk: '#68554B',
     /** Text over a darkened photo. */
     onPhoto: '#FFFFFF',
   },
   dark: {
     dark: true,
-    text: '#ECEEEC', secondaryLabel: '#9BA19E', textSecondary: '#9BA19E', textMuted: '#9BA19E',
-    tertiaryLabel: 'rgba(236,238,236,0.30)', background: '#101211', groupedBackground: '#101211',
-    backgroundSecondary: '#1A1D1C', backgroundElevated: '#1A1D1C', surface2: 'rgba(236,238,236,0.07)',
-    tint: '#1B7466', onTint: '#FFFFFF', actionText: '#8CCFBE', accent: '#8CCFBE',
-    accentSoft: 'rgba(140,207,190,0.10)', accentTint: 'rgba(140,207,190,0.14)', border: '#353A38', borderLight: '#2A2E2C',
-    tabIconDefault: '#9BA19E', tabIconSelected: '#ECEEEC', tabLabelSelected: '#ECEEEC',
-    card: '#1A1D1C', cardBackground: '#1A1D1C', cardBorder: 'transparent',
-    success: '#6FCF8E', onSuccess: '#101211', warning: '#E8B04A', destructive: '#FF6B5E', error: '#FF7A6E', onError: '#101211', shadowColor: '#000000',
-    chromeBar: '#1A1D1C', chromeHairline: '#2A2E2C', chromeIndicator: 'rgba(236,238,236,0.08)', chromeSegment: '#2A2E2C',
-    hairline: '#2A2E2C',
-    ink: '#ECEEEC', onInk: '#101211',
-    photoButton: 'rgba(26,29,28,0.96)',
-    placeholder: '#1F2321', placeholderInk: '#B4BAB7',
+    text: '#F5EDE7', secondaryLabel: '#B8A59B', textSecondary: '#B8A59B', textMuted: '#B8A59B',
+    tertiaryLabel: 'rgba(245,237,231,0.34)', background: '#14100E', groupedBackground: '#14100E',
+    backgroundSecondary: '#221B17', backgroundElevated: '#221B17', surface2: '#2F2621',
+    headerBand: '#1F1815',
+    sectionBand: '#2B221D',
+    tint: '#CA855C', onTint: '#1D110B', actionText: '#EDA376', accent: '#EDA376',
+    accentSoft: '#38251B', accentTint: '#38251B', border: '#3D302A', borderLight: '#302621',
+    chipBackground: '#38251B', chipForeground: '#EDA376', chipBorder: '#543828',
+    tagBackground: '#30221B', tagForeground: '#DFAD8D',
+    tabIconDefault: '#B8A59B', tabIconSelected: '#EDA376', tabLabelSelected: '#EDA376',
+    card: '#221B17', cardBackground: '#221B17', cardBorder: 'transparent',
+    success: '#78C990', successSoft: '#1B2A1F', onSuccess: '#14100E', warning: '#ECB556', destructive: '#FF7B70', error: '#FF7B70', onError: '#14100E', shadowColor: '#000000',
+    chromeBar: '#1B1613', chromeHairline: '#302621', chromeIndicator: 'rgba(237,163,118,0.10)', chromeSegment: '#322823',
+    hairline: '#302621',
+    ink: '#CA855C', onInk: '#1D110B',
+    photoButton: 'rgba(34,27,23,0.92)',
+    placeholder: '#2B221D', placeholderInk: '#B8A59B',
     onPhoto: '#FFFFFF',
   },
 };

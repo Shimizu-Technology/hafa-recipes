@@ -33,6 +33,7 @@ export default function ChildEditor() {
     today = profileToday(new Date(), b.state.bootstrap!.profile.timezone),
     [generation] = useState(b.state.bootstrap!.generation),
     child = b.state.bootstrap!.children.find((c) => c.id === id),
+    [spaceGeneration] = useState(() => child?.generation ?? b.state.bootstrap?.spaces?.find((space) => space.id === child?.space_id)?.generation),
     // The route says what this is. A profile that's gone stays that profile, and never becomes a new one.
     slot = id ?? "new",
     removed = !!id && !child,
@@ -74,7 +75,7 @@ export default function ChildEditor() {
     const now = latest.current,
       wanted = failed.current || now.edits.touched.some((field) => field !== "stage" || (!!id && !stageFromToday.current));
     if (finished.current || (!wanted && !now.b.state.childDrafts?.[slot])) return;
-    await now.b.commit((s) => withChildDraft(s, slot, wanted ? { ...now.edits, creation_id: now.creationId, generation } : null, generation)).catch(() => undefined);
+    await now.b.commit((s) => withChildDraft(s, slot, wanted ? { ...now.edits, creation_id: now.creationId, generation, space_generation: spaceGeneration } : null, generation)).catch(() => undefined);
   }
   useEffect(() => {
     const timer = setTimeout(() => void keepDraft(), 400);

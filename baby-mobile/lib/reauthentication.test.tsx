@@ -287,7 +287,7 @@ it("keeps a queued log and unfinished draft through sign-in from Settings once s
   expect(account.state.drafts.journal).toMatchObject(draft);
 });
 
-it("keeps the first user's queue private and holds work for the family they left", async () => {
+it("keeps the first user's queue private and purges work for the family they left", async () => {
   screen = "settings";
   await render();
   await queue("private-log");
@@ -311,7 +311,7 @@ it("keeps the first user's queue private and holds work for the family they left
 
   afterLeavingFamily = true;
   await returnAndSyncOnce("private-log");
-  expect(account.state.outbox).toMatchObject([{ id: "former-family-log", left_space: family.id }]);
+  expect(account.state.outbox).toEqual([]);
 });
 
 it("stops an old provider's request if Clerk switches accounts during token lookup", async () => {

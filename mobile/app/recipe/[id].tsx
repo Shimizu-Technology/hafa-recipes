@@ -698,10 +698,15 @@ function RecipeDetailScreenContent() {
             </Text>
             {facts.length > 0 && <RNView style={styles.facts}>
               {facts.map((fact) => (
-                <RNView key={fact.label} style={styles.fact} accessible accessibilityLabel={`${fact.value} ${fact.label}`}>
-                  <Ionicons name={fact.icon} size={18} color={colors.textSecondary} />
-                  <Text style={[styles.factText, { color: colors.textSecondary }]}>
-                    <Text style={[styles.factValue, { color: colors.text }]}>{fact.value}</Text>{` ${fact.label}`}
+                <RNView
+                  key={fact.label}
+                  style={[styles.fact, { backgroundColor: colors.chipBackground, borderColor: colors.chipBorder }]}
+                  accessible
+                  accessibilityLabel={`${fact.value} ${fact.label}`}
+                >
+                  <Ionicons name={fact.icon} size={16} color={colors.chipForeground} />
+                  <Text style={[styles.factText, { color: colors.chipForeground }]}>
+                    <Text style={[styles.factValue, { color: colors.chipForeground }]}>{fact.value}</Text>{` ${fact.label}`}
                   </Text>
                 </RNView>
               ))}
@@ -1040,7 +1045,7 @@ function RecipeDetailScreenContent() {
             </RNView>
             </RNView>
             {tagLabels.length > 0 && <RNView style={styles.tags} accessibilityLabel={`Tags: ${tagLabels.join(', ')}`} accessible>
-              {tagLabels.map((tag) => <Text key={tag} style={[styles.tag, { color: colors.textSecondary, backgroundColor: colors.surface2 }]}>{tag}</Text>)}
+              {tagLabels.map((tag) => <Text key={tag} style={[styles.tag, { color: colors.tagForeground, backgroundColor: colors.tagBackground }]}>{tag}</Text>)}
             </RNView>}
 
 
@@ -1247,9 +1252,9 @@ const styles = StyleSheet.create({
   sectionHeaderRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4, marginTop: 24, marginBottom: 12 },
   sectionHeaderTitle: { marginTop: 0, marginBottom: 0, flexShrink: 1 },
   source: { fontSize: 15, lineHeight: 20, marginBottom: 16 },
-  facts: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 20, rowGap: 8, marginBottom: 20 },
-  fact: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  factText: { fontSize: 15, lineHeight: 20 },
+  facts: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 8, marginBottom: 20 },
+  fact: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1 },
+  factText: { fontSize: 14, lineHeight: 19 },
   factValue: { fontWeight: '600' },
   startCooking: { minHeight: 52, alignSelf: 'stretch', marginBottom: 8 },
   recipeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -1260,7 +1265,7 @@ const styles = StyleSheet.create({
   reviewBannerTitle: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   reviewBannerText: { fontSize: 13, lineHeight: 18 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 16 },
-  tag: { fontSize: 13, lineHeight: 18, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, overflow: 'hidden' },
+  tag: { fontSize: 13, lineHeight: 18, fontWeight: '600', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, overflow: 'hidden' },
   body: { paddingHorizontal: layout.margin },
   container: {
     flex: 1,

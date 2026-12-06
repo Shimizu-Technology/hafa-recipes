@@ -7,9 +7,10 @@ import { preserveFile, removeLocal } from "@/lib/files";
 import { addMutation } from "@/lib/outbox";
 import type { LocalFile, Mutation, Profile } from "@/lib/models";
 import { stockShareScope } from "../lib/stock-share-scope";
-import { captureBelongs, captureDestination, captureStale, shareOwner } from "../lib/share-scope";
+import { captureBelongs, captureDestination, captureGeneration, captureStale, shareOwner } from "../lib/share-scope";
+import { holdsSpace } from "../lib/family-access";
 import { noFamilyAccessMessage, notSentMessage } from "../lib/outbox";
-import { familySpaces } from "../lib/spaces";
+import { familySpaces, generationOf } from "../lib/spaces";
 import { ApiError } from "../lib/api";
 import { useShareSession } from "@/lib/use-share-session";
 import { claimSettled, onSharesChanged, sharesChanged, type ClaimOutcome } from "../lib/share-session-state";
@@ -73,10 +74,14 @@ export function ShareCapture() {
           if (native?.status && !native.claimed) {
             // Persist progress discovery before retiring the native receipt.
             if (native.import_id || native.status === "deferred") {
-              const job = { id: native.import_id || native.capture_id, record_id: native.record_id,
-                status: native.status === "deferred" ? "deferred" : "queued" };
               await baby.commit(state => {
                 if (!current() || state.bootstrap?.generation !== generation) throw Error("Account changed");
+                const place = captureDestination(native.scope, state.bootstrap);
+                const jobGeneration = captureGeneration(native.scope) ?? generationOf(state.bootstrap, place.space_id) ?? generation;
+                if (place.left_space && !holdsSpace(state.bootstrap, place.left_space, jobGeneration)) return state;
+                const job = { id: native.import_id || native.capture_id, record_id: native.record_id,
+                  status: native.status === "deferred" ? "deferred" : "queued",
+                  ...(place.space_id ? { space_id: place.space_id, generation: jobGeneration } : {}) };
                 return state.imports.some(existing => existing.id === job.id) ? state
                   : { ...state, imports: [job, ...state.imports] };
               });
@@ -120,15 +125,21 @@ export function ShareCapture() {
                 data: { url, source_text: text, status: "saved", topics: [] } } };
             const automatic: Mutation & { automatic: true } = { id, generation, type: "import",
               record_id: id, files: [], automatic: true, automatic_epoch: native?.automatic_epoch ?? profile.auto_process_epoch ?? 0 };
+            let leftFamily = false;
             await baby.commit(state => {
               if (!current() || state.bootstrap?.generation !== generation) throw Error("Account changed");
               // Retries after an interrupted acknowledgement reuse prior durable
               // file copies and creation bytes rather than replacing the save.
               if (state.outbox.some(m => m.id === save.id) || state.records.some(r => r.id === id)) return state;
-              copiesRetained = true;
               // Read here, from this write's own state: bootstrap can list the family after this drain began, and a capture made before it must not go there.
               const place = native ? captureDestination(native.scope, state.bootstrap) : {};
-              // Held for a family she left, or one she's in without a parent's access. Either way only she moves it.
+              const captureGen = native ? captureGeneration(native.scope) : undefined;
+              if (place.left_space && !holdsSpace(state.bootstrap, place.left_space, captureGen)) {
+                leftFamily = true;
+                return state;
+              }
+              copiesRetained = true;
+              // Held for a family she's still in without a parent's access. Only she moves it.
               const held = place.left_space && (familySpaces(state.bootstrap).some((space) => space.id === place.left_space) ? noFamilyAccessMessage : notSentMessage);
               let next = addMutation(state, { ...save, ...place, ...(held ? { error: held } : {}) });
               if (place.left_space) return next;
@@ -137,6 +148,19 @@ export function ShareCapture() {
                 (automatic.automatic_epoch ?? 0) === (profile.auto_process_epoch ?? 0)) next = addMutation(next, automatic);
               return next;
             });
+            const after = baby.latest ? baby.latest() : account.current.state;
+            const persisted = after.outbox.some(m => m.id === save.id) || after.records.some(r => r.id === id);
+            if (leftFamily || !persisted) {
+              let acknowledged = false;
+              if (native?.claimed) await returnClaim(native.token, owner).catch(() => undefined);
+              else if (native) acknowledged = acknowledge(native.token);
+              settle("failed");
+              if (alive) Alert.alert("Share not saved",
+                leftFamily ? "You’re no longer in this family, so this share wasn’t saved."
+                  : "This share couldn’t be saved because your family access changed.");
+              if (native && !native.claimed && acknowledged) continue;
+              return;
+            }
             committed = true;
             // In the outbox, durably: only now is it true to say it's been added.
             settle("saved");
