@@ -161,9 +161,10 @@ export default function Today() {
   const feedsShow = showing("breast", "bottle"),
     todayWords = summaryLine(dayOverlay(b.state, child?.id ?? null, timezone, now)(summary?.[todayKey], todayKey), { feeds: feedsShow, diapers: showing("diaper"), sleep: showing("sleep") }),
     todayLine = `Today: ${todayWords}`;
-  const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode) => (
+  // In large text the dock fills the bottom half of a small phone, so a running sleep or what just saved leads the page.
+  const screen = (footer?: ReactNode, quickStatus?: ReactNode, quickContent?: ReactNode, arrivals?: number) => (
     <Screen title={titleText} subtitle={child && showCare ? babyAge(child, today) : undefined} numericSubtitle={showCare}
-      footer={footer}>
+      footer={footer} lead={quickStatus} leadKey={arrivals}>
       <Stack.Screen options={{ title: titleText }} />
       <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>
       <SyncStatus />
@@ -173,7 +174,6 @@ export default function Today() {
       <WaitingShares />
       {children.length > 1 && <ChildFilter />}
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}
-      {quickStatus}
       {child && showCare && <WhileYouSlept childId={child.id} rows={[...latestCare.all, ...medicineCare.all]} answers={[latestCare.answer, medicineCare.answer]} now={now}
         refresh={() => Promise.all([latestCare.refresh({ quiet: true }), medicineCare.refresh({ quiet: true })])} />}
       {timer ? <LegacyTimer />

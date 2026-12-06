@@ -37,6 +37,8 @@ export function focusLabel(kind: string | undefined, day: boolean) {
   return day ? "This day" : kind === "collection" ? "This category" : kind === "source" ? "This post" : "This entry";
 }
 
+/** How far the notices above the question box grow, so at the largest text sizes the page's title stays clear of them. */
+export const noticeTextLimit = 2;
 /**
  * Why Ask can't answer most questions yet, as one compact line above the question box. The box itself always works:
  * the server answers anything urgent with the AI off, and a person shouldn't have to find that out in Settings.
@@ -47,14 +49,14 @@ export function AiNotice({ service, consent }: { service: boolean; consent: bool
     gap: 10, paddingVertical: 10, paddingLeft: 14, paddingRight: consent ? 14 : 6, borderRadius: radii.notice, backgroundColor: c.tile }}>
     <Icon name={service ? "lock-closed-outline" : "cloud-offline-outline"} size={18} color={c.accentText} />
     <View style={{ flex: fontScale >= 1.5 ? undefined : 1 }}>
-      <Copy kind="small" tone="muted">{fontScale >= 1.5
+      <Copy kind="small" tone="muted" limit={noticeTextLimit}>{fontScale >= 1.5
         ? service ? "AI is off. Urgent? Open Help." : "AI unavailable. Urgent? Open Help."
         : service ? "AI is off. Ask uses your Baby entries only, never Recipes or Workouts."
         : "AI isn’t available on this service yet. Saved, Journal and care logs still work."}</Copy>
     </View>
     {!consent && <PressTarget accessibilityRole="button" accessibilityLabel="Review AI permission" onPress={() => router.push({ pathname: "/settings", params: { section: "ai" } })}
       style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}>
-      <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.accentText }}>Review</Text>
+      <Text key={fontScale} maxFontSizeMultiplier={noticeTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.accentText }}>Review</Text>
     </PressTarget>}
   </View>;
 }
@@ -74,11 +76,11 @@ export function AskUpdateNotice({ onReview }: { onReview: () => void }) {
     gap: 10, paddingVertical: 10, paddingLeft: 14, paddingRight: 6, borderRadius: radii.notice, backgroundColor: c.tile }}>
     <Icon name="sparkles-outline" size={18} color={c.accentText} />
     <View style={{ flex: fontScale >= 1.5 ? undefined : 1 }}>
-      <Copy kind="small" tone="muted">{ASK_UPDATE_TITLE}: it can look through everything you can see, and search trusted sites online.</Copy>
+      <Copy kind="small" tone="muted" limit={noticeTextLimit}>{ASK_UPDATE_TITLE}: it can look through everything you can see, and search trusted sites online.</Copy>
     </View>
     <PressTarget accessibilityRole="button" accessibilityLabel="Review what Ask can do" onPress={onReview}
       style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center" }}>
-      <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.accentText }}>Review</Text>
+      <Text key={fontScale} maxFontSizeMultiplier={noticeTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.accentText }}>Review</Text>
     </PressTarget>
   </View>;
 }

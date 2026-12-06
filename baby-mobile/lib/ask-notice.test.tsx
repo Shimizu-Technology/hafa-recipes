@@ -53,6 +53,15 @@ it("stacks the link under the line at large text sizes", async () => {
   expect(renderer!.root.findAll((n) => (n.type as unknown) === "View")[0].props.style).toMatchObject({ flexDirection: "column" });
 });
 
+it.each([["AI unavailable", <AiNotice service={false} consent={false} />], ["new Ask", <AskUpdateNotice onReview={() => undefined} />]] as const)(
+  "keeps the %s notice to twice the size at the largest text, so it never reaches the pushed Ask's title", async (_name, notice) => {
+    scope.fontScale = 3.1;
+    await act(async () => { renderer = create(notice); });
+    const words = renderer!.root.findAll((n) => (n.type as unknown) === "Copy");
+    expect(words.map((n) => n.props.limit)).toEqual([2]);
+    expect(renderer!.root.findAll((n) => (n.type as unknown) === "Text" && n.props.children === "Review").map((n) => n.props.maxFontSizeMultiplier)).toEqual([2]);
+  });
+
 it("offers the new Ask in one line, and only Review acts", async () => {
   const onReview = vi.fn();
   await act(async () => { renderer = create(<AskUpdateNotice onReview={onReview} />); });

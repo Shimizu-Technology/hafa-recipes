@@ -272,6 +272,12 @@ it("uses the small title on an iPhone SE, so this session's first row is on the 
   } finally { scope.height = 0; }
 });
 
+it("keeps Started and Stopped, with their Undo, below this session's numbers rather than over them", async () => {
+  setup();
+  await mount();
+  expect(renderer!.root.findAll((n) => String(n.type) === "Screen")[0].props.lowToasts).toBe(true);
+});
+
 describe("the L&D call sheet", () => {
   it("copies and shares the same plain summary, with what she typed about other symptoms", async () => {
     const b = setup();

@@ -92,7 +92,8 @@ export default function Contractions() {
   let room = 30 - Math.min(session.length, 30);
   const older = earlier.flatMap((one) => { const shown = one.slice(0, Math.max(0, room)); room -= shown.length; return shown.length ? [shown] : []; });
   const listed = (gap: ReturnType<typeof withGaps>[number]) => <SessionRow key={gap.record.id} gap={gap} at={friendlyTime(gap.record.occurred_at, minute, timeZone)} now={now} />;
-  return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back compactTitle={small}
+  // Started and Stopped, with Undo, sit at the bottom edge rather than over this session's numbers.
+  return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back compactTitle={small} lowToasts
     action={<HelpButton />}>
     {/* The timer, what to do before any math, and this session's numbers, together on the first screen. */}
     <View style={{ gap: small ? 8 : 12 }}>

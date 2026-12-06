@@ -32,6 +32,11 @@ const holdRefresh = 2000;
 export const holdIdle = 30_000;
 /** The least space between Undo and anything else on its row that takes a tap. */
 export const undoClearance = 16;
+/**
+ * How far the status's words grow with text size: as far as the app's toasts, so what just saved keeps its Undo, and a
+ * running card its End, above the dock on a small phone.
+ */
+export const statusTextLimit = 2;
 const rowGap = 10;
 
 export type Saved = { key: number; label: string; undo?: () => Promise<unknown>; recordId?: string; at?: string; follow?: "note" | "color";
@@ -113,7 +118,7 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
     // Mid-sentence, "Yesterday 9:29 PM" reads as "yesterday 9:29 PM".
     began = friendlyTime(feed.started_at, now, timeZone).replace(/^(Yesterday|Today)\b/, (word) => word.toLowerCase()),
     opens = { accessibilityRole: "button" as const, accessibilityHint: "Opens this feed", onPress: () => router.push({ pathname: "/record/[id]", params: { id: feed.record.id } }) },
-    eyebrow = (text: string) => <Text key={`e:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>,
+    eyebrow = (text: string) => <Text key={`e:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>,
     switchSide = <Option label="Switch" detail={`to ${word[other(side)]}`} spoken={`Switch to ${word[other(side)]}`} height={quickTarget} onPress={onSwitch} />;
   // Another feed's card starts closed.
   useEffect(() => setEnding(null), [feed.record.id]);
@@ -165,7 +170,7 @@ function SleepCard({ sleeps, timeZone, onEnd, onStart }: { sleeps: BabyRecord[];
     <PressTarget accessibilityRole="button" accessibilityHint="Opens this sleep" onPress={() => router.push({ pathname: "/record/[id]", params: { id: sleep.id } })}
       accessibilityLabel={sleeps.length > 1 ? `${sleeps.length} sleeps running, the newest since ${since}` : `Asleep since ${since}`}
       style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : "auto", minHeight: quickTarget, justifyContent: "center", paddingHorizontal: 4 }}>
-      <Text key={`e:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{sleeps.length > 1 ? `${sleeps.length} sleeps running` : "Sleeping"}</Text>
+      <Text key={`e:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{sleeps.length > 1 ? `${sleeps.length} sleeps running` : "Sleeping"}</Text>
       <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 26, lineHeight: 32, color: c.text, fontVariant: ["tabular-nums"] }}>{spent}</Text>
     </PressTarget>
     <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : 120, flexDirection: "row", gap: 8 }}>
@@ -319,45 +324,59 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     });
     return () => { active = false; if (timer) clearTimeout(timer); if (keeping) clearInterval(keeping); fade.stopAnimation(); };
   }, [saved.key, saved.faded, holding, choosing, touched, compact]);
-  const said = (detail: string) => <>
+  const stacked = fontScale >= 2,
+    said = (detail: string) => <>
       <View style={{ width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: c.addFill }}>
         <Icon name="checkmark" size={17} color={c.onAdd} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text key={`l:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{saved.label}</Text>
-        <Text key={`s:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>{detail}</Text>
+        <Text key={`l:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text }}>{saved.label}</Text>
+        <Text key={`s:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.caption, color: c.muted }}>{detail}</Text>
       </View>
     </>,
     undo = !!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`}
       onPress={() => { if (!settled()) return; undone.current = true; onUndo(); }}
       // Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away, on either side.
       style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center",
-        ...(saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
-      <Text key={`u:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 20, color: c.accentText }}>Undo</Text>
+        ...(stacked ? {} : saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
+      <Text key={`u:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 20, color: c.accentText }}>Undo</Text>
     </PressTarget>;
+  const words = saved.recordId && !saved.faded
+      ? <PressTarget accessibilityRole="button" accessibilityLabel={`Saved: ${saved.label}`} accessibilityHint="Opens it so you can fix it"
+        onPress={async () => {
+          if (!settled() || opening.current) return;
+          opening.current = true;
+          tap();
+          // What she wrote, and the log itself, are written first, so Edit opens on both.
+          try { await letGo(); await onFix?.(); } catch { /* Edit still opens, on what's there. */ }
+          opening.current = false;
+          router.push({ pathname: "/edit", params: { id: saved.recordId! } });
+        }} style={{ flex: stacked ? undefined : 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
+        {said("Saved · Tap to fix")}
+      </PressTarget>
+      : <View style={{ flex: stacked ? undefined : 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>,
+    chip = !!saved.at && <TimeChip label={friendlyTime(saved.at, now, timeZone)} open={choosing} onPress={() => { if (!settled()) return; tap(); setChoosing(!choosing); }}
+      // Nothing of the chip reaches toward Undo.
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: saved.undoLeft || !saved.undo ? 8 : 0 }} />;
   return <Animated.View pointerEvents={saved.faded ? "none" : undefined} accessibilityElementsHidden={saved.faded ? true : undefined} importantForAccessibility={saved.faded ? "no-hide-descendants" : undefined}
     style={{ opacity: fade, borderRadius: radii.toast, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: rowGap, minHeight: quickTarget, paddingLeft: saved.undoLeft && saved.undo ? 0 : 12, paddingRight: saved.undoLeft ? 4 : 0 }}>
-      {saved.undoLeft && undo}
-      {saved.recordId && !saved.faded
-        ? <PressTarget accessibilityRole="button" accessibilityLabel={`Saved: ${saved.label}`} accessibilityHint="Opens it so you can fix it"
-          onPress={async () => {
-            if (!settled() || opening.current) return;
-            opening.current = true;
-            tap();
-            // What she wrote, and the log itself, are written first, so Edit opens on both.
-            try { await letGo(); await onFix?.(); } catch { /* Edit still opens, on what's there. */ }
-            opening.current = false;
-            router.push({ pathname: "/edit", params: { id: saved.recordId! } });
-          }} style={{ flex: 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
-          {said("Saved · Tap to fix")}
-        </PressTarget>
-        : <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>}
-      {!!saved.at && <TimeChip label={friendlyTime(saved.at, now, timeZone)} open={choosing} onPress={() => { if (!settled()) return; tap(); setChoosing(!choosing); }}
-        // Nothing of the chip reaches toward Undo.
-        hitSlop={{ top: 8, bottom: 8, left: 8, right: saved.undoLeft || !saved.undo ? 8 : 0 }} />}
-      {!saved.undoLeft && undo}
-    </View>
+    {stacked
+      // The largest text: what saved on its own lines, then the time and Undo on theirs, at opposite ends and a full
+      // clearance below the words, so nothing squeezes the words to a letter a line.
+      ? <View style={{ paddingTop: 8, paddingHorizontal: 12, paddingBottom: 4, gap: undoClearance }}>
+        {words}
+        {(chip || undo) && <View style={{ flexDirection: "row", alignItems: "center", justifyContent: chip && undo ? "space-between" : saved.undoLeft ? "flex-start" : "flex-end", gap: rowGap }}>
+          {saved.undoLeft && undo}
+          {chip}
+          {!saved.undoLeft && undo}
+        </View>}
+      </View>
+      : <View style={{ flexDirection: "row", alignItems: "center", gap: rowGap, minHeight: quickTarget, paddingLeft: saved.undoLeft && saved.undo ? 0 : 12, paddingRight: saved.undoLeft ? 4 : 0 }}>
+        {saved.undoLeft && undo}
+        {words}
+        {chip}
+        {!saved.undoLeft && undo}
+      </View>}
     {choosing && !compact && !!saved.at && <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />
     </View>}
@@ -719,15 +738,27 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
 
 /** Large layouts give the status and optional trackers room inside the page. */
 const tilesInline = 1.5;
+/** Something new to show: a save, or a feed or sleep that's started running. Something going away isn't. */
+export function statusArrived(before: readonly string[], after: readonly string[]) {
+  return after.some((id, at) => !!id && id !== before[at]);
+}
 export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props }: QuickProps & {
   /** Another log on the page is open, and may need the keyboard: the tiles step out of its way. A running feed or sleep stays. */
   tilesAside?: boolean;
   /** What this baby has on. A tile with no quick panel goes where it goes. */
   tiles?: readonly Tracker[];
-  /** Today can place the quick actions in its footer and the status and other tiles in its scroll content. */
-  renderDock?: (footer?: ReactNode, status?: ReactNode, otherTiles?: ReactNode) => ReactNode;
+  /**
+   * Today can place the quick actions in its footer and the status and other tiles in its scroll content. `arrivals`
+   * counts what's newly in the status, so the page can bring it into view.
+   */
+  renderDock?: (footer?: ReactNode, status?: ReactNode, otherTiles?: ReactNode, arrivals?: number) => ReactNode;
 }) {
-  const quick = useQuickLog(props), { fontScale, height } = useWindowDimensions();
+  const quick = useQuickLog(props), { fontScale, height } = useWindowDimensions(),
+    { saved } = quick.flow,
+    showing = [saved && !saved.faded ? String(saved.key) : "", quick.running?.record.id ?? "", quick.openSleep?.id ?? ""],
+    arrivals = useRef({ showing, count: showing.some(Boolean) ? 1 : 0 });
+  if (showing.some((id, at) => id !== arrivals.current.showing[at]))
+    arrivals.current = { showing, count: arrivals.current.count + (statusArrived(arrivals.current.showing, showing) ? 1 : 0) };
   usePlaceBackOnLeaving(quick.flow.setSaved);
   function tileGrid(items: readonly Tracker[], twoColumns = false) {
     if (tilesAside || !items.length) return null;
@@ -749,7 +780,7 @@ export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props 
     const status = (quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
       <QuickPanels quick={quick} section="status" />
     </View>;
-    return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")));
+    return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")), arrivals.current.count);
   }
   const log = <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
     <QuickPanels quick={quick} keepsPlace={largeText} />
