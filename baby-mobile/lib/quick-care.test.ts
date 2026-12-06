@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 import { bottleStart, careWrite, changeUnit, lastAmountUnit, logCare, deleteAnyway, endSleep, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
-import { addMutation, advancePending, pendingRecords, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { addMutation, advancePending, fencedState, pendingRecords, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { purgeEndedFamilies } from "./contacts";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 
 function account() {
@@ -230,6 +231,27 @@ describe("an End's reread, fenced like a delete's", () => {
   it.each([["already ended", ended], ["still running", running]])("drops the End when the row's family wasn't held when the read began (%s)", (_branch, server) => {
     const start = queued(), before = start.bootstrap!.spaces!.filter((one) => one.id !== "f");
     expect(withEndReread(start, "end", server, before)).toMatchObject({ outbox: [], records: [] });
+  });
+  it.each([["already ended", ended], ["still running", running]])("drops an End whose sleep now lives in another space, and purging that space leaves nothing behind (%s)", (_branch, server) => {
+    const start = queued(),
+      // Her own sleep, ended here; the read finds it in the family, which this phone held all along.
+      own = { ...nap, space_id: "p", generation: 3 }, state = addMutation({ ...start, outbox: [], records: [own] }, { id: "end", generation: 3, type: "save", files: [], sleep_end: true, sent: true, record: { ...own, data: { end_at: "2026-10-20T10:10:00.000Z" } } });
+    expect(state.outbox[0].space_id).toBe("p");
+    const after = withEndReread(state, "end", { ...server, space_id: "f", generation: 2 }, start.bootstrap!.spaces);
+    expect(after).toMatchObject({ outbox: [], records: [] });
+    expect(withoutFamily(after, "f", () => "u")).toMatchObject({ outbox: [], records: [] });
+  });
+  it("takes a family's held End, and its copy of the sleep, with her place there: removed, not kept as Not sent", () => {
+    const start = { ...queued(), outbox: queued().outbox.map((m) => ({ ...m, sent: false, hold_until: "2099-01-01T00:00:00.000Z", record: { ...(m as any).record, body: "The other parent's note" } })) } as DeviceState,
+      own = addMutation({ ...start, records: [...start.records, { ...nap, id: "mine", space_id: "p", generation: 3 }] }, { id: "mine-end", generation: 3, type: "save", files: [], sleep_end: true, record: { ...nap, id: "mine", space_id: "p", generation: 3, data: { end_at: "2026-10-20T10:10:00.000Z" } } as BabyRecord });
+    const left = withoutFamily(own, "f", () => "u"),
+      regenerated = fencedState(own, { generation: 3, spaces: [spaces[0], { ...spaces[1], generation: 5 }] as any }),
+      unlisted = purgeEndedFamilies({ ...own, bootstrap: { ...own.bootstrap!, spaces: [spaces[0]] as any } });
+    for (const state of [left, regenerated, unlisted]) {
+      expect(state.outbox.map((m) => m.id)).toEqual(["mine-end"]);
+      expect(JSON.stringify(state.outbox)).not.toContain("The other parent's note");
+    }
+    expect(purgeEndedFamilies(own).outbox.map((m) => m.id)).toEqual(["end", "mine-end"]);
   });
   it("adopts or goes again as before while the fence holds", () => {
     const before = queued().bootstrap!.spaces;

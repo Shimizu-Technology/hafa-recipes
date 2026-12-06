@@ -700,6 +700,20 @@ describe("a log that leaves its space while this phone holds or asks about its d
     expect(baby.state.outbox).toEqual([]);
     expect(baby.records.find((r) => r.id === "nap")).toBeUndefined();
   });
+  it("removes a family's End, with its copy of the sleep, when access goes during the Undo window", async () => {
+    const nap = { ...row, id: "nap", kind: "sleep" as const, title: "Sleep", body: "The other parent's note", data: {}, space_id: "f", generation: 2 };
+    mock.saved = { ...mock.saved!, records: [nap] };
+    mock.api.save = vi.fn(async (r: any) => ({ ...r, revision: r.revision + 1 }));
+    await mount(); await flush();
+    await act(async () => { await endSleep(baby, nap, "2026-11-04T12:10:00.000Z", 6500); await settle(); });
+    expect(baby.state.outbox).toEqual([expect.objectContaining({ type: "save", sleep_end: true, space_id: "f" })]);
+    mock.api.bootstrap.mockResolvedValue(outOfFamily);
+    await act(async () => { await baby.commit((s) => withoutFamily(s, "f", () => "left")); await settle(); });
+    expect(baby.state.outbox).toEqual([]);
+    expect(JSON.stringify(baby.state)).not.toContain("The other parent's note");
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); await baby.sync(); await settle(); });
+    expect(mock.api.save).not.toHaveBeenCalled();
+  });
   it.each([["already ended", { end_at: "2026-11-04T12:05:00.000Z" }], ["still running", {}]])("brings no family sleep back when the family is purged while an End's reread is out and the answer says %s", async (_branch, data) => {
     const nap = { ...row, id: "nap", kind: "sleep" as const, title: "Sleep", data: {}, space_id: "f", generation: 2 };
     mock.saved = { ...mock.saved!, records: [nap] };

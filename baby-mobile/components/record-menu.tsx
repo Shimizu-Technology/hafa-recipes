@@ -40,16 +40,29 @@ export function recordMenuKeys(record: BabyRecord): ("category" | "edit" | "shar
   ];
 }
 
-/** What a deleted log's toast offers, now or after a relaunch: Undo, for as long as the delete is held. */
+/** The delete whose toast is showing, and what takes that toast away. */
+let showing: { id: string; dismiss?: () => void } | undefined;
+/**
+ * What a deleted log's toast offers, now or after a relaunch: Undo, for as long as the delete is held. It goes, label and
+ * all, as soon as that delete isn't held here any more (`HeldDeletes`), say because her place in its family went.
+ */
 function undoToast(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, label: string, id: string, until: number) {
-  toast(`${label} deleted.`, { label: "Undo", until, onPress: async () => {
+  showing = { id, dismiss: toast(`${label} deleted.`, { label: "Undo", until, onPress: async () => {
+    showing = undefined;
     try { await undoDelete(b, id); toast("Undone."); } catch (e) { toast(messageFor(e)); }
-  } });
+  } }) };
 }
+const held = (state: ReturnType<typeof useBaby>["state"], id: string) => state.outbox.some((m) => m.id === id && m.type === "delete" && !m.sent);
 
-/** After a relaunch, the log deleted just before it still offers Undo, for the rest of its time and the same as before. */
+/**
+ * After a relaunch, the log deleted just before it still offers Undo, for the rest of its time and the same as before.
+ * Now or after a relaunch, a delete's toast goes once that delete isn't held here any more.
+ */
 export function HeldDeletes() {
   const b = useBaby(), toast = useToast(), offered = useRef(false);
+  useEffect(() => {
+    if (showing && !held(b.state, showing.id)) { showing.dismiss?.(); showing = undefined; }
+  }, [b.state.outbox]);
   useEffect(() => {
     if (offered.current) return;
     offered.current = true;

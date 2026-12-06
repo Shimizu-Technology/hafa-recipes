@@ -674,14 +674,16 @@ export function withRereadRow(state: DeviceState, id: string, server: BabyRecord
 }
 /**
  * An End's reread after a 409, fenced the same way: only for an End still queued for a family this phone writes to, and
- * a row that may come onto this phone. Otherwise the answer is dropped, and so is the End, with the copy here. Unread
- * (`undefined`), it tries again later rather than waiting in Sync.
+ * a row that may come onto this phone and still lives in the space the End is for. Otherwise the answer is dropped, and
+ * so is the End, with the copy here. Unread (`undefined`), it tries again later rather than waiting in Sync.
  */
 export function withEndReread(state: DeviceState, id: string, server: BabyRecord | null | undefined, before?: readonly BabySpace[]): DeviceState {
   const still = state.outbox.find((m) => m.id === id);
   if (still?.type !== "save" || !still.sleep_end) return state;
   if (server === undefined) return { ...state, outbox: state.outbox.map((m) => (m.id === id && m.type === "save" ? { ...retryLater(m), sent: false } : m)) };
-  return !still.left_space && (!server || heldAsBefore(state, server, before)) ? sleepEndRefused(state, still, server)
+  // A sleep that's moved to another space isn't this End's to finish: it would carry that space's row under this one's scope.
+  const personal = state.bootstrap?.personal_space_id, moved = !!server && (server.space_id ?? personal) !== (still.space_id ?? personal);
+  return !still.left_space && !moved && (!server || heldAsBefore(state, server, before)) ? sleepEndRefused(state, still, server)
     : { ...withoutQueued(state, [id]), records: state.records.filter((row) => row.id !== still.record.id) };
 }
 /**
