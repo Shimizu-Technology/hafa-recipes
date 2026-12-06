@@ -1,7 +1,6 @@
-import { accessConfirmed } from "./family-access";
 import { queuedChain } from "./mutation-chain";
 import type { Bootstrap, CareContact, CareContacts, CareContactsChange, CareContactsState, CareLine, Child, DeviceState, Mutation, People, Person } from "./models";
-import { babyLabel, canChangeBaby, isCaregiver } from "./spaces";
+import { accessConfirmed, babyLabel, canChangeBaby, isCaregiver } from "./spaces";
 import { todayStage, trackerStage } from "./timing";
 
 type Account = Pick<Bootstrap, "contacts" | "care_contacts" | "children" | "spaces" | "personal_space_id"> | null | undefined;
@@ -274,8 +273,15 @@ const personToSend = ({ id, name, phone, note, call, delivery }: Person): Person
 };
 export const peopleToSend = (people: People): People =>
   ({ entries: people.entries.map(personToSend), call_sheet: people.call_sheet.filter((id) => people.entries.some((one) => one.id === id)) });
-export const samePeople = (a: People, b: People) => JSON.stringify(peopleToSend(a)) === JSON.stringify(peopleToSend(b));
-const samePerson = (a?: Person, b?: Person) => JSON.stringify(a && personToSend(a)) === JSON.stringify(b && personToSend(b));
+const isLegacyDelivery = (one: Pick<Person, "role">) => one.role === "delivery" || one.role === "delivery_after_hours";
+/** What's sent, except an explicit unmark on someone who was never the delivery place reads as no mark, so mark-then-unmark is no change. */
+const comparable = (one: Person) => {
+  const { delivery, ...sent } = personToSend(one);
+  return delivery === false && !isLegacyDelivery(one) ? sent : { ...sent, ...(delivery !== undefined ? { delivery } : {}) };
+};
+const shape = (people: People) => ({ entries: people.entries.map(comparable), call_sheet: peopleToSend(people).call_sheet });
+export const samePeople = (a: People, b: People) => JSON.stringify(shape(a)) === JSON.stringify(shape(b));
+const samePerson = (a?: Person, b?: Person) => JSON.stringify(a && comparable(a)) === JSON.stringify(b && comparable(b));
 
 /* Her edits, each a whole new list. */
 export const newPerson = (id: string): Person => ({ id, name: "", phone: "", note: "", call: true });
@@ -297,7 +303,6 @@ export const moveOnSheet = (people: People, id: string, by: -1 | 1): People => (
 export const toggleOnSheet = (people: People, id: string): People =>
   ({ ...people, call_sheet: people.call_sheet.includes(id) ? people.call_sheet.filter((one) => one !== id) : [...people.call_sheet, id] });
 
-const isLegacyDelivery = (one: Pick<Person, "role">) => one.role === "delivery" || one.role === "delivery_after_hours";
 /** Which entry is marked as "Where we'll deliver": an explicit mark wins, otherwise the migrated legacy delivery entry unless unmarked. */
 export function deliveryId(people: People): string | null {
   const marked = people.entries.find((one) => one.delivery === true);

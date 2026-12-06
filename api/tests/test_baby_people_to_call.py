@@ -428,7 +428,7 @@ async def test_family_can_mark_one_delivery_place_with_name_only_and_unmark_lega
     # Marking two entries as delivery place is rejected.
     two = await change(baby_api, leon, 2, family, people=people({**ob, "note": "Office", "delivery": True}, gmh, sheet=["ob"]))
     assert two.status_code == 422 and (await family_row(baby_api, family)).contacts_revision == 2
-    # Moving the marker to `ob` clears `gmh` (both with explicit false and when `gmh` omits the key).
+    # Moving the marker to `ob` with an explicit false on `gmh` clears it. The omitted-key move is covered by the unit test above.
     moved = await change(baby_api, leon, 2, family, people=people({**ob, "note": "Office", "delivery": True}, {"id": "gmh", "name": "Guam Memorial", "call": False, "delivery": False}, sheet=["ob"]))
     assert moved.status_code == 200, moved.text
     assert moved.json()["people"]["entries"] == [{**ob, "note": "Office", "delivery": True}, {"id": "gmh", "name": "Guam Memorial", "call": False}]

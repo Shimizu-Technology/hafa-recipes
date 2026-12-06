@@ -154,6 +154,11 @@ describe("changing the list", () => {
     expect(deliveryId(unmarked)).toBeNull();
     expect(unmarked.entries.map((one) => one.delivery)).toEqual([false, false]);
     expect(peopleToSend(unmarked).entries.map((one) => one.delivery)).toEqual([false, false]);
+    // Marking and unmarking on a list that never had a mark is no change, so nothing is saved or sent.
+    expect(samePeople(toggleDeliveryPlace(markedA, "a"), fresh)).toBe(true);
+    expect(samePeople(markedA, fresh)).toBe(false);
+    // Unmarking a saved mark is a change.
+    expect(samePeople(unmarked, markedB)).toBe(false);
     // Legacy migrated entry counts as marked, even with both office and after-hours legacy entries (one at a time).
     const legacyLate: Person = { id: "ga", name: "Guam Memorial", phone: "671-555-0104", call: true, role: "delivery_after_hours" };
     const migrated = list([clinic, hospital, legacyLate]);
@@ -388,6 +393,9 @@ describe("per-baby doctor drafts", () => {
   it("keeps family and personal doctor drafts when access is unconfirmed (unknown access is not loss)", () => {
     const noSpaces = baseState({ active: undefined, spaces: undefined, children: [] });
     expect(withDoctorDrafts(noSpaces, noSpaces.doctorDrafts, 2).doctorDrafts).toEqual({ own: ownDraft, fam: famDraft });
+    // Inactive, but with no list of spaces, isn't a confirmed removal either.
+    const inactiveNoSpaces = baseState({ active: false, spaces: undefined });
+    expect(withDoctorDrafts(inactiveNoSpaces, inactiveNoSpaces.doctorDrafts, 2).doctorDrafts).toEqual({ own: ownDraft, fam: famDraft });
     const emptySpacesActive = baseState({ active: true, spaces: [], children: [ownKid] });
     expect(withDoctorDrafts(emptySpacesActive, emptySpacesActive.doctorDrafts, 2).doctorDrafts).toEqual({ own: ownDraft, fam: famDraft });
   });

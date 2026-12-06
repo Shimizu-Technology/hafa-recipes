@@ -650,6 +650,18 @@ describe("each baby's doctor, kept on the baby", () => {
     expect(f.doctors).toBeUndefined();
     expect(f.back).toHaveBeenCalled();
   });
+  it("keeps a family baby's doctor draft when that baby is missing while access is unconfirmed", async () => {
+    const away = { id: "away", name: "Noa", revision: 1, birth_date: "2026-11-01", space_id: "f", generation: 1, details: {} };
+    f.boot = { ...f.boot, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 2 }, { id: "f", kind: "family", role: "parent", generation: 1 }], children: [away, kai] };
+    await reopen();
+    await type("Doctor’s name", 0, "Dr. Away");
+    // The family baby is missing from a bootstrap that doesn't say which spaces she holds.
+    f.boot = { ...f.boot, spaces: undefined, children: [kai] };
+    await press("Save");
+    expect(f.child).not.toHaveBeenCalled();
+    await reopen();
+    expect(f.doctors?.away?.edits).toEqual({ name: { value: "Dr. Away", over: "" } });
+  });
   it("shows Discard changes only when a restored doctor draft exists, and clears it on press", async () => {
     const discardButtons = () => view.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Discard changes");
     withDoctor({ name: "Dr. Lee", phone: "671-555-0102" }, 4);
