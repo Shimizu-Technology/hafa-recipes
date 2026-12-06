@@ -44,6 +44,16 @@ beforeEach(() => {
 afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; });
 
 describe('the account default on this phone', () => {
+  it('never starts Public while signed out or still loading', async () => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    await act(async () => { renderer = create(<QueryClientProvider client={client}><Harness ownerId={null} /></QueryClientProvider>); });
+    expect(preferences.isPublic).toBe(false);
+    await act(async () => renderer!.unmount()); renderer = undefined;
+    mocks.getDefaults.mockReturnValue(new Promise(() => undefined));
+    await render(nextOwner());
+    expect(preferences).toMatchObject({ ready: false, isPublic: false });
+  });
+
   it('starts public for someone who never chose, and moves nothing', async () => {
     mocks.getDefaults.mockResolvedValue({ default_visibility: 'public', chosen: false });
     await render(nextOwner());

@@ -246,6 +246,15 @@ describe('AddRecipeScreen visibility', () => {
     );
   });
 
+  it('opens an image draft with no visibility as Private, not Public', async () => {
+    mocks.params.isPublic = undefined as unknown as string;
+    mocks.params.initialData = undefined as unknown as string;
+    mocks.params.captureSource = 'photo';
+    mocks.params.initialImageUri = 'file:///recipe-card.jpg';
+    const renderer = await renderRecipe();
+    expect(visibilityOption(renderer, 'Private').props.accessibilityState.checked).toBe(true);
+  });
+
   it('saves a recovered image-only recipe as an editable private draft', async () => {
     mocks.params.initialData = undefined as unknown as string;
     mocks.params.captureSource = 'photo';

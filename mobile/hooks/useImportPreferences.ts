@@ -10,8 +10,9 @@ export function useImportPreferences(ownerId: string | null) {
   useEffect(() => { if (ownerId) void importPreferences.hydrate(ownerId); }, [ownerId]);
   return {
     ...preferences,
-    // Visibility comes from the account setting; this phone keeps only the cost-estimate location.
-    isPublic: newRecipesStartPublic(account.defaults, preferences),
+    // Visibility comes from the account setting; this phone keeps only the cost-estimate location. Signed out or
+    // still loading, nothing starts Public: a share taken before sign-in mustn't publish for someone who chose Private.
+    isPublic: Boolean(ownerId) && preferences.ready && account.settled && newRecipesStartPublic(account.defaults, preferences),
     ready: preferences.ready && account.settled,
     update: useCallback(async (patch: { location?: string }) => {
       if (!ownerId) return;

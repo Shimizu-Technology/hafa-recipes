@@ -149,7 +149,7 @@ function ManualRecipeForm() {
   // Opened without a visibility (Discover's empty-library prompt): start Private, then take this owner's account
   // default once it's known. Anything the person chose (or a resumed draft) is final.
   const needsAccountDefault = isPublicParam === undefined && !initialImageUri;
-  const [isPublic, setIsPublic] = useState(needsAccountDefault ? false : isPublicParam !== 'false');
+  const [isPublic, setIsPublic] = useState(needsAccountDefault ? false : isPublicParam === 'true');
   const [visibilityTouched, setVisibilityTouched] = useState(false);
   const [defaultAppliedFor, setDefaultAppliedFor] = useState<string | null>(null);
   const accountDefault = useImportPreferences(inbox.ownerId);
