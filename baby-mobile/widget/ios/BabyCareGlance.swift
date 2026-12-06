@@ -370,13 +370,15 @@ enum BabyCareWords {
     return "Contractions · last \(ago == "just now" ? "just now" : "\(ago) ago")"
   }
 
-  /// What VoiceOver reads for the pregnancy, with "as of" once it's stale.
+  /// What VoiceOver reads for the pregnancy: the status line too (the note, such as "Open Håfa Baby to reconnect", and
+  /// "as of" once it's stale), since every expecting view reads only this label.
   static func spokenExpecting(_ expecting: BabyCareExpecting, timeZone: TimeZone = .current, locale: Locale = .current) -> String {
     let name = expecting.childLabel.isEmpty ? "" : "\(expecting.childLabel). "
     var words = "\(name)Week \(expecting.week), day \(expecting.day). \(daysToGo(expecting))."
     if let count = expecting.contractions, let last = expecting.lastContraction {
       words += " \(count) contraction\(count == 1 ? "" : "s") this session, the last \(spokenElapsed(from: last, to: expecting.date))."
     }
+    if let note = note(expecting.note) { words += " \(note)\(note.hasSuffix(".") ? "" : ".")" }
     if let asOf = asOf(expecting.staleSince, at: expecting.date, timeZone: timeZone, locale: locale) { words += " \(asOf.prefix(1).uppercased())\(asOf.dropFirst())." }
     return words
   }

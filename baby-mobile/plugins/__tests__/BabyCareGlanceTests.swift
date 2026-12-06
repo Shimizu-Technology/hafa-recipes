@@ -368,6 +368,15 @@ struct BabyCareGlanceTests {
       }
       let staleSpoken = BabyCareWords.spokenExpecting(stale, timeZone: utc, locale: english).replacingOccurrences(of: "\u{202F}", with: " ")
       try check(staleSpoken.hasSuffix(" ago. As of 3:20 AM."), "stale VoiceOver says as of: \(staleSpoken)")
+      // And the note: a refused token's "Open Håfa Baby to reconnect", before "as of".
+      try care.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
+      guard case .expecting(let refusedExpecting) = BabyCareTimeline.content(at: at("2026-12-06T03:51:00Z"), state: try care.state(), pending: []) else {
+        return try check(false, "expecting refused")
+      }
+      let refusedSpoken = BabyCareWords.spokenExpecting(refusedExpecting, timeZone: utc, locale: english).replacingOccurrences(of: "\u{202F}", with: " ")
+      try check(refusedSpoken.hasSuffix(" ago. Open Håfa Baby to reconnect. As of 3:20 AM."), "VoiceOver says to reconnect: \(refusedSpoken)")
+      try care.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: glanceSnapshot(asOf: "2026-12-06T03:20:00Z", stage: "expecting", extra: pregnancy + contractions),
+                         owner: "leon", installation: "install-1")
       // 44 weeks 6 days with no birth date is still expecting; the profile's next midnight, the app needs the birth date.
       let late = try store("expecting-late", glanceSnapshot(stage: "expecting", extra: #","pregnancy":{"due_date":"2026-11-02","week":44,"day":6,"days_to_go":-34}"#))
       guard case .expecting(let last) = BabyCareTimeline.content(at: at("2026-12-06T13:59:59Z"), state: try late.state(), pending: []) else {
@@ -472,6 +481,20 @@ struct BabyCareGlanceTests {
       try check(BabyCareTimeline.entryDates(from: refusedAt, state: try care.state()).contains(refusedAt.addingTimeInterval(60)), "an entry where the note goes")
       try check(try glance(care, at: refusedAt.addingTimeInterval(60))!.note == nil, "gone after a minute")
       try check(try care.undoDiaper(recordId: record, now: tapped.addingTimeInterval(5)) == .nothing, "refused once: not offered again")
+    }
+
+    do {
+      // Sent, but the answer was lost (a timeout): the API may have saved it, so Undo keeps the log, which replays by its
+      // ID, and queues the undo behind it. The count drops at once all the same.
+      let care = try store("undo-lost-answer")
+      let tapped = at("2026-12-06T03:20:00Z")
+      guard let tap = try care.enqueueDiaper(type: "wet", now: tapped), let record = tap.clientId else { return try check(false, "logged") }
+      let client = BabyCareSyncClient(store: care, transport: { _ in throw URLError(.timedOut) })
+      let flushed = await client.flushPending()
+      try check(flushed.sent == 0 && care.pending().first?.attempts == 1, "the send failed, and the tap was tried")
+      try check(try care.undoDiaper(recordId: record, now: tapped.addingTimeInterval(3)) == .queued, "tried once: an undo is queued")
+      try check(try care.pending().map(\.kind) == [.log, .undo] && care.pending()[0].id == tap.id, "the log stays, the undo behind it")
+      try check(try glance(care, at: tapped.addingTimeInterval(4))!.wet == 2, "the count drops at once")
     }
 
     do {
