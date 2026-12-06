@@ -91,6 +91,7 @@ export interface ChildEdits {
 export interface ChildDraft extends ChildEdits {
   creation_id: string;
   generation: number;
+  space_generation?: number;
 }
 export interface Child {
   id: string;
@@ -142,6 +143,7 @@ export interface Bootstrap {
 /** Whose record the contacts are (a family's, or null for her own), its epoch and the revision this phone read, and what's on it. */
 export interface CareContactsState {
   space_id: string | null;
+  space_generation?: number;
   /** A family record's, set by its first save. Revisions start over if 069 is reverted and run again; this doesn't come back. */
   epoch?: string | null;
   revision: number;
@@ -365,6 +367,8 @@ export interface BabyRecord {
 }
 export type RecordWrite = Pick<BabyRecord, "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
   revision?: number;
+  space_id?: string;
+  generation?: number;
 };
 export interface RecordPage {
   items: BabyRecord[];
@@ -524,6 +528,8 @@ export type Mutation = {
       sent?: boolean;
       /** How many times an End has gone again on a version the other phone changed. Past the first, it backs off. */
       rebased?: number;
+      /** An edit the API answered 404: its log was deleted, or this account can't see it now. It waits in Sync, and its copy isn't shown (`pendingRecords`). */
+      gone?: boolean;
     }
   | { id: string; generation: number; type: "delete"; record: BabyRecord; hold_until?: string; attempts?: number; error?: string; conflict?: boolean;
       /** Its request has begun, so the API may have it and Undo can no longer take it back. */
@@ -735,6 +741,8 @@ export interface DeviceState {
   routine_sync?: { owner: string; generation: number; complete: boolean; managed_ids: string[] };
   fileUploads: Record<string, string>;
   fileReleases?: string[];
+  /** Local attachment URIs whose delete failed after access ended; retried on later commits/launches. */
+  pendingFileDeletes?: string[];
   bootstrap?: Bootstrap;
   records: BabyRecord[];
   outbox: Mutation[];

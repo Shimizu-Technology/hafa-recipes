@@ -37,15 +37,15 @@ describe('live native and JS appearance', () => {
     const r = createRoot();
     await act(async () => r.render(<ThemeProvider><MountedScreen /></ThemeProvider>));
     for (const [preference, native, scheme, text] of [
-      ['light', 'light', 'light', '#222222'], ['dark', 'dark', 'dark', '#ECEEEC'],
-      ['system', 'unspecified', 'light', '#222222'],
+      ['light', 'light', 'light', '#281D18'], ['dark', 'dark', 'dark', '#F5EDE7'],
+      ['system', 'unspecified', 'light', '#281D18'],
     ] as const) {
       await act(async () => theme.setThemePreference(preference));
       expect(state.native).toHaveBeenLastCalledWith(native);
       expect(r.container.queryAll(n => n.type === 'paint')[0].props).toMatchObject({ scheme, text });
     }
     await act(async () => systemChange('dark'));
-    expect(r.container.queryAll(n => n.type === 'paint')[0].props).toMatchObject({ scheme: 'dark', text: '#ECEEEC' });
+    expect(r.container.queryAll(n => n.type === 'paint')[0].props).toMatchObject({ scheme: 'dark', text: '#F5EDE7' });
     await act(async () => systemChange('light'));
     expect(theme.colorScheme).toBe('light');
     await act(async () => theme.setThemePreference('dark'));

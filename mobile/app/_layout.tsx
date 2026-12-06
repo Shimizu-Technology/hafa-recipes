@@ -309,7 +309,7 @@ function RootLayoutNav() {
                   <FloatingTimerOverlay />
                   <Stack
                     screenOptions={{
-                      headerStyle: { backgroundColor: colors.background },
+                      headerStyle: { backgroundColor: colors.headerBand },
                       headerTintColor: colors.actionText,
                       headerTitleStyle: { fontSize: Math.round(17 * scale), color: colors.text, fontFamily: fontFamily.semibold },
                       headerShadowVisible: false,

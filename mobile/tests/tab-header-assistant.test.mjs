@@ -26,14 +26,14 @@ describe('tab shell', () => {
 describe('tab header', () => {
   const code = readFileSync(new URL('../components/RecipeTabStack.tsx', import.meta.url), 'utf8');
   it('stays a solid colour on every OS without making the iOS bar non-translucent', () => {
-    expect(code).toContain('headerStyle: { backgroundColor: colors.background }');
+    expect(code).toContain('headerStyle: { backgroundColor: colors.headerBand }');
     // headerTransparent: false hides large titles beside a header search bar on iOS.
     expect(code).not.toMatch(/headerTransparent:\s*false/);
   });
   it.each([['ios', '26.0', true], ['ios', 26, true], ['ios', '18.5', false], ['android', 36, false]])('%s %s clears the large-title background: %s', (os, version, clear) => {
     const expression = code.match(/export const liquidGlassHeader = (.*);/)[1];
     expect(new Function('Platform', `return ${expression}`)({ OS: os, Version: version })).toBe(clear);
-    expect(code).toContain("headerLargeStyle: { backgroundColor: liquidGlassHeader ? 'transparent' : colors.background }");
+    expect(code).toContain("headerLargeStyle: { backgroundColor: liquidGlassHeader ? 'transparent' : colors.headerBand }");
   });
   it('keeps header search under the title instead of floating over the list on iOS 26', () => {
     expect(readFileSync(new URL('../app/(tabs)/grocery/index.tsx', import.meta.url), 'utf8')).toContain("headerSearchBarOptions: { placement: 'stacked'");

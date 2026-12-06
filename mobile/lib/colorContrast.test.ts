@@ -70,12 +70,21 @@ describe('mobile color contrast', () => {
 
     it(`${themeName} tab and primary-button colors preserve control contrast`, () => {
       expect(contrastRatio(theme.tabIconDefault, theme.backgroundElevated)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(theme.tabIconSelected, theme.chromeBar)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(theme.onTint, theme.tint)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it(`${themeName} deliberate contrast placements meet WCAG AA`, () => {
+      expect(contrastRatio(theme.text, theme.headerBand)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(theme.text, theme.sectionBand)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(theme.accent, theme.accentSoft)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(theme.chipForeground, theme.chipBackground)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(theme.tagForeground, theme.tagBackground)).toBeGreaterThanOrEqual(4.5);
     });
   }
 
   it('keeps light-mode action text distinct from the fill to stay readable on tonal surfaces', () => {
-    expect(Colors.light.tint).toBe('#17695B');
+    expect(Colors.light.tint).toBe('#5B3827');
     expect(contrastRatio(Colors.light.actionText, Colors.light.card)).toBeGreaterThanOrEqual(4.5);
   });
 });

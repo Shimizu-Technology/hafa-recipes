@@ -44,10 +44,10 @@ export function RecipeDetailPreview({ preview }: { preview: RecipePreview }) {
         {facts.length > 0 && (
           <RNView style={styles.metaRow}>
             {facts.map((fact) => (
-              <RNView key={fact.label} style={styles.metaItem}>
-                <Ionicons name={fact.icon} size={18} color={colors.textSecondary} />
-                <Text style={[styles.metaLabel, { color: colors.textSecondary }]}>
-                  <Text style={[styles.metaValue, { color: colors.text }]}>{fact.value}</Text>{` ${fact.label}`}
+              <RNView key={fact.label} style={[styles.metaItem, { backgroundColor: colors.chipBackground, borderColor: colors.chipBorder }]}>
+                <Ionicons name={fact.icon} size={16} color={colors.chipForeground} />
+                <Text style={[styles.metaLabel, { color: colors.chipForeground }]}>
+                  <Text style={[styles.metaValue, { color: colors.chipForeground }]}>{fact.value}</Text>{` ${fact.label}`}
                 </Text>
               </RNView>
             ))}
@@ -80,10 +80,10 @@ const styles = StyleSheet.create({
   scrollContent: { flexGrow: 1 },
   content: { padding: spacing.md },
   title: { fontSize: fontSize.xxl, fontFamily: fontFamily.display, marginBottom: spacing.md },
-  metaRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 20, rowGap: 8, marginTop: spacing.md, marginBottom: spacing.md },
-  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 8, marginTop: spacing.md, marginBottom: spacing.md },
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1 },
   metaValue: { fontWeight: fontWeight.semibold },
-  metaLabel: { fontSize: fontSize.md, lineHeight: 20 },
+  metaLabel: { fontSize: 14, lineHeight: 19 },
   body: { marginTop: spacing.md, gap: spacing.md },
   tabRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm },
   lineRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },

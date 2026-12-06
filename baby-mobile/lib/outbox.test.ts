@@ -32,6 +32,8 @@ import {
   feedEdit,
   baseOf,
   settledDraft,
+  keepVisitInPersonal,
+  rereadHeld,
 } from "./outbox";
 import { emptyState, optimisticRecord, type Mutation } from "./models";
 const row = optimisticRecord({
@@ -621,4 +623,125 @@ it("clearing a refused reread keeps later screenshot edits, originals and drafts
   expect(cleared.fileReleases).toEqual(state.fileReleases);
   expect(cleared.settled?.refused).toEqual({discarded:true});
   expect(pendingRecords(cleared)[0].data.attachment_ids).toEqual(["original","new-shot"]);
+});
+
+describe("#920 CodeRabbit regression fixes", () => {
+  const personal = "personal-space", famA = "family-a", famB = "family-b";
+  const boot = (spaces = [
+    { id: personal, kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 },
+    { id: famB, kind: "family" as const, role: "parent" as const, generation: 1, access_version: 1 },
+  ]) => ({
+    generation: 1,
+    active: true,
+    ai_available: false,
+    profile: { display_name: "", timezone: "UTC", ai_consent: false },
+    personal_space_id: personal,
+    spaces,
+    children: [],
+  });
+
+  it("addMutation rejects saves targeting a former family space or stale generation", () => {
+    const state: DeviceState = { ...emptyState(), bootstrap: boot() };
+    const stale: Mutation = {
+      id: "m1",
+      generation: 1,
+      space_id: famA,
+      type: "save",
+      files: [],
+      record: { id: "visit", kind: "event", title: "Pediatrician", body: "", child_id: null, occurred_at: "2026-11-10T00:00:00Z", space_id: famA, generation: 1, data: {} },
+    };
+    expect(addMutation(state, stale)).toBe(state);
+    const mismatchedRow: Mutation = {
+      id: "m2",
+      generation: 1,
+      space_id: famB,
+      type: "save",
+      files: [],
+      record: { id: "visit2", kind: "event", title: "Pediatrician", body: "", child_id: null, occurred_at: "2026-11-10T00:00:00Z", space_id: famA, generation: 1, data: {} },
+    };
+    expect(addMutation(state, mismatchedRow)).toBe(state);
+    const wrongGen: Mutation = {
+      id: "m3",
+      generation: 1,
+      space_id: famB,
+      type: "save",
+      files: [],
+      record: { id: "visit3", kind: "event", title: "Pediatrician", body: "", child_id: null, occurred_at: "2026-11-10T00:00:00Z", space_id: famB, generation: 99, data: {} },
+    };
+    expect(addMutation(state, wrongGen)).toBe(state);
+  });
+
+  it("pendingRecords hides queued edits to events created by a blocked split while keeping unrelated edits visible", () => {
+    const series = { id: "series-s", kind: "event" as const, title: "Series S", body: "", child_id: null, occurred_at: "2026-11-10T00:00:00Z", data: { timezone: "UTC" }, revision: 2 };
+    const splitNew = { id: "event-e", kind: "event" as const, title: "Split E", body: "", child_id: null, occurred_at: "2026-11-17T00:00:00Z", data: { timezone: "UTC" } };
+    const unrelated = { id: "event-u", kind: "event" as const, title: "Unrelated U", body: "", child_id: null, occurred_at: "2026-11-18T00:00:00Z", data: { timezone: "UTC" } };
+    const state: DeviceState = {
+      ...emptyState(),
+      records: [],
+      outbox: [
+        { id: "m-gone", generation: 1, type: "save", gone: true, error: "Gone", files: [], record: series },
+        { id: "m-split", generation: 1, type: "event_split", series, event: splitNew, from_start: "2026-11-17T00:00:00Z", files: [] },
+        { id: "m-edit-e", generation: 1, type: "save", files: [], record: { ...splitNew, title: "Edited E" } },
+        { id: "m-edit-u", generation: 1, type: "save", files: [], record: unrelated },
+      ],
+    };
+    const visible = pendingRecords(state);
+    expect(visible.map((r) => r.id)).toEqual(["event-u"]);
+  });
+
+  it("keepVisitInPersonal rejects the chain unchanged if any save in the chain fails personalRecovery", () => {
+    const earlier: Mutation = {
+      id: "m-earlier",
+      generation: 1,
+      space_id: personal,
+      type: "save",
+      files: [],
+      record: { id: "note-1", kind: "question", title: "Q", body: "Earlier", child_id: null, occurred_at: "2026-11-10T00:00:00Z", space_id: famB, data: { event_id: "visit" } },
+    };
+    const later: Mutation = {
+      id: "m-later",
+      generation: 1,
+      space_id: personal,
+      type: "save",
+      error: "Review link",
+      files: [],
+      record: { id: "note-1", kind: "question", title: "Q", body: "Later", child_id: null, occurred_at: "2026-11-10T00:00:00Z", space_id: personal, data: { event_id: "visit" } },
+    };
+    const state: DeviceState = { ...emptyState(), bootstrap: boot(), outbox: [earlier, later] };
+    const next = keepVisitInPersonal(state, later, () => "uuid");
+    expect(next).toBe(state);
+    expect((next.outbox[0] as Extract<Mutation, { type: "save" }>).record.kind).toBe("question");
+    expect((next.outbox[1] as Extract<Mutation, { type: "save" }>).record.kind).toBe("question");
+  });
+
+  it("rereadHeld checks heldAsBefore even when the reread returns null", () => {
+    const beforeSpaces = [
+      { id: personal, kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 },
+      { id: famB, kind: "family" as const, role: "parent" as const, generation: 2, access_version: 1 },
+    ];
+    const tap: Mutation = {
+      id: "tap-1",
+      generation: 2,
+      space_id: famB,
+      type: "feed_action",
+      record_id: "feed-1",
+      action: { id: "a1", action: "finish", at: "2026-11-10T00:00:00Z" },
+    };
+    const unchanged: DeviceState = { ...emptyState(), bootstrap: boot(beforeSpaces), outbox: [tap] };
+    expect(rereadHeld(unchanged, "tap-1", null, beforeSpaces)).toBe(true);
+
+    const changedVersion: DeviceState = {
+      ...emptyState(),
+      bootstrap: boot([beforeSpaces[0], { ...beforeSpaces[1], access_version: 2 }]),
+      outbox: [tap],
+    };
+    expect(rereadHeld(changedVersion, "tap-1", null, beforeSpaces)).toBe(false);
+
+    const changedGen: DeviceState = {
+      ...emptyState(),
+      bootstrap: boot([beforeSpaces[0], { ...beforeSpaces[1], generation: 3 }]),
+      outbox: [tap],
+    };
+    expect(rereadHeld(changedGen, "tap-1", null, beforeSpaces)).toBe(false);
+  });
 });

@@ -30,11 +30,14 @@ vi.mock('@/components/Themed', async () => ({
   Text: 'Text',
   TextScaleContext: (await import('react')).createContext(1),
   useColors: () => ({
+    accent: '#8E3F18',
+    accentSoft: '#F5E2D2',
     backgroundElevated: '#fff',
-    hairline: '#eee',
-    surface2: '#f5f5f5',
-    text: '#111',
-    textSecondary: '#666',
+    hairline: '#ECE0D6',
+    sectionBand: '#F1E6DC',
+    surface2: '#E9DDD2',
+    text: '#281D18',
+    textSecondary: '#68554B',
   }),
 }));
 

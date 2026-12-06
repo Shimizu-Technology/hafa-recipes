@@ -145,7 +145,7 @@ describe('Håfa grocery widget config plugin', () => {
     expect(sharedSource).toContain('state.markTimelineCacheFresh(now: now)');
   });
 
-  it('uses the app\'s Calm colors with contrast and tinted-mode fallbacks', () => {
+  it('uses the app\'s Coffee & Cinnamon colors with contrast and tinted-mode fallbacks', () => {
     const widgetSource = readFileSync(
       join(mobileRoot, 'widget/ios/HafaGroceryWidget.swift'),
       'utf8',
@@ -163,12 +163,13 @@ describe('Håfa grocery widget config plugin', () => {
     expect(paletteSource).toContain('renderingMode == .fullColor');
     expect(paletteSource).toContain('contrast == .increased');
     // Each widget color is one of the app's tokens.
-    for (const token of ['1A1D1C', 'ECEEEC', '222222', '6A6A66', '9BA19E', '145E52', '8CCFBE', '17695B', '1B7466', 'E7E7E3', '2A2E2C']) {
+    for (const token of ['221B17', 'F5EDE7', '281D18', '68554B', 'B8A59B', '873B16', 'EDA376', '5B3827', 'CA855C', 'FFFBF7', '1D110B', 'ECE0D6', '302621', '8B5306', 'ECB556']) {
       expect(paletteSource).toContain(`0x${token}`);
       expect(colors).toContain(`#${token}`);
     }
-    expect(paletteSource).not.toContain('FFF7EC');
-    expect(paletteSource).not.toContain('69C8BA');
+    for (const retired of ['FFF7EC', '69C8BA', '145E52', '17695B', '1B7466', '8CCFBE']) {
+      expect(paletteSource).not.toContain(retired);
+    }
   });
 
   it('keeps the app-private keychain group ahead of the shared widget group', () => {

@@ -1,3 +1,5 @@
+import { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-chain";
+export { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-chain";
 import { importFinished } from "./import-status";
 import { instant, reduceFeed, withRecordAction } from "./feed-reducer";
 import { withSessionAction } from "./session-actions";
@@ -13,9 +15,17 @@ export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
 }
 export function pendingRecords(state: DeviceState) {
   let rows = state.records;
+  const gone = new Set<string>();
   for (const change of state.outbox) {
     // From a family this account has left. It's not an entry here any more, only something to keep or discard.
     if (change.left_space) continue;
+    // An edit the API answered 404: its log was deleted, or isn't hers to see now. Neither it nor what's queued after it shows it again.
+    if (change.type === "save" && change.gone) gone.add(change.record.id);
+    const ids = mutationRecordIds(change);
+    if (ids.some((id) => gone.has(id))) {
+      ids.forEach((id) => gone.add(id));
+      continue;
+    }
     if (change.type === "save") {
       const prior = rows.find((r) => r.id === change.record.id);
       rows = replaceRecord(rows, {
@@ -52,9 +62,20 @@ function targetOf(state: DeviceState, m: Mutation) {
 }
 export function addMutation(state: DeviceState, mutation: Mutation) {
   if (state.outbox.some((m) => m.id === mutation.id)) return state;
+  const confirmed = spacesLive(state.bootstrap) || (state.bootstrap?.active === false && Array.isArray(state.bootstrap.spaces));
+  const space = spacesLive(state.bootstrap) ? mutation.space_id ?? targetOf(state, mutation) : undefined;
+  if (confirmed) {
+    const carried = mutation.type === "event_split" ? [mutation.series, mutation.event] : "record" in mutation ? [mutation.record] : [];
+    const allowed = (id?: string | null, generation?: number) => {
+      if (!id || id === state.bootstrap?.personal_space_id) return true;
+      const family = familySpaces(state.bootstrap).find((one) => one.id === id);
+      return !!family && (generation === undefined || family.generation === generation);
+    };
+    if (!allowed(space ?? mutation.space_id) || !allowed(mutation.left_space) || carried.some((row) => !allowed(row.space_id, row.generation)))
+      return state;
+  }
   const { heldDrafts: _, ...rest } = state;
-  const space = spacesLive(state.bootstrap) ? mutation.space_id ?? targetOf(state, mutation) : undefined,
-    stamped = space ? { ...mutation, space_id: space, generation: generationOf(state.bootstrap, space) ?? mutation.generation } : mutation,
+  const stamped = space ? { ...mutation, space_id: space, generation: generationOf(state.bootstrap, space) ?? mutation.generation } : mutation,
     unbased = stamped.type === "save" && !stamped.base;
   const queued = unbased && stamped.type === "save" ? { ...stamped, base: baseOf(state, stamped.record.id) } : stamped,
     heldDrafts = queued.type === "save" ? state.heldDrafts?.filter((held) => held.followups?.length || held.draft.space_id !== space ||
@@ -72,16 +93,6 @@ export function withSettled(state: DeviceState, id: string, outcome: SettledChan
   return { ...state, settled: Object.fromEntries(rows.filter(([key], at) => at >= rows.length - 50 || needed.has(key))) };
 }
 /** A queued change and all that's queued after it on the same record. Each was built on the one before, so they go together. */
-export function queuedChain(outbox: Mutation[], change: Mutation) {
-  const at = outbox.findIndex((m) => m.id === change.id), ids = new Set(mutationRecordIds(change));
-  return at < 0 ? [] : outbox.slice(at).filter((m, index) => {
-    const mine = mutationRecordIds(m);
-    if (index && !mine.some((id) => ids.has(id))) return false;
-    // A split takes both events along, so what follows on either goes with it.
-    mine.forEach((id) => ids.add(id));
-    return true;
-  });
-}
 export const laterChangesNotice = (later: number) =>
   later ? `This also removes ${later} later ${later === 1 ? "change" : "changes"} to this entry.` : "";
 /**
@@ -262,14 +273,24 @@ export function retryVisitLinks(state: DeviceState, before: DeviceState): Device
   });
   return changed ? { ...state, outbox } : state;
 }
-/** An explicit Save from recovery makes a new personal journal; the old write and its chain are removed atomically. */
+/** Only personal-space writes can be recovered as private copies. */
+export function personalRecovery(state: DeviceState, change: Mutation) {
+  const personal = (space?: string) => !space || space === state.bootstrap?.personal_space_id;
+  const carried = change.type === "event_split" ? [change.series, change.event] : "record" in change ? [change.record] : [];
+  return !change.left_space && personal(change.space_id) && carried.every((row) => personal(row.space_id));
+}
+/** An explicit Save from personal recovery replaces the stopped chain with one private journal. */
 export function keepVisitInPersonal(state: DeviceState, change: Mutation, uuid: () => string) {
-  if (change.type !== "save" || !state.outbox.some((m) => m.id === change.id)) return state;
+  if (change.type !== "save" || !state.outbox.some((m) => m.id === change.id) || !personalRecovery(state, change)) return state;
   const first = state.outbox.find((m) => mutationRecordIds(m).includes(change.record.id))!;
-  const ids = new Set(queuedChain(state.outbox, first).map((m) => m.id));
+  const chain = queuedChain(state.outbox, first);
+  if (chain.some((m) => !personalRecovery(state, m))) return state;
+  const ids = new Set(chain.map((m) => m.id));
   const last = [...state.outbox].reverse().find((m): m is Extract<Mutation, { type: "save" }> => ids.has(m.id) && m.type === "save"), attachments = new Set(last?.record.data.attachment_ids ?? []),
     earlier = state.outbox.flatMap((m) => ids.has(m.id) && m.type === "save" ? m.files : []).filter((file) => attachments.has(file.uploaded_id ?? state.fileUploads[file.id]));
-  return keepInPersonal({ ...state, outbox: state.outbox.map((m) => ids.has(m.id) && m.type === "save" ? { ...m, record: { ...m.record, kind: "journal" }, ...(m === last ? { files: [...new Map([...earlier, ...m.files].map((file) => [file.id, file])).values()] } : {}) } : m) }, first, uuid);
+  return keepInPersonal({ ...state, outbox: state.outbox.map((m) => ids.has(m.id) && m.type === "save" ? { ...m,
+    record: { ...m.record, kind: "journal" },
+    ...(m === last ? { files: [...new Map([...earlier, ...m.files].map((file) => [file.id, file])).values()] } : {}) } : m) }, first, uuid);
 }
 /** Where the API says a row went: `409 {code: "moved"}`. For new care it's the baby that moved, and `record` is the baby. */
 export interface Moved {
@@ -307,15 +328,16 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
   const outbox = state.outbox.map((m): Mutation => {
     if (!chain.has(m.id)) return m;
     const retargets = (m.retargets ?? 0) + 1,
+      restamp = <T extends { space_id?: string; generation?: number }>(row: T): T => ({ ...row, space_id: moved.space_id, generation: moved.generation }),
       next: Mutation = { ...m, space_id: moved.space_id, generation: moved.generation, retargets, ...(retargets > bounces ? { error: unavailableMessage } : {}) };
-    if (next.type === "delete") return { ...next, record: follow(next.record) };
-    if (next.type === "event_split") return { ...next, series: follow(next.series) };
+    if (next.type === "delete") return { ...next, record: restamp(follow(next.record)) };
+    if (next.type === "event_split") return { ...next, series: restamp(follow(next.series)), event: restamp(next.event) };
     if (next.type !== "save" && next.type !== "import") return next;
     for (const file of next.files) delete fileUploads[file.id];
     const files = m.space_id === moved.space_id ? next.files : next.files.map(({ uploaded_id: _, ...file }) => ({ ...file, id: uuid() }));
     // An import's files are the moved source's now. An id from the old space is one the new space would refuse.
     if (next.type === "import") return { ...next, files, ...(m.space_id !== moved.space_id ? { attachment_ids: isRow ? (moved.record.data?.attachment_ids ?? []) : [] } : {}) };
-    return { ...next, record: follow(next.record), files };
+    return { ...next, record: restamp(follow(next.record)), files };
   });
   return { ...state, outbox, fileUploads: outbox.some((m) => chain.has(m.id) && (m.type === "save" || m.type === "import") && m.files.length) ? fileUploads : state.fileUploads,
     drafts: from === undefined ? state.drafts : Object.fromEntries(Object.entries(state.drafts).map(([slot, draft]) => [slot, draft.id === id ? follow(draft) : draft])),
@@ -327,7 +349,7 @@ export const heldUpgradeNotice = "This phone kept some older changes for you. Op
 export const notSentMessage = "Not sent: you’re no longer in this family.";
 /** Still in the family, but without the access this needs, such as a caregiver with a saved post. */
 export const noFamilyAccessMessage = "Not sent: you can’t add saved posts to this family now.";
-export const leftFamilyNotice = "No longer in this family. Anything not sent is in Sync & recovery.";
+export const leftFamilyNotice = "No longer in this family. Its entries and drafts were removed.";
 /**
  * Leaving or removal. The family's rows go from this phone at once. What's queued for it stops, and says why, to be kept
  * or discarded: nothing is lost and nothing is sent. Editor content is held separately from saved changes and cannot be retried.
@@ -377,7 +399,7 @@ export const promotedInFamily = (before: Pick<Bootstrap, "spaces"> | undefined, 
  */
 export function keepInPersonal(state: DeviceState, change: Mutation, uuid: () => string): DeviceState {
   const chain = queuedChain(state.outbox, change), last = [...chain].reverse().find((m): m is Extract<Mutation, { type: "save" }> => m.type === "save"), bootstrap = state.bootstrap;
-  if (!last || !bootstrap) return state;
+  if (!last || !bootstrap || !personalRecovery(state, change) || chain.some((m) => !personalRecovery(state, m))) return state;
   const { attachment_ids, event_id: _, record_ids: __, suggested_category: ___, just_me: ____, ...data } = last.record.data,
     held = new Set(last.files.map((file) => file.uploaded_id ?? state.fileUploads[file.id])),
     missing = (attachment_ids ?? []).filter((id) => !held.has(id)).length,
@@ -391,6 +413,7 @@ export function keepInPersonal(state: DeviceState, change: Mutation, uuid: () =>
   const next: DeviceState = { ...state, fileUploads, outbox: [...state.outbox.filter((m) => !gone.has(m.id)), kept] };
   return missing ? withNotice(next, `Saved to your own space. Add its ${missing === 1 ? "file" : `${missing} files`} again.`) : next;
 }
+export { backupState } from "./family-access";
 export { deviceVersion } from "./models";
 /** Shipped builds omit base on fresh saves, but old Retry always adds localOnly, even false.
  * Only stopped/retried unbased family writes are ambiguous. Never quarantine a fresh saved create. */
@@ -445,9 +468,11 @@ export function keepHeldDraft(state: DeviceState, id: string, uuid: () => string
   const { kind, title, body, child_id, occurred_at, data } = draft,
     personal = state.bootstrap.personal_space_id,
     ownChild = state.bootstrap.children.some((child) => child.id === child_id && child.space_id === personal) ? child_id : null,
-    change: Mutation = { id, type: "save", generation: held.draft.generation ?? state.bootstrap?.generation ?? 1, space_id: held.draft.space_id, left_space: held.draft.space_id,
+    change: Mutation = { id, type: "save", generation: held.draft.generation ?? state.bootstrap?.generation ?? 1, space_id: held.draft.space_id,
       files: draft.files, record: { id: draft.id, kind, title, body, child_id: ownChild, occurred_at, data } },
-    copied = keepInPersonal({ ...state, outbox: [change] }, change, uuid);
+    copySource = { ...state, outbox: [change] };
+  if (!personalRecovery(state, change) || held.followups?.some((m) => !personalRecovery(state, m))) return state;
+  const copied = keepInPersonal(copySource, change, uuid);
   return queueRemovedUploads(state, { ...copied, heldDrafts: state.heldDrafts!.filter((one) => one.id !== id), outbox: [...state.outbox, ...copied.outbox] });
 }
 /** The later saved words stay separately reviewable, without guessing which snapshot she wants. */
@@ -456,7 +481,7 @@ export const withoutHeldDraft = (state: DeviceState, id: string) => state.heldDr
 /** A caregiver may recover care, but not a question, journal, source or import they cannot share. */
 export function canSendHeldToFamily(state: DeviceState, held: NonNullable<DeviceState["heldDrafts"]>[number]) {
   const family = state.bootstrap?.spaces?.find((one) => one.id === held.draft.space_id && one.kind === "family");
-  return !!held.uncertain && !!family && family.generation === held.draft.generation && (family.role === "parent" ||
+  return state.bootstrap?.active !== false && !!held.uncertain && !!family && family.generation === held.draft.generation && (family.role === "parent" ||
     family.role === "caregiver" && caregiverCanWrite(held.draft.kind) && (held.followups ?? []).every((m) =>
       m.type === "save" ? caregiverCanWrite(m.record.kind) : ["feed_action", "session_action", "delete", "event_split"].includes(m.type)));
 }
@@ -622,18 +647,6 @@ export const unresolvedAttempts = 5;
 
 /** All operations on a record share one durable order, including source imports.
  * An unresolved ancestor holds only its own record, never the entire outbox. */
-export function mutationRecordId(change: Mutation) {
-  if (change.type === "child_birth" || change.type === "child_tracking") return change.child_id;
-  if (change.type === "reminder_prefs") return change.id;
-  if (change.type === "event_split") return change.series.id;
-  return change.type === "save" || change.type === "delete" ? change.record.id : change.record_id;
-}
-/** Every record a change touches. Only a split has two, and each waits on what's before it. */
-export function mutationRecordIds(change: Mutation) {
-  if (change.type === "event_split") return [change.series.id, change.event.id];
-  const id = mutationRecordId(change);
-  return id ? [id] : [];
-}
 /** A log's delete the other phone got to first: it shows again until she says whether to still delete it. */
 export const askingAgain = (change: Mutation) => change.type === "delete" && !!change.changed_elsewhere && !!change.conflict;
 export const changedElsewhereMessage = "Changed on the other phone. Still delete?";
@@ -655,12 +668,21 @@ export function withDeleteQuestion(state: DeviceState, change: Extract<Mutation,
  * generation. #908's fence: a purge while the read was out can't be undone by its answer, and a family that arrived
  * while it was out comes in with a fresh bootstrap, never through an answer.
  */
-export function heldAsBefore(state: DeviceState, row: BabyRecord, before?: readonly BabySpace[]) {
+export function heldAsBefore(state: DeviceState, row: Pick<BabyRecord, "space_id" | "generation">, before?: readonly BabySpace[]) {
   const space = row.space_id;
   if (!space || space === state.bootstrap?.personal_space_id) return true;
   const was = before?.find((one) => one.id === space), now = state.bootstrap?.spaces?.find((one) => one.id === space);
   return state.bootstrap?.active === true && !!was && now?.kind === "family" && (row.generation === undefined || row.generation === now.generation)
     && was.generation === now.generation && was.access_version === now.access_version;
+}
+/**
+ * Whether a reread's answer may be committed for a queued tap or save: the change still queued and not held as Not sent,
+ * and the row it read held as before (`heldAsBefore`). Otherwise the answer is dropped, and the change waits for the next
+ * pass, which reads again under whatever this phone holds then. A purge has already taken what it doesn't.
+ */
+export function rereadHeld(state: DeviceState, id: string, row: BabyRecord | null | undefined, before?: readonly BabySpace[]) {
+  const still = state.outbox.find((m) => m.id === id);
+  return !!still && !still.left_space && heldAsBefore(state, row ?? still, before);
 }
 /**
  * A delete's reread row, installed only if the delete is still queued and the row may come onto this phone

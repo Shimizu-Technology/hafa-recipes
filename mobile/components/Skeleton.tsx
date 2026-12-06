@@ -207,7 +207,7 @@ function SimpleShimmer({
           width: width as any,
           height,
           borderRadius: br,
-          backgroundColor: '#8A8F8C',
+          backgroundColor: '#A39287',
           opacity,
         },
         style,

@@ -7,8 +7,8 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/lib/models";
-import { canSendHeldToFamily, keepInPersonal, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport } from "@/lib/outbox";
-import { exportFile } from "@/lib/files";
+import { canSendHeldToFamily, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport } from "@/lib/outbox";
+import { exportDeviceBackup } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { savedDetails } from "../lib/saved-details";
 import { signInAgainNotice } from "../lib/auth-recovery";
@@ -49,6 +49,7 @@ export default function Sync() {
     if (b.syncing) throw Error("Wait for the current sync to finish before discarding a queued change.");
     // Once sent, the API may already have it, so this phone asks before forgetting it and showing the old copy again.
     const unread = Error("This change may already be saved. Reconnect to check it before discarding.");
+    if (m.left_space) { await b.discardQueued(m.id); return; }
     if ((m.type === "feed_action" || m.type === "session_action") && m.sent) {
       const row = await b.api.record(m.record_id).catch((e) => {
         if (e instanceof ApiError && !e.local && e.status === 404) return null;
@@ -94,20 +95,24 @@ export default function Sync() {
         onPress={() => void run(b.sync)}
       />}
       {!!b.state.heldDrafts?.length && <Section title="Unfinished drafts · not sent">
-        {b.state.heldDrafts.map((held) => { const latest = latestHeldSave(held); return <Card key={held.id}>
+        {b.state.heldDrafts.map((held) => { const latest = latestHeldSave(held),
+          personal = personalRecovery(b.state, { id: held.id, type: "save", generation: held.draft.generation ?? 1,
+            space_id: held.draft.space_id, record: held.draft, files: held.draft.files }) &&
+            (held.followups ?? []).every((m) => personalRecovery(b.state, m));
+          return <Card key={held.id}>
           <Copy kind="heading">{held.draft.title || "Untitled draft"}</Copy>
           <Copy>{held.draft.body || "Your unfinished details and files are kept here."}</Copy>
-          <Copy kind="small" tone="muted">{held.draft.files.length ? `${held.draft.files.length} local file(s). ` : ""}{held.uncertain ? "This may be unfinished. Nothing here will be sent without your choice." : "This draft won’t sync."} Keeping it saves a personal copy, without the family baby or visit link.</Copy>
-          <Button secondary title="Keep this draft in my personal space" disabled={busy || b.syncing} onPress={() => Alert.alert("Keep this draft?", heldDraftWarning(held.followups?.length), [
+          <Copy kind="small" tone="muted">{held.draft.files.length ? `${held.draft.files.length} local file(s). ` : ""}{held.uncertain ? "This may be unfinished. Nothing here will be sent without your choice." : "This draft won’t sync."}{personal && " Keeping it saves a personal copy, without the family baby or visit link."}</Copy>
+          {personal && <Button secondary title="Keep this draft in my personal space" disabled={busy || b.syncing} onPress={() => Alert.alert("Keep this draft?", heldDraftWarning(held.followups?.length), [
             { text: "Cancel", style: "cancel" }, { text: "Keep this draft", onPress: () => void run(async () => {
               await b.commit((s) => keepHeldDraft(s, held.id, Crypto.randomUUID)); await b.sync();
             }) },
-          ])} />
+          ])} />}
           {latest && <>
             <Copy kind="label">Later saved version</Copy><Copy>{latest.record.body || latest.record.title}</Copy>
-            <Button secondary title="Keep the later saved version privately" disabled={busy || b.syncing} onPress={() => Alert.alert("Keep the later version?", heldDraftWarning(held.followups?.length), [
+            {personal && <Button secondary title="Keep the later saved version privately" disabled={busy || b.syncing} onPress={() => Alert.alert("Keep the later version?", heldDraftWarning(held.followups?.length), [
               { text: "Cancel", style: "cancel" }, { text: "Keep later version", onPress: () => void run(async () => { await b.commit((s) => keepHeldDraft(s, held.id, Crypto.randomUUID, true)); await b.sync(); }) },
-            ])} />
+            ])} />}
           </>}
           {canSendHeldToFamily(b.state, held) && <Button title="Send to family" disabled={busy || b.syncing} onPress={() => Alert.alert("Send to family?", `This shares the draft shown above${held.followups?.length ? " and its later saved changes" : ""} with your family.`, [
             { text: "Keep reviewing", style: "cancel" }, { text: "Send to family", onPress: () => void run(async () => { await b.commit((s) => sendHeldToFamily(s, held.id)); await b.sync(); }) },
@@ -171,29 +176,17 @@ export default function Sync() {
                 <Copy>{m.record.body || "Care details and attachments are saved with this change."}</Copy>
               )}
               {m.error && <Notice error>{m.error}</Notice>}
-              {!!m.left_space && !(m.type === "save" && m.record.kind === "journal") && queuedChain(b.state.outbox, m).some((row) => row.type === "save") && (
-                <Button
-                  secondary
-                  title="Keep in my personal space"
-                  disabled={b.syncing || busy}
-                  onPress={() =>
-                    void run(async () => {
-                      await b.commit((s) => { const held = s.outbox.find((row) => row.id === m.id); return held ? keepInPersonal(s, held, Crypto.randomUUID) : s; });
-                      toast("Kept in your personal space.");
-                      await b.sync();
-                    })
-                  }
-                />
-              )}
-              {m.type === "save" && !!m.error && (m.record.kind === "journal" || m.record.kind === "question" && !!m.record.data.event_id) && <>
+              {m.type === "save" && !m.gone && !!m.error && (m.record.kind === "journal" || m.record.kind === "question" && !!m.record.data.event_id) && personalRecovery(b.state, m) && <>
                 <Notice>This keeps one private Journal entry without unavailable baby or visit links. Stopped changes to this entry are combined.</Notice>
                 <Button secondary title="Save privately in Journal" disabled={b.syncing || busy} onPress={() => void run(async () => {
-                  await b.commit((s) => { const held = s.outbox.find((row) => row.id === m.id); return held ? keepVisitInPersonal(s, held, Crypto.randomUUID) : s; });
-                  toast("Kept privately in Journal. Not attached to the shared visit.");
+                  let kept = false;
+                  await b.commit((s) => { const held = s.outbox.find((row) => row.id === m.id), next = held ? keepVisitInPersonal(s, held, Crypto.randomUUID) : s; kept = next !== s; return next; });
+                  if (kept) toast("Kept privately in Journal. Not attached to the shared visit.");
+                  else setError("Nothing was copied: this change is no longer available. You can still discard this change.");
                   await b.sync();
                 })} />
               </>}
-              {m.conflict && (m.type === "save" || m.type === "delete") && (
+              {!m.left_space && m.conflict && (m.type === "save" || m.type === "delete") && (
                 <>
                   <Button
                     secondary
@@ -270,7 +263,7 @@ export default function Sync() {
                   )}
                 </>
               )}
-              {m.conflict && m.type === "save" && (
+              {personalRecovery(b.state, m) && m.conflict && m.type === "save" && !m.gone && (
                 <Button
                   secondary
                   title="Keep my version as a new entry"
@@ -279,7 +272,7 @@ export default function Sync() {
                       await b.commit((s) => ({
                         ...s,
                         outbox: s.outbox.map((row) =>
-                          row.id === m.id && row.type === "save"
+                          row.id === m.id && row.type === "save" && personalRecovery(s, row)
                             ? {
                                 ...retryMutation(row),
                                 record: {
@@ -302,13 +295,13 @@ export default function Sync() {
                   }
                 />
               )}
-              {!m.left_space && !m.localOnly && (m.error || m.conflict) && (
+              {personalRecovery(b.state, m) && !m.localOnly && (m.error || m.conflict) && !(m.type === "save" && m.gone) && (
                 <Button secondary title="Keep on this phone" disabled={b.syncing || busy}
                   onPress={() => void run(async () => {
-                    await b.commit(s => ({ ...s, outbox: s.outbox.map(row => row.id === m.id ? { ...row, localOnly: true } : row) }));
+                    await b.commit(s => ({ ...s, outbox: s.outbox.map(row => row.id === m.id && personalRecovery(s, row) && !(row.type === "save" && row.gone) ? { ...row, localOnly: true } : row) }));
                   })} />
               )}
-              {!m.left_space && !m.conflict && (m.error || m.localOnly) && (
+              {!m.left_space && !m.conflict && !(m.type === "save" && m.gone) && (m.error || m.localOnly) && (
                 <Button secondary title="Retry" busy={busy} onPress={() => void run(() => retry(m))} />
               )}
               <Button
@@ -343,14 +336,7 @@ export default function Sync() {
         busy={busy}
         onPress={() =>
           void run(async () => {
-            await exportFile(
-              {
-                created_at: new Date().toISOString(),
-                note: "Device text backup. Local file references are not embedded attachments.",
-                data: b.state,
-              },
-              b.owner
-            );
+            await exportDeviceBackup(b.latest, b.owner);
             toast("Device text backup shared.");
           })
         }

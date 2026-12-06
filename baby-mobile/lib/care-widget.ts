@@ -4,6 +4,7 @@ import { ApiError } from "./api";
 import { careGlance, glanceChild, nextSide } from "./care-glance";
 import { newestFirst, runningFeed } from "./feed-reducer";
 import type { BabyRecord, Bootstrap, DeviceState } from "./models";
+import { accessConfirmed, holdsSpace } from "./family-access";
 import { spacesLive } from "./spaces";
 import { dayRange, recordDay } from "./tracker";
 import { storageKey, type SecretStorage } from "./vault";
@@ -73,9 +74,16 @@ export function careBinding(state: Pick<DeviceState, "bootstrap" | "selectedChil
   return space ? { space_id: space.id, child_id: child.id, generation: space.generation } : null;
 }
 
-/** Whether this phone may still hold a space's widget data and taps: its account active, and that space listed at that generation. */
-export const careSpaceLive = (bootstrap: Pick<Bootstrap, "active" | "spaces">, space: string, generation: number) =>
-  bootstrap.active !== false && !!bootstrap.spaces?.some((one) => one.id === space && one.generation === generation);
+/**
+ * Whether this phone may still hold a space's widget data and taps, by the same rule as sanitizeFamilyAccess
+ * (#920/#923): her account active, and the space held (`holdsSpace`). A token is bound to its space's generation, so a
+ * listed space at another generation is over too, the personal one included. Only asked once `accessConfirmed`.
+ */
+export const careSpaceLive = (bootstrap: Pick<Bootstrap, "active" | "spaces" | "personal_space_id">, space: string, generation: number) => {
+  if (bootstrap.active === false || !holdsSpace(bootstrap, space, generation)) return false;
+  const listed = bootstrap.spaces?.find((one) => one.id === space);
+  return !listed || listed.generation === generation;
+};
 
 /** The design's snapshot (2c) and nothing more: times, sides and counts, and the first name only with the setting on. */
 export function buildCareSnapshot(state: Pick<DeviceState, "bootstrap">, rows: BabyRecord[], binding: CareBinding,
@@ -206,7 +214,8 @@ export function createCareWidget(env: CareWidgetEnvironment) {
   async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date) {
     const started = epoch, live = () => !retired && epoch === started && alive();
     const bootstrap = state.bootstrap;
-    if (!native.nativeCareAvailable || retired || !bootstrap || !owner || (bootstrap.active !== false && !spacesLive(bootstrap))) return;
+    // Unknown is never loss: with no confirmed spaces (#923's rule), nothing is purged, issued or published.
+    if (!native.nativeCareAvailable || retired || !bootstrap || !owner || !accessConfirmed(bootstrap)) return;
     await purgeLost(bootstrap);
     const binding = careBinding(state);
     if (!binding || !live()) return;
