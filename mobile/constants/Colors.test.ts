@@ -30,14 +30,26 @@ const pairs: [label: string, fg: Token, bg: Token, minimum: number][] = [
   ['active tab label', 'tabLabelSelected', 'backgroundElevated', 4.5],
   ['active tab icon', 'tabIconSelected', 'backgroundElevated', 3],
   ['inactive tab label', 'tabIconDefault', 'backgroundElevated', 4.5],
-  // Calm pairs (gallery NOTES contrast table).
+  ['active tab label on chrome bar', 'tabLabelSelected', 'chromeBar', 4.5],
+  ['active tab icon on chrome bar', 'tabIconSelected', 'chromeBar', 3],
+  ['inactive tab label on chrome bar', 'tabIconDefault', 'chromeBar', 4.5],
+  // Coffee & Cinnamon pairs.
   ['body text on page', 'text', 'background', 4.5],
   ['secondary text on page', 'textSecondary', 'background', 4.5],
   ['secondary text on sheet', 'textSecondary', 'backgroundElevated', 4.5],
   ['accent text on page', 'actionText', 'background', 4.5],
+  ['accent on accentSoft', 'accent', 'accentSoft', 4.5],
   ['selected chip label on ink', 'onInk', 'ink', 4.5],
+  ['header title on header band', 'text', 'headerBand', 4.5],
+  ['header secondary text on header band', 'textSecondary', 'headerBand', 4.5],
+  ['meta chip label on chip background', 'chipForeground', 'chipBackground', 4.5],
+  ['category tag label on tag background', 'tagForeground', 'tagBackground', 4.5],
+  ['grocery section title on section band', 'text', 'sectionBand', 4.5],
+  ['grocery section secondary text on section band', 'textSecondary', 'sectionBand', 4.5],
+  ['pantry banner text on successSoft', 'success', 'successSoft', 4.5],
   ['no-photo glyph on its tile', 'placeholderInk', 'placeholder', 4.5],
   ['error text on page', 'error', 'background', 4.5],
+  ['destructive text on card', 'destructive', 'card', 4.5],
   ['warning text on page', 'warning', 'background', 4.5],
   ['Ask sparkle on its white pill', 'actionText', 'backgroundElevated', 3],
 ];
@@ -52,26 +64,41 @@ describe.each(['light', 'dark'] as const)('%s control contrast', (scheme) => {
   });
 });
 
-describe('Calm tokens', () => {
-  it('uses a tinted page with white sheets, never pure black or iOS grey', () => {
-    expect(Colors.light).toMatchObject({ background: '#F7F7F5', backgroundElevated: '#FFFFFF', card: '#FFFFFF', text: '#222222' });
-    expect(Colors.dark).toMatchObject({ background: '#101211', backgroundElevated: '#1A1D1C', text: '#ECEEEC' });
+describe('Coffee & Cinnamon tokens', () => {
+  it('uses creamy oat-milk and deep espresso surfaces, never pure black or iOS grey', () => {
+    expect(Colors.light).toMatchObject({
+      background: '#F6F0EA',
+      headerBand: '#EBE0D5',
+      sectionBand: '#F1E6DC',
+      backgroundElevated: '#FFFFFF',
+      card: '#FFFFFF',
+      text: '#281D18',
+    });
+    expect(Colors.dark).toMatchObject({
+      background: '#14100E',
+      headerBand: '#1F1815',
+      sectionBand: '#2B221D',
+      backgroundElevated: '#221B17',
+      text: '#F5EDE7',
+    });
     for (const scheme of [Colors.light, Colors.dark]) {
       expect(scheme.background).not.toBe('#000000');
       expect(scheme.backgroundSecondary).not.toBe('#F2F2F7');
     }
   });
 
-  it('fills primary actions with deep reef and white text in both modes (no neon mint fills)', () => {
-    expect(Colors.light.tint).toBe('#17695B');
-    expect(Colors.dark.tint).toBe('#1B7466');
-    expect(Colors.dark.onTint).toBe('#FFFFFF');
-    expect(Colors.dark.accent).toBe('#8CCFBE');
+  it('pairs coffee-bean primary fills with cinnamon accents in light and caramel with cinnamon in dark', () => {
+    expect(Colors.light.tint).toBe('#5B3827');
+    expect(Colors.light.onTint).toBe('#FFFBF7');
+    expect(Colors.light.accent).toBe('#8E3F18');
+    expect(Colors.dark.tint).toBe('#CA855C');
+    expect(Colors.dark.onTint).toBe('#1D110B');
+    expect(Colors.dark.accent).toBe('#EDA376');
   });
 
-  it('marks the selected tab in ink, leaving the Import capsule as the bar\'s accent', () => {
-    expect(Colors.light.tabIconSelected).toBe(Colors.light.text);
-    expect(Colors.dark.tabIconSelected).toBe(Colors.dark.text);
+  it('marks the selected tab in coffee-bean brown in light and cinnamon in dark', () => {
+    expect(Colors.light.tabIconSelected).toBe('#5B3827');
+    expect(Colors.dark.tabIconSelected).toBe('#EDA376');
   });
 });
 

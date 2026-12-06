@@ -13,7 +13,7 @@ vi.mock('react-native-reanimated', () => ({
   withTiming: (value: number) => value,
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: 'Ionicons' }));
-vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: 'Text', useColors: () => ({ tint: '#17695B', onTint: '#FFFFFF', backgroundElevated: '#FFFFFF', border: '#DCDCD7', text: '#222222', actionText: '#145E52', shadowColor: '#222222', dark: false }) }));
+vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleContext: (await import('react')).createContext(1),  Text: 'Text', useColors: () => ({ tint: '#5B3827', onTint: '#FFFBF7', backgroundElevated: '#FFFFFF', border: '#DFCFC2', text: '#281D18', actionText: '#873B16', shadowColor: '#281D18', dark: false }) }));
 vi.mock('@/hooks/useReduceMotion', () => ({ useReduceMotion: () => true }));
 vi.mock('@/lib/bottomOverlay', () => ({ ASK_PILL_HEIGHT: 48 }));
 vi.mock('@/utils/haptics', () => ({ haptics: { medium: vi.fn() } }));
@@ -31,7 +31,7 @@ describe('AskHafaPill', () => {
       expect(button.props.accessibilityRole).toBe('button');
       expect(r.container.queryAll(n => n.type === 'Text')[0].props.children).toBe('Ask about this');
       expect(r.container.queryAll(n => n.type === 'AnimatedView')[0].props.style[1].backgroundColor).toBe('#FFFFFF');
-      expect(r.container.queryAll(n => n.type === 'Ionicons')[0].props.color).toBe('#145E52');
+      expect(r.container.queryAll(n => n.type === 'Ionicons')[0].props.color).toBe('#873B16');
       await act(async () => button.props.onPress());
       expect(onPress).toHaveBeenCalledOnce();
     } finally { await act(async () => r.unmount()); }

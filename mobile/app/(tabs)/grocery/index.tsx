@@ -877,7 +877,7 @@ function GroceryScreenContent() {
         {readyForPantry.length > 0 && <TouchableOpacity
           onPress={handleAddCheckedToPantry}
           disabled={transferToPantry.isPending}
-          style={[styles.pantryLink, { backgroundColor: colors.success + '14' }]}
+          style={[styles.pantryLink, { backgroundColor: colors.successSoft }]}
           accessibilityRole="button"
           accessibilityLabel={`Add ${readyForPantry.length} checked item${readyForPantry.length === 1 ? '' : 's'} to pantry`}
         >

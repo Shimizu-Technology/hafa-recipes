@@ -21,9 +21,9 @@ export function RecipeTabStack({ title }: { title: string }) {
     headerTitleStyle: { fontFamily: fontFamily.semibold, color: colors.text },
     // A solid colour, not glass or blur. Leave headerTransparent unset: false makes the iOS bar
     // non-translucent, which hides the large title beside a header search bar (Grocery).
-    headerStyle: { backgroundColor: colors.background },
-    // The page behind is the same colour, so iOS 26 still shows nothing through the title.
-    headerLargeStyle: { backgroundColor: liquidGlassHeader ? 'transparent' : colors.background },
+    headerStyle: { backgroundColor: colors.headerBand },
+    // Steamed-latte / espresso header band on iOS 18 and Android; iOS 26 keeps large-title background clear.
+    headerLargeStyle: { backgroundColor: liquidGlassHeader ? 'transparent' : colors.headerBand },
     headerTintColor: colors.actionText,
     headerShadowVisible: false,
     headerLargeTitleShadowVisible: false,
