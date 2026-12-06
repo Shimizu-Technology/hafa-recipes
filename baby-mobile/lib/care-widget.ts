@@ -458,6 +458,10 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         const showChildName = (await env.secret.getItemAsync(nameKey)) === "on";
         if (!live()) return;
         const desired = feedActivities(state, rows, { owner, now: clock(), showChildName }), sent = JSON.stringify(desired);
+        // A card for a baby the native session isn't set up for yet (the widget moving to another baby, as the publish
+        // above waits for): its Switch and Stop would be refused. It's drawn once the session has moved.
+        const card = desired.feeds[0], session = native.careSessionState();
+        if (card && !(session?.has_token && sameBinding(session, card))) return;
         if (sent === activitiesSent) return;
         activitiesSent = sent;
         const started = await native.reconcileFeedActivities(desired).catch(() => false);
@@ -466,8 +470,11 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       activityChain = next;
       return next.catch(() => undefined);
     },
-    /** A Stop from the widget or Lock Screen for this feed, queued or just sent: the app's Done and Switch check it. */
-    stopped: (recordId: string) => !!native.nativeCareAvailable && !retired && native.feedStoppedOutsideApp(recordId),
+    /**
+     * A Stop from the widget or Lock Screen for this feed, queued or just sent: the app's Done and Switch check it. Null
+     * when the queue couldn't be read; false without the module or once signed out.
+     */
+    stopped: (recordId: string): boolean | null => (!native.nativeCareAvailable || retired ? false : native.feedStoppedOutsideApp(recordId)),
     /** As soon as the signed-in account is known (opening, offline too): another account's widget state goes. */
     adopt: (owner: string) => {
       const next = chain.catch(() => undefined).then(() => adopt(owner));

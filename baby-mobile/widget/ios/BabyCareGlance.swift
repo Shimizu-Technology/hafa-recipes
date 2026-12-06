@@ -54,6 +54,8 @@ struct BabyCareGlance: Equatable {
   var feedingRecordId: String? = nil
   /// A feed Start, Switch or Stop tapped here moments ago and still held on this phone: "Feed stopped · Undo" (M4).
   var feedUndo: BabyCareFeedUndo? = nil
+  /// The baby this glance is for, so the widget's Start names it and a widget left showing another baby starts nothing.
+  var binding: BabyCareBinding? = nil
 }
 
 /// A feed tap the widget can still take back, because it hasn't left this phone.
@@ -98,7 +100,8 @@ enum BabyCareTimeline {
     case "unknown": return .addDates("Add a due date or birth date in Håfa Baby")
     default: return .openApp
     }
-    let feed = runningFeed(snapshot: snapshot, pending: mine)
+    let sent = state.session.map { BabyCareStore.sent(state, $0, now: date) } ?? []
+    let feed = runningFeed(snapshot: snapshot, pending: mine, sent: sent)
     let (wet, dirty) = diaperCounts(at: date, snapshot: snapshot, pending: mine, undone: logs.filter(\.undone))
     var undo = logs.last { log in
       !log.undone && log.refusedAt == nil
@@ -123,7 +126,8 @@ enum BabyCareTimeline {
       childLabel: label,
       undo: undo,
       feedingRecordId: feed?.recordId,
-      feedUndo: feedUndo
+      feedUndo: feedUndo,
+      binding: snapshot.binding
     ))
   }
 
@@ -175,13 +179,16 @@ enum BabyCareTimeline {
     }.last
   }
 
-  /// The running feed as this phone knows it now: the snapshot's, or one started here and not yet sent, with any Switch
-  /// queued here applied, and none once its Stop is queued. So a Start, Switch or Stop shows at once, offline too.
-  static func runningFeed(snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap]) -> (recordId: String, side: String?)? {
-    let actions = pending.compactMap(\.feedAction), stopped = Set(actions.filter { $0.action == "finish" }.map(\.recordId))
+  /// The running feed as this phone knows it now: the snapshot's, one started here and not yet sent, or one the API took
+  /// from here before the snapshot caught up (`sent`), with any Switch queued here applied, and none once its Stop is
+  /// queued or sent. So a Start, Switch or Stop shows at once, offline too, and a Start that went keeps showing Stop.
+  static func runningFeed(snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap], sent: [BabyCareSentFeedTap] = []) -> (recordId: String, side: String?)? {
+    let actions = pending.compactMap(\.feedAction)
+    let stopped = Set(actions.filter { $0.action == "finish" }.map(\.recordId) + sent.filter { $0.action == "finish" }.map(\.recordId))
     let known = snapshot.running.first { $0.kind == "feeding" && !stopped.contains($0.recordId) }.map { ($0.recordId, $0.currentSide) }
     let started = pending.compactMap(\.feedStart).last { !stopped.contains($0.recordId) }.map { ($0.recordId, Optional($0.side)) }
-    guard let (record, side) = known ?? started else { return nil }
+    let accepted = BabyCareStore.acceptedStarts(sent, snapshot: snapshot).last { !stopped.contains($0) }.map { ($0, String?.none) }
+    guard let (record, side) = known ?? started ?? accepted else { return nil }
     return (record, actions.last { $0.recordId == record && $0.action == "switch" }?.side ?? side)
   }
 

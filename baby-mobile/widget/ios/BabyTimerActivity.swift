@@ -16,7 +16,7 @@ struct BabyTimerActivity: Widget {
       let ink = BabyCarePalette.ink(.dark)
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          Text(context.state.endedAt == nil ? "\(BabyTimerWords.side(context.state.side)) side" : BabyTimerWords.ended(context.state, undoOpen: undoOpen(context)))
+          Text(BabyTimerWords.islandHeading(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context)))
             .font(.headline)
             .foregroundStyle(ink.accentText)
             .lineLimit(1)

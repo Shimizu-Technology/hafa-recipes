@@ -19,6 +19,13 @@ enum BabyTimerWords {
 
   static func ended(_ state: BabyTimerAttributes.ContentState, undoOpen: Bool) -> String { undoOpen ? "Feed stopped" : "Feed ended" }
 
+  /// The expanded Island's heading: "Left side", "Still feeding?" once the feed is overdue (its Switch and Stop are gone,
+  /// as on the Lock Screen), or "Feed stopped" / "Feed ended".
+  static func islandHeading(_ state: BabyTimerAttributes.ContentState, stale: Bool, undoOpen: Bool) -> String {
+    if state.endedAt != nil { return ended(state, undoOpen: undoOpen) }
+    return stale ? stillFeeding : "\(side(state.side)) side"
+  }
+
   /// Where Undo goes in the card's button row: on the half the tap wasn't on. Switch is the left half, so its Undo is on
   /// the right; Stop is the right half (and Start comes from the widget), so theirs is on the left.
   static func undoOnRight(_ undo: BabyTimerAttributes.ContentState.Undo) -> Bool { undo.action == "switch" }

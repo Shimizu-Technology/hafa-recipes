@@ -313,7 +313,14 @@ struct BabyTimerTests {
       let clock = TestClock(at("2026-12-07T03:00:00Z"))
       let care = try store("hold")
       guard let started = try care.enqueueFeedStart(now: clock.date) else { return try check(false, "started") }
-      try check(started.tap.holdUntil == "2026-12-07T03:00:10Z", "held for 10 seconds")
+      try check(started.tap.holdUntil == "2026-12-07T03:00:10.000Z", "held for 10 seconds")
+      // To the millisecond: a tap at .750 is held until .750, as long as the card offers Undo, not a second less.
+      let precise = try store("hold-precise")
+      guard let late = try precise.enqueueFeedAction(recordId: "r1", action: "finish", now: at("2026-12-07T03:00:00Z").addingTimeInterval(0.75)) else {
+        return try check(false, "late")
+      }
+      try check(late.holdUntil == "2026-12-07T03:00:10.750Z" && late.heldForUndo(at: at("2026-12-07T03:00:10Z").addingTimeInterval(0.7)),
+                "held to .750, still held at .700")
       let api = FakeAPI(), sender = BabyCareSyncClient(store: care, transport: api.transport, now: { clock.instant })
       clock.date = at("2026-12-07T03:00:09Z")
       let whileHeld = await sender.flushPending(owner: "leon")
@@ -354,12 +361,19 @@ struct BabyTimerTests {
       try fresh.enqueueDiaper(type: "wet", now: clock.date.addingTimeInterval(3))
       try check(try fresh.undoFeedTap(id: started.tap.id, now: clock.date.addingTimeInterval(4))?.count == 2, "the start and its switch")
       try check(try fresh.pending().compactMap(\.diaper).count == 1 && fresh.pending().count == 1, "the diaper stays")
-      // One a sender has touched can't be called back.
+      // One a sender has touched can't be called back: accepted by the API, or in flight with a sender right now.
       let touched = try store("undo-touched")
       guard let held = try touched.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", now: clock.date) else { return try check(false, "held") }
       let api = FakeAPI(), late = TestClock(clock.date.addingTimeInterval(10))
-      _ = await BabyCareSyncClient(store: touched, transport: api.transport, now: { late.instant }).flushPending(owner: "leon")
-      try check(api.log.count == 1 && (try touched.undoFeedTap(id: held.id, now: clock.date.addingTimeInterval(5))) == nil, "sent: no Undo")
+      api.log = ["start r1"]
+      let accepted = await BabyCareSyncClient(store: touched, transport: api.transport, now: { late.instant }).flushPending(owner: "leon")
+      try check(accepted.sent == 1 && accepted.dropped == 0, "the API accepted it")
+      try check((try touched.undoFeedTap(id: held.id, now: clock.date.addingTimeInterval(5))) == nil, "accepted: no Undo")
+      let flying = try store("undo-in-flight")
+      guard let inFlight = try flying.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", now: clock.date) else { return try check(false, "in flight") }
+      guard case .tap = try flying.claimNext(claim: "sender", now: late.instant, owner: "leon") else { return try check(false, "claimed") }
+      try check((try flying.undoFeedTap(id: inFlight.id, now: clock.date.addingTimeInterval(5))) == nil && flying.pending().count == 1,
+                "claimed by a sender (clock moved back inside the hold): no Undo, the tap stays")
       // Tried once and not sent (offline): with the phone's clock moved back inside the hold, it still can't be undone,
       // because the API may have it.
       let tried = try store("undo-tried")
@@ -528,6 +542,81 @@ struct BabyTimerTests {
       try check(BabyTimerRequests.endedAt(of: "r2", in: shown) == nil, "nothing for another feed")
       try check(BabyTimerWords.spokenLength(14 * 60) == "Feed length, 14 minutes" && BabyTimerWords.spokenLength(60) == "Feed length, 1 minute",
                 "VoiceOver's ended length")
+    }
+
+    do {
+      // A Stop the API took counts as stopped even while the snapshot (its fetch failed) still lists the feed running.
+      let clock = TestClock(at("2026-12-06T03:20:00Z"))
+      let care = try store("sent-stop-start", snapshot(running: #"{"record_id":"r1","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#))
+      try check(try care.enqueueFeedStart(now: clock.date) == nil, "running on the snapshot: no Start")
+      try care.enqueueFeedAction(recordId: "r1", action: "finish", now: clock.date.addingTimeInterval(-20))
+      let api = FakeAPI()
+      api.log = ["start r1"]
+      _ = await BabyCareSyncClient(store: care, transport: api.transport, now: { clock.instant }).flushPending(owner: "leon")
+      try check(try care.enqueueFeedStart(now: clock.date.addingTimeInterval(5)) != nil, "its Stop went: a new Start goes")
+      // And the widget shows it stopped, not running.
+      guard case .glance(let shown) = BabyCareTimeline.content(at: at("2026-12-06T03:20:01Z"), state: try care.state(), pending: []) else { return try check(false, "glance") }
+      try check(shown.feedingRecordId != "r1", "the widget doesn't show the stopped feed running")
+    }
+
+    do {
+      // The widget's Start names the baby it drew: a widget still showing another baby starts nothing.
+      let care = try store("start-binding")
+      do { _ = try care.enqueueFeedStart(expected: BabyCareBinding(spaceId: "space-a", childId: "child-b", generation: 1), now: Date())
+           try check(false, "another baby's Start refused") }
+      catch BabyCareError.wrongBinding { count += 1 }
+      try check(try care.pending().isEmpty, "nothing queued")
+      try check(try care.enqueueFeedStart(expected: BabyCareBinding(spaceId: "space-a", childId: "child-a", generation: 1), now: Date()) != nil, "its own baby's goes")
+      guard case .glance(let shown) = BabyCareTimeline.content(at: at("2026-12-06T03:13:00Z"), state: try care.state(), pending: []) else { return try check(false, "glance") }
+      try check(shown.binding == BabyCareBinding(spaceId: "space-a", childId: "child-a", generation: 1), "the glance carries the baby it drew")
+    }
+
+    do {
+      // A Start the API took, with the snapshot fetch after it failed: the widget keeps showing that feed (with Stop).
+      let clock = TestClock(at("2026-12-06T03:20:00Z"))
+      let care = try store("accepted-start")
+      guard let started = try care.enqueueFeedStart(now: clock.date.addingTimeInterval(-20)) else { return try check(false, "started") }
+      _ = await BabyCareSyncClient(store: care, transport: FakeAPI().transport, now: { clock.instant }).flushPending(owner: "leon")
+      try check(try care.pending().isEmpty, "sent")
+      guard case .glance(let shown) = BabyCareTimeline.content(at: at("2026-12-06T03:20:01Z"), state: try care.state(), pending: []) else { return try check(false, "glance") }
+      try check(shown.feeding && shown.feedingRecordId == started.recordId, "still running on the widget until a snapshot says otherwise")
+    }
+
+    do {
+      // The reconcile's own rules.
+      let attributes = BabyTimerAttributes(recordId: "a", kind: "feeding", spaceId: "space-a", childId: "child-a", generation: 1)
+      let care = try store("plan-rules")
+      try check(BabyTimerPlan.startable(attributes, session: try care.state().session), "the session's own baby can start")
+      try care.clearSession()
+      try check(!BabyTimerPlan.startable(attributes, session: try care.state().session), "signed out (the store cleared meanwhile): no start")
+      let other = try store("plan-rules-other", Data(String(data: snapshot(), encoding: .utf8)!.replacingOccurrences(of: "child-a", with: "child-b").utf8))
+      try check(!BabyTimerPlan.startable(attributes, session: try other.state().session), "another baby's session: no start")
+      // Revoked is a 401 (token and snapshot gone), not a 403 or a network failure.
+      let refused = try store("plan-revoked"), forbidden = try store("plan-forbidden")
+      try check(!BabyTimerPlan.revoked(try refused.state()) && !BabyTimerPlan.revoked(nil), "a working session isn't revoked")
+      try refused.requireReconnect(revoked: true, token: "hfbc_v1.one.secret")
+      try forbidden.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
+      try check(BabyTimerPlan.revoked(try refused.state()) && !BabyTimerPlan.revoked(try forbidden.state()), "401 revokes; 403 asks to reconnect")
+      // A Stop still queued is pending; one sent isn't.
+      let queuedStop = BabyTimerTap(recordId: "a", actionId: "f", action: "finish", queued: true)
+      try check(BabyTimerPlan.stopPending([queuedStop], recordId: "a") && !BabyTimerPlan.stopPending([BabyTimerTap(recordId: "a", actionId: "f", action: "finish", queued: false)], recordId: "a")
+                && !BabyTimerPlan.stopPending([queuedStop], recordId: "b"), "a queued Stop is pending")
+      // A waiting tap that holds back a change leaves the reconcile unfinished; nothing held back, it's finished.
+      let s = BabyTimerRequests.startContent(side: "left", at: at("2026-12-06T03:00:00Z")), moved = s.switched(at: at("2026-12-06T03:06:00Z"))
+      let wanted = ["a": BabyTimerWanted(attributes: attributes, state: s, actionIds: ["s1"])]
+      try check(BabyTimerPlan.blocked(current: ["a": moved], feeds: [:], keep: ["a"]), "the app ended it, a tap here holds it: unfinished")
+      try check(!BabyTimerPlan.blocked(current: ["a": s], feeds: wanted, keep: ["a"]) && !BabyTimerPlan.blocked(current: ["a": moved], feeds: [:], keep: []),
+                "nothing held back: finished")
+      // The name goes from a kept card at once, without touching its side, totals or Undo.
+      var named = moved.undoable("t", action: "switch", until: Date(), before: s)
+      named.childLabel = "Mia"
+      let steps = BabyTimerPlan.plan(current: ["a": named], feeds: wanted, keep: ["a"])
+      var unnamed = named
+      unnamed.childLabel = ""
+      try check(steps == [.update("a", unnamed)], "only the name changes on a kept card")
+      try check(BabyTimerPlan.plan(current: ["a": unnamed], feeds: wanted, keep: ["a"]).isEmpty, "and nothing once it matches")
+      try check(BabyTimerWords.islandHeading(s, stale: true, undoOpen: false) == "Still feeding?" && BabyTimerWords.islandHeading(s, stale: false, undoOpen: false) == "Left side",
+                "the expanded Island says Still feeding? when overdue")
     }
 
     print("feed timer cases passed: \(count)")

@@ -34,6 +34,13 @@ enum BabyCareShared {
   /// How far ahead of this phone's clock a confirmation may be (the API's clock, or a phone set slightly behind).
   static let accessClockSkew: TimeInterval = 5 * 60
 
+  /// With milliseconds, so a hold ends when the card's Undo does, not up to a second before it.
+  static func preciseInstant(_ date: Date) -> String {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter.string(from: date)
+  }
+
   /// Reads the JS app's "…000Z", the API's "…123456+00:00" and whole seconds alike. Nil for anything else.
   static func instant(_ text: String) -> Date? {
     let plain = ISO8601DateFormatter()
@@ -780,22 +787,22 @@ final class BabyCareStore: @unchecked Sendable {
   /// snapshot, or started here and not stopped), which also makes a double-tapped Start one feed. Only for a born baby,
   /// as the API (#938). Returns the tap, the new record and its side.
   @discardableResult
-  func enqueueFeedStart(now: Date = Date()) throws -> (tap: BabyCarePendingTap, recordId: String, side: String)? {
+  func enqueueFeedStart(expected: BabyCareBinding? = nil, now: Date = Date()) throws -> (tap: BabyCarePendingTap, recordId: String, side: String)? {
     try withFileLock {
       let session = try sendableSession(), state = try readState()
+      // The widget names the baby it drew. If the app has moved the widget to another baby since, nothing is started for
+      // that other baby from a button she pressed for this one.
+      if let expected, expected != session.binding { throw BabyCareError.wrongBinding }
       guard let snapshot = state.snapshot, snapshot.binding == session.binding, snapshot.isBorn else { throw BabyCareError.notBorn }
       let mine = try readPending().filter { $0.identity == session.identity && $0.binding == session.binding }
-      let stopped = Set(mine.compactMap(\.feedAction).filter { $0.action == "finish" }.map(\.recordId))
+      // A Stop still queued here, or one the API took moments ago: that feed has stopped, whatever an older snapshot says.
+      let sent = Self.sent(state, session, now: now), finished = Set(sent.filter { $0.action == "finish" }.map(\.recordId))
+      let stopped = Set(mine.compactMap(\.feedAction).filter { $0.action == "finish" }.map(\.recordId)).union(finished)
       if mine.contains(where: { $0.feedStart.map { !stopped.contains($0.recordId) } == true }) { return nil }
       if snapshot.running.contains(where: { $0.kind == "feeding" && !stopped.contains($0.recordId) }) { return nil }
       // A Start that already went, and that no snapshot since has shown stopped: that feed is still running, even if the
       // snapshot on disk is from before it reached the API. A Stop sent for it ends it.
-      let sent = Self.sent(state, session, now: now), finished = Set(sent.filter { $0.action == "finish" }.map(\.recordId))
-      let asOf = BabyCareShared.instant(snapshot.asOf) ?? .distantPast
-      if sent.contains(where: { tap in
-        tap.action == "start" && !finished.contains(tap.recordId) && !stopped.contains(tap.recordId)
-          && (BabyCareShared.instant(tap.sentAt).map { asOf <= $0 } ?? true || snapshot.running.contains { $0.recordId == tap.recordId })
-      }) { return nil }
+      if Self.acceptedStarts(sent, snapshot: snapshot).contains(where: { !stopped.contains($0) }) { return nil }
       let side = snapshot.nextSide ?? "left"
       let recordId = UUID().uuidString.lowercased()
       let tap = try append(kind: .log, recordId: nil, body: BabyTimerRequests.feedStart(recordId: recordId, side: side, at: now), now: now,
@@ -850,8 +857,19 @@ final class BabyCareStore: @unchecked Sendable {
     }
   }
 
-  /// The session's feed taps the API took within `feedSentKept`, for its baby. The caller holds the lock.
-  private static func sent(_ state: BabyCareState, _ session: BabyCareSession, now: Date) -> [BabyCareSentFeedTap] {
+  /// Starts from here the API took that no snapshot since has shown: still running, unless a Stop for them went too.
+  /// A snapshot newer than the send that doesn't list the feed means it was stopped elsewhere.
+  static func acceptedStarts(_ sent: [BabyCareSentFeedTap], snapshot: BabyCareSnapshot) -> [String] {
+    let finished = Set(sent.filter { $0.action == "finish" }.map(\.recordId)), asOf = BabyCareShared.instant(snapshot.asOf) ?? .distantPast
+    return sent.filter { tap in
+      tap.action == "start" && !finished.contains(tap.recordId)
+        && (BabyCareShared.instant(tap.sentAt).map { asOf <= $0 } ?? true || snapshot.running.contains { $0.recordId == tap.recordId })
+    }.map(\.recordId)
+  }
+
+  /// The session's feed taps the API took within `feedSentKept`, for its baby. The caller holds the lock, or has read
+  /// the state under it.
+  static func sent(_ state: BabyCareState, _ session: BabyCareSession, now: Date) -> [BabyCareSentFeedTap] {
     (state.sentFeedTaps ?? []).filter { tap in
       tap.identity == session.identity && tap.binding == session.binding
         && BabyCareShared.instant(tap.sentAt).map { now.timeIntervalSince($0) < BabyCareShared.feedSentKept } == true
@@ -967,7 +985,7 @@ final class BabyCareStore: @unchecked Sendable {
                                  createdAt: iso.string(from: now), attempts: 0, lastError: nil,
                                  spaceId: binding.spaceId, childId: binding.childId, generation: binding.generation,
                                  identity: session.identity, claim: nil, claimBoot: nil, claimUptime: nil,
-                                 holdUntil: hold ? iso.string(from: now.addingTimeInterval(BabyCareShared.undoShown)) : nil)
+                                 holdUntil: hold ? BabyCareShared.preciseInstant(now.addingTimeInterval(BabyCareShared.undoShown)) : nil)
     try writePending(try readPending() + [tap])
     return tap
   }

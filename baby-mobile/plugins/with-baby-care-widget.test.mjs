@@ -132,6 +132,23 @@ describe("Håfa Baby care widget target", () => {
       expect(targetNames(afterPods)).toEqual(["App", TARGET_NAME]);
       expect(versions(afterPods)).toEqual([['"1.4.0"', '"9"'], ['"1.4.0"', '"9"']]);
       expect(readFileSync(join(platformProjectRoot, TARGET_NAME, "HafaBabyCareBundle.swift")).length).toBeGreaterThan(0);
+
+      // A target made before the feed timer (M4) lists none of its Swift. An in-place prebuild adds each one, once.
+      const sources = (project) => {
+        const target = project.pbxTargetByName(TARGET_NAME) ?? project.pbxTargetByName(`"${TARGET_NAME}"`);
+        const phases = project.hash.project.objects.PBXSourcesBuildPhase;
+        const phase = phases[target.buildPhases.find((one) => phases[one.value]).value];
+        return phase.files.map((file) => file.comment.replaceAll('"', "").replace(/ in Sources$/, ""));
+      };
+      const added = ["BabyTimerWidgetBundle.swift", "BabyTimerActivity.swift", "BabyTimerWords.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"];
+      const older = IOSConfig.XcodeUtils.getPbxproj(directory), phases = older.hash.project.objects.PBXSourcesBuildPhase;
+      for (const key of Object.keys(phases)) {
+        if (typeof phases[key] === "object") phases[key].files = phases[key].files.filter((file) => !added.some((name) => file.comment.replaceAll('"', "").startsWith(name)));
+      }
+      writeFileSync(projectFile, older.writeSync());
+      expect(sources(IOSConfig.XcodeUtils.getPbxproj(directory)).filter((name) => added.includes(name))).toEqual([]);
+      expect(sources(prebuild()).sort()).toEqual([...SOURCE_FILES].sort());
+      expect(sources(prebuild()).sort()).toEqual([...SOURCE_FILES].sort());
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -230,13 +247,25 @@ describe("Håfa Baby care widget target", () => {
     expect(reconcile.indexOf("store.feedTaps()")).toBeLessThan(reconcile.indexOf("live()"));
     const call = module.slice(module.indexOf('AsyncFunction("reconcileFeedActivities")'), module.indexOf('Function("feedTaps")'));
     expect(call).not.toContain("feedTaps()");
+    // A queue that can't be read changes nothing; a revoked token ends every card; each start rechecks the session; a
+    // change a waiting tap held back leaves the reconcile unfinished. (The rules are tested in the Swift harness.)
+    expect(reconcile).toContain("guard let taps = try? store.feedTaps() else { return false }");
+    expect(reconcile).toMatch(/BabyTimerPlan\.revoked\(try\? store\.state\(\)\)\s*\{\s*await endAll\(\)/);
+    expect(reconcile.indexOf("BabyTimerPlan.startable(attributes")).toBeLessThan(reconcile.indexOf("await start(attributes"));
+    expect(reconcile).toContain("!BabyTimerPlan.blocked(current: current, feeds: desired.feeds, keep: keep)");
+    // The app's flush ends the cards on a revoked token too, not only an intent's settle; and settle keeps a queued Stop.
+    expect(module.slice(module.indexOf('AsyncFunction("flushPending")'), module.indexOf('Function("purgeSpace")'))).toContain("BabyTimerActivities.endAll()");
+    const intents = readFileSync(sourcePath("TimerIntents.swift"), "utf8");
+    expect(intents).toMatch(/guard BabyTimerPlan\.stopPending\(taps, recordId: recordId\) else \{ return await BabyTimerActivities\.end/);
+    expect(intents).toContain("await BabyTimerTaps.start(expected: binding)");
+    expect(readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8")).toContain("StartFeedIntent(binding: glance.binding)");
   });
   it("sets the extension-only condition on the widget target and copies every shared source", () => {
     expect(SHARED_SOURCES).toEqual(["BabyCareShared.swift", "BabyTimerAttributes.swift", "TimerIntents.swift"]);
     for (const file of SHARED_SOURCES) expect(SOURCE_FILES).toContain(file);
     const intents = readFileSync(sourcePath("TimerIntents.swift"), "utf8");
     // perform() does nothing in the extension; ActivityKit's app-only calls live in the module only.
-    expect(intents).toMatch(/#if !HAFA_BABY_CARE_EXTENSION\s+await BabyTimerTaps\.start\(\)/);
+    expect(intents).toMatch(/#if !HAFA_BABY_CARE_EXTENSION\s+await BabyTimerTaps\.start\(expected: binding\)/);
     expect(SOURCE_FILES).not.toContain("BabyTimerActivities.swift");
     expect(readFileSync(new URL("./with-baby-care-widget.cjs", import.meta.url), "utf8")).toContain("SWIFT_ACTIVE_COMPILATION_CONDITIONS = `\"$(inherited) ${EXTENSION_CONDITION}\"`");
   });

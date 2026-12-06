@@ -12,6 +12,16 @@ type Account = Pick<ReturnType<typeof useBaby>, "commit" | "queue" | "state" | "
 
 /** Said when the feed was already stopped from the Lock Screen or widget, but the app's rows don't show it yet. */
 export const stoppedOutsideApp = "This feed was already stopped from the Lock Screen. It'll show here in a moment.";
+/** Said when the widget's taps couldn't be read, so it isn't known whether the Lock Screen stopped the feed. */
+export const couldntCheckLockScreen = "Couldn't check the Lock Screen's taps. Try again.";
+
+/** Before a finish or switch: not if the Lock Screen already stopped the feed, and not while that can't be checked. */
+function checkLockScreen(b: Account, recordId: string) {
+  // Not `??`: null is "couldn't check", and must not become "no Stop".
+  const stopped = b.careStopped ? b.careStopped(recordId) : false;
+  if (stopped === null) throw Error(couldntCheckLockScreen);
+  if (stopped) throw Error(stoppedOutsideApp);
+}
 
 /** How long the saved row offers Undo. VoiceOver needs longer to reach it and read it. */
 export const undoShown = (reader: boolean) => (reader ? 20_000 : 8000);
@@ -74,7 +84,7 @@ export function startFeed(b: Account, record: ReturnType<typeof careWrite>, hold
 }
 
 export async function switchFeed(b: Account, feed: RunningFeed, now = new Date(), hold = undoWindow(false)) {
-  if (b.careStopped?.(feed.record.id)) throw Error(stoppedOutsideApp);
+  checkLockScreen(b, feed.record.id);
   const from = feed.segments[feed.segments.length - 1].side,
     id = await queueAction(b, feed.record.id, { action: "switch", at: now.toISOString(), side: from === "left" ? "right" : "left" }, hold);
   return async () => {
@@ -90,7 +100,7 @@ export async function finishFeed(b: Account, feed: RunningFeed, now = new Date()
 /** "It ended at…": the same held finish as Done, at the time she chose, so Undo takes it back the same way. `id` is the finish. */
 export async function endFeedAt(b: Account, recordId: string, at: string, hold = undoWindow(false)) {
   // A widget or Lock Screen Stop that's queued or just sent: a second finish would race it, and its Undo would undo nothing.
-  if (b.careStopped?.(recordId)) throw Error(stoppedOutsideApp);
+  checkLockScreen(b, recordId);
   const id = await queueAction(b, recordId, { action: "finish", at }, hold);
   return { id, undo: async () => {
     if (!(await cancelAction(b, id))) throw Error("This feed is already finished. You can change it in Tracker.");
@@ -105,10 +115,11 @@ export function boundFeed(rows: readonly BabyRecord[], timer: FeedTimer, now = n
 
 /** Finish a timer from an older build and clear it in one write: as a new entry, or on the record it's already bound to. */
 export async function finishTimer(b: Account, timer: FeedTimer, now = new Date()) {
+  // The same check as Done, on the record the timer names, before asking whether it's still running: once a Lock Screen
+  // Stop has reached the rows the feed isn't running, and this would otherwise save a second feed.
+  if (timer.record_id) checkLockScreen(b, timer.record_id);
   const bound = boundFeed(b.records, timer, now), done = (state: DeviceState) => changeTimer(state, timer.started_at, () => undefined);
   if (bound) {
-    // The same check as Done: a widget or Lock Screen Stop of that feed already went or is waiting.
-    if (b.careStopped?.(bound.record.id)) throw Error(stoppedOutsideApp);
     const id = Crypto.randomUUID(), at = now.toISOString(),
       mutation: Mutation = { id, generation: b.state.bootstrap!.generation, type: "feed_action", record_id: bound.record.id, action: { id, action: "finish", at },
         hold_until: new Date(now.getTime() + undoWindow(false)).toISOString() };

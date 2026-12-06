@@ -18,11 +18,26 @@ struct StartFeedIntent: LiveActivityIntent {
   // Locked-phone taps should work without opening the app (design 2e; checked on devices in Q1).
   static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
+  /// The baby the widget drew the button for. A widget still showing another baby starts nothing.
+  @Parameter(title: "Space") var spaceId: String?
+  @Parameter(title: "Baby") var childId: String?
+  @Parameter(title: "Generation") var generation: Int?
+
   init() {}
+  init(binding: BabyCareBinding?) {
+    spaceId = binding?.spaceId
+    childId = binding?.childId
+    generation = binding?.generation
+  }
+
+  var binding: BabyCareBinding? {
+    guard let spaceId, let childId, let generation else { return nil }
+    return BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation)
+  }
 
   func perform() async throws -> some IntentResult {
     #if !HAFA_BABY_CARE_EXTENSION
-    await BabyTimerTaps.start()
+    await BabyTimerTaps.start(expected: binding)
     #endif
     return .result()
   }
@@ -97,6 +112,7 @@ enum BabyTimerTaps {
   static let reconnect = BabyCareError.reconnectRequired.errorDescription
   static let tooLate = "Too late to undo. Fix it in Håfa Baby."
   static let otherBaby = "Finish this feed in Håfa Baby."
+  static let waiting = "Waiting to sync"
 
   private static func reload() { WidgetCenter.shared.reloadAllTimelines() }
 
@@ -109,9 +125,9 @@ enum BabyTimerTaps {
 
   /// A running feed on the side to offer next, held for Undo. Nothing when one is running already (a double tap
   /// included), the baby isn't born, or the widget can't log (signed out, or its token refused: the widget says so).
-  static func start(now: Date = Date()) async {
+  static func start(expected: BabyCareBinding? = nil, now: Date = Date()) async {
     let store = BabyCareStore.shared
-    guard let started = (try? store.enqueueFeedStart(now: now)) ?? nil else { return reload() }
+    guard let started = (try? store.enqueueFeedStart(expected: expected, now: now)) ?? nil else { return reload() }
     let tap = started.tap
     let attributes = BabyTimerAttributes(recordId: started.recordId, kind: "feeding", spaceId: tap.spaceId, childId: tap.childId, generation: tap.generation)
     let fresh = BabyTimerRequests.startContent(side: started.side, at: now, childLabel: label(store))
@@ -232,19 +248,27 @@ enum BabyTimerTaps {
     let fetched = await BabyCareSyncClient.shared.refreshSnapshot()
     defer { reload() }
     let state = try? store.state()
-    if let state, state.requiresReconnect, state.snapshot == nil { return await BabyTimerActivities.endAll() }
+    if BabyTimerPlan.revoked(state) { return await BabyTimerActivities.endAll() }
     guard var current = BabyTimerActivities.state(for: recordId) else { return }
     let now = Date()
     // A newer tap's Undo is still open: its own afterHold settles it.
     if current.undoOpen(at: now) { return }
-    if current.endedAt != nil { return await BabyTimerActivities.end(recordId, final: current) }
+    let taps = (try? store.feedTaps()) ?? []
+    if current.endedAt != nil {
+      // The Stop is still queued (offline): the card stays, stopped, saying so, rather than ending as if it went. The
+      // app's reconcile ends it once the Stop has gone, or puts the feed back if the API refused it.
+      guard BabyTimerPlan.stopPending(taps, recordId: recordId) else { return await BabyTimerActivities.end(recordId, final: current) }
+      current.undo = nil
+      current.note = waiting
+      return await BabyTimerActivities.update(recordId, current)
+    }
     let note = state?.requiresReconnect == true ? reconnect : current.note
     if current.undo != nil || current.note != note {
       current.undo = nil
       current.note = note
       await BabyTimerActivities.update(recordId, current)
     }
-    let queued = ((try? store.feedTaps()) ?? []).contains { $0.recordId == recordId && $0.queued }
+    let queued = taps.contains { $0.recordId == recordId && $0.queued }
     if fetched, let snapshot = state?.snapshot, !queued, !snapshot.running.contains(where: { $0.recordId == recordId }) {
       await BabyTimerActivities.end(recordId, at: BabyTimerRequests.endedAt(of: recordId, in: snapshot) ?? now, immediately: !snapshot.isBorn)
     }

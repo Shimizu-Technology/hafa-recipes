@@ -93,7 +93,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
     pendingCareTaps: vi.fn((owner: string): PendingCareTap[] | null => (store.unreadable ? null : store.taps.filter((tap) => tap.owner === owner))),
     flushCareTaps: vi.fn(async (_owner: string) => { calls.push("flush"); return null; }),
     // As the Swift store: another account's session, queue and taps go; this account's stay.
-    feedStoppedOutsideApp: vi.fn((recordId: string) => recordId === "stopped-on-lock-screen"),
+    feedStoppedOutsideApp: vi.fn((recordId: string): boolean | null => recordId === "stopped-on-lock-screen"),
     reconcileFeedActivities: vi.fn(async (desired: FeedActivities) => { calls.push(`activities ${desired.feeds.map((one) => one.record_id).join(",")}`); return true; }),
     evictForeignCare: vi.fn((owner: string) => {
       let evicted = false;
@@ -568,8 +568,35 @@ describe("the feed Live Activity (M4)", () => {
     const { widget } = fixture(native);
     await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
     await widget.erase();
+    // The next sync's publish sets the session up again; then the same card goes afresh.
+    native.configureCareSession("hfbc_v1.cred.secret", "https://api.example.test", buildCareSnapshot(state(), rows, binding,
+      { owner: "leon", now, confirmedAt: now, showChildName: false }), "leon", "install-1");
     await widget.activities(state(), [...rows, mineRunning("leon")], "leon");
     expect(native.reconcileFeedActivities).toHaveBeenCalledTimes(2);
+  });
+  it("draws a baby's card only once the native session is set up for that baby, so its controls aren't refused", async () => {
+    const twins = (selected: string) => state({ children: [
+      { id: "baby", name: "Mia Rose", revision: 1, space_id: "family", generation: 4, birth_date: "2026-11-20" },
+      { id: "twin", name: "Ana", revision: 1, space_id: "family", generation: 4, birth_date: "2026-11-20" },
+    ] }, selected);
+    const twinRunning = row("t3", "feeding", "2026-12-06T03:07:00Z", { method: "breast", side: "right", state: "running",
+      actions: [{ id: "d1", action: "start", at: "2026-12-06T03:07:00Z", side: "right" }] }, { child_id: "twin" });
+    // The session is still the first baby's (her taps are going first).
+    const { native } = fakeNative({ session: liveSession(binding) });
+    const { widget } = fixture(native);
+    await widget.activities(twins("twin"), [...rows, twinRunning], "leon");
+    expect(native.reconcileFeedActivities).not.toHaveBeenCalled();
+    // Once the publish has moved the session to the twin, the card goes.
+    native.configureCareSession("hfbc_v1.cred.secret", "https://api.example.test", buildCareSnapshot(twins("twin"), rows,
+      { space_id: "family", child_id: "twin", generation: 4 }, { owner: "leon", now, confirmedAt: now, showChildName: false }), "leon", "install-1");
+    await widget.activities(twins("twin"), [...rows, twinRunning], "leon");
+    expect(vi.mocked(native.reconcileFeedActivities).mock.calls.map(([sent]) => sent.feeds.map((one) => one.record_id))).toEqual([["t3"]]);
+  });
+  it("lets the app's Done and Switch know when the Lock Screen's taps can't be read, rather than saying no Stop", () => {
+    const { native } = fakeNative({ session: liveSession(binding) });
+    const { widget } = fixture(native);
+    vi.mocked(native.feedStoppedOutsideApp).mockReturnValueOnce(null);
+    expect(widget.stopped("f3")).toBeNull();
   });
 });
 

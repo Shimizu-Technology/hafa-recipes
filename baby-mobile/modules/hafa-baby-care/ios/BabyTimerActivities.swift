@@ -2,7 +2,8 @@ import ActivityKit
 import Foundation
 
 /// One actor for every feed-activity change in the app's process: the app's reconcile and the Lock Screen intents (which
-/// iOS may run at the same time) take turns, so a tap's update and a reconcile never interleave mid-step.
+/// iOS may run at the same time) take turns between awaits. An actor can run other work at each await, so anything that
+/// depends on the session (a start) reads it again after waiting.
 @globalActor actor BabyTimerActor {
   static let shared = BabyTimerActor()
 }
@@ -92,20 +93,30 @@ enum BabyTimerActivities {
   /// The app's view of which feeds this phone started are running, applied: see BabyTimerPlan. Records with a tap from
   /// here the app's rows don't have yet stay as this phone drew it. The taps are read here, on the actor, with the
   /// activities: read before it, an intent landing in between would have its Undo card overwritten or its new card ended.
-  /// False when a start was refused (Live Activities off, or the app in the background), so the app tries again.
+  /// A queue that can't be read changes nothing (it isn't an empty one). A revoked token ends every card. Each start
+  /// checks the session again, since the actor lets a sign-out run while this one waits. False when the work isn't all
+  /// done (a start refused or skipped, or a waiting tap held a change back), so the app sends the list again.
   @discardableResult
   static func reconcile(_ desired: (feeds: [String: BabyTimerWanted], known: Set<String>), store: BabyCareStore = .shared) async -> Bool {
-    let taps = (try? store.feedTaps()) ?? []
+    guard let taps = try? store.feedTaps() else { return false }
+    if BabyTimerPlan.revoked(try? store.state()) {
+      await endAll()
+      return true
+    }
     let current = Dictionary(live().map { ($0.attributes.recordId, $0.content.state) }, uniquingKeysWith: { first, _ in first })
     let keep = BabyTimerPlan.held(taps: taps, feeds: desired.feeds, known: desired.known)
-    var started = true
+    var done = !BabyTimerPlan.blocked(current: current, feeds: desired.feeds, keep: keep)
     for step in BabyTimerPlan.plan(current: current, feeds: desired.feeds, keep: keep) {
       switch step {
-      case .start(let attributes, let state): if !(await start(attributes, state)) { started = false }
+      case .start(let attributes, let state):
+        guard BabyTimerPlan.startable(attributes, session: (try? store.state())?.session), await start(attributes, state) else {
+          done = false
+          continue
+        }
       case .update(let record, let state): await update(record, state)
       case .end(let record): await end(record)
       }
     }
-    return started
+    return done
   }
 }

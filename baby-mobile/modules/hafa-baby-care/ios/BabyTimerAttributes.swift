@@ -207,6 +207,31 @@ struct BabyTimerTap: Equatable {
 /// What reconciling this phone's activities with what the app says is running does, worked out without ActivityKit so
 /// it can be tested. The controller (BabyTimerActivities, app only) applies it.
 enum BabyTimerPlan: Equatable {
+  /// A card may start only for the session's own baby, read when it starts: a sign-out (or a sign-in as someone else)
+  /// while a reconcile waited mustn't leave a card for the account that left.
+  static func startable(_ attributes: BabyTimerAttributes, session: BabyCareSession?) -> Bool {
+    session?.binding == BabyCareBinding(spaceId: attributes.spaceId, childId: attributes.childId, generation: attributes.generation)
+  }
+
+  /// The API revoked the token (a 401: the family may be gone), so the cards go. A 403 or a network failure isn't this.
+  static func revoked(_ state: BabyCareState?) -> Bool { state.map { $0.requiresReconnect && $0.snapshot == nil } ?? false }
+
+  /// A Stop for the record is still queued here: it hasn't reached the API yet.
+  static func stopPending(_ taps: [BabyTimerTap], recordId: String) -> Bool {
+    taps.contains { $0.recordId == recordId && $0.action == "finish" && $0.queued }
+  }
+
+  /// Whether a tap still waiting here held back a change the app asked for. Then the reconcile isn't finished, and the
+  /// app sends the list again later instead of taking it as applied.
+  static func blocked(current: [String: BabyTimerAttributes.ContentState], feeds: [String: BabyTimerWanted], keep: Set<String>) -> Bool {
+    plan(current: current, feeds: feeds, keep: []).contains { step in
+      switch step {
+      case .start(let attributes, _): return keep.contains(attributes.recordId)
+      case .update(let record, _), .end(let record): return keep.contains(record)
+      }
+    }
+  }
+
   case start(BabyTimerAttributes, BabyTimerAttributes.ContentState)
   case update(String, BabyTimerAttributes.ContentState)
   case end(String)
@@ -224,11 +249,17 @@ enum BabyTimerPlan: Equatable {
   }
 
   /// `current`: this phone's activities by record. `feeds`: the feeds this phone started that are running now.
-  /// `keep`: records `held` says are still this phone's to draw; their activity stays as it is.
+  /// `keep`: records `held` says are still this phone's to draw; their activity stays as it is, except the baby's name,
+  /// which follows the setting at once (turning it off must take the name off the Lock Screen even while a tap waits).
   /// Another parent's feed never gets an activity here (stage 1): only `feeds` starts one.
   static func plan(current: [String: BabyTimerAttributes.ContentState], feeds: [String: BabyTimerWanted],
                    keep: Set<String>) -> [BabyTimerPlan] {
     var steps: [BabyTimerPlan] = []
+    for record in current.keys.sorted() where keep.contains(record) {
+      guard var shown = current[record], let label = feeds[record]?.state.childLabel, shown.childLabel != label else { continue }
+      shown.childLabel = label
+      steps.append(.update(record, shown))
+    }
     for record in current.keys.sorted() where !keep.contains(record) {
       guard let want = feeds[record]?.state else {
         steps.append(.end(record))

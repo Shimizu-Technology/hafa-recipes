@@ -53,6 +53,8 @@ public final class HafaBabyCareModule: Module {
     AsyncFunction("flushPending") { (owner: String) async -> [String: Any] in
       let result = await BabyCareSyncClient.shared.flushPending(owner: owner)
       if result.sent + result.dropped > 0 || result.reconnect { WidgetCenter.shared.reloadAllTimelines() }
+      // A token the API revoked while sending (the family may be gone): the feed cards go too, not only the widget.
+      if result.reconnect, BabyTimerPlan.revoked(try? BabyCareStore.shared.state()) { await BabyTimerActivities.endAll() }
       return ["sent": result.sent, "dropped": result.dropped, "reconnect": result.reconnect, "remaining": result.remaining]
     }
     Function("purgeSpace") { (spaceId: String, keepGeneration: Int?, owner: String) -> Int in
@@ -81,8 +83,9 @@ public final class HafaBabyCareModule: Module {
     }
     // The signed-in session's feed taps from the widget and Lock Screen: queued, or sent in the last few minutes. The
     // app's Done and Switch check them, so a feed stopped from the Lock Screen isn't finished twice.
+    // A queue that can't be read throws, so the app never takes "couldn't check" for "no Stop".
     Function("feedTaps") { () -> [[String: Any]] in
-      ((try? BabyCareStore.shared.feedTaps()) ?? []).map { ["record_id": $0.recordId, "action": $0.action, "queued": $0.queued] }
+      try BabyCareStore.shared.feedTaps().map { ["record_id": $0.recordId, "action": $0.action, "queued": $0.queued] }
     }
     Function("dropSession") { (owner: String) in
       let child = (try? BabyCareStore.shared.state())?.session.flatMap { $0.identity.owner == owner ? $0.binding.childId : nil }

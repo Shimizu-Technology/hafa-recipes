@@ -447,7 +447,7 @@ private struct FeedButton: View {
       .buttonStyle(.plain)
       .accessibilityLabel("Stop the feed")
     } else {
-      Button(intent: StartFeedIntent()) {
+      Button(intent: StartFeedIntent(binding: glance.binding)) {
         ButtonFace(title: "Start feed", strong: true)
       }
       .buttonStyle(.plain)

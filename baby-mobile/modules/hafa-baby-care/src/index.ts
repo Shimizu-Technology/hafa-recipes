@@ -108,11 +108,12 @@ export async function reconcileFeedActivities(desired: FeedActivities): Promise<
 }
 /**
  * A Stop from the widget or Lock Screen for this feed that's queued here or the API took moments ago, which the app's
- * rows may not have yet. The app's Done and Switch check it, so the feed isn't finished twice. False without the module.
+ * rows may not have yet. The app's Done and Switch check it, so the feed isn't finished twice. False without the module
+ * (no widget, so no Stop from it); null when the queue couldn't be read, which isn't the same as no Stop.
  */
-export function feedStoppedOutsideApp(recordId: string): boolean {
+export function feedStoppedOutsideApp(recordId: string): boolean | null {
   if (!bridge) return false;
-  try { return bridge.feedTaps().some((tap) => tap.record_id === recordId && tap.action === "finish"); } catch { return false; }
+  try { return bridge.feedTaps().some((tap) => tap.record_id === recordId && tap.action === "finish"); } catch { return null; }
 }
 /** Sends what the extension queued, each tap once across the app and the extension. */
 export async function flushCareTaps(owner: string): Promise<CareFlushResult | null> {
