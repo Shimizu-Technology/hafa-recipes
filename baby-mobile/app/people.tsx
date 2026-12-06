@@ -192,13 +192,14 @@ export default function PeopleScreen() {
       if (JSON.stringify(doctor) !== JSON.stringify(contactFrom(savedField(child, "name"), savedField(child, "phone")))) {
         try {
           const result = await b.api.child({ id, details: { doctor }, revision: child.revision }, rowFence(child, generation));
-          latestDoctors.current = withoutKey(latestDoctors.current, id);
-          setDoctorDrafts((current) => withoutKey(current, id));
           await b.commit((s) => {
             const updated = sameSpace(s, generation) && answerFits(s.bootstrap!.children.find((one) => one.id === id), child, result)
               ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === id ? result : one) } } : s;
-            return withDoctorDrafts(updated, latestDoctors.current, generation);
+            return withDoctorDrafts(updated, withoutKey(latestDoctors.current, id), generation);
           });
+          // Only once the phone has kept the saved doctor, so a failed write leaves her typing to try again.
+          latestDoctors.current = withoutKey(latestDoctors.current, id);
+          setDoctorDrafts((current) => withoutKey(current, id));
         } catch (e) {
           if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
             // Save stays held until the newest copy is in, so a second tap can't go against the revision just turned down.

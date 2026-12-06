@@ -257,6 +257,10 @@ describe("when someone else saved first", () => {
     const movedElsewhere = mergedPeople(startWithA, toggleDeliveryPlace(startWithA, "a"), toggleDeliveryPlace(startWithA, "b"));
     expect(deliveryId(movedElsewhere)).toBe("b");
     expect(movedElsewhere.entries.filter((one) => one.delivery === true)).toHaveLength(1);
+    // She moved the marker off the legacy entry to the clinic, and the other phone removed the clinic: nothing is marked.
+    const pickGone = mergedPeople(base, toggleDeliveryPlace(base, "c"), removePerson(base, "c"));
+    expect(pickGone.entries.map((one) => one.id)).not.toContain("c");
+    expect(deliveryId(pickGone)).toBeNull();
   });
 });
 

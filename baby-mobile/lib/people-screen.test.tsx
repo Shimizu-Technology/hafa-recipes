@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => {
   class ContactsChanged extends Error { constructor(readonly current: any) { super("These numbers were just changed on another phone."); } }
   class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
-  return { boot: {} as any, latest: undefined as any, people: undefined as any, contact: undefined as any, doctors: undefined as any, params: {} as { doctor?: string }, profile: vi.fn(), careContacts: vi.fn(), child: vi.fn(), refresh: vi.fn(async () => undefined),
+  return { boot: {} as any, latest: undefined as any, people: undefined as any, contact: undefined as any, doctors: undefined as any, commitError: undefined as Error | undefined, params: {} as { doctor?: string }, profile: vi.fn(), careContacts: vi.fn(), child: vi.fn(), refresh: vi.fn(async () => undefined),
     toast: vi.fn(), back: vi.fn(), ContactsChanged, ApiError };
 });
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
@@ -13,7 +13,7 @@ vi.mock("expo-crypto", () => ({ randomUUID: () => "new-person" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact, doctorDrafts: f.doctors }, latest: () => ({ bootstrap: f.latest ?? f.boot, contactDraft: f.contact, doctorDrafts: f.doctors }),
   api: { profile: f.profile, careContacts: f.careContacts, child: f.child }, refresh: f.refresh,
-  commit: async (change: (s: any) => any) => { const next = change({ bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact, doctorDrafts: f.doctors }); f.boot = next.bootstrap; f.people = next.peopleDraft; f.contact = next.contactDraft; f.doctors = next.doctorDrafts; } }) }));
+  commit: async (change: (s: any) => any) => { if (f.commitError) { const e = f.commitError; f.commitError = undefined; throw e; } const next = change({ bootstrap: f.boot, peopleDraft: f.people, contactDraft: f.contact, doctorDrafts: f.doctors }); f.boot = next.bootstrap; f.people = next.peopleDraft; f.contact = next.contactDraft; f.doctors = next.doctorDrafts; } }) }));
 vi.mock("./api", () => ({ ContactsChanged: f.ContactsChanged, ApiError: f.ApiError }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/timing", () => import("./timing"));
@@ -42,7 +42,7 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   f.boot = { generation: 2, active: true, profile: { display_name: "Leon", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }],
     spaces: [{ id: "f", kind: "family", role: "parent" }], contacts: {}, care_contacts: care(3, { entries: [clinic, late, hospital], call_sheet: ["doctor", "doctor-after-hours"] }) };
-  f.latest = undefined; f.people = undefined; f.contact = undefined; f.doctors = undefined; f.params = {}; f.child.mockReset(); f.refresh.mockClear();
+  f.latest = undefined; f.people = undefined; f.contact = undefined; f.doctors = undefined; f.commitError = undefined; f.params = {}; f.child.mockReset(); f.refresh.mockClear();
   f.profile.mockReset().mockResolvedValue(f.boot.profile); f.careContacts.mockReset(); f.toast.mockClear(); f.back.mockClear();
   await act(async () => { view = create(<PeopleScreen />); });
 });
@@ -596,6 +596,16 @@ describe("each baby's doctor, kept on the baby", () => {
       bootstrap: f.boot, doctorDrafts: f.doctors,
     } as any, "f", () => "u");
     expect(Object.keys(left.doctorDrafts ?? {})).toEqual(["p-kid"]);
+  });
+  it("keeps her doctor typing when the phone can't write the saved doctor", async () => {
+    await type("Doctor’s name", 0, "Dr. Kept");
+    f.commitError = Error("Storage is full.");
+    await press("Save");
+    expect(f.child).toHaveBeenCalledTimes(1);
+    expect(notice().join()).toContain("isn’t saved yet");
+    expect(fields("Doctor’s name")[0].props.value).toBe("Dr. Kept");
+    await reopen();
+    expect(f.doctors?.k?.edits.name?.value).toBe("Dr. Kept");
   });
   it("persists the doctor draft after the 400 ms debounce without unmounting", async () => {
     vi.useFakeTimers();

@@ -369,6 +369,9 @@ export function mergedPeople(base: People, mine: People, theirs: People): People
       if (theirsDelivery === baseDelivery || theirsDelivery === null) return setDeliveryPlace(merged, null);
     } else if (entries.some((one) => one.id === mineDelivery)) {
       return setDeliveryPlace(merged, mineDelivery);
+    } else if (theirsDelivery === baseDelivery) {
+      // The one she picked was removed on the other phone: her unmark of the old one still stands.
+      return setDeliveryPlace(merged, null);
     }
   }
   return merged.entries.filter((one) => one.delivery === true).length > 1 ? setDeliveryPlace(merged, theirsDelivery) : merged;
