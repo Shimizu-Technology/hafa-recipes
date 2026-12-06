@@ -29,6 +29,7 @@ const queryClient = { invalidateQueries: vi.fn() };
 vi.mock('@/hooks/useRecipes', () => ({ extractionJobKeys: { all: ['jobs'] }, useCurrentUserIdentity: () => ({ data: { id: 'durable-owner' } }) }));
 vi.mock('@/hooks/useImportInbox', () => ({ useImportInboxProcessor: () => undefined }));
 vi.mock('@/hooks/useImportPreferences', () => ({ useImportPreferences: () => ({ ready: true, isPublic: true, location: 'Guam' }) }));
+vi.mock('@/hooks/useRecipeDefaults', () => ({ useSyncRecipeDefaults: () => undefined }));
 vi.mock('@/hooks/useShareSession', () => ({ useShareSession: () => undefined }));
 import { useHandleShareIntent } from '../hooks/useShareIntent';
 function Harness() { useHandleShareIntent(); return null; }

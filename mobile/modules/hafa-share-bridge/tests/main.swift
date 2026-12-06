@@ -116,7 +116,12 @@ assert(!HafaShareStore.canSubmitInBackground([:]))
 print("Saved-default public and legacy-unknown captures stay local for foreground confirmation")
 
 // Public tapped on the card and Saved is sent now, and says so; nothing else claims it.
-assert(HafaShareStore.cardStart["requestedIsPublic"] as? Bool == false)
+assert(HafaShareStore.cardStart["requestedIsPublic"] == nil)
+let openedOnDefault = snapshot.merging(HafaShareStore.cardStart) { _, card in card }
+assert(openedOnDefault["requestedIsPublic"] as? Bool == true && openedOnDefault["visibilityFromCard"] as? Bool == true)
+let openedOnPrivate = fresh.merging(HafaShareStore.cardStart) { _, card in card }
+assert(openedOnPrivate["requestedIsPublic"] as? Bool == false)
+print("The card opens on the configured default for new recipes, and Private before one is configured")
 assert(!HafaShareStore.canSubmitInBackground(["requestedIsPublic": true, "confirmed": true]))
 let chosen: [String: Any] = ["requestedIsPublic": true, "confirmed": true, "visibilityFromCard": true]
 assert(HafaShareStore.canSubmitInBackground(chosen))

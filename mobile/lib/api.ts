@@ -54,6 +54,7 @@ import type {
   SafetyStatus,
 } from '../types/communitySafety';
 import type { PublishingDisclosureStatus } from './recipePublishing';
+import type { DefaultVisibility, RecipeDefaults } from './recipeDefaults';
 import {
   ChatStreamUnavailableError,
   type ChatDeltaHandler,
@@ -631,6 +632,21 @@ class ApiClient {
 
   async getPublishingDisclosure(): Promise<PublishingDisclosureStatus> {
     const { data } = await this.client.get('/api/users/me/publishing-disclosure', { timeout: 10_000 });
+    return data;
+  }
+
+  async getRecipeDefaults(): Promise<RecipeDefaults> {
+    const { data } = await this.client.get('/api/users/me/recipe-defaults', { timeout: 10_000 });
+    return data;
+  }
+
+  /** `onlyIfUnset` moves this phone's old choice without overwriting one made elsewhere. */
+  async updateRecipeDefaults(visibility: DefaultVisibility, options?: { onlyIfUnset?: boolean }): Promise<RecipeDefaults> {
+    const { data } = await this.client.put(
+      '/api/users/me/recipe-defaults',
+      { default_visibility: visibility, only_if_unset: options?.onlyIfUnset ?? false },
+      { timeout: 10_000 },
+    );
     return data;
   }
 

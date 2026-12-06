@@ -40,6 +40,12 @@ describe('capture save recovery', () => {
   });
 });
 
+it.each([true, false])('keeps a failed save\'s visibility (public=%s) in its save-only retry', async (is_public) => {
+  const result = await saveCaptureOrRecover({ extracted: { title: 'Rice' }, source_type: 'text', is_public }, 'Guam',
+    async () => { throw { response: { status: 503 } }; });
+  expect(result).toMatchObject({ params: { isPublic: String(is_public) } });
+});
+
 it('carries original pages into save-only recovery without discarding their local files', async () => {
   const original_pages = [{ uri: 'file:///private-recipe-drafts/account/page.jpg' }];
   const route = await saveCaptureOrRecover({ extracted: {}, source_type: 'photo', is_public: false, original_pages }, 'Guam',

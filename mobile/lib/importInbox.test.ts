@@ -270,3 +270,17 @@ it('does not retire a submitting or foreign-owned capture on a waiting removal',
   expect(cleanup).toHaveBeenLastCalledWith([], ['file:///group/hafa-share-a/photo.jpg']);
   expect(inbox.snapshot()).toHaveLength(1);
 });
+
+it('submits a queued public share after the agreement without a per-recipe ask, keeping its visibility across a restart', async () => {
+  const persisted = storage();
+  const inbox = createImportInbox(persisted);
+  for (const [id, is_public] of [['public', true], ['private', false]] as const) {
+    await inbox.add({ ...entry(id), request: { url: `https://example.com/${id}`, is_public } });
+  }
+  const restarted = createImportInbox(persisted);
+  await restarted.hydrate();
+  const queued = (id: string) => restarted.snapshot().find((item) => item.id === id)!;
+  expect(await restarted.claimForSubmit('public', 'owner-a', queued('public'), { agreed: false })).toBeNull();
+  expect((await restarted.claimForSubmit('public', 'owner-a', queued('public'), { agreed: true }))?.request?.is_public).toBe(true);
+  expect((await restarted.claimForSubmit('private', 'owner-a', queued('private'), { agreed: true }))?.request?.is_public).toBe(false);
+});

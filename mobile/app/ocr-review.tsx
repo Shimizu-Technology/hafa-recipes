@@ -118,7 +118,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
     }
     if (isPublic) return;
     if (!recipe) return;
-    if (await requestPublishing(publishPreview())) { publishingConfirmed.current = true; setIsPublic(true); }
+    if (await requestPublishing(publishPreview(), { agreementOnly: true })) { publishingConfirmed.current = true; setIsPublic(true); }
   };
 
   useEffect(() => {
@@ -149,7 +149,7 @@ function OCRReviewContent({ originalOwner }: { originalOwner: string | null }) {
 
     let publish = isPublic;
     if (publish && !publishingConfirmed.current) {
-      const allowed = await requestPublishing(publishPreview());
+      const allowed = await requestPublishing(publishPreview(), { agreementOnly: true });
       if (!allowed) {
         if (!didChoosePrivate()) { saveInFlight.current = false; return; }
         publish = false;

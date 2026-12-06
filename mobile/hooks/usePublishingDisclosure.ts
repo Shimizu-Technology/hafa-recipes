@@ -49,7 +49,12 @@ export function usePublishingDisclosure() {
     };
   }, []));
 
-  const requestPublishing = useCallback(async (recipePreview?: string): Promise<boolean> => {
+  /**
+   * Resolve true when this recipe may be published. With `agreementOnly` (a new recipe that starts public by
+   * default), someone who already accepted the current agreement isn't asked again, and someone who hasn't sees it
+   * once, with "Save private instead" as the way out.
+   */
+  const requestPublishing = useCallback(async (recipePreview?: string, options?: { agreementOnly?: boolean }): Promise<boolean> => {
     chosePrivate.current = false;
     if (inFlight.current) return false;
     inFlight.current = true;
@@ -63,7 +68,12 @@ export function usePublishingDisclosure() {
       assertRecipeScope(creationScope);
       queryClient.setQueryData<PublishingDisclosureStatus>(publishingDisclosureKey, status);
       if (!isScreenActive.current) return false;
-      const approved = await confirm({
+      if (options?.agreementOnly && !status.requires_acceptance) return true;
+      const approved = await confirm(options?.agreementOnly ? {
+        message: [PUBLISHING_DISCLOSURE_MESSAGE, recipePreview || ''].filter(Boolean).join('\n\n'),
+        label: 'Agree and publish',
+        cancelLabel: 'Save private instead',
+      } : {
         message: [status.requires_acceptance ? PUBLISHING_DISCLOSURE_MESSAGE : '', recipePreview || ''].filter(Boolean).join('\n\n'),
         label: status.requires_acceptance ? 'Agree and make public' : 'Make public',
       });

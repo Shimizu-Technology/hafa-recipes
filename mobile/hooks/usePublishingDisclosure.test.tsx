@@ -21,6 +21,29 @@ beforeEach(async () => {
   await act(async () => { renderer = create(<Harness />); });
 });
 afterEach(async () => { await act(async () => renderer.unmount()); });
+describe('a new recipe that starts public', () => {
+  it('publishes without any prompt once the current agreement is accepted', async () => {
+    mocks.status.mockResolvedValue({ requires_acceptance: false, current_version: 1 });
+    await act(async () => { expect(await hook.requestPublishing('preview', { agreementOnly: true })).toBe(true); });
+    expect(mocks.confirm).not.toHaveBeenCalled();
+    expect(mocks.accept).not.toHaveBeenCalled();
+  });
+  it('shows the agreement once, and Agree and publish records it', async () => {
+    mocks.confirm.mockResolvedValue(true);
+    await act(async () => { expect(await hook.requestPublishing('preview', { agreementOnly: true })).toBe(true); });
+    expect(mocks.confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      label: 'Agree and publish', cancelLabel: 'Save private instead', message: expect.stringContaining('preview'),
+    }));
+    expect(mocks.accept).toHaveBeenCalledWith(1);
+  });
+  it('Save private instead records no agreement and reports a private choice', async () => {
+    mocks.confirm.mockResolvedValue(false);
+    await act(async () => { expect(await hook.requestPublishing(undefined, { agreementOnly: true })).toBe(false); });
+    expect(hook.didChoosePrivate()).toBe(true);
+    expect(mocks.accept).not.toHaveBeenCalled();
+  });
+});
+
 describe('publishing choice vs temporary failure', () => {
   it('confirms every publish even after disclosure acceptance', async () => {
     mocks.status.mockResolvedValue({ requires_acceptance: false, current_version: 1 });

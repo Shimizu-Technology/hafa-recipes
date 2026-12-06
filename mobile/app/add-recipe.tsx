@@ -6,6 +6,7 @@ import { usePrivateRecipeDraft } from '@/hooks/usePrivateRecipeDraft';
 import { RecipeDraftNotice } from '@/components/RecipeDraftNotice';
 import { privateRecipeDrafts, preserveDraftImage } from '@/lib/privateRecipeDrafts';
 import { useImportInbox } from '@/hooks/useImportInbox';
+import { useImportPreferences } from '@/hooks/useImportPreferences';
 import { CaptureAccountChangedError } from '@/lib/captureAccount';
 import { NutritionPanel } from '@/components/NutritionPanel';
 import { hasNutritionValues, normalizeNutritionValues } from '@/lib/nutritionPresentation';
@@ -146,6 +147,14 @@ function ManualRecipeForm() {
   const [notes, setNotes] = useState('');
   const [tags, setTags] = useState('');
   const [isPublic, setIsPublic] = useState(isPublicParam === undefined ? !initialImageUri : isPublicParam !== 'false');
+  // Opened without a visibility (Discover's empty-library prompt): start from the account default once it's known.
+  const accountDefault = useImportPreferences(inbox.ownerId);
+  const appliedAccountDefault = useRef(isPublicParam !== undefined || Boolean(initialImageUri));
+  useEffect(() => {
+    if (appliedAccountDefault.current || !accountDefault.ready) return;
+    appliedAccountDefault.current = true;
+    setIsPublic(accountDefault.isPublic);
+  }, [accountDefault.ready, accountDefault.isPublic]);
   const recoveredImageUri = initialImageUri?.trim() || null;
   const [imageUri, setImageUri] = useState<string | null>(recoveredImageUri);
   
@@ -181,7 +190,7 @@ function ManualRecipeForm() {
         }
         
         // Preserve the visibility choice made on the OCR review screen.
-        setIsPublic(isPublicParam !== 'false');
+        if (isPublicParam !== undefined) setIsPublic(isPublicParam !== 'false');
         
         // Ingredients - flatten from components
         const allIngredients: IngredientInput[] = [];
@@ -475,7 +484,7 @@ function ManualRecipeForm() {
   const submitRecipe = async () => {
     const originalOwner = importedSource === 'manual' ? inbox.ownerId : importedOwner.current;
     let requestedPublic = isPublic;
-    if (requestedPublic && !isRecoveredIncompleteDraft && !(await requestPublishing(publishPreview()))) {
+    if (requestedPublic && !isRecoveredIncompleteDraft && !(await requestPublishing(publishPreview(), { agreementOnly: true }))) {
       if (!didChoosePrivate()) return;
       requestedPublic = false;
       setIsPublic(false);

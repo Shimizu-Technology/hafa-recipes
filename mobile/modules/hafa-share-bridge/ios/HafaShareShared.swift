@@ -387,10 +387,11 @@ enum HafaShareStore {
     return payload
   }
 
-  // The card always opens on Private, whatever the saved default, so Public there is always a tap.
-  static let cardStart: [String: Any] = ["requestedIsPublic": false, "visibilityFromCard": true]
+  // The card opens on the account's "New recipes start as" setting, which Håfa configures (Private until it has).
+  // Whatever the card shows when Save is tapped is the choice for this recipe.
+  static let cardStart: [String: Any] = ["visibilityFromCard": true]
 
-  // Public tapped on this card and Saved. Older captures took Public from a saved default.
+  // Public showing on this card when Save was tapped. Older captures took Public from a saved default without a card.
   static func choseOnCard(_ metadata: [String: Any]) -> Bool {
     metadata["visibilityFromCard"] as? Bool == true && metadata["requestedIsPublic"] as? Bool == true
       && metadata["confirmed"] as? Bool == true

@@ -16,6 +16,7 @@ import { extractionJobKeys, useCurrentUserIdentity } from '@/hooks/useRecipes';
 import { useImportInboxProcessor } from './useImportInbox';
 import { useShareSession } from './useShareSession';
 import { useImportPreferences } from './useImportPreferences';
+import { useSyncRecipeDefaults } from './useRecipeDefaults';
 
 export type NativeCaptureMetadata = {
   captureKey: string;
@@ -27,7 +28,7 @@ export type NativeCaptureMetadata = {
   confirmed?: boolean;
   location?: string;
   requestedIsPublic?: boolean;
-  /** The card opened on Private, so a public capture with this was tapped Public. */
+  /** Chosen on the card: it showed this visibility when Save was tapped. */
   visibilityFromCard?: boolean;
   /** The extension's public send needs Håfa: Discover's agreement, or an older server. */
   publicNeedsApp?: boolean;
@@ -62,6 +63,7 @@ export function useHandleShareIntent() {
   const payloadIds = useRef(new WeakMap<object, string>());
   useImportInboxProcessor();
   useShareSession();
+  useSyncRecipeDefaults(ownerId);
 
   // URL delivery and queue events can arrive in either order. Open only after
   // the matching capture is durable, even if its explicit URL arrives later.

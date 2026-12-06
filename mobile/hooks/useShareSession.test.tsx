@@ -129,14 +129,14 @@ describe('native sharing session ownership', () => {
   });
 });
 
-it('sends Private before and after provisioning when visibility was never chosen', async () => {
+it('gives the share card the account default for new recipes before and after provisioning', async () => {
   mocks.settings.hasExplicitVisibility = false;
   await act(async () => { renderer = create(<Harness />); });
-  expect(mocks.preferences.mock.calls.map((call) => call[2])).toEqual([false, false]);
+  expect(mocks.preferences.mock.calls.map((call) => call[2])).toEqual([true, true]);
   expect(mocks.preferences.mock.calls.map((call) => call[0])).toEqual(['', 'scope-a']);
-  mocks.settings.hasExplicitVisibility = true;
+  mocks.settings.isPublic = false;
   await act(async () => renderer!.update(<Harness />));
-  expect(mocks.preferences).toHaveBeenLastCalledWith('scope-a', 'Guam', true);
+  expect(mocks.preferences).toHaveBeenLastCalledWith('scope-a', 'Guam', false);
 });
 
 it('runs all-account attachment housekeeping on mount and foreground, including signed-out phones', async () => {

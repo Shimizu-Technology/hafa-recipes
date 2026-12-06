@@ -223,7 +223,7 @@ describe('Discover accessibility', () => {
       expect(Alert.alert).toHaveBeenCalledWith(title, expect.any(String), expect.any(Array));
       expect(mocks.push).not.toHaveBeenCalled();
       vi.mocked(Alert.alert).mock.lastCall?.[2]?.find(button => button.text === 'Add a recipe')?.onPress?.();
-      expect(mocks.push).toHaveBeenCalledWith({ pathname: '/add-recipe', params: { isPublic: 'false' } });
+      expect(mocks.push).toHaveBeenCalledWith('/add-recipe');
     } finally { await act(async () => renderer.unmount()); }
   });
 

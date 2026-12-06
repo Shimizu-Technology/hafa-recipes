@@ -7,6 +7,7 @@ vi.mock('@/hooks/useRecipeQuery', async () => {
 vi.mock('@/lib/privateRecipeDrafts', () => ({ preserveDraftImage: vi.fn(async (_owner: string, uri: string) => uri), privateRecipeDrafts: { assert: vi.fn(), lease: (owner: string) => ({ owner }), write: vi.fn(async () => undefined), remove: vi.fn(async () => undefined) } }));
 vi.mock('@/hooks/usePrivateRecipeDraft', () => ({ usePrivateRecipeDraft: () => ({ available: null, ready: true, error: null, flush: vi.fn(), finish: vi.fn(async () => undefined), resume: vi.fn(), discard: vi.fn() }) }));
 vi.mock('@/hooks/useImportInbox', () => ({ useImportInbox: () => ({ ownerId: mocks.ownerId, entries: [] }) }));
+vi.mock('@/hooks/useImportPreferences', () => ({ useImportPreferences: () => mocks.accountDefault }));
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   ownerId: 'owner-a',
+  accountDefault: { ready: true, isPublic: true },
   alert: vi.fn(),
   isPending: false,
   back: vi.fn(),
@@ -307,6 +309,27 @@ describe('AddRecipeScreen visibility', () => {
     expect(mocks.createManualRecipe).toHaveBeenCalledWith(expect.objectContaining({ is_public: true }), null, expect.any(Function));
     expect(mocks.alert).not.toHaveBeenCalled();
     expect(mocks.replace).toHaveBeenCalledWith('/recipe/recipe-1');
+  });
+
+  it('starts from an account default of Private when opened without a visibility', async () => {
+    mocks.params.isPublic = undefined as unknown as string;
+    mocks.accountDefault = { ready: true, isPublic: false };
+    try {
+      const renderer = await renderRecipe();
+      expect(visibilityOption(renderer, 'Private').props.accessibilityState.checked).toBe(true);
+      await act(async () => headerAction(renderer, 'Save private').props.onPress());
+      expect(mocks.requestPublishing).not.toHaveBeenCalled();
+      expect(mocks.createManualRecipe).toHaveBeenCalledWith(expect.objectContaining({ is_public: false }), null, expect.any(Function));
+    } finally { mocks.accountDefault = { ready: true, isPublic: true }; }
+  });
+
+  it('asks only for the agreement on a public save, with Save private instead as the way out', async () => {
+    mocks.params.isPublic = 'true';
+    mocks.requestPublishing.mockResolvedValueOnce(false);
+    const renderer = await renderRecipe();
+    await act(async () => headerAction(renderer, 'Publish').props.onPress());
+    expect(mocks.requestPublishing).toHaveBeenCalledWith(expect.any(String), { agreementOnly: true });
+    expect(mocks.createManualRecipe).toHaveBeenCalledWith(expect.objectContaining({ is_public: false }), null, expect.any(Function));
   });
 
 });

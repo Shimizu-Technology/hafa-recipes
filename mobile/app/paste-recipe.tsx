@@ -129,7 +129,7 @@ function PasteRecipeForm() {
     importInFlight.current = true;
     let requestedPublic = isPublic;
     if (requestedPublic) {
-      const allowed = await requestPublishing();
+      const allowed = await requestPublishing(undefined, { agreementOnly: true });
       if (!captureOwner.current.mounted || captureOwner.current.ownerId !== originalOwner) return;
       if (!allowed) {
         if (!didChoosePrivate()) { importInFlight.current = false; return; }

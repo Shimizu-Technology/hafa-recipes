@@ -3,6 +3,7 @@ import { useAuth } from '@clerk/expo';
 import { importInbox, importInboxRequest, visibleImportEntries } from '@/lib/importInbox';
 import { useCurrentUserIdentity } from '@/hooks/useRecipes';
 import { useAsyncExtraction } from '@/contexts/ExtractionContext';
+import { api } from '@/lib/api';
 
 export function useImportInbox() {
   const { isSignedIn } = useAuth();
@@ -62,15 +63,22 @@ export function useImportInboxProcessor() {
       let persistedOutcome = false;
       let claimedForSubmission = false;
       try {
+        let agreed = false;
         if (entry.request?.is_public && !entry.publicConfirmed) {
-          await importInbox.patch(entry.id, { state: 'waiting', error: 'Review public sharing to finish this import.' });
-          persistedOutcome = true;
-          return;
+          // Someone who accepted the publishing agreement isn't asked again for each share. Anyone else (or
+          // anyone we can't check right now) sees it once when they open the import.
+          agreed = await api.getPublishingDisclosure().then((status) => !status.requires_acceptance, () => false);
+          if (ownerRef.current !== ownerId) return;
+          if (!agreed) {
+            await importInbox.patch(entry.id, { state: 'waiting', error: 'Review public sharing to finish this import.' });
+            persistedOutcome = true;
+            return;
+          }
         }
         // Retire the completed display only when a new job takes its place.
         if (extraction.jobId || extraction.isComplete || extraction.isFailed) await extraction.reset();
         if (ownerRef.current !== ownerId) return;
-        const claimed = await importInbox.claimForSubmit(entry.id, ownerId, entry);
+        const claimed = await importInbox.claimForSubmit(entry.id, ownerId, entry, { agreed });
         if (!claimed) {
           persistedOutcome = true;
           return;
