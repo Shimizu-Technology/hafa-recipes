@@ -224,9 +224,10 @@ jobs:
           retention-days: 14
 
   api:
-    # Keep the existing status context; skipped/cancelled/failed shards fail closed.
+    # Keep the existing status context; skipped or failed shards fail closed.
     name: FastAPI
-    if: always()
+    # Not on a cancelled run, so a superseded PR run frees its concurrency group at once.
+    if: ${{ !cancelled() }}
     needs: [api-shards]
     timeout-minutes: 25
     runs-on: ubuntu-latest
@@ -237,9 +238,10 @@ jobs:
         run: test "$SHARD_RESULT" = success
 
   baby-family:
-    # Keep the existing status context; skipped/cancelled/failed shards fail closed.
+    # Keep the existing status context; skipped or failed shards fail closed.
     name: Baby family gate on
-    if: always()
+    # Not on a cancelled run, so a superseded PR run frees its concurrency group at once.
+    if: ${{ !cancelled() }}
     needs: [baby-family-shards]
     timeout-minutes: 25
     runs-on: ubuntu-latest

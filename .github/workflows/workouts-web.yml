@@ -3,6 +3,7 @@ on:
   pull_request:
     paths: ['workouts-web/**', '.github/workflows/workouts-web.yml']
   push:
+    branches: [main]
     paths: ['workouts-web/**', '.github/workflows/workouts-web.yml']
 permissions:
   contents: read
