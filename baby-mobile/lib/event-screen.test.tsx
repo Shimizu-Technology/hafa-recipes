@@ -612,6 +612,15 @@ describe("any event works", () => {
       await act(async () => renderer!.unmount());
     }
   });
+  it("Book next stamps space_id and space generation on the next-visit draft", async () => {
+    const b = setup([{ ...event({ recurrence: null, category: "appointment" }, "dr"), title: "Dr. Cruz", space_id: "fam", generation: undefined }]);
+    inFamily(b);
+    b.state.bootstrap.spaces[1].generation = 5;
+    mock.params = { kind: "event", from: "dr", at: "2026-11-02T00:00:00.000Z" };
+    await mount(Edit);
+    await act(async () => renderer!.unmount());
+    expect(b.saveDraft).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ space_id: "fam", generation: 5, shared: true }));
+  });
   const familyWithBaby = (b: any) => { inFamily(b); b.state.bootstrap = { ...b.state.bootstrap, children: [{ id: "baby", name: "Noa", revision: 1, space_id: "fam", generation: 1 }] }; b.state.selectedChild = "baby"; };
   const who = () => found("FilterChips", (p) => p.label === "Who can see this");
   const words = () => renderer!.root.findAll((n) => String(n.type) === "Copy").flatMap((n) => n.children).join(" ");
@@ -810,6 +819,18 @@ it("hides follow-up when the event's family is no longer held", async () => {
   await mount(EventDetail);
   await act(async () => { await sheetItem("More actions").props.onPress(); });
   expect(renderer!.root.findAll((node) => node.props.accessibilityLabel === "Make a follow-up calendar item")).toHaveLength(0);
+});
+
+it("falls back to the space generation on follow-up when the visit row omits generation (Nit 1)", async () => {
+  const row = { ...event({ category: "appointment", follow_up: "Bring labs" }), space_id: "fam", generation: undefined };
+  const b = setup([row]);
+  b.state.bootstrap.personal_space_id = "me";
+  b.state.bootstrap.spaces = [{ id: "me", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 4, access_version: 1 }];
+  mock.params = { id: row.id };
+  await mount(EventDetail);
+  await menu("Make a follow-up calendar item");
+  const draft = Object.values(b.state.drafts)[0] as EditorDraft;
+  expect(draft).toMatchObject({ space_id: "fam", generation: 4, shared: true });
 });
 
 it.each([false, true])("hides postpartum weeks on an unattached shared visit and clears its old snapshot (%s)", async (stored) => {

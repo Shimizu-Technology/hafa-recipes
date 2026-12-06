@@ -2283,16 +2283,16 @@ describe("a family's protocol, through the sync loop", () => {
     await act(async () => { await baby.signOut(); });
     expect(family_.heldInvite("owner", family)).toBeNull();
   });
-  it("purges family rows when the flag goes off", async () => {
+  it("purges nothing when the flag goes off, since the API has stopped saying", async () => {
     const shared = feed(3, family);
     setup(bootstrap, { bootstrap: live, records: [shared] } as never);
     await mount(); await flush();
-    expect(baby.state.records.map((row) => row.id)).toEqual([]);
+    expect(baby.state.records.map((row) => row.id)).toEqual(["feed"]);
   });
-  it("sends only the stamped personal change when the flag goes off", async () => {
+  it("still sends a stamped change if the flag goes off, and doesn't refuse every save over a family's generation", async () => {
     const save = vi.fn(async (value: any) => ({ ...optimisticRecord(value), revision: 1 })), row = { id: "m", generation: 1, space_id: personal, type: "save" as const, base: { after: [] }, files: [], record: { id: "m", kind: "diaper" as const, title: "", body: "", child_id: null, occurred_at: "2026-11-05T00:00:00.000Z", data: {} } };
     const shared = { ...row, id: "s", generation: 9, space_id: family, record: { ...row.record, id: "s" } };
-    setup({ ...bootstrap, personal_space_id: personal }, { bootstrap: { ...bootstrap, personal_space_id: personal }, outbox: [row, shared] } as never, { save });
+    setup({ ...bootstrap }, { bootstrap: { ...bootstrap }, outbox: [row, shared] } as never, { save });
     await mount(); await flush();
     expect(save).toHaveBeenCalledTimes(1);
     await act(async () => { await baby.commit((s) => ({ ...s, askNoticeSeen: true })); });
@@ -2790,13 +2790,52 @@ it.each([false, true])("Discard removes only the unreferenced held photo (also r
   else expect(removeLocal).toHaveBeenCalledWith(expect.any(String), file.uri);
 });
 
-it("drops old family Retry evidence without a held space before bootstrap regains spaces", async () => {
+it("rechecks old Retry evidence before sending when a flag-off bootstrap regains spaces", async () => {
   const next = { ...bootstrap, generation: 2, personal_space_id: "personal-space", spaces: [{ id: "personal-space", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "family-space", kind: "family", role: "parent", generation: 1, access_version: 1 }] };
   mock.saved = { ...emptyState(), bootstrap: { ...next, personal_space_id: undefined, spaces: undefined }, outbox: legacy.rejoined } as unknown as DeviceState;
   mock.api.bootstrap = vi.fn(async () => next); await mount();
   await act(async () => { await baby.sync(); });
   expect(mock.api.save).not.toHaveBeenCalled(); expect(baby.state.outbox).toEqual([]);
-  expect(baby.state.heldDrafts ?? []).toEqual([]);
+  expect(baby.state.heldDrafts!.some((held) => held.draft.body === "half typed")).toBe(true);
+});
+
+it("keeps cached family records, drafts, contacts, and files untouched on offline cold start or flag-off rollback", async () => {
+  const file = { id: "fam-photo", uri: "file:///fam-photo.jpg", name: "fam.jpg", mime_type: "image/jpeg" };
+  const live = { ...bootstrap, active: true, personal_space_id: "p",
+    spaces: [{ id: "p", kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 },
+      { id: "f", kind: "family" as const, role: "parent" as const, generation: 2, access_version: 1 }],
+    care_contacts: { space_id: "f", space_generation: 2, revision: 1, shared: true } };
+  const famRow = { ...row("fam-row"), space_id: "f", generation: 2 };
+  const famDraft = { id: "fam-draft", kind: "journal" as const, title: "Draft", body: "words", child_id: null, occurred_at: "2026-11-04T00:00:00Z", data: {}, space_id: "f", generation: 2, files: [file] };
+  mock.saved = { ...emptyState(), bootstrap: live, records: [famRow], drafts: { d: famDraft } } as DeviceState;
+  mock.api.bootstrap = vi.fn(async () => { throw new ApiError("Offline", 0); });
+  vi.mocked(removeLocal).mockClear();
+  await mount();
+  expect(baby.state.records).toContainEqual(famRow);
+  expect(baby.state.drafts.d).toEqual(famDraft);
+  expect(baby.state.bootstrap?.care_contacts).toEqual(live.care_contacts);
+  expect(removeLocal).not.toHaveBeenCalled();
+
+  // Flag-off / API rollback (spaces undefined) keeps everything and deletes no attachment files.
+  await act(async () => { await baby.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: undefined } })); });
+  expect(baby.state.records).toContainEqual(famRow);
+  expect(baby.state.drafts.d).toEqual(famDraft);
+  expect(baby.state.bootstrap?.care_contacts).toEqual(live.care_contacts);
+  expect(removeLocal).not.toHaveBeenCalled();
+});
+
+it("passes before.records into sanitizeFamilyAccess so an unscoped import for a purged family record is dropped", async () => {
+  const live = { ...bootstrap, active: true, personal_space_id: "p",
+    spaces: [{ id: "p", kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 },
+      { id: "f", kind: "family" as const, role: "parent" as const, generation: 2, access_version: 1 }] };
+  const famSource = { ...row("fam-src"), kind: "source" as const, space_id: "f", generation: 2 };
+  mock.saved = { ...emptyState(), bootstrap: live, records: [famSource], imports: [{ id: "receipt-job", status: "queued", record_id: "fam-src" }] } as DeviceState;
+  mock.api.bootstrap = vi.fn(async () => live);
+  await mount();
+  expect(baby.state.imports).toEqual([{ id: "receipt-job", status: "queued", record_id: "fam-src" }]);
+  // Leaving the family drops famSource from records; before.records still identifies receipt-job as family-scoped.
+  await act(async () => { await baby.commit((s) => withoutFamily(s, "f", () => "left")); });
+  expect(baby.state.imports).toEqual([]);
 });
 
 it("rejects a late paste commit after an account switch even when its API lease is unchanged", async () => {

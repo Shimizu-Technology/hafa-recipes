@@ -9,11 +9,11 @@ export const familySpaces = (bootstrap?: Pick<Bootstrap, "spaces"> | null): Baby
 export const familyOpen = (bootstrap?: Pick<Bootstrap, "spaces" | "family_available"> | null) =>
   spacesLive(bootstrap) && (bootstrap?.family_available !== false || !!familySpaces(bootstrap).length);
 /**
- * What a screen's data depends on: which families, and in what role. The personal space is left out, so the flag turning
- * on doesn't remount an open editor, and so is the access version, which also moves when a file is taken off a record.
+ * What a screen's data depends on: which families, in what role, and at what generation. The personal space is left out,
+ * so the flag turning on doesn't remount an open editor, and so is the access version, which also moves when a file is taken off a record.
  */
 export const accessKey = (bootstrap?: Pick<Bootstrap, "spaces"> | null) =>
-  familySpaces(bootstrap).map((space) => `${space.id}:${space.role}`).sort().join("|");
+  familySpaces(bootstrap).map((space) => `${space.id}:${space.role}:${space.generation}`).sort().join("|");
 
 /** Only ever true with the API's push flag on. Everything to do with reminders hangs off this. */
 export const remindersOn = (bootstrap?: Pick<Bootstrap, "reminders"> | null) => !!bootstrap?.reminders?.push;

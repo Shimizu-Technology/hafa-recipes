@@ -32,7 +32,7 @@ import { LogFields } from "../components/log-fields";
 import { ComposerOpening, JournalComposer } from "../components/journal-composer";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
-import { babiesFor, babyLabel, caregiverKeeps, choiceFor, fittingChild, stampedDraft, visibilityWord } from "../lib/spaces";
+import { babiesFor, babyLabel, caregiverKeeps, choiceFor, fittingChild, generationOf, stampedDraft, visibilityWord } from "../lib/spaces";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { contractionEndProblem, endFollowsStops, secondsWords, startLocked, timedStartProblem, timerSetTimes } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
@@ -110,8 +110,9 @@ export default function Edit() {
         if (!d && params.from) {
           const from = b.records.find((r) => r.id === params.from) ?? await b.api.record(params.from);
           d = nextVisitDraft(Crypto.randomUUID(), from, occurrenceAt(from, params.at));
-          // The next visit of one she kept to herself stays with her.
-          if (from.space_id && from.space_id === b.state.bootstrap!.personal_space_id) d = { ...d, shared: false };
+          const space = from.space_id, spaceGen = from.generation ?? generationOf(b.state.bootstrap, space);
+          // The next visit starts in the same space as the visit it came from.
+          if (space) d = { ...d, space_id: space, ...(spaceGen !== undefined ? { generation: spaceGen } : {}), shared: space !== b.state.bootstrap!.personal_space_id };
         }
         d ??= kind === "event" ? newEvent(Crypto.randomUUID(), child, params.day ?? dayKey(profileToday(new Date(), timezone)), timezone)
           : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : {});

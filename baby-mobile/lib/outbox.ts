@@ -261,7 +261,8 @@ export function retryVisitLinks(state: DeviceState, before: DeviceState): Device
 /** Only personal-space writes can be recovered as private copies. */
 export function personalRecovery(state: DeviceState, change: Mutation) {
   const personal = (space?: string) => !space || space === state.bootstrap?.personal_space_id;
-  return !change.left_space && personal(change.space_id) && (!("record" in change) || personal(change.record.space_id));
+  const carried = change.type === "event_split" ? [change.series, change.event] : "record" in change ? [change.record] : [];
+  return !change.left_space && personal(change.space_id) && carried.every((row) => personal(row.space_id));
 }
 /** An explicit Save from personal recovery replaces the stopped chain with one private journal. */
 export function keepVisitInPersonal(state: DeviceState, change: Mutation, uuid: () => string) {
@@ -310,15 +311,16 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
   const outbox = state.outbox.map((m): Mutation => {
     if (!chain.has(m.id)) return m;
     const retargets = (m.retargets ?? 0) + 1,
+      restamp = <T extends { space_id?: string; generation?: number }>(row: T): T => ({ ...row, space_id: moved.space_id, generation: moved.generation }),
       next: Mutation = { ...m, space_id: moved.space_id, generation: moved.generation, retargets, ...(retargets > bounces ? { error: unavailableMessage } : {}) };
-    if (next.type === "delete") return { ...next, record: follow(next.record) };
-    if (next.type === "event_split") return { ...next, series: follow(next.series) };
+    if (next.type === "delete") return { ...next, record: restamp(follow(next.record)) };
+    if (next.type === "event_split") return { ...next, series: restamp(follow(next.series)), event: restamp(next.event) };
     if (next.type !== "save" && next.type !== "import") return next;
     for (const file of next.files) delete fileUploads[file.id];
     const files = m.space_id === moved.space_id ? next.files : next.files.map(({ uploaded_id: _, ...file }) => ({ ...file, id: uuid() }));
     // An import's files are the moved source's now. An id from the old space is one the new space would refuse.
     if (next.type === "import") return { ...next, files, ...(m.space_id !== moved.space_id ? { attachment_ids: isRow ? (moved.record.data?.attachment_ids ?? []) : [] } : {}) };
-    return { ...next, record: follow(next.record), files };
+    return { ...next, record: restamp(follow(next.record)), files };
   });
   return { ...state, outbox, fileUploads: outbox.some((m) => chain.has(m.id) && (m.type === "save" || m.type === "import") && m.files.length) ? fileUploads : state.fileUploads,
     drafts: from === undefined ? state.drafts : Object.fromEntries(Object.entries(state.drafts).map(([slot, draft]) => [slot, draft.id === id ? follow(draft) : draft])),
@@ -330,7 +332,7 @@ export const heldUpgradeNotice = "This phone kept some older changes for you. Op
 export const notSentMessage = "Not sent: you’re no longer in this family.";
 /** Still in the family, but without the access this needs, such as a caregiver with a saved post. */
 export const noFamilyAccessMessage = "Not sent: you can’t add saved posts to this family now.";
-export const leftFamilyNotice = "No longer in this family. Anything not sent is in Sync & recovery.";
+export const leftFamilyNotice = "No longer in this family. Its entries and drafts were removed.";
 /**
  * Leaving or removal. The family's rows go from this phone at once. What's queued for it stops, and says why, to be kept
  * or discarded: nothing is lost and nothing is sent. Editor content is held separately from saved changes and cannot be retried.

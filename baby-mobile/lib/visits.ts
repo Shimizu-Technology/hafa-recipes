@@ -64,7 +64,10 @@ export function nextVisitDraft(id: string, row: BabyRecord, shown: EventOccurren
   const zone = row.data.timezone, day = addDays(recordDay(shown.occurrence_start, zone), bookAhead), clock = zoneParts(new Date(shown.occurrence_start), zone!),
     start = zonedInstant(day, shown.all_day ? 0 : clock.hour, shown.all_day ? 0 : clock.minute, zone).getTime(),
     length = !shown.all_day && shown.occurrence_end ? new Date(shown.occurrence_end).getTime() - new Date(shown.occurrence_start).getTime() : 0;
-  return { id, kind: "event", title: shown.title, body: "", child_id: row.child_id, occurred_at: new Date(start).toISOString(), files: [],
+  return { id, kind: "event", title: shown.title, body: "", child_id: row.child_id,
+    ...(row.space_id ? { space_id: row.space_id } : {}),
+    ...(row.generation !== undefined ? { generation: row.generation } : {}),
+    occurred_at: new Date(start).toISOString(), files: [],
     data: { timezone: zone, all_day: shown.all_day, category: "appointment", location: shown.location, attendees: shown.attendees, end: length ? new Date(start + length).toISOString() : null,
       ...(row.data.reminder_minutes !== undefined ? { reminder_minutes: row.data.reminder_minutes } : {}) } };
 }

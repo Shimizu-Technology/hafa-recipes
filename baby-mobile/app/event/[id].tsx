@@ -15,7 +15,7 @@ import { CategoryTile, openEvent } from "@/components/event-row";
 import { EventNotes, VisitLinks, VisitSections } from "@/components/visit-sections";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { visitAfter, visitNotes, visitQuestions } from "@/lib/visits";
-import { familySpaces, isCaregiver } from "../../lib/spaces";
+import { familySpaces, generationOf, isCaregiver } from "../../lib/spaces";
 import { askV2Active } from "../../lib/ask-sources";
 import { headerActions } from "../../components/tab-stack";
 import { ActionSheet, AskButton, MenuButton, type MenuAction } from "../../components/detail-chrome";
@@ -79,7 +79,7 @@ export default function EventDetail() {
       if (!holdsSpace(state.bootstrap, row.space_id, row.generation)) return state;
       return { ...state, drafts: { ...state.drafts, [slot]: {
         id, kind: "event", title: "Follow up", body: row.data.follow_up!, child_id: row.child_id,
-        space_id: row.space_id, generation: row.generation, shared: !!row.space_id && row.space_id !== state.bootstrap?.personal_space_id,
+        space_id: row.space_id, generation: row.generation ?? generationOf(state.bootstrap, row.space_id), shared: !!row.space_id && row.space_id !== state.bootstrap?.personal_space_id,
         occurred_at: zonedInstant(today, 0, 0, timezone).toISOString(), files: [],
         data: { timezone, category: "reminder", all_day: true, reminder_minutes: [] },
       } } };

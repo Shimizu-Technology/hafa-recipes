@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keepInPersonal, addMutation, localFileUris, noticeTitle, notSentMessage, pendingRecords, retargeted, rejoined, retryUnavailable, withoutFamily, type Moved, recoveredNotice, upgradedState, retryMutation, draftsBeforeFamily, promotedInFamily, settledDraft, queuedChain, keepHeldDraft, inheritedFiles, baseOf, waitingForEarlier, heldDraftWarning, deviceVersion, fencedState, holdEditor, sendHeldToFamily } from "./outbox";
+import { keepInPersonal, personalRecovery, addMutation, localFileUris, noticeTitle, notSentMessage, pendingRecords, retargeted, rejoined, retryUnavailable, withoutFamily, type Moved, recoveredNotice, upgradedState, retryMutation, draftsBeforeFamily, promotedInFamily, settledDraft, queuedChain, keepHeldDraft, inheritedFiles, baseOf, waitingForEarlier, heldDraftWarning, deviceVersion, fencedState, holdEditor, sendHeldToFamily } from "./outbox";
 import legacy from "./fixtures/legacy-family-39-40.json";
 import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type EditorDraft, type Mutation, type RecordData } from "./models";
 import { retryVisitLinks, visitWriteProblem, visitLinkMessage, keepVisitInPersonal, leftFamilyNotice, withoutReturned } from "./outbox";
@@ -146,7 +146,8 @@ describe("leaving a family, or being removed", () => {
     expect(notice).toMatch(/no longer in this family/i);
     // A row shows two lines of this at normal text size, and what to do next has to fit in them.
     expect(notice.length).toBeLessThanOrEqual(68);
-    expect(notice).toMatch(/Sync & recovery/);
+    expect(notice).not.toMatch(/Sync & recovery/);
+    expect(notice).toMatch(/removed/i);
     expect(noticeTitle(notice)).toBe("Your family");
     expect(noticeTitle("This feed was removed.")).toBe("A tap wasn’t added");
     expect(noticeTitle(recoveredNotice)).toBe("Back on this phone");
@@ -352,6 +353,14 @@ describe("unfinished work stays outside the queue", () => {
     const change: Mutation = { id: "stopped", generation: 1, type: "save", space_id: personal, left_space, files: [], record: { ...write("entry", "event", "baby"), space_id: family } };
     const before = state({ outbox: [change] });
     expect(keepInPersonal(before, change, uuid)).toBe(before);
+  });
+  it("rejects personalRecovery for an event_split carrying a family series or event", () => {
+    const ownRow = { ...write("own", "event"), space_id: personal };
+    const famRow = { ...write("fam", "event"), space_id: family };
+    const seriesFamily: Mutation = { id: "s1", generation: 2, space_id: personal, type: "event_split", series: famRow, event: ownRow, from_start: "2026-11-10T00:00:00Z", files: [] };
+    const eventFamily: Mutation = { id: "s2", generation: 2, space_id: personal, type: "event_split", series: ownRow, event: famRow, from_start: "2026-11-10T00:00:00Z", files: [] };
+    expect(personalRecovery(state(), seriesFamily)).toBe(false);
+    expect(personalRecovery(state(), eventFamily)).toBe(false);
   });
   it.each(["event", "journal"] as const)("keeps only a personal baby on a held %s copy even if an older origin is missing", (kind) => {
     const held = { id: "held", draft: { ...draft("my words"), kind, space_id: undefined } };

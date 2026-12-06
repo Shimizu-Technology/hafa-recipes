@@ -6,7 +6,7 @@ import { ApiError } from "./api";
 import { keepInPersonal, noFamilyAccessMessage, notSentMessage } from "./outbox";
 const scope = vi.hoisted(() => ({
   account: null as unknown, foreground: null as null | ((state: string) => void),
-  alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[],
+  alerts: [] as { title: string; message?: string; buttons: { text: string; onPress?: () => void }[] }[],
   params: { kind: "journal" }, native: true,
   pending: vi.fn(), returnClaim: vi.fn(), acknowledge: vi.fn(), block: vi.fn(async (..._: unknown[]) => true), copy: vi.fn(), remove: vi.fn(),
   push: vi.fn(), dismiss: vi.fn(), reset: vi.fn(), toast: vi.fn(),
@@ -14,7 +14,7 @@ const scope = vi.hoisted(() => ({
 }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, View: "View", Image: "Image",
-  Alert: { alert: (title: string, _message: string, buttons = []) => scope.alerts.push({ title, buttons }) },
+  Alert: { alert: (title: string, message: string, buttons = []) => scope.alerts.push({ title, message, buttons }) },
   AppState: { addEventListener: (_: string, fn: (state: string) => void) => {
     scope.foreground = fn; return { remove() { scope.foreground = null; } };
   } },
@@ -658,18 +658,23 @@ describe("captures from an older build, after the update and after Create family
     await drain(account);
     expect(account.state.outbox[0]).toMatchObject({ space_id: family, generation: 1, record: { id: "capture-a" } });
   });
-  it("holds one made for a family she's left as Not sent, under its id, since the family may already have it", async () => {
+  it("does not report saved or acknowledge a capture for a family she left, settling it with a clear message", async () => {
     const account = setup();
     Object.assign(account.state.bootstrap!, shared([]));
     account.state.bootstrap!.profile.ai_consent = true;
     (account.state.bootstrap!.profile as { auto_process_shares?: boolean }).auto_process_shares = true;
-    scope.pending.mockResolvedValueOnce(capture({ scope: `disposable-local-parent:1:${family}` })).mockResolvedValue(null);
-    await drain(account);
-    expect(account.state.outbox).toHaveLength(1);
-    expect(account.state.outbox[0]).toMatchObject({ id: "share-save:capture-a", space_id: family, left_space: family, error: notSentMessage, record: { id: "capture-a" } });
-    expect(scope.acknowledge).toHaveBeenCalledWith("capture-a:hash");
-    const kept = keepInPersonal(account.state, account.state.outbox[0], () => "copy");
-    expect(kept).toBe(account.state);
+    const outcomes: [string, string][] = [], stop = onClaimSettled((token, outcome) => outcomes.push([token, outcome]));
+    scope.returnClaim.mockResolvedValue(true);
+    scope.pending.mockResolvedValueOnce(capture({ scope: `disposable-local-parent:1:${family}`, claimed: true, files: [{ path: "file:///shared/a.jpg", fileName: "a.jpg", mimeType: "image/jpeg" }] })).mockResolvedValue(null);
+    try {
+      await drain(account);
+      expect(account.state.outbox).toEqual([]);
+      expect(scope.acknowledge).not.toHaveBeenCalled();
+      expect(outcomes).toContainEqual(["capture-a:hash", "failed"]);
+      expect(outcomes.some(([, o]) => o === "saved")).toBe(false);
+      expect(scope.remove).toHaveBeenCalledWith("disposable-local-parent", "file:///private/a.jpg");
+      expect(scope.alerts.some((a) => a.title === "Share not saved" && /no longer in this family/i.test(a.message ?? ""))).toBe(true);
+    } finally { stop(); }
   });
   it("holds one made as a parent when she's only a caregiver there now: Not sent, with no private copy", async () => {
     const account = setup();
@@ -692,12 +697,12 @@ describe("captures from an older build, after the update and after Create family
     expect(scope.acknowledge).toHaveBeenCalledWith("capture-a:hash");
     expect(account.state.outbox.map((m) => m.id)).toEqual(["share-save:capture-b"]);
   });
-  it("keeps a receipt's job and retires it only after that's saved", async () => {
+  it("keeps a receipt's job stamped with space_id and generation and retires it only after that's saved", async () => {
     const account = setup();
-    Object.assign(account.state.bootstrap!, shared([{ id: family, kind: "family", role: "parent", generation: 1, access_version: 1 }]));
-    scope.pending.mockResolvedValueOnce(capture({ status: "queued", import_id: "capture-a" })).mockResolvedValue(null);
+    Object.assign(account.state.bootstrap!, shared([{ id: family, kind: "family", role: "parent", generation: 2, access_version: 1 }]));
+    scope.pending.mockResolvedValueOnce(capture({ scope: `disposable-local-parent:2:${family}`, status: "queued", import_id: "capture-a" })).mockResolvedValue(null);
     await drain(account);
-    expect(account.state.imports).toMatchObject([{ id: "capture-a", record_id: "capture-a", status: "queued" }]);
+    expect(account.state.imports).toMatchObject([{ id: "capture-a", record_id: "capture-a", status: "queued", space_id: family, generation: 2 }]);
     expect(scope.acknowledge).toHaveBeenCalledWith("capture-a:hash");
   });
   it("still leaves another account's capture alone", async () => {

@@ -231,7 +231,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         api.assertLease(lease);
         const before = ref.current;
         const candidate = change(before);
-        const clean = sanitizeFamilyAccess(candidate, before.bootstrap);
+        const clean = sanitizeFamilyAccess(candidate, { previous: before });
         const value = withPendingTracking(withPendingBirths(trackRoutineIntents(before, clean, ownerRef.current)));
         if (deleting.current && value.bootstrap) throw Error("Baby data deletion is in progress.");
         if (value.outbox.some((m) => { const known = generationOf(value.bootstrap, m.space_id); return known !== undefined && m.generation !== known && !(m.space_id && !spacesLive(value.bootstrap)); }) || (!value.bootstrap && value.outbox.length))
@@ -252,7 +252,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           const previousAccess = sanitizeFamilyAccess({
             ...before,
             bootstrap: { ...before.bootstrap, spaces: value.bootstrap?.spaces, active: value.bootstrap?.active },
-          });
+          }, { previous: before });
           const stillAllowed = localFileUris(previousAccess);
           for (const uri of localFileUris(before)) {
             if (!stillAllowed.has(uri) && !staying.has(uri)) purged.add(uri);

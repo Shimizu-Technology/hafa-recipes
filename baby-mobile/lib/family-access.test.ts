@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { backupState, sanitizeFamilyAccess } from "./family-access";
 import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type Mutation } from "./models";
+import { retargeted } from "./outbox";
 
 const personal = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 } as const;
 const family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 } as const;
@@ -40,9 +41,14 @@ const phone = (spaces: Bootstrap["spaces"]): DeviceState => ({
   peopleDraft: { generation: 1, to, base: { call_sheet: [], entries: [] }, people: { call_sheet: [], entries: [] } },
 });
 
-it.each([[undefined], [[]], [[personal, { ...family, generation: 3 }]]] as const)(
-  "removes every unheld family field and keeps personal entries (%j)", (spaces) => {
-    const result = sanitizeFamilyAccess(phone(spaces && [...spaces]));
+it.each([
+  ["family removed", { active: true, spaces: [personal] }],
+  ["family generation changed", { active: true, spaces: [personal, { ...family, generation: 3 }] }],
+  ["inactive with confirmed empty spaces", { active: false, spaces: [] }],
+] as const)(
+  "removes every unheld family field on confirmed loss (%s)", (_label, patch) => {
+    const base = phone(patch.spaces && [...patch.spaces]);
+    const result = sanitizeFamilyAccess({ ...base, bootstrap: { ...base.bootstrap!, active: patch.active } });
     expect(result.bootstrap?.children).toEqual([ownChild]);
     expect(result.bootstrap?.care_contacts).toBeUndefined();
     expect(result.records).toEqual([own]);
@@ -61,14 +67,318 @@ it.each([[undefined], [[]], [[personal, { ...family, generation: 3 }]]] as const
   },
 );
 
-it("includes only allowed backup fields and omits family contacts for a caregiver", () => {
-  const input = { ...phone([personal, { ...family, role: "caregiver" }]),
-    unknownFutureField: "secret", fileUploads: { a: "upload-id" } };
+it("keeps everything on offline cold start with cached spaces", () => {
+  const cached = phone([personal, family]);
+  const result = sanitizeFamilyAccess(cached);
+  expect(result.records).toEqual([own, theirs]);
+  expect(result.bootstrap?.children).toEqual([ownChild, familyChild]);
+  expect(result.bootstrap?.care_contacts).toEqual(care);
+  expect(result.drafts).toEqual({ own: ownDraft, family: familyDraft });
+  expect(result.heldDrafts).toEqual([{ id: "o", draft: ownDraft }, { id: "f", draft: familyDraft }]);
+  expect(result.childDrafts).toEqual(cached.childDrafts);
+  expect(result.imports).toEqual(cached.imports);
+  expect(result.outbox).toEqual(cached.outbox);
+  expect(result.visitDefaults).toEqual(cached.visitDefaults);
+  expect(result.medicineChecks).toEqual(cached.medicineChecks);
+  expect(result.pendingNews).toEqual(cached.pendingNews);
+  expect(result.feedTimer).toEqual(cached.feedTimer);
+  expect(result.contactDraft).toEqual(cached.contactDraft);
+  expect(result.peopleDraft).toEqual(cached.peopleDraft);
+});
+
+it("keeps everything untouched when spaces is undefined (flag off or API rollback)", () => {
+  const rolledBack = phone(undefined);
+  const result = sanitizeFamilyAccess(rolledBack);
+  expect(result).toBe(rolledBack);
+  expect(result.bootstrap?.care_contacts).toEqual(care);
+  expect(result.contactDraft).toEqual(rolledBack.contactDraft);
+  expect(result.peopleDraft).toEqual(rolledBack.peopleDraft);
+});
+
+it("keeps personal items carrying space_id when bootstrap is missing", () => {
+  const noBootstrap: DeviceState = {
+    ...emptyState(),
+    records: [own, theirs],
+    drafts: { own: ownDraft },
+    outbox: [mutation("own", own)],
+    imports: [job],
+  };
+  const result = sanitizeFamilyAccess(noBootstrap);
+  expect(result).toBe(noBootstrap);
+  expect(result.records).toEqual([own, theirs]);
+  expect(result.drafts).toEqual({ own: ownDraft });
+  expect(result.outbox).toEqual([mutation("own", own)]);
+});
+
+it.each([true, undefined] as const)(
+  "keeps everything untouched when spaces is empty and active is %s", (active) => {
+    const base = phone([]);
+    const input: DeviceState = { ...base, bootstrap: { ...base.bootstrap!, active } };
+    const result = sanitizeFamilyAccess(input);
+    expect(result).toBe(input);
+    expect(result.records).toEqual([own, theirs]);
+    expect(result.bootstrap?.care_contacts).toEqual(care);
+    expect(result.contactDraft).toEqual(input.contactDraft);
+    expect(result.peopleDraft).toEqual(input.peopleDraft);
+  },
+);
+
+it.each([
+  ["spaces undefined", phone(undefined)],
+  ["spaces empty with active true", phone([])],
+  ["missing bootstrap", { ...phone([personal, family]), bootstrap: undefined }],
+] as const)("excludes family data in backupState strict mode when access is unknown (%s)", (_label, input) => {
+  const result = backupState(input);
+  expect(result.records).not.toContainEqual(theirs);
+  expect(result.drafts).not.toHaveProperty("family");
+  expect(result.heldDrafts?.some((h) => h.id === "f")).toBeFalsy();
+  expect(result.outbox.some((m) => m.id === "family")).toBe(false);
+  expect(result.contactDraft).toBeUndefined();
+  expect(result.peopleDraft).toBeUndefined();
+  expect(result.bootstrap?.care_contacts).toBeUndefined();
+});
+
+it("keeps a queued save retargeted from family gen 2 to personal gen 1, including after leaving family", () => {
+  const familySave = mutation("fam-to-personal", { ...theirs, revision: 1 });
+  const start: DeviceState = {
+    ...emptyState(),
+    bootstrap: phone([personal, family]).bootstrap,
+    records: [{ ...theirs, revision: 1 }],
+    outbox: [familySave],
+  };
+  const movedRow = { ...theirs, revision: 2, space_id: "p", generation: 1, data: { just_me: true } };
+  const afterRetarget = retargeted(start, familySave, { space_id: "p", generation: 1, revision: 2, record: movedRow }, () => "u");
+  expect(afterRetarget.outbox[0]).toMatchObject({ space_id: "p", generation: 1, record: { space_id: "p", generation: 1, revision: 2 } });
+
+  const sanitizedWhileInFamily = sanitizeFamilyAccess(afterRetarget, { previous: start });
+  expect(sanitizedWhileInFamily.outbox.map((m) => m.id)).toEqual(["fam-to-personal"]);
+
+  const afterLeaving = sanitizeFamilyAccess({
+    ...afterRetarget,
+    bootstrap: { ...afterRetarget.bootstrap!, spaces: [personal] },
+  }, { previous: afterRetarget });
+  expect(afterLeaving.outbox.map((m) => m.id)).toEqual(["fam-to-personal"]);
+});
+
+it("retargets carried series and event on event_split and only applies m.generation when row.space_id matches", () => {
+  const series = { ...record("series", "f", 2), kind: "event" as const, revision: 1 };
+  const splitEvent = { ...record("split-ev", "f", 2), kind: "event" as const };
+  const split: Mutation = {
+    id: "split", type: "event_split", generation: 2, space_id: "f",
+    series, event: splitEvent, from_start: "2026-11-10T00:00:00Z", files: [],
+  };
+  const start: DeviceState = {
+    ...emptyState(),
+    bootstrap: phone([personal, family]).bootstrap,
+    records: [series],
+    outbox: [split],
+  };
+  const movedSeries = { ...series, revision: 2, space_id: "p", generation: 1 };
+  const afterRetarget = retargeted(start, split, { space_id: "p", generation: 1, revision: 2, record: movedSeries }, () => "u");
+  expect(afterRetarget.outbox[0]).toMatchObject({
+    space_id: "p", generation: 1,
+    series: { space_id: "p", generation: 1, revision: 2 },
+    event: { space_id: "p", generation: 1 },
+  });
+  expect(sanitizeFamilyAccess(afterRetarget, { previous: start }).outbox.map((m) => m.id)).toEqual(["split"]);
+
+  // Even an older retargeted save whose carried record still names held family gen 2 is not dropped by personal gen 1.
+  const crossGen: Mutation = { id: "cross", type: "save", space_id: "p", generation: 1, record: theirs, files: [] };
+  const kept = sanitizeFamilyAccess({ ...emptyState(), bootstrap: phone([personal, family]).bootstrap, outbox: [crossGen] });
+  expect(kept.outbox.map((m) => m.id)).toEqual(["cross"]);
+});
+
+it("includes only allowed backup fields and excludes parent-only family content for a caregiver", () => {
+  const familyCare = { ...record("fam-diaper", "f", 2), kind: "diaper" as const };
+  const familyQuestion = { ...record("fam-q", "f", 2), kind: "question" as const };
+  const familySource = { ...record("fam-src", "f", 2), kind: "source" as const };
+  const familyCollection = { ...record("fam-col", "f", 2), kind: "collection" as const };
+  const familyVisit = {
+    ...record("fam-visit", "f", 2),
+    kind: "event" as const,
+    title: "OB checkup",
+    body: "Private doctor notes",
+    data: {
+      category: "appointment" as const,
+      location: "Clinic A",
+      doctor: "Dr. Cruz",
+      results: "Normal lab",
+      result_status: "received" as const,
+      follow_up: "Return in 2 weeks",
+      paste_origin: { text: "Portal paste", start: 0, end: 12, original: true },
+      clinician_age: "20w3d",
+      due_date_snapshot: "2027-02-01",
+      provider_default: true,
+      provider_default_at: 1234567890,
+    },
+  };
+  const personalVisit = {
+    ...familyVisit,
+    id: "own-visit",
+    space_id: "p",
+    generation: 1,
+    body: "My own doctor notes",
+  };
+  const base = phone([personal, { ...family, role: "caregiver" }]);
+  const input = {
+    ...base,
+    records: [own, theirs, familyCare, familyQuestion, familySource, familyCollection, familyVisit, personalVisit],
+    drafts: {
+      own: ownDraft,
+      family: familyDraft,
+      famVisit: { ...familyVisit, files: [] },
+      famCare: { ...familyCare, files: [] },
+    },
+    heldDrafts: [
+      { id: "o", draft: ownDraft },
+      { id: "f", draft: familyDraft },
+      { id: "fc", draft: { ...familyCare, files: [] } },
+    ],
+    childDrafts: {
+      mine: childDraft,
+      "family-child": { ...childDraft, space_generation: 2 },
+      new: childDraft,
+    },
+    outbox: [
+      mutation("own", own),
+      mutation("family", theirs),
+      mutation("fam-care", familyCare),
+      mutation("fam-visit", familyVisit),
+      { id: "fam-imp", type: "import", generation: 2, space_id: "f", record_id: "fam-src", files: [] } as Mutation,
+    ],
+    imports: [job, { id: "fam-job", status: "queued", space_id: "f", generation: 2, record_id: "fam-src" }],
+    unknownFutureField: "secret",
+    fileUploads: { a: "upload-id" },
+  };
   const result = backupState(input);
   expect(JSON.parse(JSON.stringify(result))).not.toHaveProperty("unknownFutureField");
   expect(result).not.toHaveProperty("fileUploads");
-  expect(result.records).toContainEqual(theirs);
+  // Personal records and caregiver-allowed family care stay; parent-only family records are excluded.
+  expect(result.records.map((r) => r.id).sort()).toEqual(["fam-diaper", "fam-visit", "own", "own-visit"]);
+  // Private visit fields and body are redacted on the family visit, untouched on the personal visit.
+  const backedFamilyVisit = result.records.find((r) => r.id === "fam-visit")!;
+  expect(backedFamilyVisit.body).toBe("");
+  expect(backedFamilyVisit.data).toEqual({ category: "appointment", location: "Clinic A" });
+  expect(result.records.find((r) => r.id === "own-visit")).toEqual(personalVisit);
+  // Drafts, heldDrafts, outbox, and imports follow the same caregiver boundary.
+  expect(Object.keys(result.drafts).sort()).toEqual(["famCare", "famVisit", "own"]);
+  expect(result.drafts.famVisit.body).toBe("");
+  expect(result.drafts.famVisit.data).toEqual({ category: "appointment", location: "Clinic A" });
+  expect(result.heldDrafts?.map((h) => h.id)).toEqual(["o", "fc"]);
+  expect(result.outbox.map((m) => m.id)).toEqual(["own", "fam-care", "fam-visit"]);
+  const backedOutboxVisit = result.outbox.find((m) => m.id === "fam-visit") as Extract<Mutation, { type: "save" }>;
+  expect(backedOutboxVisit.record.body).toBe("");
+  expect(backedOutboxVisit.record.data).toEqual({ category: "appointment", location: "Clinic A" });
+  expect(result.imports).toEqual([job]);
+  // Parent-only device sections for the caregiver family are excluded while personal ones stay.
+  expect(result.visitDefaults).toEqual({ "p:1": null });
+  expect(result.pendingNews).toEqual([pending("mine")]);
+  expect(result.childDrafts).toEqual({ mine: childDraft });
   expect(result.bootstrap?.care_contacts).toBeUndefined();
   expect(result.contactDraft).toBeUndefined();
   expect(result.peopleDraft).toBeUndefined();
+});
+
+it("sanitizes organizeRun by held spaces (SF1)", () => {
+  const theirsAttention = record("theirs-attention", "f", 2);
+  const previous = { ...phone([personal, family]), records: [own, theirs, theirsAttention] };
+  const withRun: DeviceState = {
+    ...phone([personal]),
+    organizeRun: {
+      started_at: "2026-11-04T00:00:00Z",
+      total: 5,
+      organized: 0,
+      waiting: [
+        { record_id: "own", space_id: "p", child_id: null, topics: [] },
+        { record_id: "theirs", space_id: "f", child_id: null, topics: [] },
+      ],
+      active: [
+        { record_id: "own-active", import_id: "job" },
+        { record_id: "fam-active", import_id: "family" },
+      ],
+      attention: ["theirs-attention"],
+    },
+  };
+  const result = sanitizeFamilyAccess(withRun, { previous });
+  expect(result.organizeRun).toMatchObject({
+    total: 2,
+    waiting: [{ record_id: "own", space_id: "p", child_id: null, topics: [] }],
+    active: [{ record_id: "own-active", import_id: "job" }],
+    attention: [],
+  });
+
+  // When only unheld family items were in organizeRun, the run is removed completely.
+  const onlyFamily: DeviceState = {
+    ...phone([personal]),
+    organizeRun: {
+      started_at: "2026-11-04T00:00:00Z",
+      total: 1,
+      organized: 0,
+      waiting: [{ record_id: "theirs", space_id: "f", child_id: null, topics: [] }],
+      active: [],
+      attention: [],
+    },
+  };
+  expect(sanitizeFamilyAccess(onlyFamily, { previous: phone([personal, family]) }).organizeRun).toBeUndefined();
+});
+
+it("uses previous.records so imports without space_id are dropped when their record belonged to a lost family (SF2)", () => {
+  const before = phone([personal, family]);
+  const after: DeviceState = {
+    ...emptyState(),
+    bootstrap: { ...before.bootstrap!, spaces: [personal], children: [ownChild] },
+    records: [own],
+    imports: [job, { id: "unscoped-receipt", status: "queued", record_id: "theirs" }],
+  };
+  const result = sanitizeFamilyAccess(after, { previous: before });
+  expect(result.imports).toEqual([job]);
+});
+
+it("keeps a held family child's feedTimer even when feedTimer.generation is the personal generation (SF3)", () => {
+  const held = phone([personal, family]);
+  // feedTimer.generation is always bootstrap.generation (personal gen 1), while family-child is in family gen 2.
+  const input: DeviceState = {
+    ...held,
+    feedTimer: { child_id: "family-child", generation: 1, started_at: "2026-11-04T00:00:00Z", segments: [] },
+  };
+  expect(sanitizeFamilyAccess(input).feedTimer).toEqual(input.feedTimer);
+  const lost = sanitizeFamilyAccess({ ...input, bootstrap: { ...input.bootstrap!, spaces: [personal] } }, { previous: input });
+  expect(lost.feedTimer).toBeUndefined();
+});
+
+it("purges family dueReminders and upcomingReminders when family generation changes (Nit 2)", () => {
+  const before = phone([personal, family]);
+  const dueOwn = { id: "d-own", kind: "event", space_id: "p", text: "Own", due_at: "2026-11-05", delivery: "push", identity: "1", data: {} };
+  const dueFam = { id: "d-fam", kind: "event", space_id: "f", text: "Fam", due_at: "2026-11-05", delivery: "push", identity: "2", data: {} };
+  const upOwn = { id: "u-own", kind: "event", space_id: "p", text: "Own", fire_at: "2026-11-05", time_sensitive: false, identity: "1", data: {} };
+  const upFam = { id: "u-fam", kind: "event", space_id: "f", text: "Fam", fire_at: "2026-11-05", time_sensitive: false, identity: "2", data: {} };
+  const next: DeviceState = {
+    ...before,
+    bootstrap: { ...before.bootstrap!, spaces: [personal, { ...family, generation: 3 }] },
+    dueReminders: [dueOwn, dueFam],
+    upcomingReminders: [upOwn, upFam],
+  };
+  const result = sanitizeFamilyAccess(next, { previous: before });
+  expect(result.dueReminders).toEqual([dueOwn]);
+  expect(result.upcomingReminders).toEqual([upOwn]);
+});
+
+it("tracks event_split series and event space in chainSpace so dependent mutations drop too (Nit 3)", () => {
+  const famSeries = { ...record("series-1", "f", 2), kind: "event" as const };
+  const famEvent = { ...record("event-2", "f", 2), kind: "event" as const };
+  const unscopedSplit: Mutation = {
+    id: "split-1", type: "event_split", generation: 1,
+    series: famSeries, event: famEvent, from_start: "2026-11-10T00:00:00Z", files: [],
+  };
+  const laterOnEvent: Mutation = {
+    id: "later-event", type: "save", generation: 3, space_id: "f",
+    record: { ...famEvent, generation: 3 }, files: [],
+  };
+  const next: DeviceState = {
+    ...emptyState(),
+    bootstrap: phone([personal, { ...family, generation: 3 }]).bootstrap,
+    outbox: [unscopedSplit, laterOnEvent],
+  };
+  const result = sanitizeFamilyAccess(next);
+  expect(result.outbox).toEqual([]);
 });
