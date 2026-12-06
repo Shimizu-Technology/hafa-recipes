@@ -241,3 +241,18 @@ it("offers Undo after Finish, and Undo opens the same session again so the count
   await movement();
   expect(ownSessions(pendingRecords(scope.account.state), "baby").map((row) => row.data.count)).toEqual([2]);
 });
+
+it("finishes once from a double tap on Finish, so Undo opens the session again", async () => {
+  setup();
+  await mount();
+  await movement();
+  const finish = button("Finish")!;
+  await act(async () => { finish.props.onPress(); finish.props.onPress(); }); await refresh();
+  const finishes = scope.account.state.outbox.filter((m: Mutation) => m.type === "session_action" && m.action.action === "finish");
+  expect(finishes).toHaveLength(1);
+  await act(async () => { await scope.toast.mock.calls.at(-1)![1].onPress(); }); await refresh();
+  expect(session()?.data.end_at).toBeUndefined();
+  // Open again after Undo, so Finish works again.
+  await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
+  expect(session()?.data.end_at).toBeDefined();
+});

@@ -8,7 +8,6 @@ import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
 import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
-export { sleepsChanged } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
 import { feedWrite, finishFeed, startFeed, switchFeed, undoGrace, undoShown, undoWindow } from "@/lib/running-feed";
@@ -19,6 +18,8 @@ import { useSecondClock } from "./feed-timer";
 import { TimeChip, TimeChoices, type PastDay } from "./quick-time";
 import { zonedInstant } from "@/lib/tracker";
 import { trackerRoute, trackers, type Tracker } from "../lib/trackers";
+
+export { sleepsChanged };
 
 const quickTiles = trackers.filter((tracker) => tracker.opens === "quick-log");
 const word = { left: "Left", right: "Right", both: "Both" } as const;
@@ -249,6 +250,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     undone = useRef(false),
     // A double tap's second tap lands just after this appears. Undo waits until it can't be that.
     appeared = useRef(Date.now()),
+    /** The second tap of a double tap on Done or End lands here. Nothing on the row answers it. */
+    settled = () => Date.now() - appeared.current >= undoSettle,
     touch = () => setTouched((value) => value + 1);
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
@@ -278,9 +281,10 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       </View>
     </>,
     undo = !!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`}
-      onPress={() => { if (Date.now() - appeared.current < undoSettle) return; undone.current = true; onUndo(); }}
+      onPress={() => { if (!settled()) return; undone.current = true; onUndo(); }}
+      // Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away, on either side.
       style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center",
-        ...(saved.at && !saved.undoLeft ? { marginLeft: undoClearance - rowGap } : {}) }}>
+        ...(saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
       <Text key={`u:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 20, color: c.accentText }}>Undo</Text>
     </PressTarget>;
   return <Animated.View pointerEvents={saved.faded ? "none" : undefined} accessibilityElementsHidden={saved.faded ? true : undefined} importantForAccessibility={saved.faded ? "no-hide-descendants" : undefined}
@@ -289,11 +293,11 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       {saved.undoLeft && undo}
       {saved.recordId && !saved.faded
         ? <PressTarget accessibilityRole="button" accessibilityLabel={`Saved: ${saved.label}`} accessibilityHint="Opens it so you can fix it"
-          onPress={() => { tap(); router.push({ pathname: "/edit", params: { id: saved.recordId! } }); }} style={{ flex: 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
+          onPress={() => { if (!settled()) return; tap(); router.push({ pathname: "/edit", params: { id: saved.recordId! } }); }} style={{ flex: 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
           {said("Saved · Tap to fix")}
         </PressTarget>
         : <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: rowGap }}>{said("Saved")}</View>}
-      {!!saved.at && <TimeChip label={friendlyTime(saved.at, now, timeZone)} open={choosing} onPress={() => { tap(); setChoosing(!choosing); }}
+      {!!saved.at && <TimeChip label={friendlyTime(saved.at, now, timeZone)} open={choosing} onPress={() => { if (!settled()) return; tap(); setChoosing(!choosing); }}
         // Nothing of the chip reaches toward Undo.
         hitSlop={{ top: 8, bottom: 8, left: 8, right: saved.undoLeft || !saved.undo ? 8 : 0 }} />}
       {!saved.undoLeft && undo}
@@ -421,10 +425,16 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     if (saved?.recordId) void holdCreate(b, saved.recordId, until + undoGrace).catch(() => undefined);
   }
   /** `action` answers null when, by the time it ran, there was nothing it could do: then nothing shows as saved. */
-  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature"> = {}) {
+  /** Which side Undo goes, from where her finger came down for this tap. Read once, so a later touch can't move it. */
+  function side() {
+    const left = finger.current !== null && finger.current > width / 2;
+    finger.current = null;
+    return left;
+  }
+  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> = {}) {
     if (writing.current) return;
     writing.current = true;
-    const view = views.current;
+    const view = views.current, undoLeft = details.undoLeft ?? side();
     try {
       const undo = await action(), current = view === views.current;
       if (!undo) return;
@@ -434,7 +444,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
         setAt(null);
         setNeedTime(false);
       }
-      const done = { key: ++keys.current, label, undo, undoLeft: finger.current !== null && finger.current > width / 2, ...details };
+      const done = { key: ++keys.current, label, undo, ...details, undoLeft };
       if (current && done.temperature) setNotice(done);
       if (afterSave) afterSave(done, current); else setSaved(done);
     } catch (e) { toast(messageFor(e)); }
@@ -468,7 +478,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     setNeedTime(false);
     setSaved(placeBack);
   }
-  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, hold, arm };
+  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, side, hold, arm };
 }
 
 type QuickProps = {
@@ -561,8 +571,8 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
   }
   /** A Switch or Done waits on this phone as long as Undo is offered, however long that is for her. Tapping what saved opens `recordId`. */
   async function heldTap(label: string, action: (hold: number) => Promise<(() => Promise<unknown>) | null>, recordId?: string) {
-    const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
-    return save(label, () => action(shown + undoGrace), { until: Date.now() + shown, recordId });
+    const undoLeft = flow.side(), shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
+    return save(label, () => action(shown + undoGrace), { until: Date.now() + shown, recordId, undoLeft });
   }
   return { child, rows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, toggle, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
 }

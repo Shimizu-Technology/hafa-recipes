@@ -16,7 +16,7 @@ vi.mock("@/lib/quick-care", () => ({
   logCare: async (_: unknown, record: never) => { m.logged.push({ record }); return async () => { m.undone++; }; },
   amendCare: async () => { m.amended++; }, undoSaved: () => async () => { m.undone++; },
 }));
-vi.mock("../components/record-menu", () => ({ deleteWithUndo: async (_: unknown, __: unknown, rows: { id: string }[], label: string) => { m.deleted.push({ rows, label }); return true; } }));
+vi.mock("@/components/record-menu", () => ({ deleteWithUndo: async (_: unknown, __: unknown, rows: { id: string }[], label: string) => { m.deleted.push({ rows, label }); return true; } }));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: m.rows, error: "" }) }));
 vi.mock("@/lib/tracker", () => import("./tracker"));

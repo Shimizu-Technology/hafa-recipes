@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AccessibilityInfo } from "react-native";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { duration } from "@/lib/care-format";
 import { feedLengthAt, suggestedFeedEnd, validFeedEnd } from "@/lib/feed-reducer";
 import { endFeedAt, undoGrace, undoShown } from "../lib/running-feed";
+import { holdLonger } from "../lib/quick-care";
 import { DateField } from "./date-field";
 import { Button, Copy, Notice, useToast } from "./ui";
 
@@ -17,23 +18,28 @@ export function FeedEnded({ record, timeZone, strong, label = "It ended at…", 
   label?: string; quiet?: boolean }) {
   const b = useBaby(), toast = useToast(), [at, setAt] = useState<string | null>(null),
     [busy, setBusy] = useState(false), [error, setError] = useState(""),
+    // A ref, not state, so a double tap can't queue two finishes with Undo for only one.
+    saving = useRef(false),
     length = at ? feedLengthAt(record, at) : undefined,
     // No earlier than the last side tap, and never ahead of now.
     lastTap = new Date(Math.max(new Date(record.occurred_at).getTime(), ...(record.data.actions ?? []).map((action) => new Date(action.at).getTime()).filter(Number.isFinite)));
   async function save() {
-    if (!at || busy) return;
+    if (!at || saving.current) return;
     if (!validFeedEnd(record, at)) { setError("Choose a time after the last side tap and no later than now."); return; }
+    saving.current = true;
     setBusy(true); setError("");
     try {
-      // Held on this phone while Undo shows, like Done.
-      const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)), until = Date.now() + shown,
-        undo = await endFeedAt(b, record.id, at, shown + undoGrace);
+      // Held on this phone while Undo shows, like Done. Its time on screen starts when the toast does, however long the
+      // write took, and the finish waits that long too.
+      const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)),
+        { id, undo } = await endFeedAt(b, record.id, at, shown + undoGrace), until = Date.now() + shown;
+      await holdLonger(b, [id], until + undoGrace);
       setAt(null);
       toast("Feed end saved.", { label: "Undo", until, onPress: async () => {
         try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
       } });
     } catch (e) { setError(messageFor(e)); }
-    finally { setBusy(false); }
+    finally { saving.current = false; setBusy(false); }
   }
   if (!at) return <Button secondary={!strong && !quiet} variant={quiet ? "ghost" : undefined} title={label} onPress={() => { setError(""); setAt(suggestedFeedEnd(record)); }} />;
   return <>

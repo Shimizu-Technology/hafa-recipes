@@ -9,7 +9,7 @@ import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { careSummary, duration, friendlyTime, isCare, summaryHoldsTitle } from "@/lib/care-format";
 import { contractionDetail, contractionLimit, isContractionTiming, lasted, ownContractions, restBefore, secondsWords } from "../../lib/contractions";
-import { queueSessionAction, queueSleepEnds, sleepsChanged, takeBack } from "../../lib/quick-care";
+import { holdLonger, queueSessionAction, queueSleepEnds, sleepsChanged, takeBack } from "../../lib/quick-care";
 import { undoGrace, undoShown } from "../../lib/running-feed";
 import { feedOverdue, feedProgress } from "@/lib/feed-reducer";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
@@ -101,9 +101,12 @@ export default function RecordDetail() {
     setError("");
     const at = new Date(), before = b.state.bootstrap?.spaces;
     try {
-      const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)), until = Date.now() + shown,
+      const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)),
         ids = await queueSleepEnds(b, [record.id], at, shown + undoGrace, before);
       if (!ids) return toast(sleepsChanged);
+      // Undo's time starts when its toast shows, and the End waits that long too.
+      const until = Date.now() + shown;
+      await holdLonger(b, ids, until + undoGrace);
       toast("Sleep ended.", { label: "Undo", until, onPress: async () => {
         try {
           if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker.");

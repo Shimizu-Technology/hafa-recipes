@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
-import { addMutation, advancePending, fencedState, pendingRecords, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { addMutation, advancePending, fencedState, pendingRecords, settledDraft, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { purgeEndedFamilies } from "./contacts";
 import { sanitizeFamilyAccess } from "./family-access";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
@@ -327,5 +327,42 @@ describe("a new log held on this phone while its Undo shows", () => {
       expect(sanitizeFamilyAccess(held({ spaces: [spaces[0]] as any })).outbox).toEqual([]);
       expect(sanitizeFamilyAccess(held({ spaces: undefined, active: undefined })).outbox.map((m) => m.id)).toEqual(["create", "colour", "theirs"]);
     });
+  });
+});
+
+describe("undoing an End that something else was built on", () => {
+  const now = new Date("2026-10-20T10:00:00.000Z");
+  const ended = async () => {
+    vi.useFakeTimers({ now });
+    const b = account(), open = { ...careWrite("sleep", "baby", {}, new Date("2026-10-20T08:00:00.000Z")), revision: 4, created_at: "", updated_at: "" } as BabyRecord;
+    b.state = { ...b.state, records: [open] };
+    const [id] = (await queueSleepEnds(b, [open.id], now, 8500))!;
+    return { b, open, id, end: now.toISOString() };
+  };
+  it("a correction queued after it stops carrying the End's time, so the sleep runs on as Undo said", async () => {
+    const { b, open, id } = await ended();
+    await amendCare(b, open.id, () => ({ occurred_at: "2026-10-20T07:45:00.000Z" }));
+    expect(await takeBack(b, [id])).toBe(true);
+    expect(b.state.outbox).toHaveLength(1);
+    expect((b.state.outbox[0] as Extract<Mutation, { type: "save" }>).record.data).not.toHaveProperty("end_at");
+    expect(pendingRecords(b.state)[0]).toMatchObject({ occurred_at: "2026-10-20T07:45:00.000Z" });
+    expect(pendingRecords(b.state)[0].data.end_at).toBeUndefined();
+    vi.useRealTimers();
+  });
+  it("an end time she changed herself after it stays", async () => {
+    const { b, open, id } = await ended();
+    await amendCare(b, open.id, (row) => ({ data: { ...row.data, end_at: "2026-10-20T09:30:00.000Z" } }));
+    await takeBack(b, [id]);
+    expect(pendingRecords(b.state)[0].data.end_at).toBe("2026-10-20T09:30:00.000Z");
+    vi.useRealTimers();
+  });
+  it("an Edit draft opened on it lets go of the End's time when it's saved, keeping her note and any end time she typed", async () => {
+    const { b, open, id, end } = await ended();
+    const draft = (data: BabyRecord["data"]) => ({ id: open.id, kind: "sleep" as const, title: "Sleep", body: "Contact nap", child_id: "baby", occurred_at: open.occurred_at, data, files: [], revision: 4, base: { after: [id] } });
+    await takeBack(b, [id]);
+    expect(settledDraft(draft({ end_at: end }), b.state)).toMatchObject({ body: "Contact nap" });
+    expect(settledDraft(draft({ end_at: end }), b.state).data.end_at).toBeUndefined();
+    expect(settledDraft(draft({ end_at: "2026-10-20T09:40:00.000Z" }), b.state).data.end_at).toBe("2026-10-20T09:40:00.000Z");
+    vi.useRealTimers();
   });
 });

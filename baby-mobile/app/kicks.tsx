@@ -30,7 +30,9 @@ export default function Kicks() {
     [open, ...others] = openSessions(rows, childId, now),
     latest = useRef({ open }),
     // The session the first tap began, from that tap until it's on screen. Taps meanwhile are queued behind its create.
-    reserved = useRef<string | null>(null);
+    reserved = useRef<string | null>(null),
+    // Sessions finished from here, until Undo opens one again: a second tap on Finish can't queue a second finish Undo would leave behind.
+    finished = useRef(new Set<string>());
   latest.current = { open };
   if (rows.some((row) => row.id === reserved.current)) reserved.current = null;
   /** Each tap is its own durable change, so taps a moment apart and taps on another phone all count. */
@@ -52,15 +54,22 @@ export default function Kicks() {
     run(() => (taps.length > 1 ? queueSessionAction(b, open.id, { action: "undo", target: last.id, at: new Date().toISOString() }) : undoSaved(b, open)()));
   };
   /** Finished by mistake? Undo takes the finish back and the count carries on, on both phones. */
-  const finish = (session: BabyRecord) => run(async () => {
-    const finished = await queueSessionAction(b, session.id, { action: "finish", at: new Date().toISOString() });
-    toast("Session finished.", { label: "Undo", onPress: async () => {
-      try {
-        await queueSessionAction(b, session.id, { action: "undo", target: finished, at: new Date().toISOString() });
-        toast("Undone.");
-      } catch (e) { toast(messageFor(e)); }
-    } });
-  });
+  const finish = (session: BabyRecord) => {
+    if (finished.current.has(session.id)) return;
+    finished.current.add(session.id);
+    run(async () => {
+      let action: string;
+      try { action = await queueSessionAction(b, session.id, { action: "finish", at: new Date().toISOString() }); }
+      catch (e) { finished.current.delete(session.id); throw e; }
+      toast("Session finished.", { label: "Undo", onPress: async () => {
+        try {
+          await queueSessionAction(b, session.id, { action: "undo", target: action, at: new Date().toISOString() });
+          finished.current.delete(session.id);
+          toast("Undone.");
+        } catch (e) { toast(messageFor(e)); }
+      } });
+    });
+  };
   return <Screen title="Kick counter" back>
     <Notice>Baby moving less or stopped? Seek medical care immediately. Don’t wait to finish a count.</Notice>
     <Button title="Open Help" onPress={() => router.push("/help")} />

@@ -1,6 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
@@ -220,4 +220,44 @@ it("takes back every log one delete held, all together", async () => {
   await act(async () => { await scope.toast.mock.calls[0][1].onPress(); });
   expect(b.state.outbox).toEqual([]);
   expect(pendingRecords(b.state).map((r) => r.id).sort()).toEqual(["a", "b"]);
+});
+
+describe("deleting several logs in one tap", () => {
+  const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }];
+  const mine = { ...row("milestone", "a"), space_id: "p", generation: 2 } as BabyRecord, ours = { ...row("milestone", "b"), space_id: "f", generation: 2 } as BabyRecord;
+  const family = () => {
+    const b = setup([mine, ours]);
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, personal_space_id: "p", spaces: spaces as any } };
+    return b;
+  };
+  it("queues none of them when her place in one's family changes between the tap and the write", async () => {
+    const b = family();
+    let answer!: (on: boolean) => void;
+    scope.readerAnswer = new Promise((done) => { answer = done; });
+    const deleting = deleteWithUndo(b as never, scope.toast, [mine, ours], "Milestone");
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, spaces: spaces.map((one) => (one.id === "f" ? { ...one, access_version: 2 } : one)) as any } };
+    answer(false);
+    expect(await deleting).toBe(false);
+    expect(b.state.outbox).toEqual([]);
+    expect(scope.toast).not.toHaveBeenCalled();
+  });
+  it("after a relaunch inside the window, Undo takes back every delete from that tap, and both come back", async () => {
+    const b = family();
+    const held = (id: string, record: BabyRecord) => ({ id, generation: 2, type: "delete", record, label: "Milestone", batch: "one", hold_until: new Date(start.getTime() + 4000).toISOString() }) as Mutation;
+    b.state = { ...b.state, outbox: [held("one", mine), held("two", ours)] };
+    await act(async () => { renderer = create(<HeldDeletes />); });
+    await act(async () => { await scope.toast.mock.calls[0][1].onPress(); });
+    expect(b.state.outbox).toEqual([]);
+    expect(pendingRecords(b.state).map((r) => r.id).sort()).toEqual(["a", "b"]);
+    expect(pendingRecords(b.state).find((r) => r.id === "a")!.occurred_at).toBe(mine.occurred_at);
+  });
+  it("takes the toast away once any delete from the tap can't be taken back", async () => {
+    const b = family();
+    await act(async () => { renderer = create(<HeldDeletes />); });
+    await act(async () => { await deleteWithUndo(b as never, scope.toast, [mine, ours], "Milestone"); });
+    expect(b.state.outbox.map((m) => (m as Extract<Mutation, { type: "delete" }>).batch)).toEqual([b.state.outbox[0].id, b.state.outbox[0].id]);
+    b.state = { ...b.state, outbox: b.state.outbox.slice(0, 1) };
+    await act(async () => renderer!.update(<HeldDeletes />));
+    expect(scope.dismiss).toHaveBeenCalled();
+  });
 });

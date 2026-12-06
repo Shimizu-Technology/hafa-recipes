@@ -1322,3 +1322,101 @@ describe("a new log waits on this phone while Undo shows", () => {
     expect(Date.parse(saves()[0].hold_until!)).toBe(Date.now() + undoWindow(false));
   });
 });
+
+describe("nothing on the saved row answers the second tap of a double tap", () => {
+  const touchAt = (pageX: number) => act(async () => { renderer!.root.findAll((n) => typeof n.props.onTouchStart === "function")[0].props.onTouchStart({ nativeEvent: { pageX } }); });
+  const undoNode = () => targets().find((n) => String(n.props.accessibilityLabel).startsWith("Undo"))!;
+  const running = async () => { const b = setup(); await mount(); await press("Breastfeed"); await press("Left"); return b; };
+
+  it("its words don't open Edit, and its time chip doesn't open, for 350 ms", async () => {
+    scope.settle = 350;
+    await running();
+    await press("Done");
+    vi.mocked(router.push).mockClear();
+    const words = () => targets().find((n) => String(n.props.accessibilityLabel).startsWith("Saved: Breastfeeding"))!;
+    await act(async () => words().props.onPress());
+    expect(router.push).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(350); });
+    await act(async () => words().props.onPress());
+    expect(router.push).toHaveBeenCalledOnce();
+    await press("Diaper");
+    await press("Pee");
+    await press("Change time");
+    expect(target("15 min ago")).toBeUndefined();
+    await act(async () => { vi.advanceTimersByTime(350); });
+    await press("Change time");
+    expect(target("15 min ago")).toBeDefined();
+  });
+
+  it("keeps Undo a full clearance from the words after Done, with no time on the row, on either side", async () => {
+    await running();
+    await touchAt(40);
+    await press("Done");
+    expect(undoNode().props.style.marginLeft + undoNode().parent!.props.style.gap).toBeGreaterThanOrEqual(16);
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    await touchAt(330);
+    await press("Done");
+    expect(undoNode().parent!.children[0]).toBe(undoNode());
+    expect(undoNode().props.style.marginRight + undoNode().parent!.props.style.gap).toBeGreaterThanOrEqual(16);
+  });
+
+  it("puts Undo away from the tap that saved, even if another touch lands while it's saving", async () => {
+    await running();
+    let answer!: (on: boolean) => void;
+    scope.readerAnswer = new Promise((done) => { answer = done; });
+    await touchAt(330);
+    const done = target("Done")!;
+    let pressing!: Promise<unknown>;
+    await act(async () => { pressing = done.props.onPress(); });
+    await touchAt(40);
+    await act(async () => { answer(false); await pressing; });
+    await refresh();
+    expect(undoNode().parent!.children[0]).toBe(undoNode());
+  });
+
+  it("forgets the touch once it's used, so the next save without one keeps Undo on the right", async () => {
+    setup();
+    await mount();
+    await press("Diaper");
+    await touchAt(330);
+    await press("Pee");
+    expect(undoNode().parent!.children[0]).toBe(undoNode());
+    await act(async () => { vi.advanceTimersByTime(9000); });
+    await refresh();
+    await press("Diaper");
+    await press("Dry");
+    expect(undoNode().parent!.children.at(-1)).toBe(undoNode());
+  });
+});
+
+describe("It ended at…, saved once", () => {
+  const overdue = async () => {
+    const b = setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    vi.setSystemTime(start.getTime() + runningLimit);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await refresh();
+    const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+    await act(async () => button("It ended at…").props.onPress());
+    return { b, button };
+  };
+  it("queues one finish from a double tap on Save end time", async () => {
+    const { button } = await overdue();
+    const save = button("Save end time");
+    await act(async () => { void save.props.onPress(); void save.props.onPress(); });
+    expect(feedActions()).toHaveLength(1);
+  });
+  it("starts Undo's time when its toast shows, after a slow write, and holds the finish that long too", async () => {
+    const { b, button } = await overdue();
+    b.queue.mockImplementationOnce(async (m: Mutation) => { vi.setSystemTime(Date.now() + 5000); b.state = { ...b.state, outbox: [...b.state.outbox, m] }; });
+    await act(async () => button("Save end time").props.onPress());
+    const action = scope.toast.mock.calls.at(-1)![1];
+    expect(action.until).toBe(Date.now() + 8000);
+    expect(Date.parse(feedActions()[0].hold_until!)).toBe(action.until + 500);
+  });
+});
