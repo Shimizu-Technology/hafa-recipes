@@ -36,7 +36,8 @@ const bridge = requireOptionalNativeModule<{
   publishSnapshot(snapshot: string, owner: string, installation: string): boolean;
   sessionState(): CareSessionState;
   pendingTaps(owner: string): PendingCareTap[];
-  flushPending(): Promise<CareFlushResult>;
+  flushPending(owner: string): Promise<CareFlushResult>;
+  evictForeign(owner: string): boolean;
   purgeSpace(spaceId: string, keepGeneration: number | null, owner: string): number;
   dropSession(owner: string): void;
   discardTaps(ids: string[], owner: string): number;
@@ -74,8 +75,15 @@ export function pendingCareTaps(owner: string): PendingCareTap[] | null {
   try { return bridge.pendingTaps(owner); } catch { return null; }
 }
 /** Sends what the extension queued, each tap once across the app and the extension. */
-export async function flushCareTaps(): Promise<CareFlushResult | null> {
-  return bridge ? bridge.flushPending() : null;
+export async function flushCareTaps(owner: string): Promise<CareFlushResult | null> {
+  return bridge ? bridge.flushPending(owner) : null;
+}
+/**
+ * Another account's widget session, snapshot, token or taps (a sign-in as someone else without a sign-out) are cleared,
+ * so this account never sends or sees them. True if anything was. Throws if the store couldn't be changed.
+ */
+export function evictForeignCare(owner: string): boolean {
+  return bridge?.evictForeign(owner) ?? false;
 }
 /** A space this account lost, or its old generations: their taps, and the token and snapshot if they were for it. */
 export function purgeCareSpace(spaceId: string, keepGeneration: number | undefined, owner: string): number {

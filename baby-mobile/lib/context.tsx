@@ -541,7 +541,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     try {
       // Widget taps the extension still holds go first, every online pass (foreground, back online, the 15-second timer
       // and Sync now), so a tap a 503 released is retried once the service is back, and the rows read below include it.
-      await care.current.flush(onlineRef.current);
+      await care.current.flush(onlineRef.current, ownerRef.current);
       const latest = await api.bootstrap();
       if (!(await mergeBootstrap(latest))) return;
       confirmedAt = new Date();
@@ -1032,6 +1032,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (!identity) throw Error("Connect once to open your private Baby account.");
         ownerRef.current = identity.id;
         setOwner(identity.id);
+        // Another account's widget state, left by a sign-in as someone else, goes now, offline or not.
+        void care.current.adopt(identity.id);
         vault.current = createDeviceVault(secret, "data:" + identity.id + ":" + binding, Crypto.randomUUID);
         const saved = await vault.current.read<DeviceState>();
         if (cancelled || !current()) return;

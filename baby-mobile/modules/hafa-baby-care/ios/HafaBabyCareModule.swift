@@ -19,11 +19,10 @@ public final class HafaBabyCareModule: Module {
       return true
     }
     Function("sessionState") { () -> [String: Any] in
-      let state = (try? BabyCareStore.shared.state()) ?? BabyCareState()
-      // A token only counts when it's the one this session was configured with.
-      let current = (try? BabyCareStore.shared.currentSession()) ?? nil
+      // One read under one lock. A token only counts when it's the one this session was configured with.
+      let (state, hasToken) = (try? BabyCareStore.shared.status()) ?? (BabyCareState(), false)
       var result: [String: Any] = [
-        "has_token": current != nil,
+        "has_token": hasToken,
         "requires_reconnect": state.requiresReconnect,
         "has_snapshot": state.snapshot != nil,
       ]
@@ -50,8 +49,9 @@ public final class HafaBabyCareModule: Module {
         return row
       }
     }
-    AsyncFunction("flushPending") { () async -> [String: Any] in
-      let result = await BabyCareSyncClient.shared.flushPending()
+    // Only the signed-in account's session sends from the app.
+    AsyncFunction("flushPending") { (owner: String) async -> [String: Any] in
+      let result = await BabyCareSyncClient.shared.flushPending(owner: owner)
       if result.sent + result.dropped > 0 || result.reconnect { WidgetCenter.shared.reloadAllTimelines() }
       return ["sent": result.sent, "dropped": result.dropped, "reconnect": result.reconnect, "remaining": result.remaining]
     }
@@ -59,6 +59,12 @@ public final class HafaBabyCareModule: Module {
       let dropped = try BabyCareStore.shared.purge(spaceId: spaceId, keepGeneration: keepGeneration, owner: owner)
       WidgetCenter.shared.reloadAllTimelines()
       return dropped
+    }
+    // Another account's session, queue or taps go; true if anything did.
+    Function("evictForeign") { (owner: String) -> Bool in
+      let evicted = try BabyCareStore.shared.evictForeign(owner: owner)
+      if evicted { WidgetCenter.shared.reloadAllTimelines() }
+      return evicted
     }
     Function("dropSession") { (owner: String) in
       try BabyCareStore.shared.dropSession(owner: owner)

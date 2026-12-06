@@ -344,8 +344,9 @@ struct BabyCareSharedTests {
       // A queue that can't be read is an error, never an empty list.
       try FileManager.default.removeItem(at: root)
       try "not a folder".write(to: root, atomically: true, encoding: .utf8)
-      do { _ = try store.pending(owner: owner); try check(false, "an unreadable queue throws") }
-      catch { count += 1 }
+      var unreadable = false
+      do { _ = try store.pending(owner: owner) } catch { unreadable = true }
+      try check(unreadable, "an unreadable queue throws")
       try FileManager.default.removeItem(at: root)
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
       _ = file
@@ -626,6 +627,57 @@ struct BabyCareSharedTests {
       try check(BabyCareShared.accessFresh(snapshot, at: base.addingTimeInterval(-60)), "a minute of clock skew")
       try check(!BabyCareShared.accessFresh(snapshot, at: base.addingTimeInterval(-86_400)), "a day in the future")
       try check(BabyCareShared.accessLapse == 86_400, "24 hours")
+    }
+
+    do {
+      // signInAgain as Bee without a sign-out: Bee's flush sends none of Leon's taps (owner checked under the claim lock),
+      // and evicting the foreign state takes Leon's session, token and taps, while Leon signing back in keeps them.
+      let (root, store) = try fixture("sign-in-again")
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("leon-1"))
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody("leon-2"))
+      let bees = await BabyCareSyncClient(store: store, transport: fakeServer(root)).flushPending(owner: "bee")
+      try check(bees.sent == 0 && serverLog(root).isEmpty, "Bee's flush sends nothing of Leon's")
+      if case .idle = try store.claimNext(claim: "bee", now: .now(), owner: "bee") { count += 1 } else { try check(false, "Bee claims nothing") }
+      try check(try store.evictForeign(owner: owner) == false && store.pending().count == 2 && store.state().session != nil && store.tokens.read() != nil,
+                "Leon signing back in keeps everything")
+      try check(try store.evictForeign(owner: "bee") == true, "Leon's state is foreign to Bee")
+      try check(try store.pending().isEmpty && store.state() == BabyCareState() && store.tokens.read() == nil, "session, snapshot, token and taps gone")
+      try check(try store.evictForeign(owner: "bee") == false, "nothing left to evict")
+      // The extension (no owner) still sends for whichever session is configured.
+      let (root2, store2) = try fixture("extension-flush")
+      try store2.enqueue(kind: .log, recordId: nil, body: diaperBody("ext"))
+      let ext = await BabyCareSyncClient(store: store2, transport: fakeServer(root2)).flushPending()
+      try check(ext.sent == 1, "the extension's own flush sends")
+      // A queue of only another account's taps (Leon signed out of the session, taps left): evicted for Bee.
+      let (_, store3) = try fixture("foreign-taps")
+      try store3.enqueue(kind: .log, recordId: nil, body: diaperBody("orphan"))
+      try store3.purge(spaceId: "space-a", keepGeneration: 2, owner: owner)
+      try check(try store3.state().queueIdentity?.owner == owner && store3.evictForeign(owner: "bee") && store3.pending().isEmpty, "a foreign queue identity goes too")
+    }
+
+    do {
+      // Counting what sign-out would lose: a queue file that's there but unreadable throws, never "none". Sending still
+      // treats it as empty, so one bad file can't stop every later tap.
+      let (root, store) = try fixture("unreadable-queue")
+      try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
+      try "{not json".write(to: root.appendingPathComponent(BabyCareShared.pendingFile), atomically: true, encoding: .utf8)
+      var undecodable = false
+      do { _ = try store.pending(owner: owner) } catch { undecodable = true }
+      try check(undecodable, "an undecodable queue throws")
+      try check(try store.pending().isEmpty, "the sender reads it as empty")
+      try FileManager.default.removeItem(at: root.appendingPathComponent(BabyCareShared.pendingFile))
+      try check(try store.pending(owner: owner).isEmpty, "no file is none")
+    }
+
+    do {
+      // The app's publish keeps a refusal's message until a new token clears it; status reads both under one lock.
+      let (root, store) = try fixture("refusal-message")
+      try store.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
+      try store.publish(snapshotJSON(), owner: owner, installation: installation)
+      try check(try store.state().requiresReconnect && store.state().lastError == "Open Håfa Baby to reconnect.", "the message stays")
+      try check(try store.status().1 == true && store.status().0.requiresReconnect, "status: refused, token its own")
+      try FileTokens(root).write("hfbc_v1.stranger.secret")
+      try check(try store.status().1 == false, "status: a stranger token isn't its own")
     }
 
     do {

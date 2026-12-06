@@ -72,7 +72,8 @@ vi.mock("./device-vault", () => ({
 }));
 vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: (...args: unknown[]) => mock.clearShares(...args) }));
 const care = vi.hoisted(() => ({ order: [] as string[], publish: vi.fn<(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null) => Promise<void>>(async () => {}),
-  flush: vi.fn(async (_online?: boolean) => null), clear: vi.fn(async () => {}), erase: vi.fn(async () => {}) }));
+  flush: vi.fn(async (_online?: boolean, _owner?: string) => null), clear: vi.fn(async () => {}), erase: vi.fn(async () => {}),
+  adopt: vi.fn(async (_owner: string) => {}) }));
 vi.mock("./care-widget", () => ({ createCareWidget: () => care }));
 vi.mock("./files", () => ({ clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
 vi.mock("./reminders", () => ({
@@ -3057,6 +3058,9 @@ describe("the care widgets' hooks", () => {
     expect(care.order.indexOf("flush")).toBeGreaterThan(-1);
     expect(care.order.slice(care.order.indexOf("flush"))).toEqual(["flush", "bootstrap", "publish merged"]);
     expect(care.publish.mock.calls[0][2]).toBe("owner");
+    // The widget's state is checked for another account's as soon as the account is known, and flushes are hers only.
+    expect(care.adopt).toHaveBeenCalledWith("owner");
+    expect(care.flush).toHaveBeenCalledWith(true, "owner");
     expect(care.publish.mock.calls[0][4]).toBeInstanceOf(Date);
   });
   it("tells the widgets when another phone erased the account", async () => {

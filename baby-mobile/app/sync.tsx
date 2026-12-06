@@ -31,7 +31,7 @@ export function rebase(row: Mutation, saved: BabyRecord): Mutation {
 }
 export default function Sync() {
   // "Everything is caught up" only when no widget tap waits either (null: the queue couldn't be checked).
-  const b = useBaby(), widgetTaps = careTapCount(b.owner),
+  const b = useBaby(), [, setTapChange] = useState(0), widgetTaps = careTapCount(b.owner),
     toast = useToast(),
     [error, setError] = useState(""),
     [remote, setRemote] = useState<Record<string, BabyRecord>>({}),
@@ -80,7 +80,7 @@ export default function Sync() {
       back
     >
       <WaitingShares />
-      <WidgetTaps />
+      <WidgetTaps onChange={() => setTapChange((change) => change + 1)} />
       {!!error && <Notice error>{error}</Notice>}
       {!b.needsSignIn && !!b.error && b.error !== error && <Notice error>{b.error}</Notice>}
       <Notice>
