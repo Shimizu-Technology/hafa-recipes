@@ -155,6 +155,23 @@ describe("Baby wire boundaries", () => {
     expect(transport).toHaveBeenCalledOnce();
     expect(signInRequired).not.toHaveBeenCalled();
   });
+  it("asks her to sign in again when Clerk refuses the session, rather than calling it offline", async () => {
+    const refused = Object.assign(new Error("Session refused"), { clerkError: true, status: 401 });
+    const getToken = vi.fn().mockRejectedValue(refused);
+    const transport = vi.fn<typeof fetch>();
+    const signInRequired = vi.fn();
+    const api = createBabyApi("https://service.example", getToken, () => true, transport, undefined, signInRequired);
+    await expect(api.save(row, 1)).rejects.toMatchObject({ status: 401 });
+    expect(transport).not.toHaveBeenCalled();
+    expect(signInRequired.mock.calls).toEqual([[true]]);
+  });
+  it("keeps a Clerk error that isn't a refusal in the offline retry state", async () => {
+    const getToken = vi.fn().mockRejectedValue(Object.assign(new Error("Too many requests"), { clerkError: true, status: 429 }));
+    const signInRequired = vi.fn();
+    const api = createBabyApi("https://service.example", getToken, () => true, vi.fn<typeof fetch>(), undefined, signInRequired);
+    await expect(api.save(row, 1)).rejects.toMatchObject({ status: 0 });
+    expect(signInRequired).not.toHaveBeenCalled();
+  });
   it("fences account changes while a response is in flight", async () => {
     let current = true;
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => {

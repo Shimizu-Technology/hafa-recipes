@@ -123,6 +123,11 @@ export class PhonesNotReady extends ApiError {
     super("Update your other phones first. Nothing has moved.", 409);
   }
 }
+/** A Clerk API error that says the session itself was refused (401/403), as opposed to a network failure on the way. */
+const clerkRefused = (error: unknown) => {
+  const e = error as { clerkError?: unknown; status?: unknown } | null;
+  return e?.clerkError === true && (e.status === 401 || e.status === 403);
+};
 export function createBabyApi(
   base: string,
   getToken: (options?: { skipCache: boolean }) => Promise<string | null>,
@@ -179,9 +184,14 @@ export function createBabyApi(
       let token: string | null;
       try {
         token = await getToken(options);
-      } catch {
+      } catch (error) {
         check();
         assertLease(captured);
+        // Clerk refusing the session outright isn't being offline: she needs to sign in again, and Settings and Sync only offer that then.
+        if (clerkRefused(error)) {
+          onSignInRequired(true);
+          throw new ApiError("Sign in again to continue.", 401);
+        }
         throw offline();
       }
       check();
