@@ -97,7 +97,7 @@ struct BabyCareGlanceTests {
       // An accepted fetch by the extension confirms it again.
       let fetched = try store("lapse-fetched")
       let session = try fetched.state().session!
-      try fetched.publishFetched(glanceSnapshot(asOf: "2026-12-07T03:00:00Z", confirmed: nil), identity: session.identity, credential: session.credential)
+      try fetched.publishFetched(glanceSnapshot(asOf: "2026-12-07T03:00:00Z", confirmed: nil), identity: session.identity, tokenVersion: session.tokenVersion)
       try check(try glance(fetched, at: at("2026-12-08T02:59:00Z")) != nil, "a day from the extension's fetch")
     }
 
