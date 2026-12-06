@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { keepInPersonal, addMutation, localFileUris, noticeTitle, notSentMessage, pendingRecords, retargeted, rejoined, retryUnavailable, withoutFamily, type Moved, recoveredNotice, upgradedState, retryMutation, draftsBeforeFamily, promotedInFamily, settledDraft, queuedChain, keepHeldDraft, inheritedFiles, baseOf, waitingForEarlier, heldDraftWarning, deviceVersion, fencedState, holdEditor, sendHeldToFamily } from "./outbox";
 import legacy from "./fixtures/legacy-family-39-40.json";
 import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type EditorDraft, type Mutation, type RecordData } from "./models";
-import { retryVisitLinks, visitWriteProblem, visitLinkMessage, keepVisitInPersonal, leftFamilyNotice } from "./outbox";
+import { retryVisitLinks, visitWriteProblem, visitLinkMessage, keepVisitInPersonal, leftFamilyNotice, withoutReturned } from "./outbox";
 
 const personal = "personal-space", family = "family-space";
 const boot = (): Bootstrap => ({ generation: 2, ai_available: false, profile: { display_name: "", timezone: "UTC", ai_consent: false }, personal_space_id: personal,
@@ -117,6 +117,29 @@ describe("leaving a family, or being removed", () => {
     const edited = { ...before(), outbox: [{ id: "q", generation: 1, space_id: family, type: "save" as const, files: [], record: write("new-care", "diaper", "baby") }] };
     expect(pendingRecords(edited).map((r) => r.id)).toContain("new-care");
     expect(pendingRecords(withoutFamily(edited, family, uuid)).map((r) => r.id)).not.toContain("new-care");
+  });
+  it("drops numbers typed for the family's contacts and the family's list a draft holds, and keeps her own", () => {
+    const to = (space_id: string | null) => ({ kind: space_id ? "family" as const : "personal" as const, space_id, epoch: null, revision: 2 });
+    const people = { entries: [{ id: "c", name: "Clinic", phone: "671-555-0100", note: "Secret", call: true }], call_sheet: [] };
+    const familyDrafts = { ...before(), peopleDraft: { generation: 1, to: to(family), base: people, people }, contactDraft: { generation: 1, to: to(family), edits: { doctor: { phone: "671-555-0111" } } } };
+    const next = withoutFamily(familyDrafts, family, uuid);
+    expect(next.peopleDraft).toBeUndefined();
+    expect(next.contactDraft).toBeUndefined();
+    expect(JSON.stringify(next)).not.toContain("Secret");
+    const own = { ...before(), peopleDraft: { generation: 1, to: to(null), base: people, people }, contactDraft: { generation: 1, to: to(null), edits: { doctor: { phone: "671-555-0111" } } } };
+    expect(withoutFamily(own, family, uuid)).toMatchObject({ peopleDraft: own.peopleDraft, contactDraft: own.contactDraft });
+  });
+  it("retires what was queued for a family she left if it comes back at another generation, and not at the same one", () => {
+    const withFamily = (state: ReturnType<typeof before>) => ({ ...state, bootstrap: { ...state.bootstrap!, spaces: [...(state.bootstrap!.spaces ?? []), { id: family, kind: "family" as const, role: "parent" as const, generation: 1, access_version: 1 }] } });
+    const left = withoutFamily(withFamily(before()), family, uuid);
+    expect(left.leftFamilies).toEqual({ [family]: 1 });
+    expect(left.bootstrap!.spaces!.some((one) => one.id === family)).toBe(false);
+    expect(left.outbox.filter((m) => m.left_space === family).map((m) => m.id)).toEqual(["q", "t"]);
+    const back = (generation: number) => ({ ...left.bootstrap!, spaces: [...left.bootstrap!.spaces!, { id: family, kind: "family" as const, role: "parent" as const, generation, access_version: 2 }] });
+    expect(fencedState(left, back(2)).outbox.map((m) => m.id)).toEqual(["m-mine"]);
+    expect(fencedState(left, back(1)).outbox.map((m) => m.id)).toEqual(["q", "t", "m-mine"]);
+    // Once bootstrap lists it again it isn't left any more, so a later bootstrap doesn't retire it again.
+    expect(withoutReturned(fencedState(left, back(2)), back(2)).leftFamilies).toBeUndefined();
   });
   it("tells her, and doesn't call it a tap", () => {
     const notice = withoutFamily(before(), family, uuid).feedNotices![0];

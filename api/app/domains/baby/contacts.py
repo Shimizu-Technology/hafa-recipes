@@ -16,6 +16,16 @@ profile changed last, then the lowest user id. That can change before anyone sav
 the seed it was shown (`seed`). The first save writes that seed along with its change, once.
 
 Builds before #875 show and send back the person's own profile copy. What they changed is what differs from it.
+
+Since #905 a record can also hold the family's people to call (`people`: `entries`, in order, and the `call_sheet` ids the
+contraction timer shows, in its order), kept under `contacts` beside the doctor and delivery so no migration is needed. A
+record nobody has saved a list to shows one made from its doctor and delivery (`made`), and is stored as it was until a
+newer build saves the list. Four entries can stand for those (`role`): the doctor's office and after-hours numbers, and
+the delivery place's. Every build before #905 reads only the doctor and delivery, so a save of the list writes them from
+the entries holding those roles, and one of theirs changes those entries (`placed`), never removing one.
+
+A list holds at most 8 entries a person added (`MAX_PEOPLE`) and the 4 role entries: every write keeps to that, since a
+newer build's save is checked (`relisted`) and an older build's, or a seed, can only add a role nobody holds.
 """
 import hashlib
 import json
@@ -28,10 +38,16 @@ from sqlalchemy.dialects.postgresql import JSONB
 from app.domains.baby.access import family_enabled
 from app.domains.baby.lifecycle import now
 from app.domains.baby.models import BabyMembership
-from app.domains.baby.schemas import contact_fields
+from app.domains.baby.schemas import MAX_PEOPLE, contact_fields
 
 KEYS = ("doctor", "delivery")
 FIELDS = ("name", "phone", "after_hours_phone")
+PEOPLE = "people"
+# Which entry each older field is read from: (contact, its office number's role, its after-hours one's), with the words a
+# made entry starts with.
+ROLES = (("doctor", "doctor", "doctor_after_hours"), ("delivery", "delivery", "delivery_after_hours"))
+WHEN = {"doctor": "Office hours", "doctor_after_hours": "After hours or emergencies",
+        "delivery": "Where you plan to deliver", "delivery_after_hours": "After hours"}
 
 
 def shown(contact):
@@ -40,8 +56,130 @@ def shown(contact):
 
 
 def shown_all(contacts):
+    """The doctor and delivery, which is all a build before #905 reads."""
     return {key: fields for key in KEYS
             if isinstance((contacts or {}).get(key), dict) and (fields := shown(contacts[key]))}
+
+
+def listed(contacts):
+    """The list a newer build saved, or None if nobody has."""
+    people = (contacts or {}).get(PEOPLE)
+    if not isinstance(people, dict) or not isinstance(people.get("entries"), list):
+        return None
+    entries = [entry for entry in people["entries"] if isinstance(entry, dict) and entry.get("id")]
+    ids = {entry["id"] for entry in entries}
+    return {"entries": entries, "call_sheet": [one for one in people.get("call_sheet") or () if one in ids]}
+
+
+def kept(contacts):
+    """What a record holds: the doctor and delivery, and its list once one is saved."""
+    people = listed(contacts)
+    return {**shown_all(contacts), **({PEOPLE: people} if people is not None else {})}
+
+
+def holding(entries, role):
+    return next((entry for entry in entries if entry.get("role") == role), None)
+
+
+def free_id(entries, role):
+    """The role's own id, or if someone already has it, the same id marked legacy and numbered: never random, so every
+    read of a seed (bootstrap's, and the save's under lock) hashes the same list."""
+    taken, wanted = {entry["id"] for entry in entries}, role.replace("_", "-")
+    if wanted not in taken:
+        return wanted
+    return next(one for n in range(1, len(taken) + 2) if (one := f"{wanted}-legacy" if n == 1 else f"{wanted}-legacy-{n}") not in taken)
+
+
+def made(contacts):
+    """The list a record shows before one is saved: its doctor's office and after-hours numbers, then where she plans
+    to deliver and its after-hours number, each with a call button. The contraction timer starts with the doctor's,
+    or the delivery's if there's no doctor."""
+    entries = []
+    for key, office, late in ROLES:
+        contact = shown_all(contacts).get(key, {})
+        if contact.get("phone") or (contact.get("name") and not contact.get("after_hours_phone")):
+            entries.append(entry_for(entries, office, name=contact.get("name"), phone=contact.get("phone")))
+        if contact.get("after_hours_phone"):
+            entries.append(entry_for(entries, late, name=contact.get("name"), phone=contact["after_hours_phone"]))
+    sheet = [entry["id"] for entry in entries if entry["role"].startswith("doctor")] or [entry["id"] for entry in entries]
+    return {"entries": entries, "call_sheet": sheet}
+
+
+def entry_for(entries, role, **fields):
+    """A role entry, with a call button only if it has a number to call."""
+    return {"id": free_id(entries, role), **{key: value for key, value in fields.items() if value},
+            "note": WHEN[role], "call": bool(fields.get("phone")), "role": role}
+
+
+def people_of(contacts):
+    people = listed(contacts)
+    return people if people is not None else made(contacts)
+
+
+def older_fields(people):
+    """The doctor and delivery a build before #905 shows, from the entries holding their roles. The name is the office
+    entry's, even cleared; the after-hours entry's only stands in when there's no office entry at all."""
+    result = {}
+    for key, office, late in ROLES:
+        o, a = holding(people["entries"], office), holding(people["entries"], late) or {}
+        name = o.get("name") if o is not None else a.get("name")
+        if fields := shown({"name": name, "phone": (o or {}).get("phone"), "after_hours_phone": a.get("phone")}):
+            result[key] = fields
+    return result
+
+
+class Refused(ValueError):
+    """A newer build's list that can't be saved as it is."""
+
+
+def relisted(contacts, entries, call_sheet):
+    """A newer build's list, sent whole. Roles stay with the entries that had them, so nobody sets one. Someone new
+    needs a name or a number; one already there may have been emptied by an older build, and comes back as it is."""
+    current = people_of(contacts)["entries"]
+    roles = {entry["id"]: entry["role"] for entry in current if entry.get("role")}
+    if sum(entry["id"] not in roles for entry in entries) > MAX_PEOPLE:
+        raise Refused(f"Up to {MAX_PEOPLE} people fit, besides the doctor and delivery numbers")
+    if any(entry["id"] not in {one["id"] for one in current} and not (entry.get("name") or entry.get("phone")) for entry in entries):
+        raise Refused("Each person needs a name or a number")
+    people = {"entries": [{**{key: value for key, value in entry.items() if value not in (None, "")}, "call": entry["call"],
+                           **({"role": roles[entry["id"]]} if entry["id"] in roles else {})} for entry in entries],
+              "call_sheet": list(call_sheet)}
+    return {**older_fields(people), PEOPLE: people}
+
+
+def owned(people):
+    """The contacts a list has an entry for, emptied or not: those are the list's, and nobody else's copy fills them."""
+    return {key for key, office, late in ROLES if holding(people["entries"], office) or holding(people["entries"], late)}
+
+
+def placed(people, before, after, cleared=()):
+    """What an older build changed in the doctor or delivery (`before` to `after`), made in the entries holding those
+    roles: a number in its own entry, and the name in the office one, or the after-hours one if there's no office entry,
+    and in the after-hours one too while it had the same name. It only ever sets or clears those fields: an entry it
+    empties keeps its id, note and place on the call sheet, and shows as text until it has a number again. It adds an
+    entry only for a role nobody holds, so the list stays within its cap. A contact `cleared` whole (builds 50 and 51 send
+    it as null) clears both its entries' names and numbers, keeping their ids, notes and places."""
+    entries, sheet = [dict(entry) for entry in people["entries"]], list(people["call_sheet"])
+    for key, office, late in ROLES:
+        if key in cleared:
+            for entry in filter(None, (holding(entries, office), holding(entries, late))):
+                entry["name"] = entry["phone"] = None
+            continue
+        was, now = before.get(key, {}), after.get(key, {})
+        for field, role in (("phone", office), ("after_hours_phone", late)):
+            if was.get(field) != now.get(field):
+                if entry := holding(entries, role):
+                    entry["phone"] = now.get(field)
+                elif now.get(field):
+                    entries.append(entry_for(entries, role, name=now.get("name"), phone=now[field]))
+        if was.get("name") != now.get("name"):
+            first, other = holding(entries, office), holding(entries, late)
+            if first is None and other is None and now.get("name"):
+                entries.append(first := entry_for(entries, office, name=now["name"]))
+            for entry in (first or other, other if first and other and other.get("name") == was.get("name") else None):
+                if entry is not None:
+                    entry["name"] = now.get("name")
+    return {"entries": [{key: value for key, value in entry.items() if value is not None} for entry in entries], "call_sheet": sheet}
 
 
 @dataclass
@@ -60,8 +198,13 @@ class Contacts:
     def seed(self):
         return hashlib.sha256(json.dumps(self.contacts, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:32]
 
+    @property
+    def older(self):
+        """The doctor and delivery, which is what builds before #905 read and send back."""
+        return shown_all(self.contacts)
+
     def body(self):
-        return {**self.state(), "contacts": self.contacts}
+        return {**self.state(), "contacts": self.older, PEOPLE: people_of(self.contacts)}
 
 
 async def family_ready(db):
@@ -93,11 +236,18 @@ FAMILY = f"""SELECT s.id, s.contacts, s.contacts_revision, s.contacts_epoch,
 
 
 def seeded(seeds):
-    seed = {}
+    """Each contact from the first parent who has it, and the list of the first who saved one. That list has the final
+    say on the doctor or delivery it has an entry for, even an emptied one; the others only add one it has no entry for."""
+    seed, people = {}, None
     for contacts in seeds or ():
         for key, fields in shown_all(contacts).items():
             seed.setdefault(key, fields)
-    return seed
+        people = people or listed(contacts)
+    if people is None:
+        return seed
+    mine = {key: fields for key, fields in seed.items() if key not in owned(people)}
+    people = placed(people, older_fields(people), {**mine, **older_fields(people)})
+    return {**older_fields(people), PEOPLE: people}
 
 
 async def contacts_for(db, member, *, lock=False):
@@ -109,7 +259,7 @@ async def contacts_for(db, member, *, lock=False):
         row = (await db.execute(text(FAMILY + (" FOR UPDATE OF s" if lock else "")), {"user": member.app_user_id})).first()
         if row:
             return Contacts(row.id, row.contacts_revision,
-                            shown_all(row.contacts) if row.contacts_revision else seeded(row.seeds), row.contacts_epoch)
+                            kept(row.contacts) if row.contacts_revision else seeded(row.seeds), row.contacts_epoch)
     if lock:
         member = await db.get(BabyMembership, member.app_user_id, with_for_update=True, populate_existing=True)
     return own(member)
@@ -117,7 +267,7 @@ async def contacts_for(db, member, *, lock=False):
 
 def own(member):
     """Her own, in her profile: her record while she isn't a family's parent, and what a build before #875 shows."""
-    return Contacts(None, member.profile.get("contacts_revision", 0), shown_all(member.profile.get("contacts")))
+    return Contacts(None, member.profile.get("contacts_revision", 0), kept(member.profile.get("contacts")))
 
 
 def legacy_changes(base, body, keys):
@@ -134,14 +284,19 @@ def legacy_changes(base, body, keys):
 
 
 def patched(contacts, changes):
-    """`changes` maps a contact to None, which clears it, or to the fields to set, where None or blank clears one."""
-    result = dict(contacts)
+    """`changes` maps a contact to None, which clears it, or to the fields to set, where None or blank clears one. On a
+    record with a list, they're made in its entries, and the doctor and delivery read back from those."""
+    before = shown_all(contacts)
+    result = dict(before)
     for key, fields in changes.items():
         if merged := (None if fields is None else shown({**result.get(key, {}), **fields})):
             result[key] = merged
         else:
             result.pop(key, None)
-    return result
+    if (people := listed(contacts)) is None:
+        return result
+    people = placed(people, before, result, {key for key, fields in changes.items() if fields is None})
+    return {**older_fields(people), PEOPLE: people}
 
 
 async def save(db, member, current, contacts):

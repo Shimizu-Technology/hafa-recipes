@@ -7,6 +7,7 @@ const f = vi.hoisted(() => {
 });
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => f.params }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => "new-person" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: f.boot, contactDraft: f.draft }, latest: () => ({ bootstrap: f.boot, contactDraft: f.draft }), api: { profile: f.profile, contacts: f.contacts, careContacts: f.careContacts },
   // Like the real one, what a write keeps is worked out first, and then it waits while `hold` does, as a slow write would.
@@ -32,7 +33,7 @@ const opened = () => view.root.findAll((n) => String(n.type) === "Disclosure" &&
 const type = (index: number, text: string) => act(async () => fields()[index].props.onChange(text));
 const save = () => act(async () => view.root.findByType("Button" as React.ElementType).props.onPress());
 const open = async (extra: object) => {
-  f.boot = { generation: 2, profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }], ...extra };
+  f.boot = { generation: 2, active: true, profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }], ...extra };
   await act(async () => render());
 };
 afterEach(async () => {
@@ -77,7 +78,7 @@ it("against an API that keeps them, offers an after-hours number, says who else 
   expect(fields().map((n) => n.props.label)).toEqual(["Your name", "Doctor’s name", "Office phone", "After-hours or emergency phone (optional)", "Place’s name", "Main phone", "After-hours or emergency phone (optional)"]);
   expect(fields()[3].props.value).toBe("671-555-0199");
   expect(view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join(" ")).toContain("The other parents in your family see it too. Caregivers don’t");
-  f.careContacts.mockResolvedValue({ space_id: "f", revision: 5, shared: true, contacts: { doctor: { ...sheih, after_hours_phone: "671-555-0188" }, delivery: { after_hours_phone: "671-555-0177" } } });
+  f.careContacts.mockResolvedValue({ space_id: "f", epoch: "e1", revision: 5, shared: true, contacts: { doctor: { ...sheih, after_hours_phone: "671-555-0188" }, delivery: { after_hours_phone: "671-555-0177" } } });
   await type(3, "671-555-0188");
   await type(6, "671-555-0177");
   await save();
@@ -177,8 +178,8 @@ it("keeps a family draft when 069 is reverted and run again, so the revision wen
   f.careContacts.mockRejectedValue(new f.ContactsChanged(restarted));
   await save();
   expect(notice()).toContain("just changed on another phone");
-  expect(f.boot.care_contacts).toEqual(restarted);
-  expect(fields()[1].props.value).toBe("Leon's own");
+  // A 409's new epoch isn't installed over what this phone holds (#905): only a fresher bootstrap brings one in.
+  expect(f.boot.care_contacts).toMatchObject({ epoch: "e1", revision: 4 });
   expect(fields()[2].props.value).toBe("671-555-0111");
   expect(fields()[3].props.value).toBe("671-555-0188");
   expect(f.back).not.toHaveBeenCalled();
@@ -256,18 +257,19 @@ it("keeps a family draft when 069 is reverted and the 409 points at her own reco
   f.careContacts.mockRejectedValue(new f.ContactsChanged(own));
   await save();
   expect(notice()).toContain("Can’t save the after-hours number right now");
-  expect(f.boot.care_contacts).toEqual(own);
+  // Her own record in a 409 isn't installed over the family's this phone holds (#905); a fresher bootstrap brings it.
+  expect(f.boot.care_contacts).toMatchObject({ space_id: "f", epoch: "e1", revision: 4 });
   expect(f.back).not.toHaveBeenCalled();
   expect(fields()[3].props.value).toBe("671-555-0188");
-  // Saving again doesn't send the family's draft to her own record.
+  // Saving again never sends the family's draft to her own record: only to the family's, which turns it down again.
   await save();
-  expect(f.careContacts).toHaveBeenCalledTimes(1);
+  expect(f.careContacts.mock.calls.every(([body]) => body.space_id === "f")).toBe(true);
   expect(f.contacts).not.toHaveBeenCalled();
   await act(async () => unmount());
   expect(f.draft).toMatchObject({ to: { kind: "family", space_id: "f", epoch: "e1", revision: 4 }, edits: { doctor: { after_hours_phone: "671-555-0188" } } });
   // 069 back: it goes to the family's record, against the revision it was typed on.
   f.boot = { ...f.boot, ...familys(4) };
-  f.careContacts.mockReset().mockResolvedValue({ space_id: "f", revision: 5, shared: true, contacts: {} });
+  f.careContacts.mockReset().mockResolvedValue({ space_id: "f", epoch: "e1", revision: 5, shared: true, contacts: {} });
   await act(async () => render());
   await save();
   expect(f.careContacts.mock.calls[0][0]).toEqual({ space_id: "f", expected_epoch: "e1", expected_revision: 4, doctor: { after_hours_phone: "671-555-0188" } });
@@ -305,31 +307,47 @@ it("moves a draft typed for her own numbers the older way onto her own record at
   expect(f.careContacts.mock.calls[0][0]).toEqual({ space_id: null, expected_epoch: null, expected_revision: 3, doctor: { phone: "671-555-0111" } });
   expect(f.draft).toBeUndefined();
 });
-it("keeps a family draft when the family is gone, and never sends it to her own record", async () => {
+// #905: a family's numbers are only on this phone while she's an active parent there, so a draft for it goes once she isn't.
+const familyDraftGone = async () => {
+  expect(JSON.stringify(fields().map((field) => field.props.value))).not.toContain("671-555-0188");
+  await save();
+  expect(f.careContacts).not.toHaveBeenCalled();
+  expect(f.contacts).not.toHaveBeenCalled();
+  await act(async () => unmount());
+  expect(f.draft).toBeUndefined();
+};
+it("drops a family draft, unshown and unsent, once the family is gone", async () => {
   await open(familys(4));
   await type(3, "671-555-0188");
   await act(async () => unmount());
   // She left the family: bootstrap now names her own record.
   f.boot = { ...f.boot, care_contacts: { space_id: null, epoch: null, revision: 2, shared: false, contacts: {} }, spaces: [] };
   await act(async () => render());
-  await save();
-  expect(notice()).toContain("Can’t save the after-hours number right now");
-  expect(f.careContacts).not.toHaveBeenCalled();
-  expect(f.contacts).not.toHaveBeenCalled();
-  await act(async () => unmount());
-  expect(f.draft).toMatchObject({ to: { kind: "family", space_id: "f", epoch: "e1", revision: 4 } });
+  await familyDraftGone();
 });
-it("keeps a family draft when another family replaces it, and never sends it there", async () => {
+it("drops a family draft, unshown and unsent, once another family replaces it", async () => {
   await open(familys(4));
   await type(3, "671-555-0188");
   await act(async () => unmount());
   f.boot = { ...f.boot, care_contacts: { space_id: "g", epoch: "e9", revision: 4, shared: true, contacts: { doctor: sheih } }, spaces: [{ id: "g", kind: "family", role: "parent" }] };
   await act(async () => render());
-  await save();
-  expect(notice()).toContain("Can’t save the after-hours number right now");
-  expect(f.careContacts).not.toHaveBeenCalled();
+  await familyDraftGone();
+});
+it("drops a family draft once she's made a caregiver there, with the same family id", async () => {
+  await open(familys(4));
+  await type(3, "671-555-0188");
   await act(async () => unmount());
-  expect(f.draft).toMatchObject({ to: { kind: "family", space_id: "f", epoch: "e1", revision: 4 } });
+  f.boot = { ...f.boot, care_contacts: { space_id: null, epoch: null, revision: 0, shared: false, contacts: {} }, spaces: [{ id: "f", kind: "family", role: "caregiver" }] };
+  await act(async () => render());
+  await familyDraftGone();
+});
+it("can't write a family draft back from a mounted screen after she leaves", async () => {
+  await open(familys(4));
+  await type(3, "671-555-0188");
+  // While the screen is up, the phone hears she's left and drops the draft; the screen still holds it, and writes it as it goes.
+  f.boot = { ...f.boot, care_contacts: undefined, spaces: [] }; f.draft = undefined;
+  await act(async () => unmount());
+  expect(f.draft).toBeUndefined();
 });
 it("sends a family draft against the epoch it was typed on, so a record that started over (069 reverted and run again) turns it down", async () => {
   await open(familys(2));

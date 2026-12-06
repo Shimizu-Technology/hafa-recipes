@@ -99,6 +99,25 @@ it("offers where she plans to deliver as a call, a quiet line, or nothing, and n
   // Once, on the call sheet, whether or not one's timing.
   expect(calls().map((call) => call.props.line.contact.name)).toEqual(["GMH"]);
 });
+it("shows the people she chose for the call sheet, in her order, and nobody else", async () => {
+  const b = setup(), calls = () => renderer!.root.findAll((n) => String(n.type) === "CallContact").map((call) => call.props.line.contact.name);
+  const people = { entries: [
+    { id: "g", name: "Guam Memorial", phone: "671-555-0103", call: false, role: "delivery" as const },
+    { id: "c", name: "Dr. Sheih’s clinic", phone: "671-555-0100", note: "Not sure if it’s time", call: true },
+    { id: "s", name: "Dr. Sheih", phone: "671-555-0199", note: "Emergencies", call: true },
+  ], call_sheet: ["c", "s"] };
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, contacts: { delivery: { name: "Guam Memorial", phone: "671-555-0103" } },
+    care_contacts: { space_id: null, revision: 1, shared: false, people } } };
+  await mount();
+  expect(calls()).toEqual(["Dr. Sheih’s clinic", "Dr. Sheih"]);
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, care_contacts: { space_id: null, revision: 2, shared: false, people: { ...people, call_sheet: ["s", "c"] } } } };
+  await refresh();
+  expect(calls()).toEqual(["Dr. Sheih", "Dr. Sheih’s clinic"]);
+  // An older API has no list: where she plans to deliver, as before.
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, care_contacts: undefined } };
+  await refresh();
+  expect(calls()).toEqual(["Guam Memorial"]);
+});
 it("saves on Start and on Stop, as one record, with Undo, in a big target", async () => {
   setup();
   await mount();

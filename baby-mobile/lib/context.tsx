@@ -44,6 +44,7 @@ import {
   upgradedState,
   withKnownSpaces,
   withoutFamily,
+  withoutReturned,
   heldUntil,
   mutationRecordId,
   settledSplit,
@@ -91,6 +92,7 @@ import { nativePushDevice } from "./push-native";
 import { refreshDue, refreshUpcoming, sendDismissals } from "./reminder-due";
 import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
+import { purgeEndedFamilies } from "./contacts";
 import { accessKey, remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
 const webMemory = new Map<string, string>();
@@ -190,6 +192,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     [unreachable, setUnreachable] = useState(false),
     [changeTick, setChangeTick] = useState(0);
   const ref = useRef(state),
+    // The newest bootstrap merged, by when this client sent it (api.bootstrapOrder). A new client counts afresh.
+    mergedBootstrap = useRef<{ api?: BabyApi; order: number }>({ order: 0 }),
     vault = useRef<ReturnType<typeof createDeviceVault> | null>(null),
     serialized = useRef<Promise<unknown>>(Promise.resolve()),
     busy = useRef(false),
@@ -281,7 +285,17 @@ export function BabyProvider({ children }: PropsWithChildren) {
         return new Set([...localFileUris(ref.current)].filter((uri) => !keep.has(uri)));
       });
     }
+    // Merges wait on files and reminders before they write, so two can finish out of order: an answer to a bootstrap sent
+    // before the one this phone already merged is older, and isn't merged over it.
+    const order = api.bootstrapOrder?.(bootstrap) ?? 0;
+    let older = false;
     await commit((s) => {
+      // Nor over a family's removal that /changes applied after it was sent (api.fenceBootstraps).
+      if ((mergedBootstrap.current.api === api && order < mergedBootstrap.current.order) || (order > 0 && order <= (api.bootstrapFence?.() ?? 0))) {
+        older = true;
+        return s;
+      }
+      mergedBootstrap.current = { api, order };
       const fenced = fencedState(s, bootstrap),
         grew = familySpaces(bootstrap).some((space) => !familySpaces(s.bootstrap).some((known) => known.id === space.id)),
         // With no spaces listed the API has stopped saying, which isn't the same as this account being out of one.
@@ -289,16 +303,17 @@ export function BabyProvider({ children }: PropsWithChildren) {
         next = withKnownSpaces(grew ? draftsBeforeFamily(retryUnavailable(rejoined(left, bootstrap)), bootstrap)
           : promotedInFamily(s.bootstrap, bootstrap) ? rejoined(left, bootstrap, false) : left, bootstrap),
         familyBaby = bootstrap.children.find((child) => familySpaces(bootstrap).some((space) => space.id === child.space_id));
-      return upgradedState({
+      // Whatever this says she's no longer an active parent of, same family id or not (a parent made a caregiver), its contacts go.
+      return purgeEndedFamilies(withoutReturned(upgradedState({
         ...next,
         bootstrap,
         selectedChild: grew && familyBaby && !familySpaces(bootstrap).some((space) => space.id === bootstrap.children.find((child) => child.id === next.selectedChild)?.space_id)
           // Joining: what she logs next is for the family's baby. Her own stays, and queued work and drafts keep their destinations.
           ? familyBaby.id
           : bootstrap.children.some((child) => child.id === next.selectedChild) ? next.selectedChild : null,
-      });
+      }), bootstrap));
     }, lease);
-    if (!current() || closing.current || deleting.current) return false;
+    if (older || !current() || closing.current || deleting.current) return false;
     setReady(true);
     return true;
   }
@@ -401,7 +416,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (!current() || closing.current || deleting.current || AppState.currentState === "background") return;
         const held = ref.current.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
         let result: ReturnType<typeof applyChanges> | undefined;
-        await commit((s) => { result = applyChanges(s, answer, Crypto.randomUUID); return result.state; }, lease);
+        await commit((s) => {
+          result = applyChanges(s, answer, Crypto.randomUUID);
+          // A bootstrap sent before this removal can't bring the family back.
+          if (answer.removed_space_ids.length) api.fenceBootstraps?.();
+          return result.state;
+        }, lease);
         if (result?.changed && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
         if (!result?.more || JSON.stringify(result.state.changes) === JSON.stringify(held)) return;

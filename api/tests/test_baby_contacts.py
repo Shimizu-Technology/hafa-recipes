@@ -310,6 +310,11 @@ def care(seen):
 NOBODYS = {"space_id": None, "revision": 0, "shared": False, "contacts": {}}
 
 
+def but_people(body):
+    """A save's reply without the people to call, which test_baby_people_to_call.py checks."""
+    return {key: value for key, value in body.items() if key != "people"}
+
+
 async def profiles(baby_api):
     async with baby_api.sessions() as db:
         return {row.app_user_id: row.profile for row in await db.scalars(select(BabyMembership))}
@@ -328,7 +333,7 @@ async def test_a_number_kami_saves_is_on_leons_phone_and_in_nobodys_profile(baby
     saved = await change(baby_api, kami, 0, family, doctor=SHEIH, delivery=DELIVERY)
     assert saved.status_code == 200, saved.text
     epoch = str((await family_row(baby_api, family)).contacts_epoch)
-    assert saved.json() == {"space_id": str(family), "epoch": epoch, "revision": 1, "shared": True, "contacts": {"doctor": SHEIH, "delivery": DELIVERY}}
+    assert but_people(saved.json()) == {"space_id": str(family), "epoch": epoch, "revision": 1, "shared": True, "contacts": {"doctor": SHEIH, "delivery": DELIVERY}}
     leon = await state(baby_api)
     assert leon["care_contacts"] == saved.json()
     for client in ("3", "2", None):
@@ -346,7 +351,7 @@ async def test_two_phones_saving_from_the_same_read_lose_nothing(baby_api, famil
     assert (await change(baby_api, kami, 1, family, doctor={"phone": "671-555-0111"})).json()["revision"] == 2
     stale = await change(baby_api, leon, 1, family, doctor={"after_hours_phone": "671-555-0199"})
     assert stale.status_code == 409
-    assert stale.json()["detail"] == {"code": "contacts_changed", "space_id": str(family), "epoch": str((await family_row(baby_api, family)).contacts_epoch),
+    assert but_people(stale.json()["detail"]) == {"code": "contacts_changed", "space_id": str(family), "epoch": str((await family_row(baby_api, family)).contacts_epoch),
                                       "revision": 2, "shared": True,
                                       "contacts": {"doctor": {"name": "Dr. Sheih", "phone": "671-555-0111"}}}
     assert (await family_row(baby_api, family)).contacts_revision == 2, "nothing of his was applied"
@@ -679,7 +684,7 @@ async def test_a_draft_from_before_a_069_revert_cant_match_the_revision_it_had_o
     assert row.contacts_revision == 2 and str(row.contacts_epoch) != draft["epoch"]
     stale = await change(baby_api, leon, 2, family, epoch=draft["epoch"], doctor={"after_hours_phone": "671-555-0199"})
     assert stale.status_code == 409
-    assert stale.json()["detail"] == {"code": "contacts_changed", "space_id": str(family), "epoch": str(row.contacts_epoch), "revision": 2,
+    assert but_people(stale.json()["detail"]) == {"code": "contacts_changed", "space_id": str(family), "epoch": str(row.contacts_epoch), "revision": 2,
                                       "shared": True, "contacts": row.contacts}
     assert await family_row(baby_api, family) == row, "nothing of the old draft was applied"
 
@@ -761,7 +766,7 @@ async def test_her_own_contacts_save_field_by_field_against_a_revision(baby_api)
     c = baby_api.client
     first = (await c.post("/api/v1/baby/bootstrap", headers=shared.GEN)).json()
     assert care(first) == NOBODYS
-    assert (await change(baby_api, shared.GEN, 0, doctor=SHEIH)).json() == {"space_id": None, "epoch": None, "revision": 1, "shared": False, "contacts": {"doctor": SHEIH}}
+    assert but_people((await change(baby_api, shared.GEN, 0, doctor=SHEIH)).json()) == {"space_id": None, "epoch": None, "revision": 1, "shared": False, "contacts": {"doctor": SHEIH}}
     assert (await change(baby_api, shared.GEN, 0, doctor={"name": "x"})).status_code == 409
     # The older save keeps the after-hours number and moves the revision on; a profile save keeps both.
     assert (await c.patch(CONTACTS, headers=shared.GEN, json={"doctor": {"name": "Dr. S", "phone": "671-555-0100"}})).json() == {"doctor": {**SHEIH, "name": "Dr. S"}}
