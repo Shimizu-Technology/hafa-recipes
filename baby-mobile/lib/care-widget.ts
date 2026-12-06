@@ -61,7 +61,7 @@ interface Saved {
   failed?: CareBinding & { owner: string; attempts: number; retry_after: string };
 }
 type CareNative = Pick<typeof Native, "nativeCareAvailable" | "careSessionState" | "configureCareSession" | "publishCareSnapshot"
-  | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession">;
+  | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession" | "evictForeignCare">;
 
 const sameBinding = (a?: Partial<CareBinding> | null, b?: Partial<CareBinding> | null) =>
   !!a && !!b && a.space_id === b.space_id && a.child_id === b.child_id && a.generation === b.generation;
@@ -228,8 +228,26 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     }
   }
 
-  async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date) {
-    const started = epoch, live = () => !retired && epoch === started && alive();
+  /**
+   * Another account's widget state on this phone (a sign-in as someone else without a sign-out): its session, snapshot,
+   * token and taps go before anything else, and this installation's credential is revoked as this account. `owner`'s own
+   * state is left as it is, so signing back in as the same person keeps everything.
+   */
+  async function adopt(owner: string) {
+    if (!native.nativeCareAvailable || retired || !owner) return;
+    let evicted = false;
+    try { evicted = native.evictForeignCare(owner); } catch { return; }
+    // The API revokes by installation for the signed-in person only; the other account's token is gone from this phone
+    // and expires on its own (its own sign-out or account deletion revokes it on the server).
+    if (evicted) await env.revoke(await installation()).catch(() => undefined);
+  }
+
+  async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null, started: number) {
+    const live = () => !retired && epoch === started && alive();
+    // Before any early return: nothing of another account's survives a sync by this one, however that sync ends.
+    if (!live()) return;
+    await adopt(owner);
+    if (!confirmedAt || !live()) return;
     const bootstrap = state.bootstrap;
     // Unknown is never loss: with no confirmed spaces (#923's rule), nothing is purged, issued or published.
     if (!native.nativeCareAvailable || retired || !bootstrap || !owner || !accessConfirmed(bootstrap)) return;
@@ -244,7 +262,7 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     if (previous && !sameBinding(previous, binding) && careSpaceLive(bootstrap, previous.space_id, previous.generation)
       && bootstrap.children.some((child) => child.id === previous.child_id)) {
       const waiting = () => (native.pendingCareTaps(owner) ?? []).some((tap) => sameBinding(tap, previous));
-      if (waiting()) await native.flushCareTaps().catch(() => null);
+      if (waiting()) await native.flushCareTaps(owner).catch(() => null);
       if (waiting() || !live()) return;
     }
     const now = clock(), saved = await readSaved(),
@@ -345,10 +363,11 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       // The API revokes by installation only, so a late DELETE landing after a newer token's POST would revoke that one.
       // It goes into the publish chain, so the next token request waits for it; and it's skipped if a newer token was
       // written or asked for meanwhile (that renewal rotated the old secret already).
-      if (late) {
-        const lateRevoke = pending!.then(() => undefined, () => undefined).then(() => (configured === written && !issuing ? revoke() : undefined));
-        chain = chain.catch(() => undefined).then(() => lateRevoke);
-      }
+      if (late) chain = chain.catch(() => undefined).then(async () => {
+        await pending!.then(() => undefined, () => undefined);
+        // Checked when its turn comes, after every publish queued before it.
+        if (configured === written && !issuing) await revoke();
+      });
     }
     if (failure) throw failure;
   }
@@ -360,8 +379,9 @@ export function createCareWidget(env: CareWidgetEnvironment) {
      * a loss, and a cached state isn't proof of access, so the snapshot ages until the widget says "Open Håfa Baby".
      */
     publish(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null) {
-      if (!confirmedAt) return Promise.resolve();
-      const next = chain.catch(() => undefined).then(() => reconcile(state, rows, owner, alive, confirmedAt));
+      // Taken now, not when its turn comes: a publish queued before an erase writes nothing after it.
+      const at = epoch;
+      const next = chain.catch(() => undefined).then(() => reconcile(state, rows, owner, alive, confirmedAt, at));
       chain = next;
       return next.catch(() => undefined);
     },
@@ -369,10 +389,11 @@ export function createCareWidget(env: CareWidgetEnvironment) {
      * On becoming active, before the app's own sync, so the synced rows include what the extension sent. Offline, the sync
      * doesn't wait on it at all; the app flushes again when it's back online.
      */
-    flush: (online = true) => {
-      if (!native.nativeCareAvailable || retired || !online) return Promise.resolve(null);
+    flush: (online: boolean, owner: string) => {
+      // Only the signed-in account's session sends (checked natively under the lock too).
+      if (!native.nativeCareAvailable || retired || !online || !owner) return Promise.resolve(null);
       let timer: ReturnType<typeof setTimeout> | undefined;
-      return Promise.race([native.flushCareTaps().catch(() => null), new Promise<null>((done) => { timer = setTimeout(() => done(null), flushWait); })])
+      return Promise.race([native.flushCareTaps(owner).catch(() => null), new Promise<null>((done) => { timer = setTimeout(() => done(null), flushWait); })])
         .finally(() => clearTimeout(timer));
     },
     /**
@@ -381,6 +402,12 @@ export function createCareWidget(env: CareWidgetEnvironment) {
      * `issueWait`) before revoking, so the API never issues a token after it heard the revocation; one that takes longer is
      * revoked again once it answers.
      */
+    /** As soon as the signed-in account is known (opening, offline too): another account's widget state goes. */
+    adopt: (owner: string) => {
+      const next = chain.catch(() => undefined).then(() => adopt(owner));
+      chain = next;
+      return next.catch(() => undefined);
+    },
     async clear() {
       retired = true;
       if (!native.nativeCareAvailable) return;

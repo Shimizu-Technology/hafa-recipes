@@ -49,6 +49,15 @@ it("lists this account's unsent widget taps and discards one after she confirms"
   expect(notices()).not.toContain("Håfa Baby couldn’t discard this widget tap. Try again.");
 });
 
+it("tells the screen after a discard, so Sync's all-clear can show once the last tap goes", async () => {
+  scope.taps = [tap("last")];
+  const changed = vi.fn();
+  await act(async () => { view = create(<WidgetTaps onChange={changed} />); });
+  await discardFirst();
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(view!.toJSON()).toBeNull();
+});
+
 it("keeps the tap and says so when the discard can't be written", async () => {
   scope.taps = [tap("one")];
   scope.fail = true;

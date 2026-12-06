@@ -91,7 +91,20 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
       return true;
     }),
     pendingCareTaps: vi.fn((owner: string): PendingCareTap[] | null => (store.unreadable ? null : store.taps.filter((tap) => tap.owner === owner))),
-    flushCareTaps: vi.fn(async () => { calls.push("flush"); return null; }),
+    flushCareTaps: vi.fn(async (_owner: string) => { calls.push("flush"); return null; }),
+    // As the Swift store: another account's session, queue and taps go; this account's stay.
+    evictForeignCare: vi.fn((owner: string) => {
+      let evicted = false;
+      const held = identity();
+      if (held && held.owner !== owner) {
+        store.session = null; store.snapshot = null; store.token = null; store.queue = null;
+        evicted = true;
+      }
+      const mine = store.taps.filter((tap) => tap.owner === owner);
+      if (mine.length !== store.taps.length) { store.taps = mine; evicted = true; }
+      if (evicted) calls.push(`evict for ${owner}`);
+      return evicted;
+    }),
     purgeCareSpace: vi.fn((space: string, keep: number | undefined, owner: string) => {
       calls.push(`purge ${space} ${keep ?? "-"}`);
       const before = store.taps.length;
@@ -308,6 +321,85 @@ describe("an offline phone while its token isn't working", () => {
     await widget.publish(state(), [...rows, row("x", "diaper", "2026-12-06T03:11:40Z", { type: "wet" })], "leon", alive, now);
     expect(issue).toHaveBeenCalledTimes(2);
     expect(JSON.parse(secrets.get(tokenKey)!).failed).toBeUndefined();
+  });
+});
+
+describe("a sign-in as someone else (signInAgain)", () => {
+  const leonsPhone = () => fakeNative({ session: liveSession(binding), taps: [tap("leon-1"), tap("leon-2")] });
+  it("never lets the new account flush, see or keep the previous account's taps and session", async () => {
+    const { native, store, calls } = leonsPhone();
+    const kami = fixture(native, { account: "account-kami" });
+    await kami.widget.adopt("kami");
+    await kami.widget.flush(true, "kami");
+    // Kami's flush is hers only (the native claim checks the owner under the lock), and Leon's taps are gone first.
+    expect(native.flushCareTaps).toHaveBeenCalledWith("kami");
+    expect(calls.indexOf("evict for kami")).toBeLessThan(calls.indexOf("flush"));
+    expect(store.taps).toEqual([]);
+    expect(store.session).toBeNull();
+    expect(native.pendingCareTaps("kami")).toEqual([]);
+    expect(kami.revoke).toHaveBeenCalledWith("install-1");
+  });
+  it.each([
+    ["has no baby", state({ children: [] })],
+    ["has an inactive account", state({ active: false, spaces: undefined })],
+  ])("clears the previous account's snapshot and token when the new one %s", async (_case, signedIn) => {
+    const { native, store } = leonsPhone();
+    const kami = fixture(native, { account: "account-kami" });
+    await kami.widget.publish(signedIn, rows, "kami", alive, now);
+    expect(store.session).toBeNull();
+    expect(store.snapshot).toBeNull();
+    expect(store.taps).toEqual([]);
+    expect(kami.revoke).toHaveBeenCalled();
+  });
+  it("clears it on a sync that couldn't reach the API too (offline: no confirmed bootstrap)", async () => {
+    const { native, store } = leonsPhone();
+    const kami = fixture(native, { account: "account-kami" });
+    await kami.widget.publish(state(), rows, "kami", alive, null);
+    expect(store.session).toBeNull();
+    expect(store.taps).toEqual([]);
+    expect(kami.issue).not.toHaveBeenCalled();
+  });
+  it("keeps everything when the same person signs back in", async () => {
+    const { native, store } = leonsPhone();
+    const leon = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)) });
+    await leon.widget.adopt("leon");
+    await leon.widget.publish(state(), rows, "leon", alive, null);
+    expect(native.evictForeignCare).toHaveBeenCalledWith("leon");
+    expect(store.taps.map((one) => one.id)).toEqual(["leon-1", "leon-2"]);
+    expect(store.session).toMatchObject({ owner: "leon" });
+    expect(leon.revoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("erasing while publishes are queued", () => {
+  it("drops a publish queued before the erase, and doesn't revoke a token issued after it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { native } = fakeNative();
+      const answers: ((value: IssuedCareToken) => void)[] = [];
+      const { widget, issue, revoke } = fixture(native, { issue: () => new Promise((resolve) => { answers.push(resolve); }) });
+      void widget.publish(state(), rows, "leon", alive, now);
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
+      // #2 is queued behind #1 with the pre-erase state.
+      const second = widget.publish(state(), rows, "leon", alive, now);
+      const erasing = widget.erase();
+      // She starts again before the old request answers: #3 is queued after the erase.
+      const third = widget.publish(state({}, "own"), rows, "leon", alive, now);
+      await vi.advanceTimersByTimeAsync(5000);
+      await erasing;
+      expect(revoke).toHaveBeenCalledTimes(1);
+      answers[0](issued(binding));
+      await second;
+      // #2 asked for nothing: it was queued before the erase.
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      expect(issue.mock.calls.map((call) => call[1].child_id)).toEqual(["baby", "own"]);
+      answers[1](issued({ space_id: "personal", child_id: "own", generation: 1 }));
+      await third;
+      await vi.advanceTimersByTimeAsync(10);
+      // The late revocation saw the new token when its turn came, and was skipped.
+      expect(native.configureCareSession).toHaveBeenCalledTimes(1);
+      expect(revoke).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
   });
 });
 
@@ -743,15 +835,15 @@ describe("signing out", () => {
     const { native } = fakeNative();
     native.flushCareTaps.mockImplementation(() => new Promise(() => {}));
     const { widget } = fixture(native);
-    await expect(widget.flush(false)).resolves.toBeNull();
+    await expect(widget.flush(false, "leon")).resolves.toBeNull();
     expect(native.flushCareTaps).not.toHaveBeenCalled();
   });
   it("flushes only while signed in", async () => {
     const { native } = fakeNative();
     const { widget } = fixture(native);
-    await widget.flush();
+    await widget.flush(true, "leon");
     await widget.clear();
-    await widget.flush();
+    await widget.flush(true, "leon");
     expect(native.flushCareTaps).toHaveBeenCalledTimes(1);
   });
   it("lets the app's sync go ahead after 5 seconds when a flush is slow", async () => {
@@ -760,7 +852,7 @@ describe("signing out", () => {
       const { native } = fakeNative();
       native.flushCareTaps.mockImplementation(() => new Promise(() => {}));
       const { widget } = fixture(native);
-      const waiting = widget.flush();
+      const waiting = widget.flush(true, "leon");
       await vi.advanceTimersByTimeAsync(5000);
       await expect(waiting).resolves.toBeNull();
     } finally { vi.useRealTimers(); }

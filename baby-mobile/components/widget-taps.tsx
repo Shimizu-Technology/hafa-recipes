@@ -9,7 +9,8 @@ import { Button, Card, Copy, Notice, Section } from "./ui";
  * Taps from the widgets or the Lock Screen the API hasn't confirmed yet. The widget extension sends them, not the app's
  * outbox, so they're read from the App Group each time this shows, and after each sync.
  */
-export function WidgetTaps() {
+/** `onChange` runs after a discard, so a screen that counts taps (Sync's all-clear) renders again. */
+export function WidgetTaps({ onChange }: { onChange?: () => void } = {}) {
   const b = useBaby(), read = () => Care.pendingCareTaps(b.owner),
     [rows, setRows] = useState<Care.PendingCareTap[] | null>(read), [error, setError] = useState("");
   useEffect(() => {
@@ -28,6 +29,7 @@ export function WidgetTaps() {
         setError("Håfa Baby couldn’t discard this widget tap. Try again.");
       }
       setRows(read());
+      onChange?.();
     } },
   ]);
   if (rows === null) return <Section title="Widget taps">

@@ -477,6 +477,12 @@ final class BabyCareStore: @unchecked Sendable {
 
   private func readState() throws -> BabyCareState { try read(BabyCareState.self, BabyCareShared.stateFile, empty: BabyCareState()) }
   private func readPending() throws -> [BabyCarePendingTap] { try read([BabyCarePendingTap].self, BabyCareShared.pendingFile, empty: []) }
+  /// For counting what she'd lose: a queue file that's there but can't be read or decoded throws, never reads as empty.
+  private func readPendingStrictly() throws -> [BabyCarePendingTap] {
+    let url = try directory().appendingPathComponent(BabyCareShared.pendingFile)
+    guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+    return try decoder.decode([BabyCarePendingTap].self, from: Data(contentsOf: url))
+  }
   private func writePending(_ pending: [BabyCarePendingTap]) throws {
     if pending.isEmpty { try remove(BabyCareShared.pendingFile) } else { try write(pending, BabyCareShared.pendingFile) }
   }
@@ -489,6 +495,37 @@ final class BabyCareStore: @unchecked Sendable {
 
   func state() throws -> BabyCareState { try withFileLock { try readState() } }
   /// The session and its own token, read together.
+  /// The state and whether its own token is here, read under one lock, for the app's session check.
+  func status() throws -> (BabyCareState, Bool) {
+    try withFileLock { (try readState(), try readSession() != nil) }
+  }
+
+  /// Sign-in as someone else without a sign-out (`signInAgain`): any session, queue or tap that isn't `owner`'s goes, so
+  /// the new account can never send, see or keep using them. `owner`'s own state is untouched. True if anything went.
+  @discardableResult
+  func evictForeign(owner: String) throws -> Bool {
+    try withFileLock {
+      var evicted = false
+      let state = try readState()
+      if let held = (state.session?.identity ?? state.queueIdentity)?.owner, held != owner {
+        try tokens.delete()
+        try remove(BabyCareShared.stateFile)
+        evicted = true
+      } else if state.session == nil && state.queueIdentity == nil && (state.snapshot != nil || tokens.read() != nil) {
+        // A snapshot or token that says nothing about whose it is can't be this account's.
+        try tokens.delete()
+        try remove(BabyCareShared.stateFile)
+        evicted = true
+      }
+      let pending = try readPending(), mine = pending.filter { $0.identity.owner == owner }
+      if mine.count != pending.count {
+        try writePending(mine)
+        evicted = true
+      }
+      return evicted
+    }
+  }
+
   func currentSession() throws -> (BabyCareSession, String)? {
     try withFileLock { try readSession().map { ($0.1, $0.2) } }
   }
@@ -547,7 +584,8 @@ final class BabyCareStore: @unchecked Sendable {
       session.showChildName = snapshot.showChildName
       state.session = session
       state.snapshot = snapshot
-      state.lastError = nil
+      // A refusal's message stays until a new token clears the refusal.
+      if !state.requiresReconnect { state.lastError = nil }
       try write(state, BabyCareShared.stateFile)
     }
   }
@@ -645,13 +683,15 @@ final class BabyCareStore: @unchecked Sendable {
 
   /// The oldest tap for this session's binding, in order: while it's in flight with another sender, nothing after it
   /// goes, so a switch never overtakes the start it follows. A tap from another session is dropped, never sent.
-  func claimNext(claim: String, now clock: @autoclosure () -> BabyCareInstant) throws -> Claim {
+  /// `owner`, from the app: only that account's session sends, checked under the lock. Nil is the extension, which sends
+  /// for whichever session is configured.
+  func claimNext(claim: String, now clock: @autoclosure () -> BabyCareInstant, owner: String? = nil) throws -> Claim {
     try withFileLock {
       // Read under the lock, so no claim made while this sender waited for it is newer than its clock.
       let now = clock()
       var pending = try readPending()
       let state = try readState()
-      guard let session = state.session else { return .idle }
+      guard let session = state.session, owner == nil || session.identity.owner == owner else { return .idle }
       let mine = pending.filter { $0.identity == session.identity }
       if mine.count != pending.count {
         pending = mine
@@ -807,7 +847,7 @@ final class BabyCareStore: @unchecked Sendable {
   /// `owner`'s queued taps, and nobody else's: after a sign-in as someone else, the previous account's taps never show or
   /// count. Throws when the queue can't be read, so a caller never takes "couldn't check" for "none".
   func pending(owner: String) throws -> [BabyCarePendingTap] {
-    try withFileLock { try readPending().filter { $0.identity.owner == owner } }
+    try withFileLock { try readPendingStrictly().filter { $0.identity.owner == owner } }
   }
 
   /// Taps `owner` chose to discard. Returns how many went.
@@ -895,12 +935,12 @@ actor BabyCareSyncClient {
 
   /// The session's taps, oldest first, until one can't be sent. Each has one sender at a time, across the app and the
   /// extension, because each send starts with a claim made under the file lock, which also hands over the token to use.
-  func flushPending() async -> BabyCareFlushResult {
+  func flushPending(owner: String? = nil) async -> BabyCareFlushResult {
     var result = BabyCareFlushResult()
     let claim = UUID().uuidString
     let encoder = JSONEncoder()
     for _ in 0..<50 {
-      let next = (try? store.claimNext(claim: claim, now: now())) ?? .idle
+      let next = (try? store.claimNext(claim: claim, now: now(), owner: owner)) ?? .idle
       guard case .tap(let tap, let session, let token) = next else {
         if case .noToken = next { result.reconnect = true }
         break
