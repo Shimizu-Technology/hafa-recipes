@@ -2,8 +2,9 @@ import * as Crypto from "expo-crypto";
 import type { useBaby } from "./context";
 import type { BabyRecord, Child, DeviceState, Kind, Mutation, RecordData, RecordWrite, SessionAction } from "./models";
 import { kindName } from "./models";
-import { newestFirst } from "./feed-reducer";
-import { addMutation, heldAsBefore, heldUntil, pendingRecords, withoutBirth, withoutChain, withoutEnd, withoutQueued } from "./outbox";
+import { instant, newestFirst } from "./feed-reducer";
+import { addMutation, heldAsBefore, heldUntil, pendingRecords, same, undoable, withoutBirth, withoutChain, withoutEnd, withoutQueued } from "./outbox";
+import { withTimerEnd } from "./contractions";
 import { isCare } from "./care-format";
 import { moreKinds } from "./trackers";
 
@@ -261,6 +262,65 @@ export async function setTracking(b: Account, child: Child, changes: Record<stri
     return addMutation(state, { id: Crypto.randomUUID(), generation: state.bootstrap!.generation, type: "child_tracking", child_id: child.id, tracking: changes, previous });
   });
   void b.sync();
+}
+
+/**
+ * A stopped contraction's new end, from Edit: one action that names the end it replaces (`base`, as the draft saw it), so
+ * an end the other phone set first is refused rather than overwritten (`set_end`). It goes from one end to the next in one commit,
+ * never open between. Held on this phone as long as its Undo shows. Null if there's no stopped end to replace.
+ */
+export function setEndChange(state: DeviceState, recordId: string, at: string, base: string | null, id: string, hold: number): Mutation | null {
+  const row = pendingRecords(state).find((one) => one.id === recordId);
+  if (row?.kind !== "contraction" || !row.data.session_actions?.length || !row.data.end_at) return null;
+  return { id, generation: state.bootstrap!.generation, type: "session_action", record_id: recordId,
+    action: { id, action: "set_end", at, base }, hold_until: new Date(Date.now() + hold).toISOString() };
+}
+/** Whether Edit's save of a timed contraction changes anything but its end, which is its end action's to say. */
+export function changesMoreThanEnd(save: Extract<Mutation, { type: "save" }>, row: BabyRecord) {
+  const rest = ({ end_at: _, end_set: __, session_actions: ___, ...data }: RecordData) => JSON.parse(JSON.stringify(data)) as RecordData,
+    record = save.record;
+  return !!save.files.length || record.title !== row.title || record.body !== row.body || (record.child_id ?? null) !== (row.child_id ?? null)
+    || instant(record.occurred_at) !== instant(row.occurred_at) || (!!save.space_id && save.space_id !== row.space_id) || !same(rest(record.data), rest(row.data));
+}
+/**
+ * Edit's write for a timed contraction whose end she changed. The new end goes first, held while its Undo shows. If that's
+ * all she changed, it goes alone: one change, once. Otherwise the save follows it, built on it so its revision follows when
+ * the end lands, and queued behind it, so it can't go inside Undo's window and a refusal of it can't strand the end. Undo
+ * takes both. The state as it was if this phone may no longer write there.
+ */
+export function withNewEnd(state: DeviceState, save: Extract<Mutation, { type: "save" }>, end: { id: string; at: string; base: string | null; hold: number }) {
+  const row = pendingRecords(state).find((one) => one.id === save.record.id),
+    ending = row && setEndChange(state, row.id, end.at, end.base, end.id, end.hold);
+  if (!ending) return addMutation(state, save);
+  const ended = addMutation(state, ending);
+  if (ended === state || !changesMoreThanEnd(save, row)) return ended;
+  // It carries the end as this phone has it now, so it doesn't put the old one back over the new one here.
+  const now = pendingRecords(ended).find((one) => one.id === row.id);
+  return addMutation(ended, { ...save, base: { after: [...(save.base?.after ?? []), end.id] }, record: { ...save.record, data: withTimerEnd(save.record.data, now) } });
+}
+export const endAlreadySaved = "This end was already saved. Change it again in Edit.";
+const heldEnd = (m: Mutation, recordId?: string) => m.type === "session_action" && m.action.action === "set_end" && (!recordId || m.record_id === recordId) && undoable(m);
+/** Undo of a new end, and of the save that came with it: taken off this phone while still held there, so the other phone never sees them. */
+export async function undoSetEnd(b: Pick<Account, "commit">, id: string) {
+  let taken = false;
+  await b.commit((state) => {
+    const queued = state.outbox.find((m) => m.id === id);
+    taken = !!queued && heldEnd(queued);
+    // The save that came with it was built on it and waits behind it, so it hasn't gone either.
+    const along = state.outbox.filter((m) => m.type === "save" && !!m.base?.after.includes(id)).map((m) => m.id);
+    return taken ? withoutQueued(state, [id, ...along]) : state;
+  });
+  if (!taken) throw Error(endAlreadySaved);
+}
+/**
+ * Edit opened on a contraction whose new end is still held: it goes now, so what she edits next is built on an end the API
+ * will have, never on one an Undo could still take back. True if one was held.
+ */
+export async function releaseEnd(b: Pick<Account, "commit" | "state" | "sync"> & { latest?: () => DeviceState }, recordId: string) {
+  if (!(b.latest?.() ?? b.state).outbox.some((m) => heldEnd(m, recordId))) return false;
+  await b.commit((state) => ({ ...state, outbox: state.outbox.map((m) => (heldEnd(m, recordId) ? { ...m, hold_until: new Date().toISOString() } : m)) }));
+  void b.sync();
+  return true;
 }
 
 /** One tap, take-back or stop, kept on this phone and replayed by its own id until the API has it. Returns its id. */

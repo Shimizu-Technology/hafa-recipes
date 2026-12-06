@@ -39,3 +39,29 @@ describe("a session's taps and stops", () => {
     expect(taps.map((tap) => tap.id)).toEqual(["a", "b"]);
   });
 });
+
+describe("a stopped contraction's new end (set_end)", () => {
+  const contraction = optimisticRecord({ id: "c", kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: at(0), data: {} }),
+    stopped = withSessionAction(contraction, action("stop", "finish", 5)),
+    setEnd = (id: string, minute: number, base: string | null = null): SessionAction => ({ id, action: "set_end", at: at(minute), base });
+  it("stands over every stop whatever order they arrive in, as the API's reduce_session does", () => {
+    const stops = [action("stop", "finish", 5), action("other", "finish", 4), action("back", "undo", 6, "stop")];
+    for (const order of permutations(stops)) expect(reduceSession(order, { id: "e", at: at(7) }).end_at).toBe(at(7));
+  });
+  it("goes from one end straight to the next, beside the stops, so they keep their cap and it's never open", () => {
+    const changed = withSessionAction(stopped, setEnd("e1", 7));
+    expect(changed.data).toMatchObject({ end_at: at(7), end_set: { id: "e1", at: at(7), base: null }, session_actions: stopped.data.session_actions });
+    expect(withSessionAction(changed, setEnd("e1", 7))).toBe(changed);
+    // A late stop or take-back from the other phone leaves the end she chose.
+    expect(withSessionAction(changed, action("late", "finish", 3)).data.end_at).toBe(at(7));
+    expect(withSessionAction(changed, action("back", "undo", 8, "stop")).data.end_at).toBe(at(7));
+  });
+  it("keeps what each replaced, so a retry of an earlier one after a later one is applied once", () => {
+    const first = withSessionAction(stopped, setEnd("e1", 7)), second = withSessionAction(first, setEnd("e2", 6, "e1"));
+    expect(second.data.end_set).toMatchObject({ id: "e2", base: "e1", earlier: [{ id: "e1", at: at(7), base: null }] });
+    expect(withSessionAction(second, setEnd("e1", 7))).toBe(second);
+    let chain = second;
+    for (let n = 3; n < 30; n++) chain = withSessionAction(chain, setEnd(`e${n}`, 8, chain.data.end_set!.id));
+    expect(chain.data.end_set!.earlier).toHaveLength(20);
+  });
+});

@@ -24,8 +24,8 @@ export function rebase(row: Mutation, saved: BabyRecord): Mutation {
   // A contraction the timer touched keeps the saved start, stops and end: a replayed start could move its end, and the
   // queued copy is what the editor reads next, so it must show the times locked too (startLocked).
   if (row.record.kind === "contraction" && startLocked(saved)) {
-    const { session_actions, end_at } = saved.data;
-    return { ...retryMutation(row), record: { ...row.record, revision, occurred_at: saved.occurred_at, data: { ...row.record.data, session_actions, end_at } } };
+    const { session_actions, end_at, end_set } = saved.data, { end_set: _, ...data } = row.record.data;
+    return { ...retryMutation(row), record: { ...row.record, revision, occurred_at: saved.occurred_at, data: { ...data, session_actions, end_at, ...(end_set ? { end_set } : {}) } } };
   }
   return { ...retryMutation(row), record: { ...row.record, revision } };
 }
@@ -136,7 +136,7 @@ export default function Sync() {
                   : m.type === "feed_action"
                   ? "Feeding update"
                   : m.type === "session_action"
-                  ? "Timer update"
+                  ? m.action.action === "set_end" ? "Contraction end" : "Timer update"
                   : m.type === "child_birth"
                   ? "Birth date"
                   : m.type === "child_tracking"

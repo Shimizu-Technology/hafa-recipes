@@ -226,6 +226,18 @@ async def test_a_contraction_stop_is_idempotent_and_the_token_users(care):
         assert row.revision == 2 and row.data["session_actions"][0]["id"] == stop["action_id"]
 
 
+async def test_a_widget_can_stop_a_contraction_but_never_change_its_end(care):
+    started = await care.app_save(app_record(care.child["id"], "contraction", {}, occurred_at=at(3)))
+    stop = {"action_id": str(uuid4()), "action": "finish", "at": at(1)}
+    assert (await care.tap(started.json()["id"], "session-action", stop)).status_code == 200
+    change = {"action_id": str(uuid4()), "action": "set_end", "at": at(2)}
+    assert (await care.tap(started.json()["id"], "session-action", change)).status_code == 422
+    # The app's own session can, in the same family.
+    changed = await care.app_tap(started.json()["id"], "session-action", change)
+    assert changed.status_code == 200, changed.text
+    assert instant(changed.json()["data"]["end_at"]) == instant(change["at"])
+
+
 async def test_taps_reach_only_the_bound_child_in_the_bound_space(care):
     sibling = await care.api.client.post(API + "/children", headers=records.headers(care.family), json={"name": "Two"})
     elsewhere = await care.app_save(app_record(sibling.json()["id"], "feeding", feed()["data"]))

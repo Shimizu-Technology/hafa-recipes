@@ -41,3 +41,9 @@ def with_session(kind, data, occurred_at):
         "end_at": end,
         **({"count": result["count"]} if kind == "kick_session" else {}),
     }
+
+
+def known_end(data, identifier):
+    """This set end as it went in, whether it stands or a later one replaced it, or None."""
+    end_set = data.get("end_set") or {}
+    return next((item for item in (end_set, *end_set.get("earlier", ())) if item.get("id") == identifier), None)

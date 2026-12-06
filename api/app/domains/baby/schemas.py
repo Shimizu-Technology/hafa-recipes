@@ -866,6 +866,21 @@ class EndSet(EarlierEnd):
     earlier: list[EarlierEnd] = Field(default_factory=list, max_length=END_SET_EARLIER, exclude_if=lambda value: not value)
 
 
+class SetEndRequest(DomainModel):
+    """A stopped contraction's new end, in one commit. Only from the app's own session, never from a widget."""
+
+    id: UUID = Field(validation_alias="action_id")
+    action: Literal["set_end"]
+    at: AwareDatetime
+    base: UUID | None = None
+
+    @model_validator(mode="after")
+    def not_far_ahead(self):
+        if self.at > datetime.now(UTC) + timedelta(days=1):
+            raise ValueError("Check this phone's date and time")
+        return self
+
+
 class ContractionData(DomainModel):
     end_at: AwareDatetime | None = None
     session_actions: list[SessionAction] = Field(

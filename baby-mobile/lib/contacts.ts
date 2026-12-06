@@ -158,8 +158,15 @@ export const mayHold = (bootstrap: Partial<Pick<Bootstrap, "spaces" | "active">>
     && (generation === undefined || one.generation === generation)));
 /** Where the row a change carries lives. An End carries the whole sleep it was made from. */
 const rowSpace = (record: object) => ("space_id" in record ? record.space_id as string | undefined : undefined);
-/** A queued change on a log that's held on this phone with a copy of it: a delete or "Still delete?", a sleep's End, a new log held while Undo shows, or an edit to a log that's gone (`gone`). */
-const pendingOn = (m: Mutation): m is Extract<Mutation, { type: "delete" | "save" }> => m.type === "delete" || (m.type === "save" && (!!m.sleep_end || !!m.gone || !!m.held_create));
+/**
+ * A queued change on a log that's held on this phone with a copy of it: a delete or "Still delete?", a sleep's End, a new
+ * log held while Undo shows, or an edit to a log that's gone (`gone`). Or a contraction's new end: it can't go to a family
+ * she's no longer in, and is never kept as Not sent to resend on a base that's since moved.
+ */
+const pendingOn = (m: Mutation): m is Extract<Mutation, { type: "delete" | "save" | "session_action" }> =>
+  m.type === "delete" || (m.type === "save" && (!!m.sleep_end || !!m.gone || !!m.held_create)) || (m.type === "session_action" && m.action.action === "set_end");
+/** The row a pending change is on, and the copy of it that it carries, if any. */
+const pendingRow = (m: Extract<Mutation, { type: "delete" | "save" | "session_action" }>) => (m.type === "session_action" ? { id: m.record_id } : m.record);
 /**
  * A family's pending deletes, "Still delete?" questions, sleep Ends, held new logs and edits to gone logs, wherever they were first scoped: none of them
  * outlasts her place in that family, and an End's copy of the sleep (the other parent's note included) goes with it,
@@ -170,7 +177,7 @@ export function purgeFamilyPending(state: DeviceState, space: string): DeviceSta
   const theirs = (id: string) => state.records?.find((row) => row.id === id)?.space_id === space,
     removed = new Set<string>();
   for (const m of state.outbox) {
-    if (!pendingOn(m) || !(m.space_id === space || rowSpace(m.record) === space || theirs(m.record.id))) continue;
+    if (!pendingOn(m) || !(m.space_id === space || rowSpace(pendingRow(m)) === space || theirs(pendingRow(m).id))) continue;
     // What's queued after a gone log or a held new one was built on it, so it goes too.
     if (m.type === "save" && (m.gone || m.held_create)) queuedChain(state.outbox, m).forEach((row) => removed.add(row.id));
     else removed.add(m.id);
@@ -214,7 +221,7 @@ export function purgeEndedFamilies(state: DeviceState): DeviceState {
   if (!confirmed) return state;
   const listed = (space: string) => space === state.bootstrap?.personal_space_id
       || (state.bootstrap?.active === true && !!state.bootstrap.spaces?.some((one) => one.id === space)),
-    ended = new Set((state.outbox ?? []).flatMap((m) => (pendingOn(m) ? [m.space_id, rowSpace(m.record)] : []))
+    ended = new Set((state.outbox ?? []).flatMap((m) => (pendingOn(m) ? [m.space_id, rowSpace(pendingRow(m))] : []))
       .filter((space): space is string => !!space && !listed(space))),
     swept = [...ended].reduce(purgeFamilyPending, state);
   return purgeUnheldContacts(swept);

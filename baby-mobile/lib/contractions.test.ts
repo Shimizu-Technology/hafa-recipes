@@ -169,7 +169,7 @@ describe("changing a contraction's end", () => {
     expect(stopTime(normal)).toBe(at(1));
     expect(startLocked(normal)).toBe(true);
     expect(timedStartProblem(normal, at(0))).toBe("");
-    for (const moved of [at(0, 30), at(1), at(-1)]) expect(timedStartProblem(normal, moved)).toBe("This contraction’s times are set by the timer.");
+    for (const moved of [at(0, 30), at(1), at(-1)]) expect(timedStartProblem(normal, moved)).toBe("This contraction’s start is set by the timer.");
   });
   it("locks it when a skewed clock stopped it before its start, both ways a new start would move the end", () => {
     // Stopped at 10:00:00 by one phone, started at 10:00:10 by another: the end is held to 10:00:10.
@@ -178,7 +178,7 @@ describe("changing a contraction's end", () => {
     expect(startLocked(held)).toBe(true);
     for (const moved of [at(0, 5), at(-1)]) {
       expect(withSessionAction({ ...held, occurred_at: moved, data: { ...held.data, session_actions: [] } }, held.data.session_actions![0]).data.end_at).not.toBe(held.data.end_at);
-      expect(timedStartProblem(held, moved)).toBe("This contraction’s times are set by the timer.");
+      expect(timedStartProblem(held, moved)).toBe("This contraction’s start is set by the timer.");
     }
     expect(timedStartProblem(held, at(0, 10))).toBe("");
   });
@@ -189,7 +189,7 @@ describe("changing a contraction's end", () => {
     const allUndone = withSessionAction(skewed(at(0), at(1)), { id: "u", action: "undo", target: "stop1", at: at(2) });
     expect(allUndone.data.end_at).toBeUndefined();
     expect(startLocked(allUndone)).toBe(true);
-    expect(timedStartProblem(allUndone, at(5))).toBe("This contraction’s times are set by the timer.");
+    expect(timedStartProblem(allUndone, at(5))).toBe("This contraction’s start is set by the timer.");
     expect(startLocked(row("plain", at(0), at(1)))).toBe(false);
     expect(timedStartProblem(row("plain", at(0), at(1)), at(0, 30))).toBe("");
   });

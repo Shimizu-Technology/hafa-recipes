@@ -158,6 +158,15 @@ it("names a waiting switch, and asks the API about a sent one before showing the
   expect(words).toContain("Diaper off, Breastfeed off.");
 });
 
+it("names a contraction's new end as that, not as a timer tap", async () => {
+  setup([{ id: "e", generation: 1, type: "session_action", record_id: "c", action: { id: "e", action: "set_end", at: "2026-11-05T02:00:00.000Z", base: null } },
+    { id: "t", generation: 1, type: "session_action", record_id: "k", action: { id: "t", action: "tap", at: "2026-11-05T02:00:00.000Z" } }]);
+  await act(async () => { renderer = create(<Sync />); });
+  const words = renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""));
+  expect(words).toContain("Contraction end");
+  expect(words).toContain("Timer update");
+});
+
 it("doesn't read out a suggestion's own memory as if it were a switch", async () => {
   const off: Mutation = { id: "t", generation: 1, type: "child_tracking", child_id: "baby", tracking: { diaper: false, asked_diaper: true }, previous: { diaper: null, asked_diaper: null } };
   setup([off]);
@@ -366,6 +375,13 @@ describe("saving my version of a contraction after review", () => {
     // The queued copy the editor reads next carries the timer's stops and end, so it shows both times locked.
     expect(rebased.record.data).toMatchObject({ session_actions: [stop], end_at: "2026-12-06T10:00:20.000Z" });
     expect(startLocked(rebased.record as unknown as BabyRecord)).toBe(true);
+  });
+  it("keeps the end set on the other phone, and lets go of one this copy only remembered", () => {
+    const stop = { id: "s2", action: "finish", at: "2026-12-06T10:00:20.000Z" }, theirs = { id: "theirs", at: "2026-12-06T10:00:40.000Z", base: null },
+      stale = { ...save("2026-12-06T10:00:00.000Z"), record: { ...(save("2026-12-06T10:00:00.000Z") as any).record, data: { end_set: { id: "mine", at: "2026-12-06T10:00:50.000Z" } } } } as Mutation,
+      withTheirs = { ...saved([stop]), data: { ...saved([stop]).data, end_at: theirs.at, end_set: theirs } } as BabyRecord;
+    expect((rebase(stale, withTheirs) as Extract<Mutation, { type: "save" }>).record.data).toMatchObject({ end_at: theirs.at, end_set: theirs });
+    expect((rebase(stale, saved([stop])) as Extract<Mutation, { type: "save" }>).record.data.end_set).toBeUndefined();
   });
   it("keeps my start when the timer never touched it", () => {
     const rebased = rebase(save("2026-12-06T10:00:30.000Z"), saved([])) as Extract<Mutation, { type: "save" }>;

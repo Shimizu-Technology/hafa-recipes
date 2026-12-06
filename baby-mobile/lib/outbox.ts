@@ -2,7 +2,7 @@ import { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-cha
 export { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-chain";
 import { importFinished } from "./import-status";
 import { instant, reduceFeed, withRecordAction } from "./feed-reducer";
-import { withSessionAction } from "./session-actions";
+import { endSetKnows, withSessionAction } from "./session-actions";
 import { deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
@@ -360,8 +360,9 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     drafts: from === undefined ? state.drafts : Object.fromEntries(Object.entries(state.drafts).map(([slot, draft]) => [slot, draft.id === id ? follow(draft) : draft])),
     records: isRow ? replaceRecord(state.records, moved.record as BabyRecord) : state.records };
 }
-/** What a notice is about. Most are a tap, and these two aren't. */
-export const noticeTitle = (notice: string) => (notice === heldUpgradeNotice ? "Drafts kept on this phone" : notice === recoveredNotice ? "Back on this phone" : notice === leftFamilyNotice ? "Your family" : notice.startsWith("Saved to your own space") ? "Kept in your space" : "A tap wasn’t added");
+/** What a notice is about. Most are a tap, and these aren't. */
+export const noticeTitle = (notice: string) => (notice === heldUpgradeNotice ? "Drafts kept on this phone" : notice === recoveredNotice ? "Back on this phone" : notice === leftFamilyNotice ? "Your family" : notice.startsWith("Saved to your own space") ? "Kept in your space"
+  : notice === changedEndNotice || notice === removedEndNotice ? "Contraction end not changed" : "A tap wasn’t added");
 export const heldUpgradeNotice = "This phone kept some older changes for you. Open Sync & recovery to choose what to send or keep.";
 export const notSentMessage = "Not sent: you’re no longer in this family.";
 /** Still in the family, but without the access this needs, such as a caregiver with a saved post. */
@@ -595,6 +596,7 @@ export function producedRevision(done: Mutation, row: BabyRecord) {
   if (done.type === "save") return done.record.revision ? done.record.revision + 1 : 1;
   if (done.type === "event_split") return row.id === done.event.id ? 1 : (done.series.revision ?? 0) + 1;
   if (done.type === "feed_action") return row.data.actions?.find((known) => known.id === done.action.id)?.revision;
+  if (done.type === "session_action" && done.action.action === "set_end") return row.data.end_set?.id === done.action.id ? row.data.end_set.revision : undefined;
   if (done.type === "session_action") return row.data.session_actions?.find((known) => known.id === done.action.id)?.revision;
   return undefined;
 }
@@ -634,9 +636,13 @@ export function advancePending(m: Mutation, done: Mutation, result: BabyRecord):
 export const settledSplit = (done: Extract<Mutation, { type: "event_split" }>): SettledChange => ({
   made_for: { [done.series.id]: (done.series.revision ?? 0) + 1, [done.event.id]: 1 },
 });
-/** What a 404 or 409 on a tap means, once the record has been read again. Only a record known to be gone or untimed loses it. */
-export function rejectedAction(row: BabyRecord | null, action: { id: string }): "removed" | "plain" | "applied" | "unresolved" {
+/**
+ * What a 404 or 409 on a tap means, once the record has been read again. Only a record known to be gone or untimed loses it.
+ * A contraction's new end that isn't in was chosen from an end that's since changed: the row read stands (`plain`).
+ */
+export function rejectedAction(row: BabyRecord | null, action: { id: string; action?: string }): "removed" | "plain" | "applied" | "unresolved" {
   if (!row) return "removed";
+  if (action.action === "set_end") return endSetKnows(row.data, action.id) ? "applied" : "plain";
   if ([...(row.data.actions ?? []), ...(row.data.session_actions ?? [])].some((known) => known.id === action.id)) return "applied";
   return row.data.actions?.length || row.data.session_actions?.length || row.data.state === "running" || row.data.state === "unknown_end" ? "unresolved" : "plain";
 }
@@ -646,6 +652,13 @@ export function withNotice(state: DeviceState, notice: string): DeviceState {
 }
 export const removedFeedNotice = "This feed was removed.";
 export const removedSessionNotice = "This entry was removed, so the tap wasn’t added.";
+export const removedEndNotice = "This contraction was removed, so its new end wasn’t saved.";
+export const changedEndNotice = "This contraction’s end was changed on the other phone, so theirs stands.";
+/** What she's told when a tap, a stop or a new end didn't go in, once its record has been read again. */
+export function rejectedNotice(change: Extract<Mutation, { type: "feed_action" | "session_action" }>, outcome: "removed" | "plain") {
+  if (change.type === "session_action" && change.action.action === "set_end") return outcome === "plain" ? changedEndNotice : removedEndNotice;
+  return outcome === "plain" ? plainFeedNotice : change.type === "feed_action" ? removedFeedNotice : removedSessionNotice;
+}
 export const plainFeedNotice = "This feed was changed, and the saved one stands.";
 export const finishedFeedNotice = "This feed had already finished.";
 /** A switch that landed after the feed's finish does nothing, so she hears about it rather than seeing nothing change. */
@@ -858,7 +871,7 @@ const processingFields = new Set([
   "url", "source_text", "topics", "attachment_ids", "summary", "key_points", "steps", "evidence",
   "creator", "platform", "thumbnail_url", "coverage_notes", "status",
 ]);
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
   const keys = Object.keys(a), other = Object.keys(b);

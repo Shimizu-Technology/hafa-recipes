@@ -4,9 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 import { withSessionAction } from "./session-actions";
+import { endAlreadySaved, undoSetEnd } from "./quick-care";
 
-const mock = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string, string>, dismissTo: vi.fn(), toast: vi.fn(), ids: 0 }));
-vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: vi.fn() }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, Modal: "Modal", useColorScheme: () => "light" }));
+const mock = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string, string>, dismissTo: vi.fn(), toast: vi.fn(), dismiss: vi.fn(), ids: 0, reader: false }));
+vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: vi.fn() }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, Modal: "Modal", useColorScheme: () => "light", AccessibilityInfo: { isScreenReaderEnabled: async () => mock.reader } }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-router", () => ({ useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: vi.fn(), back: vi.fn(), dismissTo: mock.dismissTo } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
@@ -57,19 +58,20 @@ const nudge = (label: string, spoken: string) => field(label)!.findAll((n) => St
 const save = () => act(async () => { await all("Button").find((n) => n.props.title === "Save changes")!.props.onPress(); });
 const words = () => all("Copy").concat(all("Notice")).map((n) => [n.props.children].flat().join("")).join(" | ");
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(at(600))); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.ids = 0; mock.params = { id: "c1" }; });
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(at(600))); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.toast.mockImplementation(() => mock.dismiss); mock.ids = 0; mock.reader = false; mock.params = { id: "c1" }; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const mount = () => act(async () => { renderer = create(React.createElement(Edit)); });
 
-it("shows a timed contraction's times without changing them, and saves a note with no title and no stops", async () => {
+it("keeps a timed contraction's start, and saves a note with no title, no stops and no new end", async () => {
   const b = setup([timed]);
   await mount();
   expect(all("Field").map((n) => n.props.label)).not.toContain("Title");
   expect(field("Started")).toBeUndefined();
-  expect(field("Ended")).toBeUndefined();
+  expect(field("Ended")!.props.value).toBe(at(80));
+  // It has stopped, and can't be made open again.
   expect(all("Choice").find((n) => n.props.label === "It has ended")).toBeUndefined();
-  expect(words()).toContain("lasted 1 min 20 sec");
-  expect(words()).toContain("This contraction’s times are set by the timer. Changing them is coming.");
+  expect(words()).toContain("Lasted 1 min 20 sec");
+  expect(words()).toContain("This contraction’s start is set by the timer.");
   await act(async () => all("Field").find((n) => n.props.label === "Notes")!.props.onChange("Strong one"));
   await save();
   expect(words()).not.toMatch(/Add a title/);
@@ -86,8 +88,10 @@ it("keeps both times as the timer set them when a skewed clock held the end to t
   const b = setup([held]);
   await mount();
   expect(field("Started")).toBeUndefined();
-  expect(field("Ended")).toBeUndefined();
-  expect(words()).toContain("This contraction’s times are set by the timer.");
+  // Held to the start, which she didn't choose, so it isn't called wrong.
+  expect(words()).toContain("Lasted 0 sec");
+  expect(words()).not.toContain("It ends before it starts.");
+  expect(words()).toContain("This contraction’s start is set by the timer.");
   expect(words()).toMatch(/Started \d/);
   // A note still saves, though the end isn't after the start.
   await act(async () => all("Field").find((n) => n.props.label === "Notes")!.props.onChange("Strong one"));
@@ -95,6 +99,110 @@ it("keeps both times as the timer set them when a skewed clock held the end to t
   expect(words()).not.toContain("has to end after");
   expect(b.state.outbox.map((m: Mutation) => m.type)).toEqual(["save"]);
   expect(b.records.find((r: BabyRecord) => r.id === "c1")).toMatchObject({ occurred_at: at(10), body: "Strong one", data: { end_at: at(10) } });
+});
+
+/** The toast a new end shows, and its Undo. */
+const lastToast = () => mock.toast.mock.calls.at(-1) as [string, { label: string; until: number; held: boolean; onPress: () => Promise<void> } | undefined];
+
+it("changes only a stopped contraction's end with one held action and nothing else, and Undo takes it back", async () => {
+  const b = setup([timed]);
+  await mount();
+  await act(async () => { all("Button").find((n) => n.props.title === "10 sec longer")!.props.onPress(); });
+  expect(words()).toContain("Lasted 1 min 30 sec");
+  await save();
+  // No save: it would go at once, unheld, and reach the other phone inside Undo's window.
+  expect(b.state.outbox.map((m: Mutation) => m.type)).toEqual(["session_action"]);
+  const [end] = b.state.outbox as [Extract<Mutation, { type: "session_action" }>];
+  expect(end).toMatchObject({ record_id: "c1", action: { action: "set_end", at: at(90), base: null } });
+  // Held as long as its Undo shows, and a little more, so Undo never reaches the other phone.
+  const [message, undo] = lastToast();
+  expect(message).toMatch(/^Ends .* · lasted 1 min 30 sec$/);
+  expect(undo).toMatchObject({ label: "Undo", held: true, until: Date.now() + 8000 });
+  expect(Date.parse(end.hold_until!)).toBe(Date.now() + 8500);
+  expect(b.records.find((r: BabyRecord) => r.id === "c1")!.data).toMatchObject({ end_at: at(90), end_set: { id: end.id, at: at(90), base: null } });
+  expect(mock.dismissTo).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "c1" } });
+  await act(async () => { await undo!.onPress(); });
+  expect(mock.toast).toHaveBeenLastCalledWith("Undone.");
+  expect(b.state.outbox).toEqual([]);
+  expect(b.records.find((r: BabyRecord) => r.id === "c1")!.data.end_at).toBe(at(80));
+});
+
+it("with a note too, the end goes first and held, and the save waits behind it, built on it; Undo takes both", async () => {
+  const b = setup([timed]);
+  await mount();
+  await act(async () => { all("Button").find((n) => n.props.title === "10 sec longer")!.props.onPress(); });
+  await act(async () => all("Field").find((n) => n.props.label === "Notes")!.props.onChange("Strong one"));
+  await save();
+  expect(b.state.outbox.map((m: Mutation) => m.type)).toEqual(["session_action", "save"]);
+  const [end, note] = b.state.outbox as [Extract<Mutation, { type: "session_action" }>, Extract<Mutation, { type: "save" }>];
+  expect(end.hold_until).toBeDefined();
+  expect(note.base!.after).toContain(end.id);
+  expect(note.record).toMatchObject({ revision: 2, body: "Strong one", data: { end_at: at(90), end_set: { id: end.id } } });
+  // What shows has the note and the new end: the save doesn't put the old end back.
+  expect(b.records.find((r: BabyRecord) => r.id === "c1")).toMatchObject({ body: "Strong one", data: { end_at: at(90) } });
+  await act(async () => { await lastToast()[1]!.onPress(); });
+  expect(b.state.outbox).toEqual([]);
+  expect(b.records.find((r: BabyRecord) => r.id === "c1")).toMatchObject({ body: "", data: { end_at: at(80) } });
+});
+
+it("opening Edit again sends a held new end and takes its Undo away, so the draft never builds on an end Undo could take back", async () => {
+  const b = setup([timed]);
+  await mount();
+  await act(async () => field("Ended")!.props.onChange(at(70)));
+  await save();
+  const end = b.state.outbox[0] as Extract<Mutation, { type: "session_action" }>;
+  expect(Date.parse(end.hold_until!)).toBeGreaterThan(Date.now());
+  await act(async () => renderer?.unmount());
+  b.sync.mockClear();
+  await mount();
+  expect(Date.parse((b.state.outbox[0] as Mutation & { hold_until: string }).hold_until)).toBeLessThanOrEqual(Date.now());
+  expect(b.sync).toHaveBeenCalled();
+  expect(mock.dismiss).toHaveBeenCalledOnce();
+  // Built on the end that's going, which Undo can no longer take back.
+  expect(field("Ended")!.props.value).toBe(at(70));
+  await expect(undoSetEnd(b, end.id)).rejects.toThrow(endAlreadySaved);
+});
+
+it("holds a new end longer with VoiceOver, and once it has gone Undo says so", async () => {
+  mock.reader = true;
+  const b = setup([timed]);
+  await mount();
+  await act(async () => field("Ended")!.props.onChange(at(70)));
+  await save();
+  const end = b.state.outbox[0] as Extract<Mutation, { type: "session_action" }>;
+  expect(Date.parse(end.hold_until!)).toBe(Date.now() + 20_500);
+  b.state = { ...b.state, outbox: b.state.outbox.map((m: Mutation) => (m.id === end.id ? { ...m, sent: true } : m)) };
+  await act(async () => { await lastToast()[1]!.onPress(); });
+  expect(mock.toast).toHaveBeenLastCalledWith(endAlreadySaved);
+  expect(b.state.outbox).toHaveLength(1);
+});
+
+it("names the end it replaces, as it opened, so a second change follows the first", async () => {
+  const changed = withSessionAction(timed, { id: "end-1", action: "set_end", at: at(90), base: null });
+  const b = setup([changed]);
+  await mount();
+  expect(field("Ended")!.props.value).toBe(at(90));
+  await act(async () => { all("Button").find((n) => n.props.title === "10 sec shorter")!.props.onPress(); });
+  await save();
+  expect(b.state.outbox).toEqual([expect.objectContaining({ type: "session_action", action: expect.objectContaining({ action: "set_end", at: at(80), base: "end-1" }) })]);
+  expect(b.records.find((r: BabyRecord) => r.id === "c1")!.data.end_set).toMatchObject({ at: at(80), base: "end-1", earlier: [{ id: "end-1", at: at(90), base: null }] });
+});
+
+it("won't set a timed contraction's end at or before its start, or open it again", async () => {
+  const b = setup([timed]);
+  await mount();
+  await act(async () => field("Ended")!.props.onChange(start));
+  expect(words()).toContain("It ends before it starts.");
+  await save();
+  expect(words()).toContain("A contraction has to end after it starts.");
+  expect(b.state.outbox).toEqual([]);
+  // One reopened by an undone stop has no end to change here.
+  const reopened = withSessionAction(timed, { id: "undo-1", action: "undo", target: "stop-1", at: at(90) });
+  await act(async () => renderer?.unmount());
+  setup([reopened]);
+  await mount();
+  expect(field("Ended")).toBeUndefined();
+  expect(words()).toContain("No end time");
 });
 
 const logged = { ...optimisticRecord({ id: "c1", kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: start, data: { end_at: at(80) } }), revision: 1 };

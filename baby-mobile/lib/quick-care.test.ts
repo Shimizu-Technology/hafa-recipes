@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
-import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, stepAmount, takeBack } from "./quick-care";
-import { addMutation, advancePending, fencedState, pendingRecords, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { amendCare, bottleStart, careWrite, changeUnit, endAlreadySaved, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, setEndChange, stepAmount, takeBack, undoSetEnd, withNewEnd } from "./quick-care";
+import { addMutation, advancePending, changedEndNotice, fencedState, noticeTitle, pendingRecords, producedRevision, rejectedAction, rejectedNotice, removedEndNotice, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { withSessionAction } from "./session-actions";
 import { purgeEndedFamilies } from "./contacts";
 import { sanitizeFamilyAccess } from "./family-access";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
@@ -409,4 +410,72 @@ it("lets a held log go for a fix with no write and no sync when nothing for it i
   await releaseCreate(b, "nothing-held");
   expect(b.commit).not.toHaveBeenCalled();
   expect(b.sync).not.toHaveBeenCalled();
+});
+
+describe("a stopped contraction's new end, queued from Edit", () => {
+  const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }] as const,
+    start = "2026-10-20T09:00:00.000Z", at = (seconds: number) => new Date(Date.parse(start) + seconds * 1000).toISOString(),
+    timed = withSessionAction({ ...careWrite("contraction", "baby", {}, new Date(start)), id: "c", revision: 2, created_at: "", updated_at: "", space_id: "f", generation: 2 } as BabyRecord,
+      { id: "stop", action: "finish", at: at(60), revision: 2 });
+  function queued(row: BabyRecord = timed) {
+    const state = { ...account().state, records: [row], bootstrap: { ...account().state.bootstrap!, personal_space_id: "p", spaces: [...spaces] as any } } as DeviceState;
+    return addMutation(state, setEndChange(state, row.id, at(75), row.data.end_set?.id ?? null, "end", 8500)!);
+  }
+  it("goes to the family the contraction lives in, and only for one that's stopped", () => {
+    vi.useFakeTimers({ now: new Date("2026-10-20T10:00:00.000Z") });
+    expect(queued().outbox).toEqual([expect.objectContaining({ id: "end", type: "session_action", space_id: "f", generation: 2, hold_until: "2026-10-20T10:00:08.500Z",
+      action: { id: "end", action: "set_end", at: at(75), base: null } })]);
+    const reopened = withSessionAction(timed, { id: "u", action: "undo", target: "stop", at: at(70) }), state = { ...account().state, records: [reopened] };
+    expect(setEndChange(state, "c", at(75), null, "end", 8500)).toBeNull();
+    vi.useRealTimers();
+  });
+  it("as Edit writes it: alone if only the end changed, otherwise ahead of a save built on it, and nothing once she's out of the family", () => {
+    const state = { ...account().state, records: [timed], bootstrap: { ...account().state.bootstrap!, personal_space_id: "p", spaces: [...spaces] as any } } as DeviceState,
+      { created_at: _, updated_at: __, ...row } = timed,
+      save = (body = ""): Extract<Mutation, { type: "save" }> => ({ id: "save", generation: 2, type: "save", files: [], base: { after: [] }, record: { ...row, body, data: { ...row.data, end_at: at(75) } } }),
+      end = { id: "end", at: at(75), base: null, hold: 8500 };
+    expect(withNewEnd(state, save(), end).outbox.map((m) => m.id)).toEqual(["end"]);
+    const both = withNewEnd(state, save("Strong one"), end);
+    expect(both.outbox.map((m) => m.id)).toEqual(["end", "save"]);
+    expect(both.outbox[1]).toMatchObject({ base: { after: ["end"] }, record: { revision: 2, data: { end_at: at(75), end_set: { id: "end" } } } });
+    const gone = { ...state, bootstrap: { ...state.bootstrap!, spaces: [spaces[0]] as any } };
+    expect(withNewEnd(gone, save("Strong one"), end)).toBe(gone);
+  });
+  it("Undo takes it off this phone before it goes, and not once it's on its way", async () => {
+    const b = account();
+    b.state = queued();
+    await undoSetEnd(b, "end");
+    expect(b.state.outbox).toEqual([]);
+    expect(pendingRecords(b.state)[0].data.end_at).toBe(at(60));
+    b.state = { ...queued(), outbox: queued().outbox.map((m) => ({ ...m, sent: true })) };
+    await expect(undoSetEnd(b, "end")).rejects.toThrow(endAlreadySaved);
+    expect(b.state.outbox).toHaveLength(1);
+  });
+  it("is gone with her place in the family, never kept as Not sent to resend on an end that's since moved", () => {
+    const state = addMutation(queued(), { id: "stop2", generation: 2, type: "session_action", record_id: "c", action: { id: "stop2", action: "finish", at: at(80) } });
+    const left = withoutFamily(state, "f", () => "u"),
+      unlisted = purgeEndedFamilies({ ...state, bootstrap: { ...state.bootstrap!, spaces: [spaces[0]] as any } }),
+      confirmed = sanitizeFamilyAccess({ ...state, bootstrap: { ...state.bootstrap!, spaces: [spaces[0]] as any } });
+    for (const after of [left, unlisted]) expect(after.outbox.map((m) => m.id)).not.toContain("end");
+    expect(confirmed.outbox).toEqual([]);
+    // Unknown access keeps it.
+    expect(purgeEndedFamilies(state).outbox.map((m) => m.id)).toEqual(["end", "stop2"]);
+  });
+  it("is proven in, or refused for a newer end, by the row read back", () => {
+    const change = queued().outbox[0] as Extract<Mutation, { type: "session_action" }>,
+      landed = { ...withSessionAction(timed, change.action), revision: 3 }, theirs = { ...withSessionAction(timed, { id: "theirs", action: "set_end", at: at(70), base: null }), revision: 3 };
+    landed.data.end_set!.revision = 3;
+    expect(producedRevision(change, landed)).toBe(3);
+    expect(producedRevision(change, theirs)).toBeUndefined();
+    expect(rejectedAction(landed, change.action)).toBe("applied");
+    // Replaced since by a newer end built on it: still in, so its retry is done.
+    expect(rejectedAction({ ...landed, data: { ...landed.data, end_set: { id: "later", at: at(65), base: "end", earlier: [{ id: "end", at: at(75), base: null }] } } }, change.action)).toBe("applied");
+    expect(rejectedAction(theirs, change.action)).toBe("plain");
+    expect(rejectedNotice(change, "plain")).toBe(changedEndNotice);
+    expect(rejectedNotice(change, "removed")).toBe(removedEndNotice);
+    // Sync's row names it for what it is, not as a tap.
+    expect(noticeTitle(changedEndNotice)).toBe("Contraction end not changed");
+    expect(noticeTitle(removedEndNotice)).toBe("Contraction end not changed");
+    expect(noticeTitle(rejectedNotice({ ...change, type: "session_action", action: { id: "t", action: "tap", at: at(1) } }, "removed"))).toBe("A tap wasn’t added");
+  });
 });

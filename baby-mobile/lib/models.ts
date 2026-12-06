@@ -220,15 +220,27 @@ export interface FeedAction {
   /** The revision this tap made, set by the API. A retry can't be told from the row alone, so this is the proof. */
   revision?: number;
 }
-/** A kick session's tap or take-back, or a contraction's stop. */
+/** A kick session's tap or take-back, or a contraction's stop or new end (`set_end`). */
 export interface SessionAction {
   id: string;
-  action: "tap" | "undo" | "finish";
+  action: "tap" | "undo" | "finish" | "set_end";
   at: string;
   /** What an undo takes back. */
   target?: string;
+  /** The set end a new one replaces, or none if it replaces the timer's stops. Only on `set_end`. */
+  base?: string | null;
   /** As on a feed action. */
   revision?: number;
+}
+/** A timed contraction's end chosen by hand, which stands over its stops. Kept beside them, as the API keeps it. */
+export interface EndSet {
+  id: string;
+  at: string;
+  base?: string | null;
+  /** The revision it made, set by the API. */
+  revision?: number;
+  /** The set ends it replaced, as each said, so a retry of one is known to be in, and one reusing its id isn't. */
+  earlier?: { id: string; at: string; base?: string | null }[];
 }
 export type EventCategory = "appointment" | "family" | "celebration" | "milestone" | "reminder" | "other";
 export interface EventRecurrence {
@@ -318,6 +330,7 @@ export interface RecordData {
   /** Movements felt in a kick session, from its actions. */
   count?: number;
   session_actions?: SessionAction[];
+  end_set?: EndSet;
   type?: "wet" | "dirty" | "both" | "dry";
   /** A poo's colour, as the API stores it. */
   color?: "black" | "green" | "yellow" | "brown" | "red" | "white" | null;
