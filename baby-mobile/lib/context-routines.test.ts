@@ -3059,6 +3059,15 @@ describe("the care widgets' hooks", () => {
     expect(care.publish.mock.calls[0][2]).toBe("owner");
     expect(care.publish.mock.calls[0][4]).toBeInstanceOf(Date);
   });
+  it("tells the widgets when another phone erased the account", async () => {
+    await mount();
+    care.publish.mockClear();
+    const read = mock.api.bootstrap;
+    mock.api.bootstrap = vi.fn(async () => ({ ...(await read()), active: false, spaces: [] }));
+    await act(async () => { await baby.refresh(); await settle(); });
+    expect(care.publish).toHaveBeenCalled();
+    expect(care.publish.mock.calls.at(-1)![0].bootstrap).toMatchObject({ active: false });
+  });
   it("publishes nothing from the cache when the sync's bootstrap fails", async () => {
     await mount();
     care.publish.mockClear();

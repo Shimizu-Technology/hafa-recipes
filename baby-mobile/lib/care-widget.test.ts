@@ -250,6 +250,18 @@ describe("the care token's renewal", () => {
   });
 });
 
+describe("an offline phone while its token isn't working", () => {
+  it("asks again on the next sync instead of backing off", async () => {
+    const { native, store } = fakeNative({ session: liveSession(binding) });
+    store.alwaysRefuse = true;
+    const { widget, issue, secrets } = fixture(native, { saved: savedFor(binding, new Date(now.getTime() + 20 * day)), issue: async () => { throw new ApiError("offline", 0); } });
+    await widget.publish(state(), rows, "leon", alive, now);
+    await widget.publish(state(), [...rows, row("x", "diaper", "2026-12-06T03:11:40Z", { type: "wet" })], "leon", alive, now);
+    expect(issue).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(secrets.get(tokenKey)!).failed).toBeUndefined();
+  });
+});
+
 describe("backing off a token that keeps failing", () => {
   /** 10 minutes of 15-second syncs; `vary` changes the rows each time, so the debounce never hides a refusal. */
   async function tenMinutes(widget: ReturnType<typeof fixture>["widget"], tick: (at: Date) => void, vary = false) {

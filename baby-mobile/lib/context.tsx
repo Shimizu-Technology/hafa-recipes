@@ -409,7 +409,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
       if (!(await mergeBootstrap(fresh))) return;
       setError("");
       if (old !== undefined && old !== fresh.generation) await clearReminders(ownerRef.current);
-      if (fresh.active === false) return;
+      if (fresh.active === false) {
+        // Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot.
+        if (storageReady.current && !reauthenticating.current)
+          void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
+            () => current() && !closing.current && !deleting.current, new Date());
+        return;
+      }
       const lease = api.lease(), access = accessKey(fresh);
       const page = await api.records({ limit: 100 });
       const recent = page.items.filter((r) => r.kind !== "routine");

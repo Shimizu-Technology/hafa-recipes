@@ -239,7 +239,9 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       if (!live()) return;
       const attempts = (failed?.attempts ?? 0) + 1,
         wait = Math.min(backoffBase * 2 ** (attempts - 1), backoffMax);
-      await writeSaved({ ...(await readSaved()), failed: { ...binding, owner, attempts, retry_after: new Date(now.getTime() + wait).toISOString() } });
+      const current = await readSaved();
+      if (!live()) return;
+      await writeSaved({ ...current, failed: { ...binding, owner, attempts, retry_after: new Date(now.getTime() + wait).toISOString() } });
     };
     /** `unhealthy`: a token is asked for because the one on this phone isn't working, which counts toward the backoff. */
     const issue = async (unhealthy: boolean) => {
@@ -256,7 +258,7 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         // sync. Anything else the API says (429, 5xx, 400, 422) backs off.
         if (failure instanceof ApiError && !failure.local && [403, 404, 409].includes(failure.status))
           await writeSaved({ ...saved, refused: { ...binding, retry_after: new Date(now.getTime() + refusalPause).toISOString() } });
-        else if (failure instanceof ApiError && (failure.local || failure.status === 0)) { if (unhealthy) await failing(); }
+        else if (failure instanceof ApiError && (failure.local || failure.status === 0)) { /* Offline: asked again next sync, no backoff. */ }
         else await failing();
         return;
       }
@@ -285,7 +287,10 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     if (native.publishCareSnapshot(snapshot, owner, phone)) {
       published = { content: contentKey, at: now.getTime() };
       // It works: the next failure starts the backoff from the beginning.
-      if (saved.failed) await writeSaved({ ...(await readSaved()), failed: undefined });
+      if (saved.failed) {
+        const current = await readSaved();
+        if (live()) await writeSaved({ ...current, failed: undefined });
+      }
     }
     // Refused: the native session isn't this account's, installation's or token's after all. A new token fixes it, at
     // most as often as the backoff allows.
