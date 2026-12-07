@@ -1026,6 +1026,7 @@ export function Row({
   leading,
   wrap = false,
   wrapDetail = false,
+  detailLines,
 }: {
   title: string;
   detail?: string;
@@ -1033,6 +1034,8 @@ export function Row({
   wrap?: boolean;
   /** Show every line of the detail, for a sentence she needs the end of. */
   wrapDetail?: boolean;
+  /** At most this many lines at every size, for a detail that always has them, so a tap never changes the row's height (UI-07). */
+  detailLines?: number;
   icon?: IconName;
   /** Replaces the icon tile, for example a journal entry's date block. */
   leading?: React.ReactNode;
@@ -1082,8 +1085,11 @@ export function Row({
       <View style={{ ...(stacked ? { flexBasis: "100%" } : { flex: 1 }), minWidth: 0, gap: 2, paddingTop: firstLineTop }}>
         {/* A long word has nowhere to wrap at the very largest sizes, so that title stops just short of clipping. */}
         <Copy numeric={numericTitle} kind="label" limit={stacked && title.split(/\s+/).some((word) => word.length >= 10) ? 2.6 : 0} lines={fontScale >= 1.3 || wrap ? undefined : 2}>{title}</Copy>
-        {detail && (
-          <Copy numeric={numericDetail} kind="small" tone="muted" lines={fontScale >= 1.3 || wrapDetail ? undefined : 2}>
+        {/* A fixed-line detail gives each of its lines one line of its own, so a long first line can't push the next out of view. */}
+        {detail && detailLines && detail.includes("\n") ? detail.split("\n").slice(0, detailLines).map((line, i) => (
+          <Copy key={i} numeric={numericDetail} kind="small" tone="muted" lines={1}>{line}</Copy>
+        )) : detail && (
+          <Copy numeric={numericDetail} kind="small" tone="muted" lines={detailLines ?? (fontScale >= 1.3 || wrapDetail ? undefined : 2)}>
             {detail}
           </Copy>
         )}

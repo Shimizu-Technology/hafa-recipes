@@ -322,3 +322,23 @@ describe("following the stage", () => {
     expect(empty().props.title).toBe("Nothing has reached Håfa yet");
   });
 });
+
+describe("Bottles", () => {
+  const legends = () => renderer!.root.findAll((n) => n.props.items !== undefined && typeof n.type === "function" && n.type.name === "Legend").map((n) => n.props.items);
+  it("splits formula from breast milk beside the sides, in any range", async () => {
+    for (const range of ["24h", "7d", "30d"] as const) {
+      const stats = answer(week()); Object.assign(stats.feeding, { count: 4, left: 1, bottle_count: 3, bottle_oz: 5, bottle_ml: 60,
+        bottle_contents: { formula: { count: 2, ml: 0, oz: 5 }, breast_milk: { count: 1, ml: 60, oz: 0 } } });
+      await mount(stats, { choice: { range } });
+      expect(legends()).toContainEqual(["Formula 2 · 5 oz", "Breast milk 1 · 60 mL"]);
+      expect(renderer!.root.findAll((n) => n.props.label === "Formula 2 bottles, 5 oz; Breast milk 1 bottle, 60 mL")).not.toHaveLength(0);
+      await act(async () => renderer?.unmount()); renderer = undefined;
+    }
+  });
+  it("leaves it out for an older API, and for bottles that never said", async () => {
+    const stats = answer(week()); Object.assign(stats.feeding, { count: 2, bottle_count: 2, bottle_oz: 4 });
+    await mount(stats);
+    expect(flat()).not.toContain("Formula");
+    expect(flat()).toContain("2 bottles: 4 oz");
+  });
+});
