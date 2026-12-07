@@ -63,8 +63,11 @@ export function Button({
   disabledReason,
   textLink = false,
   maxScale,
+  fit = false,
 }: {
   textLink?: boolean;
+  /** Keeps the label on one line, shrinking it (down to half size) instead of wrapping, so the button never grows. */
+  fit?: boolean;
   /** Caps the label's growth with the text-size setting; see Copy. */
   maxScale?: number;
   title: string;
@@ -144,6 +147,7 @@ export function Button({
         kind={textLink ? "small" : "label"}
         color={fg}
         maxScale={maxScale}
+        fit={fit}
         style={{ textAlign: "center", flexShrink: 1 }}
       >
         {title}

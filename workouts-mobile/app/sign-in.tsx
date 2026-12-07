@@ -18,7 +18,7 @@ import { callbackUrl, socialSignIn } from "@/lib/social";
 import { configuration } from "@/lib/config";
 import { signupSetup } from "@/lib/signup-setup";
 import { nativeAppleSignIn } from "@/lib/native-apple-sign-in";
-import { useRevealMessage } from "@/lib/reveal-message";
+import { useFailureMessage, useRevealMessage } from "@/lib/reveal-message";
 WebBrowser.maybeCompleteAuthSession();
 type Mode = "signin" | "signup" | "recover";
 export default function SignIn() {
@@ -34,11 +34,14 @@ export default function SignIn() {
   const [code, setCode] = useState("");
   const [verification, setVerification] = useState<Verification | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError, failures] = useFailureMessage();
   const [message, setMessage] = useState("");
   // Where the last action came from: an Apple/Google error shows under those buttons, a form one after the buttons.
   const [source, setSource] = useState<"oauth" | "form">("form");
-  const reveal = useRevealMessage(source === "form" ? error || message : null);
+  // The same condition the message block below renders under: once a verification step is showing, an error
+  // from an Apple or Google start (preparing the email code failed) lands there too, so it's revealed too.
+  const belowButtons = !!message || (!!error && (source === "form" || !!verification || mode === "recover"));
+  const reveal = useRevealMessage(belowButtons ? error || message : null, failures);
   const [sendUntil, setSendUntil] = useState(0);
   const [clock, setClock] = useState(Date.now);
   const sendGate = useRef(createSendGate());
@@ -360,7 +363,7 @@ export default function SignIn() {
       )}
       {/* After every button, so a failed submit or a resend never moves one; the keyboard lowers and the page
           scrolls just enough to show it (UI-07). */}
-      {(!!message || (!!error && (source === "form" || !!verification || mode === "recover"))) && (
+      {belowButtons && (
         <View ref={reveal.messageRef} style={{ gap: 12 }}>
           {!!message && <Notice>{message}</Notice>}
           {!!error && (source === "form" || !!verification || mode === "recover") && <Notice error>{error}</Notice>}

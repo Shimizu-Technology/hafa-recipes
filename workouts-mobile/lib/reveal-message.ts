@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Keyboard, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView, type View } from "react-native";
 
 /** Room kept under a revealed message for the home indicator and a little air. */
@@ -14,11 +14,27 @@ export function revealOffset(bottom: number, windowHeight: number, offset: numbe
 }
 
 /**
+ * An error string ("" when none) plus a counter that goes up every time a non-empty one is set, even if it's
+ * the same text. Pass the counter to `useRevealMessage` so a repeated error reveals again.
+ */
+export function useFailureMessage(): [string, (next: string) => void, number] {
+  const [message, setMessage] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const set = useCallback((next: string) => {
+    setMessage(next);
+    if (next) setAttempt((count) => count + 1);
+  }, []);
+  return [message, set, attempt];
+}
+
+/**
  * A failed submit shows its message after the buttons (UI-07), which can land under the keyboard or below the
  * fold. When `message` appears, this lowers the keyboard and then scrolls just far enough to show it.
  * Pass `scrollRef` and `onScroll` to `Screen` and attach `messageRef` to the message.
+ * The same message twice in a row (a password mismatch submitted again) leaves `message` unchanged, so pass
+ * `attempt`, a number that changes on every failed submit (see `useFailureMessage`), to reveal it again.
  */
-export function useRevealMessage(message: string | null | undefined) {
+export function useRevealMessage(message: string | null | undefined, attempt = 0) {
   const scrollRef = useRef<ScrollView | null>(null);
   const messageRef = useRef<View | null>(null);
   const offset = useRef(0);
@@ -46,7 +62,7 @@ export function useRevealMessage(message: string | null | undefined) {
     }
     reveal();
     return () => { cancelled = true; };
-  }, [message]);
+  }, [message, attempt]);
 
   return { scrollRef, messageRef, onScroll };
 }

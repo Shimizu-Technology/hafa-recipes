@@ -1028,6 +1028,35 @@ it("leaves the keyboard and page alone while a save is under way and when it suc
   expect(Keyboard.dismiss).not.toHaveBeenCalled();
 });
 
+it("leaves the page alone when a legacy draft's warning shows on opening (UI-07)", async () => {
+  const { Keyboard } = await import("react-native");
+  const key = draftKey(fixture.owner, "manual-workout:1");
+  fixture.map.set(key, JSON.stringify({ title: "Keep me", equipment: "", exercises: [{ name: "Row", sets: "2.5", reps: "8" }] }));
+  vi.mocked(Keyboard.dismiss).mockClear();
+  const visible = vi.spyOn(Keyboard, "isVisible").mockReturnValue(true);
+  try {
+    await mount(AddWorkout);
+    expect(nodes("Notice").some((node) => node.props.error)).toBe(true);
+    expect(Keyboard.dismiss).not.toHaveBeenCalled();
+  } finally { visible.mockRestore(); }
+});
+
+it("reveals a failed save each time, even when it fails with the same message (UI-07)", async () => {
+  const { Keyboard } = await import("react-native");
+  await mount(AddWorkout);
+  vi.mocked(Keyboard.dismiss).mockClear();
+  const visible = vi.spyOn(Keyboard, "isVisible").mockReturnValue(true);
+  try {
+    await click("Save to my library");
+    const first = nodes("Notice").find((node) => node.props.error)?.props.children;
+    expect(first).toBeTruthy();
+    expect(Keyboard.dismiss).toHaveBeenCalledTimes(1);
+    await click("Save to my library");
+    expect(nodes("Notice").find((node) => node.props.error)?.props.children).toBe(first);
+    expect(Keyboard.dismiss).toHaveBeenCalledTimes(2);
+  } finally { visible.mockRestore(); }
+});
+
 it("mounted manual creation locks stale callbacks and replays identical body/key after lost acknowledgment and remount", async () => {
   await mount(AddWorkout);
   const editor = () => nodes("WorkoutEditor")[0];

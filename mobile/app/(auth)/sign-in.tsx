@@ -31,7 +31,7 @@ import {
   signInWithBrowserProvider,
 } from '@/lib/socialAuthentication';
 import { authBackAccessibilityLabel, leaveAuthScreen } from '@/lib/authNavigation';
-import { useRevealMessage } from '@/hooks/useRevealMessage';
+import { useFailureMessage, useRevealMessage } from '@/hooks/useRevealMessage';
 import { supportedCodeFactors, secondFactorLabel, type CodeFactor } from '@/lib/signInVerification';
 
 // Required for OAuth to work properly (for Apple Sign-In)
@@ -52,10 +52,10 @@ export default function SignInScreen() {
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage, failures] = useFailureMessage();
   // Apple and Google failures show under their own buttons, where the tap happened.
   const [oauthError, setOauthError] = useState<string | null>(null);
-  const reveal = useRevealMessage(errorMessage);
+  const reveal = useRevealMessage(errorMessage, failures);
 
   const [verification, setVerification] = useState<{
     factors: CodeFactor[];

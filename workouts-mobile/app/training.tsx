@@ -421,6 +421,7 @@ export default function Training() {
         ) : step && e ? (
           <Button
             // Paused says so on the button itself, so no reason line appears or disappears under it (UI-07).
+            fit
             title={d.paused && !capReached ? "Paused · resume to log" : step.side ? `Log ${step.side} side` : timed ? "Log exercise" : "Log set"}
             icon="checkmark"
             busy={busy}
