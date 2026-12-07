@@ -98,6 +98,14 @@ describe("applying what the other phone did", () => {
     expect(state.changes?.resync).toBeUndefined();
     expect(state.changes?.cursor[family]).toBe(2);
   });
+  it("drops a baby's alert when the API says that baby is gone, even on a page that isn't the last, and keeps the alert of one merely missing from a partial snapshot (#979)", () => {
+    const alert = { at: "2026-12-08T00:00:00.000Z", anchorId: "x", rule: { apart_min: 5, long_min: 1, hours: 1 } };
+    const reset = applyChanges(start({ laborAlerts: { gone: alert, here: alert }, changes: { cursor: { [family]: 8 }, access: { [family]: 1 } } }), answer(page(family, [], { reset: true, cursor: 0, access_version: 2, has_more: true }))).state;
+    expect(reset.laborAlerts).toEqual({ gone: alert, here: alert });
+    const { state } = applyChanges(reset, answer(page(family, [{ id: "gone", removed: true, seq: 3 }], { cursor: 3, access_version: 2, has_more: true })));
+    expect(state.laborAlerts).toEqual({ here: alert });
+    expect(state.changes?.resync).toEqual([family]);
+  });
   it("forgets a family's reset mark when it's left", () => {
     const { state } = applyChanges(start({ changes: { cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family] } }),
       { ...answer(page(personal, [], { cursor: 5 })), removed_space_ids: [family] });

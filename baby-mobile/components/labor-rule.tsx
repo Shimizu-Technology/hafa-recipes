@@ -4,6 +4,7 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "../lib/api";
 import { messageFor, type Child } from "../lib/models";
 import { canChangeBaby, rowFence } from "../lib/spaces";
+import { sameSpace } from "../lib/child-setup";
 import { activeRule, defaultApplies, defaultRule, matchAction, matchHeadline, readRule, ruleLimits, ruleLine, ruleName, ruleOf, ruleSaved, sameRule, type LaborRule } from "../lib/labor-rule";
 import type { Voice } from "../lib/labor";
 import type { CallLine } from "../lib/contacts";
@@ -31,10 +32,16 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
     inFlight.current = true;
     setBusy(true);
     try {
-      const result = await b.api.child({ id: child.id, revision: child.revision, details: { labor_rule: next } }, rowFence(child, b.state.bootstrap!.generation)), kept = readRule(result.details?.labor_rule);
+      const generation = b.state.bootstrap!.generation, result = await b.api.child({ id: child.id, revision: child.revision, details: { labor_rule: next } }, rowFence(child, generation)), kept = readRule(result.details?.labor_rule);
       // An API that hasn't learned the rule drops it without saying so: that isn't a save.
       if (next ? !sameRule(kept, next) : !!kept) throw Error("That couldn’t be saved yet. Try again after updating Håfa Baby.");
-      await b.commit((s) => s.bootstrap ? { ...s, bootstrap: { ...s.bootstrap, children: s.bootstrap.children.map((one) => one.id === result.id ? result : one) } } : s);
+      // The answer goes over the baby this phone holds only while that's the same baby, in the same space and generation it was sent for, and only if it's newer:
+      // another parent's later save that synced first stays (as in People to call).
+      await b.commit((s) => {
+        const held = s.bootstrap?.children.find((one) => one.id === result.id);
+        return sameSpace(s, generation) && !!held && held.space_id === child.space_id && held.generation === child.generation && result.revision > held.revision
+          ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === result.id ? result : one) } } : s;
+      });
       tap("success");
       setDraft(null);
       toast(next ? `Saved. The timer checks for ${ruleName(next)}.` : applies ? `Back to ${ruleName(defaultRule)}.` : week === undefined ? "Cleared." : "Cleared. No default rule applies before 37 weeks.");

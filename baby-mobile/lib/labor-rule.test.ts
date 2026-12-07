@@ -278,7 +278,7 @@ describe("the alert's own moment", () => {
 
 describe("one cluster of saves", () => {
   it("compares with the cluster's first start, so a run of saves each 40 seconds apart isn't all one", () => {
-    const run = ownContractions([row("a", 0), row("b", 40), row("c", 80), row("d", 120)], "baby");
+    const run = ownContractions([row("a", 0, 30), row("b", 40, 30), row("c", 80, 30), row("d", 120, 30)], "baby");
     expect(oneEach(run).map((r) => r.id)).toEqual(["a", "c"]);
   });
 });
@@ -433,5 +433,53 @@ describe("one contraction saved by both phones, the second starting late (#979 r
   });
   it("two that don't overlap stay two, however close: a contraction ends before the next begins", () => {
     expect(oneEach(ownContractions([row("a", 0, 60), row("b", 70, 60)], "baby"))).toHaveLength(2);
+  });
+});
+
+describe("one contraction, however many rows (#979 round 6)", () => {
+  const by = (r: BabyRecord, who: string): BabyRecord => ({ ...r, created_by: who });
+  const later = new Date(T + 40 * 60_000);
+  it("a longer row that replaces the one kept carries the overlap with it: CodeRabbit's A, B and C are one contraction", () => {
+    // A 12:00–12:01; B 11:59:30–12:01 (replaces A); C 11:58:20–11:59:40 overlaps B, not A; then eleven minutes of 5-minute contractions with two 10-minute gaps.
+    const base = [300, 600, 900, 1200, 1500, 2100, 2400, 2700, 3000, 3600].map((before, k) => row(`r${k}`, before, 60)),
+      rows = [row("A", 0, 60), row("B", 30, 90), row("C", 100, 80), ...base];
+    expect(oneEach(ownContractions(rows, "baby")).map((r) => r.id)).toEqual(["B", ...base.map((r) => r.id)]);
+    expect(met(rows)).toBeNull();
+  });
+  describe("a row that ran long never swallows real contractions", () => {
+    /** An 11-contraction hour at exactly 5:30, which matches, with row c3 (and c4) stopped late. */
+    const hour = (long: Record<string, number>) => every(330, 11).map((r) => long[r.id] ? row(r.id, Number((T - new Date(r.occurred_at).getTime()) / 1000), long[r.id]) : r);
+    it.each([["left running and stopped 6 minutes late", { c3: 360 }], ["stopped 25 minutes late", { c3: 1500 }], ["an end hours in the future", { c3: 3 * 3600 }]])("%s", (_name, long) => {
+      expect(met(every(330, 11))).not.toBeNull();
+      expect(met(hour(long))).not.toBeNull();
+      expect(oneEach(ownContractions(hour(long), "baby"))).toHaveLength(11);
+    });
+    it("two rows stopped at the same late moment stay two", () => {
+      const stopped = every(330, 11).map((r) => r.id === "c3" || r.id === "c4" ? row(r.id, Number((T - new Date(r.occurred_at).getTime()) / 1000), r.id === "c3" ? 540 : 540 + 330) : r);
+      expect(met(stopped)).not.toBeNull();
+    });
+  });
+  it("a 2-1-1 run whose Stop is a few seconds late isn't merged pair by pair", () => {
+    const rule = { apart_min: 2, long_min: 1, hours: 1 }, run = Array.from({ length: 31 }, (_, k) => row(`c${k}`, k * 120, 125));
+    expect(met(run, rule)).not.toBeNull();
+    expect(oneEach(ownContractions(run, "baby"))).toHaveLength(31);
+  });
+  describe("her phone and her partner's: rows that start more than a minute apart", () => {
+    it("her row has no end, and the partner's started 65 seconds late: still one contraction (6:04 spacing is not 3:02)", () => {
+      const hers = Array.from({ length: 10 }, (_, k) => by(row(`h${k}`, k * 364, undefined as unknown as number), "kami")).map((r) => ({ ...r, data: {} })),
+        theirs = Array.from({ length: 10 }, (_, k) => by(row(`p${k}`, k * 364 - 65, 60), "leon"));
+      expect(met([...hers, ...theirs], defaultRule, later)).toBeNull();
+      expect(oneEach(ownContractions([...hers, ...theirs], "baby"))).toHaveLength(10);
+    });
+    it("her row ended before the partner's began, 65 seconds late: one contraction (8:00 spacing is not 4:00)", () => {
+      const hers = Array.from({ length: 8 }, (_, k) => by(row(`h${k}`, k * 480, 60), "kami")), theirs = Array.from({ length: 8 }, (_, k) => by(row(`p${k}`, k * 480 - 65, 60), "leon"));
+      expect(met([...hers, ...theirs])).toBeNull();
+      expect(oneEach(ownContractions([...hers, ...theirs], "baby"))).toHaveLength(8);
+    });
+    it("rows by the same person stay two at a minute and 5 seconds, and so do two people's more than 2 minutes apart", () => {
+      expect(oneEach(ownContractions([by(row("a", 0, 30), "kami"), by(row("b", 65, 30), "kami")], "baby"))).toHaveLength(2);
+      expect(oneEach(ownContractions([by(row("a", 0, 30), "kami"), by(row("b", 125, 30), "leon")], "baby"))).toHaveLength(2);
+      expect(oneEach(ownContractions([by(row("a", 0, 30), "kami"), by(row("b", 115, 30), "leon")], "baby"))).toHaveLength(1);
+    });
   });
 });

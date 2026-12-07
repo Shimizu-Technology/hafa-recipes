@@ -93,15 +93,14 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     }
     try {
       const items: BabyRecord[] = [], seen = new Set<string>();
-      let response: RecordPage, fetched = 0, overlapped = false, serverAt: string | null = null, firstTotal: number | undefined, totalsAgree = true;
+      let response: RecordPage, fetched = 0, overlapped = false, serverAt: string | null = null, onePage = false;
       do {
         response = await account.api.records({ kinds, child_id: childId, include_general: true, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
         account.api.assertLease(lease);
         if (!valid()) return;
         // The first page's: what it holds is everything logged before then, by the server's clock. Nothing else stands in for it.
-        if (!fetched) { serverAt = serverNow(response.server_now); firstTotal = response.total; }
-        // Another phone writing between pages moves the total: such an answer says nothing about what's gone.
-        else if (response.total !== firstTotal) totalsAgree = false;
+        // Only one page answering the whole read says what's gone: pages read one after another can shift as another phone writes between them.
+        if (!fetched) { serverAt = serverNow(response.server_now); onePage = !response.has_more; }
         fetched += response.items.length;
         // Another phone writing between pages shifts them, so one can come back twice (and another be skipped).
         for (const row of response.items) {
@@ -124,7 +123,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         // retraction depends on it, #979.)
         const cutoff = serverAt ? Date.parse(serverAt) : NaN, window = (row: BabyRecord) => (!occurred_from || Date.parse(row.occurred_at) >= Date.parse(occurred_from)) && (!occurred_to || Date.parse(row.occurred_at) < Date.parse(occurred_to)),
           answered = new Set(items.map((row) => row.id)),
-          kept = !response.has_more && !overlapped && totalsAgree && Number.isFinite(cutoff) && typeof childId === "string" && !spacesLive(state.bootstrap) && kinds.includes("contraction")
+          kept = onePage && !overlapped && Number.isFinite(cutoff) && typeof childId === "string" && !spacesLive(state.bootstrap) && kinds.includes("contraction")
             ? records.filter((row) => !(row.kind === "contraction" && row.child_id === childId && window(row) && !answered.has(row.id) && !local.current.ids.has(row.id) && !queuedSave(state, row.id) && Date.parse(row.updated_at) <= cutoff))
             : records;
         return { ...state, records: kept };

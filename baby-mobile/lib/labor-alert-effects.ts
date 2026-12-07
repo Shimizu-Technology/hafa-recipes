@@ -7,9 +7,18 @@ import { ordered } from "./reminders";
 
 /** How long after the rule is met the Lock Screen notice waits. With the app open it never shows (it's silent in the foreground), and Dismiss cancels it. */
 export const lockScreenDelaySeconds = 30;
-const noticeId = (childId: string) => `labor-rule:${childId}`;
+const prefix = (childId: string) => `labor-rule:${childId}:`;
+/** Named by the baby and the alert (its `at`), so clearing one alert's notice can never cancel the notice of the one that replaced it. */
+const noticeId = (childId: string, at: string) => `${prefix(childId)}${at}`;
 /** One line per owner, the same one reminders use (so sign-out's clear waits for a notice being scheduled): a Dismiss during the permission check can't be overtaken by the notice it meant to cancel. */
 const inOrder = <T>(owner: string, work: () => Promise<T>) => ordered(owner, work);
+/** Cancels and removes these notices, each on its own: one failing (nothing waiting, nothing delivered) mustn't skip the others. */
+const takeAway = async (waiting: (id: string) => boolean, shown: (id: string) => boolean) => {
+  await Promise.allSettled([
+    Notifications.getAllScheduledNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => waiting(n.identifier)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)))),
+    Notifications.getPresentedNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => shown(n.request.identifier)).map((n) => Notifications.dismissNotificationAsync(n.request.identifier)))),
+  ]);
+};
 
 /** What the alert does to the phone. Kept apart so a screen test can stand in for it. Nothing here throws. */
 export const alertEffects = {
@@ -17,13 +26,16 @@ export const alertEffects = {
   buzz: () => { if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => undefined); },
   /**
    * A local notice for when she's put the phone down: fixed words, no name or numbers, in 30 seconds. It never asks for
-   * permission (the phone's answer is whatever she gave Reminders). Named by the baby, so one is ever waiting.
+   * permission (the phone's answer is whatever she gave Reminders). Named by the baby and the alert (`at`); any older one
+   * for that baby is taken away first, in the same step, so one is ever waiting.
    */
-  lockScreen: (owner: string, childId: string, voice: Voice = "mine") => inOrder(owner, async () => {
+  lockScreen: (owner: string, childId: string, voice: Voice = "mine", at = "") => inOrder(owner, async () => {
     if (Platform.OS === "web") return;
     try {
       if (!(await Notifications.getPermissionsAsync()).granted) return;
-      await Notifications.scheduleNotificationAsync({ identifier: noticeId(childId),
+      const id = noticeId(childId, at), other = (found: string) => found.startsWith(prefix(childId)) && found !== id;
+      await takeAway(other, other);
+      await Notifications.scheduleNotificationAsync({ identifier: id,
         content: { title: "Håfa Baby", body: matchLockScreen(voice), sound: "default", interruptionLevel: "timeSensitive", data: { laborOwner: owner, child_id: childId } },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: lockScreenDelaySeconds } });
     } catch { /* the banner is still there */ }
@@ -31,20 +43,26 @@ export const alertEffects = {
   /** Said aloud by VoiceOver, since a banner that appears under her finger is silent to it. */
   announce: (words: string) => { if (Platform.OS !== "web") void Promise.resolve(AccessibilityInfo.announceForAccessibility(words)).catch(() => undefined); },
   /**
-   * Takes away this account's notices for any baby that isn't one she's still expecting (the family was left or removed, the
-   * child deleted, the baby born): scheduled and already delivered, whatever the app's own list says.
+   * Takes away this account's notices for any baby that isn't one she's still expecting or holds an alert for (the family was
+   * left or removed, the child deleted, the baby born): scheduled and already delivered, whatever the app's own list says.
    */
   reconcile: (owner: string, expecting: readonly string[]) => inOrder(owner, async () => {
     if (Platform.OS === "web") return;
-    const keep = new Set(expecting.map(noticeId)), strays = (id: string, data: unknown) => (data as { laborOwner?: string } | undefined)?.laborOwner === owner && !keep.has(id);
+    const keep = new Set(expecting), strays = (data: unknown) => (data as { laborOwner?: string; child_id?: string } | undefined)?.laborOwner === owner && !keep.has((data as { child_id?: string }).child_id ?? "");
     await Promise.allSettled([
-      Notifications.getAllScheduledNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => strays(n.identifier, n.content.data)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)))),
-      Notifications.getPresentedNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => strays(n.request.identifier, n.request.content.data)).map((n) => Notifications.dismissNotificationAsync(n.request.identifier)))),
+      Notifications.getAllScheduledNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => strays(n.content.data)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)))),
+      Notifications.getPresentedNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => strays(n.request.content.data)).map((n) => Notifications.dismissNotificationAsync(n.request.identifier)))),
     ]);
   }),
-  clearLockScreen: (owner: string, childId: string) => inOrder(owner, async () => {
+  /** With `at`, only that alert's notice. Without it, every notice for the baby (when the baby is born, say). */
+  clearLockScreen: (owner: string, childId: string, at?: string) => inOrder(owner, async () => {
     if (Platform.OS === "web") return;
-    // Each on its own: one failing (nothing waiting, nothing delivered) mustn't skip the other.
-    await Promise.allSettled([Notifications.cancelScheduledNotificationAsync(noticeId(childId)), Notifications.dismissNotificationAsync(noticeId(childId))]);
+    if (at !== undefined) {
+      const id = noticeId(childId, at);
+      await Promise.allSettled([Notifications.cancelScheduledNotificationAsync(id), Notifications.dismissNotificationAsync(id)]);
+    } else {
+      const mine = (found: string) => found.startsWith(prefix(childId));
+      await takeAway(mine, mine);
+    }
   }),
 };

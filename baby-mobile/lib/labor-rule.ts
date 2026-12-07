@@ -73,19 +73,36 @@ const better = (a: BabyRecord, b: BabyRecord) => {
   const x = lasted(a), y = lasted(b);
   return x === undefined ? y !== undefined : y !== undefined && y > x;
 };
+/** The longest a real contraction is (`ruleLimits.long_min`'s top): a row longer than this is a Stop forgotten, or a wrong end, not a contraction to merge others into. */
+export const longestContractionMs = 3 * 60_000;
+/** How far apart two people's rows of one contraction may start: one phone's tap and the other's, a little late. */
+export const partnerStartMs = 2 * 60_000;
+/** How far into the next one a contraction must run to count as the same one: a few seconds of Stop lag at a 2-minute pace isn't. */
+export const overlapMs = 10_000;
 /**
- * Contractions that started within a minute of each other are one: both parents' phones timing it, or one phone's tap
- * saved twice. So is one that started while an earlier one was still going (the other phone's late start): a contraction
- * that ends after the cluster's first start overlaps it, and two never overlap. Merging only lowers the count, which
- * can only make the alert later. The stopped (or longer) one is kept. Newest first in, newest first out.
+ * Rows of one contraction count once (merging only lowers the count, which can only make the alert later). A row joins the one
+ * kept before it (the cluster) when it:
+ *  - started within a minute of the cluster's first start (a fixed reference, so a run of saves can't chain into one); or
+ *  - runs at least 10 seconds into the row kept (not the old reference: when a longer row replaces the kept one, the interval
+ *    moves with it), as the other phone's late start does; a few seconds of Stop lag isn't. Only a row that itself ran 3 minutes or less can merge this way:
+ *    one left running, or stopped hours late, never swallows real contractions; or
+ *  - started within 2 minutes of the reference and is from someone else (or has no end to tell by): her phone and her
+ *    partner's can start 65 seconds apart and end before the other begins. Rows by the same person stay apart at a minute.
+ * The stopped (or longer) one is kept. Newest first in, newest first out.
  */
 export function oneEach(newestFirst: readonly BabyRecord[]) {
   const kept: BabyRecord[] = [];
-  // Within a minute of the cluster's first start, not of the last one kept, so a run of saves can't chain into one.
-  let first = NaN;
+  let reference = NaN;
   for (const row of newestFirst) {
-    const overlaps = !!row.data.end_at && new Date(row.data.end_at).getTime() > first;
-    if (kept.length && (Math.abs(first - time(row)) <= sameContractionMs || overlaps)) { if (better(kept[kept.length - 1], row)) kept[kept.length - 1] = row; } else { kept.push(row); first = time(row); }
+    const retained = kept[kept.length - 1];
+    if (retained) {
+      const start = time(row), end = row.data.end_at ? new Date(row.data.end_at).getTime() : NaN, apart = Math.abs(reference - start),
+        overlaps = Number.isFinite(end) && end - start <= longestContractionMs && end - time(retained) >= overlapMs,
+        partner = apart <= partnerStartMs && ((row.created_by != null && retained.created_by != null && row.created_by !== retained.created_by) || !row.data.end_at);
+      if (apart <= sameContractionMs || overlaps || partner) { if (better(retained, row)) kept[kept.length - 1] = row; continue; }
+    }
+    kept.push(row);
+    reference = time(row);
   }
   return kept;
 }

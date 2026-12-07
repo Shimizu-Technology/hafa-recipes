@@ -53,7 +53,10 @@ export function LaborAlertWatcher() {
   useLaborWatcher(watched, now, (id, words) => {
     // On the timer for that baby the banner is the signal. Anywhere else, a toast that opens it, on that baby.
     if (pathname === "/contractions" && timerChild === id) return;
-    toast(words, { label: "Open", onPress: () => { void b.commit((s) => ({ ...s, selectedChild: id })).catch(() => undefined); router.push("/contractions"); } });
+    toast(words, { label: "Open", onPress: async () => {
+      // Only once that baby is selected does it open: if the phone couldn't keep that, she stays where she is and is told, never taken to another baby's timer.
+      try { await b.commit((s) => ({ ...s, selectedChild: id })); router.push("/contractions"); } catch { toast("Couldn’t open that baby’s timer. Open it from Today."); }
+    } });
   });
   // Notices for alerts that no longer matter: the baby is born, or the session is over. An alert for a baby that's merely not here is left alone: a
   // reset or a failed read isn't a reason to lose it, and `withoutFamily`/`fencedState` prune the ones really gone.
@@ -70,13 +73,15 @@ export function LaborAlertWatcher() {
         void Promise.resolve(b.commit((s) => { const { [id]: _, ...rest } = s.laborAlerts ?? {}; return { ...s, laborAlerts: rest }; })).catch(() => undefined).finally(() => { clearing.current.delete(key); });
       } else if (one && !resyncing(one.space_id) && !cleared.current.has(key) && alertOver(ownContractions(records, id), alert, now)) {
         cleared.current.add(key);
-        void alertEffects.clearLockScreen(b.owner ?? "", id);
+        // That alert's own notice only: one that has replaced it (a new session, this very render) keeps its.
+        void alertEffects.clearLockScreen(b.owner ?? "", id, alert.at);
       }
     }
   });
   // And any left on the phone for a baby she's no longer expecting (the baby is born, or its family was left or removed), whatever the list says,
-  // but never while a snapshot is coming back, and never for a baby this phone still holds an alert for.
+  // never for a baby this phone still holds an alert for. A family whose snapshot is coming back keeps its babies' alerts (the list below includes
+  // them), so no family's reset holds up another's cleanup.
   const keep = [...new Set([...unborn, ...Object.keys(alerts)])].sort().join(",");
-  useEffect(() => { if (bootstrap && b.owner && resync.size === 0) void alertEffects.reconcile(b.owner, keep ? keep.split(",") : []); }, [keep, !!bootstrap, b.owner, resync.size]);
+  useEffect(() => { if (bootstrap && b.owner) void alertEffects.reconcile(b.owner, keep ? keep.split(",") : []); }, [keep, !!bootstrap, b.owner]);
   return null;
 }

@@ -38,7 +38,7 @@ export const removedFrom = (state: Pick<DeviceState, "removed">, space: string |
  */
 export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: () => string): { state: DeviceState; changed: boolean; more: boolean } {
   const personal = state.bootstrap?.personal_space_id,
-    cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [], resync = new Set(state.changes?.resync);
+    cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [], goneAlerts: string[] = [], resync = new Set(state.changes?.resync);
   let next = state, changed = false, more = answer.has_more;
   for (const space of answer.removed_space_ids) {
     const left = withoutFamily(next, space, uuid);
@@ -65,6 +65,8 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     for (const item of page.items) {
       if (item.removed) {
         removed.push(removalKey(page.id, item.id));
+        // A baby the API says is gone takes its alert with it, even on a page that isn't the last: only a baby that's merely missing from a partial snapshot keeps one.
+        if (next.laborAlerts?.[item.id] && !goneAlerts.includes(item.id)) goneAlerts.push(item.id);
         if (next.outbox.some((m) => askingAgain(m) && m.type === "delete" && m.record.id === item.id && (m.space_id ?? spaceOf(m.record, personal)) === page.id)) {
           next = { ...next, outbox: next.outbox.map((m) => (askingAgain(m) && m.type === "delete" && m.record.id === item.id ? { ...m, recheck: true } : m)) };
           changed = true;
@@ -88,8 +90,10 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       }
     }
   }
+  const alerts = next.laborAlerts && goneAlerts.length ? Object.fromEntries(Object.entries(next.laborAlerts).filter(([id]) => !goneAlerts.includes(id))) : undefined;
   const refreshed: DeviceState = {
       ...next,
+      ...(alerts ? { laborAlerts: alerts } : {}),
       changes: { cursor, access, ...(resync.size ? { resync: [...resync] } : {}) },
       ...(removed.length ? { removed: [...(next.removed ?? []), ...removed].slice(-removedKept) } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,

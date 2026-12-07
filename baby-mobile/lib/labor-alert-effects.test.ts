@@ -16,16 +16,18 @@ import { matchLockScreen } from "./labor-rule";
 
 beforeEach(() => { Object.assign(native, { order: [], allScheduled: [], allPresented: [], cancelFails: false, dismissFails: false, granted: true, scheduled: [], cancelled: [], dismissed: [], haptics: [], announced: [], os: "ios" }); });
 
+const AT = "2026-12-08T01:00:00.000Z", NEWER = "2026-12-08T03:30:00.000Z", id = (child: string, at = AT) => `labor-rule:${child}:${at}`;
+
 describe("what reaches her when she isn't looking at the app (#979)", () => {
   it("schedules one local notice for a baby, in 30 seconds, with fixed words: no name, numbers or child in the text", async () => {
-    await alertEffects.lockScreen("kami", "baby");
-    expect(native.scheduled).toEqual([{ identifier: "labor-rule:baby", content: expect.objectContaining({ title: "Håfa Baby", body: matchLockScreen("mine"), sound: "default", interruptionLevel: "timeSensitive",
+    await alertEffects.lockScreen("kami", "baby", "mine", AT);
+    expect(native.scheduled).toEqual([{ identifier: id("baby"), content: expect.objectContaining({ title: "Håfa Baby", body: matchLockScreen("mine"), sound: "default", interruptionLevel: "timeSensitive",
       data: { laborOwner: "kami", child_id: "baby" } }), trigger: { type: "timeInterval", seconds: lockScreenDelaySeconds } }]);
     expect(lockScreenDelaySeconds).toBe(30);
     expect(`${native.scheduled[0].content.title} ${native.scheduled[0].content.body}`).not.toMatch(/\d|Mia|Kami/);
   });
   it("words the notice for her partner's phone without \"your\", and still has no name or numbers", async () => {
-    await alertEffects.lockScreen("leon", "baby", { name: "Kami" });
+    await alertEffects.lockScreen("leon", "baby", { name: "Kami" }, AT);
     expect(native.scheduled[0].content.body).toBe("Contractions match the plan. Open Håfa Baby.");
   });
   it("never asks for permission: nothing is scheduled when notifications are off, and the banner still shows", async () => {
@@ -34,17 +36,17 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     expect(native.scheduled).toEqual([]);
   });
   it("takes the waiting notice and one already delivered away when she dismisses the alert", async () => {
-    await alertEffects.clearLockScreen("kami", "baby");
-    expect(native.cancelled).toEqual(["labor-rule:baby"]);
-    expect(native.dismissed).toEqual(["labor-rule:baby"]);
+    await alertEffects.clearLockScreen("kami", "baby", AT);
+    expect(native.cancelled).toEqual([id("baby")]);
+    expect(native.dismissed).toEqual([id("baby")]);
   });
   it("takes the delivered one away even if nothing was waiting, and the waiting one even if nothing was delivered", async () => {
     native.cancelFails = true;
-    await alertEffects.clearLockScreen("kami", "baby");
-    expect(native.dismissed).toEqual(["labor-rule:baby"]);
+    await alertEffects.clearLockScreen("kami", "baby", AT);
+    expect(native.dismissed).toEqual([id("baby")]);
     native.cancelFails = false; native.dismissFails = true; native.cancelled = []; native.dismissed = [];
-    await alertEffects.clearLockScreen("kami", "baby");
-    expect(native.cancelled).toEqual(["labor-rule:baby"]);
+    await alertEffects.clearLockScreen("kami", "baby", AT);
+    expect(native.cancelled).toEqual([id("baby")]);
   });
   it("buzzes with a firm haptic and says it aloud", async () => {
     alertEffects.buzz();
@@ -56,27 +58,48 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
   it("does nothing on the web, and never throws", async () => {
     native.os = "web";
     alertEffects.buzz();
-    await alertEffects.lockScreen("kami", "baby");
-    await alertEffects.clearLockScreen("kami", "baby");
+    await alertEffects.lockScreen("kami", "baby", "mine", AT);
+    await alertEffects.clearLockScreen("kami", "baby", AT);
     expect([native.haptics, native.scheduled, native.cancelled]).toEqual([[], [], []]);
   });
   it("takes this account's notices for a baby she's no longer expecting away, scheduled or delivered, and only those", async () => {
-    const waiting = (id: string, owner = "kami") => ({ identifier: id, content: { data: { laborOwner: owner } } }), shown = (id: string, owner = "kami") => ({ request: { identifier: id, content: { data: { laborOwner: owner } } } });
-    native.allScheduled = [waiting("labor-rule:baby"), waiting("labor-rule:gone"), waiting("labor-rule:theirs", "someone"), { identifier: "other", content: { data: {} } }];
-    native.allPresented = [shown("labor-rule:baby"), shown("labor-rule:gone"), shown("labor-rule:theirs", "someone")];
+    const waiting = (identifier: string, child: string, owner = "kami") => ({ identifier, content: { data: { laborOwner: owner, child_id: child } } }), shown = (identifier: string, child: string, owner = "kami") => ({ request: { identifier, content: { data: { laborOwner: owner, child_id: child } } } });
+    native.allScheduled = [waiting(id("baby"), "baby"), waiting(id("gone"), "gone"), waiting(id("theirs"), "theirs", "someone"), { identifier: "other", content: { data: {} } }];
+    native.allPresented = [shown(id("baby"), "baby"), shown(id("gone"), "gone"), shown(id("theirs"), "theirs", "someone")];
     await alertEffects.reconcile("kami", ["baby"]);
-    expect(native.cancelled).toEqual(["labor-rule:gone"]);
-    expect(native.dismissed).toEqual(["labor-rule:gone"]);
+    expect(native.cancelled).toEqual([id("gone")]);
+    expect(native.dismissed).toEqual([id("gone")]);
     native.cancelled = []; native.dismissed = [];
     await alertEffects.reconcile("kami", []);
-    expect(native.cancelled.sort()).toEqual(["labor-rule:baby", "labor-rule:gone"]);
+    expect(native.cancelled.sort()).toEqual([id("baby"), id("gone")]);
+  });
+  it("clearing one alert's notice leaves the one that replaced it alone, and a new one takes the old one for that baby away in the same step", async () => {
+    const waiting = (identifier: string, child: string) => ({ identifier, content: { data: { laborOwner: "kami", child_id: child } } });
+    native.allScheduled = [waiting(id("baby", AT), "baby"), waiting(id("sister", AT), "sister")];
+    native.allPresented = [{ request: waiting(id("baby", AT), "baby") }];
+    // The old alert's notice is cleared by its own id: a newer one for the same baby is untouched.
+    native.allScheduled.push(waiting(id("baby", NEWER), "baby"));
+    await alertEffects.clearLockScreen("kami", "baby", AT);
+    expect(native.cancelled).toEqual([id("baby", AT)]);
+    native.cancelled = []; native.dismissed = []; native.order = [];
+    // A new alert for the baby: its older one goes (waiting or delivered), another baby's stays, and the new one is scheduled after.
+    await alertEffects.lockScreen("kami", "baby", "mine", "2026-12-08T05:00:00.000Z");
+    expect(native.cancelled.sort()).toEqual([id("baby", AT), id("baby", NEWER)].sort());
+    expect(native.dismissed).toEqual([id("baby", AT)]);
+    expect(native.order.lastIndexOf("schedule")).toBe(native.order.length - 1);
+    expect(native.scheduled.map((r) => r.identifier)).toEqual([id("baby", "2026-12-08T05:00:00.000Z")]);
+    // With no `at`, every notice for the baby goes (it was born, say), and nobody else's.
+    native.cancelled = []; native.dismissed = [];
+    native.allScheduled = [waiting(id("baby", AT), "baby"), waiting(id("baby", NEWER), "baby"), waiting(id("sister", AT), "sister")];
+    await alertEffects.clearLockScreen("kami", "baby");
+    expect(native.cancelled.sort()).toEqual([id("baby", AT), id("baby", NEWER)].sort());
   });
   it("runs one at a time, so a Dismiss during the permission check can't be overtaken by the notice it meant to cancel", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const notifications = await import("expo-notifications");
     (notifications.getPermissionsAsync as unknown as { mockImplementationOnce: (f: () => Promise<{ granted: boolean }>) => void }).mockImplementationOnce(async () => { await gate; return { granted: true }; });
-    const scheduling = alertEffects.lockScreen("kami", "baby"), clearing = alertEffects.clearLockScreen("kami", "baby");
+    const scheduling = alertEffects.lockScreen("kami", "baby", "mine", AT), clearing = alertEffects.clearLockScreen("kami", "baby", AT);
     // Let everything that isn't held up run: the cancel must still be waiting behind the notice, not racing it.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(native.order).toEqual([]);
@@ -92,13 +115,13 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     const notifications = await import("expo-notifications");
     (notifications.getPermissionsAsync as unknown as { mockImplementationOnce: (f: () => Promise<{ granted: boolean }>) => void }).mockImplementationOnce(async () => { await gate; return { granted: true }; });
     const { clearReminders } = await import("./reminders");
-    const scheduling = alertEffects.lockScreen("kami", "baby"), signOut = clearReminders("kami");
+    const scheduling = alertEffects.lockScreen("kami", "baby", "mine", AT), signOut = clearReminders("kami");
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(native.order).toEqual([]);
     release();
     await Promise.all([scheduling, signOut]);
     expect(native.order[0]).toBe("schedule");
     expect(native.order).toContain("cancel");
-    expect(native.cancelled).toContain("labor-rule:baby");
+    expect(native.cancelled).toContain(id("baby"));
   });
 });

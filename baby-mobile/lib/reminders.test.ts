@@ -180,4 +180,13 @@ describe("the \"your contractions match your plan\" notice (#979)", () => {
     await clearReminders("owner");
     expect(native.cancelScheduledNotificationAsync.mock.calls).toEqual([["labor-rule:baby"]]);
   });
+  it("dismisses each delivered notice on its own at sign-out: one that won't go leaves the others no worse off", async () => {
+    const shown = (id: string, owner = "owner") => ({ request: { identifier: id, content: { data: { laborOwner: owner } } } });
+    native.getPresentedNotificationsAsync.mockResolvedValue([shown("labor-rule:a:1"), shown("labor-rule:b:1"), shown("labor-rule:c:1"), shown("labor-rule:theirs:1", "someone")]);
+    native.dismissNotificationAsync.mockImplementation(async (id: string) => { if (id === "labor-rule:a:1") throw Error("won't go"); });
+    native.getAllScheduledNotificationsAsync.mockResolvedValue([{ identifier: "labor-rule:d:1", content: { data: { laborOwner: "owner" } } }]);
+    await clearReminders("owner");
+    expect(native.dismissNotificationAsync.mock.calls.map(([id]) => id).sort()).toEqual(["labor-rule:a:1", "labor-rule:b:1", "labor-rule:c:1"]);
+    expect(native.cancelScheduledNotificationAsync.mock.calls).toEqual([["labor-rule:d:1"]]);
+  });
 });
