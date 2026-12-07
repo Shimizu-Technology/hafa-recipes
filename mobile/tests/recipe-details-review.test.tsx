@@ -759,7 +759,7 @@ describe('linked-site amount suggestion beside blank amount', () => {
     try {
       const amount = (n: number) => host(tree, 'TextInput', props => props.accessibilityLabel === `Ingredient ${n} amount`)[0];
       const unit = (n: number) => host(tree, 'TextInput', props => props.accessibilityLabel === `Ingredient ${n} unit`)[0];
-      expect(JSON.stringify(tree.toJSON())).toContain(`From ${site}: 3 cups`);
+      expect(JSON.stringify(tree.toJSON())).toContain(`From ${site} · 3 cups`);
       expect(JSON.stringify(tree.toJSON())).not.toContain('9 cups');
       expect(amount(2).props.value).toBe('');
 
@@ -778,6 +778,45 @@ describe('linked-site amount suggestion beside blank amount', () => {
       await act(async () => useWater(tree).props.onPress());
       expect(skeleton(tree)).toEqual(before);
       expect(amount(2).props.value).toBe('');
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('undo in the editor restores the unit and review state, so a save keeps nothing from the suggestion', async () => {
+    mocks.editorRecipe = { ...makeLinkedRecipe(), is_public: false };
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(<EditRecipeScreen />); });
+    try {
+      const amount = () => host(tree, 'TextInput', props => props.accessibilityLabel === 'Ingredient 2 amount')[0];
+      const unit = () => host(tree, 'TextInput', props => props.accessibilityLabel === 'Ingredient 2 unit')[0];
+      await act(async () => useWater(tree).props.onPress());
+      expect(unit().props.value).toBe('cups');
+      await act(async () => useWater(tree).props.onPress());
+      expect([amount().props.value, unit().props.value]).toEqual(['', '']);
+      expect(useWater(tree).props.accessibilityState.checked).toBe(false);
+
+      await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
+      const saved = mocks.editorSubmit.mock.calls.at(-1)![0].data;
+      expect(saved.components[0].ingredients[1]).toMatchObject({ quantity: null, unit: null, siteSuggestion: { quantity: '3', unit: 'cups', site } });
+      expect(saved.verified_paths).not.toContain('components.0.ingredients.1.quantity');
+      expect(saved.verified_paths).not.toContain('components.0.ingredients.1.unit');
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('renaming an ingredient in the editor drops its site suggestion', async () => {
+    mocks.editorRecipe = { ...makeLinkedRecipe(), is_public: false };
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(<EditRecipeScreen />); });
+    try {
+      const name = host(tree, 'TextInput', props => props.accessibilityLabel === 'Ingredient 2 name')[0];
+      await act(async () => name.props.onChangeText('Stock'));
+      expect(JSON.stringify(tree.toJSON())).not.toContain(`From ${site} · 3 cups`);
+      await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
+      const saved = mocks.editorSubmit.mock.calls.at(-1)![0].data;
+      expect(saved.components[0].ingredients[1]).toMatchObject({ name: 'Stock', quantity: null, siteSuggestion: null });
     } finally {
       await act(async () => tree.unmount());
     }

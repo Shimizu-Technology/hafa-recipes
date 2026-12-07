@@ -261,3 +261,144 @@ def test_unaccepted_suggestion_survives_other_edits_but_not_a_renamed_ingredient
     renamed = deepcopy(old_client)
     renamed[0]["ingredients"][1]["name"] = "vegetable broth"
     assert "siteSuggestion" not in edit(value, components=renamed)["ingredients"][1]
+
+
+def test_new_client_echo_is_kept_but_a_renamed_ingredient_loses_it():
+    value = saved_recipe()
+    echoed = deepcopy(value["components"])  # A new client sends the suggestion back.
+    echoed[0]["ingredients"].insert(0, ingredient("water"))  # Positions shift.
+    kept = edit(value, components=echoed)
+    assert kept["components"][0]["ingredients"][2]["siteSuggestion"] == SUGGESTION
+    renamed = deepcopy(value["components"])
+    renamed[0]["ingredients"][1]["name"] = "vegetable broth"
+    assert "siteSuggestion" not in edit(value, components=renamed)["components"][0]["ingredients"][1]
+
+
+@pytest.mark.parametrize("forged", [
+    {**SUGGESTION, "unit": "quarts"},
+    {**SUGGESTION, "quantity": "5"},
+    {**SUGGESTION, "site": "evil.example"},
+])
+def test_client_cannot_alter_a_stored_suggestion(forged):
+    value = saved_recipe()
+    sent = deepcopy(value["components"])
+    sent[0]["ingredients"][1]["siteSuggestion"] = forged
+    assert "siteSuggestion" not in edit(value, components=sent)["components"][0]["ingredients"][1]
+
+
+def test_client_cannot_add_a_suggestion_the_server_never_offered():
+    value = saved_recipe()
+    sent = deepcopy(value["components"])
+    sent[0]["ingredients"].append({**ingredient("salt"), "siteSuggestion": {**SUGGESTION, "quantity": "1"}})
+    sent[0]["ingredients"][0].update(quantity=None, siteSuggestion=dict(SUGGESTION))  # rice never had one
+    updated = edit(value, components=sent)["components"][0]["ingredients"]
+    assert "siteSuggestion" not in updated[0] and "siteSuggestion" not in updated[2]
+
+
+@pytest.mark.parametrize("key", ["nutrition", "cost"])
+def test_offering_or_clearing_a_suggestion_does_not_stale_nutrition_or_cost(key):
+    from app.recipe_derived_data import dependency_fingerprint
+
+    with_suggestion = saved_recipe()
+    without = deepcopy(with_suggestion)
+    without["components"][0]["ingredients"][1].pop("siteSuggestion")
+    assert dependency_fingerprint(with_suggestion, key) == dependency_fingerprint(without, key)
+
+
+async def test_slow_page_parse_is_cut_off_by_the_deadline(page, monkeypatch):
+    import time
+
+    page(jsonld_page("3 cups chicken broth"))
+    monkeypatch.setattr(linked_recipe_site, "page_components", lambda *_: time.sleep(1.5) or [])
+    monkeypatch.setattr(linked_recipe_site, "LINKED_SITE_TIMEOUT_SECONDS", 0.2)
+    started = time.perf_counter()
+    assert await add_linked_site_suggestions(draft(ingredient("chicken broth")), CAPTION) == 0
+    assert time.perf_counter() - started < 1.0
+
+
+def test_page_line_count_and_length_are_capped():
+    from app.services.linked_recipe_site import (
+        MAX_PAGE_INGREDIENT_LINES,
+        MAX_PAGE_LINE_CHARS,
+        page_components,
+    )
+
+    html = jsonld_page(*[f"{i} cups broth {i}" for i in range(5_000)], "1 cup " + "x" * 50_000)
+    components = page_components(html, "https://cookingsite.example/r")
+    lines = [line for c in components for line in c["ingredients"]]
+    assert len(lines) == MAX_PAGE_INGREDIENT_LINES
+    assert all(len(line["original"]) <= MAX_PAGE_LINE_CHARS for line in lines)
+
+
+async def test_lone_components_with_different_names_never_pair(page):
+    page('<div class="wprm-recipe-ingredient-group"><h4 class="wprm-recipe-group-name">Marinade</h4>'
+         '<ul><li class="wprm-recipe-ingredient">3 tbsp soy sauce</li></ul></div>')
+    recipe = draft(components=[{"name": "Glaze", "ingredients": [ingredient("soy sauce")], "steps": []}])
+    assert await add_linked_site_suggestions(recipe, CAPTION) == 0
+    # A generic name on either side still pairs a lone component.
+    recipe = draft(components=[{"name": "Main", "ingredients": [ingredient("soy sauce")], "steps": []}])
+    assert await add_linked_site_suggestions(recipe, CAPTION) == 1
+
+
+async def test_repeated_component_names_in_our_recipe_are_skipped(page):
+    page('<div class="wprm-recipe-ingredient-group"><h4 class="wprm-recipe-group-name">Sauce</h4>'
+         '<ul><li class="wprm-recipe-ingredient">1 tbsp honey</li></ul></div>'
+         '<div class="wprm-recipe-ingredient-group"><h4 class="wprm-recipe-group-name">Noodles</h4>'
+         '<ul><li class="wprm-recipe-ingredient">8 oz noodles</li></ul></div>')
+    recipe = draft(components=[
+        {"name": "Sauce", "ingredients": [ingredient("honey")], "steps": []},
+        {"name": "sauce", "ingredients": [ingredient("honey")], "steps": []},
+        {"name": "Noodles", "ingredients": [ingredient("noodles")], "steps": []},
+    ])
+    assert await add_linked_site_suggestions(recipe, CAPTION) == 1
+    assert [bool(c["ingredients"][0].get("siteSuggestion")) for c in recipe["components"]] == [False, False, True]
+
+
+async def test_a_failure_partway_through_applies_nothing(page, monkeypatch):
+    page(jsonld_page("3 cups chicken broth", "1 tbsp butter"))
+    real, calls = linked_recipe_site.SiteSuggestion, []
+
+    def flaky(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 2:
+            raise RuntimeError("boom")
+        return real(**kwargs)
+
+    monkeypatch.setattr(linked_recipe_site, "SiteSuggestion", flaky)
+    recipe = draft(ingredient("chicken broth"), ingredient("butter"))
+    assert await add_linked_site_suggestions(recipe, CAPTION) == 0
+    assert not any("siteSuggestion" in i for c in recipe["components"] for i in c["ingredients"])
+
+
+@pytest.mark.parametrize(("content_type", "ok"), [("text/html; charset=utf-8", True), ("application/json", False), ("", False)])
+async def test_linked_page_must_be_html(monkeypatch, content_type, ok):
+    from app.services import website
+
+    headers = {"content-type": content_type} if content_type else {}
+    monkeypatch.setattr(website, "assert_public_http_url", AsyncMock())
+    monkeypatch.setattr(website, "PublicHTTPTransport",
+                        lambda: httpx.MockTransport(lambda request: httpx.Response(200, headers=headers, text="<html/>")))
+    if ok:
+        assert (await WebsiteService.fetch_linked_page("https://cookingsite.example/r"))[0] == "<html/>"
+    else:
+        with pytest.raises(ValueError):
+            await WebsiteService.fetch_linked_page("https://cookingsite.example/r")
+
+
+def test_ai_extraction_output_cannot_carry_a_suggestion():
+    from app.services.llm_client import LLMService
+
+    value = draft({**ingredient("chicken broth"), "siteSuggestion": dict(SUGGESTION)})
+    processed = LLMService._post_process_recipe(object.__new__(LLMService), value, "https://example.test", "Guam")
+    assert not any("siteSuggestion" in i for c in processed["components"] for i in c["ingredients"])
+    assert not any("siteSuggestion" in i for i in processed["ingredients"])
+
+
+async def test_website_importer_strips_suggestions(monkeypatch):
+    monkeypatch.setattr(WebsiteService, "_fetch_html_with_error", AsyncMock(return_value=(jsonld_page("1 cup rice"), None)))
+    monkeypatch.setattr(WebsiteService, "_convert_jsonld_to_recipe", classmethod(
+        lambda cls, *a, **k: {**draft({**ingredient("rice"), "siteSuggestion": dict(SUGGESTION)}), "steps": ["Cook."]}))
+    monkeypatch.setattr("app.services.website.assert_public_http_url", AsyncMock())
+    result = await WebsiteService.extract("https://cookingsite.example/recipes/rice")
+    assert result.success
+    assert not any("siteSuggestion" in i for c in result.recipe["components"] for i in c["ingredients"])

@@ -15,13 +15,15 @@ from urllib.parse import urlparse
 
 from pydantic import ValidationError
 
-from app.recipe_estimates import SiteSuggestion, has_source_quantity
+from app.recipe_estimates import SiteSuggestion, drop_site_suggestions, has_source_quantity
 from app.services.website import WebsiteService
 
 logger = logging.getLogger(__name__)
 
 LINKED_SITE_TIMEOUT_SECONDS = 8.0
 MAX_INSPECTED_URLS = 8
+MAX_PAGE_INGREDIENT_LINES = 200
+MAX_PAGE_LINE_CHARS = 300
 
 _URL_RE = re.compile(r"https?://[^\s<>\"'\[\]]+", re.I)
 _WWW_RE = re.compile(r"(?<![\w.:/@-])www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s<>\"'\[\]]*)?", re.I)
@@ -50,6 +52,10 @@ _DESCRIPTORS = frozenset({
     "a", "an", "the", "of", "fresh", "freshly", "chopped", "minced", "diced", "sliced", "finely",
     "roughly", "thinly", "coarsely", "large", "small", "medium", "peeled", "crushed", "grated",
     "shredded", "softened", "melted", "divided", "optional", "about",
+})
+_GENERIC_COMPONENTS = frozenset({
+    frozenset(), frozenset({"main"}), frozenset({"main", "dish"}), frozenset({"ingredient"}),
+    frozenset({"recipe"}),
 })
 # Words that change what an amount measures: a cup of cooked rice is not a cup of rice.
 _FORM_WORDS = frozenset({"cooked", "uncooked", "raw", "dry", "dried"})
@@ -115,23 +121,37 @@ def _component_key(name: object) -> frozenset[str]:
 
 
 def _component_pairs(ours: list[dict], page: list[dict]) -> list[tuple[dict, dict]]:
-    """Pair components one to one; unpaired components get no suggestions."""
-    if len(ours) == 1 and len(page) == 1:
+    """Pair components by name; unpaired components get no suggestions.
+
+    Two lone components pair only when one of them is unnamed or generic, so a
+    lone "Glaze" never borrows amounts from a lone "Marinade".
+    """
+    if len(ours) == 1 and len(page) == 1 and (
+        _component_key(ours[0].get("name")) in _GENERIC_COMPONENTS
+        or _component_key(page[0].get("name")) in _GENERIC_COMPONENTS
+    ):
         return [(ours[0], page[0])]
     by_name: dict[frozenset[str], list[dict]] = {}
     for component in page:
         by_name.setdefault(_component_key(component.get("name")), []).append(component)
+    ours_by_name = Counter(_component_key(component.get("name")) for component in ours)
     pairs = []
     for component in ours:
         key = _component_key(component.get("name"))
-        matches = by_name.get(key, []) if key else []
+        if key in _GENERIC_COMPONENTS or ours_by_name[key] != 1:
+            continue
+        matches = by_name.get(key, [])
         if len(matches) == 1:
             pairs.append((component, matches[0]))
     return pairs
 
 
 def page_components(html: str, url: str) -> list[dict]:
-    """Read ingredient lines from recipe markup only; no AI call reads the page."""
+    """Read ingredient lines from recipe markup only; no AI call reads the page.
+
+    CPU-bound on large pages: callers run it off the event loop. Line count and
+    length are capped so a hostile page cannot make matching expensive.
+    """
     groups = WebsiteService._extract_ingredient_groups_from_html(html)
     if groups:
         lines_by_group = [(group.get("name") or "", group.get("ingredients") or []) for group in groups]
@@ -139,22 +159,26 @@ def page_components(html: str, url: str) -> list[dict]:
         jsonld = WebsiteService._extract_jsonld_recipe(html, url) or {}
         lines = jsonld.get("recipeIngredient")
         lines_by_group = [("", lines if isinstance(lines, list) else [])]
-    return [
-        {
-            "name": name,
-            "ingredients": [
-                WebsiteService._parse_ingredient_string(line)
-                for line in lines
-                if isinstance(line, str) and line.strip()
-            ],
-        }
-        for name, lines in lines_by_group
-    ]
+    components, budget = [], MAX_PAGE_INGREDIENT_LINES
+    for name, lines in lines_by_group[:MAX_PAGE_INGREDIENT_LINES]:
+        kept = [line[:MAX_PAGE_LINE_CHARS] for line in lines if isinstance(line, str) and line.strip()][:budget]
+        budget -= len(kept)
+        components.append({
+            "name": str(name)[:MAX_PAGE_LINE_CHARS],
+            "ingredients": [WebsiteService._parse_ingredient_string(line) for line in kept],
+        })
+        if budget <= 0:
+            break
+    return components
 
 
 def offer_site_suggestions(recipe: dict, components: list[dict], site: str) -> int:
-    """Attach page amounts to blank ingredients with one unambiguous same-name match."""
-    offered = 0
+    """Attach page amounts to blank ingredients with one unambiguous same-name match.
+
+    Every suggestion is computed first and applied together, so a failure
+    partway through leaves the recipe untouched.
+    """
+    planned: list[tuple[dict, dict]] = []
     ours = [c for c in recipe.get("components") or [] if isinstance(c, dict)]
     for component, page_component in _component_pairs(ours, components):
         page_index: dict[tuple, list[dict]] = {}
@@ -181,22 +205,29 @@ def offer_site_suggestions(recipe: dict, components: list[dict], site: str) -> i
                 )
             except ValidationError:
                 continue  # A range or "to taste" on the page is not one amount.
-            ingredient["siteSuggestion"] = suggestion.model_dump()
-            offered += 1
-    if offered:
+            planned.append((ingredient, suggestion.model_dump()))
+    for ingredient, suggestion in planned:
+        ingredient["siteSuggestion"] = suggestion
+    if planned:
         # Released clients read the flat list; keep both views identical.
         recipe["ingredients"] = [i for c in ours for i in c.get("ingredients") or []]
-    return offered
+    return len(planned)
+
+
+async def _read_linked_page(url: str) -> tuple[str, list[dict]] | None:
+    html, final_url = await WebsiteService.fetch_linked_page(url)
+    site = _site_domain(final_url)
+    if not site or _is_non_recipe_url(final_url):
+        return None
+    # Parse in a worker thread so the deadline can fire during a slow parse.
+    return site, await asyncio.to_thread(page_components, html, final_url)
 
 
 async def add_linked_site_suggestions(recipe: dict | None, post_text: str | None) -> int:
     """Read the one recipe page the post links to and offer its amounts for blanks."""
     if not recipe:
         return 0
-    for record in [*(recipe.get("components") or []), recipe]:
-        for ingredient in (record.get("ingredients") or []) if isinstance(record, dict) else []:
-            if isinstance(ingredient, dict):
-                ingredient.pop("siteSuggestion", None)  # Only a fetched page may supply one.
+    drop_site_suggestions(recipe)  # Only a fetched page may supply one.
     blanks = [
         ingredient
         for component in recipe.get("components") or []
@@ -209,13 +240,8 @@ async def add_linked_site_suggestions(recipe: dict | None, post_text: str | None
     if not url:
         return 0
     try:
-        html, final_url = await asyncio.wait_for(
-            WebsiteService.fetch_linked_page(url), timeout=LINKED_SITE_TIMEOUT_SECONDS
-        )
-        site = _site_domain(final_url)
-        if not site or _is_non_recipe_url(final_url):
-            return 0
-        return offer_site_suggestions(recipe, page_components(html, final_url), site)
+        page = await asyncio.wait_for(_read_linked_page(url), timeout=LINKED_SITE_TIMEOUT_SECONDS)
+        return offer_site_suggestions(recipe, page[1], page[0]) if page else 0
     except Exception as exc:  # A linked page is optional; the import never fails on it.
         logger.info("Linked recipe page skipped: %s", type(exc).__name__)
         return 0

@@ -23,6 +23,7 @@ from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from fastapi import HTTPException
 
 from app.http_limits import MAX_HTML_BYTES, ResponseTooLarge, get_limited
+from app.recipe_estimates import drop_site_suggestions
 from app.security import PublicCurlSession, PublicHTTPTransport, assert_public_http_url
 
 try:
@@ -294,7 +295,7 @@ class WebsiteService:
                     thumbnail = cls._extract_thumbnail(html, jsonld_recipe)
                     return WebsiteExtractionResult(
                         success=True,
-                        recipe=recipe,
+                        recipe=drop_site_suggestions(recipe),
                         raw_text=json.dumps(jsonld_recipe, indent=2),
                         thumbnail_url=thumbnail,
                         extraction_method="website-jsonld",
@@ -350,7 +351,7 @@ class WebsiteService:
             print(f"✅ Successfully extracted recipe via AI from {domain}")
             return WebsiteExtractionResult(
                 success=True,
-                recipe=recipe,
+                recipe=drop_site_suggestions(recipe),
                 raw_text=main_content[:5000],  # Truncate for storage
                 thumbnail_url=thumbnail,
                 extraction_method="website-ai",
@@ -428,6 +429,8 @@ class WebsiteService:
         async with httpx.AsyncClient(timeout=10.0, transport=PublicHTTPTransport()) as client:
             response = await cls._get_with_safe_redirects(client, url, cls.HEADERS.copy())
             response.raise_for_status()
+            if "html" not in response.headers.get("content-type", "").lower():
+                raise ValueError("Linked page is not HTML")
             return response.text, str(response.url)
 
     @classmethod

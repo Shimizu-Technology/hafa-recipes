@@ -70,6 +70,8 @@ interface IngredientInput {
   estimatedCost?: number | null;
   quantityEstimate?: QuantityEstimate | null;
   siteSuggestion?: SiteSuggestion | null;
+  /** The fields as they were before a site suggestion was used, for an exact undo. */
+  beforeSiteSuggestion?: Pick<IngredientInput, 'quantity' | 'unit' | 'confirmedNoAmount' | 'reviewedFields'> | null;
   confirmedNoAmount?: boolean;
   reviewedFields: IngredientFieldReview;
 }
@@ -715,6 +717,9 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
         ...ingredient,
         [field]: value,
         quantityEstimate: null,
+        // A renamed ingredient is no longer the one the page amount was matched to.
+        siteSuggestion: field === 'name' ? null : ingredient.siteSuggestion,
+        beforeSiteSuggestion: null,
         confirmedNoAmount: field === 'quantity' ? false : ingredient.confirmedNoAmount,
         reviewedFields: { ...ingredient.reviewedFields, [field]: true },
       };
@@ -732,6 +737,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
         quantity: ingredient.quantityEstimate.quantity,
         unit: suggestedUnit || ingredient.unit,
         quantityEstimate: null,
+        beforeSiteSuggestion: null,
         confirmedNoAmount: false,
         reviewedFields: {
           ...ingredient.reviewedFields,
@@ -750,9 +756,17 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
     setIngredients(current => current.map(ingredient => {
       const suggestion = ingredient.siteSuggestion;
       if (ingredient.id !== id || !suggestion) return ingredient;
-      if (isUsingSiteSuggestion(ingredient)) return { ...ingredient, quantity: '' };
+      if (isUsingSiteSuggestion(ingredient)) {
+        return { ...ingredient, quantity: '', ...ingredient.beforeSiteSuggestion, beforeSiteSuggestion: null };
+      }
       return {
         ...ingredient,
+        beforeSiteSuggestion: {
+          quantity: ingredient.quantity,
+          unit: ingredient.unit,
+          confirmedNoAmount: ingredient.confirmedNoAmount,
+          reviewedFields: ingredient.reviewedFields,
+        },
         quantity: suggestion.quantity,
         unit: suggestion.unit?.trim() || ingredient.unit,
         confirmedNoAmount: false,
@@ -775,6 +789,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
         ...ingredient,
         quantity: '',
         quantityEstimate: null,
+        beforeSiteSuggestion: null,
         confirmedNoAmount: true,
         reviewedFields: {
           ...ingredient.reviewedFields,
@@ -1194,7 +1209,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                         accessibilityLabel={spokenQuantity(`Suggested amount from ${ingredient.siteSuggestion.site}: ${formatIngredientAmount(ingredient.siteSuggestion.quantity, ingredient.siteSuggestion.unit)}. The post didn’t say this amount.`)}
                         style={{ flex: 1, color: colors.textMuted, fontSize: fontSize.sm }}
                       >
-                        {`From ${ingredient.siteSuggestion.site}: ${formatIngredientAmount(ingredient.siteSuggestion.quantity, ingredient.siteSuggestion.unit)}`}
+                        {`From ${ingredient.siteSuggestion.site} · ${formatIngredientAmount(ingredient.siteSuggestion.quantity, ingredient.siteSuggestion.unit)}`}
                       </Text>
                       <TouchableOpacity
                         onPress={() => toggleSiteSuggestion(ingredient.id)}

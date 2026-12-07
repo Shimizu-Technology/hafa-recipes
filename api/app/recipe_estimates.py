@@ -137,6 +137,44 @@ def valid_site_suggestion(ingredient: dict) -> dict | None:
         return None
 
 
+def drop_site_suggestions(recipe: dict | None) -> dict | None:
+    """Remove site suggestions from a draft; only the server's linked-page fetch adds them."""
+    for record in [recipe, *((recipe or {}).get("components") or [])]:
+        if not isinstance(record, dict):
+            continue
+        for ingredient in record.get("ingredients") or []:
+            if isinstance(ingredient, dict):
+                ingredient.pop("siteSuggestion", None)
+    return recipe
+
+
+def _ingredient_identity(ingredient: dict) -> str:
+    return " ".join(str(ingredient.get("name") or "").casefold().split())
+
+
+def _keep_stored_site_suggestions(old: list[dict], new: list[dict]) -> None:
+    """Keep a suggestion only as the server stored it, on the ingredient it was offered for.
+
+    A client may echo a stored suggestion or omit it (older clients); it may
+    not add one, alter its amount, unit or site, or carry it to a renamed
+    ingredient. A site amount does not depend on servings or steps.
+    """
+    stored = {
+        (_ingredient_identity(item), tuple(sorted(suggestion.items())))
+        for item in old
+        if (suggestion := valid_site_suggestion(item))
+    }
+    for index, after in enumerate(new):
+        if "siteSuggestion" in after:
+            sent = valid_site_suggestion(after)
+            if sent is None or (_ingredient_identity(after), tuple(sorted(sent.items()))) not in stored:
+                after.pop("siteSuggestion")
+            continue
+        before = old[index] if index < len(old) else {}
+        if _ingredient_identity(before) == _ingredient_identity(after) and valid_site_suggestion(before):
+            after["siteSuggestion"] = valid_site_suggestion(before)
+
+
 def normalize_recipe_estimates(
     extracted: dict, *, clean_import_notes: bool = False, infer_source_incomplete: bool = True
 ) -> dict:
@@ -267,12 +305,7 @@ def preserve_unchanged_estimates(old: dict, new: dict) -> dict:
     for before, after in zip(records(old), records(result)):
         if unchanged and "quantityEstimate" not in after and valid_quantity_estimate(before):
             after["quantityEstimate"] = valid_quantity_estimate(before)
-        # A site amount depends only on its own ingredient, not the cooking basis.
-        same_ingredient = str(before.get("name") or "").strip().casefold() == str(
-            after.get("name") or ""
-        ).strip().casefold()
-        if same_ingredient and "siteSuggestion" not in after and valid_site_suggestion(before):
-            after["siteSuggestion"] = valid_site_suggestion(before)
+    _keep_stored_site_suggestions(records(old), records(result))
     if not unchanged:
         for ingredient in records(result):
             ingredient.pop("quantityEstimate", None)
