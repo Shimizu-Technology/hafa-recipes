@@ -104,6 +104,21 @@ it('keeps a unit-only correction unverified and ignores injected unit paths', ()
   expect(untouched.components?.[0].ingredients[1]).toEqual(recipe.extracted.components[0].ingredients[1]);
 });
 
+it('does not verify a kept AI estimate once its unit is changed without an amount', () => {
+  const recipe = recipeWithOneIssue();
+  const path = 'components.0.ingredients.1.quantity';
+  const estimate = { quantity: '3', unit: 'cups', reason: 'For the stated rice amount.' };
+  recipe.extracted.components[0].ingredients[1].quantityEstimate = estimate;
+  recipe.extraction_evidence = { assessment: { issues: [{ code: 'estimated_quantity', path, message: 'AI estimated this amount from the recipe context.' }] } };
+  const kept = buildRecipeIssueEdit(recipe, {}, new Set([path]));
+  expect(kept.verified_paths).toEqual([path]);
+  // Same unit typed back is not a correction.
+  expect(buildRecipeIssueEdit(recipe, {}, new Set([path]), new Set(), { [path]: 'cups' }).verified_paths).toEqual([path]);
+  const changed = buildRecipeIssueEdit(recipe, {}, new Set([path]), new Set(), { [path]: 'tbsp' });
+  expect(changed.verified_paths).toEqual([]);
+  expect(changed.components?.[0].ingredients[1]).toMatchObject({ quantity: null, unit: 'tbsp', quantityEstimate: estimate });
+});
+
 it('can dismiss an optional AI estimate to leave the blank amount verified without an estimate', () => {
   const recipe = recipeWithOneIssue();
   const path = 'components.0.ingredients.1.quantity';

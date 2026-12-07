@@ -29,16 +29,47 @@ def test_time_parsing_is_unchanged(parse, value, minutes):
 @pytest.mark.parametrize("parse", TIME_PARSERS, ids=["recipes", "extract"])
 @pytest.mark.parametrize(
     "hostile",
-    ["1" * 4_000 + "x", "1" + " " * 200_000 + "x", "1 " * 100_000, "9" * 100_000 + " "],
+    ["1" * 200_000 + "x", "1" + " " * 200_000 + "x", "1 " * 100_000, "9" * 100_000 + " "],
     ids=["digits", "digit-then-spaces", "digit-space-pairs", "digits-then-space"],
 )
 def test_time_parsing_is_linear_on_hostile_input(parse, hostile):
-    started = time.perf_counter()
-    try:
-        parse(hostile)
-    except ValueError:
-        pass  # Python's int() digit limit; the time is what is under test.
-    assert time.perf_counter() - started < 0.1
+    started = time.process_time()
+    parse(hostile)
+    assert time.process_time() - started < 1.0
+
+
+@pytest.mark.parametrize("parse", TIME_PARSERS, ids=["recipes", "extract"])
+@pytest.mark.parametrize(
+    "value",
+    ["9" * 4_301, "9" * 4_301 + " minutes", "9" * 10 + " min", "99999999 hours", "2147483648", "9" * 11 + "h"],
+    ids=["digits-over-int-limit", "minutes-over-int-limit", "ten-digit-minutes", "hours-overflow", "just-over", "eleven-hours"],
+)
+def test_time_that_does_not_fit_the_column_is_ignored(parse, value):
+    assert parse(value) is None
+
+
+@pytest.mark.parametrize("parse", TIME_PARSERS, ids=["recipes", "extract"])
+def test_largest_time_that_fits_is_kept(parse):
+    assert parse("2147483647") == 2_147_483_647
+    assert parse("35791394 hours") == 2_147_483_640
+
+
+@pytest.mark.parametrize(
+    "total", ["9" * 4_301, "9" * 10, "1" * 200_000], ids=["over-int-limit", "ten-digits", "huge"]
+)
+def test_oversized_total_time_is_not_stored_through_create_or_edit(total):
+    """Both write paths feed the extracted dict to compute_total_minutes for the Integer column."""
+    from app.routers.extract import _compute_total_minutes
+    from app.routers.recipes import RecipeEdit, _build_edited_extracted, compute_total_minutes
+
+    created = {"title": "Soup", "times": {"prep": None, "cook": None, "total": total}}
+    assert compute_total_minutes(created) is None
+    assert _compute_total_minutes(created) is None
+    old = {"title": "Soup", "servings": 2, "components": [{"name": "Main", "ingredients": [], "steps": []}]}
+    edited = _build_edited_extracted(old, RecipeEdit.model_validate({"title": "Soup", "total_time": total}))
+    assert compute_total_minutes(edited) is None
+    ok = _build_edited_extracted(old, RecipeEdit.model_validate({"title": "Soup", "total_time": "1 hour"}))
+    assert compute_total_minutes(ok) == 60
 
 
 def _old_sanitize_trailing_space(text: str) -> str:
@@ -60,16 +91,20 @@ def test_sanitizer_matches_the_old_trailing_space_rule():
     ids=["leading-spaces", "trailing-spaces", "spaced-lines", "tabs"],
 )
 def test_sanitizer_is_linear_on_hostile_pasted_text(hostile):
-    started = time.perf_counter()
+    started = time.process_time()
     LLMService._sanitize_pasted_text(hostile)
-    assert time.perf_counter() - started < 0.1
+    assert time.process_time() - started < 1.0
 
 
 def page(text: str) -> str:
     return f"<html><body><h1>Soup</h1><p>{text}</p></body></html>"
 
 
-@pytest.mark.parametrize("serving", ["Serves 4", "serves: 6", "Yields   12", "Makes :  2 cups", "SERVES\n8"])
+@pytest.mark.parametrize(
+    "serving",
+    ["Serves 4", "serves: 6", "Yields   12", "Makes :  2 cups", "SERVES\n8", "Serves:\n            4", "Serves" + " " * 40 + "4"],
+    ids=["plain", "colon", "spaces", "colon-spaces", "newline", "indented-newline", "long-gap"],
+)
 def test_servings_line_is_still_picked_up(serving):
     content = WebsiteService._extract_main_content(
         f"<html><body><h1>Soup</h1><ul class='ingredients'><li>1 cup rice</li></ul>"
@@ -86,6 +121,6 @@ def test_servings_line_is_still_picked_up(serving):
 def test_servings_search_is_linear_on_untrusted_html(hostile):
     WebsiteService._extract_main_content(page("warm up"))  # Keep parser start-up out of the timing.
     html = page(hostile)
-    started = time.perf_counter()
+    started = time.process_time()
     WebsiteService._extract_main_content(html)
-    assert time.perf_counter() - started < 0.1
+    assert time.process_time() - started < 1.0

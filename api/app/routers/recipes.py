@@ -1437,6 +1437,15 @@ async def get_random_recipe(
     return recipe_to_list_item(recipe, user.id if user else None)
 
 
+# Recipe.total_minutes is a 32-bit Integer column, and int() refuses very long digit strings.
+MAX_TOTAL_MINUTES = 2_147_483_647
+
+
+def _minutes_amount(digits: str) -> int:
+    """Read a run of digits; anything too long to fit the column counts as out of range."""
+    return int(digits) if len(digits) <= 10 else MAX_TOTAL_MINUTES + 1
+
+
 def parse_time_to_minutes(time_str: str) -> Optional[int]:
     """Parse time string like '30 minutes', '1 hour', '1h 30m' to minutes."""
     if not time_str:
@@ -1449,20 +1458,20 @@ def parse_time_to_minutes(time_str: str) -> Optional[int]:
     import re
     hours_match = re.search(r'(?<!\d)(\d+)\s*(?:hours?|hrs?|h)', time_str)
     if hours_match:
-        total_minutes += int(hours_match.group(1)) * 60
+        total_minutes += _minutes_amount(hours_match.group(1)) * 60
 
     # Handle "X minutes" or "X min"
     mins_match = re.search(r'(?<!\d)(\d+)\s*(?:minutes?|mins?|m(?!onth))', time_str)
     if mins_match:
-        total_minutes += int(mins_match.group(1))
+        total_minutes += _minutes_amount(mins_match.group(1))
 
     # Handle just a number (assume minutes)
     if total_minutes == 0:
         num_match = re.search(r'(\d+)', time_str)
         if num_match:
-            total_minutes = int(num_match.group(1))
+            total_minutes = _minutes_amount(num_match.group(1))
 
-    return total_minutes if total_minutes > 0 else None
+    return total_minutes if 0 < total_minutes <= MAX_TOTAL_MINUTES else None
 
 
 def compute_total_minutes(extracted: dict) -> Optional[int]:

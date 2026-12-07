@@ -963,6 +963,25 @@ describe('linked-site amount suggestion beside blank amount', () => {
     }
   });
 
+  it('in Check details, a pending unit change keeps its controls on screen after the amount is erased', async () => {
+    const value = structuredClone(recipe); // No site suggestion: the unit controls need a typed amount.
+    const tree = await render(value);
+    try {
+      expect(field(tree, 'Unit for Water')).toBeUndefined();
+      await act(async () => field(tree, 'Amount for Water').props.onChangeText('2'));
+      await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'No unit for Water')[0].props.onPress());
+      await act(async () => field(tree, 'Amount for Water').props.onChangeText(''));
+      expect(field(tree, 'Unit for Water')).toBeDefined();
+      expect(host(tree, 'Button', props => props.title === 'Save changes')).toHaveLength(1);
+      // Putting the saved unit back is no change, so the controls and the unsaved state go away.
+      await act(async () => field(tree, 'Unit for Water').props.onChangeText('cups'));
+      expect(host(tree, 'Button', props => props.title === 'Done')).toHaveLength(1);
+      expect(field(tree, 'Unit for Water')).toBeUndefined();
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
   it('in Check details, an unconfirmed estimate unit keeps a typed amount unchecked', async () => {
     const value = makeLinkedRecipe();
     value.extracted.components[0].ingredients[1] = {

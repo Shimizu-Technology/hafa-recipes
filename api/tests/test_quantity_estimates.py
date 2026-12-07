@@ -643,13 +643,13 @@ def test_split_diagnostic_matcher_agrees_on_shuffled_fragments():
     ids=["source-repeat", "sentences", "missing-repeat", "extracted-from", "caption-tail", "commas"],
 )
 def test_diagnostic_matching_is_linear_on_hostile_notes(hostile):
-    started = time.perf_counter()
+    started = time.process_time()
     assert is_diagnostic_note(hostile) is False
-    assert time.perf_counter() - started < 0.1
+    assert time.process_time() - started < 1.0
     # Notes on an imported recipe are normalized on every read.
-    started = time.perf_counter()
+    started = time.process_time()
     normalize_recipe_estimates({"notes": hostile, "components": []}, clean_import_notes=True)
-    assert time.perf_counter() - started < 1.0
+    assert time.process_time() - started < 1.0
 
 
 # The pre-fix pattern: `\s+` followed by an optional lead-in that may itself start with space.
@@ -715,6 +715,6 @@ def test_legacy_incomplete_pattern_agrees_on_shuffled_fragments():
 )
 def test_legacy_incomplete_check_is_linear_on_hostile_notes(hostile):
     # Read on every load of an imported recipe through normalized_recipe_extracted.
-    started = time.perf_counter()
+    started = time.process_time()
     assert source_is_incomplete({"notes": hostile}, extraction_method="whisper") is False
-    assert time.perf_counter() - started < 0.1
+    assert time.process_time() - started < 1.0

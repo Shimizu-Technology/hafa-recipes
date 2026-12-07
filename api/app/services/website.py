@@ -1113,7 +1113,7 @@ class WebsiteService:
                 content_parts.insert(0, f"TITLE: {title.get_text(strip=True)}")
             
             # Look for servings/yield
-            servings = soup.find(string=re.compile(r'(serves?|yields?|makes?)\s{0,10}:?\s{0,10}\d+', re.I))
+            servings = soup.find(string=re.compile(r'(serves?|yields?|makes?)\s*(?::\s*)?\d+', re.I))
             if servings:
                 content_parts.append(f"SERVINGS: {servings.strip()}")
             
