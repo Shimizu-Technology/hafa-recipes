@@ -726,8 +726,9 @@ describe('GroceryScreen shopping views', () => {
       const addRow = renderer.container.queryAll((node) => typeof node.type === 'string' && node.props.children
         && React.Children.toArray(node.props.children).some((child: any) => child?.props?.accessibilityLabel === 'Add an item'))[0];
       expect(flatStyle(addRow.props.style).marginBottom).toBe(16);
-      const summary = summaryRow(renderer);
-      expect(flatStyle(summary.props.style).marginTop).toBe(16);
+      const summary = flatStyle(summaryRow(renderer).props.style);
+      // The 44pt row's tap padding above its 20pt text line counts toward the gap, so the text still sits 16 under the toolbar.
+      expect((summary.marginTop as number) + ((summary.minHeight as number) - 20) / 2).toBe(16);
     } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
   });
 
@@ -752,14 +753,36 @@ describe('GroceryScreen shopping views', () => {
       expect(slot().props.numberOfLines).toBe(1);
       expect(slot().props.adjustsFontSizeToFit).toBe(true);
       expect(flatStyle(slot().props.style)).toMatchObject({ paddingLeft: 4, lineHeight: 18 });
-      // A wrapped Collapse all (large text) clears the summary line despite its -12 overhang.
-      expect(before.style.rowGap).toBeGreaterThanOrEqual(24);
       mocks.queued = true;
       await act(async () => renderer.render(React.createElement(GroceryScreen)));
       expect(slot().props.children).toBe('Saved on this device · waiting to sync');
       expect(shape()).toEqual(before);
       expect(slot().props.numberOfLines).toBe(1);
     } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; mocks.windowWidth = undefined; }
+  });
+
+  it('keeps the whole 44pt Collapse all target inside its row, so every point of it takes touches', async () => {
+    mocks.groceryState.freshness = 'confirmed';
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice' }), item({ id: 'eggs', name: 'Eggs', recipe_id: null })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      const row = summaryRow(renderer);
+      const action = row.queryAll((node) => typeof node.type === 'string' && /^(Collapse|Expand) all recipes$/.test(node.props.accessibilityLabel ?? ''))[0];
+      const actionStyle = flatStyle(action.props.style);
+      const rowStyle = flatStyle(row.props.style);
+      expect(actionStyle.minHeight).toBeGreaterThanOrEqual(44);
+      // No negative margins: the action's layout box is its whole target, not a 20pt sliver of it.
+      for (const key of ['margin', 'marginVertical', 'marginTop', 'marginBottom']) expect((actionStyle[key] as number | undefined) ?? 0).toBeGreaterThanOrEqual(0);
+      expect(action.props.hitSlop).toBeUndefined();
+      // The row is as tall as the target and centres the text beside it.
+      expect(rowStyle.minHeight).toBe(actionStyle.minHeight);
+      expect(rowStyle.alignItems).toBe('center');
+      // The sync line tucks into the row's lower tap padding without taking those touches.
+      const sync = renderer.container.queryAll((node) => node.props.testID === 'grocery-sync-status' && typeof node.type === 'string')[0];
+      expect(sync.props.pointerEvents).toBe('none');
+      expect(flatStyle(sync.props.style).marginTop).toBe(-12);
+    } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
   });
 
   it('holds the sync line open before a check-off queues offline, so rows do not move (UI-07)', async () => {

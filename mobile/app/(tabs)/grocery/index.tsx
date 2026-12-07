@@ -65,6 +65,7 @@ import { useTabScrollEndPadding } from '@/lib/bottomOverlay';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
 import { HeaderIconButton, headerRightOptions } from '@/components/chrome/HeaderButton';
 import { SegmentedControl } from '@/components/chrome/SegmentedControl';
+import { MIN_TOUCH, touchInset } from '@/components/chrome/touch';
 import { AccountHeaderButton } from '@/components/TabChrome';
 import { haptics } from '@/utils/haptics';
 import { showToast } from '@/lib/toast';
@@ -871,9 +872,11 @@ function GroceryScreenContent() {
             controls keep one even gap (UI-08). It keeps one line when empty and never wraps, so a check-off
             that queues offline doesn't push the list down (UI-07). A blank line when there's nothing to say, so
             the slot scales with text size like the real one. */}
+        {/* With a summary row it tucks into the row's lower tap padding, so it sits right under the summary
+            text; pointerEvents none keeps that padding answering Collapse all. */}
         <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
-          numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
-          style={[styles.syncText, { color: colors.textSecondary, marginTop: (groceryItems?.length ?? 0) > 0 ? 0 : spacing.md }]}>
+          numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} pointerEvents="none"
+          style={[styles.syncText, { color: colors.textSecondary, marginTop: (groceryItems?.length ?? 0) > 0 ? -SUMMARY_TAP_PADDING : spacing.md }]}>
           {syncStatus || '\u00a0'}
         </Text>
           </>
@@ -955,6 +958,9 @@ function GroceryScreenContent() {
   );
 }
 
+// The tap padding above and below the 20pt summary line inside its 44pt row.
+const SUMMARY_TAP_PADDING = touchInset(20);
+
 const styles = StyleSheet.create({
   pantryLink: {
     minHeight: 48,
@@ -991,12 +997,12 @@ const styles = StyleSheet.create({
   toolbarButtonStacked: { justifyContent: 'center', paddingVertical: 6 },
   toolbarLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   // Add field, toolbar and summary sit one spacing.md apart; the list starts a spacing.sm below the sync line.
-  // rowGap keeps a wrapped Collapse all (large text) clear of the summary line despite its -12 overhang.
-  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: spacing.lg, marginTop: spacing.md, paddingLeft: 4 },
+  // A full 44pt row, so Collapse all's whole target sits inside its parent and takes touches. The 12pt of tap
+  // padding above the 20pt text lines comes out of the gap, so the toolbar-to-summary text gap stays spacing.md.
+  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, minHeight: MIN_TOUCH, marginTop: spacing.md - SUMMARY_TAP_PADDING, paddingLeft: 4 },
   summaryText: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '500' },
   syncText: { fontSize: 13, lineHeight: 18, paddingLeft: 4 },
-  // A 44pt target that takes only its label's 20pt of layout, level with the summary line.
-  summaryAction: { minHeight: 44, marginVertical: -12, justifyContent: 'center', paddingHorizontal: 4 },
+  summaryAction: { minHeight: MIN_TOUCH, justifyContent: 'center', paddingHorizontal: 4 },
   summaryActionText: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   titleRow: {
     flexDirection: 'row',
