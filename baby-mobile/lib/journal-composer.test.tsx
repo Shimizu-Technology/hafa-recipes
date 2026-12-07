@@ -43,7 +43,7 @@ vi.mock("../components/log-fields", () => ({ LogFields: "LogFields" }));
 vi.mock("../lib/use-open-journal", () => ({ useOpenJournal: () => vi.fn() }));
 const ui = vi.hoisted(() => ({
   Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget",
-  Screen: "Screen", Section: "Section", TopBar: ({ trailing }: { trailing: unknown }) => trailing, fonts: {}, radii: {}, sectionHeadingLimit: 2.2, typeScale: { title1: {}, caption: {} },
+  Screen: "Screen", Section: "Section", TopBar: ({ trailing }: { trailing: unknown }) => trailing, fonts: {}, radii: {}, space: { header: 16 }, sectionHeadingLimit: 2.2, typeScale: { title1: {}, caption: {} },
   useColors: () => ({ accentText: "clay", muted: "muted", text: "text", background: "ground", soft: "soft", border: "line", action: "cocoa", onAction: "sand", scrim: "scrim" }),
   useToast: () => scope.toast,
 }));
@@ -99,6 +99,11 @@ it("opens a new entry as a page: title first, then the body with the keyboard al
   expect(input("Your entry").props.selectionColor).toBe("clay");
   // Nothing to say yet, so nothing sits in the top bar to tap.
   expect(renderer!.root.findAll((node) => String(node.type) === "Pressable" && node.props.accessibilityLabel === "Details")).toHaveLength(0);
+});
+it("starts the page the same gap under its Back bar as every other screen (UI-08)", async () => {
+  setup();
+  await open();
+  expect(renderer!.root.findByType("ScrollView" as React.ElementType).props.contentContainerStyle.paddingTop).toBe(16);
 });
 it("stores no title of its own for an entry she didn't title, so nothing can go stale", async () => {
   const account = setup();

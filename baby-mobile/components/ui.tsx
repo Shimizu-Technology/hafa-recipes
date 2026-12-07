@@ -96,6 +96,11 @@ export const typeScale = {
 } satisfies Record<string, TextStyle>;
 /** One radius scale: pills for buttons and chips, 22–28 for surfaces. */
 export const radii = { hero: 28, card: 24, grouped: 22, field: 16, notice: 20, thumb: 14, tile: 22, toast: 24, bubble: 22 } as const;
+/**
+ * One spacing scale. `header` is the room from a header to the first content, the same on every screen, tab root or
+ * pushed (UI-08); it matches the side gutter so the page sits in an even frame. `section` is between a page's sections.
+ */
+export const space = { xs: 4, sm: 8, md: 12, gutter: 16, header: 16, card: 22, section: 26 } as const;
 /** Strong ease-out for every UI transition; never ease-in. */
 export const easeOut = Easing.bezier(0.23, 1, 0.32, 1);
 const type = {
@@ -330,12 +335,15 @@ export function Screen({
   followEnd = false,
   onRefresh,
   scrollRef,
+  scrollToRest,
   onContentReady,
   lead,
   leadKey,
   lowToasts = false,
 }: {
   scrollRef?: RefObject<ScrollView | null>;
+  /** Filled with a call that brings the page back to its resting top, large title and header inset included, not under the header. */
+  scrollToRest?: RefObject<(() => void) | null>;
   onContentReady?: () => void;
   /** Above the title, for what can't wait below the fold: at the largest text sizes, a running sleep or what just saved. */
   lead?: React.ReactNode;
@@ -423,14 +431,20 @@ export function Screen({
       setRefreshing(false);
     }
   }
+  // A page that asks to come back to its top learns that top the way a tab root does.
+  const tracksRest = inTabBar || !!scrollToRest;
+  if (scrollToRest) scrollToRest.current = () => {
+    const y = restingY(restingTop);
+    if (y !== null) scroller.current?.scrollTo({ y, animated: true });
+  };
   const grouped = back || close;
   const content = (
     <View
       style={{
-        paddingHorizontal: 16,
-        paddingTop: back || close ? 2 : 14,
+        paddingHorizontal: space.gutter,
+        paddingTop: space.header,
         paddingBottom: (footer || nativeHeader ? 24 : Math.max(24, insets.bottom)) + (floating ? FLOATING_HEIGHT + 16 : 0),
-        gap: 26,
+        gap: space.section,
         width: "100%",
         maxWidth: 720,
         alignSelf: "center",
@@ -468,11 +482,11 @@ export function Screen({
             ref={scroller}
             // The first drag from the content start marks the resting top (Ask may open scrolled to its newest
             // message); scrollTo may go past 0 to get back there.
-            onScrollBeginDrag={inTabBar ? event => {
+            onScrollBeginDrag={tracksRest ? event => {
               const y = event.nativeEvent.contentOffset.y;
               if (restingTop.current === null && y <= 0) restingTop.current = y;
             } : undefined}
-            scrollToOverflowEnabled={inTabBar}
+            scrollToOverflowEnabled={tracksRest}
             refreshControl={
               onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => void pull()} tintColor={c.muted} /> : undefined
             }
@@ -526,8 +540,8 @@ export function Card({
     <View
       style={[
         {
-          padding: 22,
-          gap: 12,
+          padding: space.card,
+          gap: space.md,
           borderRadius: tone === "hero" ? radii.hero : radii.card,
           backgroundColor: tone === "hero" ? c.hero : tone === "soft" ? c.tile : nested ? c.background : c.surface,
         },
