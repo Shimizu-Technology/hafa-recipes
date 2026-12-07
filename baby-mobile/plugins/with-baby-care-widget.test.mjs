@@ -226,6 +226,16 @@ describe("Håfa Baby care widget target", () => {
     const panel = section(widget, "private struct FeedUndoPanel", "\n}\n");
     expect(panel.indexOf("UndoFeedTapIntent")).toBeGreaterThan(-1);
     expect(panel.indexOf("UndoFeedTapIntent")).toBeLessThan(panel.indexOf("BabyCareWords.fed(undo)"));
+    // Diaper Undo goes in the half the tap wasn't on (#953): over the words after Both (bottom left), under them after
+    // Wet or Dirty (top row). The rule itself is in the Swift harness.
+    const diaper = section(widget, "private struct UndoPanel", "\n}\n");
+    const top = section(diaper, "if BabyCareWords.undoOnTop(log) {", "} else {"), bottom = section(diaper, "} else {", "\n    }\n");
+    expect(top.indexOf("undo\n")).toBeGreaterThan(-1);
+    expect(top.indexOf("undo\n")).toBeLessThan(top.indexOf("words\n"));
+    expect(bottom.indexOf("words\n")).toBeGreaterThan(-1);
+    expect(bottom.indexOf("words\n")).toBeLessThan(bottom.indexOf("undo\n"));
+    expect(diaper).toMatch(/private var undo: some View \{\s+Button\(intent: UndoDiaperIntent/);
+    expect(readFileSync(join(widgetRoot, "BabyCareGlance.swift"), "utf8")).toContain('static func undoOnTop(_ log: BabyCareRecentLog) -> Bool { log.type == "both" }');
     // The running timer speaks for itself; only the ended length gets words.
     const timer = section(activity, "private struct TimerText", "\n}\n");
     expect(timer).not.toContain('"Elapsed time"');

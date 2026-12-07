@@ -30,6 +30,8 @@ export const quickTarget = 56;
 const holdRefresh = 2000;
 /** How long a row held open with nothing typed or chosen keeps holding. */
 export const holdIdle = 30_000;
+/** The longest Tap to fix waits for what it writes first: a write that never settles still opens Edit, on what's there. */
+export const fixWait = 3000;
 /** The least space between Undo and anything else on its row that takes a tap. */
 export const undoClearance = 16;
 /**
@@ -284,6 +286,9 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     idle = useRef(false),
     /** Opening it to fix it is under way, so a second tap doesn't open it twice. */
     opening = useRef(false),
+    /** Ends the wait before Tap to fix opens Edit: Undo or the row going away cancels it. */
+    stopFix = useRef<() => void>(undefined),
+    gone = useRef(false),
     /**
      * She's leaving this row: what she wrote is kept (unless she undid the entry), and it goes back to fading, so nothing
      * waits on a screen she can't see. Done when what she wrote is written.
@@ -291,6 +296,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
     letGo = async () => { setHolding(false); setChoosing(false); if (!undone.current) await flush.current?.(); };
   arm.current = onArm;
   useFocusEffect(useCallback(() => () => { void letGo(); }, []));
+  useEffect(() => () => { gone.current = true; stopFix.current?.(); }, []);
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
     let active = true, timer: ReturnType<typeof setTimeout> | undefined, keeping: ReturnType<typeof setInterval> | undefined;
@@ -335,7 +341,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
       </View>
     </>,
     undo = !!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`}
-      onPress={() => { if (!settled()) return; undone.current = true; onUndo(); }}
+      onPress={() => { if (!settled()) return; undone.current = true; stopFix.current?.(); onUndo(); }}
       // Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away, on either side.
       style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center",
         ...(stacked ? {} : saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
@@ -347,9 +353,18 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
           if (!settled() || opening.current) return;
           opening.current = true;
           tap();
-          // What she wrote, and the log itself, are written first, so Edit opens on both.
-          try { await letGo(); await onFix?.(); } catch { /* Edit still opens, on what's there. */ }
+          // What she wrote, and the log itself, are written first, so Edit opens on both, but never after more than `fixWait`.
+          let waited: ReturnType<typeof setTimeout> | undefined;
+          const written = (async () => { await letGo(); if (!undone.current) await onFix?.(); })().catch(() => { /* Edit still opens, on what's there. */ });
+          await Promise.race([written, new Promise<void>((done) => {
+            waited = setTimeout(done, fixWait);
+            stopFix.current = () => { clearTimeout(waited); done(); };
+          })]);
+          clearTimeout(waited);
+          stopFix.current = undefined;
           opening.current = false;
+          // She undid it while it was being written, or the row is gone: there's nothing here to fix.
+          if (undone.current || gone.current) return;
           router.push({ pathname: "/edit", params: { id: saved.recordId! } });
         }} style={{ flex: stacked ? undefined : 1, minWidth: 0, minHeight: quickTarget, flexDirection: "row", alignItems: "center", gap: rowGap }}>
         {said("Saved · Tap to fix")}
