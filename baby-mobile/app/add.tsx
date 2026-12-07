@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { router, useLocalSearchParams } from "expo-router";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { Copy, QuietRow, Row, Screen, tap, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { useMinuteClock } from "@/components/care-glance";
@@ -25,7 +25,7 @@ const tileRow = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 const close = () => (router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)"));
 
 /** This baby's main trackers, then what to keep, then the rest of what fits this stage. They open the same panels as Today, right here, so a feed is Breast, then side. */
-function Track({ child, now, stage, scroller, opening }: { opening?: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage>; scroller: React.RefObject<ScrollView | null> }) {
+function Track({ child, now, stage, toTop, opening }: { opening?: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage>; toTop: React.RefObject<(() => void) | null> }) {
   const b = useBaby(), toast = useToast(),
     // What the account holds now, for a save that finishes after it changed.
     latest = useRef(b),
@@ -51,8 +51,8 @@ function Track({ child, now, stage, scroller, opening }: { opening?: string; chi
   latest.current = b;
   // A tap on the other baby's name closes what's open: its time and whatever's typed were for this one.
   useEffect(() => closeAll, [child.id]);
-  // The panel sits at the top of the page, whichever tile opened it, so she's brought back up to it.
-  useEffect(() => { if (panel) scroller.current?.scrollTo({ y: 0, animated: true }); }, [panel]);
+  // The panel sits at the top of the page, whichever tile opened it, so she's brought back up to it: to the resting top, clear of the header.
+  useEffect(() => { if (panel) toTop.current?.(); }, [panel]);
   function open(tracker: Tracker) {
     if (tracker.opens === "quick-log") { more.close(); return quick.toggle(tracker.id as Parameters<typeof quick.toggle>[0]); }
     if (tracker.opens === "panel") { quick.flow.close(); return more.toggle(tracker.id); }
@@ -70,8 +70,7 @@ function Track({ child, now, stage, scroller, opening }: { opening?: string; chi
       <View style={tileRow}>{trackers.map((tracker) => tile(tracker, false))}</View>
     </View>;
   return <>
-    {/* The padding keeps an open panel clear of the sheet's header, where the heading goes when she's brought up to it. */}
-    <View onTouchStart={(event) => { quick.flow.track(event); more.track(event); }} style={{ gap: 8, paddingTop: 30 }}>
+    <View onTouchStart={(event) => { quick.flow.track(event); more.track(event); }} style={{ gap: 8 }}>
       <Copy kind="heading">{who ? `Track for ${who}` : "Track"}</Copy>
       <LegacyTimer />
       <QuickPanels quick={quick} />
@@ -97,16 +96,16 @@ function Keep() {
 }
 
 export default function Add() {
-  const b = useBaby(), now = useMinuteClock(), scroller = useRef<ScrollView>(null), { open } = useLocalSearchParams<{ open?: string }>(),
+  const b = useBaby(), now = useMinuteClock(), toTop = useRef<(() => void) | null>(null), { open } = useLocalSearchParams<{ open?: string }>(),
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
     child = timingChild(b.state, today);
   return (
-    <Screen title="Add" close scrollRef={scroller}>
+    <Screen title="Add" close scrollToRest={toTop}>
       {child ? <>
         {b.state.bootstrap!.children.length > 1 && <ChildFilter only={child.id} />}
         {todayStage(child, today) === "none" && canChangeBaby(b.state.bootstrap, child) && <Row title={`Is ${child.name.trim()} here yet?`} detail="Add a due date or birth date and Today fills in." icon="person-add-outline"
           onPress={() => router.replace({ pathname: "/child", params: { id: child.id } })} />}
-        <Track child={child} now={now} stage={trackerStage(child, today)} scroller={scroller} opening={open} />
+        <Track child={child} now={now} stage={trackerStage(child, today)} toTop={toTop} opening={open} />
       </> : <>
         {canAddBaby(b.state.bootstrap) && <Row title="Set up your baby" detail="Tracking starts here, whether you’re expecting or your baby’s here" icon="person-add-outline" onPress={() => router.replace("/child")} />}
         <Keep />

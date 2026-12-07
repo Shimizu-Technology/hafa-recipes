@@ -9,7 +9,7 @@ import { useBaby } from "@/lib/context";
 import type { EditorDraft } from "@/lib/models";
 import { tooLong } from "../lib/text-limits";
 import { DateField } from "./date-field";
-import { Button, Copy, Icon, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, typeScale, useColors, type IconName } from "./ui";
+import { Button, Copy, Icon, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, typeScale, useColors, type IconName } from "./ui";
 
 export type AttachKind = "photo" | "camera" | "document";
 const pageInk = { fontSize: 18, lineHeight: 27, fontFamily: fonts.regular };
@@ -159,7 +159,7 @@ export function JournalComposer({ draft, change, titleHidden, saved, error, busy
     <KeyboardAvoidingView collapsable={false} behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
       <ScrollView ref={scroller} style={{ flex: 1 }} alwaysBounceVertical scrollEventThrottle={64}
         onLayout={(event) => { page.current.height = event.nativeEvent.layout.height; }} onScroll={(event) => { page.current.offset = event.nativeEvent.contentOffset.y; }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
-        contentInsetAdjustmentBehavior="never" contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 22, paddingTop: 6 }}>
+        contentInsetAdjustmentBehavior="never" contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 22, paddingTop: space.header }}>
         {draft.data.provenance === "clinician_instruction" && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">Clinician instruction · labeled by you</Copy></View>}
         <TextInput key={`t:${fontScale}`} ref={title} accessibilityLabel="Title, optional" value={titleUntouched ? "" : draft.title} placeholder="Title (optional)" placeholderTextColor={c.muted} selectionColor={c.accentText}
           // Wraps instead of sliding sideways. Return goes on to the entry, and a pasted line break is only a space.

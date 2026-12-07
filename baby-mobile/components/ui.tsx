@@ -335,12 +335,15 @@ export function Screen({
   followEnd = false,
   onRefresh,
   scrollRef,
+  scrollToRest,
   onContentReady,
   lead,
   leadKey,
   lowToasts = false,
 }: {
   scrollRef?: RefObject<ScrollView | null>;
+  /** Filled with a call that brings the page back to its resting top, large title and header inset included, not under the header. */
+  scrollToRest?: RefObject<(() => void) | null>;
   onContentReady?: () => void;
   /** Above the title, for what can't wait below the fold: at the largest text sizes, a running sleep or what just saved. */
   lead?: React.ReactNode;
@@ -428,6 +431,12 @@ export function Screen({
       setRefreshing(false);
     }
   }
+  // A page that asks to come back to its top learns that top the way a tab root does.
+  const tracksRest = inTabBar || !!scrollToRest;
+  if (scrollToRest) scrollToRest.current = () => {
+    const y = restingY(restingTop);
+    if (y !== null) scroller.current?.scrollTo({ y, animated: true });
+  };
   const grouped = back || close;
   const content = (
     <View
@@ -473,11 +482,11 @@ export function Screen({
             ref={scroller}
             // The first drag from the content start marks the resting top (Ask may open scrolled to its newest
             // message); scrollTo may go past 0 to get back there.
-            onScrollBeginDrag={inTabBar ? event => {
+            onScrollBeginDrag={tracksRest ? event => {
               const y = event.nativeEvent.contentOffset.y;
               if (restingTop.current === null && y <= 0) restingTop.current = y;
             } : undefined}
-            scrollToOverflowEnabled={inTabBar}
+            scrollToOverflowEnabled={tracksRest}
             refreshControl={
               onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => void pull()} tintColor={c.muted} /> : undefined
             }

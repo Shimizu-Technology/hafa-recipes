@@ -236,6 +236,18 @@ describe("Add", () => {
     expect(renderer!.root.findAll((n) => String(n.type) === "Button")).toHaveLength(0);
     expect(tile("Pee")).toBeDefined();
   });
+  it.each([[[newborn]], [[newborn, expected]]])("starts Track at the sheet's own header gap, and brings an open panel back to the resting top (UI-08, %#)", async (children) => {
+    setup(children);
+    await mount();
+    // No extra room of its own: Screen's 16pt gap is the whole gap, with one baby or the filter above it.
+    const heading = renderer!.root.findAll((n) => String(n.type) === "Copy" && String(n.props.children).startsWith("Track"))[0];
+    expect(heading.parent!.props.style).not.toHaveProperty("paddingTop");
+    const screen = renderer!.root.findByType("Screen" as React.ElementType), toTop = vi.fn();
+    screen.props.scrollToRest.current = toTop;
+    // A form for her, offered whichever baby the sheet opens on.
+    await press("How I’m feeling");
+    expect(toTop).toHaveBeenCalledOnce();
+  });
   it("sends the timers, shots and milestones to their own screens", async () => {
     for (const [child, label, to] of [[expected, "Kick counter", "/kicks"], [expected, "Contraction timer", "/contractions"], [newborn, "Shots", "/well-visits"], [newborn, "Milestones", "/milestones"]] as const) {
       setup([child]);
