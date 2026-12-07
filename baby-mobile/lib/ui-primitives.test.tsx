@@ -46,7 +46,7 @@ import { optimisticRecord } from "./models";
 import { HeaderSearch } from "../components/header-search";
 import * as uiForIcon from "../components/ui";
 import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
-import { Copy, PressTarget, Row, Chips, ToastProvider, Button, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit } from "../components/ui";
+import { Copy, PressTarget, Row, Chips, ToastProvider, Button, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 import { heldReleased } from "./held-release";
 let renderer: ReactTestRenderer | undefined;
@@ -563,6 +563,27 @@ it("draws its own Soft search field instead of UIKit's grey one, and clears it f
   expect(onChange).toHaveBeenLastCalledWith("");
   await act(async () => input().props.onBlur());
   expect(renderer!.root.findAll(n => n.props.accessibilityLabel === "Cancel search")).toHaveLength(0);
+});
+
+it("starts every screen's content the same gap below its header, tab root or pushed (UI-08)", async () => {
+  const contentTop = () => renderer!.root.findAll(n => String(n.type) === "View" && n.props.style?.maxWidth === 720 && n.props.style?.gap === space.section)[0].props.style.paddingTop;
+  const pages = [
+    <NativeHeaderContext.Provider key="tab" value={true}><TabScreenContext.Provider value={true}><Screen title="Today"><Copy>Care</Copy></Screen></TabScreenContext.Provider></NativeHeaderContext.Provider>,
+    <NativeHeaderContext.Provider key="back" value={true}><Screen title="Settings" back><Copy>Rows</Copy></Screen></NativeHeaderContext.Provider>,
+    <NativeHeaderContext.Provider key="close" value={true}><Screen title="Add" close><Copy>Rows</Copy></Screen></NativeHeaderContext.Provider>,
+    <NativeHeaderContext.Provider key="compact" value={true}><Screen title="Contractions" back compactTitle><Copy>Start</Copy></Screen></NativeHeaderContext.Provider>,
+    <Screen key="bar" title="Choose category" back nativeHeader={false}><Copy>Sources</Copy></Screen>,
+  ];
+  const tops: number[] = [];
+  for (const page of pages) {
+    await mount(page);
+    tops.push(contentTop());
+    await act(async () => renderer!.unmount());
+  }
+  renderer = undefined;
+  expect(tops).toEqual(pages.map(() => space.header));
+  // Clear of the header, and on the page's own scale: the side gutter.
+  expect(space.header).toBe(space.gutter);
 });
 
 it.each(["back", "close"])("keeps a cold-linked native %s screen escapable without navigation history", async action => {
