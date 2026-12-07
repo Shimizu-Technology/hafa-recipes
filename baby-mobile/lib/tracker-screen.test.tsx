@@ -333,6 +333,25 @@ it("opens an entry from the timeline, to change it", async () => {
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "feed" } });
 });
 
+describe("who logged each row", () => {
+  const family = () => Object.assign(mock.baby, { owner: "me" }, { state: { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, personal_space_id: "p", people: { me: "Kami", them: "Leon" },
+    spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 1, access_version: 1 }] } } });
+  const logged = () => targets().filter((n) => n.props.accessibilityHint === "Opens this entry to change it").map((n) => n.props.accessibilityLabel.split(". ").slice(1).join(". "));
+  const shared = (id: string, at: string, created_by?: string, space_id = "f") => ({ ...row(id, "diaper", at, { type: "wet" }), space_id, ...(created_by ? { created_by } : {}) });
+  it("names the other parent and her own, queued ones too, in a family", async () => {
+    family();
+    mock.care = [shared("theirs", "2026-11-04T02:00:00.000Z", "them"), shared("mine", "2026-11-04T00:00:00.000Z", "me"), shared("queued", "2026-11-03T22:00:00.000Z")];
+    await mount();
+    expect(logged()).toEqual(["Leon", "You", "You"]);
+  });
+  it("names nobody in her own space", async () => {
+    family();
+    mock.care = [shared("mine", "2026-11-04T02:00:00.000Z", "me", "p")];
+    await mount();
+    expect(logged()).toEqual([""]);
+  });
+});
+
 it("shows what's on the phone when it can't reach the service", async () => {
   mock.error = "Could not connect.";
   mock.care = [row("d", "diaper", "2026-11-04T01:00:00.000Z", { type: "wet" })];

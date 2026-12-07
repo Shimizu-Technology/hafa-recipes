@@ -50,6 +50,8 @@ export interface CareGlance {
   openSleeps: BabyRecord[];
   lastSleep?: BabyRecord;
   diapers: { total: number; wet: number; dirty: number };
+  /** Today's newest change, for who did it. */
+  lastDiaper?: BabyRecord;
   feeds: number;
 }
 
@@ -77,6 +79,7 @@ export function careGlance(rows: BabyRecord[], childId: string | null, now = new
       wet: diapers.filter((row) => row.data.type === "wet" || row.data.type === "both").length,
       dirty: diapers.filter((row) => row.data.type === "dirty" || row.data.type === "both").length,
     },
+    lastDiaper: diapers[0],
     feeds: today.filter((row) => row.kind === "feeding").length,
   };
 }

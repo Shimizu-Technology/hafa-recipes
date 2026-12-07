@@ -61,8 +61,8 @@ async def test_headerless_summary_keeps_its_keys_with_diaper_texture_and_feed_ga
     assert set(result["diapers"]) == {"count", "pee", "poo", "dry", "average_per_day", "days_logged", "days_total"}
     assert set(result["feeding"]) == {
         "count", "average_per_day", "average_gap_minutes", "left", "right", "both", "bottle_count",
-        "bottle_ml", "bottle_oz", "breast_minutes", "timed_breast_feeds", "unknown_end_feeds",
-        "days_logged", "days_total",
+        "bottle_ml", "bottle_oz", "bottle_contents", "breast_minutes", "timed_breast_feeds",
+        "unknown_end_feeds", "days_logged", "days_total",
     }
     assert result["feeding"]["average_gap_minutes"] == 180
 

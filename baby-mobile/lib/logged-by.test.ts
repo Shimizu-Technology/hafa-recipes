@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duplicateOf, duplicateHint, loggedByName } from "./logged-by";
+import { duplicateOf, duplicateHint, familyLine, lastLoggedBy, loggedByName, loggedWord } from "./logged-by";
 import { optimisticRecord, type BabyRecord, type Bootstrap, type RecordData } from "./models";
 
 const family = "f", personal = "p";
@@ -68,5 +68,32 @@ describe("the same thing logged twice", () => {
   });
   it("asks rather than says, and says nothing about what's normal", () => {
     expect(duplicateHint(theirs(3), boot(), "me")).toBe("Leon logged one too, at about the same time. If it’s the same one, you can delete this one.");
+  });
+});
+
+describe("a row's name", () => {
+  it("names everyone in a family, her own and what's still queued as You", () => {
+    expect(familyLine(row("a", "them"), [], boot(), "me")).toBe("Leon");
+    expect(familyLine(row("a", "me"), [], boot(), "me")).toBe("You");
+    expect(familyLine(row("a", undefined), [], boot(), "me")).toBe("You");
+    expect(familyLine(row("a", null), [], boot(), "me")).toBe("A former member");
+  });
+  it("names nobody in her own space, or before there's a family", () => {
+    expect(familyLine(row("a", "me", { space_id: personal }), [], boot(), "me")).toBe("");
+    expect(familyLine(row("a", "them"), [], { ...boot(), spaces: undefined }, "me")).toBe("");
+    expect(loggedWord(row("a", "me", { space_id: personal }), boot(), "me")).toBe("");
+  });
+  it("keeps the hint that the other parent logged one too after the name", () => {
+    const mine = row("mine", "me"), theirs = row("theirs", "them", { occurred_at: at(3) });
+    expect(familyLine(mine, [mine, theirs], boot(), "me")).toBe("You · Leon logged one too");
+    expect(familyLine(theirs, [mine, theirs], boot(), "me")).toBe("Leon · You logged one too");
+  });
+  it("says one word for Today's last feed, and who did the last change", () => {
+    expect(loggedWord(row("a", "me"), boot(), "me")).toBe("You");
+    expect(loggedWord(row("a", "them"), boot(), "me")).toBe("Leon");
+    expect(lastLoggedBy(row("a", "them"), boot(), "me")).toBe("Last by Leon");
+    expect(lastLoggedBy(row("a", undefined), boot(), "me")).toBe("Last by you");
+    expect(lastLoggedBy(undefined, boot(), "me")).toBe("");
+    expect(lastLoggedBy(row("a", "me", { space_id: personal }), boot(), "me")).toBe("");
   });
 });

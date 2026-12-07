@@ -373,6 +373,8 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
         for day in days.values():
             day["diapers"].update(color_counts={}, texture_counts={})
     feed_times, bottles, timed, unusable, open_sleeps, slept_spans = [], 0, 0, 0, [], []
+    # What was in the bottle, when the log says. Older bottles never did, and count in neither.
+    milk = {contents: {"count": 0, "ml": 0, "oz": 0} for contents in ("formula", "breast_milk")}
     unknown_ends = 0
     for row in rows:
         data = row.data if isinstance(row.data, dict) else {}
@@ -427,9 +429,14 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
         elif method == "bottle":
             bottles += 1
             amount = number_in(data.get("amount"))
+            # Stored amounts with no unit are shown as mL by the app.
+            unit = "oz" if text_in(data, "unit") == "oz" else "ml"
             if amount:
-                # Stored amounts with no unit are shown as mL by the app.
-                totals["bottle_oz" if text_in(data, "unit") == "oz" else "bottle_ml"] += amount
+                totals[f"bottle_{unit}"] += amount
+            held = milk.get(text_in(data, "contents"))
+            if held is not None:
+                held["count"] += 1
+                held[unit] += amount or 0
     # Two parents can log the same nap; time asleep is counted once.
     spans = merged_spans(slept_spans)
     for span in spans:
@@ -469,6 +476,10 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
             "bottle_count": bottles,
             "bottle_ml": rounded(total("feeding", "bottle_ml")),
             "bottle_oz": rounded(total("feeding", "bottle_oz")),
+            "bottle_contents": {
+                contents: {**counts, "ml": rounded(counts["ml"]), "oz": rounded(counts["oz"])}
+                for contents, counts in milk.items()
+            },
             "breast_minutes": rounded(total("feeding", "breast_minutes")),
             "timed_breast_feeds": timed,
             "unknown_end_feeds": unknown_ends,

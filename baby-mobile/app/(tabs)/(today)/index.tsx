@@ -26,6 +26,7 @@ import { WhileYouSlept } from "@/components/while-you-slept";
 import { MedicineToday } from "@/components/medicine-today";
 import { BabySetupCard } from "@/components/stage-options";
 import { canAddBaby, canChangeBaby } from "../../../lib/spaces";
+import { lastLoggedBy, loggedWord } from "../../../lib/logged-by";
 import { LegacyTimer } from "@/components/feed-timer";
 import { QuickLog } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
@@ -189,7 +190,8 @@ export default function Today() {
       {child && showCare && <WhileYouSlept childId={child.id} rows={[...latestCare.all, ...medicineCare.all]} answers={[latestCare.answer, medicineCare.answer]} now={now}
         refresh={() => Promise.all([latestCare.refresh({ quiet: true }), medicineCare.refresh({ quiet: true })])} />}
       {timer ? <LegacyTimer />
-        : child && showCare ? (!feedsShow && !running ? null : <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")} />) : null}
+        : child && showCare ? (!feedsShow && !running ? null : <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}
+          whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />) : null}
       {showCare && !!todayWords && <PressTarget accessibilityRole="button" accessibilityLabel={todayLine} accessibilityHint="Opens today in Tracker"
         onPress={() => router.navigate({ pathname: "/tracker", params: { day: dayKey(today), at: String(Date.now()) } })}
         style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 4 }}>
@@ -212,7 +214,7 @@ export default function Today() {
         {showCare && showing("sleep") && <Row title={sleepTitle} detail={sleepDetail} numericDetail icon={kindIcon.sleep}
           onPress={() => router.push(sleepEntry ? { pathname: "/record/[id]", params: { id: sleepEntry.id } } : "/care-history")} />}
         {showCare && showing("diaper") && <Row title={`${glance.diapers.total} diaper${glance.diapers.total === 1 ? "" : "s"} today`} numericTitle numericDetail
-          detail={`${glance.diapers.wet} pee · ${glance.diapers.dirty} poo`} icon={kindIcon.diaper}
+          detail={[`${glance.diapers.wet} pee · ${glance.diapers.dirty} poo`, lastLoggedBy(glance.lastDiaper, b.state.bootstrap, b.owner)].filter(Boolean).join(" · ")} icon={kindIcon.diaper}
           onPress={() => router.push("/care-history")} />}
         {showCare && !showing("milestone") && <Row title="Milestones" detail="CDC’s list, and your keepsakes" icon={kindIcon.milestone} onPress={() => router.push("/milestones")} />}
         {showCare && !showing("shot") && <Row title="Well visits & shots" detail="Suggested visits, and the shots you record" icon={kindIcon.custom} onPress={() => router.push("/well-visits")} />}

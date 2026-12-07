@@ -524,6 +524,18 @@ it("keeps an independent modal title and safe area inside a native tab", async (
   expect(renderer!.root.findByType("SafeAreaView" as React.ElementType).props.edges).toContain("top");
 });
 
+it("says who logged the last feed when it's given a name, and nothing when it isn't", async () => {
+  const now = new Date("2026-10-31T06:00:00Z"),
+    feed = optimisticRecord({ id: "feed", kind: "feeding", child_id: "baby", title: "Feed", body: "", occurred_at: "2026-10-31T05:00:00Z", data: { method: "bottle", amount: 3, unit: "oz" } });
+  const detail = () => renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children)).find(text => text.startsWith("Bottle · 3 oz · "));
+  await mount(<CareGlance child={{ id: "baby", name: "Isla", revision: 1 }} rows={[feed]} now={now} whoLogged={() => "Leon"} />);
+  expect(detail()).toMatch(/ · Leon$/);
+  expect(renderer!.root.findByType("AnimatedPressable" as React.ElementType).props.accessibilityLabel).toMatch(/Leon\.$/);
+  await mount(<CareGlance child={{ id: "baby", name: "Isla", revision: 1 }} rows={[feed]} now={now} whoLogged={() => ""} />);
+  expect(detail()).not.toMatch(/ · $/);
+  expect(detail()).not.toContain("Leon");
+});
+
 it.each([1, 3.1])("keeps the feed number on one line at scale %s while preserving readable facts and body scaling", async fontScale => {
   mock.fontScale = fontScale;
   const now = new Date("2026-10-31T06:00:00Z"),

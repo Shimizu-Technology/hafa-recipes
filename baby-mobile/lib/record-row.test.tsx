@@ -6,7 +6,7 @@ import type { BabyRecord } from "./models";
 const m = vi.hoisted(() => ({ children: [] as unknown[], spaces: undefined as unknown }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text" }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { children: m.children, spaces: m.spaces, profile: { timezone: "Pacific/Guam" } } } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ owner: "kami", state: { bootstrap: { children: m.children, spaces: m.spaces, people: { kami: "Kami", leon: "Leon" }, profile: { timezone: "Pacific/Guam" } } } }) }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("../components/ui", () => ({ Row: "Row", fonts: {}, useColors: () => ({}) }));
@@ -85,6 +85,25 @@ describe("Private or Shared, on writing", () => {
     expect(await words("journal", "me")).not.toMatch(/Private|Shared/);
     m.spaces = undefined;
     expect(await words("journal", "me")).not.toMatch(/Private|Shared/);
+  });
+  it("names who wrote a shared entry, You for her own, and nobody on a private one", async () => {
+    family("parent");
+    const by = async (space: string, created_by?: string) => {
+      const seen = await shown({ ...row("journal", {}, "Tonight", "", null), space_id: space, ...(created_by ? { created_by } : {}) });
+      await act(async () => renderer!.unmount());
+      return seen.detail.split(" · ").slice(-2).join(" · ");
+    };
+    expect(await by("fam", "leon")).toBe("Shared · Leon");
+    expect(await by("fam", "kami")).toBe("Shared · You");
+    expect(await by("fam")).toBe("Shared · You");
+    expect(await by("me", "kami")).not.toMatch(/You|Kami|Leon/);
+  });
+  it("names who logged a tracker row in a family, and nobody outside one", async () => {
+    family("parent");
+    expect((await shown({ ...row("diaper", { type: "wet" }, ""), space_id: "fam", created_by: "leon" })).detail).toMatch(/ · Leon$/);
+    await act(async () => renderer!.unmount());
+    m.spaces = undefined;
+    expect((await shown({ ...row("diaper", { type: "wet" }, ""), space_id: "fam", created_by: "leon" })).detail).not.toMatch(/Leon|You/);
   });
   it("keeps the word off everything that isn't writing", async () => {
     family("parent");

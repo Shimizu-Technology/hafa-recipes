@@ -23,13 +23,20 @@ export function duplicateOf(row: BabyRecord, rows: readonly BabyRecord[], owner:
     (row.kind !== "medicine" || other.title === row.title) && Math.abs(new Date(other.occurred_at).getTime() - at) <= windowMs);
 }
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** Who logged it, as a row says it: "You" or "Leon". Nothing outside a family. */
+export const loggedWord = (row: Pick<BabyRecord, "space_id" | "created_by">, bootstrap: Bootstrap | undefined, owner: string) => capital(loggedByName(row, bootstrap, owner));
+/** Who logged the newest of a count, like "Last by Leon". Nothing outside a family. */
+export function lastLoggedBy(row: Pick<BabyRecord, "space_id" | "created_by"> | undefined, bootstrap: Bootstrap | undefined, owner: string) {
+  const name = row ? loggedByName(row, bootstrap, owner) : "";
+  return name && `Last by ${name}`;
+}
 /** On the record itself, where she can act on it. */
 export const duplicateHint = (other: BabyRecord, bootstrap: Bootstrap | undefined, owner: string) =>
   `${capital(loggedByName(other, bootstrap, owner))} logged one too, at about the same time. If it’s the same one, you can delete this one.`;
-/** What a row's second line adds: someone else's name, and whether it looks logged twice. */
+/** What a row's second line adds in a family: who logged it, her own included, and whether it looks logged twice. */
 export function familyLine(row: BabyRecord, rows: readonly BabyRecord[], bootstrap: Bootstrap | undefined, owner: string) {
   const name = loggedByName(row, bootstrap, owner);
   if (!name) return "";
   const other = duplicateOf(row, rows, owner), twice = other && loggedByName(other, bootstrap, owner);
-  return [name === "you" ? "" : `Logged by ${name}`, twice && twice !== name ? `${capital(twice)} logged one too` : ""].filter(Boolean).join(" · ");
+  return [capital(name), twice && twice !== name ? `${capital(twice)} logged one too` : ""].filter(Boolean).join(" · ");
 }
