@@ -1085,7 +1085,10 @@ export function Row({
       <View style={{ ...(stacked ? { flexBasis: "100%" } : { flex: 1 }), minWidth: 0, gap: 2, paddingTop: firstLineTop }}>
         {/* A long word has nowhere to wrap at the very largest sizes, so that title stops just short of clipping. */}
         <Copy numeric={numericTitle} kind="label" limit={stacked && title.split(/\s+/).some((word) => word.length >= 10) ? 2.6 : 0} lines={fontScale >= 1.3 || wrap ? undefined : 2}>{title}</Copy>
-        {detail && (
+        {/* A fixed-line detail gives each of its lines one line of its own, so a long first line can't push the next out of view. */}
+        {detail && detailLines && detail.includes("\n") ? detail.split("\n").slice(0, detailLines).map((line, i) => (
+          <Copy key={i} numeric={numericDetail} kind="small" tone="muted" lines={1}>{line}</Copy>
+        )) : detail && (
           <Copy numeric={numericDetail} kind="small" tone="muted" lines={detailLines ?? (fontScale >= 1.3 || wrapDetail ? undefined : 2)}>
             {detail}
           </Copy>

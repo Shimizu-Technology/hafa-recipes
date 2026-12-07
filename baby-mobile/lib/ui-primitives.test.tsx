@@ -187,6 +187,14 @@ it("keeps full row labels and wrapping choices reachable at large text", async (
   const choice = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).find(c => c.props.accessibilityRole === "radio")!;
   expect(choice.props.accessibilityState).toEqual({ selected: true, checked: true });
 });
+it("gives each line of a fixed-line detail its own line, so a wrapped first line can't hide the second", async () => {
+  mock.fontScale = 3.1;
+  await mount(<Row title="Diapers" detail={"10 pee · 4 poo\nLast by Leon"} detailLines={2} onPress={() => {}} />);
+  const lines = renderer!.root.findAllByType("Text" as React.ElementType).filter((t) => ["10 pee · 4 poo", "Last by Leon"].includes([t.props.children].flat().join("")));
+  expect(lines).toHaveLength(2);
+  expect(lines.every((t) => t.props.numberOfLines === 1)).toBe(true);
+  mock.fontScale = 1;
+});
 it.each([1, 1.9])("keeps long row text and first-line alignment at font scale %s", async fontScale => {
   mock.fontScale = fontScale;
   await mount(<Row title="A long journal title about the first weeks and the support we will need"

@@ -102,6 +102,7 @@ describe("Private or Shared, on writing", () => {
     family("parent");
     const long = "We had a long night and I want to remember every part of it, from the first cry to the last feed at dawn.";
     const seen = await shown({ ...row("journal", {}, "Night", long, null), space_id: "fam", created_by: "leon" });
+    expect(seen.detail).toContain("Leon");
     expect(seen.detail.indexOf("Leon")).toBeLessThan(seen.detail.indexOf("We had"));
   });
   it("names who logged a tracker row in a family, and nobody outside one", async () => {
