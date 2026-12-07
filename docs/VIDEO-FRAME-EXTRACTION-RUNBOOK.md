@@ -24,6 +24,10 @@ ingredients, package sizes, quantities, and bridge steps. A visual result can
 replace a text draft only when it preserves ingredient and instruction coverage
 and measurably reduces uncertainty or adds supported content.
 
+On-screen text is the last source, after the caption and the spoken audio. It
+fills only amounts both leave out; an amount the text draft already states is
+kept even if the frame read disagrees.
+
 ## Privacy and retention
 
 The downloaded video and extracted JPEGs live in one uniquely named temporary
@@ -52,6 +56,8 @@ The flag defaults to false. Before enabling production traffic:
 6. Inspect temporary storage after every terminal path.
 7. Record acquisition success, added latency, model cost, missing-field recall,
    unsupported-fact count, and false-ready rate.
+
+Measured accuracy and cost on the fixed real-import set: [FRAME-READING-EVAL-2026-12-06.md](./FRAME-READING-EVAL-2026-12-06.md).
 
 Start with internal traffic. Do not expand if unsupported cooking-critical facts
 increase, cleanup fails, or latency and cost exceed the agreed guardrails.

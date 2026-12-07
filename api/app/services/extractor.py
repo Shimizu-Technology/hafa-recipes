@@ -419,6 +419,34 @@ def _visual_recovery_improves(
     return fewer_missing_amounts or resolves_model_warning or adds_supported_content
 
 
+def _keep_text_stated_amounts(initial_recipe: dict | None, candidate_recipe: dict | None) -> None:
+    """On-screen text is the last source: frames fill blank amounts, never replace stated ones."""
+
+    stated: dict[str, tuple[object, object] | None] = {}
+    for component in (initial_recipe or {}).get("components") or []:
+        if not isinstance(component, dict):
+            continue
+        for ingredient in component.get("ingredients") or []:
+            if not isinstance(ingredient, dict):
+                continue
+            name = str(ingredient.get("name") or "").strip().casefold()
+            if not name or is_missing_quantity(ingredient.get("quantity")):
+                continue
+            amount = (ingredient.get("quantity"), ingredient.get("unit"))
+            # A name stated twice with different amounts is ambiguous; leave it to the frames.
+            stated[name] = amount if stated.get(name, amount) == amount else None
+
+    for component in (candidate_recipe or {}).get("components") or []:
+        if not isinstance(component, dict):
+            continue
+        for ingredient in component.get("ingredients") or []:
+            if not isinstance(ingredient, dict):
+                continue
+            amount = stated.get(str(ingredient.get("name") or "").strip().casefold())
+            if amount is not None:
+                ingredient["quantity"], ingredient["unit"] = amount
+
+
 class RecipeExtractor:
     """
     Main extraction orchestrator.
@@ -893,6 +921,7 @@ class RecipeExtractor:
             else:
                 code = "VISION_EXTRACTION_FAILED"
             return unavailable(code)
+        _keep_text_stated_amounts(initial_recipe, visual_result.recipe)
         if not _visual_recovery_improves(
             initial_recipe,
             visual_result.recipe,

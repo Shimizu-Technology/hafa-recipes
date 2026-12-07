@@ -389,6 +389,9 @@ def test_video_frame_prompt_forbids_visual_quantity_guessing():
     assert "Use null for every unstated quantity" in prompt
     assert "A browned or finished dish does not prove" in prompt
     assert "Recover demonstrated assembly without completing it from culinary knowledge" in prompt
+    assert "SOURCE PRIORITY (ON-SCREEN TEXT LAST)" in prompt
+    assert "it never replaces an amount they state" in prompt
+    assert "Add or correct an ingredient amount" not in prompt
     assert "[0.0, 4.5]" in prompt
 
 
@@ -498,6 +501,113 @@ async def test_failed_visual_recovery_preserves_existing_text_draft(monkeypatch)
     )
 
     assert result is None
+
+
+def _with_salt(recipe: dict, *, quantity: str | None, unit: str | None) -> dict:
+    recipe["components"][0]["ingredients"].append(
+        {"quantity": quantity, "unit": unit, "name": "salt", "notes": None, "estimatedCost": 0.1}
+    )
+    return recipe
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("frames_enabled", [True, False])
+async def test_on_screen_only_amounts_need_frames_and_stay_flagged_without_them(
+    monkeypatch, frames_enabled
+):
+    """Amounts shown only on screen: frames recover them; without frames they stay blank and flagged."""
+
+    from app.recipe_review import assess_recipe_review
+
+    caption = "Red Rice\nIngredients:\nrice\nSimmer the rice in a covered pot for 20 minutes."
+    monkeypatch.setattr(
+        "app.services.extractor.settings.video_frame_extraction_enabled", frames_enabled
+    )
+    for channel in ("get_video_metadata_ytdlp", "fetch_oembed"):
+        monkeypatch.setattr(
+            f"app.services.extractor.video_service.{channel}",
+            AsyncMock(return_value=VideoMetadata(title="Red Rice", description=caption)),
+        )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=False, error="music only")),
+    )
+    frames = AsyncMock(return_value=VideoFrameExtractionResult(
+        success=True, frames=[VideoFrame(3.0, "/9j/synthetic")],
+    ))
+    vision = AsyncMock(return_value=ExtractionResult(success=True, recipe=_recipe(quantity="2")))
+    monkeypatch.setattr("app.services.extractor.video_service.extract_video_frames", frames)
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_from_video_frames", vision)
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=_recipe(quantity=None))),
+    )
+
+    result = await RecipeExtractor().extract("https://www.youtube.com/watch?v=on-screen-amounts")
+
+    assert result.success is True
+    rice = result.recipe["components"][0]["ingredients"][0]
+    review = assess_recipe_review(
+        result.recipe,
+        source_type="youtube",
+        extraction_method=result.extraction_method,
+        content_revision=1,
+        source_evidence=result.source_evidence,
+    )
+    flagged = {issue["code"] for issue in review.evidence["assessment"]["issues"]}
+    if frames_enabled:
+        assert (rice["quantity"], rice["unit"]) == ("2", "cups")
+        assert result.extraction_method.endswith("+video-frames")
+        assert "missing_quantity" not in flagged
+        vision.assert_awaited_once()
+    else:
+        assert rice["quantity"] is None and rice["unit"] is None
+        assert result.low_confidence is True
+        assert review.state == "needs_review"
+        assert "missing_quantity" in flagged
+        frames.assert_not_awaited()
+        vision.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_on_screen_text_fills_blank_amounts_but_never_replaces_stated_ones(monkeypatch):
+    """On-screen text is the last source after the caption and spoken audio."""
+
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", True)
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.extract_video_frames",
+        AsyncMock(
+            return_value=VideoFrameExtractionResult(
+                success=True,
+                frames=[VideoFrame(2.5, "/9j/synthetic")],
+            )
+        ),
+    )
+    # The overlay shows 3 cups of rice, but the caption already said 2.
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_from_video_frames",
+        AsyncMock(return_value=ExtractionResult(
+            success=True, recipe=_with_salt(_recipe(quantity="3"), quantity="1", unit="tsp"),
+        )),
+    )
+
+    result = await RecipeExtractor()._attempt_video_frame_recovery(
+        url="https://www.youtube.com/watch?v=caption-and-overlay",
+        platform="youtube",
+        location="Guam",
+        source_context="VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\n2 cups rice\nsalt",
+        initial_recipe=_with_salt(_recipe(quantity="2"), quantity=None, unit=None),
+        base_method="caption",
+        thumbnail_url=None,
+        has_audio_transcript=False,
+        progress_callback=None,
+        enabled=True,
+    )
+
+    assert result is not None and result.success
+    rice, salt = result.recipe["components"][0]["ingredients"]
+    assert (rice["quantity"], rice["unit"]) == ("2", "cups")
+    assert (salt["quantity"], salt["unit"]) == ("1", "tsp")
 
 
 @pytest.fixture
