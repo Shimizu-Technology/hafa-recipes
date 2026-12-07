@@ -67,6 +67,7 @@ const knownDetails = new Set([
   "Enter a birth length between 15 and 80 cm",
   "Enter weeks at birth between 20 and 45",
   "Choose nursing, bottle or both, or leave it blank",
+  "Choose contractions 2 to 15 minutes apart, lasting 1 to 3 minutes, for 1 to 4 hours",
   seriesLimit,
 ]);
 export interface RecordFilters {

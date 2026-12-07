@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { optimisticRecord, type BabyRecord } from "./models";
 import { ownContractions } from "./contractions";
-import { activeRule, defaultRule, matchLockScreen, matchWords, readRule, ruleLine, ruleMet, ruleName, ruleOf, ruleSaved, sessionKey, type LaborRule } from "./labor-rule";
+import { activeRule, alertOver, defaultRule, matchAction, matchHeadline, matchLockScreen, matchWords, oneEach, readRule, ruleLine, ruleMet, ruleName, ruleOf, ruleSaved, sameAlert, stillMet, type LaborAlert, type LaborRule } from "./labor-rule";
 
 const now = new Date("2026-12-08T02:00:00.000Z"), T = now.getTime() - 10 * 60_000;
 /** A contraction that began `before` seconds before the anchor T, lasting `seconds` (none: never stopped). */
 const row = (id: string, before: number, seconds?: number, at = T): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby",
   occurred_at: new Date(at - before * 1000).toISOString(), data: seconds === undefined ? {} : { end_at: new Date(at - before * 1000 + seconds * 1000).toISOString() } }), revision: 1 });
 /** Contractions every `every` seconds back from the anchor, `count` of them, each `seconds` long. */
-const every = (every: number, count: number, seconds = 60) => Array.from({ length: count }, (_, k) => row(`c${k}`, k * every, seconds));
+const every = (every: number, count: number, seconds = 60, at = T) => Array.from({ length: count }, (_, k) => row(`c${k}`, k * every, seconds, at));
 const met = (rows: BabyRecord[], rule: LaborRule = defaultRule, at = now) => ruleMet(ownContractions(rows, "baby"), rule, at);
 
 describe("the default rule", () => {
@@ -19,9 +19,9 @@ describe("the default rule", () => {
     expect(ruleOf({ details: { sex: "girl" } })).toEqual(defaultRule);
     expect(ruleSaved({ details: { sex: "girl" } })).toBe(false);
   });
-  it("is met by an hour of contractions 5 minutes apart and a minute long, and carries when and which session", () => {
-    const rows = every(300, 13), result = met(rows)!;
-    expect(result).toEqual({ at: new Date(T).toISOString(), session: "c12" });
+  it("is met by an hour of contractions 5 minutes apart and a minute long, and carries when and which contraction it was met at", () => {
+    const result = met(every(300, 13))!;
+    expect(result).toEqual({ at: new Date(T).toISOString(), anchorId: "c0", chainStart: T - 3600_000 });
   });
   it("is met a little off 5-1-1: the spacing and the length are 'about'", () => {
     expect(met(every(320, 12, 55))).not.toBeNull();
@@ -84,7 +84,7 @@ describe("length: each lasting about a minute", () => {
     expect(met(stopped(7))).not.toBeNull();
     expect(met(stopped(6))).toBeNull();
   });
-  it("judges against her own length: 1:30 each for a 5-2-1", () => {
+  it("judges against her own length: 2 minutes less 10 seconds each for a 5-2-1", () => {
     const rule = { apart_min: 5, long_min: 2, hours: 1 };
     expect(met(every(300, 13, 110), rule)).not.toBeNull();
     expect(met(every(300, 13, 109), rule)).toBeNull();
@@ -133,11 +133,6 @@ describe("which contractions count", () => {
   it("stays met when she stops timing for a while within the session (judged at the last stop, not at the clock)", () => {
     expect(met(every(300, 13), defaultRule, new Date(T + 90 * 60_000))).not.toBeNull();
   });
-  it("names a session by its oldest contraction, and a break over 2 hours is another session", () => {
-    const rows = ownContractions([...every(300, 13), row("before", 13 * 300 + 2 * 3600 + 1, 60), row("longbefore", 13 * 300 + 2 * 3600 + 2 + 600, 60)], "baby");
-    expect(sessionKey(rows, rows[0])).toBe("c12");
-    expect(sessionKey(rows, rows[rows.length - 2])).toBe("longbefore");
-  });
 });
 
 describe("the words", () => {
@@ -151,17 +146,117 @@ describe("the words", () => {
     expect(matchWords(defaultRule, "neutral")).toBe("The contractions match the 5-1-1 plan for the last hour. Call the provider or head in, as planned.");
   });
   it("never say it's too early or not yet, and the Lock Screen's holds no numbers", () => {
-    for (const words of [matchWords(defaultRule), matchWords(defaultRule, "neutral"), matchWords(defaultRule, { name: "Kami" }), matchLockScreen])
+    for (const words of [matchWords(defaultRule), matchWords(defaultRule, "neutral"), matchWords(defaultRule, { name: "Kami" }), matchLockScreen(), matchLockScreen("neutral"), matchLockScreen({ name: "Kami" })])
       expect(words).not.toMatch(/not yet|too early|too soon|wait|not time|isn’t|okay|fine|normal/i);
-    expect(matchLockScreen).not.toMatch(/\d/);
+    for (const words of [matchLockScreen(), matchLockScreen("neutral"), matchLockScreen({ name: "Kami" })]) expect(words).not.toMatch(/\d|Kami/);
+    // On her partner's phone it isn't "your".
+    expect(matchLockScreen({ name: "Kami" })).toBe("Contractions match the plan. Open Håfa Baby.");
+    expect(matchLockScreen()).toBe("Your contractions match your plan. Open Håfa Baby.");
+    expect(matchHeadline(defaultRule) + " " + matchAction()).toBe(matchWords(defaultRule));
   });
 });
 
 describe("before 37 weeks", () => {
-  it("the app's own rule isn't used (the preterm notice says don't wait), but her saved one always is", () => {
+  it("the app's own rule isn't used (the preterm notice says don't wait) or without a known week, but her saved one always is", () => {
     expect(activeRule(null, 36)).toBeNull();
     expect(activeRule(null, 37)).toEqual(defaultRule);
-    expect(activeRule(null, undefined)).toEqual(defaultRule);
+    // No week, no default: the same as the preterm wording, which shows no 5-1-1 without a week either.
+    expect(activeRule(null, undefined)).toBeNull();
     expect(activeRule({ details: { labor_rule: { apart_min: 4, long_min: 1, hours: 1 } } }, 34)).toEqual({ apart_min: 4, long_min: 1, hours: 1 });
+  });
+});
+
+describe("two phones timing one contraction", () => {
+  /** The same contractions, saved again by the other phone a few seconds off, as the other parent's phone does. */
+  const twinned = (rows: BabyRecord[], offset = 12) => [...rows, ...rows.map((r, k) => row(`t${k}`, Number(((new Date(T).getTime() - new Date(r.occurred_at).getTime()) / 1000).toFixed(0)) + offset, 55))];
+  it("counts them once: an hour 9 minutes apart saved on both phones doesn't match 5-1-1", () => {
+    const hour = every(540, 7);
+    expect(met(hour)).toBeNull();
+    expect(met(twinned(hour))).toBeNull();
+    expect(met(twinned(every(500, 8), 4))).toBeNull();
+  });
+  it("still matches a real 5-1-1 saved on both phones", () => {
+    expect(met(twinned(every(300, 13)))).not.toBeNull();
+  });
+  it("treats starts within a minute as one, and a minute and a second as two", () => {
+    const pair = (apart: number) => oneEach(ownContractions([row("a", 0, 60), row("b", apart, 60)], "baby"));
+    expect(pair(60)).toHaveLength(1);
+    expect(pair(61)).toHaveLength(2);
+  });
+  it("keeps the stopped one, or the longer one", () => {
+    const kept = (rows: BabyRecord[]) => oneEach(ownContractions(rows, "baby")).map((r) => r.id);
+    expect(kept([row("open", 0), row("stopped", 20, 50)])).toEqual(["stopped"]);
+    expect(kept([row("stopped", 0, 50), row("open", 20)])).toEqual(["stopped"]);
+    expect(kept([row("short", 0, 30), row("long", 10, 60)])).toEqual(["long"]);
+  });
+});
+
+describe("one unbroken session, and no hole in the hour", () => {
+  it("a contraction at the top of the hour, a 28 minute quiet stretch, then a dense burst isn't 5-1-1", () => {
+    const burst = Array.from({ length: 15 }, (_, k) => row(`b${k}`, k * 120, 60));
+    expect(met([...burst, row("top", 3600, 60)])).toBeNull();
+  });
+  it("lets a gap be 3 × 5:30 (16:30) and not a second more", () => {
+    const burst = Array.from({ length: 15 }, (_, k) => row(`b${k}`, k * 120, 60)), last = 14 * 120;
+    expect(met([...burst, row("mid", last + 990, 60), row("top", 3600, 60)])).not.toBeNull();
+    expect(met([...burst, row("mid", last + 991, 60), row("top", 3600, 60)])).toBeNull();
+  });
+  it("still passes with one missed tap: a gap of 10 minutes in a 5-minute hour", () => {
+    expect(met(every(300, 13).filter((r) => r.id !== "c6"))).not.toBeNull();
+    // Three in a row is a 20 minute hole, and the average is gone too.
+    expect(met(every(300, 13).filter((r) => !["c5", "c6", "c7"].includes(r.id)))).toBeNull();
+  });
+  it("on a 4 hour rule, contractions from an earlier session across a break of over 2 hours don't count", () => {
+    const rule = { apart_min: 5, long_min: 1, hours: 4 }, recent = every(300, 13), earlier = (gap: number) => Array.from({ length: 37 }, (_, k) => row(`e${k}`, 3600 + gap + k * 100, 60));
+    expect(met([...recent, ...earlier(7201)], rule)).toBeNull();
+    // A break of exactly 2 hours is still one session, though the hole in it is no longer an hour a good one.
+    expect(met([...recent, ...earlier(7200)], rule)).toBeNull();
+  });
+  it("on a 4 hour rule, four unbroken hours of 5-minute contractions match, and three and a half don't", () => {
+    const rule = { apart_min: 5, long_min: 1, hours: 4 };
+    expect(met(every(300, 49), rule)).not.toBeNull();
+    expect(met(every(300, 43), rule)).toBeNull();
+  });
+});
+
+describe("remembering an alert by time, not by a contraction's id", () => {
+  const first = met(every(300, 13))!, held: LaborAlert = { at: first.at, anchorId: first.anchorId, rule: defaultRule };
+  it("is the same session after an older contraction syncs late, the oldest is deleted, or more come after", () => {
+    const hour = every(300, 13), later = met([...hour, row("late", 3900, 60), row("late2", 4200, 60)])!, deleted = met(hour.filter((r) => r.id !== "c12"))!;
+    expect(sameAlert(held, defaultRule, later)).toBe(true);
+    expect(sameAlert(held, defaultRule, deleted)).toBe(true);
+    const next = met([row("n", -300, 60), ...hour].map((r) => r), defaultRule, new Date(now.getTime() + 5 * 60_000))!;
+    expect(next.at).not.toBe(first.at);
+    expect(sameAlert(held, defaultRule, next)).toBe(true);
+  });
+  it("is another session after a break of over 2 hours", () => {
+    const evening = T + 4 * 3600_000, again = every(300, 13, 60, evening).map((r) => ({ ...r, id: `n${r.id}` })),
+      next = ruleMet(ownContractions([...every(300, 13), ...again], "baby"), defaultRule, new Date(evening + 600_000))!;
+    expect(next.anchorId).toBe("nc0");
+    expect(sameAlert(held, defaultRule, next)).toBe(false);
+  });
+  it("is another alert when the rule is another, and none when nothing is held", () => {
+    expect(sameAlert(held, { apart_min: 4, long_min: 1, hours: 1 }, first)).toBe(false);
+    expect(sameAlert(undefined, defaultRule, first)).toBe(false);
+  });
+});
+
+describe("the alert's own moment", () => {
+  const hour = every(300, 13), anchor = met(hour)!, held: LaborAlert = { at: anchor.at, anchorId: anchor.anchorId, rule: defaultRule };
+  it("stands while the contraction it matched at is stopped, and slowing down afterwards never takes it back", () => {
+    expect(stillMet(hour, held, now)).toBe(true);
+    expect(stillMet(ownContractions([...hour, row("n", 0, 60, T + 1500_000)], "baby"), held, new Date(T + 3000_000))).toBe(true);
+  });
+  it("is taken back when its stop is undone or its contraction is deleted", () => {
+    expect(stillMet(hour.map((r) => r.id === "c0" ? row("c0", 0) : r), held, now)).toBe(false);
+    expect(stillMet(hour.filter((r) => r.id !== "c0"), held, now)).toBe(false);
+  });
+  it("is found by time when the other phone's copy of it is the one kept", () => {
+    expect(stillMet(hour.map((r) => r.id === "c0" ? row("twin", -4, 61) : r), held, now)).toBe(true);
+  });
+  it("is over once nothing has been timed for 2 hours after it", () => {
+    expect(alertOver(hour, held, new Date(T + 2 * 3600_000))).toBe(false);
+    expect(alertOver(hour, held, new Date(T + 2 * 3600_000 + 1000))).toBe(true);
+    expect(alertOver([...hour, row("n", -3600, 60, T + 3600_000)], held, new Date(T + 4 * 3600_000))).toBe(false);
   });
 });

@@ -52,6 +52,6 @@ function ChildNote({ childId, voice, child, week }: { childId: string | null; vo
       <Copy kind="small" tone="muted">{doctorNoteWhere(b.state.bootstrap, saved)}</Copy>
     </View>
     {/* Her doctor's other instruction: when to go. The timer checks it. */}
-    {!!child && !child.birth_date && <WhenToGo child={child} week={week} />}
+    {!!child && !child.birth_date && <WhenToGo child={child} week={week} voice={voice} />}
   </Card>;
 }

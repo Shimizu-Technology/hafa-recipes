@@ -53,7 +53,7 @@ export function accessFence(readState: () => DeviceState, shown: DeviceState = r
 }
 /** Filter the proposed state before any caller can publish or persist it. */
 export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptions): DeviceState {
-  const { bootstrap, feedTimer, organizeRun, ...rest } = state;
+  const { bootstrap, feedTimer, organizeRun, laborAlerts, ...rest } = state;
   if (!options?.strict && !accessConfirmed(bootstrap)) return state;
   const previous = options?.previous?.bootstrap;
   const previousRecords = options?.previous?.records ?? [];
@@ -150,6 +150,8 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(state.medicineChecks ? { medicineChecks: state.medicineChecks.filter((row) => keepsChild(row.child_id)) } : {}),
     ...(state.pendingNews ? { pendingNews: state.pendingNews.filter((row) => keepsChild(row.child_id)) } : {}),
     ...(feedTimer && keepsChild(feedTimer.child_id) ? { feedTimer } : {}),
+    // Her baby's "rule met" alerts go with the baby, or the family it's in.
+    ...(laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => keepsChild(id))) } : {}),
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter(keepsReminder) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter(keepsReminder) } : {}),
   }));

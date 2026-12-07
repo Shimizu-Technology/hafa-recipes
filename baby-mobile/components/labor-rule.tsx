@@ -1,57 +1,67 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { ApiError } from "../lib/api";
 import { messageFor, type Child } from "../lib/models";
 import { canChangeBaby, rowFence } from "../lib/spaces";
-import { activeRule, defaultRule, matchWords, ruleLimits, ruleLine, ruleName, ruleOf, ruleSaved, sameRule, type LaborRule } from "../lib/labor-rule";
+import { activeRule, defaultApplies, defaultRule, matchAction, matchHeadline, readRule, ruleLimits, ruleLine, ruleName, ruleOf, ruleSaved, sameRule, type LaborRule } from "../lib/labor-rule";
 import type { Voice } from "../lib/labor";
 import type { CallLine } from "../lib/contacts";
 import { friendlyTime } from "../lib/care-format";
-import { Button, Copy, Icon, PressTarget, fonts, radii, tap, useColors, useToast } from "./ui";
+import { Button, Copy, Icon, PressTarget, QuietRow, fonts, radii, space, tap, useColors, useToast } from "./ui";
 import { PinnedCall } from "./call-contact";
 
+/** Her doctor, in whose words it is: hers, the family's everyday ones, or her partner's view of her by name. */
+const doctorOf = (voice: Voice) => voice === "mine" ? "your doctor" : voice === "neutral" ? "the doctor" : `${voice.name}’s doctor`;
+const contractionsOf = (voice: Voice) => voice === "mine" ? "your contractions" : voice === "neutral" ? "the contractions" : `${voice.name}’s contractions`;
+
 /**
- * "When to go", with her doctor's note at the top of the timer: the rule the timer checks (5-1-1 until she changes it
- * to what her doctor said). The rule is saved with the baby, so both parents' phones use it. Only a parent can change it
- * (a caregiver reads it), and saving needs a signal, as the baby's other settings do.
+ * "When to go", with her doctor's note at the top of the timer: the rule the timer checks (5-1-1 from 37 weeks until she
+ * changes it to what her doctor said). The rule is saved with the baby, so both parents' phones use it. Only a parent can
+ * change it (a caregiver reads it), and saving needs a signal: it is never queued, so a failed save says nothing was saved.
  */
-export function WhenToGo({ child, week }: { child: Child; week?: number }) {
-  const b = useBaby(), toast = useToast(), rule = ruleOf(child), active = activeRule(child, week), [draft, setDraft] = useState<LaborRule | null>(null), [busy, setBusy] = useState(false),
-    mayChange = canChangeBaby(b.state.bootstrap, child);
+export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?: number; voice?: Voice }) {
+  const b = useBaby(), toast = useToast(), rule = ruleOf(child), active = activeRule(child, week), saved = ruleSaved(child), [draft, setDraft] = useState<LaborRule | null>(null), [busy, setBusy] = useState(false),
+    inFlight = useRef(false), mayChange = canChangeBaby(b.state.bootstrap, child), doctor = doctorOf(voice), applies = defaultApplies(week);
+  // Demoted to caregiver while editing: nothing she could save any more.
+  useEffect(() => { if (!mayChange) setDraft(null); }, [mayChange]);
   async function save(next: LaborRule | null) {
-    if (busy) return;
+    // A second tap while the first is on its way would arrive with the old revision and read as a conflict.
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
-      const saved = await b.api.child({ id: child.id, revision: child.revision, details: { labor_rule: next } }, rowFence(child, b.state.bootstrap!.generation));
+      const result = await b.api.child({ id: child.id, revision: child.revision, details: { labor_rule: next } }, rowFence(child, b.state.bootstrap!.generation)), kept = readRule(result.details?.labor_rule);
       // An API that hasn't learned the rule drops it without saying so: that isn't a save.
-      if (JSON.stringify(saved.details?.labor_rule ?? null) !== JSON.stringify(next)) throw Error("That couldn’t be saved yet. Try again after updating Håfa Baby.");
-      await b.commit((s) => s.bootstrap ? { ...s, bootstrap: { ...s.bootstrap, children: s.bootstrap.children.map((one) => one.id === saved.id ? saved : one) } } : s);
+      if (next ? !sameRule(kept, next) : !!kept) throw Error("That couldn’t be saved yet. Try again after updating Håfa Baby.");
+      await b.commit((s) => s.bootstrap ? { ...s, bootstrap: { ...s.bootstrap, children: s.bootstrap.children.map((one) => one.id === result.id ? result : one) } } : s);
       tap("success");
       setDraft(null);
-      toast(next ? `Saved. The timer checks for ${ruleName(next)}.` : `Back to ${ruleName(defaultRule)}.`);
+      toast(next ? `Saved. The timer checks for ${ruleName(next)}.` : applies ? `Back to ${ruleName(defaultRule)}.` : "Cleared. No default rule applies before 37 weeks.");
     } catch (failure) {
       // Someone changed the profile since: read it again, and she can save once more.
       if (failure instanceof ApiError && failure.status === 409) void Promise.resolve(b.refresh()).catch(() => undefined);
-      toast(failure instanceof ApiError && failure.local ? "No signal right now. Change it again once you’re back online." : messageFor(failure));
-    } finally { setBusy(false); }
+      // Rule changes aren't queued: offline, nothing was kept anywhere.
+      toast(failure instanceof ApiError && failure.status === 0 ? "No signal right now, so nothing was saved. Try again once you’re back online." : messageFor(failure));
+    } finally { inFlight.current = false; setBusy(false); }
   }
-  const sentence = active ? `${ruleLine(rule)} ${ruleSaved(child) ? "" : "(change to what your doctor said)"}`.trim() : "When to go: not set";
-  return <View style={{ gap: 8 }}>
-    <View accessible accessibilityLabel={active ? `When to go: ${rule.apart_min} minutes apart, ${rule.long_min} ${rule.long_min === 1 ? "minute" : "minutes"} long, for ${rule.hours} ${rule.hours === 1 ? "hour" : "hours"}` : sentence}>
-      <Copy kind="label" numeric>{active ? ruleLine(rule) : sentence}</Copy>
-      <Copy kind="small" tone="muted">{!active ? "If your doctor gave you numbers for when to go, set them here. The timer tells you when your contractions match them."
-        : ruleSaved(child) ? "As your doctor said. The timer tells you when your contractions match it." : "A common rule. Change it to what your doctor said. The timer tells you when your contractions match it."}</Copy>
+  const sentence = active ? `${ruleLine(active)}${saved ? "" : ` (change to what ${doctor} said)`}` : "When to go: not set",
+    asDoctorSaid = `As ${doctor} said. The timer tells you when ${contractionsOf(voice)} match it.`;
+  return <View style={{ gap: space.sm }}>
+    <View accessible accessibilityLabel={active ? `When to go: ${active.apart_min} minutes apart, ${active.long_min} ${active.long_min === 1 ? "minute" : "minutes"} long, for ${active.hours} ${active.hours === 1 ? "hour" : "hours"}` : sentence}>
+      <Copy kind="label" numeric>{active ? ruleLine(active) : sentence}</Copy>
+      <Copy kind="small" tone="muted">{!active ? (mayChange ? `If ${doctor} gave numbers for when to go, set them here. The timer tells you when ${contractionsOf(voice)} match them.` : "Not set. A parent in the family can set it.")
+        : saved ? asDoctorSaid : `A common rule. Change it to what ${doctor} said. The timer tells you when ${contractionsOf(voice)} match it.`}</Copy>
     </View>
-    {!draft && mayChange && <Button secondary title={!active ? "Set when to go" : ruleSaved(child) ? "Change when to go" : "Change to what my doctor said"} accessibilityLabel={`${sentence}. ${active ? "Change it" : "Set it"}`} onPress={() => setDraft(rule)} />}
-    {!!draft && <View style={{ gap: 8 }}>
+    {!draft && mayChange && <Button secondary title={!active ? "Set when to go" : saved ? "Change when to go" : `Change to what ${doctor} said`} accessibilityLabel={`${sentence}. ${active ? "Change it" : "Set it"}`} onPress={() => setDraft(rule)} />}
+    {!!draft && mayChange && <View style={{ gap: space.sm }}>
       <RuleStepper label="Minutes apart" unit="minutes apart" detail="from the start of one to the start of the next" value={draft.apart_min} range={ruleLimits.apart_min} onChange={(apart_min) => setDraft({ ...draft, apart_min })} />
       <RuleStepper label="Minutes each lasts" unit="minutes each lasts" value={draft.long_min} range={ruleLimits.long_min} onChange={(long_min) => setDraft({ ...draft, long_min })} />
       <RuleStepper label="For how many hours" unit="hours" value={draft.hours} range={ruleLimits.hours} onChange={(hours) => setDraft({ ...draft, hours })} />
       <Copy kind="small" numeric>{`Saves as ${ruleName(draft)}`}</Copy>
-      <Button title="Save" busy={busy} disabled={sameRule(draft, rule) && ruleSaved(child)} onPress={() => void save(draft)} />
+      <Button title="Save" busy={busy} disabled={sameRule(draft, rule) && saved} onPress={() => void save(draft)} />
       <Button variant="ghost" title="Cancel" disabled={busy} onPress={() => setDraft(null)} />
-      {ruleSaved(child) && <Button variant="ghost" title={`Use ${ruleName(defaultRule)} again`} disabled={busy} onPress={() => void save(null)} />}
+      {saved && <Button variant="ghost" title={applies ? `Use ${ruleName(defaultRule)} again` : "Clear saved rule"} disabled={busy} onPress={() => void save(null)} />}
     </View>}
   </View>;
 }
@@ -66,7 +76,7 @@ function RuleStepper({ label, unit, detail, value, range: [low, high], onChange 
   return <View style={{ gap: 2 }}>
     <Copy kind="label">{label}</Copy>
     {!!detail && <Copy kind="small" tone="muted">{detail}</Copy>}
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 20, backgroundColor: c.surface }}>
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: radii.notice, backgroundColor: c.surface }}>
       {step(-1, "Fewer", value <= low)}
       <Text key={fontScale} accessibilityLabel={`${value}`} maxFontSizeMultiplier={1.6} style={{ fontFamily: fonts.semibold, fontSize: 24, lineHeight: 30, color: c.text, fontVariant: ["tabular-nums"] }}>{value}</Text>
       {step(1, "More", value >= high)}
@@ -74,21 +84,32 @@ function RuleStepper({ label, unit, detail, value, range: [low, high], onChange 
   </View>;
 }
 
+/** The banner's text stops growing here, and its doctor's note shortens, so Call stays on the first screen of an SE at the largest sizes. */
+const bannerTextLimit = 1.3;
 /**
  * Under the Start/Stop button, never over it, so it can't move the button or its clock (UI-07). It says one thing: her
- * rule is met. With her doctor's note and the call button she already has, and a Dismiss that Undo takes back.
+ * rule (the one that matched) is met. The call button comes first, straight under the words, then her doctor's note;
+ * Dismiss is a quiet button apart from Call, and takes an Undo.
  */
 export function RuleBanner({ rule, voice, at, note, noteLabel, call, timeZone, now, onDismiss }: { rule: LaborRule; voice: Voice; at: string; note?: string; noteLabel: string; call: CallLine | null;
   timeZone?: string | null; now: Date; onDismiss: () => void }) {
-  const c = useColors(), words = matchWords(rule, voice);
-  return <View accessible={false} accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{ gap: 10, padding: 16, borderRadius: radii.card, backgroundColor: c.accentTint, borderWidth: 2, borderColor: c.accentText }}>
-    <Copy kind="label">{words}</Copy>
-    <Copy kind="small" tone="muted" numeric>{`Matched ${friendlyTime(at, now, timeZone)}`}</Copy>
-    {!!note?.trim() && <View style={{ gap: 2 }}>
-      <Copy kind="small" tone="muted">{noteLabel}</Copy>
-      <Copy kind="small" lines={4}>{note.trim()}</Copy>
-    </View>}
+  const c = useColors(), { fontScale } = useWindowDimensions();
+  return <View accessible={false} accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{ gap: space.md, padding: space.gutter, borderRadius: radii.card, backgroundColor: c.accentTint, borderWidth: 2, borderColor: c.accentText }}>
+    <Copy kind="label" limit={bannerTextLimit}>{matchHeadline(rule, voice)}</Copy>
     {!!call && <PinnedCall line={call} />}
-    <Button secondary title="Dismiss" accessibilityLabel="Dismiss this alert" onPress={onDismiss} />
+    <Copy kind="small" limit={bannerTextLimit} lines={2}>{matchAction(voice)}</Copy>
+    <Copy kind="small" tone="muted" numeric limit={bannerTextLimit}>{`Matched ${friendlyTime(at, now, timeZone)}`}</Copy>
+    {!!note?.trim() && <View style={{ gap: 2 }}>
+      <Copy kind="small" tone="muted" limit={bannerTextLimit} lines={1}>{noteLabel}</Copy>
+      <Copy kind="small" limit={bannerTextLimit} lines={fontScale >= 1.3 ? 2 : 4}>{note.trim()}</Copy>
+    </View>}
+    <View style={{ marginTop: space.sm }}>
+      <Button variant="ghost" title="Dismiss" accessibilityLabel="Dismiss this alert" maxFontSizeMultiplier={2} onPress={onDismiss} />
+    </View>
   </View>;
+}
+
+/** After a dismissal, for as long as its session goes on: one quiet row that brings the banner back, so a dismissal is never final. */
+export function RuleParked({ rule, at, timeZone, now, onShow }: { rule: LaborRule; at: string; timeZone?: string | null; now: Date; onShow: () => void }) {
+  return <QuietRow title={`Rule matched · Show`} detail={`${ruleName(rule)} at ${friendlyTime(at, now, timeZone)}`} onPress={onShow} />;
 }

@@ -16,7 +16,7 @@ import { useSecondClock } from "@/components/feed-timer";
 import { useMinuteClock } from "@/components/care-glance";
 import { LaborCard, useLaborFamily } from "../components/labor-card";
 import { DoctorNote } from "@/components/doctor-note";
-import { RuleBanner } from "../components/labor-rule";
+import { RuleBanner, RuleParked } from "../components/labor-rule";
 import { useLaborAlert } from "../lib/labor-alert";
 import { activeRule, ruleLine } from "../lib/labor-rule";
 import { doctorNoteLabel } from "../lib/voice-words";
@@ -65,8 +65,11 @@ export default function Contractions() {
     guidance = contractionGuidance(week, family.voice),
     calls = callSheetLines(b.state.bootstrap, today),
     // Her doctor's rule (5-1-1 until she changes it), checked after every saved contraction, and the alert it raises.
-    rule = activeRule(child, week),
-    laborAlert = useLaborAlert(child && !child.birth_date ? childId : null, rows, rule, now, family.voice),
+    unborn = !!child && !child.birth_date,
+    // Her doctor's rule, checked after every saved contraction (the app-wide `LaborAlertWatcher` raises it). The timer shows
+    // the rule only when it can fire: hers, or the app's own 5-1-1 from a known 37 weeks.
+    rule = unborn ? activeRule(child, week) : null,
+    laborAlert = useLaborAlert(unborn ? childId : null, rows, now, care.read, care.incomplete),
     // The first person she chose to call, kept on the first screen so it never moves down as contractions are timed.
     pinned = pinnedCall(calls);
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
@@ -126,11 +129,13 @@ export default function Contractions() {
         <Text key={`s:${fontScale}`} maxFontSizeMultiplier={1.3} numberOfLines={2} {...unseen(!subline)} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, minHeight: 2 * 20 * Math.min(fontScale || 1, 1.3), color: c.onAdd, textAlign: "center", textAlignVertical: "center", fontVariant: ["tabular-nums"], opacity: subline ? 1 : 0 }}>{subline}</Text>
       </PressTarget>
       {/* Under the button, never over it: when her rule is met this takes its place, with the call button inside it. Shown until she dismisses it. */}
-      {!!laborAlert.alert && !!rule && <RuleBanner rule={rule} voice={family.voice} at={laborAlert.alert.at} note={doctorNote(b.records, childId)?.body} noteLabel={doctorNoteLabel(family.voice)}
+      {!!laborAlert.alert && <RuleBanner rule={laborAlert.alert.rule} voice={family.voice} at={laborAlert.alert.at} note={doctorNote(b.records, childId)?.body} noteLabel={doctorNoteLabel(family.voice)}
         call={pinned} timeZone={timeZone} now={minute} onDismiss={() => void dismissAlert()} />}
+      {/* While its session goes on, a dismissal can always be taken back, even after a Started or Stopped toast has replaced its Undo. */}
+      {!!laborAlert.parked && <RuleParked rule={laborAlert.parked.rule} at={laborAlert.parked.at} timeZone={timeZone} now={minute} onShow={() => void laborAlert.undo().catch((e) => toast(messageFor(e)))} />}
       {/* Some calls come before any timing: this never waits on the numbers below it. */}
       {!!guidance && <Notice>{guidance}</Notice>}
-      {!!pinned && !(laborAlert.alert && rule) && <PinnedCall line={pinned} />}
+      {!!pinned && !laborAlert.alert && <PinnedCall line={pinned} />}
       {/* What needs her, such as "Sign-in needed to sync", above this session's numbers, never under a long list. */}
       <SyncStatus only="alerts" />
       {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}

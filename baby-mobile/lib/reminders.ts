@@ -6,6 +6,11 @@ import { reminderClock } from "./reminder-clock";
 import type { MedicineReminder } from "./medicine-checks";
 async function clearOwnedReminders(owner: string) {
   if (Platform.OS === "web") return;
+  // A "your contractions match your plan" notice already on the Lock Screen goes with the account too.
+  try {
+    for (const n of await Notifications.getPresentedNotificationsAsync())
+      if (n.request.content.data?.laborOwner === owner) await Notifications.dismissNotificationAsync(n.request.identifier);
+  } catch { /* nothing delivered, or not readable: the scheduled ones below still go */ }
   for (const n of await Notifications.getAllScheduledNotificationsAsync())
     if (n.content.data?.babyOwner === owner || n.content.data?.copyOwner === owner || n.content.data?.medicineOwner === owner || n.content.data?.laborOwner === owner) await Notifications.cancelScheduledNotificationAsync(n.identifier);
 }

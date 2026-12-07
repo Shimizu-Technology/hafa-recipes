@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { accessFence, backupState, sanitizeFamilyAccess } from "./family-access";
 import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type ImportJob, type Mutation } from "./models";
-import { retargeted } from "./outbox";
+import { fencedState, retargeted, withoutFamily } from "./outbox";
 
 const personal = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 } as const;
 const family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 } as const;
@@ -22,6 +22,7 @@ const childDraft = { creation_id: "edit", generation: 1 } as NonNullable<DeviceS
 const to = { kind: "family" as const, space_id: "f", space_generation: 2, revision: 1, epoch: null };
 const care = { space_id: "f", space_generation: 2, revision: 1, shared: true };
 const job = { id: "job", status: "queued", space_id: "p", generation: 1 };
+const alert = { at: "2026-11-04T01:00:00Z", anchorId: "c", rule: { apart_min: 5, long_min: 1, hours: 1 } };
 const phone = (spaces: Bootstrap["spaces"]): DeviceState => ({
   ...emptyState(),
   bootstrap: { generation: 1, personal_space_id: "p", spaces, active: true, ai_available: false,
@@ -37,6 +38,7 @@ const phone = (spaces: Bootstrap["spaces"]): DeviceState => ({
   medicineChecks: [check("mine"), check("family-child")],
   pendingNews: [pending("mine"), pending("family-child")],
   feedTimer: { child_id: "family-child", generation: 2, started_at: "2026-11-04", segments: [] },
+  laborAlerts: { mine: alert, "family-child": alert },
   contactDraft: { generation: 1, to, edits: { doctor: { name: "Family doctor" } } },
   peopleDraft: { generation: 1, to, base: { call_sheet: [], entries: [] }, people: { call_sheet: [], entries: [] } },
 });
@@ -61,6 +63,7 @@ it.each([
     expect(result.medicineChecks).toEqual([check("mine")]);
     expect(result.pendingNews).toEqual([pending("mine")]);
     expect(result.feedTimer).toBeUndefined();
+    expect(result.laborAlerts).toEqual({ mine: alert });
     expect(result.contactDraft).toBeUndefined();
     expect(result.peopleDraft).toBeUndefined();
     expect(sanitizeFamilyAccess(result)).toEqual(result);
@@ -82,6 +85,7 @@ it("keeps everything on offline cold start with cached spaces", () => {
   expect(result.medicineChecks).toEqual(cached.medicineChecks);
   expect(result.pendingNews).toEqual(cached.pendingNews);
   expect(result.feedTimer).toEqual(cached.feedTimer);
+  expect(result.laborAlerts).toEqual(cached.laborAlerts);
   expect(result.contactDraft).toEqual(cached.contactDraft);
   expect(result.peopleDraft).toEqual(cached.peopleDraft);
 });
@@ -460,5 +464,23 @@ describe("the export access fence", () => {
     const latest = { ...shown, bootstrap: { ...shown.bootstrap!, spaces: [personal, { ...family, role: "caregiver" as const }] } };
     expect(() => accessFence(() => latest, shown)()).toThrow("Access changed");
     expect(() => accessFence(() => latest)()).not.toThrow();
+  });
+});
+
+describe("a baby's \"rule met\" alert goes with the baby or its family (#979)", () => {
+  it("leaves with a family this phone left, and is kept for her own baby", () => {
+    const left = withoutFamily(phone([personal, family]), "f", () => "id");
+    expect(left.laborAlerts).toEqual({ mine: alert });
+  });
+  it("is dropped with a family erased and begun again under the same id, or when its access is lost", () => {
+    const before = phone([personal, family]);
+    const again = fencedState(before, { generation: 1, spaces: [personal, { ...family, generation: 9 }] });
+    expect(again.laborAlerts).toEqual({ mine: alert });
+    expect(sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal] } }, { previous: before }).laborAlerts).toEqual({ mine: alert });
+  });
+  it("is dropped, apart from a family baby's, when the account's generation changes", () => {
+    const before = phone([personal, family]);
+    expect(fencedState(before, { generation: 5, spaces: [personal, family] }).laborAlerts).toEqual({ "family-child": alert });
+    expect("laborAlerts" in fencedState(before, 5)).toBe(false);
   });
 });

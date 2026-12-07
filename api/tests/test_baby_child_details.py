@@ -247,7 +247,9 @@ async def test_labor_rule_is_kept_replaced_whole_checked_and_cleared(baby_api):
     assert changed.status_code == 200 and changed.json()["details"]["labor_rule"] == {"apart_min": 4, "long_min": 2, "hours": 2}
     for bad in ({"apart_min": 1, "long_min": 1, "hours": 1}, {"apart_min": 16, "long_min": 1, "hours": 1}, {"apart_min": 5, "long_min": 0, "hours": 1},
                 {"apart_min": 5, "long_min": 4, "hours": 1}, {"apart_min": 5, "long_min": 1, "hours": 5}, {"apart_min": "5", "long_min": 1, "hours": 1},
-                {"apart_min": 5, "long_min": 1}, {"apart_min": 5, "long_min": 1, "hours": 1, "extra": 1}, "5-1-1"):
+                {"apart_min": 5, "long_min": 1}, {"apart_min": 5, "long_min": 1, "hours": 1, "extra": 1}, "5-1-1",
+                {"apart_min": True, "long_min": 1, "hours": 1}, {"apart_min": 5, "long_min": 1, "hours": True},
+                {"apart_min": 5.5, "long_min": 1, "hours": 1}, {"apart_min": 5.0, "long_min": 1, "hours": 1}, {"apart_min": None, "long_min": 1, "hours": 1}):
         refused = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 3, "details": {"labor_rule": bad}})
         assert refused.status_code == 422, bad
         assert refused.json()["detail"] == "Choose contractions 2 to 15 minutes apart, lasting 1 to 3 minutes, for 1 to 4 hours"
