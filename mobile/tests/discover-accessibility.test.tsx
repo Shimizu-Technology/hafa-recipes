@@ -280,6 +280,12 @@ describe('Discover spacing under the header (UI-08)', () => {
         ? renderer.root.findAll(node => typeof node.type === 'string' && flatStyle(node.props.style).maxWidth === 720)[0].props.style
         : renderer.root.findByType('FlatList' as any).props.contentContainerStyle;
       expect(flatStyle(content).paddingTop).toBe(16);
+      if (loading) {
+        // A scroll view, not a plain view, so iOS starts it below the translucent bar instead of at y=0 behind it.
+        const scroll = renderer.root.findAll(node => node.type === ('ScrollView' as any) && node.props.testID === 'discover-loading')[0];
+        expect(scroll).toBeDefined();
+        expect(scroll.props.contentInsetAdjustmentBehavior).toBe('automatic');
+      }
     } finally { await act(async () => renderer.unmount()); }
   });
 });

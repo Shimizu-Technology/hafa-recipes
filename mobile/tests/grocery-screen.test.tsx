@@ -15,6 +15,7 @@ import type { GroceryItem } from '@/types/recipe';
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
+  windowWidth: undefined as number | undefined,
   collapsedSections: JSON.stringify(['recipe:recipe-1']),
   queued: false as boolean | undefined,
   groceryState: {
@@ -73,7 +74,7 @@ function host(name: string) {
 
 vi.mock('react-native', () => ({
   PanResponder: { create: (handlers: any) => ({ panHandlers: handlers }) },
-  useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+  useWindowDimensions: () => ({ width: mocks.windowWidth ?? 402, height: 874, fontScale: 1, scale: 3 }),
   ActivityIndicator: host('ActivityIndicator'),
   Modal: (props: any) => props.visible ? React.createElement('Modal', props, props.children) : null,
   ScrollView: host('ScrollView'),
@@ -270,6 +271,10 @@ import GroceryScreen from '../app/(tabs)/grocery';
 
 
 const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+// The row holding the list summary ("… left") and Collapse all.
+const summaryRow = (renderer: ReturnType<typeof createRoot>) => renderer.container.queryAll((node) => typeof node.type === 'string'
+  && flatStyle(node.props.style).flexDirection === 'row' && flatStyle(node.props.style).justifyContent === 'space-between'
+  && node.queryAll((child) => typeof child.props.children === 'string' && / left$/.test(child.props.children)).length > 0)[0];
 
 beforeEach(() => {
   mocks.storage.clear();
@@ -721,10 +726,40 @@ describe('GroceryScreen shopping views', () => {
       const addRow = renderer.container.queryAll((node) => typeof node.type === 'string' && node.props.children
         && React.Children.toArray(node.props.children).some((child: any) => child?.props?.accessibilityLabel === 'Add an item'))[0];
       expect(flatStyle(addRow.props.style).marginBottom).toBe(16);
-      const summary = renderer.container.queryAll((node) => typeof node.type === 'string'
-        && node.queryAll((child) => child.props.testID === 'grocery-sync-status').length > 0 && flatStyle(node.props.style).flexDirection === 'row')[0];
+      const summary = summaryRow(renderer);
       expect(flatStyle(summary.props.style).marginTop).toBe(16);
     } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
+  });
+
+  it('keeps the summary row and the one-line sync slot the same size when a narrow check-off queues offline (UI-07)', async () => {
+    mocks.windowWidth = 320;
+    mocks.queued = false;
+    mocks.groceryState.freshness = 'confirmed';
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice' }), item({ id: 'eggs', name: 'Eggs', recipe_id: null })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const slot = () => renderer.container.queryAll((node) => node.props.testID === 'grocery-sync-status' && typeof node.type === 'string')[0];
+    const shape = () => {
+      const row = summaryRow(renderer);
+      return { style: flatStyle(row.props.style), children: row.children.map((child: any) => child.type) };
+    };
+    try {
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      const before = shape();
+      expect(before.children).toHaveLength(2);
+      // The long message can't sit beside Collapse all and push it to a second line: it's a full-width
+      // sibling under the row that never wraps.
+      expect(summaryRow(renderer).queryAll((node) => node.props.testID === 'grocery-sync-status')).toHaveLength(0);
+      expect(slot().props.numberOfLines).toBe(1);
+      expect(slot().props.adjustsFontSizeToFit).toBe(true);
+      expect(flatStyle(slot().props.style)).toMatchObject({ paddingLeft: 4, lineHeight: 18 });
+      // A wrapped Collapse all (large text) clears the summary line despite its -12 overhang.
+      expect(before.style.rowGap).toBeGreaterThanOrEqual(24);
+      mocks.queued = true;
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      expect(slot().props.children).toBe('Saved on this device · waiting to sync');
+      expect(shape()).toEqual(before);
+      expect(slot().props.numberOfLines).toBe(1);
+    } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; mocks.windowWidth = undefined; }
   });
 
   it('holds the sync line open before a check-off queues offline, so rows do not move (UI-07)', async () => {

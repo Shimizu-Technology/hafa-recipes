@@ -444,7 +444,6 @@ const styles = StyleSheet.create({
   eyebrow: {
     fontFamily: fontFamily.semibold, fontWeight: '600',
     fontSize: fontSize.sm,
-    marginTop: spacing.lg,
   },
   title: {
     fontFamily: fontFamily.display,

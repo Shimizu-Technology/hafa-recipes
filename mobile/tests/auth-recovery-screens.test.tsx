@@ -113,6 +113,19 @@ describe('authentication recovery Back controls', () => {
     authMocks.setActive.mockReset();
   });
 
+  it.each(screens)('starts the %s screen one under-header gap below the large title (UI-08)', async (_name, Screen) => {
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const flat = (style: unknown): Record<string, number> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+    try {
+      await act(async () => renderer.render(React.createElement(Screen)));
+      const scroll = renderer.container.queryAll(node => node.type === 'ScrollView')[0];
+      const eyebrow = renderer.container.queryAll(node => node.type === 'Text' && node.props.children === 'Your recipes are safe')[0];
+      // The scroll's top padding is the whole gap: the first line adds none of its own on top.
+      expect(flat(scroll.props.contentContainerStyle).paddingTop).toBe(16);
+      expect(flat(eyebrow.props.style).marginTop ?? 0).toBe(0);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
   it.each(screens)('describes history navigation on the %s screen', async (_name, Screen) => {
     routerMocks.canGoBack.mockReturnValue(true);
     const renderer = createRoot({ textComponentTypes: ['Text'] });

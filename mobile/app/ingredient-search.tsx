@@ -504,8 +504,10 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   matchNote: { fontSize: fontSize.xs, lineHeight: 17, paddingHorizontal: spacing.md, paddingBottom: spacing.xs },
+  // With the first card's own spacing.sm margin, the content starts layout.underHeader below the header (UI-08).
   container: {
     flex: 1,
+    paddingTop: spacing.sm,
   },
   searchCard: {
     borderWidth: 1,

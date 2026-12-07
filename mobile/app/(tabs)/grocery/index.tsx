@@ -859,23 +859,23 @@ function GroceryScreenContent() {
           </TouchableOpacity>
         </RNView>
 
-        {/* The sync line sits under the list summary, not between the add field and the toolbar, so the
-            controls keep one even gap (UI-08). It keeps its row when empty, so a check-off that queues
-            offline doesn't push the list down (UI-07). */}
-        <RNView style={styles.summaryRow}>
-          <RNView style={styles.summaryCopy}>
-            {(groceryItems?.length ?? 0) > 0 && <Text style={[styles.summaryText, { color: colors.textSecondary }]}>{isSearching ? `${visibleItems.length} match${visibleItems.length === 1 ? '' : 'es'}` : getSubtitleText()}</Text>}
-            {/* A blank line when there's nothing to say, so the slot scales with text size like the real one. */}
-            <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
-              style={[styles.syncText, { color: colors.textSecondary }]}>
-              {syncStatus || '\u00a0'}
-            </Text>
-          </RNView>
-          {(groceryItems?.length ?? 0) > 0 && canCollapse && sections.length > 1 && <TouchableOpacity onPress={() => setAllSectionsCollapsed(anyExpanded)} accessibilityRole="button"
+        {(groceryItems?.length ?? 0) > 0 && <RNView style={styles.summaryRow}>
+          <Text style={[styles.summaryText, { color: colors.textSecondary }]}>{isSearching ? `${visibleItems.length} match${visibleItems.length === 1 ? '' : 'es'}` : getSubtitleText()}</Text>
+          {canCollapse && sections.length > 1 && <TouchableOpacity onPress={() => setAllSectionsCollapsed(anyExpanded)} accessibilityRole="button"
             accessibilityLabel={anyExpanded ? 'Collapse all recipes' : 'Expand all recipes'} style={styles.summaryAction}>
             <Text style={[styles.summaryActionText, { color: colors.actionText }]}>{anyExpanded ? 'Collapse all' : 'Expand all'}</Text>
           </TouchableOpacity>}
-        </RNView>
+        </RNView>}
+
+        {/* The sync line sits under the list summary, not between the add field and the toolbar, so the
+            controls keep one even gap (UI-08). It keeps one line when empty and never wraps, so a check-off
+            that queues offline doesn't push the list down (UI-07). A blank line when there's nothing to say, so
+            the slot scales with text size like the real one. */}
+        <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
+          numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
+          style={[styles.syncText, { color: colors.textSecondary, marginTop: (groceryItems?.length ?? 0) > 0 ? 0 : spacing.md }]}>
+          {syncStatus || '\u00a0'}
+        </Text>
           </>
         )}
       </RNView>}
@@ -991,10 +991,10 @@ const styles = StyleSheet.create({
   toolbarButtonStacked: { justifyContent: 'center', paddingVertical: 6 },
   toolbarLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   // Add field, toolbar and summary sit one spacing.md apart; the list starts a spacing.sm below the sync line.
-  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', columnGap: 12, marginTop: spacing.md, paddingLeft: 4 },
-  summaryCopy: { flexShrink: 1 },
-  summaryText: { fontSize: 15, lineHeight: 20, fontWeight: '500' },
-  syncText: { fontSize: 13, lineHeight: 18 },
+  // rowGap keeps a wrapped Collapse all (large text) clear of the summary line despite its -12 overhang.
+  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: spacing.lg, marginTop: spacing.md, paddingLeft: 4 },
+  summaryText: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '500' },
+  syncText: { fontSize: 13, lineHeight: 18, paddingLeft: 4 },
   // A 44pt target that takes only its label's 20pt of layout, level with the summary line.
   summaryAction: { minHeight: 44, marginVertical: -12, justifyContent: 'center', paddingHorizontal: 4 },
   summaryActionText: { fontSize: 15, lineHeight: 20, fontWeight: '600' },

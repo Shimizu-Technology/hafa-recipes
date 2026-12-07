@@ -76,6 +76,7 @@ const library = vi.hoisted(() => ({
   savedTotal: undefined as number | undefined,
   searchTotal: undefined as number | undefined,
   signedIn: true,
+  loading: false,
   fontScale: 1,
   isGrid: false,
   collections: {
@@ -85,7 +86,7 @@ const library = vi.hoisted(() => ({
   refetchRecipes: vi.fn(), refetchSaved: vi.fn(),
 }));
 vi.mock('@/hooks/useRecipes', () => ({
-  useRecipes: (sourceType?: string) => ({ recipes: library.own, total: sourceType ? 10 : library.ownTotal, fetchNextPage: library.moreOwn, hasNextPage: library.hasMoreOwn, isFetchingNextPage: library.fetchingOwn, refetch: library.refetchRecipes }),
+  useRecipes: (sourceType?: string) => ({ recipes: library.own, total: sourceType ? 10 : library.ownTotal, fetchNextPage: library.moreOwn, hasNextPage: library.hasMoreOwn, isFetchingNextPage: library.fetchingOwn, refetch: library.refetchRecipes, isLoading: library.loading }),
   useSavedRecipes: () => ({ recipes: library.cached, total: library.savedTotal ?? library.cached.length, fetchNextPage: library.moreSaved, hasNextPage: library.hasMoreSaved, isFetchingNextPage: library.fetchingSaved, refetch: library.refetchSaved }),
   useSearchRecipes: (filters: Record<string, unknown>) => {
     library.filters = filters;
@@ -149,6 +150,7 @@ beforeEach(() => {
   library.ownTotal = 0; library.searchTotal = undefined;
   library.moreSearch.mockClear(); library.moreSaved.mockClear(); library.moreOwn.mockClear();
   library.signedIn = true;
+  library.loading = false;
   library.isGrid = false;
   Object.assign(library.collections, { data: [], isLoading: false, isError: false, isFetching: false });
   library.collections.refetch.mockClear(); library.refetchRecipes.mockClear(); library.refetchSaved.mockClear();
@@ -257,6 +259,34 @@ describe('Library spacing under the header (UI-08)', () => {
       await act(async () => renderer.render(React.createElement(HistoryScreen)));
       const list = renderer.container.queryAll(instance => instance.type === 'FlatList')[0];
       expect(flatStyle(list.props.contentContainerStyle).paddingTop).toBe(16);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('starts the Collections view one under-header gap below the large title', async () => {
+    library.cached = [recipe('ready')];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const header = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(HistoryScreen)));
+      await act(async () => header.render(renderer.container.queryAll(n => n.type === 'FlatList')[0].props.ListHeaderComponent));
+      await act(async () => header.container.queryAll(n => n.type === 'SegmentedControl')[0].props.onChange('collections'));
+      const scroll = renderer.container.queryAll(n => n.type === 'ScrollView')[0];
+      expect(scroll.props.contentInsetAdjustmentBehavior).toBe('automatic');
+      expect(flatStyle(scroll.props.contentContainerStyle).paddingTop).toBe(16);
+    } finally { await act(async () => header.unmount()); await act(async () => renderer.unmount()); }
+  });
+
+  it('insets the loading skeleton below the large-title bar, one under-header gap down', async () => {
+    library.loading = true;
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(HistoryScreen)));
+      expect(renderer.container.queryAll(n => n.type === 'FlatList')).toHaveLength(0);
+      // A scroll view, not a plain view, so iOS starts it below the translucent bar instead of at y=0 behind it.
+      const loading = renderer.container.queryAll(n => n.props.testID === 'library-loading')[0];
+      expect(loading.type).toBe('ScrollView');
+      expect(loading.props.contentInsetAdjustmentBehavior).toBe('automatic');
+      expect(flatStyle(loading.props.contentContainerStyle).paddingTop).toBe(16);
     } finally { await act(async () => renderer.unmount()); }
   });
 });
