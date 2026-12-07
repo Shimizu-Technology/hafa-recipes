@@ -753,7 +753,7 @@ describe("when her rule is met (#979)", () => {
     await act(async () => { vi.advanceTimersByTime(3 * 60 * 60_000); }); await settle();
     expect(alerts()).toHaveLength(0);
     expect(parked()).toHaveLength(0);
-    expect(effects.clearLockScreen).toHaveBeenCalledWith("baby");
+    expect(effects.clearLockScreen).toHaveBeenCalledWith("baby", "kami");
   });
 
   it("puts Call straight under the words, with her doctor's note, and one call button in all", async () => {
@@ -786,7 +786,7 @@ describe("when her rule is met (#979)", () => {
     expect(alerts()).toHaveLength(0);
     expect(scope.toast.mock.lastCall![0]).toBe("Alert dismissed.");
     expect(scope.toast.mock.lastCall![1].label).toBe("Undo");
-    expect(effects.clearLockScreen).toHaveBeenCalledWith("baby");
+    expect(effects.clearLockScreen).toHaveBeenCalledWith("baby", "kami");
     // Later contractions in the same session don't bring it back. A Started or Stopped toast replaces its Undo, but the row stays.
     await act(async () => { vi.advanceTimersByTime(6 * 60_000); });
     await timeOne();
@@ -852,7 +852,7 @@ describe("when her rule is met (#979)", () => {
     await settle();
     expect(alerts()).toHaveLength(0);
     expect(b.state.laborAlerts!.baby).toMatchObject({ retracted: true });
-    expect(effects.clearLockScreen).toHaveBeenCalledWith("baby");
+    expect(effects.clearLockScreen).toHaveBeenCalledWith("baby", "kami");
     const clears = effects.clearLockScreen.mock.calls.length;
     await settle(); await settle();
     // Once: it settles, and nothing is cleared again.
@@ -1110,6 +1110,44 @@ describe("when her rule is met (#979)", () => {
     expect(b.state.laborAlerts).toEqual({});
   });
 
+  it("moves an alert quietly when no rule applies any more (before 37 weeks, after clearing), without throwing", async () => {
+    const b = setup(), rows = Array.from({ length: 13 }, (_, k) => ended(`m${k}`, 1 + 5 * k, 60));
+    // Week 35 and nothing saved: no rule in force. The alert (its own rule) was made at the second newest, which is deleted.
+    b.state = { ...b.state, records: rows.filter((r) => r.id !== "m1"), laborAlerts: { baby: { at: rows[1].occurred_at, anchorId: "m1", rule: { apart_min: 5, long_min: 1, hours: 1 } } } };
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    for (let n = 0; n < 3; n++) await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(b.state.laborAlerts!.baby).toMatchObject({ anchorId: "m0", rule: { apart_min: 5, long_min: 1, hours: 1 } });
+    expect(effects.buzz).not.toHaveBeenCalled();
+  });
+
+  it("still raises a brand-new match from this phone's own rows while its family's snapshot is half sent (offline mid-reset), but concludes nothing about an alert it holds", async () => {
+    const b = term({ space_id: "f", generation: 2 }), family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }, home = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 };
+    b.state = { ...b.state, records: [ended("h-1", 0.5, 60), ...almost()], changes: { cursor: { f: 0 }, access: { f: 2 }, resync: ["f"] },
+      bootstrap: { ...b.state.bootstrap!, personal_space_id: "p", spaces: [home, family] } as DeviceState["bootstrap"] };
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(effects.buzz).toHaveBeenCalledTimes(1);
+    expect(b.state.laborAlerts!.baby).toBeDefined();
+    // With an alert held and the same family still half sent, the rows say nothing: no retraction, however its contraction looks.
+    b.state = { ...b.state, records: [] };
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(b.state.laborAlerts!.baby.retracted).toBeUndefined();
+    expect(effects.clearLockScreen).not.toHaveBeenCalled();
+  });
+
+  it("ignores a reset mark that has outlived it: with no spaces listed (the feature off) it never silences anything", async () => {
+    const b = term({ space_id: "f" });
+    b.state = { ...b.state, records: [], changes: { cursor: {}, access: {}, resync: ["f"] },
+      laborAlerts: { baby: { at: start.toISOString(), anchorId: "gone", rule: { apart_min: 5, long_min: 1, hours: 1 } } } };
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(b.state.laborAlerts!.baby.retracted).toBe(true);
+  });
+
   it("buzzes once, and only retries the save, if keeping the alert fails", async () => {
     const b = term();
     b.state = { ...b.state, records: [ended("h-1", 0.5, 60), ...almost()] };
@@ -1133,7 +1171,7 @@ describe("when her rule is met (#979)", () => {
     expect(effects.clearLockScreen).not.toHaveBeenCalled();
     b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [{ ...b.state.bootstrap!.children[0], birth_date: "2026-11-05" }] } };
     await act(async () => renderer!.update(<LaborAlertWatcher />));
-    expect(effects.clearLockScreen).toHaveBeenCalledWith("baby");
+    expect(effects.clearLockScreen).toHaveBeenCalledWith("baby", "kami");
     expect(b.state.laborAlerts).toEqual({});
   });
 

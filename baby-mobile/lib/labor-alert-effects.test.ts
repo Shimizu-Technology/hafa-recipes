@@ -7,7 +7,7 @@ vi.mock("expo-notifications", () => ({
   getPermissionsAsync: vi.fn(async () => ({ granted: native.granted })),
   getAllScheduledNotificationsAsync: vi.fn(async () => native.allScheduled),
   getPresentedNotificationsAsync: vi.fn(async () => native.allPresented),
-  scheduleNotificationAsync: vi.fn(async (request: unknown) => { native.scheduled.push(request); return "x"; }),
+  scheduleNotificationAsync: vi.fn(async (request: any) => { native.scheduled.push(request); native.allScheduled.push({ identifier: request.identifier, content: request.content }); return "x"; }),
   cancelScheduledNotificationAsync: vi.fn(async (id: string) => { native.cancelled.push(id); if (native.cancelFails) throw Error("nothing scheduled"); }),
   dismissNotificationAsync: vi.fn(async (id: string) => { native.dismissed.push(id); if (native.dismissFails) throw Error("nothing delivered"); }),
 }));
@@ -84,5 +84,18 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     // The notice was scheduled first and the cancel came after it, so nothing is left waiting.
     expect(native.scheduled).toHaveLength(1);
     expect(native.cancelled).toEqual(["labor-rule:baby"]);
+  });
+  it("is one line with sign-out's clear for the same owner: a notice being scheduled is cancelled by it, not left behind", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const notifications = await import("expo-notifications");
+    (notifications.getPermissionsAsync as unknown as { mockImplementationOnce: (f: () => Promise<{ granted: boolean }>) => void }).mockImplementationOnce(async () => { await gate; return { granted: true }; });
+    const { clearReminders } = await import("./reminders");
+    const scheduling = alertEffects.lockScreen("kami", "baby"), signOut = clearReminders("kami");
+    await Promise.resolve();
+    release();
+    await Promise.all([scheduling, signOut]);
+    expect(native.scheduled).toHaveLength(1);
+    expect(native.cancelled).toContain("labor-rule:baby");
   });
 });

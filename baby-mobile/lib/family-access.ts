@@ -4,7 +4,7 @@ import { mutationRecordIds } from "./mutation-chain";
 import type { OrganizeRun } from "./organize-waiting";
 import { medicalVisit } from "./prenatal";
 import { stillHers } from "./reminder-due";
-import { accessConfirmed, caregiverCanWrite, familySpaces } from "./spaces";
+import { accessConfirmed, caregiverCanWrite, familySpaces, spacesLive } from "./spaces";
 
 type Scoped = { space_id?: string | null; generation?: number };
 
@@ -53,6 +53,8 @@ export function accessFence(readState: () => DeviceState, shown: DeviceState = r
 }
 /** Filter the proposed state before any caller can publish or persist it. */
 export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptions): DeviceState {
+  // A reset mark means something only with spaces listed: without them (the feature off) nothing is coming back, so it goes.
+  if (state.changes?.resync && !spacesLive(state.bootstrap)) { const { resync: _, ...changes } = state.changes; state = { ...state, changes }; }
   const { bootstrap, feedTimer, organizeRun, laborAlerts, ...rest } = state;
   if (!options?.strict && !accessConfirmed(bootstrap)) return state;
   const previous = options?.previous?.bootstrap;
@@ -75,7 +77,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   };
   // A family whose snapshot is being sent again has none of its babies here for a moment: its alerts stay, as they stay for a baby that is only absent
   // (a family that's really gone is pruned by `withoutFamily`/`fencedState`). One whose baby isn't known anywhere is kept only while a reset is on.
-  const resyncing = new Set(state.changes?.resync), midReset = (id: string) => {
+  const resyncing = new Set((spacesLive(bootstrap) ? state.changes?.resync ?? [] : []).filter((id) => held(id))), midReset = (id: string) => {
     if (!resyncing.size || childIds.has(id)) return false;
     const child = scopedById.get(id);
     return !child ? true : !!child.space_id && resyncing.has(child.space_id) && held(child.space_id);

@@ -198,7 +198,8 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...(laborAlerts && Object.keys(laborAlerts).some(familyBaby) ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => familyBaby(id))) } : {}),
       ...(settled && surviving.size ? { settled } : {}),
       ...(babyDrafts.length ? { childDrafts: Object.fromEntries(babyDrafts) } : {}),
-      ...(changes && surviving.size ? { changes: { cursor: Object.fromEntries(Object.entries(changes.cursor).filter(([id]) => kept(id))), access: Object.fromEntries(Object.entries(changes.access).filter(([id]) => kept(id))) } } : {}),
+      ...(changes && surviving.size ? { changes: { cursor: Object.fromEntries(Object.entries(changes.cursor).filter(([id]) => kept(id))), access: Object.fromEntries(Object.entries(changes.access).filter(([id]) => kept(id))),
+        ...(changes.resync?.some(kept) ? { resync: changes.resync.filter(kept) } : {}) } } : {}),
     };
   }
   if (retired.size) {
@@ -216,7 +217,8 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       outbox: rest.outbox.filter((m) => !gone(m.space_id)),
       ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((item) => !gone(item.space_id)) } : {}),
       ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((item) => !gone(item.space_id)) } : {}),
-      ...(state.changes ? { changes: { cursor: Object.fromEntries(Object.entries(state.changes.cursor).filter(([id]) => !gone(id))), access: Object.fromEntries(Object.entries(state.changes.access).filter(([id]) => !gone(id))) } } : {}),
+      ...(state.changes ? { changes: { cursor: Object.fromEntries(Object.entries(state.changes.cursor).filter(([id]) => !gone(id))), access: Object.fromEntries(Object.entries(state.changes.access).filter(([id]) => !gone(id))),
+        ...(state.changes.resync?.some((id) => !gone(id)) ? { resync: state.changes.resync.filter((id) => !gone(id)) } : {}) } } : {}),
     };
   }
   return state;

@@ -7,7 +7,7 @@ import { laborView } from "../lib/labor";
 import { useLaborWatcher, type Watched } from "../lib/labor-alert";
 import { alertEffects } from "../lib/labor-alert-effects";
 import { activeRule, alertOver } from "../lib/labor-rule";
-import { familySpaces } from "../lib/spaces";
+import { familySpaces, spacesLive } from "../lib/spaces";
 import { pregnancyProgress, profileToday, timingChild } from "../lib/timing";
 import { useToast } from "@/components/ui";
 
@@ -37,12 +37,13 @@ export function LaborAlertWatcher() {
   const b = useBaby(), toast = useToast(), pathname = usePathname(), bootstrap = b.state.bootstrap, timeZone = bootstrap?.profile.timezone,
     children = (bootstrap?.children ?? []).filter((child) => !child.birth_date), alerts = b.state.laborAlerts ?? {}, unborn = new Set(children.map((child) => child.id)),
     // A family whose snapshot was reset is being sent again, page by page: its babies and rows aren't gone, so nothing is judged from them until it's all in.
-    resync = new Set(b.state.changes?.resync), resyncing = (space?: string) => !!space && resync.has(space),
+    // It's only ever a mark on a snapshot that's coming back, so with no spaces listed (the feature off, or an API without them) it means nothing.
+    resync = new Set(spacesLive(bootstrap) ? b.state.changes?.resync : []), resyncing = (space?: string) => !!space && resync.has(space),
     // Wanted while there's a baby she's expecting, a live alert, or an alert left behind for a baby who is born or gone (so a cleanup that failed is tried again).
     clock = useWatcherClock(children.length > 0 || Object.entries(alerts).some(([id, alert]) => !alert.retracted || !unborn.has(id))), now = new Date(Math.max(clock.getTime(), Date.now())),
     today = profileToday(clock, timeZone), records = b.records;
-  const watched: Watched[] = children.filter((child) => !resyncing(child.space_id)).map((child) => ({
-    id: child.id, rows: ownContractions(records, child.id),
+  const watched: Watched[] = children.map((child) => ({
+    id: child.id, resyncing: resyncing(child.space_id), rows: ownContractions(records, child.id),
     rule: activeRule(child, child.due_date ? pregnancyProgress(child.due_date, today)?.week : undefined),
     // Without the family's members (a call this runs without), a solo parent in a family whose expecting parent isn't confirmed reads
     // "neutral" here, where the timer, which has them, says "your". Never "your" on her partner's phone, which is the case that matters.
@@ -64,12 +65,12 @@ export function LaborAlertWatcher() {
       if (one?.birth_date) {
         if (clearing.current.has(key)) continue;
         clearing.current.add(key);
-        void alertEffects.clearLockScreen(id);
+        void alertEffects.clearLockScreen(id, b.owner ?? "");
         // Done only once the alert is really gone, so a failed save is tried again.
         void Promise.resolve(b.commit((s) => { const { [id]: _, ...rest } = s.laborAlerts ?? {}; return { ...s, laborAlerts: rest }; })).catch(() => undefined).finally(() => { clearing.current.delete(key); });
       } else if (one && !resyncing(one.space_id) && !cleared.current.has(key) && alertOver(ownContractions(records, id), alert, now)) {
         cleared.current.add(key);
-        void alertEffects.clearLockScreen(id);
+        void alertEffects.clearLockScreen(id, b.owner ?? "");
       }
     }
   });

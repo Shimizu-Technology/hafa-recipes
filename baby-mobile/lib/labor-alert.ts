@@ -6,7 +6,7 @@ import type { Voice } from "./labor";
 import { alertEffects } from "./labor-alert-effects";
 
 /** One unborn baby the watcher keeps an eye on: the rule that applies to them now, and how they're talked about. */
-export interface Watched { id: string; rule: LaborRule | null; voice: Voice; rows: readonly BabyRecord[] }
+export interface Watched { id: string; rule: LaborRule | null; voice: Voice; rows: readonly BabyRecord[]; resyncing?: boolean }
 
 /**
  * THE ONE DECIDER for every baby's alert (#979). It reads one set of rows per baby (`b.records` with the outbox's deletes,
@@ -20,22 +20,30 @@ export interface Watched { id: string; rule: LaborRule | null; voice: Voice; row
 export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised?: (id: string, words: string) => void) {
   const b = useBaby(), fired = useRef<Record<string, string>>({}), saving = useRef(new Set<string>());
   useEffect(() => {
-    for (const { id, rule, voice, rows } of watched) {
-      const held: LaborAlert | undefined = b.state.laborAlerts?.[id], decision = decideAlert(rows, rule, now, held);
+    for (const { id, rule, voice, rows, resyncing } of watched) {
+      const held: LaborAlert | undefined = b.state.laborAlerts?.[id];
+      // Mid-reset the rows are only some of the family's: no conclusion is drawn from what's missing (no move, no retraction) while an alert is held.
+      // With none held, a match from the rows that are here is a match.
+      if (resyncing && held && !held.retracted) continue;
+      const decision = decideAlert(rows, rule, now, held);
       if (!decision) continue;
       let next: LaborAlert;
       if (decision.kind === "retract") {
         // Once. A new match after this fires again.
-        if (fired.current[id] !== `retracted:${held!.at}`) { fired.current[id] = `retracted:${held!.at}`; void alertEffects.clearLockScreen(id); }
+        if (fired.current[id] !== `retracted:${held!.at}`) { fired.current[id] = `retracted:${held!.at}`; void alertEffects.clearLockScreen(id, b.owner ?? ""); }
         next = { ...held!, retracted: true };
       } else {
-        const { met } = decision, key = `${id}:${met.at}:${ruleName(rule!)}`;
-        if (decision.kind === "raise" && fired.current[id] !== key) {
-          fired.current[id] = key;
-          alertEffects.buzz();
-          void alertEffects.lockScreen(b.owner ?? "", id, voice);
-          alertEffects.announce(matchWords(rule!, voice));
-          onRaised?.(id, matchWords(rule!, voice));
+        const { met } = decision;
+        // The words and the key are the rule of a raise (the one now met), never of a move (which follows the alert's own rule, and may happen with none in force).
+        if (decision.kind === "raise") {
+          const key = `${id}:${met.at}:${ruleName(rule!)}`;
+          if (fired.current[id] !== key) {
+            fired.current[id] = key;
+            alertEffects.buzz();
+            void alertEffects.lockScreen(b.owner ?? "", id, voice);
+            alertEffects.announce(matchWords(rule!, voice));
+            onRaised?.(id, matchWords(rule!, voice));
+          }
         }
         // Moving keeps a dismissal and the rule it matched; a raise is new.
         next = decision.kind === "move" ? { ...held!, at: met.at, anchorId: met.anchorId } : { at: met.at, anchorId: met.anchorId, rule: rule! };
@@ -61,7 +69,7 @@ export function useLaborAlert(childId: string | null, rows: readonly BabyRecord[
     alert: live && !held!.dismissed ? held! : null,
     /** Dismissed, with the session still going: a way back to it. */
     parked: live && !!held!.dismissed ? held! : null,
-    dismiss: async () => { await set(true); void alertEffects.clearLockScreen(childId!); },
+    dismiss: async () => { await set(true); void alertEffects.clearLockScreen(childId!, b.owner ?? ""); },
     undo: () => set(false),
   };
 }

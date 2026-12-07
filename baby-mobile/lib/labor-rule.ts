@@ -102,9 +102,10 @@ function chain(list: readonly BabyRecord[], from: number) {
  *
  *   1. Spacing: they average A minutes apart or less, start to start, with 10% tolerance:
  *        (t - oldest start) / intervals  <=  1.1 * A minutes          (count >= 2)
- *      where intervals is count - 1, plus one more for each gap over 1.5 times the median gap: a forgotten tap leaves a
- *      gap of about two of the hour's usual gaps, and counts as two, so one missed tap is truly forgiven, not just let past
- *      the hole check. Steady spacing is never doubled, however far over A it is.
+ *      where intervals is count - 1 plus `forgiven`: a forgotten tap leaves a gap of about two usual gaps, and counts as
+ *      two. Exactly this is forgiven, and nothing more: only when the hour is on pace (the median gap, `usual`, is within
+ *      1.1 * A); only a gap from 1.7 to 2.5 times `usual`; and at most H gaps in all, one per rule hour. So the alert may
+ *      be late, never early: an hour whose true average is over 1.1 * A (uneven, fading, or mostly slow) is never rescued.
  *   2. Span, "for H hours": the oldest began no more than 1.1 * A minutes after the window opened, so timing begun 40
  *      minutes ago can't pass on a good average alone.
  *   3. No hole: no start-to-start gap in the window is over 2.5 * 1.1 * A minutes (and never over half of H; the 2 hour
@@ -127,9 +128,11 @@ function windowMet(list: readonly BabyRecord[], from: number, rule: LaborRule) {
   const longest = Math.min(gapFactor * apart, sessionGap, (rule.hours * hour) / 2),
     gaps = window.slice(1).map((row, index) => time(window[index]) - time(row));
   if (gaps.some((gap) => gap > longest)) return null;
-  // A forgotten tap is a gap of about two of this hour's usual gaps (the median): it counts as two, so one is forgiven. Steady spacing is never doubled.
-  const usual = [...gaps].sort((x, y) => x - y)[Math.floor(gaps.length / 2)];
-  if ((at - oldest) / (gaps.length + gaps.filter((gap) => gap > 1.5 * usual).length) > apart) return null;
+  // A forgotten tap is a gap of about two usual gaps (the median): it counts as two. Only when the hour is on pace (`usual` within the allowed spacing),
+  // only a gap from 1.7 to 2.5 times `usual`, and at most one per rule hour. Anything else counts once, so this can never make the alert early.
+  const usual = [...gaps].sort((x, y) => x - y)[Math.floor(gaps.length / 2)],
+    forgiven = usual <= apart ? Math.min(rule.hours, gaps.filter((gap) => gap >= 1.7 * usual && gap <= 2.5 * usual).length) : 0;
+  if ((at - oldest) / (gaps.length + forgiven) > apart) return null;
   const lengths = window.flatMap((row) => { const seconds = lasted(row); return seconds === undefined ? [] : [seconds]; }),
     long = lengths.filter((seconds) => seconds >= rule.long_min * 60 - lengthSlackSeconds);
   if (lengths.length * 2 < window.length || long.length * 4 < lengths.length * 3) return null;

@@ -385,3 +385,41 @@ describe("following an alert whose contraction was deleted (#979 round 3)", () =
     expect(anchorGone(ownContractions(longLabor.slice(0, 40), "baby"), older)).toBe(true);
   });
 });
+
+describe("the alert may be late, never early: what a forgotten tap forgives (#979 round 4)", () => {
+  /** Contractions whose starts are `gaps` seconds apart, newest first from the anchor. */
+  const fromGaps = (gaps: number[]) => { let before = 0; return [row("g0", 0, 60), ...gaps.map((gap, k) => row(`g${k + 1}`, (before += gap), 60))]; };
+  const twice = (a: number, b: number, count: number) => Array.from({ length: count }, (_, k) => (k % 2 ? b : a));
+  it.each([
+    ["5:00 and 7:31 alternating (true average 6:07)", twice(300, 451, 9)],
+    ["4:40 and 7:01 alternating (true average 5:36)", twice(280, 421, 10)],
+    ["2:50 and 10:10 coupled (true average 6:05)", twice(170, 610, 9)],
+    ["21 minutes of 4-minute contractions inside a slow hour", [240, 240, 240, 240, 240, 700, 700, 700]],
+    ["a fading labor, each gap 30 seconds longer", [250, 280, 310, 340, 370, 400, 430, 460, 490]],
+    ["every gap longer than 5:30 (8 × 5:45 and 8:40)", [345, 345, 345, 345, 345, 345, 345, 345, 520]],
+  ])("is not met by %s", (_name, gaps) => {
+    expect(met(fromGaps(gaps))).toBeNull();
+  });
+  it("forgives a gap only from 1.7 times the usual one: 1.69 isn't a missed tap and 1.7 is", () => {
+    // Nine usual gaps of 5:30 (the most allowed) and one odd gap. Unforgiven the average is over 5:30; forgiven it's under. (Over 2.5 times can't fit in a 1-hour window at this pace.)
+    const odd = (gap: number) => fromGaps([330, 330, 330, 330, 330, 330, 330, 330, 330, gap]);
+    expect(met(odd(561))).not.toBeNull(); // 1.7 × 330
+    expect(met(odd(560))).toBeNull();     // 1.697 ×: counts once, average 353
+  });
+  it("forgives only when the hour is on pace: a median gap over the allowed spacing forgives nothing", () => {
+    // Usual gap 5:40 (340, over 5:30) with a gap of twice that: every gap counts once.
+    expect(met(fromGaps([340, 340, 340, 340, 340, 340, 340, 680]))).toBeNull();
+  });
+  it("forgives one tap per rule hour: two missed in a 1-hour 5:30 pace fails, one passes, and a 2-hour rule forgives two", () => {
+    const without = (rows: BabyRecord[], ...ids: string[]) => rows.filter((r) => !ids.includes(r.id));
+    expect(met(without(every(330, 12), "c5"))).not.toBeNull();
+    expect(met(without(every(330, 12), "c3", "c7"))).toBeNull();
+    const two = { apart_min: 5, long_min: 1, hours: 2 };
+    expect(met(without(every(330, 22), "c5", "c12"), two)).not.toBeNull();
+    expect(met(without(every(330, 22), "c4", "c9", "c14"), two)).toBeNull();
+  });
+  it("still passes one real missed tap at 4:36 to 5:30", () => {
+    for (const gap of [276, 300, 330]) expect(met(without1(every(gap, Math.floor(3600 / gap) + (gap === 330 ? 1 : 1)), "c5"))).not.toBeNull();
+  });
+});
+function without1(rows: BabyRecord[], id: string) { return rows.filter((r) => r.id !== id); }
