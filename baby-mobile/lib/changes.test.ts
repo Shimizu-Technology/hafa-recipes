@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { applyChanges as applied, type ChangesAnswer, type ChangesPage, removedFrom, sameChanges } from "./changes";
 import { accessKey, spacesLive } from "./spaces";
+import { sanitizeFamilyAccess } from "./family-access";
+import { decideAlert, defaultRule, type LaborAlert } from "./labor-rule";
+import { ownContractions } from "./contractions";
 import { emptyState, optimisticRecord, type Bootstrap, type Child, type DeviceState } from "./models";
 
 const personal = "p0000000-0000-0000-0000-000000000000", family = "f0000000-0000-0000-0000-000000000000";
@@ -14,7 +17,9 @@ const page = (id: string, items: ChangesPage["items"], extra: Partial<ChangesPag
 const answer = (...pages: ChangesPage[]): ChangesAnswer => ({ spaces: pages, cursor: Object.fromEntries(pages.map((p) => [p.id, p.cursor])),
   has_more: pages.some((p) => p.has_more), removed_space_ids: [] });
 const applyChanges = (state: DeviceState, changes: ChangesAnswer) => applied(state, changes, () => "new-id");
-const start = (extra: Partial<DeviceState> = {}): DeviceState => ({ ...emptyState(), bootstrap: boot(), ...extra });
+const spaces = [{ id: personal, kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: family, kind: "family", role: "parent", generation: 1, access_version: 1 }] as const;
+// The family is listed: a page for one the bootstrap doesn't list yet isn't taken in (tested below).
+const start = (extra: Partial<DeviceState> = {}): DeviceState => ({ ...emptyState(), bootstrap: boot({ spaces: [...spaces] }), ...extra });
 
 describe("applying what the other phone did", () => {
   it("adds its rows, newest first, and keeps the cursor and access version it came with", () => {
@@ -58,11 +63,11 @@ describe("applying what the other phone did", () => {
   });
   it("updates a child, and removes one only from the space it was removed from", () => {
     const child = { id: "c", name: "Baby", revision: 2, space_id: personal };
-    const moved = applyChanges(start({ bootstrap: boot({ children: [{ ...child, revision: 1 }] }) }), answer(page(personal, [{ ...child, seq: 3, entity: "child" }])));
+    const moved = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [{ ...child, revision: 1 }] }) }), answer(page(personal, [{ ...child, seq: 3, entity: "child" }])));
     expect(moved.state.bootstrap?.children).toEqual([child]);
-    const stays = applyChanges(start({ bootstrap: boot({ children: [{ ...child, space_id: family }] }) }), answer(page(personal, [{ id: "c", removed: true, seq: 4 }])));
+    const stays = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [{ ...child, space_id: family }] }) }), answer(page(personal, [{ id: "c", removed: true, seq: 4 }])));
     expect(stays.state.bootstrap?.children).toHaveLength(1);
-    const gone = applyChanges(start({ bootstrap: boot({ children: [child] }) }), answer(page(personal, [{ id: "c", removed: true, seq: 4 }])));
+    const gone = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [child] }) }), answer(page(personal, [{ id: "c", removed: true, seq: 4 }])));
     expect(gone.state.bootstrap?.children).toEqual([]);
   });
   it("ignores what this phone doesn't keep: files, chats, captures and credentials", () => {
@@ -85,6 +90,9 @@ describe("applying what the other phone did", () => {
     expect(state.changes?.more).toBeUndefined();
     expect(state.changes?.moreSpaces).toBeUndefined();
     expect(sameChanges({ cursor: {}, access: {}, more: true, moreSpaces: ["a"] }, { cursor: {}, access: {}, more: true, moreSpaces: ["b"] })).toBe(false);
+    // The older mark (no families named: every family) is not the same as naming none.
+    expect(sameChanges({ cursor: {}, access: {}, more: true }, { cursor: {}, access: {}, more: true, moreSpaces: [] })).toBe(false);
+    expect(sameChanges({ cursor: {}, access: {}, more: true }, { cursor: {}, access: {}, more: true })).toBe(true);
   });
   it("on a reset drops that space's rows at once and starts again from nothing, leaving the other space alone", () => {
     const { state, changed, more } = applyChanges(
@@ -112,7 +120,7 @@ describe("applying what the other phone did", () => {
   describe("a baby's alert and the API saying it's gone (#979)", () => {
     const alert = { at: "2026-12-08T00:00:00.000Z", anchorId: "x", rule: { apart_min: 5, long_min: 1, hours: 1 } };
     const child = (id: string, space_id: string, revision = 1): Child => ({ id, name: id, revision, space_id, generation: 1 });
-    const held = (...children: ReturnType<typeof child>[]) => start({ bootstrap: boot({ children }), laborAlerts: { baby: alert, other: alert }, changes: { cursor: { [personal]: 5, [family]: 5 }, access: { [personal]: 1, [family]: 1 } } });
+    const held = (...children: ReturnType<typeof child>[]) => start({ bootstrap: boot({ spaces: [...spaces], children }), laborAlerts: { baby: alert, other: alert }, changes: { cursor: { [personal]: 5, [family]: 5 }, access: { [personal]: 1, [family]: 1 } } });
     it("goes with a baby that's removed and never comes back, once the last page is in, and not before", () => {
       const first = applyChanges(held(child("baby", family), child("other", family)), answer(page(family, [{ id: "baby", removed: true, seq: 6 }], { cursor: 6, has_more: true })));
       expect(first.state.laborAlerts).toEqual({ baby: alert, other: alert });
@@ -132,7 +140,7 @@ describe("applying what the other phone did", () => {
       expect(next.state.laborAlerts).toEqual({ baby: alert, other: alert });
     });
     it("isn't dropped while a family's snapshot is still being sent again, even when another space's last page lands first", () => {
-      const state = start({ bootstrap: boot({ children: [] }), laborAlerts: { baby: alert }, removed: [`${family}:baby`], changes: { cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family] } });
+      const state = start({ bootstrap: boot({ spaces: [...spaces], children: [] }), laborAlerts: { baby: alert }, removed: [`${family}:baby`], changes: { cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family] } });
       const other = applyChanges(state, answer(page(personal, [], { cursor: 6 })));
       expect(other.more).toBe(false);
       expect(other.state.laborAlerts).toEqual({ baby: alert });
@@ -209,7 +217,7 @@ describe("applying what the other phone did", () => {
   });
   it("finishes the job when a space is gone: its baby, its queue and its rows", () => {
     const queued = { id: "q", generation: 1, space_id: family, type: "save" as const, base: { after: [] }, record: row("q", 1, family), files: [] };
-    const { state } = applyChanges(start({ records: [row("shared", 1, family)], outbox: [queued], bootstrap: boot({ children: [{ id: "c", name: "Mia", revision: 1, space_id: family }] }) }),
+    const { state } = applyChanges(start({ records: [row("shared", 1, family)], outbox: [queued], bootstrap: boot({ spaces: [...spaces], children: [{ id: "c", name: "Mia", revision: 1, space_id: family }] }) }),
       { ...answer(page(personal, [], { cursor: 5 })), removed_space_ids: [family] });
     expect(state.bootstrap?.children).toEqual([]);
     expect(state.records).toEqual([]);
@@ -251,5 +259,37 @@ describe("telling whether a pull changed the marks (#979)", () => {
     expect(sameChanges(base, { ...base, resync: ["f"] })).toBe(false);
     expect(sameChanges({ cursor: {}, access: {} }, undefined)).toBe(true);
     expect(sameChanges({ cursor: { a: 1 }, access: {} }, { cursor: {}, access: {} })).toBe(false);
+  });
+});
+
+describe("making a family while a pass is in flight (#979 round 15)", () => {
+  // The pass fetched its bootstrap before create_family ran (spaces: just the personal one), then asked /changes after: personal says the baby and its contractions left, the new family has them.
+  const now = new Date("2026-12-08T04:00:00.000Z"), baby = { id: "baby", name: "Mia", revision: 1, due_date: "2026-12-20", space_id: personal } as Child;
+  const contractions = (space: string, revision: number) => Array.from({ length: 13 }, (_, k) => ({ ...optimisticRecord({ id: `c${k}`, kind: "contraction", title: "Contraction", body: "", child_id: "baby",
+    occurred_at: new Date(now.getTime() - 600_000 - k * 300_000).toISOString(), data: { end_at: new Date(now.getTime() - 600_000 - k * 300_000 + 60_000).toISOString() } }), revision, space_id: space }));
+  const alert: LaborAlert = { at: contractions(personal, 1)[0].occurred_at, anchorId: "c0", rule: defaultRule, dismissed: true, notice: contractions(personal, 1)[0].occurred_at, author: "" };
+  const held = () => start({ bootstrap: boot({ spaces: [spaces[0]], children: [baby] }), records: contractions(personal, 1), laborAlerts: { baby: alert }, changes: { cursor: { [personal]: 5 }, access: { [personal]: 1 } } });
+  const moved = (hasMore: boolean) => answer(
+    page(personal, [{ id: "baby", removed: true, seq: 6 }, ...contractions(personal, 1).map((r, k) => ({ id: r.id, removed: true as const, seq: 7 + k }))], { cursor: 20, has_more: hasMore }),
+    page(family, [{ ...baby, space_id: family, revision: 2, seq: 1, entity: "child" as const }, ...contractions(family, 2).map((r, k) => ({ ...r, seq: 2 + k, entity: "record" as const }))], { cursor: 14, has_more: hasMore }));
+  const raised = (state: DeviceState) => decideAlert(ownContractions(state.records, "baby"), defaultRule, now, state.laborAlerts?.baby, "")?.kind;
+  it.each([[false], [true]])("a page for a family the bootstrap doesn't list yet isn't taken in (more pages: %s), so the baby's alert isn't lost, and once the bootstrap has it nothing raises", (hasMore) => {
+    const before = held(), first = applyChanges(before, moved(hasMore));
+    expect(first.unknown).toEqual([family]);
+    expect(first.state).toBe(before);
+    expect(first.more).toBe(false);
+    expect(sanitizeFamilyAccess(first.state, { previous: before }).laborAlerts?.baby).toEqual(alert);
+    // The refresh brings the family in; the same answer, asked again from the same place, is now taken in whole.
+    const refreshed: DeviceState = { ...first.state, bootstrap: boot({ spaces: [...spaces], children: [{ ...baby, space_id: family, revision: 2 }] }) };
+    const second = applyChanges(refreshed, moved(hasMore)), kept = sanitizeFamilyAccess(second.state, { previous: refreshed });
+    expect(second.unknown).toBeUndefined();
+    expect(kept.records.map((r) => r.space_id)).toEqual(Array(13).fill(family));
+    expect(kept.laborAlerts?.baby).toEqual(alert);
+    expect(raised(kept)).toBeUndefined();
+  });
+  it("an answer that keeps naming a family the bootstrap never lists is taken in on the third try, so it can't hold sync still", () => {
+    const before = held();
+    expect(applied(before, moved(false), () => "id", { allowUnknownSpaces: false }).unknown).toEqual([family]);
+    expect(applied(before, moved(false), () => "id", { allowUnknownSpaces: true }).unknown).toBeUndefined();
   });
 });

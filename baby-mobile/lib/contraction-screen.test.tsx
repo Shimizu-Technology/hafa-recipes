@@ -1263,6 +1263,16 @@ describe("when her rule is met (#979)", () => {
       expect(effects.buzz).toHaveBeenCalledTimes(1);
       expect(b.state.laborAlerts!.baby.anchorId).toBe("h-1");
     });
+    it("a baby that has just moved from p to f waits for the family its cached contractions are in too (their deletes may be on p's pages to come)", async () => {
+      const cached = [ended("h-1", 0.5, 60), ...almost()].map((r) => ({ ...r, space_id: "p" })), b = inPass(marks(["p"]), cached);
+      await act(async () => { renderer = create(<LaborAlertWatcher />); });
+      await refreshWatcher();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      // p's pages are done; f has none to come.
+      b.state = { ...b.state, changes: { cursor: { f: 9 }, access: { f: 2 }, more: true, moreSpaces: [] } };
+      await refreshWatcher();
+      expect(effects.buzz).toHaveBeenCalledTimes(1);
+    });
     it("a phone that wrote only the older `more` (no families named) waits for every family", async () => {
       const b = inPass({ more: true }, [ended("h-1", 0.5, 60), ...almost()]);
       await act(async () => { renderer = create(<LaborAlertWatcher />); });

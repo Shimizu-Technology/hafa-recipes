@@ -503,6 +503,18 @@ describe("an alert stays while its family's snapshot is being sent again (#979)"
   });
 });
 
+describe("the pages-to-come marks (#979 round 15)", () => {
+  it("keeps only the families that are held, and keeps an empty list a list, so naming none isn't the older mark for every family", () => {
+    const state: DeviceState = { ...phone([personal, family]), changes: { cursor: { f: 0 }, access: { f: 1 }, more: true, moreSpaces: ["f", "retired"] } };
+    expect(sanitizeFamilyAccess(state).changes?.moreSpaces).toEqual(["f"]);
+    expect(sanitizeFamilyAccess({ ...state, changes: { ...state.changes!, moreSpaces: ["retired"] } }).changes?.moreSpaces).toEqual([]);
+    // The older mark, with no families named, stays that.
+    const older = sanitizeFamilyAccess({ ...state, changes: { cursor: { f: 0 }, access: { f: 1 }, more: true } });
+    expect(older.changes?.moreSpaces).toBeUndefined();
+    expect(older.changes?.more).toBe(true);
+  });
+});
+
 describe("the reset mark (#979 round 4)", () => {
   const other = { id: "g", kind: "family", role: "parent", generation: 3, access_version: 1 } as const;
   const marked = (): DeviceState => ({ ...phone([personal, family, other]), changes: { cursor: { f: 0, g: 0 }, access: { f: 1, g: 1 }, resync: ["f", "g"] } });

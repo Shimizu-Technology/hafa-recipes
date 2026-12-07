@@ -30,7 +30,7 @@ export const changePagesPerPass = 20;
 export function sameChanges(a: DeviceState["changes"], b: DeviceState["changes"]) {
   const same = (x: Record<string, number> | undefined, y: Record<string, number> | undefined) => { const xs = Object.keys(x ?? {}), ys = Object.keys(y ?? {}); return xs.length === ys.length && xs.every((key) => x![key] === y?.[key]); };
   const list = (x: string[] | undefined) => [...(x ?? [])].sort().join("\0");
-  return same(a?.cursor, b?.cursor) && same(a?.access, b?.access) && !!a?.more === !!b?.more && list(a?.moreSpaces) === list(b?.moreSpaces) && list(a?.resync) === list(b?.resync);
+  return same(a?.cursor, b?.cursor) && same(a?.access, b?.access) && !!a?.more === !!b?.more && list(a?.moreSpaces) === list(b?.moreSpaces) && (a?.moreSpaces === undefined) === (b?.moreSpaces === undefined) && list(a?.resync) === list(b?.resync);
 }
 const removedKept = 300;
 const removalKey = (space: string, id: string) => `${space}:${id}`;
@@ -42,7 +42,14 @@ export const removedFrom = (state: Pick<DeviceState, "removed">, space: string |
  * from one space and new in another, in either order. Queued changes and drafts are never touched: a removal can be a
  * move, so it settles nothing. A delete waiting on "Still delete?" is only marked for the sync loop to read the row again.
  */
-export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: () => string): { state: DeviceState; changed: boolean; more: boolean } {
+export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: () => string, options?: { allowUnknownSpaces?: boolean }): { state: DeviceState; changed: boolean; more: boolean; unknown?: string[] } {
+  // A page for a family this phone's bootstrap doesn't list yet (one just made or joined, whose bootstrap is still on its way) isn't taken in, nor is any other page of the answer, and no
+  // cursor moves: the baby's move out of one space and into that one would otherwise be seen half way, and sanitizing would drop the baby and its alert as if it were lost. The next
+  // pass, with a bootstrap that knows the family, asks again from the same place. `allowUnknownSpaces` is the way out if one never turns up, so it can't hold sync still.
+  if (!options?.allowUnknownSpaces && spacesLive(state.bootstrap)) {
+    const known = new Set(state.bootstrap!.spaces!.map((space) => space.id)), unknown = answer.spaces.filter((page) => !known.has(page.id)).map((page) => page.id);
+    if (unknown.length) return { state, changed: false, more: false, unknown };
+  }
   const personal = state.bootstrap?.personal_space_id,
     cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [], resync = new Set(state.changes?.resync), moreSpaces = new Set(state.changes?.moreSpaces);
   let next = state, changed = false, more = answer.has_more;

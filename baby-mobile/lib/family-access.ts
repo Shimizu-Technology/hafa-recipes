@@ -164,7 +164,9 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     // Her baby's "rule met" alerts go with the baby, or the family it's in.
     ...(laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => keepsChild(id) || midReset(id))) } : {}),
     // Only for a family still held: a mark for one that isn't would pause reconciling for nothing.
-    ...(state.changes?.resync ? { changes: (({ resync: _, ...others }) => resyncing.size ? { ...others, resync: [...resyncing] } : others)(state.changes) } : {}),
+    ...(state.changes?.resync || state.changes?.moreSpaces ? { changes: (({ resync: _, moreSpaces: __, ...others }) => ({ ...others,
+      // The same for the families whose pages are still to come; an empty list stays a list (none), not the older mark that means every family. In the order `applyChanges` writes them.
+      ...(state.changes!.moreSpaces ? { moreSpaces: state.changes!.moreSpaces.filter((id) => held(id)) } : {}), ...(resyncing.size ? { resync: [...resyncing] } : {}) }))(state.changes) } : {}),
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter(keepsReminder) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter(keepsReminder) } : {}),
   }));

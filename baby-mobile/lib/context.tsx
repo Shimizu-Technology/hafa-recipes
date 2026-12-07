@@ -224,6 +224,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     reportAgain = useRef(false),
     lastReport = useRef(""),
     rerun = useRef(false),
+    // Answers held back for naming a family the bootstrap doesn't list yet, in a row (`applyChanges`): after two, one that never turns up is taken in anyway.
+    unknownSpaceAnswers = useRef(0),
     /** A pass asked for while leaving the app found one running: its rerun runs in the background too, once. */
     rerunLeaving = useRef(false),
     onlineRef = useRef(true),
@@ -486,11 +488,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
         const held = ref.current.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
         let result: ReturnType<typeof applyChanges> | undefined;
         await commit((s) => {
-          result = applyChanges(s, answer, Crypto.randomUUID);
+          result = applyChanges(s, answer, Crypto.randomUUID, { allowUnknownSpaces: unknownSpaceAnswers.current >= 2 });
           // A bootstrap sent before this removal can't bring the family back.
           if (answer.removed_space_ids.length) api.fenceBootstraps?.();
           return result.state;
         }, lease);
+        unknownSpaceAnswers.current = result?.unknown ? unknownSpaceAnswers.current + 1 : 0;
         if (result?.changed && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
         // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.

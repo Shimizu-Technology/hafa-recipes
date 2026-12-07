@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useBaby } from "@/lib/context";
 import type { BabyRecord, DeviceState } from "./models";
-import { spacesLive } from "./spaces";
+import { spaceOf, spacesLive } from "./spaces";
 import { alertId, alertNotice, alertOver, decideAlert, matchWords, ruleName, sameRule, type LaborAlert, type LaborRule } from "./labor-rule";
 import type { Voice } from "./labor";
 import { alertEffects } from "./labor-alert-effects";
@@ -16,11 +16,15 @@ export interface Watched { id: string; rule: LaborRule | null; voice: Voice; row
  * later can still be on the page to come. Nothing is concluded from rows in this state: not a raise, a move, a retraction, nor that a session is over.
  * Another family's stalled pass says nothing about this baby's. With no spaces listed (the feature off) these marks mean nothing.
  */
-export function midPass(state: Pick<DeviceState, "bootstrap" | "changes">, childId: string | null | undefined) {
+export function midPass(state: Pick<DeviceState, "bootstrap" | "changes"> & Partial<Pick<DeviceState, "records">>, childId: string | null | undefined) {
   if (!spacesLive(state.bootstrap)) return false;
-  const space = state.bootstrap?.children.find((child) => child.id === childId)?.space_id ?? state.bootstrap?.personal_space_id, marks = state.changes;
+  const marks = state.changes;
   if (!marks) return false;
-  return (!!space && !!marks.resync?.includes(space)) || (marks.moreSpaces ? !!space && marks.moreSpaces.includes(space) : !!marks.more);
+  if (!marks.moreSpaces && marks.more) return true;
+  // Its family now, and the family of each of its contractions this phone holds: a baby that has just moved still has contractions here whose deletes may be on pages to come from where it was.
+  const spaces = new Set<string | undefined>([state.bootstrap?.children.find((child) => child.id === childId)?.space_id ?? state.bootstrap?.personal_space_id]);
+  for (const row of state.records ?? []) if (row.kind === "contraction" && row.child_id === childId) spaces.add(spaceOf(row, state.bootstrap?.personal_space_id));
+  return [...spaces].some((space) => !!space && (!!marks.resync?.includes(space) || !!marks.moreSpaces?.includes(space)));
 }
 
 /**
