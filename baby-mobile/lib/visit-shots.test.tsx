@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { optimisticRecord, type BabyRecord } from "./models";
 
-const m = vi.hoisted(() => ({ baby: null as any, logged: [] as any[], toast: vi.fn(), push: vi.fn(), add: vi.fn(), fail: "" }));
+const m = vi.hoisted(() => ({ baby: null as any, logged: [] as any[], toast: vi.fn(), push: vi.fn(), add: vi.fn(), fail: "", gate: null as Promise<void> | null }));
 vi.mock("react-native", () => ({ View: "View" }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
@@ -11,7 +11,7 @@ vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({
   careWrite: (kind: string, child_id: string, data: unknown, at: Date) => ({ id: "new", kind, title: "Entry", body: "", child_id, data, occurred_at: at.toISOString() }),
-  logCare: async (_: unknown, record: never) => { if (m.fail) throw Error(m.fail); m.logged.push(record); return async () => undefined; },
+  logCare: async (_: unknown, record: never) => { if (m.gate) await m.gate; if (m.fail) throw Error(m.fail); m.logged.push(record); return async () => undefined; },
 }));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
@@ -31,9 +31,10 @@ function setup(records: BabyRecord[], born = "2026-10-01") {
 }
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
 const button = (title: string) => all("Button").find((n) => n.props.title === title)!;
-const mount = (at = "2026-12-01T00:00:00Z") => act(async () => { renderer = create(<VisitShots visit={event} event={event} at={at} />); });
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); m.logged = []; m.fail = ""; });
-afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+const mount = (at = "2026-12-01T00:00:00Z", visit: BabyRecord = event) => act(async () => { renderer = create(<VisitShots visit={visit} event={visit} at={at} />); });
+// Today is Dec 8, 2026 in Guam for every test, whatever day they run.
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); m.logged = []; m.fail = ""; m.gate = null; });
+afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("adds a shot on the visit, linked to it and dated its day, and clears for the next", async () => {
   setup([shot("given", "Hep B", { label: "Shot", event_id: "visit" }), shot("other", "Flu", { label: "Shot" })]);
@@ -73,7 +74,38 @@ it("shows nothing before the baby is born, and no adding on a visit still to com
   expect(renderer!.toJSON()).toBeNull();
   setup([shot("given", "Hep B", { label: "Shot", event_id: "visit" })]);
   await act(async () => renderer!.unmount());
-  await mount(new Date(Date.now() + 7 * 86_400_000).toISOString());
+  const later = "2026-12-15T00:00:00Z";
+  await mount(later, { ...event, occurred_at: later });
   expect(all("Row")).toHaveLength(1);
   expect(all("Field")).toHaveLength(0);
+});
+
+it("dates a shot on a moved occurrence by the day it's shown on, and comes back to the date it was opened from", async () => {
+  setup([shot("given", "Hep B", { label: "Shot", event_id: "visit" })]);
+  // A repeat's Dec 1 date moved to Dec 2: the screen shows Dec 2, and `at` is still the Dec 1 it was opened by.
+  await mount("2026-12-01T00:00:00Z", { ...event, occurred_at: "2026-12-02T00:00:00Z" });
+  await act(async () => { all("Field")[0].props.onChange("DTaP"); });
+  await act(async () => { await button("Add shot").props.onPress(); });
+  expect(m.logged[0].occurred_at).toBe("2026-12-02T02:00:00.000Z");
+  await act(async () => { all("Row")[0].props.onPress(); });
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "given", fromVisit: "visit", visitAt: "2026-12-01T00:00:00Z" } });
+});
+it("offers no shot on a visit from before the baby was born", async () => {
+  setup([], "2026-11-15");
+  const prenatal = "2026-11-01T00:00:00Z";
+  await mount(prenatal, { ...event, occurred_at: prenatal });
+  expect(renderer!.toJSON()).toBeNull();
+});
+it("keeps a name typed while the last shot was saving", async () => {
+  setup([]);
+  await mount();
+  await act(async () => { all("Field")[0].props.onChange("DTaP"); });
+  let release!: () => void;
+  m.gate = new Promise<void>((resolve) => { release = resolve; });
+  let saving!: Promise<void>;
+  await act(async () => { saving = button("Add shot").props.onPress(); });
+  await act(async () => { all("Field")[0].props.onChange("Hib"); });
+  await act(async () => { release(); await saving; });
+  expect(m.logged.map((r) => r.title)).toEqual(["DTaP"]);
+  expect(all("Field")[0].props.value).toBe("Hib");
 });

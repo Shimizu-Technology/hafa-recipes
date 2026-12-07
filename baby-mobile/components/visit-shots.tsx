@@ -2,7 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { milestoneInstant } from "@/lib/milestones";
+import { acceptableDay, milestoneInstant } from "@/lib/milestones";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { profileToday } from "@/lib/timing";
@@ -19,18 +19,23 @@ import { useVisitPapers } from "./visit-papers";
  */
 export function VisitShots({ visit, event, at }: { visit: Visit; event?: BabyRecord; at?: string }) {
   const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), timeZone)),
-    visitDay = at ? visitDayOf(at, visit.data, timeZone) : today,
-    child = measuredBaby(b.state.bootstrap?.children ?? [], visit, visitDay, today), rows = visitShots(b.records, visit.id),
+    // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
+    when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
+    // A shot is given to a born baby, from the birth date to today, as Well visits & shots has it.
+    measured = measuredBaby(b.state.bootstrap?.children ?? [], visit, visitDay, today),
+    child = measured && acceptableDay(visitDay, measured.birth_date, today) ? measured : undefined, rows = visitShots(b.records, visit.id),
     [name, setName] = useState(""), [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), [sheet, setSheet] = useState(false);
   if (!child && !rows.length) return null;
   async function save() {
     if (!child || !name.trim() || busy) return;
+    const typed = name;
     setBusy(true);
     setProblem("");
     try {
-      const undo = await logCare(b, { ...careWrite("custom", child.id, { label: shotLabel, event_id: visit.id }, milestoneInstant(visitDay, timeZone)), title: name.trim(), body: "" });
+      const undo = await logCare(b, { ...careWrite("custom", child.id, { label: shotLabel, event_id: visit.id }, milestoneInstant(visitDay, timeZone)), title: typed.trim(), body: "" });
       tap("success");
-      setName("");
+      // Only what was saved clears: a name typed while it saved stays.
+      setName((now) => now === typed ? "" : now);
       toast("Shot saved on this visit.", { label: "Undo", onPress: async () => {
         try { await undo(); } catch (e) { toast(messageFor(e)); }
       } });
@@ -52,7 +57,8 @@ export function VisitShots({ visit, event, at }: { visit: Visit; event?: BabyRec
 }
 
 function VaccineCard({ event, open, setOpen }: { event: BabyRecord; open: boolean; setOpen: (open: boolean) => void }) {
-  const { add, busy, error } = useVisitPapers(event);
+  const { add, busy, error, caregiver } = useVisitPapers(event);
+  if (caregiver) return null;
   return <>
     <Button variant="ghost" icon="camera-outline" title="Add a photo of the vaccine card" busy={busy} onPress={() => setOpen(true)} />
     {!!error && <Notice error>{error}</Notice>}

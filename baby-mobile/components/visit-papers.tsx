@@ -7,6 +7,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { preserveFile, removeLocal } from "@/lib/files";
 import { messageFor, type BabyRecord, type LocalFile } from "@/lib/models";
+import { addMutation, pendingRecords } from "@/lib/outbox";
 import { paperChange, paperProblems, paperTooBig, stuckPaper, visitPapers, withoutWaitingPaper } from "../lib/visit-papers";
 import { ActionSheet } from "./detail-chrome";
 import { PrivateAttachment } from "./private-attachment";
@@ -39,15 +40,27 @@ async function pickPapers(owner: string, kind: PaperKind, name?: string): Promis
 /** Adding and taking off a visit's papers, from its Papers & photos or from Shots for the vaccine card. */
 export function useVisitPapers(event: BabyRecord) {
   const b = useBaby(), toast = useToast(), [busy, setBusy] = useState(false), [error, setError] = useState(""),
-    family = !!b.state.bootstrap?.spaces?.some((space) => space.id === event.space_id && space.kind === "family");
-  async function change(work: () => Promise<{ add?: LocalFile[]; remove?: string } | undefined>, message: string) {
+    space = b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id), family = space?.kind === "family",
+    // A caregiver never handles a visit's papers, whatever the visit's category says (#987).
+    caregiver = space?.role === "caregiver";
+  async function change(work: () => Promise<{ add?: LocalFile[]; remove?: string } | undefined>, message: string, adding: boolean) {
     setError("");
     setBusy(true);
+    const stuck = adding ? "A paper on this visit couldn’t be saved. Remove it first, then add this one." : "A paper on this visit couldn’t be saved. Remove that one first.";
     try {
-      if (stuckPaper(b.latest ? b.latest() : b.state, event.id)) throw Error("A paper on this visit couldn’t be saved. Remove it first, then add this one.");
+      if (stuckPaper(b.latest ? b.latest() : b.state, event.id)) throw Error(stuck);
       const what = await work();
       if (!what || !b.current()) return;
-      await b.queue(paperChange(b.latest ? b.latest() : b.state, b.records.find((row) => row.id === event.id) ?? event, Crypto.randomUUID(), what));
+      let queued = false;
+      // Built from the state this write lands on: a save that finished while the picker was open is the visit's revision now.
+      await b.commit((state) => {
+        if (stuckPaper(state, event.id)) throw Error(stuck);
+        const visit = pendingRecords(state).find((row) => row.id === event.id) ?? event, next = addMutation(state, paperChange(state, visit, Crypto.randomUUID(), what));
+        queued = next !== state;
+        return next;
+      });
+      if (!queued) throw Error("This visit can’t be changed from this account right now.");
+      void b.sync();
       tap("success");
       toast(message);
     } catch (e) { setError(messageFor(e)); } finally { setBusy(false); }
@@ -55,20 +68,23 @@ export function useVisitPapers(event: BabyRecord) {
   const add = (kind: PaperKind, name?: string) => void change(async () => {
     const files = await pickPapers(b.owner, kind, name);
     return files.length ? { add: files } : undefined;
-  }, "Added to this visit. It will sync when a connection is available.");
-  /** A waiting paper that can't upload comes out of the queue, so the visit's other changes go on without it. */
-  const dropWaiting = (id: string) => void b.commit((state) => withoutWaitingPaper(state, event.id, id)).then(() => { toast("Removed from this visit."); void b.sync(); });
-  const remove = (id: string) => Alert.alert("Remove from this visit?", family ? "Both parents will stop seeing it here." : undefined, [
+  }, "Added to this visit. It will sync when a connection is available.", true);
+  /** A waiting paper comes out of every queued save of the visit, so the visit's other changes go on without it. */
+  const dropWaiting = (id: string) => void b.commit((state) => withoutWaitingPaper(state, event.id, id))
+    .then(() => { toast("Removed from this visit."); void b.sync(); }, (e) => setError(messageFor(e)));
+  const confirm = (go: () => void) => Alert.alert("Remove from this visit?", family ? "Both parents will stop seeing it here." : undefined, [
     { text: "Keep it", style: "cancel" },
-    { text: "Remove", style: "destructive", onPress: () => void change(async () => ({ remove: id }), "Removed from this visit.") },
+    { text: "Remove", style: "destructive", onPress: go },
   ]);
-  return { add, remove, dropWaiting, busy, error, family };
+  const remove = (id: string) => confirm(() => void change(async () => ({ remove: id }), "Removed from this visit.", false));
+  return { add, remove, dropWaiting, confirm, busy, error, family, caregiver };
 }
 
 /** Checkup papers and photos on the visit itself. A family visit's reach both parents; a caregiver never sees this. */
 export function VisitPapers({ event }: { event: BabyRecord }) {
-  const b = useBaby(), [sheet, setSheet] = useState(false), { add, remove, dropWaiting, busy, error, family } = useVisitPapers(event),
+  const b = useBaby(), [sheet, setSheet] = useState(false), { add, remove, dropWaiting, confirm, busy, error, family, caregiver } = useVisitPapers(event),
     { saved, waiting } = visitPapers(b.state, event), problems = paperProblems(b.state, event.id);
+  if (caregiver) return null;
   return <View style={{ gap: 10 }}>
     <Copy kind="heading">Papers & photos</Copy>
     <Copy kind="small" tone="muted">{`After-visit summaries, handouts and the vaccine card.${family ? " Both parents see them." : ""}`}</Copy>
@@ -84,7 +100,7 @@ export function VisitPapers({ event }: { event: BabyRecord }) {
       <Copy kind="small">{file.name}</Copy>
       {problems[file.id] ? <Notice error>{`Couldn’t save this paper. ${problems[file.id]}`}</Notice>
         : <Copy kind="small" tone="muted">Saved on this phone. Waiting to sync.</Copy>}
-      <Button variant="ghost" title="Remove from this visit" onPress={() => problems[file.id] ? dropWaiting(file.id) : remove(file.id)} />
+      <Button variant="ghost" title="Remove from this visit" onPress={() => problems[file.id] ? dropWaiting(file.id) : confirm(() => dropWaiting(file.id))} />
     </Card>)}
     <ActionSheet visible={sheet} title="Add a paper or photo" onClose={() => setSheet(false)} actions={[
       { title: "Take a photo", icon: "camera-outline", detail: "A summary, handout or the vaccine card", onPress: () => add("camera") },

@@ -288,7 +288,9 @@ export const visitLinkWords = (kind: string) => (kind === "growth" ? measureLink
 const visitLinkStop = (error?: string) => error === visitLinkMessage || error === measureLinkMessage || error === shotLinkMessage;
 /** Measurements or a shot stopped by their visit link go on without it, and every queued change to them with them. */
 export function measuresWithoutVisit(state: DeviceState, change: Mutation): DeviceState {
-  if (change.type !== "save" || (change.record.kind !== "growth" && change.record.kind !== "custom")) return state;
+  // Only while it's still stopped by its link: a link that resolved, or a family she left, is decided elsewhere.
+  if (change.type !== "save" || change.left_space || change.gone || (change.record.kind !== "growth" && change.record.kind !== "custom")
+    || change.error !== visitLinkWords(change.record.kind)) return state;
   return { ...state, outbox: state.outbox.map((m) => m.type === "save" && m.record.id === change.record.id && !m.sent
     ? { ...retryMutation(m), record: { ...m.record, data: { ...m.record.data, event_id: null } } } : m) };
 }

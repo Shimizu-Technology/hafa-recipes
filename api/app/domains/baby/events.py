@@ -533,6 +533,8 @@ async def split_series(
         new.body = row.body
         new.data = {key: value for key, value in new.data.items() if key not in VISIT_PRIVATE_FIELDS}
         new.data.update({key: value for key, value in row.data.items() if key in VISIT_PRIVATE_FIELDS})
+    if access.enabled and access.target.role == "caregiver" and new.data.get("attachment_ids"):
+        raise HTTPException(403, "Only a parent can add papers to a visit")
     if row.data.get("paste_origin") and new.data.get("paste_origin") != row.data["paste_origin"] and row.app_user_id != access.actor:
         raise HTTPException(403, "Only the person who added the original words can remove or change them")
     if medical_visit(row.data):

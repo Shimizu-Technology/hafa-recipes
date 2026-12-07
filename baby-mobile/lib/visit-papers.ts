@@ -1,5 +1,5 @@
 import type { BabyRecord, DeviceState, LocalFile, Mutation } from "./models";
-import { inheritedFiles, retryMutation } from "./outbox";
+import { inheritedFiles, queueRemovedUploads, retryMutation } from "./outbox";
 import { generationOf } from "./spaces";
 
 /** A visit holds up to 20 papers and photos, as the API allows. */
@@ -20,20 +20,26 @@ export function paperProblems(state: Pick<DeviceState, "outbox">, eventId: strin
 }
 /** A refused save holding a paper waits at the head of the visit's queue, so a new paper would wait behind it until it's removed. */
 export const stuckPaper = (state: Pick<DeviceState, "outbox">, eventId: string) => unsentSaves(state, eventId).some((m) => !!m.error && m.files.length > 0);
-/** A waiting paper taken off before it uploads: out of every queued save of the visit, and a save it stopped goes again without it. */
+/**
+ * A waiting paper taken off before it's on the visit: out of every queued save of the visit, so no earlier save still
+ * delivers it. A save it stopped goes again without it, unless that save is a conflict, which Sync resolves. An upload
+ * nothing holds now is released.
+ */
 export function withoutWaitingPaper(state: DeviceState, eventId: string, fileId: string): DeviceState {
   const saves = new Set(unsentSaves(state, eventId).filter((m) => m.files.some((file) => file.id === fileId)).map((m) => m.id));
-  return { ...state, outbox: state.outbox.map((m) => !saves.has(m.id) || m.type !== "save" ? m
-    : { ...(m.error ? retryMutation(m) : m), files: m.files.filter((file) => file.id !== fileId) }) };
+  return queueRemovedUploads(state, { ...state, outbox: state.outbox.map((m) => !saves.has(m.id) || m.type !== "save" ? m
+    : { ...(m.error && !m.conflict ? retryMutation(m) : m), files: m.files.filter((file) => file.id !== fileId) }) });
 }
 
 /**
- * A visit's papers: the ones saved on it, then the ones still on this phone. A file that's uploaded but not yet on the
- * visit shows once, as waiting, so a new paper never jumps between the two lists.
+ * A visit's papers: the ones saved on it, then the ones still on this phone in any of its queued saves, so a paper a
+ * refused save still holds always shows, with its Remove. A file that's uploaded but not yet on the visit shows once, as
+ * waiting, so a new paper never jumps between the two lists.
  */
 export function visitPapers(state: Pick<DeviceState, "outbox" | "fileUploads">, event: BabyRecord) {
-  const saved = event.data.attachment_ids ?? [];
-  return { saved, waiting: inheritedFiles(state, event.id).filter((file) => !file.uploaded_id || !saved.includes(file.uploaded_id)) };
+  const saved = event.data.attachment_ids ?? [],
+    held = new Map(unsentSaves(state, event.id).flatMap((m) => m.files).map((file) => [file.id, { ...file, uploaded_id: file.uploaded_id ?? state.fileUploads?.[file.id] }]));
+  return { saved, waiting: [...held.values()].filter((file) => !file.uploaded_id || !saved.includes(file.uploaded_id)) };
 }
 
 /**

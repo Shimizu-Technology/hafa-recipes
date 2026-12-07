@@ -64,14 +64,15 @@ function VisitCapture({ visit, kind, drafts }: { visit: Visit; kind: "question" 
   if (kind === "question" && family?.role === "caregiver") return null;
   /** The doctor's words with photos, in Journal's editor: what she's typed so far goes along, with the same sharing. */
   async function withPhotos() {
-    const id = Crypto.randomUUID(), slot = `visit-note:${id}`;
+    const id = Crypto.randomUUID(), slot = `visit-note:${id}`, typed = words.typed[target] ?? "";
     try {
       await b.commit((state) => {
-        const record = visitCapture(state, id, "journal", words.typed[target] ?? "", visit, shared),
+        const record = visitCapture(state, id, "journal", typed, visit, shared),
           space = record.data.just_me ? state.bootstrap!.personal_space_id : (state.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id);
         return { ...state, drafts: { ...state.drafts, [slot]: { ...record, files: [], shared, ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation } : {}) } } };
       });
-      words.write(target, "");
+      // What she typed went to the editor; anything typed while it saved stays in the box.
+      if ((current.current.typed[target] ?? "") === typed) current.current.write(target, "");
       router.push({ pathname: "/edit", params: { draft: slot, kind: "journal" } });
     } catch (e) { toast(messageFor(e)); }
   }

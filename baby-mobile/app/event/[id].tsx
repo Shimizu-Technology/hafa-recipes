@@ -7,7 +7,7 @@ import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { dayName, eventKindName, eventWhen, occurrenceAt, reminderName, repeatName, withoutDate, withoutFuture } from "@/lib/events";
 import { messageFor, type BabyRecord } from "@/lib/models";
-import { mutationRecordIds, replaceRecord } from "@/lib/outbox";
+import { inheritedFiles, mutationRecordIds, replaceRecord } from "@/lib/outbox";
 import { dayKey, recordDay, zonedInstant } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { Button, Card, Copy, Loading, Notice, Row, Screen, useToast } from "@/components/ui";
@@ -46,7 +46,8 @@ export default function EventDetail() {
   const appointment = shown.category === "appointment", booked = appointment ? visitAfter(upcoming.items, shown) : undefined;
   const edit = (scope?: "one" | "future") => router.push({ pathname: "/edit", params: { kind: "event", id: row.id, ...(scope ? { scope, at: original } : {}) } });
   async function save(record: BabyRecord) {
-    await b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: [] });
+    // Papers still on their way go along, so ending or skipping a date never drops or retires one (#987).
+    await b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: inheritedFiles(b.state, record.id) });
   }
   async function remove(change: () => Promise<void>, message: string) {
     setError("");

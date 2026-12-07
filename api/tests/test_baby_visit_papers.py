@@ -171,3 +171,20 @@ async def test_nobody_outside_the_family_can_put_its_paper_on_their_visit(baby_a
     assert taken.status_code == 404, taken.text
     async with baby_api.sessions() as db:
         assert (await db.get(BabyAttachment, paper)).state == "ready"
+
+
+async def test_a_caregiver_cant_put_papers_on_a_visit_by_splitting_its_series(baby_api, family, upload):  # noqa: F811
+    c = baby_api.client
+    body = visit([], recurrence={"frequency": "daily"})
+    assert (await c.post(f"{API}/records", headers=records.headers(family), json=body)).status_code == 200
+    paper = await upload()
+    await make_caregiver(baby_api, family)
+    replacement = {**body, "id": str(uuid4()), "occurred_at": "2026-10-21T12:00:00+10:00",
+                   "data": {**body["data"], "attachment_ids": [paper]}}
+    split = {"revision": 1, "from_start": replacement["occurred_at"], "event": replacement}
+    refused = await c.post(f"{API}/events/{body['id']}/split", headers=records.headers(family, "other"), json=split)
+    assert refused.status_code == 403 and refused.json()["detail"] == "Only a parent can add papers to a visit"
+    assert (await c.get(f"{API}/records/{replacement['id']}", headers=records.headers(family))).status_code == 404
+    # Without papers the caregiver's split goes through as before.
+    split["event"] = {**replacement, "data": {**body["data"]}}
+    assert (await c.post(f"{API}/events/{body['id']}/split", headers=records.headers(family, "other"), json=split)).status_code == 200

@@ -568,6 +568,11 @@ it("holds a shot whose visit is in another space, and keeps it in Well visits & 
   expect(kept.outbox[0]).toMatchObject({ record: { kind: "custom", data: { label: "Shot", event_id: null } } });
   expect(kept.outbox[0].error).toBeUndefined();
   expect(retryVisitLinks(state({ records: [{ ...event, space_id: personal }], outbox: [stopped] }), held).outbox[0].error).toBeUndefined();
+  // A stale Sync tap does nothing once the link resolved, or the family was left.
+  for (const after of [{ ...stopped, error: undefined }, { ...stopped, left_space: family }, { ...stopped, gone: true }] as Mutation[]) {
+    const later = state({ records: [event], outbox: [after] });
+    expect(measuresWithoutVisit(later, after)).toBe(later);
+  }
   // Another custom log, with no visit, is never held by this.
   const plain = { ...edit("c"), record: write("c", "custom", "baby", { label: "Teeth" } as unknown as RecordData) } as Mutation;
   expect(visitWriteProblem(state({ records: [event], outbox: [plain] }), plain)).toBe(false);

@@ -61,4 +61,20 @@ describe("papers on a visit", () => {
   it("doesn't call a refused save with no paper stuck, so adding isn't blocked by nothing to remove", () => {
     expect(stuckPaper(state([{ ...paperChange(state(), visit(["a"]), "m1", { remove: "a" }), error: "Baby data changed" } as Mutation]), "visit")).toBe(false);
   });
+  it("shows a paper a refused earlier save still holds, so the card and the block always agree", () => {
+    const refused = { ...paperChange(state(), visit(), "m1", { add: [file("bad")] }), error: "Choose a PDF up to 2 MiB" } as Mutation,
+      later = { ...paperChange(state(), visit(), "m2", { add: [file("good")] }) } as Mutation, queued = state([refused, later]);
+    expect(visitPapers(queued, visit()).waiting.map((f) => f.id)).toEqual(["bad", "good"]);
+    expect(stuckPaper(queued, "visit")).toBe(true);
+    const cleared = withoutWaitingPaper(queued, "visit", "bad");
+    expect(cleared.outbox.map((m) => m.type === "save" && m.files.map((f) => f.id))).toEqual([[], ["good"]]);
+    expect(stuckPaper(cleared, "visit")).toBe(false);
+  });
+  it("releases an upload nothing holds once its paper is taken off, and keeps a conflict for Sync", () => {
+    const conflict = { ...paperChange(state(), visit(), "m1", { add: [file("a", "server-a"), file("b")] }), error: "Baby data changed", conflict: true } as Mutation;
+    const cleared = withoutWaitingPaper({ ...state([conflict]), fileReleases: [] }, "visit", "a");
+    expect(cleared.fileReleases).toEqual(["server-a"]);
+    expect(cleared.outbox[0]).toMatchObject({ error: "Baby data changed", conflict: true });
+    expect(cleared.outbox[0].type === "save" && cleared.outbox[0].files.map((f) => f.id)).toEqual(["b"]);
+  });
 });
