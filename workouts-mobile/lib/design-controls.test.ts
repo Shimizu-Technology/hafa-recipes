@@ -108,7 +108,18 @@ it("keeps disabled button text readable and explains a material blocker", () => 
   expect(press.props.style.opacity.value).toBe(1);
   expect(press.props.accessibilityHint).toBe("Resume to log this set.");
   expect(view!.root.findAllByType("Copy" as never).map(item => item.props.children)).toContain("Resume to log this set.");
-  expect(view!.root.findAllByType("Copy" as never)[0].props.color).toBe(light.text);
+  // Muted reads as disabled and still clears 4.5:1 on the sunken fill.
+  expect(view!.root.findAllByType("Copy" as never)[0].props.color).toBe(light.muted);
+});
+
+it("keeps a 1pt border enabled and disabled, so disabling a button never changes its height (UI-07)", () => {
+  const border = (disabled: boolean) => {
+    act(() => { view = create(createElement(Button, { title: "Undo", variant: "secondary", disabled, onPress() {} })); });
+    const style = view!.root.findByType("Pressable" as never).props.style;
+    return style.borderWidth;
+  };
+  expect(border(false)).toBe(1);
+  expect(border(true)).toBe(1);
 });
 
 it("keeps coral for workout starts (play icon) and ink for setup calls to action", () => {

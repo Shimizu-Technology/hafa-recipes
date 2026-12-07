@@ -420,13 +420,12 @@ export default function Training() {
             onPress={() => { void run(() => finish("completed")); }} />
         ) : step && e ? (
           <Button
-            title={step.side ? `Log ${step.side} side` : timed ? "Log exercise" : "Log set"}
+            // Paused says so on the button itself, so no reason line appears or disappears under it (UI-07).
+            title={d.paused && !capReached ? "Paused · resume to log" : step.side ? `Log ${step.side} side` : timed ? "Log exercise" : "Log set"}
             icon="checkmark"
             busy={busy}
             disabled={(d.paused && !capReached) || !!structureWarning}
             disabledReason={structureWarning ? "Review this older draft before logging." : undefined}
-            // Paused is already said above the set; a reason line here would push Log set up and back on Resume (UI-07).
-            accessibilityHint={d.paused && !capReached ? "Resume your session to log this set." : undefined}
             onPress={() => {
               void run(() => log(true));
             }}

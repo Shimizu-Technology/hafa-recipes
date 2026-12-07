@@ -697,13 +697,16 @@ it("shows Per hand under a blank weight, so the first + doesn't push the −/+ r
   expect(field("Weight · kg").props.note).toBe("Per hand");
 });
 
-it("keeps the paused reason off the footer, so Log set doesn't move on Pause or Resume (UI-07)", async () => {
+it("says Paused on Log set itself instead of a line under it, so it doesn't move on Pause or Resume (UI-07)", async () => {
   await startSquats();
   await act(async () => { action("Pause").props.onPress(); }); await settle();
   expect(footer().props.disabled).toBe(true);
   expect(footer().props).not.toHaveProperty("disabledReason", expect.any(String));
-  expect((footer().props as { accessibilityHint?: string }).accessibilityHint).toBe("Resume your session to log this set.");
+  // The reason is the button's own label, changed in place, so sighted users see it without a new line.
+  expect(footer().props.title).toBe("Paused · resume to log");
   expect(renderer!.root.findAllByType("Notice" as never).some((node) => node.props.children === "Paused. Time away isn’t counted as training.")).toBe(true);
+  await act(async () => { action("Resume").props.onPress(); }); await settle();
+  expect(footer().props.title).toBe("Log set");
 });
 
 it("lays out the exercise timer before Start, so starting or using the time never moves Add set (UI-07)", async () => {

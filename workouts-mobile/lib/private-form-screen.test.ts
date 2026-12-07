@@ -156,6 +156,7 @@ vi.mock("react-native", () => ({
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   useWindowDimensions: () => ({ width: 390, height: 844 }),
+  Keyboard: { isVisible: () => false, dismiss: vi.fn(), addListener: () => ({ remove() {} }) },
   Alert: { alert: fixture.alert },
   AppState: { get currentState() { return fixture.appState; }, addEventListener: (_event: string, listener: (state: string) => void) => {
     fixture.foreground.add(listener); return { remove: () => fixture.foreground.delete(listener) };
@@ -985,6 +986,25 @@ it("mounted source import checks owner retirement again after asynchronous conse
   await act(async () => consent.resolve());
   await settle();
   expect(fixture.startImport).not.toHaveBeenCalled();
+});
+
+it("keeps Save above everything a failed save adds, so a retry lands on it (UI-07)", async () => {
+  await mount(AddWorkout);
+  const editor = () => nodes("WorkoutEditor")[0];
+  await act(async () => editor().props.onChange({
+    ...editor().props.value, title: "Rows",
+    blocks: [{ id: "main", label: "Main session", grouping: "sequential", exercises: [{ name: "Row" }] }]
+  }));
+  fixture.saveWorkout.mockRejectedValueOnce(Error("offline"));
+  await click("Save to my library");
+  await settle();
+  const order = renderer!.root.findAll((node) => typeof node.type === "string" && (String(node.type) === "Notice" || String(node.type) === "Button"))
+    .map((node) => String(node.type) === "Notice" ? (node.props.error ? "error" : String(node.props.children).includes("saved on this device") ? "device draft" : "notice") : node.props.title as string);
+  const save = order.indexOf("Retry saving workout");
+  expect(save).toBeGreaterThan(-1);
+  expect(order.indexOf("error")).toBeGreaterThan(save);
+  expect(order.lastIndexOf("device draft")).toBeGreaterThan(save);
+  expect(order.indexOf("Start another workout")).toBeGreaterThan(save);
 });
 
 it("mounted manual creation locks stale callbacks and replays identical body/key after lost acknowledgment and remount", async () => {

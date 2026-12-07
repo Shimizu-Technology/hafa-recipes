@@ -90,6 +90,15 @@ describe("interval round controls", () => {
     expect(control("Round 2 done")!.props.disabled).toBe(false);
   });
 
+  it("reserves no Undo for a part that can never undo, so Pause keeps the whole row (UI-07)", async () => {
+    await start();
+    await s.classAct(skipPart, 0);
+    await s.classAct(startPart, 0);
+    await render(30_000);
+    expect(control("Pause")).toBeDefined();
+    expect(control("Undo")).toBeUndefined();
+  });
+
   it("shows the store's stale-tap error and leaves the new round unlogged", async () => {
     await start();
     await render(6 * min - 1);
@@ -164,6 +173,7 @@ describe("class runner (Nov 17)", () => {
     await s.classAct(startPart, 0);
     await render(5 * min);
     expect(control("Undo")!.props.disabled).toBe(true);
+    expect(control("Undo")!.props.accessibilityHint).toBe("Nothing to undo yet");
     expect(control("Pause")).toBeDefined();
     control("Buy-in done")!.props.onPress(); await apply(); await render(now);
     expect(control("Undo")!.props.disabled).toBe(false);
