@@ -160,10 +160,12 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
                             if (usingSuggestion) { clearTypedAmount(issue.path!); return; }
                             setQuantities(current => ({ ...current, [issue.path!]: suggestion.quantity }));
                             setUnits(current => {
-                              const next = { ...current, [issue.path!]: suggestion.unit ?? '' };
-                              // Without a unit, leave "No unit" untouched unless an estimate's unit needs overriding.
-                              if (!suggestion.unit && !(amount?.isEstimate && amount.unit)) delete next[issue.path!];
-                              return next;
+                              if (suggestion.unit) return { ...current, [issue.path!]: suggestion.unit };
+                              // Unitless: show no unit. Keep an explicit "No unit" and override a source or
+                              // estimate unit; with nothing to override, leave the "No unit" button as it is.
+                              const shownUnit = normalizeIngredientUnit(ingredient.unit) || (amount?.isEstimate && amount.unit);
+                              if (!(issue.path! in current) && !shownUnit) return current;
+                              return { ...current, [issue.path!]: '' };
                             });
                             for (const clear of [setAccepted, setDismissedEstimates]) {
                               clear(current => {

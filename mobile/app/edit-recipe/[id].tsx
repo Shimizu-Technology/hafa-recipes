@@ -44,6 +44,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { formatIngredientAmount, spokenQuantity } from '@/lib/quantityPresentation';
+import { hasStatedIngredientAmount } from '@/lib/recipeTrust';
 
 
 import { Card, View, Text, useColors } from '@/components/Themed';
@@ -80,7 +81,7 @@ interface IngredientInput {
 function isUsingSiteSuggestion(ingredient: IngredientInput): boolean {
   const suggestion = ingredient.siteSuggestion;
   return !!suggestion && ingredient.quantity.trim() === suggestion.quantity
-    && (!suggestion.unit || ingredient.unit.trim() === suggestion.unit.trim());
+    && ingredient.unit.trim() === (suggestion.unit?.trim() ?? '');
 }
 
 interface StepInput {
@@ -342,7 +343,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
         unit: ing.unit.trim() || null,
         notes: ing.notes.trim() || null,
         quantityEstimate: ing.quantity.trim() ? null : ing.quantityEstimate,
-        siteSuggestion: ing.quantity.trim() ? null : ing.siteSuggestion,
+        siteSuggestion: hasStatedIngredientAmount(ing.quantity) ? null : ing.siteSuggestion,
       }));
 
     const validSteps = steps
@@ -361,7 +362,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             unit: ingredient.unit.trim() || null,
             notes: ingredient.notes.trim() || null,
             quantityEstimate: ingredient.quantity.trim() ? null : ingredient.quantityEstimate,
-            siteSuggestion: ingredient.quantity.trim() ? null : ingredient.siteSuggestion,
+            siteSuggestion: hasStatedIngredientAmount(ingredient.quantity) ? null : ingredient.siteSuggestion,
             estimatedCost: ingredient.estimatedCost ?? null,
           })),
         steps: steps
@@ -718,8 +719,9 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
         [field]: value,
         quantityEstimate: null,
         // A renamed ingredient is no longer the one the page amount was matched to.
-        siteSuggestion: field === 'name' ? null : ingredient.siteSuggestion,
-        beforeSiteSuggestion: null,
+        siteSuggestion: field === 'name' && value !== ingredient.name ? null : ingredient.siteSuggestion,
+        // Re-entering the same value is not a change, so undo can still restore.
+        beforeSiteSuggestion: value === ingredient[field] ? ingredient.beforeSiteSuggestion : null,
         confirmedNoAmount: field === 'quantity' ? false : ingredient.confirmedNoAmount,
         reviewedFields: { ...ingredient.reviewedFields, [field]: true },
       };
@@ -768,7 +770,8 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
           reviewedFields: ingredient.reviewedFields,
         },
         quantity: suggestion.quantity,
-        unit: suggestion.unit?.trim() || ingredient.unit,
+        // The amount is used as shown: a unitless suggestion clears an old unit; undo restores it.
+        unit: suggestion.unit?.trim() || '',
         confirmedNoAmount: false,
         reviewedFields: {
           ...ingredient.reviewedFields,
@@ -1203,7 +1206,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                     </RNView>
                   </RNView>
                   
-                  {ingredient.siteSuggestion && (!ingredient.quantity.trim() || isUsingSiteSuggestion(ingredient)) && (
+                  {ingredient.siteSuggestion && (!hasStatedIngredientAmount(ingredient.quantity) || isUsingSiteSuggestion(ingredient)) && (
                     <RNView style={[styles.estimateSuggestionBox, styles.siteSuggestionRow]}>
                       <Text
                         accessibilityLabel={spokenQuantity(`Suggested amount from ${ingredient.siteSuggestion.site}: ${formatIngredientAmount(ingredient.siteSuggestion.quantity, ingredient.siteSuggestion.unit)}. The post didn’t say this amount.`)}

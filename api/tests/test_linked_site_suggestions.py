@@ -316,18 +316,43 @@ async def test_slow_page_parse_is_cut_off_by_the_deadline(page, monkeypatch):
     assert time.perf_counter() - started < 1.0
 
 
-def test_page_line_count_and_length_are_capped():
-    from app.services.linked_recipe_site import (
-        MAX_PAGE_INGREDIENT_LINES,
-        MAX_PAGE_LINE_CHARS,
-        page_components,
-    )
+def test_page_line_length_is_capped():
+    from app.services.linked_recipe_site import MAX_PAGE_LINE_CHARS, page_components
 
-    html = jsonld_page(*[f"{i} cups broth {i}" for i in range(5_000)], "1 cup " + "x" * 50_000)
-    components = page_components(html, "https://cookingsite.example/r")
-    lines = [line for c in components for line in c["ingredients"]]
-    assert len(lines) == MAX_PAGE_INGREDIENT_LINES
-    assert all(len(line["original"]) <= MAX_PAGE_LINE_CHARS for line in lines)
+    lines = [f"{i} cups broth {i}" for i in range(100)]
+    lines.insert(50, "1 cup " + "x" * 50_000)  # Well inside the line-count cap.
+    components = page_components(jsonld_page(*lines), "https://cookingsite.example/r")
+    parsed = [line for c in components for line in c["ingredients"]]
+    assert len(parsed) == 101
+    assert max(len(line["original"]) for line in parsed) == MAX_PAGE_LINE_CHARS
+
+
+async def test_a_page_over_the_line_cap_offers_nothing(page):
+    """A duplicate past the cap would otherwise be hidden by truncation."""
+    from app.services.linked_recipe_site import MAX_PAGE_INGREDIENT_LINES
+
+    filler = [f"{i} cups filler {i}" for i in range(MAX_PAGE_INGREDIENT_LINES)]
+    page(jsonld_page("3 cups chicken broth", *filler, "1 cup chicken broth"))
+    assert await add_linked_site_suggestions(draft(ingredient("chicken broth")), CAPTION) == 0
+
+
+def test_a_suggestion_never_moves_to_another_component():
+    value = draft(components=[
+        {"name": "Soup", "ingredients": [{**ingredient("broth"), "siteSuggestion": dict(SUGGESTION)}], "steps": ["Simmer."]},
+        {"name": "Garnish", "ingredients": [ingredient("parsley")], "steps": []},
+    ])
+    value["components"][0]["notes"] = value["components"][1]["notes"] = None
+    for echo in (True, False):  # New client echoes it; old client omits it.
+        moved = deepcopy(value["components"])
+        broth = moved[0]["ingredients"].pop()
+        if not echo:
+            broth.pop("siteSuggestion")
+        moved[1]["ingredients"].append(broth)
+        moved[0]["ingredients"].append(ingredient("broth", "1", "cup"))
+        updated = edit(value, components=moved)["components"]
+        assert not any("siteSuggestion" in i for c in updated for i in c["ingredients"])
+    unchanged = edit(value)["components"][0]["ingredients"][0]
+    assert unchanged["siteSuggestion"] == SUGGESTION
 
 
 async def test_lone_components_with_different_names_never_pair(page):

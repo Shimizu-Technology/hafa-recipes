@@ -821,4 +821,73 @@ describe('linked-site amount suggestion beside blank amount', () => {
       await act(async () => tree.unmount());
     }
   });
+
+  const openEditor = async (value: Recipe) => {
+    mocks.editorRecipe = { ...value, is_public: false };
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(<EditRecipeScreen />); });
+    return tree;
+  };
+  const field = (tree: ReactTestRenderer, label: string) => host(tree, 'TextInput', props => props.accessibilityLabel === label)[0];
+  const saveEditor = async (tree: ReactTestRenderer) => {
+    await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
+    return mocks.editorSubmit.mock.calls.at(-1)![0].data;
+  };
+
+  it('re-entering the same unit or amount keeps undo exact', async () => {
+    const tree = await openEditor(makeLinkedRecipe());
+    try {
+      await act(async () => useWater(tree).props.onPress());
+      await act(async () => field(tree, 'Ingredient 2 unit').props.onChangeText('cups'));
+      await act(async () => field(tree, 'Ingredient 2 amount').props.onChangeText('3'));
+      expect(useWater(tree).props.accessibilityState.checked).toBe(true);
+      await act(async () => useWater(tree).props.onPress());
+      expect([field(tree, 'Ingredient 2 amount').props.value, field(tree, 'Ingredient 2 unit').props.value]).toEqual(['', '']);
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('a unitless suggestion saves without an old unit, and undo restores the unit', async () => {
+    const value = makeLinkedRecipe();
+    value.extracted.components[0].ingredients[1] = { name: 'Water', quantity: null, unit: 'cup', siteSuggestion: { quantity: '1', unit: null, site } };
+    const tree = await openEditor(value);
+    const use = () => host(tree, 'TouchableOpacity', props => props.accessibilityRole === 'checkbox' && props.accessibilityLabel === `Use 1 from ${site} for Water`)[0];
+    try {
+      await act(async () => use().props.onPress());
+      expect([field(tree, 'Ingredient 2 amount').props.value, field(tree, 'Ingredient 2 unit').props.value]).toEqual(['1', '']);
+      expect((await saveEditor(tree)).components[0].ingredients[1]).toMatchObject({ quantity: '1', unit: null });
+      await act(async () => use().props.onPress());
+      expect([field(tree, 'Ingredient 2 amount').props.value, field(tree, 'Ingredient 2 unit').props.value]).toEqual(['', 'cup']);
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('a placeholder amount such as "unknown" still shows and keeps the suggestion', async () => {
+    const value = makeLinkedRecipe();
+    value.extracted.components[0].ingredients[1].quantity = 'unknown';
+    const tree = await openEditor(value);
+    try {
+      expect(JSON.stringify(tree.toJSON())).toContain(`From ${site} · 3 cups`);
+      expect((await saveEditor(tree)).components[0].ingredients[1].siteSuggestion).toEqual({ quantity: '3', unit: 'cups', site });
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('in Check details, an explicit "No unit" survives using a unitless suggestion', async () => {
+    const value = makeLinkedRecipe();
+    value.extracted.components[0].ingredients[1] = { name: 'Water', quantity: null, unit: 'cups', siteSuggestion: { quantity: '1', unit: null, site } };
+    const tree = await render(value);
+    try {
+      await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'No unit for Water')[0].props.onPress());
+      await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === `Use 1 from ${site} for Water`)[0].props.onPress());
+      expect(field(tree, 'Unit for Water').props.value).toBe('');
+      await act(async () => { host(tree, 'Button', props => props.title === 'Save changes')[0].props.onPress(); });
+      expect(mocks.editRecipe.mock.calls[0][1].components[0].ingredients[1]).toMatchObject({ quantity: '1', unit: null });
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
 });

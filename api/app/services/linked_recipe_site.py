@@ -149,8 +149,10 @@ def _component_pairs(ours: list[dict], page: list[dict]) -> list[tuple[dict, dic
 def page_components(html: str, url: str) -> list[dict]:
     """Read ingredient lines from recipe markup only; no AI call reads the page.
 
-    CPU-bound on large pages: callers run it off the event loop. Line count and
-    length are capped so a hostile page cannot make matching expensive.
+    CPU-bound on large pages: callers run it off the event loop. Line length is
+    capped, and a page with more lines than the cap offers nothing: truncating
+    could hide a later duplicate that makes a name ambiguous, and no single
+    recipe lists that many ingredients.
     """
     groups = WebsiteService._extract_ingredient_groups_from_html(html)
     if groups:
@@ -159,17 +161,21 @@ def page_components(html: str, url: str) -> list[dict]:
         jsonld = WebsiteService._extract_jsonld_recipe(html, url) or {}
         lines = jsonld.get("recipeIngredient")
         lines_by_group = [("", lines if isinstance(lines, list) else [])]
-    components, budget = [], MAX_PAGE_INGREDIENT_LINES
-    for name, lines in lines_by_group[:MAX_PAGE_INGREDIENT_LINES]:
-        kept = [line[:MAX_PAGE_LINE_CHARS] for line in lines if isinstance(line, str) and line.strip()][:budget]
-        budget -= len(kept)
-        components.append({
+    groups_lines = [
+        (name, [line for line in lines if isinstance(line, str) and line.strip()])
+        for name, lines in lines_by_group
+    ]
+    if sum(len(lines) for _, lines in groups_lines) > MAX_PAGE_INGREDIENT_LINES:
+        return []
+    return [
+        {
             "name": str(name)[:MAX_PAGE_LINE_CHARS],
-            "ingredients": [WebsiteService._parse_ingredient_string(line) for line in kept],
-        })
-        if budget <= 0:
-            break
-    return components
+            "ingredients": [
+                WebsiteService._parse_ingredient_string(line[:MAX_PAGE_LINE_CHARS]) for line in lines
+            ],
+        }
+        for name, lines in groups_lines
+    ]
 
 
 def offer_site_suggestions(recipe: dict, components: list[dict], site: str) -> int:

@@ -152,27 +152,36 @@ def _ingredient_identity(ingredient: dict) -> str:
     return " ".join(str(ingredient.get("name") or "").casefold().split())
 
 
-def _keep_stored_site_suggestions(old: list[dict], new: list[dict]) -> None:
+def _keep_stored_site_suggestions(old: dict, new: dict) -> None:
     """Keep a suggestion only as the server stored it, on the ingredient it was offered for.
 
-    A client may echo a stored suggestion or omit it (older clients); it may
-    not add one, alter its amount, unit or site, or carry it to a renamed
-    ingredient. A site amount does not depend on servings or steps.
+    Identity is (component name, ingredient name): page amounts were matched
+    within one component, so a suggestion never follows an ingredient into a
+    different part of the recipe. A client may echo a stored suggestion or
+    omit it (older clients); it may not add one, alter its amount, unit or
+    site, move it, or carry it to a renamed ingredient. A site amount does not
+    depend on servings or steps.
     """
-    stored = {
-        (_ingredient_identity(item), tuple(sorted(suggestion.items())))
-        for item in old
-        if (suggestion := valid_site_suggestion(item))
-    }
-    for index, after in enumerate(new):
+
+    def keyed(recipe: dict):
+        for component in recipe.get("components") or []:
+            if not isinstance(component, dict):
+                continue
+            part = " ".join(str(component.get("name") or "").casefold().split())
+            for item in component.get("ingredients") or []:
+                if isinstance(item, dict):
+                    yield (part, _ingredient_identity(item)), item
+
+    stored: dict[tuple, dict] = {}
+    for key, item in keyed(old):
+        if suggestion := valid_site_suggestion(item):
+            stored[key] = suggestion
+    for key, after in keyed(new):
         if "siteSuggestion" in after:
-            sent = valid_site_suggestion(after)
-            if sent is None or (_ingredient_identity(after), tuple(sorted(sent.items()))) not in stored:
+            if key not in stored or valid_site_suggestion(after) != stored[key]:
                 after.pop("siteSuggestion")
-            continue
-        before = old[index] if index < len(old) else {}
-        if _ingredient_identity(before) == _ingredient_identity(after) and valid_site_suggestion(before):
-            after["siteSuggestion"] = valid_site_suggestion(before)
+        elif key in stored:
+            after["siteSuggestion"] = dict(stored[key])
 
 
 def normalize_recipe_estimates(
@@ -305,7 +314,7 @@ def preserve_unchanged_estimates(old: dict, new: dict) -> dict:
     for before, after in zip(records(old), records(result)):
         if unchanged and "quantityEstimate" not in after and valid_quantity_estimate(before):
             after["quantityEstimate"] = valid_quantity_estimate(before)
-    _keep_stored_site_suggestions(records(old), records(result))
+    _keep_stored_site_suggestions(old, result)
     if not unchanged:
         for ingredient in records(result):
             ingredient.pop("quantityEstimate", None)
