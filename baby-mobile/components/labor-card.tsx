@@ -35,7 +35,7 @@ export type LaborFamily = ReturnType<typeof useLaborFamily>;
 
 /**
  * Labor in one place, under the timer: tell Leon in one tap, when to call (her provider's word first), her doctor's
- * number, and the bag. Nothing here reads the timer and says it's time; that's her care team's call.
+ * number, and the bag. Nothing here reads the timer: when her own rule is met, the banner on the timer says so (#979).
  *
  * On Leon's phone it's a support view: when to call reads about Kami by name, and Kami isn't ticked for the news.
  * Whose labor it is is the family's word (`expecting_member`). Until it's said, this asks once, the words are

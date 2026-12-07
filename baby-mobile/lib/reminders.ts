@@ -7,7 +7,7 @@ import type { MedicineReminder } from "./medicine-checks";
 async function clearOwnedReminders(owner: string) {
   if (Platform.OS === "web") return;
   for (const n of await Notifications.getAllScheduledNotificationsAsync())
-    if (n.content.data?.babyOwner === owner || n.content.data?.copyOwner === owner || n.content.data?.medicineOwner === owner) await Notifications.cancelScheduledNotificationAsync(n.identifier);
+    if (n.content.data?.babyOwner === owner || n.content.data?.copyOwner === owner || n.content.data?.medicineOwner === owner || n.content.data?.laborOwner === owner) await Notifications.cancelScheduledNotificationAsync(n.identifier);
 }
 export interface ReminderScope {
   authoritative: boolean;

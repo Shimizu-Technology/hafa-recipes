@@ -55,6 +55,8 @@ export interface ChildDetails {
   /** Who's expecting, by app user id: a parent in the family. Set to whoever added the pregnancy until confirmed. */
   expecting_member?: string | null;
   expecting_confirmed?: boolean | null;
+  /** Her doctor's "when to go": minutes apart, minutes long, hours (5-1-1). None means the app's own 5-1-1 (`lib/labor-rule.ts`). */
+  labor_rule?: { apart_min: number; long_min: number; hours: number } | null;
 }
 /**
  * The setup screen's values. `grams` and `cm` are the exact value once there is one, kept through any change of unit;
@@ -757,6 +759,8 @@ export interface DeviceState {
   newsAskSeen?: boolean;
   /** She's answered Today's one-time "Turn on notifications", either way, on this phone. */
   notifyAskSeen?: boolean;
+  /** The contraction timer's "your rule is met" alert on this phone, by child id: shown until she dismisses it (`lib/labor-rule.ts`). */
+  laborAlerts?: Record<string, import("./labor-rule").LaborAlert>;
   /** Today's cards she chose to hide on this phone: "this_week", "day_of_life". */
   hiddenToday?: string[];
   /** Where each baby's last "While you were away" look ended, by the server's `server_now`, on this phone, by child id. The next look starts there. */

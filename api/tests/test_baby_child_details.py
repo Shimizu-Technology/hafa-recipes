@@ -230,3 +230,26 @@ async def test_changes_feed_shows_details_and_a_removed_child_gives_none(baby_ap
     page = (await c.get("/api/v1/baby/changes", headers=h)).json()
     items = [item for space in page["spaces"] if space["id"] == str(family) for item in space["items"]]
     assert next(item for item in items if item["id"] == identifier) == {"id": identifier, "removed": True, "seq": items[-1]["seq"], "entity": "child"}
+
+
+async def test_labor_rule_is_kept_replaced_whole_checked_and_cleared(baby_api):
+    """Leon's Dec 7 decision (#979): her doctor's "when to go" numbers ride with the baby, so both parents' phones use them."""
+    c, h = baby_api.client, shared.GEN
+    rule = {"apart_min": 3, "long_min": 1, "hours": 1}
+    identifier = await born_with_details(baby_api, h, {"sex": "girl", "labor_rule": rule})
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyChild, UUID(identifier))).details == {"sex": "girl", "labor_rule": rule}
+    # A client that doesn't know the key, or sends other keys, can't lose it.
+    kept = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 1, "details": {"sex": "boy"}})
+    assert kept.status_code == 200 and kept.json()["details"]["labor_rule"] == rule
+    # Sent again, it's replaced whole: no half of the old rule is left behind.
+    changed = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 2, "details": {"labor_rule": {"apart_min": 4, "long_min": 2, "hours": 2}}})
+    assert changed.status_code == 200 and changed.json()["details"]["labor_rule"] == {"apart_min": 4, "long_min": 2, "hours": 2}
+    for bad in ({"apart_min": 1, "long_min": 1, "hours": 1}, {"apart_min": 16, "long_min": 1, "hours": 1}, {"apart_min": 5, "long_min": 0, "hours": 1},
+                {"apart_min": 5, "long_min": 4, "hours": 1}, {"apart_min": 5, "long_min": 1, "hours": 5}, {"apart_min": "5", "long_min": 1, "hours": 1},
+                {"apart_min": 5, "long_min": 1}, {"apart_min": 5, "long_min": 1, "hours": 1, "extra": 1}, "5-1-1"):
+        refused = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 3, "details": {"labor_rule": bad}})
+        assert refused.status_code == 422, bad
+        assert refused.json()["detail"] == "Choose contractions 2 to 15 minutes apart, lasting 1 to 3 minutes, for 1 to 4 hours"
+    cleared = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 3, "details": {"labor_rule": None}})
+    assert cleared.status_code == 200 and "labor_rule" not in cleared.json()["details"]

@@ -245,6 +245,16 @@ TrackerId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
 MAX_TRACKERS = 40
 
 
+class LaborRule(BaseModel):
+    """When to go, as her doctor said it: contractions this many minutes apart (start to start), each lasting this many
+    minutes, for this many hours ("5-1-1"). Only the numbers: the app never decides anything beyond matching them."""
+
+    model_config = ConfigDict(extra="forbid")
+    apart_min: int = Field(strict=True, ge=2, le=15)
+    long_min: int = Field(strict=True, ge=1, le=3)
+    hours: int = Field(strict=True, ge=1, le=4)
+
+
 class ChildDetails(BaseModel):
     """Optional setup answers. Unknown keys are ignored, so a newer client can't fail an older API."""
 
@@ -263,6 +273,8 @@ class ChildDetails(BaseModel):
     # `expecting_confirmed` false until someone in the family says so, since the person adding it may not be her.
     expecting_member: str | None = Field(default=None, min_length=1, max_length=64)
     expecting_confirmed: StrictBool | None = None
+    # Her doctor's rule for when to go in, replaced whole when sent and cleared by null (back to the app's 5-1-1).
+    labor_rule: LaborRule | None = None
 
     @field_validator("length_at_birth_cm")
     @classmethod

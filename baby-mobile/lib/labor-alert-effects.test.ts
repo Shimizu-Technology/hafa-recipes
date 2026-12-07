@@ -1,0 +1,49 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const native = vi.hoisted(() => ({ granted: true, scheduled: [] as any[], cancelled: [] as string[], dismissed: [] as string[], haptics: [] as string[], announced: [] as string[], os: "ios" }));
+vi.mock("react-native", () => ({ Platform: { get OS() { return native.os; } }, AccessibilityInfo: { announceForAccessibility: (words: string) => { native.announced.push(words); } } }));
+vi.mock("expo-haptics", () => ({ NotificationFeedbackType: { Warning: "warning" }, notificationAsync: vi.fn(async (kind: string) => { native.haptics.push(kind); }) }));
+vi.mock("expo-notifications", () => ({
+  SchedulableTriggerInputTypes: { TIME_INTERVAL: "timeInterval" },
+  getPermissionsAsync: vi.fn(async () => ({ granted: native.granted })),
+  scheduleNotificationAsync: vi.fn(async (request: unknown) => { native.scheduled.push(request); return "x"; }),
+  cancelScheduledNotificationAsync: vi.fn(async (id: string) => { native.cancelled.push(id); }),
+  dismissNotificationAsync: vi.fn(async (id: string) => { native.dismissed.push(id); }),
+}));
+import { alertEffects, lockScreenDelaySeconds } from "./labor-alert-effects";
+import { matchLockScreen } from "./labor-rule";
+
+beforeEach(() => { Object.assign(native, { granted: true, scheduled: [], cancelled: [], dismissed: [], haptics: [], announced: [], os: "ios" }); });
+
+describe("what reaches her when she isn't looking at the app (#979)", () => {
+  it("schedules one local notice for a baby, in 30 seconds, with fixed words: no name, numbers or child in the text", async () => {
+    await alertEffects.lockScreen("kami", "baby");
+    expect(native.scheduled).toEqual([{ identifier: "labor-rule:baby", content: expect.objectContaining({ title: "Håfa Baby", body: matchLockScreen, sound: "default", interruptionLevel: "timeSensitive",
+      data: { laborOwner: "kami", child_id: "baby" } }), trigger: { type: "timeInterval", seconds: lockScreenDelaySeconds } }]);
+    expect(lockScreenDelaySeconds).toBe(30);
+    expect(`${native.scheduled[0].content.title} ${native.scheduled[0].content.body}`).not.toMatch(/\d|Mia|Kami/);
+  });
+  it("never asks for permission: nothing is scheduled when notifications are off, and the banner still shows", async () => {
+    native.granted = false;
+    await alertEffects.lockScreen("kami", "baby");
+    expect(native.scheduled).toEqual([]);
+  });
+  it("takes the waiting notice and one already delivered away when she dismisses the alert", async () => {
+    await alertEffects.clearLockScreen("baby");
+    expect(native.cancelled).toEqual(["labor-rule:baby"]);
+    expect(native.dismissed).toEqual(["labor-rule:baby"]);
+  });
+  it("buzzes with a firm haptic and says it aloud", async () => {
+    alertEffects.buzz();
+    alertEffects.announce("Your contractions match your 5-1-1 plan for the last hour. Call your provider or head in, as planned.");
+    await Promise.resolve();
+    expect(native.haptics).toEqual(["warning"]);
+    expect(native.announced).toHaveLength(1);
+  });
+  it("does nothing on the web, and never throws", async () => {
+    native.os = "web";
+    alertEffects.buzz();
+    await alertEffects.lockScreen("kami", "baby");
+    await alertEffects.clearLockScreen("baby");
+    expect([native.haptics, native.scheduled, native.cancelled]).toEqual([[], [], []]);
+  });
+});

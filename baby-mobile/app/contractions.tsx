@@ -4,7 +4,7 @@ import { Share, Text, View, useWindowDimensions } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { callSheet, callSheetLine, callSheetText, clockWords, coverage, currentSession, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps, type CallSheet } from "@/lib/contractions";
+import { callSheet, callSheetLine, callSheetText, clockWords, coverage, currentSession, doctorNote, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps, type CallSheet } from "@/lib/contractions";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { cdcWarningSignsLine, cdcWarningSignsSource, cdcWarningSignsUrl, contractionGuidance, contractionSourceUrl, pretermSourceUrl, medlinePretermSourceUrl } from "@/lib/medical-wording";
 import { careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
@@ -16,6 +16,10 @@ import { useSecondClock } from "@/components/feed-timer";
 import { useMinuteClock } from "@/components/care-glance";
 import { LaborCard, useLaborFamily } from "../components/labor-card";
 import { DoctorNote } from "@/components/doctor-note";
+import { RuleBanner } from "../components/labor-rule";
+import { useLaborAlert } from "../lib/labor-alert";
+import { activeRule, ruleLine } from "../lib/labor-rule";
+import { doctorNoteLabel } from "../lib/voice-words";
 import { careTeamLine } from "../lib/voice-words";
 import { callSheetLines, pinnedCall, type CallLine } from "../lib/contacts";
 import { CallContact, PinnedCall } from "@/components/call-contact";
@@ -60,6 +64,9 @@ export default function Contractions() {
     family = useLaborFamily(child), support = family.support,
     guidance = contractionGuidance(week, family.voice),
     calls = callSheetLines(b.state.bootstrap, today),
+    // Her doctor's rule (5-1-1 until she changes it), checked after every saved contraction, and the alert it raises.
+    rule = activeRule(child, week),
+    laborAlert = useLaborAlert(child && !child.birth_date ? childId : null, rows, rule, now, family.voice),
     // The first person she chose to call, kept on the first screen so it never moves down as contractions are timed.
     pinned = pinnedCall(calls);
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
@@ -83,6 +90,13 @@ export default function Contractions() {
       const id = await queueSessionAction(b, row.id, { action: "finish", at: finishedAt.toISOString() });
       return () => queueSessionAction(b, row.id, { action: "undo", target: id, at: new Date().toISOString() });
     }, "Stopped");
+  };
+  /** Hides the alert, with Undo: one tap, and never one she can't take back. */
+  const dismissAlert = async () => {
+    try {
+      await laborAlert.dismiss();
+      toast("Alert dismissed.", { label: "Undo", onPress: () => void laborAlert.undo().catch((e) => toast(messageFor(e))) });
+    } catch (e) { toast(messageFor(e)); }
   };
   const toggle = () => running ? stop(running) : save(() => logCare(b, careWrite("contraction", childId, {}, new Date())), "Started");
   const elapsed = running ? secondsWords((now.getTime() - new Date(running.occurred_at).getTime()) / 1000) : "";
@@ -111,9 +125,12 @@ export default function Contractions() {
         <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} {...unseen(!running)} style={{ fontFamily: fonts.semibold, fontSize: 22, lineHeight: 28, color: c.onAdd, fontVariant: ["tabular-nums"], opacity: running ? 1 : 0, transform: [{ translateY: drawnDown }] }}>{elapsed || secondsWords(0)}</Text>
         <Text key={`s:${fontScale}`} maxFontSizeMultiplier={1.3} numberOfLines={2} {...unseen(!subline)} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, minHeight: 2 * 20 * Math.min(fontScale || 1, 1.3), color: c.onAdd, textAlign: "center", textAlignVertical: "center", fontVariant: ["tabular-nums"], opacity: subline ? 1 : 0 }}>{subline}</Text>
       </PressTarget>
+      {/* Under the button, never over it: when her rule is met this takes its place, with the call button inside it. Shown until she dismisses it. */}
+      {!!laborAlert.alert && !!rule && <RuleBanner rule={rule} voice={family.voice} at={laborAlert.alert.at} note={doctorNote(b.records, childId)?.body} noteLabel={doctorNoteLabel(family.voice)}
+        call={pinned} timeZone={timeZone} now={minute} onDismiss={() => void dismissAlert()} />}
       {/* Some calls come before any timing: this never waits on the numbers below it. */}
       {!!guidance && <Notice>{guidance}</Notice>}
-      {!!pinned && <PinnedCall line={pinned} />}
+      {!!pinned && !(laborAlert.alert && rule) && <PinnedCall line={pinned} />}
       {/* What needs her, such as "Sign-in needed to sync", above this session's numbers, never under a long list. */}
       <SyncStatus only="alerts" />
       {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}
@@ -126,7 +143,7 @@ export default function Contractions() {
           <Button secondary title="Stop" accessibilityLabel="Stop this one" maxFontSizeMultiplier={1.3} onPress={() => void stop(row)} />
         </View>;
       })}
-      <StatStrip stats={sessionStats(session)} />
+      <StatStrip stats={sessionStats(session)} rule={rule ? ruleLine(rule) : ""} />
       {/* Being offline already has its one calm line, under this session's list. */}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {/* One line: when this session began, and how far along. */}
@@ -139,7 +156,7 @@ export default function Contractions() {
       {/* The quiet line, under this session's numbers, with its room kept: a Start or Stop's "syncing" never moves them, or the timer. */}
       <SyncStatus only="line" reserve />
     </View>
-    <DoctorNote childId={childId} voice={family.voice} />
+    <DoctorNote childId={childId} voice={family.voice} child={child} week={week} />
     <CallSheetCard sheet={sheet} calls={calls} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
     <LaborCard child={child} today={today} running={!!running} week={week} family={family} />
@@ -164,7 +181,7 @@ export default function Contractions() {
 
 const nothing = "–";
 /** Count, average length and average spacing, readable at a glance. It reports them and never says what they mean. */
-function StatStrip({ stats: { count, averageSeconds, averageApart } }: { stats: ReturnType<typeof sessionStats> }) {
+function StatStrip({ stats: { count, averageSeconds, averageApart }, rule }: { stats: ReturnType<typeof sessionStats>; rule: string }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
     tiles = [
       { label: "Timed", value: String(count), spoken: `${count} timed` },
@@ -180,6 +197,8 @@ function StatStrip({ stats: { count, averageSeconds, averageApart } }: { stats: 
       </View>)}
     </View>
     <Copy kind="small" tone="muted" align="center">Spacing is measured start to start</Copy>
+    {/* What the timer checks her contractions against: always there, so she knows. Changed in her doctor's note below. */}
+    {!!rule && <Copy numeric kind="small" tone="muted" align="center">{rule}</Copy>}
   </View>;
 }
 

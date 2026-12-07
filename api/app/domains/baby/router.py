@@ -152,6 +152,7 @@ CHILD_DETAIL_ERRORS = {
     "birth_time": "Enter the time of birth as hours and minutes, or leave it blank",
     "expecting_member": "Choose a parent in this baby's family",
     "expecting_confirmed": "Say whether who's expecting is confirmed",
+    "labor_rule": "Choose contractions 2 to 15 minutes apart, lasting 1 to 3 minutes, for 1 to 4 hours",
 }
 
 
