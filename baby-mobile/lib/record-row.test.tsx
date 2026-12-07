@@ -6,7 +6,7 @@ import type { BabyRecord } from "./models";
 const m = vi.hoisted(() => ({ children: [] as unknown[], spaces: undefined as unknown, outbox: [] as unknown[] }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text" }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { outbox: m.outbox, bootstrap: { children: m.children, spaces: m.spaces, profile: { timezone: "Pacific/Guam" } } } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ owner: "kami", state: { outbox: m.outbox, bootstrap: { children: m.children, spaces: m.spaces, people: { kami: "Kami", leon: "Leon" }, profile: { timezone: "Pacific/Guam" } } } }) }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("../components/ui", () => ({ Row: "Row", fonts: {}, useColors: () => ({}) }));
@@ -85,6 +85,32 @@ describe("Private or Shared, on writing", () => {
     expect(await words("journal", "me")).not.toMatch(/Private|Shared/);
     m.spaces = undefined;
     expect(await words("journal", "me")).not.toMatch(/Private|Shared/);
+  });
+  it("names who wrote a shared entry, You for her own, and nobody on a private one", async () => {
+    family("parent");
+    const by = async (space: string, created_by?: string) => {
+      const seen = await shown({ ...row("journal", {}, "Tonight", "", null), space_id: space, ...(created_by ? { created_by } : {}) });
+      await act(async () => renderer!.unmount());
+      return seen.detail;
+    };
+    expect(await by("fam", "leon")).toMatch(/^Journal entry · Leon · .* · Shared$/);
+    expect(await by("fam", "kami")).toMatch(/^Journal entry · You · .* · Shared$/);
+    expect(await by("fam")).toMatch(/^Journal entry · You · /);
+    expect(await by("me", "kami")).not.toMatch(/You|Kami|Leon/);
+  });
+  it("keeps the name ahead of a long entry, so the two lines can't cut it off", async () => {
+    family("parent");
+    const long = "We had a long night and I want to remember every part of it, from the first cry to the last feed at dawn.";
+    const seen = await shown({ ...row("journal", {}, "Night", long, null), space_id: "fam", created_by: "leon" });
+    expect(seen.detail).toContain("Leon");
+    expect(seen.detail.indexOf("Leon")).toBeLessThan(seen.detail.indexOf("We had"));
+  });
+  it("names who logged a tracker row in a family, and nobody outside one", async () => {
+    family("parent");
+    expect((await shown({ ...row("diaper", { type: "wet" }, ""), space_id: "fam", created_by: "leon" })).detail).toBe("Leon · 2:14 PM");
+    await act(async () => renderer!.unmount());
+    m.spaces = undefined;
+    expect((await shown({ ...row("diaper", { type: "wet" }, ""), space_id: "fam", created_by: "leon" })).detail).not.toMatch(/Leon|You/);
   });
   it("keeps the word off everything that isn't writing", async () => {
     family("parent");

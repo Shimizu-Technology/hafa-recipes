@@ -61,6 +61,20 @@ describe("offline care and source recovery", () => {
     };
     expect(pendingRecords({ ...emptyState(), records: [row], outbox: [m] })[0].body).toBe("Corrected note");
   });
+  it("keeps who logged an entry while her edit to it is queued, and a new one stays hers", () => {
+    const theirs = { ...row, space_id: "f", created_by: "leon" }, gone = { ...row, id: "gone", space_id: "f", created_by: null };
+    // What the editor queues is a write: it never carries who logged the entry.
+    const edit = ({ created_by: _, ...record }: typeof row, id: string): Mutation => ({ id, generation: 1, type: "save", record: { ...record, body: "Edited" }, files: [] });
+    const shown = pendingRecords({ ...emptyState(), records: [theirs, gone], outbox: [edit(theirs, "e1"), edit(gone, "e2"), edit({ ...row, id: "new" }, "e3")] });
+    expect(shown.find((r) => r.id === "one")?.created_by).toBe("leon");
+    expect(shown.find((r) => r.id === "gone")?.created_by).toBeNull();
+    expect(shown.find((r) => r.id === "new")).not.toHaveProperty("created_by");
+    const series = { ...row, id: "series", kind: "event" as const, created_by: "leon" }, split: Mutation = { id: "s", generation: 1, type: "event_split",
+      series: { ...row, id: "series", kind: "event", title: "Until Friday" }, event: { ...row, id: "split", kind: "event" }, from_start: "2026-10-21T00:00:00Z", files: [] };
+    const after = pendingRecords({ ...emptyState(), records: [series], outbox: [split] });
+    expect(after.find((r) => r.id === "series")?.created_by).toBe("leon");
+    expect(after.find((r) => r.id === "split")).not.toHaveProperty("created_by");
+  });
   it("removes queued deletes from visible history", () =>
     expect(
       pendingRecords({

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
-import { basedOn, customProblem, diaperColorsForDay, statsNote, waitingEntries } from "./care-stats";
+import { basedOn, bottleSplit, customProblem, diaperColorsForDay, statsNote, waitingEntries } from "./care-stats";
 import { answer, day } from "./care-stats-fixtures";
 
 const guam = "Pacific/Guam", now = new Date("2026-11-04T10:00:00Z"); // 8 PM on Nov 4 in Guam.
@@ -90,5 +90,23 @@ describe("the one line under the range", () => {
   });
   it("names the day once the numbers are from another one", () => {
     expect(statsNote(new Date("2026-11-03T04:14:00Z"), true, 0, guam, now)).toMatch(/^Showing numbers from Nov 3, 2:14\sPM\.$/);
+  });
+});
+
+describe("formula and breast milk", () => {
+  const feeding = (bottle_count: number, bottle_contents?: NonNullable<ReturnType<typeof answer>["feeding"]["bottle_contents"]>) => ({ ...answer([day("2026-11-04", true)]).feeding, bottle_count, bottle_contents });
+  it("gives each a count and an amount, and the older bottles that don't say", () => {
+    expect(bottleSplit(feeding(6, { formula: { count: 3, ml: 90, oz: 5.5 }, breast_milk: { count: 2, ml: 60, oz: 0 } }))).toEqual({
+      values: [3, 2, 1],
+      items: ["Formula 3 · 5.5 oz and 90 mL", "Breast milk 2 · 60 mL", "Not marked 1"],
+      spoken: "Formula 3 bottles, 5.5 oz and 90 mL; Breast milk 2 bottles, 60 mL; 1 not marked",
+    });
+  });
+  it("leaves out an amount nobody entered, and Not marked when every bottle says", () => {
+    expect(bottleSplit(feeding(1, { formula: { count: 0, ml: 0, oz: 0 }, breast_milk: { count: 1, ml: 0, oz: 0 } }))?.items).toEqual(["Formula 0", "Breast milk 1"]);
+  });
+  it("shows nothing when no bottle says, or the API is older", () => {
+    expect(bottleSplit(feeding(2, { formula: { count: 0, ml: 0, oz: 0 }, breast_milk: { count: 0, ml: 0, oz: 0 } }))).toBeNull();
+    expect(bottleSplit(feeding(2))).toBeNull();
   });
 });

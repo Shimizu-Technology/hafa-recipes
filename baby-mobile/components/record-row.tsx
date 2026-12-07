@@ -73,14 +73,15 @@ export function RecordRow({ record, pending = false, now }: { record: BabyRecord
       : tracker ? (summaryHoldsTitle(record.kind, record.title, summary) || record.title === title ? "" : record.title)
       : concern ? (title === concernLabel ? "" : concernLabel)
       : record.data.provenance === "clinician_instruction" ? "Clinician instruction" : preview ? "" : kindWord(record.kind),
-    preview,
+    // Before the words she wrote, so a long entry can't push who wrote it, or how many photos it has, past the two lines.
+    familyLine(record, baby.records ?? [], bootstrap, baby.owner),
     photoWords(record, waitingFiles(baby.state, record)),
+    preview,
     !tracker || quick ? "" : record.kind === "contraction" ? contractionDetail(record, now) : record.kind === "kick_session" ? kickDetail(record, now) : record.body.trim().split("\n")[0],
     dated ? keyDate(recordDay(record.occurred_at, bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }) : record.kind === "journal" || record.kind === "question" ? timeBesideDate(record.occurred_at, now, clock) : friendlyTime(record.occurred_at, now, clock),
     whoseLog(record),
     child,
     visibilityWord(record, bootstrap),
-    familyLine(record, baby.records ?? [], bootstrap, baby.owner),
     pending ? "Saved on this device" : record.kind === "source" ? String(record.data.status ?? "") : null,
   ]
     .filter(Boolean)

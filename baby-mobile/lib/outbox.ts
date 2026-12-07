@@ -14,6 +14,8 @@ export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
     b.occurred_at.localeCompare(a.occurred_at)
   );
 }
+/** Who logged what's being changed, as the API last said: `undefined` would read as her own (logged-by.ts). */
+const keptAuthor = (prior?: BabyRecord) => (prior && prior.created_by !== undefined ? { created_by: prior.created_by } : {});
 export function pendingRecords(state: DeviceState) {
   let rows = state.records;
   const gone = new Set<string>();
@@ -38,12 +40,14 @@ export function pendingRecords(state: DeviceState) {
         revision: change.record.revision ?? 0,
         created_at: prior?.created_at ?? change.record.occurred_at,
         updated_at: change.record.occurred_at,
+        // An edit keeps who logged it: only a brand-new entry is hers by being queued here.
+        ...keptAuthor(prior),
         ...(change.space_id ? { space_id: change.space_id } : {}),
       });
     } else if (change.type === "event_split") {
       for (const record of [change.series, change.event]) {
         const prior = rows.find((r) => r.id === record.id);
-        rows = replaceRecord(rows, { ...record, revision: record.revision ?? 0, created_at: prior?.created_at ?? record.occurred_at, updated_at: record.occurred_at, ...(change.space_id ? { space_id: change.space_id } : {}) });
+        rows = replaceRecord(rows, { ...record, revision: record.revision ?? 0, created_at: prior?.created_at ?? record.occurred_at, updated_at: record.occurred_at, ...keptAuthor(prior), ...(change.space_id ? { space_id: change.space_id } : {}) });
       }
     } else if (change.type === "delete" && !askingAgain(change)) rows = rows.filter((r) => r.id !== change.record.id);
     else if (change.type === "feed_action")

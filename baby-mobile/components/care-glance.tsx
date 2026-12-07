@@ -20,9 +20,11 @@ export function useMinuteClock() {
 const sideWord = { left: "Left", right: "Right", both: "Both sides" } as const;
 
 /** Readable from across a dark room: when she last fed, and which side is next, with no tap. */
-export function CareGlance({ child, rows, now, running, timeZone, sides = true }: { child: Child; rows: BabyRecord[]; now: Date; running?: RunningFeed; timeZone?: string | null;
+export function CareGlance({ child, rows, now, running, timeZone, sides = true, whoLogged }: { child: Child; rows: BabyRecord[]; now: Date; running?: RunningFeed; timeZone?: string | null;
   /** Nursing is switched on, so which side is next means something. */
-  sides?: boolean }) {
+  sides?: boolean;
+  /** "You" or "Leon" in a family, from `loggedWord`; nothing in her own space. */
+  whoLogged?: (row: BabyRecord) => string }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
     feed = careGlance(rows, child.id, now, timeZone).lastFeed,
     // Only with nothing running: "Feeding now Right, Next side Right" reads like a contradiction.
@@ -39,6 +41,7 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true }
       feed.data.amount ? `${feed.data.amount} ${feed.data.unit === "oz" ? "oz" : "mL"}` : "",
       feed.data.duration_minutes ? duration(feed.data.duration_minutes) : "",
       friendlyTime(feed.occurred_at, now, timeZone),
+      whoLogged?.(feed),
     ].filter(Boolean).join(" · ") : "Log a feed below.",
     stacked = fontScale >= 1.5,
     eyebrow = (text: string) => <Text key={`${text}:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>;
