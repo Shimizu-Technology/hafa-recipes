@@ -1,6 +1,7 @@
 """Main recipe extraction orchestrator service."""
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Optional
 
@@ -418,6 +419,61 @@ def _visual_recovery_improves(
         or candidate_counts[1] > initial_counts[1]
     )
     return fewer_missing_amounts or resolves_model_warning or adds_supported_content
+
+
+def _named_ingredients(recipe: dict | None) -> list[tuple[str, str, dict]]:
+    """Return (component name, ingredient name, ingredient) for every named ingredient, blanks included."""
+
+    entries: list[tuple[str, str, dict]] = []
+    for component in (recipe or {}).get("components") or []:
+        if not isinstance(component, dict):
+            continue
+        component_name = " ".join(str(component.get("name") or "").split()).casefold()
+        for ingredient in component.get("ingredients") or []:
+            if not isinstance(ingredient, dict):
+                continue
+            name = " ".join(str(ingredient.get("name") or "").split()).casefold()
+            if name:
+                entries.append((component_name, name, ingredient))
+    return entries
+
+
+def _keep_text_stated_amounts(initial_recipe: dict | None, candidate_recipe: dict | None) -> None:
+    """On-screen text is the last source: frames fill blank amounts, never replace stated ones.
+
+    An ingredient matches by name when the name occurs once in each draft, or by
+    (component, name) when the component is named and that pair is unique in both.
+    Anything else is left alone. Names are compared casefolded with whitespace collapsed.
+    """
+
+    initial = _named_ingredients(initial_recipe)
+    candidate = _named_ingredients(candidate_recipe)
+    initial_names = Counter(name for _, name, _ in initial)
+    candidate_names = Counter(name for _, name, _ in candidate)
+    initial_pairs = Counter((component, name) for component, name, _ in initial)
+    candidate_pairs = Counter((component, name) for component, name, _ in candidate)
+
+    def match_key(component: str, name: str) -> object | None:
+        if initial_names[name] == 1 and candidate_names[name] == 1:
+            return name
+        pair = (component, name)
+        # An unnamed component is no anchor: two different unnamed parts would look alike.
+        if component and initial_pairs[pair] == 1 and candidate_pairs[pair] == 1:
+            return pair
+        return None
+
+    stated = {
+        key: ingredient
+        for component, name, ingredient in initial
+        if (key := match_key(component, name)) is not None
+        and not is_missing_quantity(ingredient.get("quantity"))
+    }
+    for component, name, ingredient in candidate:
+        source = stated.get(match_key(component, name))
+        if source is not None:
+            ingredient["quantity"], ingredient["unit"] = source.get("quantity"), source.get("unit")
+            # A suggestion beside a stated amount would feed stale data to nutrition enrichment.
+            ingredient.pop("quantityEstimate", None)
 
 
 class RecipeExtractor:
@@ -913,6 +969,7 @@ class RecipeExtractor:
             else:
                 code = "VISION_EXTRACTION_FAILED"
             return unavailable(code)
+        _keep_text_stated_amounts(initial_recipe, visual_result.recipe)
         if not _visual_recovery_improves(
             initial_recipe,
             visual_result.recipe,

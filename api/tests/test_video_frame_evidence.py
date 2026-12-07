@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from app.ai_governance import PROMPT_VERSIONS
 from app.services.extractor import (
     RecipeExtractor,
     _check_extraction_confidence,
@@ -389,6 +390,10 @@ def test_video_frame_prompt_forbids_visual_quantity_guessing():
     assert "Use null for every unstated quantity" in prompt
     assert "A browned or finished dish does not prove" in prompt
     assert "Recover demonstrated assembly without completing it from culinary knowledge" in prompt
+    assert "SOURCE PRIORITY (ON-SCREEN TEXT LAST)" in prompt
+    assert "it never replaces an amount they state" in prompt
+    assert "Add or correct an ingredient amount" not in prompt
+    assert PROMPT_VERSIONS["video_frames"] == "recipe-video-frames-v4"
     assert "[0.0, 4.5]" in prompt
 
 
@@ -498,6 +503,233 @@ async def test_failed_visual_recovery_preserves_existing_text_draft(monkeypatch)
     )
 
     assert result is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("frames_enabled", [True, False])
+async def test_on_screen_only_amounts_need_frames_and_stay_flagged_without_them(
+    monkeypatch, frames_enabled
+):
+    """Amounts shown only on screen: frames recover them; without frames they stay blank and flagged."""
+
+    from app.recipe_review import assess_recipe_review
+
+    caption = "Red Rice\nIngredients:\nrice\nSimmer the rice in a covered pot for 20 minutes."
+    monkeypatch.setattr(
+        "app.services.extractor.settings.video_frame_extraction_enabled", frames_enabled
+    )
+    for channel in ("get_video_metadata_ytdlp", "fetch_oembed"):
+        monkeypatch.setattr(
+            f"app.services.extractor.video_service.{channel}",
+            AsyncMock(return_value=VideoMetadata(title="Red Rice", description=caption)),
+        )
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.download_audio",
+        AsyncMock(return_value=AudioExtractionResult(success=False, error="music only")),
+    )
+    frames = AsyncMock(return_value=VideoFrameExtractionResult(
+        success=True, frames=[VideoFrame(3.0, "/9j/synthetic")],
+    ))
+    vision = AsyncMock(return_value=ExtractionResult(success=True, recipe=_recipe(quantity="2")))
+    monkeypatch.setattr("app.services.extractor.video_service.extract_video_frames", frames)
+    monkeypatch.setattr("app.services.extractor.llm_service.extract_from_video_frames", vision)
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_recipe",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=_recipe(quantity=None))),
+    )
+
+    result = await RecipeExtractor().extract("https://www.youtube.com/watch?v=on-screen-amounts")
+
+    assert result.success is True
+    rice = result.recipe["components"][0]["ingredients"][0]
+    review = assess_recipe_review(
+        result.recipe,
+        source_type="youtube",
+        extraction_method=result.extraction_method,
+        content_revision=1,
+        source_evidence=result.source_evidence,
+    )
+    flagged = {issue["code"] for issue in review.evidence["assessment"]["issues"]}
+    if frames_enabled:
+        assert (rice["quantity"], rice["unit"]) == ("2", "cups")
+        assert result.extraction_method.endswith("+video-frames")
+        assert "missing_quantity" not in flagged
+        vision.assert_awaited_once()
+    else:
+        assert rice["quantity"] is None and rice["unit"] is None
+        assert result.low_confidence is True
+        assert review.state == "needs_review"
+        assert "missing_quantity" in flagged
+        frames.assert_not_awaited()
+        vision.assert_not_awaited()
+
+
+def _draft(*components: tuple[str, list[tuple[str, str | None, str | None]]]) -> dict:
+    """Build a recipe from (component name, [(ingredient, quantity, unit), ...])."""
+
+    recipe = _recipe()
+    recipe["components"] = [
+        {
+            "name": name,
+            "ingredients": [
+                {"quantity": quantity, "unit": unit, "name": ingredient, "notes": None, "estimatedCost": 0.5}
+                for ingredient, quantity, unit in ingredients
+            ],
+            "steps": [f"Supported {name} step."],
+            "notes": None,
+        }
+        for name, ingredients in components
+    ]
+    recipe["lowConfidence"] = True
+    recipe["confidenceWarning"] = "Verify the amounts."
+    return recipe
+
+
+async def _recover_from_frames(monkeypatch, initial: dict, candidate: dict):
+    monkeypatch.setattr("app.services.extractor.settings.video_frame_extraction_enabled", True)
+    monkeypatch.setattr(
+        "app.services.extractor.video_service.extract_video_frames",
+        AsyncMock(
+            return_value=VideoFrameExtractionResult(
+                success=True,
+                frames=[VideoFrame(2.5, "/9j/synthetic")],
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.extractor.llm_service.extract_from_video_frames",
+        AsyncMock(return_value=ExtractionResult(success=True, recipe=candidate)),
+    )
+    return await RecipeExtractor()._attempt_video_frame_recovery(
+        url="https://www.youtube.com/watch?v=caption-and-overlay",
+        platform="youtube",
+        location="Guam",
+        source_context="VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\nsynthetic caption",
+        initial_recipe=initial,
+        base_method="caption",
+        thumbnail_url=None,
+        has_audio_transcript=False,
+        progress_callback=None,
+        enabled=True,
+    )
+
+
+def _amounts(recipe: dict) -> list[tuple[str, str, str | None, str | None]]:
+    return [
+        (component["name"], ingredient["name"], ingredient["quantity"], ingredient["unit"])
+        for component in recipe["components"]
+        for ingredient in component["ingredients"]
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "text_amount", "frame_amount"),
+    [
+        ("rice", ("2", "cups"), ("3", "cups")),
+        ("garlic", ("2-3", "cloves"), ("3", "cloves")),
+        ("garlic", ("2", "cloves"), ("1", "tbsp")),
+    ],
+)
+async def test_on_screen_text_fills_blank_amounts_but_never_replaces_stated_ones(
+    monkeypatch, name, text_amount, frame_amount
+):
+    """On-screen text is the last source after the caption and spoken audio."""
+
+    result = await _recover_from_frames(
+        monkeypatch,
+        initial=_draft(("Main", [(name, *text_amount), ("salt", None, None)])),
+        candidate=_draft(("Main", [(name, *frame_amount), ("salt", "1", "tsp")])),
+    )
+
+    assert result is not None and result.success
+    assert _amounts(result.recipe) == [("Main", name, *text_amount), ("Main", "salt", "1", "tsp")]
+
+
+@pytest.mark.asyncio
+async def test_restored_amount_drops_the_frame_reads_stale_estimate(monkeypatch):
+    """A stated amount needs no suggestion, and nutrition must not fingerprint a stale one."""
+
+    candidate = _draft(("Main", [("rice", "3", "cups"), ("salt", "1", "tsp")]))
+    candidate["components"][0]["ingredients"][0]["quantityEstimate"] = {
+        "quantity": "3", "unit": "cups", "reason": "Read from the overlay.",
+    }
+
+    result = await _recover_from_frames(
+        monkeypatch,
+        initial=_draft(("Main", [("rice", "2", "cups"), ("salt", None, None)])),
+        candidate=candidate,
+    )
+
+    assert result is not None and result.success
+    rice = result.recipe["components"][0]["ingredients"][0]
+    assert (rice["quantity"], rice["unit"]) == ("2", "cups")
+    assert "quantityEstimate" not in rice
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dipping_from_frames", [("1/4", "cup"), (None, None)])
+async def test_a_name_stated_once_and_blank_once_keeps_each_occurrence_apart(
+    monkeypatch, dipping_from_frames
+):
+    """The marinade's stated amount must not fill or overwrite the dipping sauce's."""
+
+    initial = _draft(
+        ("Marinade", [("soy sauce", "2", "tbsp")]),
+        ("Dipping Sauce", [("soy sauce", None, None)]),
+    )
+    candidate = _draft(
+        ("Marinade", [("soy sauce", "2", "tbsp")]),
+        ("Dipping Sauce", [("soy sauce", *dipping_from_frames)]),
+    )
+
+    result = await _recover_from_frames(monkeypatch, initial=initial, candidate=candidate)
+
+    if dipping_from_frames[0] is None:
+        # Nothing was recovered, so the frame draft is not an improvement.
+        assert result is None
+    else:
+        assert result is not None and result.success
+        assert _amounts(result.recipe) == [
+            ("Marinade", "soy sauce", "2", "tbsp"),
+            ("Dipping Sauce", "soy sauce", "1/4", "cup"),
+        ]
+
+
+@pytest.mark.asyncio
+async def test_unnamed_components_never_anchor_a_repeated_name(monkeypatch):
+    """Two different unnamed parts must not trade a stated amount into a blank one."""
+
+    result = await _recover_from_frames(
+        monkeypatch,
+        initial=_draft(("", [("soy sauce", "2", "tbsp")]), ("Dipping Sauce", [("soy sauce", None, None)])),
+        candidate=_draft(("Marinade", [("soy sauce", "2", "tbsp")]), ("", [("soy sauce", None, None)])),
+    )
+
+    # Nothing was recovered, so the frame draft is not an improvement.
+    assert result is None
+
+
+@pytest.mark.asyncio
+async def test_a_new_component_sharing_a_name_keeps_its_own_amount(monkeypatch):
+    """A glaze found only in the frames keeps its salt; the main salt keeps the caption's."""
+
+    result = await _recover_from_frames(
+        monkeypatch,
+        initial=_draft(("Main", [("rice", "2", "cups"), ("salt", "1", "tsp")])),
+        candidate=_draft(
+            ("Main", [("rice", "2", "cups"), ("salt", "2", "tsp")]),
+            ("Glaze", [("salt", "1/2", "tsp"), ("honey", "2", "tbsp")]),
+        ),
+    )
+
+    assert result is not None and result.success
+    assert _amounts(result.recipe) == [
+        ("Main", "rice", "2", "cups"),
+        ("Main", "salt", "1", "tsp"),
+        ("Glaze", "salt", "1/2", "tsp"),
+        ("Glaze", "honey", "2", "tbsp"),
+    ]
 
 
 @pytest.fixture
