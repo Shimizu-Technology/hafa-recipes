@@ -326,17 +326,6 @@ export default function SignInScreen() {
 
           </>}
 
-          {/* Error Banner */}
-          {errorMessage && (
-            <RNView
-              style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
-              accessibilityRole="alert"
-            >
-              <Ionicons name="alert-circle" size={20} color={colors.error} />
-              <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
-            </RNView>
-          )}
-
           {verification ? (
             <RNView style={styles.form}>
               <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
@@ -371,6 +360,16 @@ export default function SignInScreen() {
                 loading={isLoading}
                 size="lg"
               />
+              {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07). */}
+              {errorMessage && (
+                <RNView
+                  style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
+                  accessibilityRole="alert"
+                >
+                  <Ionicons name="alert-circle" size={20} color={colors.error} />
+                  <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
+                </RNView>
+              )}
               {(verification.selected.strategy === 'email_code' || verification.selected.strategy === 'phone_code') && (
                 <Button
                   title={verification.prepared ? 'Send a new code' : 'Send code'}
@@ -450,6 +449,16 @@ export default function SignInScreen() {
               loading={isLoading}
               size="lg"
             />
+            {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07). */}
+            {errorMessage && (
+              <RNView
+                style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
+                accessibilityRole="alert"
+              >
+                <Ionicons name="alert-circle" size={20} color={colors.error} />
+                <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
+              </RNView>
+            )}
 
             <Link href={'/(auth)/recover-account' as any} asChild>
               <TouchableOpacity
@@ -581,7 +590,6 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     borderRadius: radius.md,
     borderWidth: 0,
-    marginBottom: spacing.lg,
   },
   errorText: {
     flex: 1,

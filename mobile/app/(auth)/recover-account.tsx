@@ -225,19 +225,6 @@ export default function RecoverAccountScreen() {
             </RNView>
           )}
 
-          {errorMessage && (
-            <RNView
-              style={[styles.statusBanner, {
-                backgroundColor: `${colors.error}15`,
-                borderColor: colors.error,
-              }]}
-              accessibilityRole="alert"
-            >
-              <Ionicons name="alert-circle-outline" size={20} color={colors.error} />
-              <Text style={[styles.bannerText, { color: colors.error }]}>{errorMessage}</Text>
-            </RNView>
-          )}
-
           <RNView style={styles.form}>
             {step === 'email' ? (
               <>
@@ -262,6 +249,20 @@ export default function RecoverAccountScreen() {
                   loading={isLoading}
                   size="lg"
                 />
+                {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07). */}
+                {errorMessage && (
+                  <RNView
+                    style={[styles.statusBanner, {
+                      backgroundColor: `${colors.error}15`,
+                      borderColor: colors.error,
+                      marginBottom: 0,
+                    }]}
+                    accessibilityRole="alert"
+                  >
+                    <Ionicons name="alert-circle-outline" size={20} color={colors.error} />
+                    <Text style={[styles.bannerText, { color: colors.error }]}>{errorMessage}</Text>
+                  </RNView>
+                )}
               </>
             ) : (
               <>
@@ -357,6 +358,20 @@ export default function RecoverAccountScreen() {
                   loading={isLoading}
                   size="lg"
                 />
+                {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07). */}
+                {errorMessage && (
+                  <RNView
+                    style={[styles.statusBanner, {
+                      backgroundColor: `${colors.error}15`,
+                      borderColor: colors.error,
+                      marginBottom: 0,
+                    }]}
+                    accessibilityRole="alert"
+                  >
+                    <Ionicons name="alert-circle-outline" size={20} color={colors.error} />
+                    <Text style={[styles.bannerText, { color: colors.error }]}>{errorMessage}</Text>
+                  </RNView>
+                )}
                 <Button
                   title={resendSeconds > 0 ? `Send another code in ${resendSeconds}s` : 'Send another code'}
                   onPress={() => void handleSendCode()}

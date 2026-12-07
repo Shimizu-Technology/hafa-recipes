@@ -291,14 +291,6 @@ export default function SignUpScreen() {
             </Text>
           </RNView>
 
-          {/* Error Banner */}
-          {errorMessage && (
-            <RNView style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}>
-              <Ionicons name="alert-circle" size={20} color={colors.error} />
-              <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
-            </RNView>
-          )}
-
           <RNView style={styles.form}>
             <RNView style={styles.inputGroup}>
               <Text style={[styles.label, { color: colors.textSecondary }]}>Verification Code</Text>
@@ -321,6 +313,13 @@ export default function SignUpScreen() {
               loading={isLoading}
               size="lg"
             />
+            {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07). */}
+            {errorMessage && (
+              <RNView style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}>
+                <Ionicons name="alert-circle" size={20} color={colors.error} />
+                <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
+              </RNView>
+            )}
           </RNView>
         </ScrollView>
       </View>
@@ -398,14 +397,6 @@ export default function SignUpScreen() {
             <RNView style={[styles.dividerLine, { backgroundColor: colors.hairline }]} />
           </RNView>
 
-          {/* Error Banner */}
-          {errorMessage && (
-            <RNView style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}>
-              <Ionicons name="alert-circle" size={20} color={colors.error} />
-              <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
-            </RNView>
-          )}
-
           {/* Email Form */}
           <RNView style={styles.form}>
             <RNView style={styles.inputGroup}>
@@ -481,6 +472,13 @@ export default function SignUpScreen() {
               loading={isLoading}
               size="lg"
             />
+            {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07). */}
+            {errorMessage && (
+              <RNView style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}>
+                <Ionicons name="alert-circle" size={20} color={colors.error} />
+                <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
+              </RNView>
+            )}
           </RNView>
 
           {/* Sign In Link */}
@@ -592,7 +590,6 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     borderRadius: radius.md,
     borderWidth: 0,
-    marginBottom: spacing.lg,
   },
   errorText: {
     flex: 1,

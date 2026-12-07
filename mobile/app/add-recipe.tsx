@@ -930,7 +930,11 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: spacing.lg,
   },
+  // A fixed height, so the spinner that replaces the label while saving doesn't shrink the bar (UI-07).
   saveButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: spacing.sm,
   },
   saveButtonText: {

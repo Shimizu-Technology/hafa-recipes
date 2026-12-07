@@ -702,6 +702,24 @@ describe('GroceryScreen shopping views', () => {
       await act(async () => renderer.unmount());
     }
   });
+  it('holds the sync line open before a check-off queues offline, so rows do not move (UI-07)', async () => {
+    mocks.queued = false;
+    mocks.groceryState.freshness = 'confirmed';
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice' }), item({ id: 'eggs', name: 'Eggs' })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const slot = () => renderer.container.queryAll((node) => node.props.testID === 'grocery-sync-status' && typeof node.type === 'string');
+    try {
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      expect(slot()).toHaveLength(1);
+      expect(slot()[0].props.style).toMatchObject({ minHeight: 18, marginBottom: 8 });
+      expect(renderedText(renderer)).not.toContain('waiting to sync');
+      mocks.queued = true;
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      expect(slot()).toHaveLength(1);
+      expect(renderedText(renderer)).toContain('Saved on this device · waiting to sync');
+    } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
+  });
+
   it.each([
     [undefined, 'checking', undefined, 'Checking sync status'],
     [false, 'offline', undefined, 'Offline · showing this device’s list'],

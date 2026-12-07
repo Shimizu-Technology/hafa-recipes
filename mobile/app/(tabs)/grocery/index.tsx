@@ -800,6 +800,11 @@ function GroceryScreenContent() {
     else setOverflowActions(options);
   };
 
+  const syncStatus = addPendingSync || hasQueuedChanges ? 'Saved on this device · waiting to sync'
+    : hasQueuedChanges === undefined || freshness === 'checking' ? 'Checking sync status…'
+      : freshness === 'offline' ? 'Offline · showing this device’s list'
+        : freshness === 'stale' || isRefetchError ? 'Couldn’t refresh · showing this device’s list' : '';
+
   // Build subtitle text
   const getSubtitleText = () => {
     const itemCount = countData?.unchecked ?? 0;
@@ -839,9 +844,11 @@ function GroceryScreenContent() {
         {Platform.OS === 'web' && <TextInput accessibilityLabel="Search grocery list" placeholder="Search grocery list" placeholderTextColor={colors.textSecondary}
           value={searchQuery} onChangeText={setSearchQuery} style={{ minHeight: 44, padding: 12, borderRadius: 10, marginBottom: 8, backgroundColor: colors.surface2, color: colors.text }} />}
 
-        {(addPendingSync || hasQueuedChanges || hasQueuedChanges === undefined || freshness === 'checking' || freshness === 'offline' || freshness === 'stale' || isRefetchError) && <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18, marginBottom: 8 }}>
-          {addPendingSync || hasQueuedChanges ? 'Saved on this device · waiting to sync' : hasQueuedChanges === undefined || freshness === 'checking' ? 'Checking sync status…' : freshness === 'offline' ? 'Offline · showing this device’s list' : 'Couldn’t refresh · showing this device’s list'}
-        </Text>}
+        {/* The sync line keeps its row when empty, so a check-off that queues offline doesn't push the list down (UI-07). */}
+        <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
+          style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18, minHeight: 18, marginBottom: 8 }}>
+          {syncStatus}
+        </Text>
 
         {/* Focus the shopping view while keeping completed items close by. */}
         <RNView style={[styles.viewRow, stackToolbar && styles.viewRowStacked]}>

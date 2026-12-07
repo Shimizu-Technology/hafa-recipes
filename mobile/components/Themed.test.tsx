@@ -30,6 +30,19 @@ describe('shared controls', () => {
     await act(async () => r.unmount());
   });
 
+  it('keeps the chip border and label weight when selected, so it never changes size (UI-07)', async () => {
+    const r = createRoot();
+    const shape = () => ({ box: r.container.queryAll(n => n.type === 'View')[0].props.style[0], label: Object.assign({}, ...r.container.queryAll(n => n.type === 'Text')[0].props.style) });
+    await act(async () => r.render(<Chip label="Dinner" selected={false} onPress={vi.fn()} />));
+    const before = shape();
+    await act(async () => r.render(<Chip label="Dinner" selected onPress={vi.fn()} />));
+    const after = shape();
+    expect(after.box.borderWidth).toBe(before.box.borderWidth);
+    expect(after.box.paddingHorizontal).toBe(before.box.paddingHorizontal);
+    expect(after.label.fontWeight).toBe(before.label.fontWeight);
+    await act(async () => r.unmount());
+  });
+
   it('keeps short chips and small buttons at least 44pt in both dimensions', async () => {
     const r = createRoot();
     await act(async () => r.render(<><Chip label="A" size="sm" onPress={vi.fn()} /><Button title="+" size="sm" onPress={vi.fn()} /></>));

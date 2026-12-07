@@ -240,6 +240,24 @@ describe('SignInScreen', () => {
     } finally { await act(async () => renderer.unmount()); }
   });
 
+  it('shows a failed password sign-in below Sign In, so the button stays put for a retry (UI-07)', async () => {
+    clerkMocks.create.mockRejectedValue(new Error('wrong password'));
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(SignInScreen)));
+      const inputs = renderer.container.queryAll((node) => node.type === 'Input');
+      await act(async () => {
+        inputs[0].props.onChangeText('existing@example.test');
+        inputs[1].props.onChangeText('wrong-password');
+      });
+      await press(renderer, 'Sign In');
+      const order = renderer.container.queryAll((node) => (node.type === 'Button' && node.props.title === 'Sign In') ||
+        (node.type === 'NativeView' && node.props.accessibilityRole === 'alert') || node.type === 'Input')
+        .map((node) => node.type === 'Button' ? 'submit' : node.type === 'Input' ? 'field' : 'error');
+      expect(order).toEqual(['field', 'field', 'submit', 'error']);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
   it('lets a failed initial delivery be retried', async () => {
     clerkMocks.prepareSecondFactor.mockRejectedValueOnce(new Error('offline'));
     const renderer = await renderPasswordSignIn({ status: 'needs_second_factor', supportedSecondFactors: [emailFactor] });

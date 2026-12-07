@@ -59,3 +59,17 @@ it('extends the 40pt filter button and search launcher to 44pt inside their padd
     }
   } finally { await act(async () => r.unmount()); }
 });
+
+it('keeps a chip the same size when it is selected (UI-07)', async () => {
+  const r = createRoot();
+  const box = () => flat(r.container.queryAll(n => n.type === 'Pressable')[0].queryAll(n => n.type === 'View')[0].props.style);
+  try {
+    await act(async () => r.render(<Chip label="Under 30 min" icon="flash-outline" selected={false} onPress={vi.fn()} />));
+    const before = box();
+    await act(async () => r.render(<Chip label="Under 30 min" icon="flash-outline" selected onPress={vi.fn()} />));
+    const after = box();
+    expect(before.borderWidth).toBe(1);
+    expect(after.borderWidth).toBe(before.borderWidth);
+    expect(after.paddingHorizontal).toBe(before.paddingHorizontal);
+  } finally { await act(async () => r.unmount()); }
+});

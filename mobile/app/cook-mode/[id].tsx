@@ -763,6 +763,18 @@ function CookModeScreenContent({ generation }: { generation: string }) {
 
   const progress = ((currentStepIndex + 1) / steps.length) * 100;
 
+  // Sits above Back and Next, which stay pinned to the bottom when it appears after a timer starts (UI-07).
+  const alertsRow = (!showIngredients || activeTimers.size > 0) && (hasPermission === false || hasAlertFailure) && (
+    <RNView style={{ paddingHorizontal: 16, paddingBottom: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+      <Text style={{ color: cook.textMuted, fontSize: 13, lineHeight: 18 }} accessibilityLiveRegion="polite">Alerts are off outside the app ·</Text>
+      {hasPermission !== true ? <TouchableOpacity onPress={() => { void Linking.openSettings().catch(() => Alert.alert('Could not open Settings', 'Open your device Settings to allow notifications for Håfa Recipes.')); }} accessibilityRole="button" accessibilityLabel="Open notification settings" style={{ minHeight: 44, justifyContent: 'center' }}>
+        <Text style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Open Settings</Text>
+      </TouchableOpacity> : <TouchableOpacity onPress={() => { void retryFailedAlerts(); }} accessibilityRole="button" accessibilityLabel="Retry alert" style={{ minHeight: 44, justifyContent: 'center' }}>
+        <Text style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Retry alert</Text>
+      </TouchableOpacity>}
+    </RNView>
+  );
+
   return (
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: true, title: recipe?.extracted.title || 'Cook', headerShadowVisible: false,
@@ -783,7 +795,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
           {`${displayedServings} ${displayedServings === 1 ? 'serving' : 'servings'}${isScaled ? ' (scaled)' : ''}`}
         </Text>}
         <CookIngredientsList ingredients={allIngredients} components={recipe.extracted.components} scaleFactor={scaleFactor} isScaled={isScaled}
-        warningColor={colors.warning} scaleFontSize={scaleFontSize} /></> : <>
+        warningColor={colors.warning} scaleFontSize={scaleFontSize} />{alertsRow}</> : <>
       {/* Step Counter & Progress */}
       <RNView style={[styles.progressSection, largeText && { paddingBottom: 4 }]}>
         <Text style={[styles.stepCounter, largeText && { marginBottom: 4 }]}>
@@ -927,6 +939,7 @@ function CookModeScreenContent({ generation }: { generation: string }) {
         </ScrollView>
       </Animated.View>
 
+      {alertsRow}
       {/* Navigation */}
       <RNView style={[styles.navigation, largeText && { gap: 8, paddingTop: 4 }, { paddingBottom: insets.bottom + spacing.sm }]}>
         <TouchableOpacity
@@ -977,17 +990,6 @@ function CookModeScreenContent({ generation }: { generation: string }) {
       </RNView>
 
       </>}
-
-            {(!showIngredients || activeTimers.size > 0) && (hasPermission === false || hasAlertFailure) && (
-              <RNView style={{ paddingHorizontal: 16, paddingBottom: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-                <Text style={{ color: cook.textMuted, fontSize: 13, lineHeight: 18 }} accessibilityLiveRegion="polite">Alerts are off outside the app ·</Text>
-                {hasPermission !== true ? <TouchableOpacity onPress={() => { void Linking.openSettings().catch(() => Alert.alert('Could not open Settings', 'Open your device Settings to allow notifications for Håfa Recipes.')); }} accessibilityRole="button" accessibilityLabel="Open notification settings" style={{ minHeight: 44, justifyContent: 'center' }}>
-                  <Text style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Open Settings</Text>
-                </TouchableOpacity> : <TouchableOpacity onPress={() => { void retryFailedAlerts(); }} accessibilityRole="button" accessibilityLabel="Retry alert" style={{ minHeight: 44, justifyContent: 'center' }}>
-                  <Text style={{ color: cook.actionText, fontSize: 13, lineHeight: 18 }}>Retry alert</Text>
-                </TouchableOpacity>}
-              </RNView>
-            )}
 
       {/* Completion Modal */}
       <Modal
@@ -1488,9 +1490,12 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
   navButtonTextDisabled: {
     color: cook.textMuted,
   },
+  // Room for all five dots from step 1, so Back and Next keep their width as the dots fill in (UI-07).
   stepDots: {
     flexDirection: 'row',
+    justifyContent: 'center',
     gap: 4,
+    width: 5 * 8 + 4 * 4,
     marginHorizontal: 12,
   },
   stepDot: {
