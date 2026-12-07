@@ -120,7 +120,8 @@ function RunningCard({ feed, timeZone, onSwitch, onDone }: { feed: RunningFeed; 
     // Mid-sentence, "Yesterday 9:29 PM" reads as "yesterday 9:29 PM".
     began = friendlyTime(feed.started_at, now, timeZone).replace(/^(Yesterday|Today)\b/, (word) => word.toLowerCase()),
     opens = { accessibilityRole: "button" as const, accessibilityHint: "Opens this feed", onPress: () => router.push({ pathname: "/record/[id]", params: { id: feed.record.id } }) },
-    eyebrow = (text: string) => <Text key={`e:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>,
+    // One line: each Switch adds a side to it, and a second line would push Switch down under her thumb. The feed has them all.
+    eyebrow = (text: string) => <Text key={`e:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} numberOfLines={1} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>,
     switchSide = <Option label="Switch" detail={`to ${word[other(side)]}`} spoken={`Switch to ${word[other(side)]}`} height={quickTarget} onPress={onSwitch} />;
   // Another feed's card starts closed.
   useEffect(() => setEnding(null), [feed.record.id]);

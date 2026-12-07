@@ -1814,6 +1814,20 @@ describe("a Switch never pushes down the card it was tapped on (UI-07)", () => {
     expect(order(area()).slice(0, card())).toEqual(above);
     expect(before(order(area()), /^Feeding, right side/, /^Undo Switched to Right/)).toBe(true);
   });
+  it("keeps the sides so far to one line on the card, so a second Switch can't grow it and push Switch down", async () => {
+    scope.fontScale = 2;
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    for (const [minute, side] of [[1, "Right"], [2, "Left"], [3, "Right"]] as const) {
+      vi.setSystemTime(start.getTime() + minute * 60_000);
+      await press(`Switch to ${side}`);
+    }
+    const eyebrow = renderer!.root.findAll((n) => String(n.type) === "Text" && /^Feeding · /.test(String([n.props.children].flat().join(""))));
+    expect(eyebrow).toHaveLength(1);
+    expect(eyebrow[0].props.numberOfLines).toBe(1);
+  });
   it("docked at the bottom at everyday sizes, what saved stays over the card, which the footer anchors", async () => {
     scope.thumbReach = true; scope.fontScale = 1;
     setup();
