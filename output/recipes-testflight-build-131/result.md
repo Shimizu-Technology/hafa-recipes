@@ -49,3 +49,24 @@ No simulator or device check of the build (none needed for this job); the spacin
 ## Teardown
 
 Evidence kept outside Git at `~/.local/state/verify/recipes/release-b131-2026-12-07/` (`eas-build.log`, `ship.log`, `load-wait.log`, `load-at-start.log`, `what-to-test.txt`). The IPA and its extracted copy were deleted. No ASC key file or `hafa-asc-*` directory remains. No simulators, servers or other processes were started.
+
+## Amended What to Test (Dec 7)
+
+Why it changed: CodeRabbit on this record (PR #975) pointed out that the original text ended with "Everything from build 130 is unchanged," which is wrong. Build 131 (from `494dd496`) also carries two mobile changes made after build 130 (`8fd2a6bcb`), not just the #968 spacing work:
+
+- #963: amount suggestions from the linked recipe page on TikTok/Reel imports, shown in Check details and the editor, applied only by tapping **Use this amount** (tap again to undo; never filled in automatically).
+- #967: edge cases for the above (no suggestion on a duplicated ingredient name; moving a blank ingredient to another part hides its suggestion), plus Check details fixes: "No unit" on its own counts as a change, and a unit correction is kept and can be saved after the amount is erased.
+
+The spacing paragraph is unchanged. The last paragraph was replaced with two paragraphs about #963 and #967. The text is plain (no `**`) because TestFlight does not render Markdown. Nothing else about the build, its processing state or its tester group was touched.
+
+Set through `betaBuildLocalizations` (`en-US`, the only locale) on build id `e9ad1207-e9f8-4fe3-96d8-b8b2ea30c4f7` (3.2.1 (131), `VALID`), using the same EAS-managed App Store Connect API key as the upload (`[Expo] EAS Submit 2fIHW5bJQY`, ADMIN) in an ephemeral `0600` file in a `0700` temp directory, deleted in a `finally` ("key dir removed: true"). Never printed. The text read back before the change matched the original record exactly. New text, read back from ASC after the change (matches what was sent, 918 characters):
+
+```
+Even spacing under every header. Library's Recipes/Collections switch, Discover's search bar and Grocery's add field no longer sit right against the header: every tab now starts a small, even gap below it. On Grocery, the add field, the toolbar and the item count are evenly spaced, and "Collapse all" is easier to tap. With very large text it moves onto its own line instead of squeezing the count.
+
+Amount suggestions from the linked recipe page. When a TikTok or Reel import leaves an amount blank and the caption links a recipe page, Check details and the editor can show a suggestion like "From cookingsite.example · 3 cups". Tap Use this amount to fill that one amount, and tap again to undo. Nothing fills in on its own. Try a video whose caption links a recipe site.
+
+Check details fixes. Pressing "No unit" by itself now counts as a change, and a unit correction you make is kept even if you erase the amount.
+```
+
+Evidence outside Git: `what-to-test-amended.txt` and `what-to-test-amended-readback.txt` in `~/.local/state/verify/recipes/release-b131-2026-12-07/`. No other ASC, EAS or App Store changes; no simulators started.
