@@ -29,6 +29,7 @@ import { ensureAiConsent } from "../lib/ai-consent";
 import { staysWithBaby } from "../lib/well-visits";
 import { dataFrom, formFrom, logTitle, moreKinds, type LogForm } from "../lib/more-logs";
 import { trackerFor, type Tracker } from "../lib/trackers";
+import { isConcern } from "../lib/concerns";
 import { LogFields } from "../components/log-fields";
 import { ComposerOpening, JournalComposer } from "../components/journal-composer";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
@@ -57,7 +58,9 @@ function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): Edit
               ? { topics: [], status: "saved" }
               : kind === "collection"
                 ? { record_ids: [] }
-                : {},
+                : kind === "journal"
+                  ? prefill
+                  : {},
   };
 }
 /** An untitled question is listed by its first words. A journal entry has no title stored, and a source's placeholder stays for a processed title. */
@@ -65,11 +68,11 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
-    slot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.kind ?? "journal"));
+    slot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? "concern" : params.kind ?? "journal"));
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -131,7 +134,7 @@ export default function Edit() {
           if (space) d = { ...d, space_id: space, ...(spaceGen !== undefined ? { generation: spaceGen } : {}), shared: space !== boot.personal_space_id };
         }
         d ??= kind === "event" ? newEvent(Crypto.randomUUID(), child, params.day ?? dayKey(profileToday(new Date(), timezone)), timezone)
-          : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : {});
+          : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : {});
         // The page won't say the same words twice. That's all this does: what's stored stays, and goes back as it was unless she types a title.
         if (d.kind === "journal") {
           const row = b.records.find((r) => r.id === d!.id);
@@ -586,7 +589,7 @@ export default function Edit() {
     />;
     const choice = choiceFor(b.state.bootstrap, draft), row = b.records.find((r) => r.id === draft.id), babies = b.state.bootstrap!.children,
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(b.state.bootstrap!, draft, row)) : undefined;
-    return <JournalComposer draft={draft} change={change} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
+    return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
       status={[forBaby && babyLabel(forBaby, b.state.bootstrap), choice ? (choice.shared ? "Shared" : "Just me") : visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
@@ -930,13 +933,13 @@ export default function Edit() {
       {["feeding", "sleep", "diaper"].includes(draft.kind) && (
         <Button
           secondary
-          title={showDetails ? "Hide optional notes" : "Add a label or note"}
+          title={showDetails ? "Hide optional notes" : draft.kind === "diaper" ? "Add a photo, label or note" : "Add a label or note"}
           onPress={() => setShowDetails(!showDetails)}
         />
       )}
       {!writing && draft.kind !== "collection" && notesField}
-      {(["source", "question"].includes(draft.kind)) && (!writing || showDetails) && (
-        <Section title="Photos & documents">
+      {(["source", "question"].includes(draft.kind) || draft.kind === "diaper") && (!writing || showDetails) && (draft.kind !== "diaper" || showDetails) && (
+        <Section title={draft.kind === "diaper" ? "Photos" : "Photos & documents"}>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <Button secondary title="Photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
             <Button secondary title="Camera" icon="camera-outline" onPress={() => void choose("camera")} />

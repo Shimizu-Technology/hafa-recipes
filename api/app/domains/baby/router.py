@@ -236,8 +236,8 @@ async def record_reply(db, row, access):
 SOURCE_ADDITIONS = ("relevance", "suggested_category", "just_me", "user_text", "legacy_saved_text")
 PATCH_ADDITIONS = {
     "event": ("medical_visit", "just_me", "provider_default_at", "provider_default", "paste_origin", "clinician_age", "doctor", "due_date_snapshot", "results", "result_status", "follow_up"),
-    "diaper": ("color", *DIAPER_TEXTURE_FIELDS),
-    "journal": ("event_id", "just_me", "paste_origin"),
+    "diaper": ("color", *DIAPER_TEXTURE_FIELDS, "attachment_ids"),
+    "journal": ("event_id", "just_me", "paste_origin", "concern"),
     "collection": ("just_me",),
     "question": ("event_id",),
 }

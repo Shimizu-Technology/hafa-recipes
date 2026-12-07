@@ -15,6 +15,7 @@ import { useBaby } from "@/lib/context";
 import { Text, View } from "react-native";
 import { Row, fonts, useColors, type IconName } from "./ui";
 import { SavedPostRow } from "./saved-post-row";
+import { concernLabel, isConcern, photoWords } from "../lib/concerns";
 export const kindIcon: Record<Kind, IconName> = {
   source: "bookmark-outline",
   journal: "book-outline",
@@ -35,7 +36,7 @@ export const kindIcon: Record<Kind, IconName> = {
   event: "calendar-outline",
 };
 /** Its tracker's icon. A shot has none, and keeps the medical cross. */
-export const recordIcon = (record: Pick<BabyRecord, "kind" | "data">): IconName => (record.kind === "custom" && trackerFor(record)?.icon) || kindIcon[record.kind];
+export const recordIcon = (record: Pick<BabyRecord, "kind" | "data">): IconName => (record.kind === "custom" && trackerFor(record)?.icon) || (isConcern(record) ? "medical-outline" : kindIcon[record.kind]);
 /** Journal entries and doctor questions lead with their date, not the same glyph on every row. Decorative: the row says the time. */
 export function DateBlock({ iso }: { iso: string }) {
   const c = useColors(), date = new Date(iso);
@@ -68,8 +69,10 @@ export function RecordRow({ record, pending = false, now }: { record: BabyRecord
     dated ? record.data.label ?? kindWord(record.kind)
       : quick ? label
       : tracker ? (summaryHoldsTitle(record.kind, record.title, summary) || record.title === title ? "" : record.title)
+      : isConcern(record) ? concernLabel
       : record.data.provenance === "clinician_instruction" ? "Clinician instruction" : preview ? "" : kindWord(record.kind),
     preview,
+    photoWords(record),
     !tracker || quick ? "" : record.kind === "contraction" ? contractionDetail(record, now) : record.kind === "kick_session" ? kickDetail(record, now) : record.body.trim().split("\n")[0],
     dated ? keyDate(recordDay(record.occurred_at, bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }) : record.kind === "journal" || record.kind === "question" ? timeBesideDate(record.occurred_at, now, clock) : friendlyTime(record.occurred_at, now, clock),
     whoseLog(record),

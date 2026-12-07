@@ -11,6 +11,7 @@ import { addDays, clockIn, dayRange, keyDate, recordDay } from "./tracker";
 import { moreKinds, trackerFor } from "./trackers";
 import { noTitle } from "./journal-title";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
+import { concernLabel, isConcern, photoCount, photosInApp } from "./concerns";
 
 /** A page holds a month of daily rows and still has room for the rest. */
 export const summaryMaxDays = 31;
@@ -40,9 +41,11 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     isNote = (row: BabyRecord) => trackerFor(row)?.id === "note";
   return {
     questions: all.filter((row) => row.kind === "question" && ((eventId ? row.data.event_id === eventId : forBaby(row) || !!visitId && row.data.event_id === visitId) || !!visitDay && !!row.data.just_me && forBaby(row) && recordDay(row.occurred_at, timezone) === visitDay)).sort(newest),
-    // A log with no baby isn't this baby's, unlike a general note.
-    logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && inRange(row) && (!!row.body.trim() || otherTextureNote(row))).sort(newest),
-    journal: all.filter((row) => row.kind === "journal" && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
+    // A log with no baby isn't this baby's, unlike a general note. A diaper with photos is worth a line too.
+    logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "diaper" && photoCount(row) > 0))).sort(newest),
+    // What she noticed about this baby in these dates, each a line of text.
+    concerns: all.filter((row) => isConcern(row) && forBaby(row) && inRange(row)).sort(newest),
+    journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
     logs: all.filter((row) => !!childId && row.child_id === childId && moreKinds.includes(row.kind) && !isNote(row) && inRange(row)).sort(newest),
     her: all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),
@@ -169,6 +172,8 @@ export interface SummaryPage {
   questions: BabyRecord[];
   /** Journal entries the writer picked, then notes on care logs. A page short of room loses from the end. Nothing private gets here without a tick. */
   notes: BabyRecord[];
+  /** Health concerns: text and a date. A photo is only ever "Photos in the app"; no image goes on the page. */
+  concerns?: BabyRecord[];
   /** This baby's medicine, temperature, growth, pumping, shots and her own custom logs. */
   logs?: BabyRecord[];
   /** What she keeps about herself, as she typed it. After the birth the page is the baby's, so only if she's chosen to add it. */
@@ -201,8 +206,19 @@ function noteLine(row: BabyRecord, timezone: string, letters: number, prepared: 
     when = time(row.occurred_at) > prepared.getTime() ? `For ${shortDay(recordDay(row.occurred_at, timezone))}` : `${shortDay(recordDay(row.occurred_at, timezone))}, ${clockIn(new Date(row.occurred_at), timezone)}`,
     colour = row.kind === "diaper" && row.data.color ? ` (colour: ${escape(row.data.color)})` : "",
     texture = row.kind === "diaper" ? diaperTexture(row.data) : "",
-    from = row.data.provenance === "clinician_instruction" ? " <i>Clinician instruction, labelled by the parent.</i>" : "";
-  return `<li><b>${escape(when)}${title ? `, ${escape(title)}` : ""}${colour}${texture ? ` · ${escape(texture)}` : ""}.</b>${body ? ` ${escape(body)}` : ""}${from}</li>`;
+    from = row.data.provenance === "clinician_instruction" ? " <i>Clinician instruction, labelled by the parent.</i>" : "",
+    photos = photoCount(row) ? ` ${photosInApp}` : "";
+  return `<li><b>${escape(when)}${title ? `, ${escape(title)}` : ""}${colour}${texture ? ` · ${escape(texture)}` : ""}.</b>${body ? ` ${escape(body)}` : ""}${from}${photos}</li>`;
+}
+/** What a concern goes by: what she noticed, or else its kind. */
+export const concernTitle = (row: Pick<BabyRecord, "title" | "body">) => {
+  const title = summaryWords(row).title.trim();
+  return title && title !== noTitle ? title : concernLabel;
+};
+/** A concern as a dated line of text. Its photos stay in the app. */
+function concernLine(row: BabyRecord, timezone: string, letters: number) {
+  const title = repeatsTitle(row) || row.title.trim() === noTitle ? "" : row.title.trim(), body = clipped(row.body, letters);
+  return `<li><b>${escape(loggedAt(row, timezone))}, ${escape(title || concernLabel)}.</b>${body ? ` ${escape(body)}` : ""}${photoCount(row) ? ` ${photosInApp}` : ""}</li>`;
 }
 /** The question, then her notes on it. A title that ends in its own punctuation needs no colon. */
 function questionLine(row: BabyRecord, letters: number, children: SummaryPage["children"]) {
@@ -284,7 +300,7 @@ export function newbornReferenceShown(child: Pick<Child, "birth_date"> | null | 
 const newbornReference = () => `<p class="small">${escape(newbornReferenceLine)} Source: ${escape(newbornReferenceSource)}, ${escape(newbornReferenceUrl.replace(/^https:\/\//, ""))}.</p>`;
 
 /** One page, in black on white so it survives a photocopier. No colour, no images, no links out, and every word escaped. */
-export function summaryHtml({ stats, child, timezone, prepared, visitTitle, children, questions, notes, logs = [], her = [], atBirth }: SummaryPage, level = 0) {
+export function summaryHtml({ stats, child, timezone, prepared, visitTitle, children, questions, notes, concerns = [], logs = [], her = [], atBirth }: SummaryPage, level = 0) {
   const limit = levels[Math.min(level, lastSummaryLevel)], first = stats?.days[0]?.date, last = stats?.days[stats.days.length - 1]?.date,
     // A month of rows takes the space notes would, so its table gets tighter before any note is cut short.
     tight = !!stats && stats.days.filter(logged).length > 14, what = stats ? "care summary" : "questions and notes",
@@ -307,6 +323,7 @@ ${stats ? `<h2>Totals</h2>${totals(stats) || "<p>Nothing logged in these days.</
 ${logSections(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone) : [])}
 ${listSection(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters))}
 ${listSection("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`)}
+${listSection("Health concerns", concerns, limit.notes, (row) => concernLine(row, timezone, limit.letters))}
 ${listSection("Notes", notes, limit.notes, (row) => noteLine(row, timezone, limit.letters, prepared))}
 <p class="foot">Kept by the family in Håfa Baby. Personal records selected by the account owner. This is not a medical assessment.</p>
 </body></html>`;

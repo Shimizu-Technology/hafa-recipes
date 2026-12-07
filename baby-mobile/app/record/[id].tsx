@@ -34,6 +34,7 @@ import { ApiError } from "../../lib/api";
 import { useOpenJournal } from "../../lib/use-open-journal";
 import { DeleteQuestions, RecordMenu } from "../../components/record-menu";
 import { AskButton } from "../../components/detail-chrome";
+import { concernLabel, isConcern, photoCount } from "../../lib/concerns";
 export default function RecordDetail() {
   const { id } = useLocalSearchParams<{ id: string }>(),
     b = useBaby(),
@@ -177,7 +178,7 @@ export default function RecordDetail() {
   return (
     <Screen
       // A saved post's own title is its heading, so the bar just says back and ⋯.
-      title={source ? "" : data.label ?? kindName[record.kind]}
+      title={source ? "" : data.label ?? (isConcern(record) ? concernLabel : kindName[record.kind])}
       back
       numericSubtitle
       subtitle={source ? undefined : (dateOnly ? keyDate(recordDay(record.occurred_at, b.state.bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
@@ -237,6 +238,9 @@ export default function RecordDetail() {
           <Copy kind="heading">{careSummary("diaper", data, record.occurred_at)}</Copy>
         </Card>
       )}
+      {/* After the log, never in its way: a photo to show the doctor goes on from here or from Edit. */}
+      {record.kind === "diaper" && !record.cache_partial && <Button secondary icon="camera-outline" title={photoCount(record) ? "Add or remove photos" : "Add a photo"}
+        onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })} />}
       {record.kind === "contraction" && (() => {
         const now = new Date(),
           seconds = lasted(record),

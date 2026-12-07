@@ -99,3 +99,15 @@ it("never lists a journal entry's words twice, and shows what's under a title sh
   expect((await detail(row("journal", {}, "First day felt good", "First day felt good\nThen home"))).detail).toMatch(/^Then home · \d/);
   expect((await detail(row("journal", { provenance: "clinician_instruction" }, "What my doctor told me", "Rest"))).detail).toMatch(/^Clinician instruction · Rest · \d/);
 });
+it("#977: marks a diaper or concern with its photos, and leaves other rows as they were", async () => {
+  const photo = "11111111-2222-3333-4444-555555555555";
+  expect((await shown(row("diaper", { type: "dirty", attachment_ids: [photo] }, "Diaper"))).detail).toContain("1 photo");
+  await act(async () => renderer!.unmount());
+  expect((await shown(row("diaper", { type: "dirty" }, "Diaper"))).detail).not.toContain("photo");
+  await act(async () => renderer!.unmount());
+  const concern = await shown(row("journal", { concern: true, attachment_ids: [photo, photo + "0"] }, "Looks yellow", "Eyes and chest"));
+  expect(concern.title).toBe("Looks yellow");
+  expect(concern.detail).toMatch(/^Health concern · .*2 photos/);
+  await act(async () => renderer!.unmount());
+  expect((await shown(row("journal", { attachment_ids: [photo] }, "A walk", "In the park"))).detail).not.toContain("photo");
+});

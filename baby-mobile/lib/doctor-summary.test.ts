@@ -389,3 +389,35 @@ it("does not present a future private journal's visit time as the time it was wr
   const future = row("private", "journal", "2026-12-15T09:00:00Z", "Kept question", { data: { just_me: true } });
   expect(summaryHtml(page({ notes: [future] }))).not.toContain("7:00");
 });
+
+describe("health concerns and photos (#977)", () => {
+  const photo = "11111111-2222-3333-4444-555555555555";
+  const yellow = row("c1", "journal", "2026-11-03T05:30:00.000Z", "Eyes and chest", { title: "Looks yellow", data: { concern: true, attachment_ids: [photo] } }),
+    rash = row("c2", "journal", "2026-11-04T01:00:00.000Z", "Small red dots on her cheek", { title: "Journal entry", data: { concern: true } }),
+    photoOnly = row("c3", "journal", "2026-11-04T02:00:00.000Z", "", { title: "Journal entry", data: { concern: true, attachment_ids: [photo] } }),
+    diary = row("j", "journal", "2026-11-03T06:00:00.000Z", "A quiet day"),
+    poo = row("d", "diaper", "2026-11-03T07:00:00.000Z", "", { data: { type: "dirty", color: "yellow", attachment_ids: [photo] } }),
+    plain = row("p", "diaper", "2026-11-03T08:00:00.000Z", "", { data: { type: "wet" } });
+  it("gathers this baby's concerns on their own, apart from the journal she ticks", () => {
+    const entries = localEntries({ ...emptyState(), records: [yellow, rash, photoOnly, diary, poo, plain, row("x", "journal", "2026-11-03T05:00:00.000Z", "Hers", { child_id: "sister", data: { concern: true } })] },
+      "baby", "2026-11-03", "2026-11-05", "Pacific/Guam");
+    expect(entries.concerns.map((item) => item.id)).toEqual(["c3", "c2", "c1"]);
+    expect(entries.journal.map((item) => item.id)).toEqual(["j"]);
+    // A diaper with a photo is worth a line even with no note. One without stays a count in the totals.
+    expect(entries.logNotes.map((item) => item.id)).toEqual(["d"]);
+  });
+  it("lists each concern as a dated line of text, says where its photos are, and carries no image", () => {
+    const html = summaryHtml(page({ concerns: [yellow, rash, photoOnly], notes: [poo] }));
+    expect(html).toContain("<h2>Health concerns</h2>");
+    expect(html).toContain("<li><b>Tue, Nov 3, 3:30 PM, Looks yellow.</b> Eyes and chest Photos in the app.</li>");
+    expect(html).toContain("<li><b>Wed, Nov 4, 11:00 AM, Health concern.</b> Small red dots on her cheek</li>");
+    expect(html).toContain("<li><b>Wed, Nov 4, 12:00 PM, Health concern.</b> Photos in the app.</li>");
+    expect(html).toMatch(/Diaper \(colour: yellow\)\.<\/b> Photos in the app\./);
+    expect(html).not.toMatch(/<img|data:image|background-image|url\(|https?:\/\/(?!www\.cdc)/i);
+    expect(html).not.toContain(photo);
+    expect(html.indexOf("Health concerns")).toBeGreaterThan(html.indexOf("Day by day"));
+  });
+  it("has no section when there are none", () => {
+    expect(summaryHtml(page())).not.toContain("Health concerns");
+  });
+});

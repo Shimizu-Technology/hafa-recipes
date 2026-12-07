@@ -532,6 +532,11 @@ class DiaperData(DomainModel):
     source: Literal["widget"] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # Photos to show the doctor. Omitted when empty, so creation hashes don't change; an edit from a build that
+    # never sent them keeps them (router.PATCH_ADDITIONS).
+    attachment_ids: list[UUID] = Field(
+        default_factory=list, max_length=20, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def details_need_poo(self):
@@ -585,6 +590,8 @@ class PasteOrigin(DomainModel):
 class JournalData(DomainModel):
     paste_origin: PasteOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
     just_me: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    # A health concern she noticed about the baby. Listed on its own in the doctor summary, as text.
+    concern: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=20)
     provenance: Literal["caregiver_observation", "clinician_instruction"] = "caregiver_observation"
     # A question for a visit, or a note after it. Checked against the owner's events on save.
