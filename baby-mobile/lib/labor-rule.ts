@@ -75,40 +75,53 @@ const better = (a: BabyRecord, b: BabyRecord) => {
 };
 /** The longest a real contraction is (`ruleLimits.long_min`'s top): a row longer than this is a Stop forgotten, or a wrong end, not a contraction to merge others into. */
 export const longestContractionMs = 3 * 60_000;
+/** One save of a contraction, for measuring: where it began, and where it ended (none: it never was stopped). */
+interface Save { start: number; end?: number }
 /**
  * One person's saves of one contraction, kept as one cluster. `row` is the better save, kept WHOLE and unchanged (the stopped,
- * or longer, one): its own start, end and length are what it said. The rest is only for measuring, and only ever on the
- * side that can make the alert later, never earlier: `earliest` is where the cluster really began (its earliest save's start),
- * and `shortest` is the shortest of its ended saves (the cluster counts as that long, so a short save can't hide behind a longer
- * one). Tracked here, per cluster, never on the caller's rows.
+ * or longer, one): it is for identity, the alert's timestamp and its id, and nothing else. Every check measures the cluster
+ * on its own worst side instead (`windowMet`), so that which save is kept can never help a check pass: `earliest` and `latest`
+ * are the first and last start of any save in it, and `saves` is all of them.
  */
-export interface Cluster { row: BabyRecord; earliest: number; shortest?: number }
+export interface Cluster { row: BabyRecord; earliest: number; latest: number; saves: Save[] }
 const start = (cluster: Cluster) => time(cluster.row);
 /**
  * Rows of one person's one contraction count once (merging only lowers the count, which can only make the alert later). A row
- * joins the cluster kept before it when it:
- *  - started within a minute of the cluster's first start (a fixed reference, so a run of saves can't chain into one); or
- *  - runs any time into the row kept (not the old reference: when a longer row replaces the kept one, the interval moves
- *    with it). Only a row that itself ran 3 minutes or less can merge this way: one left running, or stopped hours late,
- *    never swallows real contractions.
+ * joins the cluster before it when it is a duplicate of the cluster's OLDEST save so far, whichever of them is kept (so a
+ * run of re-taps around a contraction is always one cluster, however the better save moves):
+ *  - it started within a minute of it; or
+ *  - it ran into it: it ended after that start, and ran 3 minutes or less (one left running, or stopped hours late,
+ *    never swallows real contractions).
+ * A cluster can be a chain of saves, so it can hold two contractions that are provably distinct (each save only a duplicate of
+ * its neighbour): it is then counted as the most it could be wherever that would make the alert earlier (`distinct`).
  * Newest first in, newest first out. This is for ONE person's rows (`byAuthor`): two people's rows are never merged.
  */
 export function clusterRows(newestFirst: readonly BabyRecord[]): Cluster[] {
   const clusters: Cluster[] = [];
-  // `reference` is the cluster's first (newest) start; `realStart` is where the kept row really began, which a replacement moves, and which overlap is checked against.
-  let reference = NaN, realStart = NaN;
   for (const row of newestFirst) {
-    const cluster = clusters[clusters.length - 1], begun = time(row), seconds = lasted(row), end = row.data.end_at ? new Date(row.data.end_at).getTime() : NaN;
-    if (cluster && (Math.abs(reference - begun) <= sameContractionMs || (Number.isFinite(end) && end - begun <= longestContractionMs && end > realStart))) {
+    const cluster = clusters[clusters.length - 1], begun = time(row), end = row.data.end_at ? new Date(row.data.end_at).getTime() : NaN, save: Save = { start: begun, end: Number.isFinite(end) ? end : undefined };
+    if (cluster && (cluster.earliest - begun <= sameContractionMs || (save.end !== undefined && save.end - begun <= longestContractionMs && save.end > cluster.earliest))) {
       cluster.earliest = Math.min(cluster.earliest, begun);
-      if (seconds !== undefined) cluster.shortest = cluster.shortest === undefined ? seconds : Math.min(cluster.shortest, seconds);
-      if (better(cluster.row, row)) { cluster.row = row; realStart = begun; }
+      cluster.saves.push(save);
+      if (better(cluster.row, row)) cluster.row = row;
       continue;
     }
-    clusters.push({ row, earliest: begun, shortest: seconds });
-    reference = realStart = begun;
+    clusters.push({ row, earliest: begun, latest: begun, saves: [save] });
   }
   return clusters;
+}
+/** How long a save lasted, in seconds: nothing for one never stopped. */
+const seconds = (save: Save) => save.end === undefined ? undefined : Math.max(0, (save.end - save.start) / 1000);
+/**
+ * The most of these saves that are provably different contractions: none within a minute of the next, and none running into the next
+ * (the two ways one save is a duplicate of another). Picked newest first, which gives the most there can be.
+ */
+function distinct(saves: readonly Save[]) {
+  let count = 0, oldest = Infinity;
+  for (const save of [...saves].sort((a, b) => b.start - a.start)) {
+    if (oldest - save.start > sameContractionMs && !(save.end !== undefined && save.end - save.start <= longestContractionMs && save.end > oldest)) { count++; oldest = save.start; }
+  }
+  return count;
 }
 /** The kept save of each cluster: one person's contractions, one each. */
 export const oneEach = (newestFirst: readonly BabyRecord[]) => clusterRows(newestFirst).map((cluster) => cluster.row);
@@ -158,30 +171,47 @@ function chain(list: readonly Cluster[], from: number) {
  *
  * All of this is judged on ONE person's own timing at a time (`byAuthor`: a row's `created_by`, or this phone's person for one
  * still queued), and the rule is met when any one person's timing meets it. Rows of one person's one contraction count once
- * (within a minute of its start, or running any time into it, if the row ran 3 minutes or less); two people's rows are never
- * merged or guessed at, so two phones can't make the alert earlier than one person alone would. If two people take turns
+ * (a save within a minute of the cluster's oldest save so far, or running into it, if the row ran 3 minutes or less); and where a cluster's
+ * saves differ, each check takes its own worst case over all of them (below), so that which one was kept can never help a check pass.
+ * Two people's rows are never merged or guessed at, so two phones can't make the alert earlier than one person alone would. If two people take turns
  * timing, the alert waits until one of them has an hour of their own: late, never early. One still being timed isn't
  * counted, and one with no end counts for spacing but not length. Not met when the anchor began over 2 hours ago (that
  * session is over). It is worked out from the saved contractions, the rule and whose phone this is, so it can be late but not early.
  */
 function windowMet(list: readonly Cluster[], from: number, rule: LaborRule) {
-  const session = chain(list, from), head = session[0], at = start(head), hour = 60 * 60_000,
-    apart = (rule.apart_min * 60_000 * (100 + spacingTolerancePercent)) / 100, opened = at - rule.hours * hour,
-    window = session.filter((cluster) => start(cluster) >= opened);
-  // Every measure below leans toward lateness: where a cluster's saves differ, the one that makes the hour look shorter or denser is never used.
-  // The span runs from the anchor's earliest start to where the oldest is kept; the average from the oldest's earliest start; each gap from the older cluster's earliest start.
-  if (window.length < 2 || start(window[window.length - 1]) - (head.earliest - rule.hours * hour) > apart) return null;
-  const longest = Math.min(gapFactor * apart, sessionGap, (rule.hours * hour) / 2),
-    gaps = window.slice(1).map((cluster, index) => start(window[index]) - cluster.earliest);
-  if (gaps.some((gap) => gap > longest)) return null;
-  // Plain: no gap is ever counted as more than one interval, so this can never make the alert early.
-  if ((at - window[window.length - 1].earliest) / gaps.length > apart) return null;
+  const session = chain(list, from), head = session[0], hour = 60 * 60_000,
+    apart = (rule.apart_min * 60_000 * (100 + spacingTolerancePercent)) / 100;
+  // THE CONSERVATIVE PRINCIPLE: a cluster is several saves of one contraction, and which one was really the contraction isn't known, so each
+  // check takes its own worst case over ALL of a cluster's saves, and the kept row never helps any check pass. The window can open as early as
+  // the anchor's earliest save (`widest`) or as late as its latest (`narrowest`): a cluster with any save in the widest window may be in it (`wide`),
+  // and only one wholly inside the narrowest is surely in it (`narrow`).
+  const widest = head.earliest - rule.hours * hour, narrowest = head.latest - rule.hours * hour, within = (from: number, ok: (cluster: Cluster) => boolean) => { let end = from; while (end < session.length && ok(session[end])) end++; return session.slice(0, end); },
+    wide = within(0, (cluster) => cluster.latest >= widest), narrow = within(0, (cluster) => cluster.earliest >= narrowest && cluster.latest >= widest);
+  if (narrow.length < 2) return null;
+  // Span: the oldest sure one began no more than 1.1 * A after the widest window opened, where its LAST save is the one measured.
+  if (narrow[narrow.length - 1].latest - widest > apart) return null;
+  // No hole, anywhere in the widest window: from the older cluster's earliest start to the newer one's latest.
+  const longest = Math.min(gapFactor * apart, sessionGap, (rule.hours * hour) / 2);
+  if (wide.slice(1).some((cluster, index) => wide[index].latest - cluster.earliest > longest)) return null;
+  // Plain average: no gap is ever counted as more than one interval. From the anchor's latest start back to the oldest's earliest, for the sure ones
+  // and for each cluster that may be in as well, so none of them can pull the average over.
+  for (let oldest = narrow.length - 1; oldest < wide.length; oldest++) if ((head.latest - wide[oldest].earliest) / oldest > apart) return null;
   // The newest hour of a longer rule has to hold on its own.
   if (rule.hours > 1 && !windowMet(list, from, { ...rule, hours: 1 })) return null;
-  // A cluster is as long as its shortest ended save.
-  const lengths = window.flatMap((cluster) => cluster.shortest === undefined ? [] : [cluster.shortest]),
-    long = lengths.filter((seconds) => seconds >= rule.long_min * 60 - lengthSlackSeconds);
-  if (lengths.length * 2 < window.length || long.length * 4 < lengths.length * 3) return null;
+  // Length, "about D minutes long". Each cluster's worst case: it is as long as its shortest ended save, and holds as many short contractions as it
+  // has provably different short saves (a repeated Start can chain two real ones into one cluster). It counts as long only if it is surely in the
+  // window and has no save left running (that save could be the contraction). One that may be in the window counts if it has a short save, and is left out if not.
+  const bar = rule.long_min * 60 - lengthSlackSeconds, sure = new Set(narrow);
+  let counted = 0, ended = 0, lengths = 0, long = 0;
+  for (const cluster of wide) {
+    const shorts = distinct(cluster.saves.filter((save) => (seconds(save) ?? Infinity) < bar)), open = cluster.saves.some((save) => save.end === undefined);
+    lengths += shorts;
+    if (!shorts && sure.has(cluster) && !open) { lengths++; long++; }
+    // At least half of the window's contractions have an end at all.
+    if (open) counted += distinct(cluster.saves);
+    else if (sure.has(cluster)) { counted++; ended++; }
+  }
+  if (ended * 2 < counted || long * 4 < lengths * 3) return null;
   return { at: head.row.occurred_at, anchorId: head.row.id, session };
 }
 /**

@@ -185,7 +185,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       fileIds = new Set([...Object.values(drafts).flatMap((draft) => draft.files), ...heldFiles({ ...state, heldDrafts }), ...outbox.flatMap((m) => ("files" in m ? m.files : []))].map((file) => file.id)),
       babyDrafts = Object.entries(childDrafts ?? {}).filter(([id]) => familyBaby(id)),
       // A surviving family whose snapshot is coming back has none of its babies here for a moment: its alerts wait with it, as in `sanitizeFamilyAccess`.
-      midReset = (id: string) => !!changes?.resync?.some(kept) && !state.bootstrap?.children?.some((child) => child.id === id);
+      midReset = (id: string) => (!!changes?.resync?.some(kept) || (!!changes?.more && surviving.size > 0)) && !state.bootstrap?.children?.some((child) => child.id === id);
     return {
       ...rest,
       records: state.records.filter((row) => kept(row.space_id)),

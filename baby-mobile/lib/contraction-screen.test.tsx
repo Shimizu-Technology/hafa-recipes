@@ -1060,7 +1060,11 @@ describe("when her rule is met (#979)", () => {
     await act(async () => { renderer = create(<LaborAlertWatcher />); });
     const reconciles = () => effects.reconcile.mock.calls.length;
     expect(effects.reconcile).toHaveBeenLastCalledWith("kami", ["baby"]);
-    const first = reconciles(), page = (items: any[], extra: object = {}) => ({ spaces: [{ id: "f", generation: 2, access_version: 2, cursor: items.length, has_more: false, reset: false, items, ...extra }], cursor: { f: items.length }, has_more: false, removed_space_ids: [] });
+    const first = reconciles(), page = (items: any[], extra: object = {}) => {
+      // As the API answers: a space's cursor is the last sequence it emitted, and the answer has more while any space does.
+      const space = { id: "f", generation: 2, access_version: 2, cursor: items.reduce((last, item) => Math.max(last, item.seq), 0), has_more: false, reset: false, items, ...extra };
+      return { spaces: [space], cursor: { f: space.cursor }, has_more: space.has_more, removed_space_ids: [] };
+    };
     const step = async (answer: ReturnType<typeof page>) => {
       const before = b.state, result = applyChanges(b.state, answer, () => "id");
       b.state = sanitizeFamilyAccess(result.state, { previous: before });
@@ -1145,6 +1149,38 @@ describe("when her rule is met (#979)", () => {
     expect(b.state.laborAlerts).toEqual({});
   });
 
+  it("tries a notice again on a later tick when the phone refused to take it away, and stops once it's gone", async () => {
+    const b = term(), old: LaborAlertT = { at: new Date(start.getTime() - 5 * 3600_000).toISOString(), anchorId: "x", rule: { apart_min: 5, long_min: 1, hours: 1 }, dismissed: true };
+    b.state = { ...b.state, laborAlerts: { baby: old } };
+    scope.path = "/";
+    const scoped = () => effects.clearLockScreen.mock.calls.filter((call) => call.length > 2).length;
+    effects.clearLockScreen.mockImplementationOnce(async () => false as any);
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    // The first answer was a refusal, so it asked again; the second took, and it's never asked a third time.
+    expect(scoped()).toBe(2);
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(scoped()).toBe(2);
+  });
+
+  it("clears again when a birth is Undone and recorded again, even for the very same alert", async () => {
+    const b = term(), held: LaborAlertT = { at: start.toISOString(), anchorId: "x", rule: { apart_min: 5, long_min: 1, hours: 1 }, notice: start.toISOString() }, child = () => b.state.bootstrap!.children[0];
+    b.state = { ...b.state, records: [ended("x", 0.5, 60)], laborAlerts: { baby: held } };
+    scope.path = "/";
+    const babyWide = () => effects.clearLockScreen.mock.calls.filter((call) => call.length === 2).length;
+    const setBirth = async (birth_date?: string) => { b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [{ ...child(), birth_date } as any] } }; await act(async () => renderer!.update(<LaborAlertWatcher />)); };
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    expect(babyWide()).toBe(0);
+    await setBirth("2026-11-05");
+    expect(babyWide()).toBe(1);
+    await setBirth("2026-11-05");
+    expect(babyWide()).toBe(1);
+    await setBirth(undefined);
+    await setBirth("2026-11-05");
+    expect(babyWide()).toBe(2);
+  });
+
   it("moves an alert quietly when no rule applies any more (before 37 weeks, after clearing), without throwing", async () => {
     const b = setup(), rows = Array.from({ length: 13 }, (_, k) => ended(`m${k}`, 1 + 5 * k, 60));
     // Week 35 and nothing saved: no rule in force. The alert (its own rule) was made at the second newest, which is deleted.
@@ -1156,21 +1192,66 @@ describe("when her rule is met (#979)", () => {
     expect(effects.buzz).not.toHaveBeenCalled();
   });
 
-  it("still raises a brand-new match from this phone's own rows while its family's snapshot is half sent (offline mid-reset), but concludes nothing about an alert it holds", async () => {
+  /** A baby in a family with its pass of `/changes` in progress: `mark` is what the phone holds of it (a reset's `resync`, or a pass with pages left, `more`). */
+  function inPass(mark: { resync?: string[]; more?: boolean } | null, rows: BabyRecord[], alert?: LaborAlertT) {
     const b = term({ space_id: "f", generation: 2 }), family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }, home = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 };
-    b.state = { ...b.state, records: [ended("h-1", 0.5, 60), ...almost()], changes: { cursor: { f: 0 }, access: { f: 2 }, resync: ["f"] },
+    b.state = { ...b.state, records: rows, changes: { cursor: { f: 0 }, access: { f: 2 }, ...(mark ?? {}) }, ...(alert ? { laborAlerts: { baby: alert } } : {}),
       bootstrap: { ...b.state.bootstrap!, personal_space_id: "p", spaces: [home, family] } as DeviceState["bootstrap"] };
     scope.path = "/";
-    await act(async () => { renderer = create(<LaborAlertWatcher />); });
-    await act(async () => renderer!.update(<LaborAlertWatcher />));
-    expect(effects.buzz).toHaveBeenCalledTimes(1);
-    expect(b.state.laborAlerts!.baby).toBeDefined();
-    // With an alert held and the same family still half sent, the rows say nothing: no retraction, however its contraction looks.
-    b.state = { ...b.state, records: [] };
-    await act(async () => renderer!.update(<LaborAlertWatcher />));
-    await act(async () => renderer!.update(<LaborAlertWatcher />));
-    expect(b.state.laborAlerts!.baby.retracted).toBeUndefined();
-    expect(effects.clearLockScreen).not.toHaveBeenCalled();
+    return b;
+  }
+  const refreshWatcher = async () => { await act(async () => renderer!.update(<LaborAlertWatcher />)); await act(async () => renderer!.update(<LaborAlertWatcher />)); };
+  describe("a pass of changes that still has pages decides nothing, and the last page decides (#979 round 7)", () => {
+    // Sixteen contractions of 60 s every 4 minutes (first page); fifteen of 1 s between them arrive on the last page: 16 of 31 is not 3 in 4.
+    const long = Array.from({ length: 16 }, (_, k) => ended(`l${k}`, 0.5 + 4 * k, 60)), short = Array.from({ length: 15 }, (_, k) => ended(`s${k}`, 2.5 + 4 * k, 1));
+    it.each([["a reset's pages", { resync: ["f"] }], ["a pass with pages left", { more: true }]])("%s: a match on the first page is no alert when the last page's rows break it", async (_name, mark) => {
+      const b = inPass(mark, long);
+      await act(async () => { renderer = create(<LaborAlertWatcher />); });
+      await refreshWatcher();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      expect(effects.lockScreen).not.toHaveBeenCalled();
+      expect(b.state.laborAlerts).toBeUndefined();
+      // The last page lands: the mark goes, and on all the rows the rule isn't met.
+      b.state = { ...b.state, records: [...long, ...short], changes: { cursor: { f: 9 }, access: { f: 2 } } };
+      await refreshWatcher();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      expect(b.state.laborAlerts).toBeUndefined();
+    });
+    it("and a match that holds on all the rows raises once the last page is in", async () => {
+      const b = inPass({ resync: ["f"] }, [ended("h-1", 0.5, 60), ...almost()]);
+      await act(async () => { renderer = create(<LaborAlertWatcher />); });
+      await refreshWatcher();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      b.state = { ...b.state, changes: { cursor: { f: 5 }, access: { f: 2 } } };
+      await refreshWatcher();
+      expect(effects.buzz).toHaveBeenCalledTimes(1);
+      expect(b.state.laborAlerts!.baby.anchorId).toBe("h-1");
+    });
+    it("a partial page that drops the held alert's contraction doesn't retract it, so a later page never re-raises it without its dismissal", async () => {
+      const full = [ended("h-1", 0.5, 60), ...almost()], held: LaborAlertT = { at: full[0].occurred_at, anchorId: "h-1", rule: { apart_min: 5, long_min: 1, hours: 1 }, dismissed: true, notice: full[0].occurred_at };
+      const b = inPass({ more: true }, almost(), held);
+      await act(async () => { renderer = create(<LaborAlertWatcher />); });
+      await refreshWatcher();
+      expect(b.state.laborAlerts!.baby).toEqual(held);
+      expect(effects.clearLockScreen).not.toHaveBeenCalled();
+      // The next page has it again, and the pass is done: the same alert, still dismissed, nothing buzzes.
+      b.state = { ...b.state, records: full, changes: { cursor: { f: 9 }, access: { f: 2 } } };
+      await refreshWatcher();
+      expect(b.state.laborAlerts!.baby).toEqual(held);
+      expect(effects.buzz).not.toHaveBeenCalled();
+      expect(effects.lockScreen).not.toHaveBeenCalled();
+    });
+    it("the timer keeps a held alert on show while a pass has pages left, instead of judging its session over from some of the rows", async () => {
+      // An alert from 3.5 hours ago whose later contractions (an hour and a half after it, and the latest) haven't all arrived: with only the latest, a gap over 2 hours looks like the end.
+      const held: LaborAlertT = { at: new Date(start.getTime() - 210 * 60_000).toISOString(), anchorId: "old", rule: { apart_min: 5, long_min: 1, hours: 1 } }, b = inPass({ more: true }, [ended("latest", 30, 60)], held);
+      scope.path = "/contractions";
+      await mount();
+      expect(alerts()).toHaveLength(1);
+      // The pass is done and the rows are all there is: its session is over.
+      b.state = { ...b.state, changes: { cursor: { f: 9 }, access: { f: 2 } } };
+      await settle();
+      expect(alerts()).toHaveLength(0);
+    });
   });
 
   describe("with an alert held and its family's snapshot half sent", () => {
@@ -1183,10 +1264,15 @@ describe("when her rule is met (#979)", () => {
     }
     const watch = async () => { await act(async () => { renderer = create(<LaborAlertWatcher />); }); await act(async () => renderer!.update(<LaborAlertWatcher />)); };
     const five = { apart_min: 5, long_min: 1, hours: 1 };
-    it("still raises a different rule that's now met", async () => {
+    it("waits for the last page for a different rule that's now met, too", async () => {
       const rows = Array.from({ length: 21 }, (_, k) => ended(`q${k}`, 1 + 3 * k, 60)),
         b = mid({ details: { labor_rule: { apart_min: 3, long_min: 1, hours: 1 } } }, rows, { at: rows[0].occurred_at, anchorId: "q0", rule: five, dismissed: true });
       await watch();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      expect(b.state.laborAlerts!.baby.rule).toEqual(five);
+      b.state = { ...b.state, changes: { cursor: { f: 5 }, access: { f: 2 } } };
+      await act(async () => renderer!.update(<LaborAlertWatcher />));
+      await act(async () => renderer!.update(<LaborAlertWatcher />));
       expect(effects.buzz).toHaveBeenCalledTimes(1);
       expect(b.state.laborAlerts!.baby.rule).toEqual({ apart_min: 3, long_min: 1, hours: 1 });
     });
@@ -1535,7 +1621,7 @@ describe("when her rule is met (#979)", () => {
     // The note is two lines, its words stop growing, and Call is the second thing in it.
     const order = banner.findAll((n) => ["Copy", "Button"].includes(String(n.type))).map((n) => String(n.type) === "Button" ? `button:${n.props.title}` : "copy");
     expect(order.slice(0, 2)).toEqual(["copy", "button:Call Dr. Sheih’s clinic"]);
-    expect(json()).toContain('"lines":2');
+    expect(banner.findAll((n) => String(n.type) === "Copy" && [n.props.children].flat().join("").includes("A long note.")).map((n) => n.props.lines)).toEqual([2]);
     expect(titled("Dismiss")[0].props.maxFontSizeMultiplier).toBe(2);
     expect(banner.findAll((n) => String(n.type) === "Copy").every((n) => n.props.limit === 1.3 || n.props.limit === undefined)).toBe(true);
     // Under Start, which is first.
@@ -1567,6 +1653,23 @@ describe("when her rule is met (#979)", () => {
       await act(async () => titled("Use 5-1-1 again")[0].props.onPress());
       expect((b.api as any).child).toHaveBeenLastCalledWith({ id: "baby", revision: 2, details: { labor_rule: null } }, expect.anything());
       expect(scope.toast.mock.lastCall![0]).toBe("Back to 5-1-1.");
+    });
+    it("holds all three steppers while a save is on its way, so what is shown is what was sent", async () => {
+      const b = term();
+      api(b);
+      const answer = (b.api as any).child;
+      let release!: () => void;
+      (b.api as any).child = vi.fn((...args: unknown[]) => new Promise((resolve) => { release = () => resolve(answer(...args)); }));
+      await mount();
+      await press("When to go: 5-1-1 (change to what your doctor said). Change it");
+      await press("Fewer minutes apart");
+      const steppers = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && /^(Fewer|More) /.test(String(n.props.accessibilityLabel)));
+      expect(steppers().some((n) => n.props.disabled)).toBe(true);   // only the ones at their limit
+      expect(steppers().filter((n) => !n.props.disabled).length).toBeGreaterThan(0);
+      await act(async () => { void titled("Save")[0].props.onPress(); });
+      expect(steppers()).toHaveLength(6);
+      expect(steppers().every((n) => n.props.disabled === true)).toBe(true);
+      await act(async () => { release(); });
     });
     it("before 37 weeks, or with no week, clearing says no default applies and never offers 5-1-1", async () => {
       const b = setup();

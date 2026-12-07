@@ -4,10 +4,10 @@ import { router, usePathname } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { ownContractions } from "../lib/contractions";
 import { laborView } from "../lib/labor";
-import { useLaborWatcher, type Watched } from "../lib/labor-alert";
+import { midPass, useLaborWatcher, type Watched } from "../lib/labor-alert";
 import { alertEffects } from "../lib/labor-alert-effects";
 import { activeRule, alertNotice, alertOver } from "../lib/labor-rule";
-import { familySpaces, spacesLive } from "../lib/spaces";
+import { familySpaces } from "../lib/spaces";
 import { pregnancyProgress, profileToday, timingChild } from "../lib/timing";
 import { useToast } from "@/components/ui";
 
@@ -36,14 +36,12 @@ function useWatcherClock(wanted: boolean) {
 export function LaborAlertWatcher() {
   const b = useBaby(), toast = useToast(), pathname = usePathname(), bootstrap = b.state.bootstrap, timeZone = bootstrap?.profile.timezone,
     children = (bootstrap?.children ?? []).filter((child) => !child.birth_date), alerts = b.state.laborAlerts ?? {}, unborn = new Set(children.map((child) => child.id)),
-    // A family whose snapshot was reset is being sent again, page by page: its babies and rows aren't gone, so nothing is judged from them until it's all in.
-    // It's only ever a mark on a snapshot that's coming back, so with no spaces listed (the feature off, or an API without them) it means nothing.
-    resync = new Set(spacesLive(bootstrap) ? b.state.changes?.resync : []), resyncing = (space?: string) => !!space && resync.has(space),
+    // A family whose snapshot was reset is being sent again, page by page, and a pass of changes can have pages left: the babies and rows aren't gone, so nothing is judged from them until it's all in.
     // Wanted while there's a baby she's expecting, a live alert, or an alert left behind for a baby who is born or gone (so a cleanup that failed is tried again).
     clock = useWatcherClock(children.length > 0 || Object.entries(alerts).some(([id, alert]) => !alert.retracted || !unborn.has(id))), now = new Date(Math.max(clock.getTime(), Date.now())),
     today = profileToday(clock, timeZone), records = b.records;
   const watched: Watched[] = children.map((child) => ({
-    id: child.id, resyncing: resyncing(child.space_id), rows: ownContractions(records, child.id),
+    id: child.id, midPass: midPass(b.state, child.id), rows: ownContractions(records, child.id),
     rule: activeRule(child, child.due_date ? pregnancyProgress(child.due_date, today)?.week : undefined),
     // Without the family's members (a call this runs without), a solo parent in a family whose expecting parent isn't confirmed reads
     // "neutral" here, where the timer, which has them, says "your". Never "your" on her partner's phone, which is the case that matters.
@@ -65,23 +63,30 @@ export function LaborAlertWatcher() {
   // Notices for alerts that no longer matter: the baby is shown as born, or the session is over. An alert for a baby that's merely not here is left alone: a
   // reset or a failed read isn't a reason to lose it, and `withoutFamily`/`fencedState` prune the ones really gone.
   const cleared = useRef(new Set<string>()), clearing = useRef(new Set<string>());
+  /** Takes a notice away once it's really gone: if the phone refuses, it's tried again on a later tick, one at a time. */
+  const clearOnce = (marker: string, take: () => Promise<boolean | void>) => {
+    if (cleared.current.has(marker) || clearing.current.has(marker)) return;
+    clearing.current.add(marker);
+    void Promise.resolve().then(take).then((done) => { if (done !== false) cleared.current.add(marker); }, () => undefined).finally(() => { clearing.current.delete(marker); });
+  };
   useEffect(() => {
     if (!bootstrap) return;
     for (const [id, alert] of Object.entries(alerts)) {
-      const one = bootstrap.children.find((kid) => kid.id === id), key = `${id}:${alert.at}`;
+      const one = bootstrap.children.find((kid) => kid.id === id), key = `${id}:${alertNotice(alert)}`;
+      // A baby who is unborn again (a birth Undone) has no cleanup behind it: a later birth clears again, even for the same alert.
+      if (one && !one.birth_date) for (const marker of [...cleared.current]) if (marker.startsWith(`born:${id}:`)) cleared.current.delete(marker);
       if (one?.birth_date) {
-        // A baby shown as born (a birth still queued, or just confirmed with its Undo showing) has no notice to wait for: it goes, once. The alert itself is kept, hidden (the timer reads
+        // A baby shown as born (a birth still queued, or just confirmed with its Undo showing) has no notice to wait for: it goes, once it's really gone. The alert itself is kept, hidden (the timer reads
         // it only for an unborn baby), with its dismissal, so Undoing the birth brings it back. It's removed only once its session is over, which is past any Undo.
-        if (!cleared.current.has(`born:${key}`)) { cleared.current.add(`born:${key}`); void alertEffects.clearLockScreen(b.owner ?? "", id); }
+        clearOnce(`born:${key}`, () => alertEffects.clearLockScreen(b.owner ?? "", id));
         const birthQueued = b.state.outbox.some((m) => m.type === "child_birth" && m.child_id === id && !!m.birth_date);
-        if (birthQueued || clearing.current.has(key) || !alertOver(ownContractions(records, id), alert, now)) continue;
+        if (birthQueued || clearing.current.has(key) || midPass(b.state, id) || !alertOver(ownContractions(records, id), alert, now)) continue;
         clearing.current.add(key);
         // Done only once the alert is really gone, so a failed save is tried again.
         void Promise.resolve(b.commit((s) => { const { [id]: _, ...rest } = s.laborAlerts ?? {}; return { ...s, laborAlerts: rest }; })).catch(() => undefined).finally(() => { clearing.current.delete(key); });
-      } else if (one && !resyncing(one.space_id) && !cleared.current.has(key) && alertOver(ownContractions(records, id), alert, now)) {
-        cleared.current.add(key);
+      } else if (one && !midPass(b.state, id) && alertOver(ownContractions(records, id), alert, now)) {
         // That alert's own notice only: one that has replaced it (a new session, this very render) keeps its.
-        void alertEffects.clearLockScreen(b.owner ?? "", id, alertNotice(alert));
+        clearOnce(`over:${key}`, () => alertEffects.clearLockScreen(b.owner ?? "", id, alertNotice(alert)));
       }
     }
   });

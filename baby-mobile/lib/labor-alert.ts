@@ -1,12 +1,24 @@
 import { useEffect, useRef } from "react";
 import { useBaby } from "@/lib/context";
-import type { BabyRecord } from "./models";
+import type { BabyRecord, DeviceState } from "./models";
+import { spacesLive } from "./spaces";
 import { alertId, alertNotice, alertOver, decideAlert, matchWords, ruleName, sameRule, type LaborAlert, type LaborRule } from "./labor-rule";
 import type { Voice } from "./labor";
 import { alertEffects } from "./labor-alert-effects";
 
 /** One unborn baby the watcher keeps an eye on: the rule that applies to them now, and how they're talked about. */
-export interface Watched { id: string; rule: LaborRule | null; voice: Voice; rows: readonly BabyRecord[]; resyncing?: boolean }
+export interface Watched { id: string; rule: LaborRule | null; voice: Voice; rows: readonly BabyRecord[]; midPass?: boolean }
+
+/**
+ * Whether this baby's rows are only some of what's coming: its family's snapshot was reset and is being sent again (`changes.resync`), or a pass of
+ * `/changes` still has pages (`changes.more`, which isn't per family: a baby moving between spaces may be on a later page). With no spaces listed (the feature
+ * off) these marks mean nothing. Nothing is concluded from rows in this state (#979): not a raise, a move, a retraction, nor that a session is over.
+ */
+export function midPass(state: Pick<DeviceState, "bootstrap" | "changes">, childId: string | null | undefined) {
+  if (!spacesLive(state.bootstrap)) return false;
+  const space = state.bootstrap?.children.find((child) => child.id === childId)?.space_id;
+  return !!state.changes?.more || (!!space && !!state.changes?.resync?.includes(space));
+}
 
 /**
  * THE ONE DECIDER for every baby's alert (#979). It reads one set of rows per baby (`b.records` with the outbox's deletes,
@@ -20,14 +32,13 @@ export interface Watched { id: string; rule: LaborRule | null; voice: Voice; row
 export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised?: (id: string, words: string) => void) {
   const b = useBaby(), fired = useRef<Record<string, string>>({}), saving = useRef(new Set<string>());
   useEffect(() => {
-    for (const { id, rule, voice, rows, resyncing } of watched) {
+    for (const { id, rule, voice, rows, midPass: partial } of watched) {
       const held: LaborAlert | undefined = b.state.laborAlerts?.[id];
-      // Mid-reset the rows are only some of the family's: no conclusion is drawn from what's missing (no move, no retraction, no same-rule re-raise) while an alert is held,
-      // and a same-rule match waits for the last page (later, never early). With none held, a match from the rows that are here is a match.
+      // Mid-pass the rows are only some of what's coming: nothing is decided, neither a raise (a match from some of the rows may not hold on all of them: early),
+      // nor a move or a retraction (a missing contraction may be on a later page, and a retraction followed by a raise would lose a dismissal). It's decided on the last page.
+      if (partial) continue;
       const decision = decideAlert(rows, rule, now, held, b.owner);
       if (!decision) continue;
-      // Only a match for a different rule is let through while an alert is held.
-      if (resyncing && held && !held.retracted && !(decision.kind === "raise" && !sameRule(held.rule, rule))) continue;
       let next: LaborAlert;
       if (decision.kind === "retract") {
         // Once. A new match after this fires again.
@@ -69,7 +80,8 @@ export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised
  * "Show" (`parked`) while its session goes on. A withdrawn one shows nothing.
  */
 export function useLaborAlert(childId: string | null, rows: readonly BabyRecord[], now: Date) {
-  const b = useBaby(), held = childId ? b.state.laborAlerts?.[childId] : undefined, over = !!held && alertOver(rows, held, now),
+  // Mid-pass the rows are only some of what's coming, so the session isn't judged over from them: what is held stays as it is.
+  const b = useBaby(), held = childId ? b.state.laborAlerts?.[childId] : undefined, over = !!held && !midPass(b.state, childId) && alertOver(rows, held, now),
     live = !!childId && !!held && !held.retracted && !over;
   // Only that alert's `dismissed`, and only while it's still there: a stale Undo never brings back one that was withdrawn, cleared or replaced by another rule.
   const set = (dismissed: boolean) => !childId || !held ? Promise.resolve() : b.commit((s) => {

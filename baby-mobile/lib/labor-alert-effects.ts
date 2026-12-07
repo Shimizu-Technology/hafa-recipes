@@ -15,12 +15,17 @@ const prefix = (childId: string) => `labor-rule:${childId}:`;
 const noticeId = (childId: string, at: string) => `${prefix(childId)}${at}`;
 /** One line per owner, the same one reminders use (so sign-out's clear waits for a notice being scheduled): a Dismiss during the permission check can't be overtaken by the notice it meant to cancel. */
 const inOrder = <T>(owner: string, work: () => Promise<T>) => ordered(owner, work);
-/** Cancels and removes these notices, each on its own: one failing (nothing waiting, nothing delivered) mustn't skip the others. */
+const allDone = (results: readonly PromiseSettledResult<unknown>[]) => results.every((result) => result.status === "fulfilled");
+/**
+ * Cancels and removes these notices, each on its own: one failing mustn't skip the others. Whether they all went: false if the phone refused
+ * any of it, so the caller can try again (a notice left on the Lock Screen after the baby is born, say).
+ */
 const takeAway = async (waiting: (id: string) => boolean, shown: (id: string) => boolean) => {
-  await Promise.allSettled([
-    Notifications.getAllScheduledNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => waiting(n.identifier)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)))),
-    Notifications.getPresentedNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => shown(n.request.identifier)).map((n) => Notifications.dismissNotificationAsync(n.request.identifier)))),
+  const results = await Promise.allSettled([
+    Notifications.getAllScheduledNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => waiting(n.identifier)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)))).then(allDone),
+    Notifications.getPresentedNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => shown(n.request.identifier)).map((n) => Notifications.dismissNotificationAsync(n.request.identifier)))).then(allDone),
   ]);
+  return results.every((result) => result.status === "fulfilled" && result.value);
 };
 
 /** What the alert does to the phone. Kept apart so a screen test can stand in for it. Nothing here throws. */
@@ -57,15 +62,17 @@ export const alertEffects = {
       Notifications.getPresentedNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => strays(n.request.content.data)).map((n) => Notifications.dismissNotificationAsync(n.request.identifier)))),
     ]);
   }),
-  /** With `at`, only that alert's notice. Without it, every notice for the baby (when the baby is born, say). */
-  clearLockScreen: (owner: string, childId: string, at?: string) => inOrder(owner, async () => {
-    if (Platform.OS === "web") return;
+  /**
+   * With `at`, only that alert's notice. Without it, every notice for the baby (when the baby is born, say). Whether it's done: false if the
+   * phone refused (with `at`, if it refused both the waiting one and the delivered one; nothing there to take is not a refusal).
+   */
+  clearLockScreen: (owner: string, childId: string, at?: string): Promise<boolean> => inOrder(owner, async () => {
+    if (Platform.OS === "web") return true;
     if (at !== undefined) {
       const id = noticeId(childId, at);
-      await Promise.allSettled([Notifications.cancelScheduledNotificationAsync(id), Notifications.dismissNotificationAsync(id)]);
-    } else {
-      const mine = (found: string) => found.startsWith(prefix(childId));
-      await takeAway(mine, mine);
+      return (await Promise.allSettled([Notifications.cancelScheduledNotificationAsync(id), Notifications.dismissNotificationAsync(id)])).some((result) => result.status === "fulfilled");
     }
+    const mine = (found: string) => found.startsWith(prefix(childId));
+    return takeAway(mine, mine);
   }),
 };

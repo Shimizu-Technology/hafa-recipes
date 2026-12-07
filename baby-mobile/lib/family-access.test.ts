@@ -478,6 +478,11 @@ describe("a baby's \"rule met\" alert goes with the baby or its family (#979)", 
     expect(again.laborAlerts).toEqual({ mine: alert });
     expect(sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal] } }, { previous: before }).laborAlerts).toEqual({ mine: alert });
   });
+  it("is kept across a fence for a baby that's only absent while a pass of changes still has pages (changes.more), and dropped once it hasn't", () => {
+    const before = phone([personal, family]), mid: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild] }, changes: { cursor: {}, access: {}, more: true } };
+    expect(fencedState(mid, { generation: 5, spaces: [personal, family] }).laborAlerts).toHaveProperty("family-child");
+    expect(fencedState({ ...mid, changes: { cursor: {}, access: {} } }, { generation: 5, spaces: [personal, family] }).laborAlerts ?? {}).not.toHaveProperty("family-child");
+  });
   it("is dropped, apart from a family baby's, when the account's generation changes", () => {
     const before = phone([personal, family]);
     expect(fencedState(before, { generation: 5, spaces: [personal, family] }).laborAlerts).toEqual({ "family-child": alert });

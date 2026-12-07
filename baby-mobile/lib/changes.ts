@@ -103,7 +103,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       ...next,
       ...(alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length ? { laborAlerts: alerts } : {}),
       // `more` is only a mark with spaces listed (`sanitizeFamilyAccess` strips it otherwise, and an answer that says more without moving on must read as unchanged).
-      // In the order `sanitizeFamilyAccess` writes them back (`more`, then `resync`): the pull loop compares what it wrote with what's held as text.
+      // The pull loop compares these field by field (`sameChanges`), so the order they're written in means nothing.
       changes: { cursor, access, ...(more && spacesLive(next.bootstrap) ? { more: true } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
       ...(removed.length ? { removed: [...(next.removed ?? []), ...removed].slice(-removedKept) } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,

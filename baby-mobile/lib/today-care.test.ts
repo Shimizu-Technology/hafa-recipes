@@ -450,20 +450,25 @@ describe("a contraction another phone deleted (no change-fetching, #979)", () =>
     const account = await read(answer([contraction("kept")]));
     expect(account.state.records.map((r) => r.id).sort()).toEqual(["kept", "newer", "queued"]);
   });
-  it("is left alone by an answer that isn't complete, or when the API fetches changes itself", async () => {
-    const partial = await read(answer([contraction("kept")], { has_more: true }));
-    expect(partial.state.records.map((r) => r.id)).toContain("deleted-elsewhere");
+  it("is left alone by an answer that isn't complete (it is still taken in), or when the API fetches changes itself", async () => {
+    // One page was read and the API says there are more: the answer is merged, and what it doesn't list isn't concluded gone.
+    const account = setup(async () => Response.json({ items: [contraction("kept"), contraction("fresh")], total: 3, has_more: true, server_now: "2026-12-08T01:00:00Z" }));
+    account.state.records = [contraction("kept"), contraction("deleted-elsewhere")];
+    await act(async () => { renderer = TestRenderer.create(React.createElement(function One() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 1 }); return null; })); });
+    expect(account.state.records.map((r) => r.id).sort()).toEqual(["deleted-elsewhere", "fresh", "kept"]);
     await act(async () => renderer?.unmount()); renderer = undefined;
     const live = await read(answer([contraction("kept")]), (account) => { account.state.bootstrap = { ...account.state.bootstrap!, spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }] as never, personal_space_id: "p" }; });
     expect(live.state.records.map((r) => r.id)).toContain("deleted-elsewhere");
   });
   it("is left alone when more than one page answered the read, even when the totals agree: pages read one after another can shift as another phone writes", async () => {
+    // Two pages, each reporting a total of 2: the two distinct rows add up to it, and it still isn't one snapshot.
     let calls = 0;
-    const account = setup(async () => { calls += 1; return calls === 1 ? Response.json({ items: [contraction("kept")], total: 3, has_more: true, server_now: "2026-12-08T01:00:00Z" })
-      : Response.json({ items: [contraction("second")], total: 3, has_more: false, server_now: "2026-12-08T01:00:00Z" }); });
+    const account = setup(async () => { calls += 1; return calls === 1 ? Response.json({ items: [contraction("kept")], total: 2, has_more: true, server_now: "2026-12-08T01:00:00Z" })
+      : Response.json({ items: [contraction("second")], total: 2, has_more: false, server_now: "2026-12-08T01:00:00Z" }); });
     account.state.records = [contraction("kept"), contraction("deleted-elsewhere")];
     await act(async () => { renderer = TestRenderer.create(React.createElement(function Many() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 2, limit: 1 }); return null; })); });
-    expect(account.state.records.map((r) => r.id)).toContain("deleted-elsewhere");
+    expect(calls).toBe(2);
+    expect(account.state.records.map((r) => r.id).sort()).toEqual(["deleted-elsewhere", "kept", "second"]);
   });
   it("compares its window as instants: a bound written with an offset is the same moment as one written in Z", async () => {
     // 10:00+10:00 is 00:00Z. A string comparison would call a row at 00:30Z earlier than the bound and leave it.

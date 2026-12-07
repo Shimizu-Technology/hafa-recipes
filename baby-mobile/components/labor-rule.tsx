@@ -69,9 +69,9 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
     </View>
     {!draft && mayChange && <Button secondary title={!active ? "Set when to go" : saved ? "Change when to go" : `Change to what ${doctor} said`} accessibilityLabel={`${sentence}. ${active ? "Change it" : "Set it"}`} onPress={() => setDraft(rule)} />}
     {!!draft && mayChange && <View style={{ gap: space.sm }}>
-      <RuleStepper label="Minutes apart" unit="minutes apart" detail="from the start of one to the start of the next" value={draft.apart_min} range={ruleLimits.apart_min} onChange={(apart_min) => setDraft({ ...draft, apart_min })} />
-      <RuleStepper label="Minutes each lasts" unit="minutes each lasts" value={draft.long_min} range={ruleLimits.long_min} onChange={(long_min) => setDraft({ ...draft, long_min })} />
-      <RuleStepper label="For how many hours" unit="hours" value={draft.hours} range={ruleLimits.hours} onChange={(hours) => setDraft({ ...draft, hours })} />
+      <RuleStepper label="Minutes apart" unit="minutes apart" detail="from the start of one to the start of the next" value={draft.apart_min} range={ruleLimits.apart_min} busy={busy} onChange={(apart_min) => setDraft({ ...draft, apart_min })} />
+      <RuleStepper label="Minutes each lasts" unit="minutes each lasts" value={draft.long_min} range={ruleLimits.long_min} busy={busy} onChange={(long_min) => setDraft({ ...draft, long_min })} />
+      <RuleStepper label="For how many hours" unit="hours" value={draft.hours} range={ruleLimits.hours} busy={busy} onChange={(hours) => setDraft({ ...draft, hours })} />
       <Copy kind="small" numeric>{`Saves as ${ruleName(draft)}`}</Copy>
       <Button title="Save" busy={busy} disabled={sameRule(draft, rule) && saved} onPress={() => void save(draft)} />
       <Button variant="ghost" title="Cancel" disabled={busy} onPress={() => setDraft(null)} />
@@ -81,10 +81,11 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
 }
 
 /** A whole number to step: both buttons are big targets, and the number between them reads aloud with its label. */
-function RuleStepper({ label, unit, detail, value, range: [low, high], onChange }: { label: string; unit: string; detail?: string; value: number; range: readonly [number, number]; onChange: (value: number) => void }) {
+/** Both buttons are off while a save is on its way: the request already holds the numbers shown, so a later tap would be lost when it closes the editor. */
+function RuleStepper({ label, unit, detail, value, range: [low, high], busy, onChange }: { label: string; unit: string; detail?: string; value: number; range: readonly [number, number]; busy: boolean; onChange: (value: number) => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
-    step = (direction: 1 | -1, name: string, off: boolean) => <PressTarget accessibilityRole="button" accessibilityLabel={`${name} ${unit}`} accessibilityState={{ disabled: off }} disabled={off}
-      onPress={() => { tap(); onChange(Math.min(high, Math.max(low, value + direction))); }} style={{ width: 64, minHeight: 56, alignItems: "center", justifyContent: "center", opacity: off ? 0.35 : 1 }}>
+    step = (direction: 1 | -1, name: string, limit: boolean) => <PressTarget accessibilityRole="button" accessibilityLabel={`${name} ${unit}`} accessibilityState={{ disabled: limit || busy }} disabled={limit || busy}
+      onPress={() => { tap(); onChange(Math.min(high, Math.max(low, value + direction))); }} style={{ width: 64, minHeight: 56, alignItems: "center", justifyContent: "center", opacity: limit || busy ? 0.35 : 1 }}>
       <Icon name={direction > 0 ? "add" : "remove"} size={24} color={c.text} />
     </PressTarget>;
   return <View style={{ gap: 2 }}>

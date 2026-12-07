@@ -277,9 +277,17 @@ describe("the alert's own moment", () => {
 });
 
 describe("one cluster of saves", () => {
-  it("compares with the cluster's first start, so a run of saves each 40 seconds apart isn't all one", () => {
+  it("a run of saves each within a minute of the one before is one contraction, whichever of them is kept (merging can only lower the count)", () => {
     const run = ownContractions([row("a", 0, 30), row("b", 40, 30), row("c", 80, 30), row("d", 120, 30)], "baby");
-    expect(oneEach(run).map((r) => r.id)).toEqual(["a", "c"]);
+    expect(oneEach(run).map((r) => r.id)).toEqual(["a"]);
+    // But what is in it is counted by what's provably different: a and c (80 s apart, not running into each other) are two short contractions.
+    const hour = Array.from({ length: 13 }, (_, k) => row(`c${k}`, k * 300, 60)),
+      chained = (k: number) => [row(`x${k}`, k * 300 + 40, 20), row(`m${k}`, k * 300 + 90, 60), row(`y${k}`, k * 300 + 140, 20)];
+    expect(met(hour)).not.toBeNull();
+    // Three of them hold two short contractions each (x and y are 100 s apart): ten of sixteen.
+    expect(met([...hour, ...[2, 5, 8].flatMap(chained)])).toBeNull();
+    // With one short each (x alone), it's ten of thirteen.
+    expect(met([...hour, ...[2, 5, 8].map((k) => row(`x${k}`, k * 300 + 40, 20))])).not.toBeNull();
   });
 });
 
@@ -440,7 +448,7 @@ describe("one contraction, however many rows (#979 round 6)", () => {
   const by = (r: BabyRecord, who: string): BabyRecord => ({ ...r, created_by: who });
   const later = new Date(T + 40 * 60_000);
   it("a longer row that replaces the one kept carries the overlap with it: CodeRabbit's A, B and C are one contraction", () => {
-    // A 12:00–12:01; B 11:59:30–12:01 (replaces A); C 11:58:20–11:59:40 overlaps B, not A; then eleven minutes of 5-minute contractions with two 10-minute gaps.
+    // A 12:00–12:01; B 11:59:30–12:01 (replaces A); C 11:58:20–11:59:40 overlaps B, not A; then eleven minutes of 5-minute contractions with two 10-minute gaps. A and C may be two contractions, but merging only lowers the count, so the hour is late, never early.
     const base = [300, 600, 900, 1200, 1500, 2100, 2400, 2700, 3000, 3600].map((before, k) => row(`r${k}`, before, 60)),
       rows = [row("A", 0, 60), row("B", 30, 90), row("C", 100, 80), ...base];
     expect(oneEach(ownContractions(rows, "baby")).map((r) => r.id)).toEqual(["B", ...base.map((r) => r.id)]);
@@ -525,7 +533,8 @@ describe("each person's own timing (#979 final)", () => {
     expect(kept[0]).toBe(rows[1]);
     expect(kept[0].occurred_at).toBe(new Date(T - 30_000).toISOString());
     expect(kept[0].data.end_at).toBe(new Date(T + 60_000).toISOString());
-    expect(cluster).toMatchObject({ earliest: T - 30_000, shortest: 60 });
+    expect(cluster).toMatchObject({ earliest: T - 30_000, latest: T });
+    expect(cluster.saves.map((save) => (save.end! - save.start) / 1000)).toEqual([60, 90]);
   });
   describe("which alert is which when the person matching changes", () => {
     const hour = (who: string, offset = 0) => hourOf(who, 300, 13, offset), asKami = (rows: BabyRecord[], held?: LaborAlert) => decideAlert(ownContractions(rows, "baby"), defaultRule, now, held, "kami");
@@ -647,13 +656,95 @@ describe("merging inside one person's saves, measured late and never early (#979
     expect(met([...run, early], rule22)).toBeNull();
   });
   it("a cluster is as long as its shortest ended save: a repeated Start chaining two real contractions on a 2-1-1 can't hide the short one", () => {
-    // Real contractions Y (40 s, at 0) and X (70 s, 120 before); a longer repeated Start X2 (90 s, 55 before) is within a minute of Y and overlaps X: all three are one cluster.
+    // Real contractions Y (40 s, at 0) and X (70 s, 120 before); a longer repeated Start X2 (90 s, 55 before) is within a minute of Y and overlaps X: all three are one cluster, kept as X2.
     const y = row("Y", 0, 40), x2 = row("X2", 55, 90), x = row("X", 120, 70), clusters = clusterRows(ownContractions([y, x2, x], "baby"));
     expect(clusters).toHaveLength(1);
-    expect(clusters[0]).toMatchObject({ shortest: 40, earliest: T - 120_000 });
+    expect(clusters[0]).toMatchObject({ earliest: T - 120_000, latest: T });
     expect(clusters[0].row).toBe(x2);
     // On a 2-1-1 hour where every pair of real contractions is chained like this, the short ones count as short: it doesn't fire.
     const triples = Array.from({ length: 15 }, (_, k) => [row(`y${k}`, k * 240, 40), row(`r${k}`, k * 240 + 55, 90), row(`x${k}`, k * 240 + 120, 70)]).flat();
     expect(met(triples, rule2)).toBeNull();
+  });
+});
+
+describe("a duplicate save can't move any check toward a match (#979 round 7)", () => {
+  const rule321 = { apart_min: 3, long_min: 2, hours: 1 }, rule431 = { apart_min: 4, long_min: 3, hours: 1 };
+  const fives = (count: number, seconds = 60, list: Record<number, number> = {}) => Array.from({ length: count }, (_, k) => row(`c${k}`, k * 300, list[k] ?? seconds));
+  it("a stale reference can't split a cluster: re-taps around c5 stay one contraction, and clustering twice is the same as once", () => {
+    // 5-1-1, eleven contractions every 350 s (3500 s: 5:50 apart, not met), with c5 (1750) re-tapped 40 s after it (20 s long) and 40 s before it (35 s long).
+    const run = Array.from({ length: 11 }, (_, k) => row(`c${k}`, k * 350, 65)), retaps = [row("early", 1710, 20), row("late", 1790, 35)], rows = [...run, ...retaps];
+    expect(met(run)).toBeNull();
+    expect(met(rows)).toBeNull();
+    const once = oneEach(ownContractions(rows, "baby"));
+    expect(once).toHaveLength(11);
+    expect(oneEach(once).map((r) => r.id)).toEqual(once.map((r) => r.id));
+  });
+  it("two distinct short contractions aren't chained into one by a repeated Start: 3-2-1, 15 of 21 long is not 15 of 20", () => {
+    // Every 175 s from the anchor to 3500 (21 of them): fifteen of 125 s and six of 109 s (under the 110 s bar); the shorts at 700 (Y) and 865 (X) are 165 s apart.
+    const starts = Array.from({ length: 21 }, (_, k) => k === 5 ? 865 : k * 175), shorts = new Set([4, 5, 9, 12, 15, 18]),
+      run = starts.map((before, k) => row(`c${k}`, before, shorts.has(k) ? 109 : 125));
+    expect(met(run, rule321)).toBeNull();
+    // A 120 s repeated Start 60 s before Y: it is Y's (within a minute), and X ended before Y began.
+    const rows = [...run, row("again", 760, 120)];
+    expect(met(rows, rule321)).toBeNull();
+    // The same hour with X and Y long, with the repeated Start too, is 17 of 21 long and fires.
+    expect(met([...run.filter((r) => !["c4", "c5"].includes(r.id)), row("a", 700, 125), row("b", 865, 125), row("again", 760, 120)], rule321)).not.toBeNull();
+  });
+  it("and 4-3-1: 12 of 17 long is not 12 of 16", () => {
+    // Every 210 s (17 of them): twelve of 180 s and five of 169 s (under the 170 s bar); the shorts at 840 (Y) and 1015 (X) are 175 s apart.
+    const starts = Array.from({ length: 17 }, (_, k) => k === 5 ? 1015 : k * 210), shorts = new Set([4, 5, 8, 11, 14]),
+      run = starts.map((before, k) => row(`c${k}`, before, shorts.has(k) ? 169 : 180));
+    expect(met(run, rule431)).toBeNull();
+    expect(met([...run, row("again", 900, 175)], rule431)).toBeNull();
+  });
+  it("a duplicate anchor can't admit an older row into the hour: a longer copy 60 s before the anchor doesn't move the window back", () => {
+    // 5-1-1: one-minute contractions at 0, 300, ... 3000, then 3200 and 3660: the last is outside the hour and the rest don't span it.
+    const base = [...Array.from({ length: 11 }, (_, k) => k * 300), 3200, 3660].map((before, k) => row(`c${k}`, before, 60));
+    expect(met(base)).toBeNull();
+    expect(met([...base, row("dup", 60, 100)])).toBeNull();
+    // A complete, on-pace hour still fires with the same copy.
+    const hour = Array.from({ length: 13 }, (_, k) => row(`c${k}`, k * 300, 60));
+    expect(met(hour)).not.toBeNull();
+    expect(met([...hour, row("dup", 60, 100)])).not.toBeNull();
+  });
+  it("a duplicate saved after the anchor can't move the window forward past the oldest short contraction", () => {
+    // 5-1-1, 13 contractions every 300 s, the four oldest 40 s long: 9 of 13 meet 50 s, so it doesn't fire. A longer copy of the anchor 30 s after it moves where the hour opens past the oldest.
+    const hour = fives(13, 60, { 9: 40, 10: 40, 11: 40, 12: 40 });
+    expect(met(hour)).toBeNull();
+    expect(met([...hour, row("dup", -30, 90)])).toBeNull();
+  });
+  it("a longer copy of the newer contraction can't hide a hole: 850 s between starts stays 850", () => {
+    // 5-1-1: dense to 1800, then 850 s to 2650 (over the 825 s a hole can be), then dense to 3600; a longer copy of the 1800 contraction began 40 s earlier.
+    const starts = [0, 225, 450, 675, 900, 1125, 1350, 1575, 1800, 2650, 2850, 3050, 3250, 3450, 3600], run = starts.map((before, k) => row(`c${k}`, before, 60));
+    expect(met(run)).toBeNull();
+    expect(met([...run, row("long", 1840, 100)])).toBeNull();
+  });
+  it("a copy that moves the oldest short contraction outside the hour keeps its short length in the evidence", () => {
+    // Thirteen every 300 s, the four oldest 40 s (9 of 13 is not 3 in 4): a longer copy of the oldest began 40 s before it, outside the hour, so only 12 are in it.
+    const hour = fives(13, 60, { 9: 40, 10: 40, 11: 40, 12: 40 });
+    expect(met(hour)).toBeNull();
+    expect(met([...hour, row("copy", 3640, 80)])).toBeNull();
+  });
+  it("CodeRabbit's 5-1-1 trigger: a short 49 s save a minute and a half before a short 40 s contraction doesn't merge in through a longer repeated Start", () => {
+    // Starts 0, 300, 600, ... 3600 (the ones at 300, 600 and 900 are 40 s, the other ten 60 s); a 49 s start at 995, and a repeated Start at 947 (50 s).
+    const base = Array.from({ length: 13 }, (_, k) => row(`c${k}`, k * 300, k >= 1 && k <= 3 ? 40 : 60));
+    expect(met(base)).not.toBeNull();   // ten of thirteen
+    expect(met([...base, row("s", 995, 49)])).toBeNull();   // the 49 s one is a fourteenth contraction: ten of fourteen
+    expect(met([...base, row("s", 995, 49), row("again", 947, 50)])).toBeNull();   // the repeated Start chains it onto the 900 one; both are still counted
+  });
+  it("a short duplicate counts: four interior contractions of an hour that matches each re-tapped short leave 9 of 13", () => {
+    const hour = fives(13);
+    expect(met(hour)).not.toBeNull();
+    const retaps = [2, 4, 6, 8].map((k) => row(`retap${k}`, k * 300 - 10, 20));
+    expect(met([...hour, ...retaps])).toBeNull();
+    // Starts alone qualify; only the lengths fail.
+    expect(oneEach(ownContractions([...hour, ...retaps], "baby"))).toHaveLength(13);
+  });
+  it("a cluster whose save was left running isn't surely ended: an unended copy on seven of thirteen fails the half-ended check", () => {
+    // (Older than the half hour a Start is still being timed.)
+    const old = T - 40 * 60_000, hour = Array.from({ length: 13 }, (_, k) => row(`c${k}`, k * 300, 60, old));
+    expect(met(hour)).not.toBeNull();
+    const open = [1, 2, 3, 4, 5, 6, 7].map((k) => row(`open${k}`, k * 300 + 15, undefined, old));
+    expect(met([...hour, ...open])).toBeNull();
   });
 });
