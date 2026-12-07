@@ -338,9 +338,12 @@ export function Chip({
       {!!trailingIcon && <Ionicons name={trailingIcon} size={15} color={fg} />}
     </>
   );
+  // A selected toggle chip shows a checkmark (16pt icon + 6pt gap). Unselected, it pads by the same 22pt split
+  // across both sides, so selecting it never grows the chip or pushes the ones after it (UI-07).
+  const checkSlot = !!onPress && role !== "button" && !icon && !selected ? 11 : 0;
   const style = {
     minHeight: onPress ? compactControl : 28,
-    paddingHorizontal: onPress ? 14 : 10,
+    paddingHorizontal: onPress ? 14 + checkSlot : 10,
     paddingVertical: onPress ? 6 : 4,
     borderRadius: radii.full,
     backgroundColor: bg,

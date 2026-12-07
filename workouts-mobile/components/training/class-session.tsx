@@ -212,7 +212,8 @@ export function ClassSession(p: ClassSessionProps) {
       <BigTap title={`Done · ${doneName}`} hint="Logs this set as prescribed" disabled={busy} onPress={() => logSet(true)} />
       <Row gap={12}>
         <View style={{ flex: 1 }}><Button title="Skip set" variant="secondary" disabled={busy} {...half("Skip set")} onPress={() => logSet(false)} /></View>
-        {d.undo.length > 0 && d.actuals.at(-1)?.block_id === block.id && <View style={{ flex: 1 }}><Button title="Undo" icon="arrow-undo-outline" variant="secondary" disabled={busy} {...half("Undo")} onPress={p.undo} /></View>}
+        {/* Undo holds its half from the first set, so Skip set keeps its size after the first Done (UI-07). */}
+        <View style={{ flex: 1 }}><Button title="Undo" icon="arrow-undo-outline" variant="secondary" disabled={busy || !(d.undo.length > 0 && d.actuals.at(-1)?.block_id === block.id)} {...half("Undo")} onPress={p.undo} /></View>
       </Row>
     </> : <Button title={`End ${block.label}`} variant="secondary" disabled={busy} onPress={() => p.act(endPart)} />;
   } else {
@@ -259,10 +260,11 @@ export function ClassSession(p: ClassSessionProps) {
       <Row gap={12}>
         <View style={{ flex: 1 }}><Button title={paused ? "Resume" : "Pause"} icon={paused ? "play" : "pause"} variant="secondary" disabled={busy}
           {...half(paused ? "Resume" : "Pause")} onPress={() => p.act(paused ? resumePart : pausePart)} /></View>
-        {(canUndoInterval || part.round_taps.length > 0 || part.buy_in_done_at != null) && <View style={{ flex: 1 }}>
-          <Button title="Undo" icon="arrow-undo-outline" variant="secondary" disabled={busy} {...half("Undo")}
+        {/* Undo holds its half from the start, so Pause keeps its size after the first round (UI-07). */}
+        <View style={{ flex: 1 }}>
+          <Button title="Undo" icon="arrow-undo-outline" variant="secondary" disabled={busy || !(canUndoInterval || part.round_taps.length > 0 || part.buy_in_done_at != null)} {...half("Undo")}
             accessibilityHint={canUndoInterval ? "Removes the last interval split" : part.round_taps.length ? "Removes the last round" : "Takes back the buy-in"}
-            onPress={() => p.act(canUndoInterval ? (r, w, at) => undoIntervalRound(r, w, at, block.id) : undoTap)} /></View>}
+            onPress={() => p.act(canUndoInterval ? (r, w, at) => undoIntervalRound(r, w, at, block.id) : undoTap)} /></View>
       </Row>
     </>;
   }

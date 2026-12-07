@@ -686,3 +686,39 @@ it("keeps every keystroke of a treadmill distance typed quickly into the class s
   expect(fixture.store!.snapshot().active!.class_run!.parts[0].runs![0]).toEqual({ environment: "treadmill", distance_meters: 950 });
   expect(renderer!.root.findByType("ClassSession" as never).props.error).toBe("");
 });
+
+it("shows Per hand under a blank weight, so the first + doesn't push the −/+ row down (UI-07)", async () => {
+  const dumbbells: Workout = { ...workout, provenance: "user", blocks: [{ id: "main", label: "Main", grouping: "sequential",
+    exercises: [{ name: "Dumbbell row", sets: 3, reps_min: 10, load_convention: "per_hand" }] }] };
+  await act(async () => { await fixture.store!.discard(); await fixture.store!.start(dumbbells, { workout_id: "source", workout_revision: 1 }, "rows"); }); await settle();
+  expect(field("Weight · kg").props.value).toBe("");
+  expect(field("Weight · kg").props.note).toBe("Per hand");
+  await act(async () => { field("Weight · kg").props.onChange("2.5"); }); await settle();
+  expect(field("Weight · kg").props.note).toBe("Per hand");
+});
+
+it("keeps the paused reason off the footer, so Log set doesn't move on Pause or Resume (UI-07)", async () => {
+  await startSquats();
+  await act(async () => { action("Pause").props.onPress(); }); await settle();
+  expect(footer().props.disabled).toBe(true);
+  expect(footer().props).not.toHaveProperty("disabledReason", expect.any(String));
+  expect((footer().props as { accessibilityHint?: string }).accessibilityHint).toBe("Resume your session to log this set.");
+  expect(renderer!.root.findAllByType("Notice" as never).some((node) => node.props.children === "Paused. Time away isn’t counted as training.")).toBe(true);
+});
+
+it("lays out the exercise timer before Start, so starting or using the time never moves Add set (UI-07)", async () => {
+  const fixed: Workout = { ...workout, provenance: "user", blocks: [{ id: "main", label: "Hold", grouping: "sequential", exercises: [{ name: "Plank", sets: 2, duration_seconds: 30 }] }] };
+  await act(async () => { await fixture.store!.discard(); await fixture.store!.start(fixed, { workout_id: "source", workout_revision: 1 }, "hold-slot"); }); await settle();
+  const row = () => renderer!.root.findAllByType("ButtonRow" as never).find((node) => node.findAllByType("Button" as never).some((b) => b.props.title === "Use this time"));
+  const titles = () => row()!.findAllByType("Button" as never).map((b) => b.props.title);
+  expect(titles()).toEqual(["Start timer", "Use this time"]);
+  expect(action("Use this time").props.disabled).toBe(true);
+  expect(text()).toContain("0:00");
+  await act(async () => { action("Start timer").props.onPress(); }); await settle();
+  expect(titles()).toEqual(["Reset timer", "Use this time"]);
+  expect(action("Use this time").props.disabled).toBe(false);
+  await act(async () => { vi.setSystemTime(25000); vi.advanceTimersByTime(1000); }); await settle();
+  await act(async () => { action("Use this time").props.onPress(); }); await settle();
+  expect(titles()).toEqual(["Start timer", "Use this time"]);
+  expect(action("Use this time").props.disabled).toBe(true);
+});

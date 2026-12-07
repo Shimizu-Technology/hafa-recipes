@@ -160,6 +160,20 @@ describe("class runner (Nov 17)", () => {
     expect(control("+1 round")).toBeDefined();
     expect(control("Undo")).toBeDefined();
   });
+  it("keeps Undo beside Pause before the first round, so the first +1 round doesn't resize the row (UI-07)", async () => {
+    await s.classAct(startPart, 0);
+    await render(5 * min);
+    expect(control("Undo")!.props.disabled).toBe(true);
+    expect(control("Pause")).toBeDefined();
+    control("Buy-in done")!.props.onPress(); await apply(); await render(now);
+    expect(control("Undo")!.props.disabled).toBe(false);
+  });
+  it("keeps Undo beside Skip set before the first set (UI-07)", async () => {
+    for (let i = 0; i < 3; i++) await s.classAct(skipPart, 0);
+    await render(1000);
+    expect(control("Skip set")).toBeDefined();
+    expect(control("Undo")!.props.disabled).toBe(true);
+  });
   it("rests 3:00 between A and B with ±15 s and Start B now, announcing the cap", async () => {
     await s.classAct(startPart, 0);
     await render(14 * min);

@@ -210,6 +210,18 @@ it("exposes independent chips as checked controls in native and browser accessib
   expect(chip.props["aria-pressed"]).toBeUndefined();
 });
 
+it("keeps a toggle chip the same width when it is checked (UI-07)", () => {
+  const width = (selected: boolean, icon?: string) => {
+    act(() => { view = create(createElement(Chip, { label: "Dumbbell", selected, icon: icon as never, onPress() {} })); });
+    const chip = view!.root.findByType("Pressable" as never);
+    const icons = chip.findAllByType("Icon" as never).length;
+    // Label width is the same in both states; compare padding plus the 16pt icon and 6pt gap for each icon shown.
+    return chip.props.style[0].paddingHorizontal * 2 + icons * (16 + 6);
+  };
+  expect(width(true)).toBe(width(false));
+  expect(width(true, "barbell-outline")).toBe(width(false, "barbell-outline"));
+});
+
 it("photo cards keep one credit line and a separate accessible save action", () => {
   const save = vi.fn(), open = vi.fn(), stopPropagation = vi.fn();
   act(() => { view = create(createElement(LibraryCard, { view: "grid", title: "Morning strength", meta: "20 min", creator: "Kai", origin: "Saved from Instagram", image: "https://example.test/cover.jpg", icon: "barbell-outline", favorite: true, badge: "Check details", onPress: open, save: { saved: false, busy: false, onPress: save } })); });
