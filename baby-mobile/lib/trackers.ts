@@ -34,7 +34,8 @@ export const trackers: readonly Tracker[] = [
   { id: "pumping", label: "Pumping", icon: "water-outline", kind: "pumping", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
   { id: "medicine", label: "Medicine", icon: "bandage-outline", kind: "medicine", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
   { id: "temperature", label: "Temperature", icon: "thermometer-outline", kind: "temperature", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
-  { id: "growth", label: "Growth", icon: "trending-up-outline", kind: "growth", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
+  // On from the birth, so the hospital's measurements and every checkup's land on one chart (#978). Off stays off.
+  { id: "growth", label: "Growth", icon: "trending-up-outline", kind: "growth", defaultOn: born, offeredIn: born, about: "baby", opens: "panel" },
   { id: "note", label: "Note", icon: "create-outline", kind: "custom", dataLabel: "Note", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
   { id: "custom", label: "Custom", icon: "star-outline", kind: "custom", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
   // Hers, on by default until the birth and in Add after it. Blood pressure still matters then.

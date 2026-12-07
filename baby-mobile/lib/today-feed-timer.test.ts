@@ -579,7 +579,7 @@ describe("Today follows the trackers", () => {
     expect(find("TrackerSuggestion", () => true)).toHaveLength(0);
   });
   it("points to What shows when she's turned everything off, rather than leave no way back", async () => {
-    baby({ tracking: { breast: false, bottle: false, diaper: false, sleep: false } });
+    baby({ tracking: { breast: false, bottle: false, diaper: false, sleep: false, growth: false } });
     await render();
     const row = find("Row", (p) => p.title === "What shows")[0];
     expect(row).toBeDefined();
@@ -596,7 +596,9 @@ describe("Today follows the trackers", () => {
     baby({});
     await render();
     expect(tiles()).toContain("Breastfeed");
-    for (const label of ["Pumping", "Medicine", "Temperature", "Growth", "How I’m feeling"]) expect(tiles()).not.toContain(label);
+    for (const label of ["Pumping", "Medicine", "Temperature", "How I’m feeling"]) expect(tiles()).not.toContain(label);
+    // Growth is on from the birth (#978), after the four she taps most, so none of them moves.
+    expect(tiles().slice(-1)).toEqual(["Growth"]);
   });
 });
 

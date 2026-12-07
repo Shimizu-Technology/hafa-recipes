@@ -10,9 +10,11 @@ const f = vi.hoisted(() => ({
   generation: 3, commits: 0, spaces: undefined as unknown,
   drafts: undefined as Record<string, unknown> | undefined,
   contacts: undefined as object | undefined,
+  growth: [] as unknown[], push: vi.fn(),
 }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert }, View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
-vi.mock("expo-router", () => ({ router: { back: f.back }, useLocalSearchParams: () => f.params }));
+vi.mock("expo-router", () => ({ router: { back: f.back, push: f.push }, useLocalSearchParams: () => f.params }));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: f.growth }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-id" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({
   state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts },
@@ -49,7 +51,7 @@ const saved = (extra: Partial<Child> = {}): Child => ({ id: "kid", name: "Mia", 
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ now: new Date("2026-11-05T00:00:00Z"), toFake: ["Date"] });
-  f.params = {}; f.children = []; f.drafts = undefined; f.contacts = undefined; f.generation = 3; f.commits = 0; vi.clearAllMocks();
+  f.params = {}; f.children = []; f.growth = []; f.drafts = undefined; f.contacts = undefined; f.generation = 3; f.commits = 0; vi.clearAllMocks();
   f.child.mockImplementation(async (write: Partial<Child>) => ({ revision: 1, ...write }));
 });
 afterEach(() => { act(() => view.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -578,4 +580,18 @@ describe("as a caregiver", () => {
     expect(JSON.stringify(view.toJSON())).toMatch(/Only a parent/);
     expect(button("Save profile")).toEqual([]);
   });
+});
+
+it("shows the birth's Growth entry in place of the boxes it fills, so a measurement at birth is kept in one place (#978)", async () => {
+  f.params = { id: "kid" };
+  f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 } })];
+  f.growth = [{ id: "at-birth", kind: "growth", title: "Growth", body: "", child_id: "kid", occurred_at: "2026-11-01T13:40:00.000Z", data: { weight: 7.5, weight_unit: "lb", head: 13.5, head_unit: "in" }, revision: 1 }];
+  await open();
+  const entry = view.root.find((n) => (n.type as unknown) === "Row" && n.props.detail === "At birth, in Growth");
+  expect(entry.props.title).toBe("7 lb 8 oz · Head 13.5 in");
+  expect(view.root.findAll((n) => (n.type as unknown) === "Field" && n.props.label === "Weight, lb")).toHaveLength(0);
+  // Length isn't on the entry, so it's still here to fill.
+  expect(field("Length, in").props.value).toBe("20");
+  await act(async () => entry.props.onPress());
+  expect(f.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "at-birth" } });
 });

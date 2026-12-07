@@ -4,7 +4,7 @@ import { ScrollView, View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { dayKey } from "../lib/tracker";
-import { chartFromChild, chartUnit, growthNotes, measureWords, measuredOn, percentileWords, visibleGrowthNotes, type ChartSex, type Measure } from "../lib/growth-chart";
+import { chartFromChild, chartUnit, growthNotes, measureWords, measuredOn, percentileWords, visibleGrowthNotes, type ChartSex, type GrowthPoint, type Measure } from "../lib/growth-chart";
 import { trackerById } from "@/lib/trackers";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
@@ -37,6 +37,11 @@ export default function Growth() {
     unit = chartUnit(points, measure),
     latest = points[points.length - 1],
     { cdc } = growthNotes;
+  // Measured at a checkup, it says which, so the birth, the visits and what she logs read as one timeline.
+  const visitTitle = (point: GrowthPoint) => {
+    const id = point.record?.data.event_id;
+    return id ? b.records.find((row) => row.id === id && row.kind === "event")?.title ?? "At a visit" : "";
+  };
   // The panel opens below the chart, so bring it up, clear of the top bar.
   useEffect(() => { if (flow.panel) scroller.current?.scrollTo({ y: Math.max(0, panelTop.current - 112), animated: true }); }, [flow.panel]);
   const summary = latest ? `${measureWords[measure]} chart. ${points.length} measurement${points.length === 1 ? "" : "s"}. The latest is ${latest.text}${latest.percentile === null ? "" : `, ${percentileWords(latest.percentile)}`}.` : `${measureWords[measure]} chart, with no measurements yet.`;
@@ -59,7 +64,7 @@ export default function Growth() {
       </View>
       {points.length ? <Grouped>
         {[...points].reverse().map((point) => <Row key={point.record?.id ?? "birth"} numericTitle numericDetail title={point.text}
-          detail={[point.atBirth && "At birth", keyDate(point.day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }), point.months >= 0 && !point.atBirth ? ageWords(point.months) : "", point.percentile !== null ? percentileWords(point.percentile) : point.onChart ? "" : "Outside this chart"].filter(Boolean).join(" · ")}
+          detail={[point.atBirth && "At birth", keyDate(point.day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }), point.months >= 0 && !point.atBirth ? ageWords(point.months) : "", visitTitle(point), point.percentile !== null ? percentileWords(point.percentile) : point.onChart ? "" : "Outside this chart"].filter(Boolean).join(" · ")}
           icon="trending-up-outline" onPress={() => router.push(point.record ? { pathname: "/record/[id]", params: { id: point.record.id } } : { pathname: "/child", params: { id: child.id } })} />)}
       </Grouped> : <Copy kind="small" tone="muted">Measurements you log show up here, and on that day in Tracker.</Copy>}
       {!!sex && chooser}

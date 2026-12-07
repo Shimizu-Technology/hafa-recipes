@@ -25,6 +25,7 @@ vi.mock("./ui", () => ui);
 vi.mock("./record-row", () => ({ kindIcon: { question: "q", journal: "j" } }));
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/record-row", () => ({ kindIcon: { question: "q", journal: "j" } }));
+vi.mock("../components/visit-measurements", () => ({ VisitMeasurements: "VisitMeasurements" }));
 import { LinkQuestions, NextVisitQuestions, RecordVisit, useVisitDrafts, VisitLinks, VisitQuestions, VisitSections } from "../components/visit-sections";
 import { useVisitRecords } from "@/lib/use-visit";
 

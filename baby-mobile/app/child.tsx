@@ -6,7 +6,10 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { canAddBaby, canChangeBaby, rowFence, spaceFence, spaceForChild } from "../lib/spaces";
 import { messageFor, type Child, type ChildEdits, type ChildField } from "@/lib/models";
-import { dayKey } from "@/lib/tracker";
+import { dayKey, dayRange } from "@/lib/tracker";
+import { birthEntries } from "../lib/growth-chart";
+import { growthWords } from "../lib/care-format";
+import { useTodayCare } from "@/lib/today-care";
 import { profileToday } from "@/lib/timing";
 import {
   changesAnything, changeUnit, childWrite, chooseDue, dueSaid, formFor, measureProblem, noEdits, progressProblem, sameSpace, saveProblem, shownForm,
@@ -25,6 +28,22 @@ function Pair({ children }: { children: React.ReactNode }) {
 /** Typing one box of a weight starts from what the others show. */
 const typedWeight = (form: ChildForm) => ({ lb: form.lb, oz: form.oz, kg: form.kg });
 const Half = ({ children }: { children: React.ReactNode }) => <View style={{ flex: 1, flexBasis: "auto" }}>{children}</View>;
+type AtBirthTaken = { weight: boolean; length: boolean };
+/**
+ * The Growth entries from the birth day, in place of the boxes they fill. The birth screen saves its measurements both
+ * here and as the first Growth entry (#978); once that entry has one, it's the one place to change it, so the two can't differ.
+ */
+function AtBirth({ child, children }: { child: Child; children: (taken: AtBirthTaken) => React.ReactNode }) {
+  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, day = dayRange(child.birth_date!, timeZone),
+    care = useTodayCare({ kinds: ["growth"], child: child.id, occurred_from: day.from, occurred_to: day.to, poll: false }),
+    entries = birthEntries(care.all, child, timeZone),
+    has = (measure: "weight" | "length") => entries.some((entry) => typeof entry.data[measure] === "number");
+  return <>
+    {entries.map((entry) => <Row key={entry.id} numericTitle title={growthWords(entry.data)} detail="At birth, in Growth" icon="trending-up-outline"
+      onPress={() => router.push({ pathname: "/record/[id]", params: { id: entry.id } })} />)}
+    {children({ weight: has("weight"), length: has("length") })}
+  </>;
+}
 
 export default function ChildEditor() {
   const { id, stage: param } = useLocalSearchParams<{ id?: string; stage?: string }>(),
@@ -97,6 +116,20 @@ export default function ChildEditor() {
     setError("");
     setEdits((current) => ({ ...current, form: changeUnit(current.form, unit) }));
   }
+  /** Weight and length at birth, less what a Growth entry from the birth day already holds. */
+  const measures = (taken: AtBirthTaken) => taken.weight && taken.length ? null : <>
+    <View style={{ gap: 8 }}>
+      <Copy kind="small">Units</Copy>
+      <Chips label="Units" value={form.unit} onChange={(unit) => switchUnit(unit as ChildForm["unit"])}
+        options={[{ label: "lb and in", value: "imperial" }, { label: "kg and cm", value: "metric" }]} />
+    </View>
+    {!taken.weight && (form.unit === "imperial" ? <Pair>
+      <Half><Field label="Weight, lb" numeric value={form.lb} maxLength={6} onChange={(lb) => edit("weight", (current) => ({ ...current, ...typedWeight(form), lb, grams: null }))} /></Half>
+      <Half><Field label="and oz" numeric value={form.oz} maxLength={6} onChange={(oz) => edit("weight", (current) => ({ ...current, ...typedWeight(form), oz, grams: null }))} /></Half>
+    </Pair> : <Field label="Weight, kg" numeric value={form.kg} maxLength={6} onChange={(kg) => edit("weight", (current) => ({ ...current, ...typedWeight(form), kg, grams: null }))} />)}
+    {!taken.length && <Field label={form.unit === "imperial" ? "Length, in" : "Length, cm"} numeric value={form.length} maxLength={6} onChange={(length) => edit("length", (current) => ({ ...current, length, cm: null }))} />}
+  </>;
+
   /** A first try can land with its answer lost. If she changed something since, the same id now conflicts, so it becomes an edit of just that. */
   async function send(write: Partial<Child>) {
     // An existing baby's write goes where they live, and a new one's where this account adds babies.
@@ -216,16 +249,7 @@ export default function ChildEditor() {
         </View>}
         {sex}
         {here && <Disclosure title={hasMore ? "More details" : "Add more details"} startOpen={hasMore}>
-          <View style={{ gap: 8 }}>
-            <Copy kind="small">Units</Copy>
-            <Chips label="Units" value={form.unit} onChange={(unit) => switchUnit(unit as ChildForm["unit"])}
-              options={[{ label: "lb and in", value: "imperial" }, { label: "kg and cm", value: "metric" }]} />
-          </View>
-          {form.unit === "imperial" ? <Pair>
-            <Half><Field label="Weight, lb" numeric value={form.lb} maxLength={6} onChange={(lb) => edit("weight", (current) => ({ ...current, ...typedWeight(form), lb, grams: null }))} /></Half>
-            <Half><Field label="and oz" numeric value={form.oz} maxLength={6} onChange={(oz) => edit("weight", (current) => ({ ...current, ...typedWeight(form), oz, grams: null }))} /></Half>
-          </Pair> : <Field label="Weight, kg" numeric value={form.kg} maxLength={6} onChange={(kg) => edit("weight", (current) => ({ ...current, ...typedWeight(form), kg, grams: null }))} />}
-          <Field label={form.unit === "imperial" ? "Length, in" : "Length, cm"} numeric value={form.length} maxLength={6} onChange={(length) => edit("length", (current) => ({ ...current, length, cm: null }))} />
+          {child?.birth_date ? <AtBirth child={child}>{measures}</AtBirth> : measures({ weight: false, length: false })}
           <Field label="Weeks pregnant at birth" numeric value={form.weeksAtBirth} maxLength={4} onChange={(weeksAtBirth) => edit("weeksAtBirth", (current) => ({ ...current, weeksAtBirth }))} />
           <View style={{ gap: 8 }}>
             <Copy kind="small">How are you feeding?</Copy>

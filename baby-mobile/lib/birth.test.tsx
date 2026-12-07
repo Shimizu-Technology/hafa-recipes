@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NotBornYet } from "./api";
-import { birthParts, birthWrite, gramsFrom, welcome } from "./birth";
+import { birthInstant, birthMeasured, birthParts, birthWrite, gramsFrom, measuresIn, noMeasures, welcome } from "./birth";
 import { defaultRecipients, deliveredWords, newsAvailable, partnersFor, queueNews, readyToSend, recipientWords, sendPending, skippedWords, tellable, type FamilyNow } from "./family-news";
 import { newsAskFor } from "./news-ask";
 import { birthExtrasPending, withPendingBirths } from "./outbox";
@@ -10,14 +10,14 @@ import { emptyState, type Child, type DeviceState } from "./models";
 import type { FamilyMember } from "./family";
 
 const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), params: {} as Record<string, string>, reader: false }));
-vi.mock("react-native", () => ({ View: "View", AccessibilityInfo: { isScreenReaderEnabled: async () => m.reader } }));
+vi.mock("react-native", () => ({ View: "View", AccessibilityInfo: { isScreenReaderEnabled: async () => m.reader }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}` }));
 vi.mock("expo-router", () => ({ router: { back: m.back }, useLocalSearchParams: () => m.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/time-field", () => ({ TimeField: "TimeField" }));
 vi.mock("@/components/expecting-ask", () => ({ ExpectingAsk: "ExpectingAsk" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Choice: "Choice", Copy: "Copy", Field: "Field", Notice: "Notice",
+vi.mock("@/components/ui", () => ({ Button: "Button", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Notice: "Notice",
   Screen: "Screen", Section: "Section", tap: vi.fn(), useToast: () => m.toast }));
 import Birth from "../app/birth";
 
@@ -45,7 +45,33 @@ describe("the birth's own answers", () => {
   it("send only what she gave", () => {
     expect(birthWrite(baby, "Baby", null, null)).toEqual({});
     expect(birthWrite(baby, "  Mia ", "23:40", 3402)).toEqual({ name: "Mia", details: { birth_time: "23:40", weight_at_birth_g: 3402 } });
+    expect(birthWrite(baby, "Baby", null, null, 50.8)).toEqual({ details: { length_at_birth_cm: 50.8 } });
     expect(welcome("")).toBe("Welcome, little one.");
+  });
+  it("read the hospital's measurements once, for her baby's details and the first Growth entry", () => {
+    expect(birthMeasured(noMeasures("imperial"))).toEqual({ grams: null, cm: null, growth: null });
+    expect(birthMeasured({ ...noMeasures("imperial"), lb: "7", oz: "8", length: "20", head: "13.5" })).toEqual({ grams: 3402, cm: 50.8,
+      growth: { weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in", head: 13.5, head_unit: "in" } });
+    // Head size has no place in the details, so it's only on the entry.
+    expect(birthMeasured({ ...noMeasures("metric"), head: "34,5" })).toEqual({ grams: null, cm: null, growth: { head: 34.5, head_unit: "cm" } });
+    expect(birthMeasured({ ...noMeasures("metric"), kg: "3.4", length: "50.5" })).toEqual({ grams: 3400, cm: 50.5, growth: { weight: 3.4, weight_unit: "kg", length: 50.5, length_unit: "cm" } });
+    expect(birthMeasured({ ...noMeasures("imperial"), lb: "7", oz: "16" })).toEqual({ error: "Check the weight: pounds, and ounces under 16. Or leave it blank." });
+    expect(birthMeasured({ ...noMeasures("metric"), kg: "34" })).toEqual({ error: "Check the weight: 0.1 to 10 kg. Or leave it blank." });
+    expect(birthMeasured({ ...noMeasures("imperial"), length: "50" })).toEqual({ error: "Check the length: 6 to 31 in. Or leave it blank." });
+    expect(birthMeasured({ ...noMeasures("metric"), head: "13.5" })).toEqual({ error: "Check the head size: 20 to 60 cm. Or leave it blank." });
+    expect(birthMeasured({ ...noMeasures("imperial"), head: "about 13" })).toEqual({ error: "Check the head size: 8 to 23 in. Or leave it blank." });
+  });
+  it("carry over to the other units, and are dated at the birth, never ahead of now", () => {
+    expect(measuresIn({ ...noMeasures("imperial"), lb: "7", oz: "8", length: "20", head: "13.5" }, "metric")).toEqual({ ...noMeasures("metric"), kg: "3.402", length: "50.8", head: "34.3" });
+    expect(measuresIn({ ...noMeasures("metric"), kg: "3.402", length: "50.8" }, "imperial")).toEqual({ ...noMeasures("imperial"), lb: "7", oz: "8", length: "20" });
+    // A typo isn't converted into something else: it stays to be fixed.
+    const typo = { ...noMeasures("imperial"), length: "50" };
+    expect(measuresIn(typo, "metric")).toBe(typo);
+    const later = new Date("2026-12-10T00:00:00.000Z");
+    expect(birthInstant("2026-12-08", "23:40", "Pacific/Guam", later).toISOString()).toBe("2026-12-08T13:40:00.000Z");
+    expect(birthInstant("2026-12-08", null, "Pacific/Guam", later).toISOString()).toBe("2026-12-08T02:00:00.000Z");
+    const now = new Date("2026-12-08T00:30:00.000Z");
+    expect(birthInstant("2026-12-08", null, "Pacific/Guam", now)).toBe(now);
   });
   it("show on this phone at once and keep going until the API has them", () => {
     const state = { ...emptyState(), bootstrap: { generation: 1, children: [baby] } as unknown as DeviceState["bootstrap"],
@@ -315,6 +341,51 @@ describe("the screen", () => {
     expect(m.baby.state.outbox).toHaveLength(0);
     expect(m.baby.state.pendingNews).toHaveLength(0);
   });
+  it("makes the hospital's measurements the first Growth entry, at the birth, on the baby, and Undo takes it all back", async () => {
+    await mount();
+    const field = (label: string) => all("Field").find((one) => one.props.label === label)!;
+    await act(async () => { field("lb").props.onChange("7"); field("oz").props.onChange("8"); });
+    await act(async () => { field("Length, in").props.onChange("20"); field("Head, in").props.onChange("13.5"); });
+    await act(async () => { all("DateField")[0].props.onChange("2026-12-08"); all("TimeField")[0].props.onChange("23:40"); });
+    await save();
+    const [birth, growth] = m.baby.state.outbox;
+    // Settings keeps weight and length as it always has, from the same numbers.
+    expect(birth).toMatchObject({ type: "child_birth", details: { birth_time: "23:40", weight_at_birth_g: 3402, length_at_birth_cm: 50.8 } });
+    expect(growth).toMatchObject({ type: "save", held_create: true, record: { kind: "growth", child_id: "c", occurred_at: "2026-12-08T13:40:00.000Z",
+      data: { weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in", head: 13.5, head_unit: "in" } } });
+    // In the baby's family space, like any other entry of theirs.
+    expect(growth.space_id).toBe("fam");
+    expect(growth.hold_until).toBeTruthy();
+    await act(async () => { await m.toast.mock.calls[0][1].onPress(); });
+    expect(m.baby.state.outbox).toHaveLength(0);
+  });
+  it("once the measurements have gone, Undo removes the entry like any other", async () => {
+    await mount();
+    await act(async () => { all("Field").find((one) => one.props.label === "Head, in")!.props.onChange("13.5"); });
+    await save();
+    m.baby.state.outbox[0].sent = true;
+    m.baby.state.outbox[1].sent = true;
+    const entry = m.baby.state.outbox[1].record.id;
+    await act(async () => { await m.toast.mock.calls[0][1].onPress(); });
+    expect(m.baby.state.outbox.slice(2).map((change: any) => [change.type, change.record?.id ?? change.birth_date])).toEqual([["child_birth", null], ["delete", entry]]);
+  });
+  it("takes kilograms and centimetres, carrying over what's typed", async () => {
+    await mount();
+    await act(async () => { all("Field").find((one) => one.props.label === "lb")!.props.onChange("7"); });
+    await act(async () => { all("Chips")[0].props.onChange("metric"); });
+    expect(all("Field").find((one) => one.props.label === "kg")!.props.value).toBe("3.175");
+    await act(async () => { all("Field").find((one) => one.props.label === "Length, cm")!.props.onChange("50"); });
+    await save();
+    expect(m.baby.state.outbox[0].details).toMatchObject({ weight_at_birth_g: 3175, length_at_birth_cm: 50 });
+    expect(m.baby.state.outbox[1].record.data).toEqual({ weight: 3.175, weight_unit: "kg", length: 50, length_unit: "cm" });
+  });
+  it("says when a measurement can't be read, and saves nothing", async () => {
+    await mount();
+    await act(async () => { all("Field").find((one) => one.props.label === "Head, in")!.props.onChange("34"); });
+    await save();
+    expect(all("Notice")[0].props.children).toBe("Check the head size: 8 to 23 in. Or leave it blank.");
+    expect(m.baby.state.outbox).toHaveLength(0);
+  });
   it("keeps the names she saw, so the result can say who'll get a notification", async () => {
     await mount();
     await save();
@@ -473,6 +544,8 @@ describe("the screen", () => {
     await save();
     expect(m.baby.state.outbox[0]).toMatchObject({ birth_date: "2026-12-07" });
     expect(m.baby.state.outbox[0].details).toBeUndefined();
+    // No measurements, no Growth entry: the flow is as short as it was.
+    expect(m.baby.state.outbox).toHaveLength(1);
     expect(m.baby.state.pendingNews ?? []).toHaveLength(0);
   });
   it("undoes by going back the same way once the request has begun, because the API may have it", async () => {

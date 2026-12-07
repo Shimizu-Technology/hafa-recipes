@@ -92,6 +92,9 @@ function birthText(metric: number, measure: Measure, unit: ChartUnit) {
 }
 /** A logged measure on the birth day is the same moment, so the page and the chart have it once. */
 const birthDay = (child: { birth_date?: string | null }, day: string) => child.birth_date === day;
+/** Growth entries on the birth day: what the hospital measured. A measure in one stands for that measure at birth, on Growth and in Settings. */
+export const birthEntries = (rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null }, timeZone?: string | null) =>
+  rows.filter((row) => row.kind === "growth" && row.child_id === child.id && birthDay(child, recordDay(row.occurred_at, timeZone))).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
 /** The words for what setup says at birth, less what's logged on the birth day. Pounds and inches unless she logs in another. */
 export function birthWords(child: { birth_date?: string | null; details?: AtBirth | null }, logs: readonly BabyRecord[], timeZone?: string | null) {
   const newest = (key: "weight_unit" | "length_unit") => logs.map((row) => (row.data as Record<string, unknown>)[key]).find(Boolean) as ChartUnit | undefined;

@@ -12,6 +12,7 @@ import { dayKey } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { Button, Choice, Copy, Field, Grouped, Notice, Row, tap, useToast } from "./ui";
 import { kindIcon } from "./record-row";
+import { VisitMeasurements } from "./visit-measurements";
 
 type Visit = Pick<BabyRecord, "id" | "child_id"> & Partial<Pick<BabyRecord, "title" | "space_id" | "occurred_at" | "data">> & { repeats?: boolean; return_at?: string };
 const openRecord = (row: BabyRecord, visit: { id: string }, at?: string) => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } });
@@ -121,6 +122,7 @@ export function VisitSections({ visit }: { visit: Visit }) {
       <Grouped>{loose.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series ? "Tap to add to this series" : "Tap to add to this visit"].filter(Boolean).join(" · ")} icon="add-circle-outline"
         onPress={() => void b.queue(linked(b, row, visit.id)).then(() => toast(series ? "Added to this series." : "Added to this visit.")).catch((e) => toast(messageFor(e)))} />)}</Grouped>
     </View>}
+    <VisitMeasurements visit={visit} at={at} />
     <View style={{ gap: 10 }}>
       <Copy kind="heading">What the doctor said</Copy>
       {notes.length > 0 && <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}

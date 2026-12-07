@@ -1,5 +1,5 @@
 import { nextEvent } from "./events";
-import type { BabyRecord, DeviceState, EditorDraft, EventOccurrence, Kind, RecordData, RecordWrite } from "./models";
+import type { BabyRecord, Child, DeviceState, EditorDraft, EventOccurrence, Kind, RecordData, RecordWrite } from "./models";
 import { addDays, recordDay, zonedInstant, zoneParts } from "./tracker";
 
 export type Visit = Pick<BabyRecord, "id" | "child_id"> & Partial<Pick<BabyRecord, "space_id" | "occurred_at" | "data">>;
@@ -10,6 +10,17 @@ const firstLine = (text: string) => {
 const newest = (a: BabyRecord, b: BabyRecord) => b.occurred_at.localeCompare(a.occurred_at);
 export const visitQuestions = (rows: readonly BabyRecord[], id: string) => rows.filter((row) => row.kind === "question" && row.data.event_id === id).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
 export const visitNotes = (rows: readonly BabyRecord[], id: string) => rows.filter((row) => row.kind === "journal" && row.data.event_id === id && row.data.provenance === "clinician_instruction").sort(newest);
+/** What the baby measured at a visit: Growth entries linked to it, in the order they were taken. */
+export const visitMeasurements = (rows: readonly BabyRecord[], id: string) => rows.filter((row) => row.kind === "growth" && row.data.event_id === id).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+/**
+ * Whose measurements a visit takes: its own baby once born, or on a whole-family visit the one baby who's born. In the
+ * visit's space, as the API asks, and none before the visit's day: a checkup's numbers come from the checkup.
+ */
+export function measuredBaby(children: readonly Child[], visit: Visit, visitDay: string, today: string) {
+  const born = children.filter((child) => !!child.birth_date && child.birth_date <= today && (!visit.space_id || !child.space_id || child.space_id === visit.space_id));
+  if (visitDay > today) return undefined;
+  return visit.child_id ? born.find((child) => child.id === visit.child_id) : born.length === 1 ? born[0] : undefined;
+}
 /** A question or note about one baby can't sit on another's visit. General ones fit any, and any fits a family one, as the API has it. */
 export const fitsVisit = (row: Pick<BabyRecord, "child_id" | "space_id">, visit: Pick<BabyRecord, "child_id" | "space_id">) =>
   row.space_id === visit.space_id && (!row.child_id || !visit.child_id || row.child_id === visit.child_id);
