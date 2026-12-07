@@ -1132,7 +1132,10 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                       <TouchableOpacity
                         style={[styles.componentPill, { backgroundColor: colors.surface2 }]}
                         onPress={() => selectComponent('Move ingredient', componentId => {
-                          setIngredients(ingredients.map(item => item.id === ingredient.id ? { ...item, componentId } : item));
+                          // A page amount was matched within one part, so it does not follow the ingredient to another.
+                          setIngredients(ingredients.map(item => item.id !== ingredient.id ? item
+                            : item.componentId === componentId ? item
+                              : { ...item, componentId, siteSuggestion: null, beforeSiteSuggestion: null }));
                         })}
                         accessibilityRole="button"
                         accessibilityLabel={`Recipe part: ${componentName(ingredient.componentId)}`}

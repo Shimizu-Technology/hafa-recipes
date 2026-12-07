@@ -84,16 +84,26 @@ export function buildRecipeIssueEdit(
           siteSuggestion: null,
         };
       }
+      // A unit corrected on its own (for example "No unit") is still the cook's correction.
+      // Without an amount there is nothing to confirm, so it is stored but not marked verified.
+      let base = { ...ingredient };
+      let unitCorrected = false;
+      if (Object.prototype.hasOwnProperty.call(units, path)) {
+        const unit = normalizeIngredientUnit(units[path]);
+        unitCorrected = unit !== normalizeIngredientUnit(ingredient.unit);
+        if (unitCorrected) base = { ...base, unit };
+      }
       if (dismissedEstimates.has(path)) {
         verifiedPaths.push(path);
         return {
-          ...ingredient,
+          ...base,
           quantity: null,
           quantityEstimate: null,
         };
       }
-      if (acceptedMissing.has(path)) verifiedPaths.push(path);
-      return { ...ingredient };
+      // Keeping the AI estimate confirms it as shown; a changed unit means it is no longer that estimate.
+      if (acceptedMissing.has(path) && !unitCorrected) verifiedPaths.push(path);
+      return base;
     }),
     steps: [...component.steps],
   }));

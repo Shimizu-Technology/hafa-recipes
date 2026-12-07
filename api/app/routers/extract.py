@@ -259,6 +259,15 @@ def _require_matching_active_job(
         )
 
 
+# Recipe.total_minutes is a 32-bit Integer column, and int() refuses very long digit strings.
+MAX_TOTAL_MINUTES = 2_147_483_647
+
+
+def _minutes_amount(digits: str) -> int:
+    """Read a run of digits; anything too long to fit the column counts as out of range."""
+    return int(digits) if len(digits) <= 10 else MAX_TOTAL_MINUTES + 1
+
+
 def _parse_time_to_minutes(time_str: str) -> Optional[int]:
     """Parse time string like '30 minutes', '1 hour', '1h 30m' to minutes."""
     if not time_str:
@@ -267,20 +276,20 @@ def _parse_time_to_minutes(time_str: str) -> Optional[int]:
     time_str = time_str.lower().strip()
     total_minutes = 0
     
-    hours_match = re.search(r'(\d+)\s*(?:hours?|hrs?|h)', time_str)
+    hours_match = re.search(r'(?<!\d)(\d+)\s*(?:hours?|hrs?|h)', time_str)
     if hours_match:
-        total_minutes += int(hours_match.group(1)) * 60
+        total_minutes += _minutes_amount(hours_match.group(1)) * 60
     
-    mins_match = re.search(r'(\d+)\s*(?:minutes?|mins?|m(?!onth))', time_str)
+    mins_match = re.search(r'(?<!\d)(\d+)\s*(?:minutes?|mins?|m(?!onth))', time_str)
     if mins_match:
-        total_minutes += int(mins_match.group(1))
+        total_minutes += _minutes_amount(mins_match.group(1))
     
     if total_minutes == 0:
         num_match = re.search(r'(\d+)', time_str)
         if num_match:
-            total_minutes = int(num_match.group(1))
+            total_minutes = _minutes_amount(num_match.group(1))
     
-    return total_minutes if total_minutes > 0 else None
+    return total_minutes if 0 < total_minutes <= MAX_TOTAL_MINUTES else None
 
 
 def _compute_total_minutes(extracted: dict) -> Optional[int]:

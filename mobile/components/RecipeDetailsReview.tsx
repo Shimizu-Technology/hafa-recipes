@@ -44,7 +44,15 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
     return () => { mountedRef.current = false; };
   }, []);
   const issues = getRecipeReviewIssues(snapshot);
+  // A unit the cook changed and that still differs from the saved one. Its controls stay
+  // on screen while it is pending, so it is never saved from a hidden field.
+  const unitChanged = (path: string | undefined) => {
+    if (!path || !(path in units) || !issues.some(issue => issue.path === path)) return false;
+    const ingredient = getIssueIngredient(snapshot, path);
+    return !!ingredient && normalizeIngredientUnit(units[path]) !== normalizeIngredientUnit(ingredient.unit);
+  };
   const hasChanges = Object.values(quantities).some(value => value.trim())
+    || Object.keys(units).some(unitChanged)
     || accepted.size > 0
     || dismissedEstimates.size > 0
     || resolvedIssues.size > 0;
@@ -72,7 +80,10 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
     setSaving(true);
     try {
       const edit = buildRecipeIssueEdit(snapshot, quantities, accepted, resolvedIssues, units, dismissedEstimates);
-      if (!edit.verified_paths?.length && !edit.resolved_issue_ids?.length) { onClose(); return; }
+      const unitCorrected = !!edit.components?.some((component, ci) => component.ingredients.some(
+        (ingredient, ii) => ingredient.unit !== snapshot.extracted.components[ci].ingredients[ii].unit,
+      ));
+      if (!edit.verified_paths?.length && !edit.resolved_issue_ids?.length && !unitCorrected) { onClose(); return; }
       const updated = await editRecipe(snapshot.id, edit);
       if (!mountedRef.current) return;
       assertRecipeScope(creationScope);
@@ -189,7 +200,7 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
                         </TouchableOpacity>
                       </View>
                     )}
-                    {(!!quantities[issue.path]?.trim() || !!suggestion) && (
+                    {(!!quantities[issue.path]?.trim() || !!suggestion || unitChanged(issue.path)) && (
                       <View style={styles.unitCorrection}>
                         <Text style={[styles.message, { color: colors.textSecondary }]}>Unit from the source</Text>
                         <View style={styles.unitRow}>

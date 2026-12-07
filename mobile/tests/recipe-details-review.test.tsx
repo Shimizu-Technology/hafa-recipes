@@ -908,6 +908,80 @@ describe('linked-site amount suggestion beside blank amount', () => {
     }
   });
 
+  it('moving a blank ingredient to another part drops its suggestion, so the other part cannot accept it', async () => {
+    const value = makeLinkedRecipe();
+    value.extracted.components.push({ name: 'Sauce', steps: ['Stir.'], ingredients: [{ name: 'Soy', quantity: '1', unit: 'tbsp' }] } as any);
+    const tree = await openEditor(value);
+    try {
+      expect(JSON.stringify(tree.toJSON())).toContain(`From ${site} · 3 cups`);
+      const pill = host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'Recipe part: Main')[1]; // Water
+      await act(async () => pill.props.onPress());
+      const [, , buttons] = mocks.alert.mock.calls.at(-1)!;
+      await act(async () => buttons.find((button: { text: string }) => button.text === 'Sauce').onPress());
+      expect(JSON.stringify(tree.toJSON())).not.toContain(`From ${site} · 3 cups`);
+      expect(JSON.stringify(tree.toJSON())).toContain(`From ${site} · 1 tsp`); // Salt stays in Main.
+      const saved = await saveEditor(tree);
+      const water = saved.components.flatMap((component: any) => component.ingredients).find((item: any) => item.name === 'Water');
+      expect(water).toMatchObject({ quantity: null, siteSuggestion: null });
+      expect(saved.components[1].ingredients.map((item: any) => item.name)).toEqual(['Water', 'Soy']);
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('in Check details, a unit-only "No unit" correction counts as an unsaved change and is saved', async () => {
+    const value = makeLinkedRecipe();
+    value.extracted.components[0].ingredients[1] = { name: 'Water', quantity: null, unit: 'cups', siteSuggestion: { quantity: '1', unit: null, site } };
+    const tree = await render(value);
+    try {
+      await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'No unit for Water')[0].props.onPress());
+      expect(host(tree, 'Button', props => props.title === 'Done')).toHaveLength(0);
+      await act(async () => { host(tree, 'Button', props => props.title === 'Save changes')[0].props.onPress(); });
+      expect(mocks.editRecipe).toHaveBeenCalledOnce();
+      expect(mocks.editRecipe.mock.calls[0][1].components[0].ingredients[1]).toMatchObject({ quantity: null, unit: null });
+      expect(mocks.close).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('in Check details, tapping "No unit" on an ingredient with no unit changes nothing', async () => {
+    const tree = await render(makeLinkedRecipe()); // Water has no unit stored.
+    const edit = () => host(tree, 'TouchableOpacity').find(node => node.findAllByType('Text' as any)
+      .some(text => text.props.children === 'Edit other recipe details'))!;
+    try {
+      expect(edit().props.disabled).toBe(false);
+      await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'No unit for Water')[0].props.onPress());
+      expect(host(tree, 'Button', props => props.title === 'Save changes')).toHaveLength(0);
+      expect(host(tree, 'Button', props => props.title === 'Done')).toHaveLength(1);
+      expect(edit().props.disabled).toBe(false);
+      await act(async () => { host(tree, 'Button', props => props.title === 'Done')[0].props.onPress(); });
+      expect(mocks.editRecipe).not.toHaveBeenCalled();
+      expect(mocks.close).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('in Check details, a pending unit change keeps its controls on screen after the amount is erased', async () => {
+    const value = structuredClone(recipe); // No site suggestion: the unit controls need a typed amount.
+    const tree = await render(value);
+    try {
+      expect(field(tree, 'Unit for Water')).toBeUndefined();
+      await act(async () => field(tree, 'Amount for Water').props.onChangeText('2'));
+      await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'No unit for Water')[0].props.onPress());
+      await act(async () => field(tree, 'Amount for Water').props.onChangeText(''));
+      expect(field(tree, 'Unit for Water')).toBeDefined();
+      expect(host(tree, 'Button', props => props.title === 'Save changes')).toHaveLength(1);
+      // Putting the saved unit back is no change, so the controls and the unsaved state go away.
+      await act(async () => field(tree, 'Unit for Water').props.onChangeText('cups'));
+      expect(host(tree, 'Button', props => props.title === 'Done')).toHaveLength(1);
+      expect(field(tree, 'Unit for Water')).toBeUndefined();
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
   it('in Check details, an unconfirmed estimate unit keeps a typed amount unchecked', async () => {
     const value = makeLinkedRecipe();
     value.extracted.components[0].ingredients[1] = {

@@ -1,5 +1,8 @@
 """Optional estimates retain source provenance through review and older clients."""
 
+import random
+import re
+import time
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -8,7 +11,13 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.schemas import RecipeExtracted
-from app.recipe_estimates import QuantityEstimate, normalize_recipe_estimates
+from app.recipe_estimates import (
+    LEGACY_INCOMPLETE_PATTERN,
+    QuantityEstimate,
+    is_diagnostic_note,
+    normalize_recipe_estimates,
+    source_is_incomplete,
+)
 from app.recipe_review import apply_recipe_review, assess_recipe_review, review_response_fields
 from app.routers.recipes import RecipeEdit, _build_edited_extracted
 from app.services.llm_client import ExtractionResult, LLMService
@@ -574,3 +583,138 @@ def test_recipes_3_0_0_whole_recipe_verification_fallback_preserves_honest_amoun
     assert reviewed.evidence["assessment"]["userReviewed"] is True
     assert model.extracted["components"][0]["ingredients"][1]["quantity"] is None
     assert model.extracted["components"][0]["ingredients"][1]["quantityEstimate"] == ESTIMATE
+
+
+# The pre-linear pattern, kept so the split matcher is checked against it.
+_QUADRATIC_DIAGNOSTIC = re.compile(
+    r"\b(?:(?:the )?(?:source|description|caption|transcript|video|image)|extraction|extracted from)\b"
+    r".*\b(?:does not (?:provide|include|contain)|could not|not (?:provided|available|stated)|"
+    r"missing|limited (?:metadata|information)|no (?:clear|full|complete))\b",
+    re.I | re.S,
+)
+REALISTIC_NOTES = [
+    LEGACY_DIAGNOSTIC,
+    "The source does not provide the amount of salt.",
+    "The caption is missing cooking times.",
+    "Extraction could not read the on-screen text.",
+    "Video has limited information about the sauce.",
+    "The transcript does not include oven temperature.",
+    "Extracted from the description; no complete ingredient list.",
+    "Image quality was low; amounts not stated.",
+    "The description is short. The measurements are missing.",
+    "Missing from the source: the baking time.",
+    "Could not hear the video clearly, the caption is fine.",
+    "Serve warm with rice. Keeps 3 days in the fridge.",
+    "Use the source of heat you prefer; a video of this helps.",
+    "Add salt to taste. No clear winner between brands.",
+    "The recipe is complete.",
+    "",
+]
+
+
+@pytest.mark.parametrize("note", REALISTIC_NOTES)
+def test_split_diagnostic_matcher_agrees_on_realistic_notes(note):
+    assert is_diagnostic_note(note) is bool(_QUADRATIC_DIAGNOSTIC.search(note))
+
+
+def test_split_diagnostic_matcher_agrees_on_shuffled_fragments():
+    fragments = [
+        "the source", "source", "Description", "the caption", "transcript", "video", "image",
+        "extraction", "extracted from", "does not provide", "does not include", "could not",
+        "not stated", "not available", "missing", "limited metadata", "no clear", "no full",
+        "sourced", "missingness", "x", "the", "the  source", ",", ".", "\n", "from",
+    ]
+    rng = random.Random(965)
+    for _ in range(4000):
+        text = rng.choice([" ", "", "\n", "-"]).join(rng.choices(fragments, k=rng.randint(0, 7)))
+        assert is_diagnostic_note(text) is bool(_QUADRATIC_DIAGNOSTIC.search(text)), text
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "source " * 40_000,
+        "The source. " * 17_000,
+        "missing " * 25_000,
+        "extracted from video, " * 9_000,
+        "caption " * 20_000 + "x",
+        ", " * 100_000,
+    ],
+    ids=["source-repeat", "sentences", "missing-repeat", "extracted-from", "caption-tail", "commas"],
+)
+def test_diagnostic_matching_is_linear_on_hostile_notes(hostile):
+    started = time.process_time()
+    assert is_diagnostic_note(hostile) is False
+    assert time.process_time() - started < 1.0
+    # Notes on an imported recipe are normalized on every read.
+    started = time.process_time()
+    normalize_recipe_estimates({"notes": hostile, "components": []}, clean_import_notes=True)
+    assert time.process_time() - started < 1.0
+
+
+# The pre-fix pattern: `\s+` followed by an optional lead-in that may itself start with space.
+_OLD_LEGACY_INCOMPLETE = re.compile(
+    r"^(?:the )?(?:description|caption|transcript|source)\s+(?:.{0,250}\s)?"
+    r"(?:does not provide a (?:full|complete) ingredient list|"
+    r"does not (?:include|contain) (?:the )?(?:ingredients|cooking instructions)|"
+    r"provides only a (?:dish )?description)(?:\W|$)",
+    re.I | re.S,
+)
+LEGACY_NOTES = [
+    LEGACY_DIAGNOSTIC,
+    "The " + LEGACY_DIAGNOSTIC.lower(),
+    "The caption does not provide a complete ingredient list.",
+    "Transcript  does not include the ingredients.",
+    "Source\tdoes not contain cooking instructions.",
+    "Description\nprovides only a dish description.",
+    "The source provides only a description of the dish.",
+    "Caption " + "x" * 250 + " does not include ingredients.",
+    "Caption " + "x" * 251 + " does not include ingredients.",
+    "Caption " + "x " * 124 + "does not include ingredients.",
+    "Caption " + "x " * 126 + "does not include ingredients.",
+    "Caption    " + "x" * 249 + " does not include ingredients.",
+    "Caption    " + "x" * 250 + " does not include ingredients.",
+    "Source does not provide a full ingredient list, so amounts vary.",
+    "Source of heat matters; the caption says nothing else.",
+    "Serve with rice. The description is lovely.",
+    "",
+]
+
+
+@pytest.mark.parametrize("note", LEGACY_NOTES)
+def test_legacy_incomplete_pattern_still_matches_what_it_did(note):
+    new = re.search(LEGACY_INCOMPLETE_PATTERN, note.strip(), re.I | re.S)
+    assert bool(new) is bool(_OLD_LEGACY_INCOMPLETE.search(note.strip()))
+
+
+def test_legacy_incomplete_pattern_agrees_on_shuffled_fragments():
+    fragments = [
+        "the", "The source", "caption", "Description", "transcript", "source", " ", "  ", "\n", "\t",
+        "does not provide a full ingredient list", "does not include the ingredients",
+        "does not contain cooking instructions", "provides only a dish description",
+        "x" * 120, "x" * 240, "word", ".", ",",
+    ]
+    rng = random.Random(966)
+    for _ in range(4000):
+        text = "".join(rng.choices(fragments, k=rng.randint(1, 8))).strip()
+        assert bool(re.search(LEGACY_INCOMPLETE_PATTERN, text, re.I | re.S)) is bool(
+            _OLD_LEGACY_INCOMPLETE.search(text)
+        ), text
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "source" + " " * 200_000 + ".",
+        "The caption" + " " * 200_000 + "x",
+        "transcript " + "a " * 100_000,
+        "description\n" * 20_000,
+        "source" + " \t" * 100_000,
+    ],
+    ids=["spaces", "spaces-after-the", "word-run", "newlines", "mixed-whitespace"],
+)
+def test_legacy_incomplete_check_is_linear_on_hostile_notes(hostile):
+    # Read on every load of an imported recipe through normalized_recipe_extracted.
+    started = time.process_time()
+    assert source_is_incomplete({"notes": hostile}, extraction_method="whisper") is False
+    assert time.process_time() - started < 1.0

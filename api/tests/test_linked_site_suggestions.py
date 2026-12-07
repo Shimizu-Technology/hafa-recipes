@@ -316,15 +316,24 @@ async def test_slow_page_parse_is_cut_off_by_the_deadline(page, monkeypatch):
     assert time.perf_counter() - started < 1.0
 
 
-def test_page_line_length_is_capped():
+def test_a_line_over_the_cap_is_never_matched_on_truncated_text():
     from app.services.linked_recipe_site import MAX_PAGE_LINE_CHARS, page_components
 
     lines = [f"{i} cups broth {i}" for i in range(100)]
     lines.insert(50, "1 cup " + "x" * 50_000)  # Well inside the line-count cap.
-    components = page_components(jsonld_page(*lines), "https://cookingsite.example/r")
-    parsed = [line for c in components for line in c["ingredients"]]
-    assert len(parsed) == 101
-    assert max(len(line["original"]) for line in parsed) == MAX_PAGE_LINE_CHARS
+    assert page_components(jsonld_page(*lines), "https://cookingsite.example/r") == []
+    at_cap = "1 cup " + "x" * (MAX_PAGE_LINE_CHARS - 6)
+    assert len(at_cap) == MAX_PAGE_LINE_CHARS
+    parsed = page_components(jsonld_page(at_cap), "https://cookingsite.example/r")
+    assert [line["original"] for c in parsed for line in c["ingredients"]] == [at_cap]
+
+
+async def test_a_measurement_form_past_the_line_cap_is_not_hidden(page):
+    """Cutting at the cap would drop "cooked" and offer cooked rice for blank rice."""
+    from app.services.linked_recipe_site import MAX_PAGE_LINE_CHARS
+
+    page(jsonld_page("2 cups rice, " + "x" * MAX_PAGE_LINE_CHARS + " cooked"))
+    assert await add_linked_site_suggestions(draft(ingredient("rice")), CAPTION) == 0
 
 
 async def test_a_page_over_the_line_cap_offers_nothing(page):
@@ -427,3 +436,47 @@ async def test_website_importer_strips_suggestions(monkeypatch):
     result = await WebsiteService.extract("https://cookingsite.example/recipes/rice")
     assert result.success
     assert not any("siteSuggestion" in i for c in result.recipe["components"] for i in c["ingredients"])
+
+
+NOTES_LINK = "https://www.cookingsite.example/recipes/rice-pilaf"
+
+
+@pytest.mark.parametrize("text", [
+    f"VIDEO TITLE: Risotto\n\nADDITIONAL NOTES FROM USER:\nSee {NOTES_LINK}",
+    f"VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\nQuick dinner\n\nADDITIONAL NOTES FROM USER: {NOTES_LINK}",
+    f"Quick dinner\n\nADDITIONAL NOTES FROM USER:\nfirst line\n\nsecond paragraph {NOTES_LINK}",
+    f"ADDITIONAL NOTES FROM USER:\n{NOTES_LINK}",
+])
+async def test_a_link_in_the_users_notes_never_triggers_the_fetch(page, text):
+    fetch = page(jsonld_page("3 cups chicken broth"))
+    assert recipe_link(text) is None
+    assert await add_linked_site_suggestions(draft(ingredient("chicken broth")), text) == 0
+    fetch.assert_not_called()
+
+
+def test_caption_link_wins_over_a_notes_link_and_follows_the_notes_boundary():
+    other = "https://www.othersite.example/recipes/soup"
+    text = f"VIDEO DESCRIPTION (PRIMARY CAPTION SOURCE):\nRecipe {NOTES_LINK}\n\nADDITIONAL NOTES FROM USER:\n{other}"
+    assert recipe_link(text) == NOTES_LINK
+    assert recipe_link(f"{CAPTION}\n\nSPOKEN CONTENT (from audio):\nblah\n\nADDITIONAL NOTES FROM USER:\n{other}") == NOTES_LINK
+
+
+def test_a_duplicated_name_in_one_part_gets_no_stored_suggestion():
+    value = saved_recipe()
+    # An old client sends no suggestions; the edit adds a second blank broth.
+    sent = deepcopy(value["components"])
+    sent[0]["ingredients"][1].pop("siteSuggestion")
+    sent[0]["ingredients"].append(ingredient(" Chicken  Broth "))
+    broths = [i for i in edit(value, components=sent)["components"][0]["ingredients"] if "broth" in i["name"].lower()]
+    assert len(broths) == 2 and all("siteSuggestion" not in i for i in broths)
+    # A new client echoes the stored suggestion on the first row.
+    echoed = deepcopy(value["components"])
+    echoed[0]["ingredients"].append(ingredient("chicken broth"))
+    broths = [i for i in edit(value, components=echoed)["components"][0]["ingredients"] if "broth" in i["name"]]
+    assert all("siteSuggestion" not in i for i in broths)
+    # The same name in another part is not a duplicate.
+    other = deepcopy(value["components"])
+    other.append({"name": "Sauce", "ingredients": [ingredient("chicken broth")], "steps": ["Stir."]})
+    parts = edit(value, components=other)["components"]
+    assert parts[0]["ingredients"][1]["siteSuggestion"] == SUGGESTION
+    assert "siteSuggestion" not in parts[1]["ingredients"][0]
