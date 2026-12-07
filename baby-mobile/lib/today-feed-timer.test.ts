@@ -476,6 +476,48 @@ it("names the baby on a panel when there's more than one, and keeps a lone baby'
   expect(whose()).toContain("For Mia");
 });
 
+describe("who logged Today's last feed and diaper", () => {
+  const shared = (id: string, kind: "feeding" | "diaper", created_by: string | undefined, data: BabyRecord["data"], space_id = "f") =>
+    ({ ...optimisticRecord({ id, kind, title: "", body: "", child_id: "baby", occurred_at: new Date(start.getTime() - 5 * 60_000).toISOString(), data }), space_id, ...(created_by ? { created_by } : {}) });
+  const born = (family: boolean) => {
+    const account = Object.assign(setup(), { owner: "me" });
+    Object.assign(account.state.bootstrap!, { personal_space_id: "p", people: { me: "Kami", them: "Leon" },
+      ...(family ? { spaces: [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }] } : {}) });
+    Object.assign(account.state.bootstrap!.children[0], { birth_date: "2026-08-20", space_id: family ? "f" : "p" });
+    return account;
+  };
+  const diaperRow = () => find("Row", (p) => String(p.title).endsWith("today") && String(p.title).includes("diaper"))[0].props;
+  it("names the other parent's feed, and who did the last change", async () => {
+    born(true);
+    const feed = shared("feed", "feeding", "them", { method: "bottle", amount: 3, unit: "oz" });
+    scope.care = [feed, shared("change", "diaper", "me", { type: "wet" })];
+    await render();
+    const glance = find("CareGlance", () => true)[0].props as { whoLogged: (row: BabyRecord) => string };
+    expect(glance.whoLogged(feed)).toBe("Leon");
+    expect(glance.whoLogged(shared("queued", "feeding", undefined, { method: "breast" }))).toBe("You");
+    expect(diaperRow().detail).toBe("1 pee · 0 poo\nLast by You");
+  });
+  it("keeps the diaper row at two lines from the day's first change, and when the name swaps (UI-07)", async () => {
+    born(true);
+    await render();
+    expect(diaperRow()).toMatchObject({ detail: "0 pee · 0 poo\nNo changes yet", detailLines: 2 });
+    scope.care = [shared("first", "diaper", undefined, { type: "wet" })];
+    await render();
+    expect(diaperRow()).toMatchObject({ detail: "1 pee · 0 poo\nLast by You", detailLines: 2 });
+    scope.care = [shared("second", "diaper", "them", { type: "dirty" }), ...scope.care as BabyRecord[]];
+    await render();
+    expect(diaperRow()).toMatchObject({ detail: "1 pee · 1 poo\nLast by Leon", detailLines: 2 });
+  });
+  it("names nobody in her own space, and keeps the row to one line", async () => {
+    born(false);
+    const feed = shared("feed", "feeding", "me", { method: "bottle" }, "p");
+    scope.care = [feed, shared("change", "diaper", "me", { type: "wet" }, "p")];
+    await render();
+    expect((find("CareGlance", () => true)[0].props as { whoLogged: (row: BabyRecord) => string }).whoLogged(feed)).toBe("");
+    expect(diaperRow()).toMatchObject({ detail: "1 pee · 0 poo", detailLines: undefined });
+  });
+});
+
 describe("Today follows the trackers", () => {
   const tiles = () => find("Pressable", () => true).map((node) => node.props.accessibilityLabel);
   const baby = (details: object, birth_date = "2026-10-01") => { const account = setup(); Object.assign(account.state.bootstrap!.children[0], { birth_date, details }); return account; };

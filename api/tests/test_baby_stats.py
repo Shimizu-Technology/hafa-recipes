@@ -91,6 +91,11 @@ def check_week(result):
         "bottle_count": 2,
         "bottle_ml": 90,
         "bottle_oz": 3,
+        # These bottles predate saying what was in them, so they count in neither.
+        "bottle_contents": {
+            "formula": {"count": 0, "ml": 0, "oz": 0},
+            "breast_milk": {"count": 0, "ml": 0, "oz": 0},
+        },
         "breast_minutes": 60,  # The untimed right-side feed adds nothing.
         "timed_breast_feeds": 3,
         "unknown_end_feeds": 0,
@@ -158,6 +163,48 @@ def test_rolling_24_hours_reads_from_now():
     assert result["sleep"]["longest_minutes"] == 180
     assert result["days"][0]["sleep"]["total_minutes"] == 120  # 60 + the hour before midnight.
     assert result["days"][1]["sleep"]["total_minutes"] == 120
+
+
+def test_bottles_split_formula_from_breast_milk_in_every_range():
+    rows = [
+        row("feeding", guam(11, 4, 6), method="bottle", amount=3, unit="oz", contents="formula"),
+        row("feeding", guam(11, 4, 9), method="bottle", amount=2.5, unit="oz", contents="formula"),
+        row("feeding", guam(11, 4, 12), method="bottle", amount=60, unit="ml", contents="breast_milk"),
+        row("feeding", guam(11, 4, 13), method="bottle", contents="breast_milk"),  # No amount: counted, adds nothing.
+        row("feeding", guam(11, 2, 8), method="bottle", amount=90, unit="ml", contents="formula"),
+        bottle(guam(11, 4, 15), 4, "oz"),  # An older bottle, with no milk type.
+        row("feeding", guam(11, 4, 16), method="bottle", amount=1, unit="oz", contents="juice"),
+        breast(guam(11, 4, 17), "left", 15),
+    ]
+
+    def split(window):
+        return summarize(rows, window, GUAM)["feeding"]["bottle_contents"]
+
+    today = {
+        "formula": {"count": 2, "ml": 0, "oz": 5.5},
+        "breast_milk": {"count": 2, "ml": 60, "oz": 0},
+    }
+    assert split(rolling_24h(GUAM, AT)) == today
+    week = {**today, "formula": {"count": 3, "ml": 90, "oz": 5.5}}
+    assert split(last_days(7, GUAM, AT)) == week
+    assert split(last_days(30, GUAM, AT)) == week
+    assert split(custom_days(date(2026, 11, 2), date(2026, 11, 2), GUAM, AT)) == {
+        "formula": {"count": 1, "ml": 90, "oz": 0},
+        "breast_milk": {"count": 0, "ml": 0, "oz": 0},
+    }
+    # The older bottle and the unknown one still count as bottles, with their amounts.
+    feeding = summarize(rows, rolling_24h(GUAM, AT), GUAM)["feeding"]
+    assert feeding["bottle_count"] == 6 and feeding["bottle_oz"] == 10.5 and feeding["left"] == 1
+
+
+def test_bottle_totals_and_the_split_round_once_so_they_agree():
+    # 1.04 + 1.04 is 2.08: rounding each day first would say 2.0 here and 2.1 in the split.
+    rows = [
+        row("feeding", guam(11, 2, 8), method="bottle", amount=1.04, unit="oz", contents="formula"),
+        row("feeding", guam(11, 3, 8), method="bottle", amount=1.04, unit="oz", contents="formula"),
+    ]
+    feeding = summarize(rows, last_days(7, GUAM, AT), GUAM)["feeding"]
+    assert feeding["bottle_oz"] == feeding["bottle_contents"]["formula"]["oz"] == 2.1
 
 
 def test_rolling_window_closing_at_midnight_has_no_new_day():
@@ -325,6 +372,19 @@ async def test_stats_longest_feed_gap_uses_starts_and_skips_unlogged_days(baby_a
     only_november_2 = {"from": "2026-11-02", "to": "2026-11-02"}
     feeding = (await range_stats(baby_api, "custom", **only_november_2))["feeding"]
     assert feeding["longest_gap_minutes"] is None
+
+
+@needs_database
+async def test_stats_split_saved_bottles_by_what_was_in_them(baby_api, frozen):
+    await log(baby_api, "feeding", "2026-11-04T08:00:00+10:00", method="bottle", amount=3, unit="oz", contents="formula")
+    await log(baby_api, "feeding", "2026-11-04T11:00:00+10:00", method="bottle", amount=80, unit="ml", contents="breast_milk")
+    await log(baby_api, "feeding", "2026-11-04T14:00:00+10:00", method="bottle", amount=2, unit="oz")
+    feeding = (await range_stats(baby_api))["feeding"]
+    assert feeding["bottle_count"] == 3
+    assert feeding["bottle_contents"] == {
+        "formula": {"count": 1, "ml": 0, "oz": 3},
+        "breast_milk": {"count": 1, "ml": 80, "oz": 0},
+    }
 
 
 @needs_database

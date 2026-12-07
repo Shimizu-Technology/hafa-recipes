@@ -3,7 +3,7 @@ import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { summaryMaxDays } from "@/lib/doctor-summary";
-import { basedOn, blankStats, customProblem, diaperColorsForDay, nothingYet, ownLatest, statsNote, statsRanges, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
+import { basedOn, blankStats, bottleSplit, customProblem, diaperColorsForDay, nothingYet, ownLatest, statsNote, statsRanges, waitingEntries, type CareStats, type StatsChoice, type StatsDay } from "@/lib/care-stats";
 import { duration } from "@/lib/care-format";
 import { secondsWords } from "@/lib/contractions";
 import { addDays, clockIn, keyDate } from "@/lib/tracker";
@@ -86,6 +86,7 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
     ownLogs = stats?.own?.logs ?? [], ownOrder = trackers.filter((tracker) => tracker.about === "her").map((tracker) => tracker.dataLabel),
     quiet = stats && logged ? nothingYet(stats, on, rolling) : "",
     averages = !rolling && days.some((day) => !day.partial),
+    milk = stats ? bottleSplit(stats.feeding) : null,
     bothDiapers = days.some((day) => day.diapers.pee + day.diapers.poo + day.diapers.dry > day.diapers.count);
   return <View style={{ gap: 16 }}>
     <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: childId ?? undefined,
@@ -118,6 +119,11 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
               <Copy kind="label">Sides</Copy>
               <SplitBar colors={colors} values={[stats.feeding.left, stats.feeding.right, stats.feeding.both]} label={`Left ${stats.feeding.left}, right ${stats.feeding.right}, both ${stats.feeding.both}`} />
               <Legend colors={colors} items={[`Left ${stats.feeding.left}`, `Right ${stats.feeding.right}`, `Both ${stats.feeding.both}`]} />
+            </View>}
+            {!!milk && <View style={{ gap: 6 }}>
+              <Copy kind="label">Bottles</Copy>
+              <SplitBar colors={colors} values={milk.values} label={milk.spoken} />
+              <Legend colors={colors} items={milk.items} />
             </View>}
             {stats.feeding.bottle_count > 0 && <Copy numeric kind="small">{[words(stats.feeding.bottle_count, "bottle"), [stats.feeding.bottle_oz && `${stats.feeding.bottle_oz} oz`, stats.feeding.bottle_ml && `${stats.feeding.bottle_ml} mL`].filter(Boolean).join(" and ")].filter(Boolean).join(": ")}</Copy>}
             {stats.feeding.timed_breast_feeds > 0 && <Copy numeric kind="small">{`Breastfeeding: ${duration(stats.feeding.breast_minutes)} over ${words(stats.feeding.timed_breast_feeds, "timed feed")}`}</Copy>}
