@@ -427,11 +427,11 @@ def _named_ingredients(recipe: dict | None) -> list[tuple[str, str, dict]]:
     for component in (recipe or {}).get("components") or []:
         if not isinstance(component, dict):
             continue
-        component_name = str(component.get("name") or "").strip().casefold()
+        component_name = " ".join(str(component.get("name") or "").split()).casefold()
         for ingredient in component.get("ingredients") or []:
             if not isinstance(ingredient, dict):
                 continue
-            name = str(ingredient.get("name") or "").strip().casefold()
+            name = " ".join(str(ingredient.get("name") or "").split()).casefold()
             if name:
                 entries.append((component_name, name, ingredient))
     return entries
@@ -441,7 +441,8 @@ def _keep_text_stated_amounts(initial_recipe: dict | None, candidate_recipe: dic
     """On-screen text is the last source: frames fill blank amounts, never replace stated ones.
 
     An ingredient matches by name when the name occurs once in each draft, or by
-    (component, name) when that pair is unique in both. Anything else is left alone.
+    (component, name) when the component is named and that pair is unique in both.
+    Anything else is left alone. Names are compared casefolded with whitespace collapsed.
     """
 
     initial = _named_ingredients(initial_recipe)
@@ -455,7 +456,8 @@ def _keep_text_stated_amounts(initial_recipe: dict | None, candidate_recipe: dic
         if initial_names[name] == 1 and candidate_names[name] == 1:
             return name
         pair = (component, name)
-        if initial_pairs[pair] == 1 and candidate_pairs[pair] == 1:
+        # An unnamed component is no anchor: two different unnamed parts would look alike.
+        if component and initial_pairs[pair] == 1 and candidate_pairs[pair] == 1:
             return pair
         return None
 

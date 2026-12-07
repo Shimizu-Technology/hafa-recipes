@@ -697,6 +697,20 @@ async def test_a_name_stated_once_and_blank_once_keeps_each_occurrence_apart(
 
 
 @pytest.mark.asyncio
+async def test_unnamed_components_never_anchor_a_repeated_name(monkeypatch):
+    """Two different unnamed parts must not trade a stated amount into a blank one."""
+
+    result = await _recover_from_frames(
+        monkeypatch,
+        initial=_draft(("", [("soy sauce", "2", "tbsp")]), ("Dipping Sauce", [("soy sauce", None, None)])),
+        candidate=_draft(("Marinade", [("soy sauce", "2", "tbsp")]), ("", [("soy sauce", None, None)])),
+    )
+
+    # Nothing was recovered, so the frame draft is not an improvement.
+    assert result is None
+
+
+@pytest.mark.asyncio
 async def test_a_new_component_sharing_a_name_keeps_its_own_amount(monkeypatch):
     """A glaze found only in the frames keeps its salt; the main salt keeps the caption's."""
 

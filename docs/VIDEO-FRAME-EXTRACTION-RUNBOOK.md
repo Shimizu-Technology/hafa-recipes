@@ -36,8 +36,10 @@ draft stated is restored only when the ingredient matches without ambiguity:
   the same component (two salts in Main with different amounts) are skipped.
 - Only a stated amount is restored; a blank text amount stays open for the
   frames. The restored ingredient's `quantityEstimate` suggestion is dropped.
-- Renamed ingredients (`rice` → `jasmine rice`) and renamed components don't
-  match, so the frame amount stands.
+- Renamed ingredients (`rice` → `jasmine rice`) don't match, so the frame
+  amount stands. A repeated name in a renamed or unnamed component doesn't match
+  either; a name that occurs once in each draft still matches whatever its
+  component is called.
 
 ## Privacy and retention
 
