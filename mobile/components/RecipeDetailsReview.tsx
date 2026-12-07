@@ -109,9 +109,14 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
             const ingredient = getIssueIngredient(snapshot, issue.path);
             const amount = ingredient ? getIngredientAmount(ingredient) : null;
             const suggestion = ingredient && !hasStatedIngredientAmount(ingredient.quantity) ? ingredient.siteSuggestion : null;
+            // Checked only when Save would store exactly the suggestion: compare the unit that
+            // is shown and saved, and not while an estimate's unit still needs confirming.
+            const unitOverridden = !!issue.path && issue.path in units;
+            const savedUnit = unitOverridden ? normalizeIngredientUnit(units[issue.path!]) : normalizeIngredientUnit(ingredient?.unit);
             const usingSuggestion = !!suggestion && !!issue.path
               && quantities[issue.path]?.trim() === suggestion.quantity
-              && (units[issue.path] ?? '') === (suggestion.unit ?? '');
+              && savedUnit === normalizeIngredientUnit(suggestion.unit)
+              && !(amount?.isEstimate && amount.unit && !normalizeIngredientUnit(ingredient?.unit) && !unitOverridden);
             return (
               <View key={issue.path ?? `source-${index}`} style={[styles.issue, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
                 <Text style={[styles.issueTitle, { color: colors.text }]}>{ingredient?.name ?? 'Source details'}</Text>
