@@ -16,7 +16,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { BrandMark } from '@/components/BrandMark';
 import { Button, Input, Text, useColors, View } from '@/components/Themed';
-import { fontFamily, fontSize, radius, spacing } from '@/constants/Colors';
+import { fontFamily, fontSize, layout, radius, spacing } from '@/constants/Colors';
 import { clerkErrorMessage, shouldNavigateAfterSessionActivation } from '@/lib/accountAccess';
 import { useFailureMessage, useRevealMessage } from '@/hooks/useRevealMessage';
 import {
@@ -201,7 +201,7 @@ export default function RecoverAccountScreen() {
         <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.content,
-            { paddingTop: 16, paddingBottom: insets.bottom + spacing.xl },
+            { paddingTop: layout.underHeader, paddingBottom: insets.bottom + spacing.xl },
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}

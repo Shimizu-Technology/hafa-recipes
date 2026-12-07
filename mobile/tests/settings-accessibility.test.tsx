@@ -128,7 +128,7 @@ vi.mock('@/hooks/useTextSize', () => ({
   TEXT_SIZE_LABELS: { small: 'Small', medium: 'Medium', large: 'Large', 'extra-large': 'Extra Large' },
   useTextSize: () => ({ textSize: 'large', setTextSize: mocks.setTextSize, scale: 1.15 }),
 }));
-vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 }, fontFamily: { display: 'Fraunces_600SemiBold' },
+vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32, underHeader: 16 }, fontFamily: { display: 'Fraunces_600SemiBold' },
   fontSize: { xs: 11, sm: 13, md: 15, lg: 18, xl: 20, xxl: 24, xxxl: 30 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
   radius: { sm: 4, md: 14, lg: 20, xl: 28, full: 9999 },
@@ -203,6 +203,13 @@ describe('SettingsScreen accessibility', () => {
     expect(mocks.getIdentity).toHaveBeenCalled();
     expect(mocks.deleteAccount).not.toHaveBeenCalled();
     expect(mocks.alert).toHaveBeenLastCalledWith('Error', 'Failed to delete account. Please try again.');
+  });
+
+  it('starts the settings one under-header gap below the large title (UI-08)', async () => {
+    const renderer = await renderSettings();
+    const scroll = renderer.root.findAll(node => node.type === ('ScrollView' as unknown) && !!node.props.contentContainerStyle)[0];
+    const style = Object.assign({}, ...[scroll.props.contentContainerStyle].flat(Infinity).filter(Boolean));
+    expect(style.paddingTop).toBe(16);
   });
 
   it('shows what new recipes start as and saves a change to the account', async () => {

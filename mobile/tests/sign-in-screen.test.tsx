@@ -84,6 +84,7 @@ vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleC
 }));
 vi.mock('@/components/BrandMark', () => ({ BrandMark: host('BrandMark') }));
 vi.mock('@/constants/Colors', () => ({
+  layout: { margin: 20, underHeader: 16 },
   fontFamily: { semibold: 'DMSans-Semibold' },
   fontSize: { xs: 10, sm: 12, md: 14, lg: 18, xl: 20, xxl: 24, xxxl: 32 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
@@ -137,6 +138,16 @@ describe('SignInScreen', () => {
     } finally {
       await act(async () => renderer.unmount());
     }
+  });
+
+  it('starts the form one under-header gap below the large title (UI-08)', async () => {
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(SignInScreen)));
+      const scroll = renderer.container.queryAll(node => node.type === 'ScrollView')[0];
+      const style = Object.assign({}, ...[scroll.props.contentContainerStyle].flat(Infinity).filter(Boolean));
+      expect(style.paddingTop).toBe(16);
+    } finally { await act(async () => renderer.unmount()); }
   });
 
   it('offers an accessible escape when restored without navigation history', async () => {

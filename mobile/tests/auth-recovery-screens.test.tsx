@@ -70,6 +70,7 @@ vi.mock('@/components/Themed', () => ({
   }),
 }));
 vi.mock('@/constants/Colors', () => ({
+  layout: { margin: 20, underHeader: 16 },
   fontFamily: { semibold: 'DMSans-Semibold' },
   fontSize: { xs: 10, sm: 12, md: 14, lg: 18, xl: 20, xxl: 24, xxxl: 32 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
