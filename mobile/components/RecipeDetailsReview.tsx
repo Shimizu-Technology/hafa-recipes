@@ -45,7 +45,10 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
   }, []);
   const issues = getRecipeReviewIssues(snapshot);
   const hasChanges = Object.values(quantities).some(value => value.trim())
-    || Object.keys(units).length > 0
+    || Object.entries(units).some(([path, value]) => {
+      const ingredient = issues.some(issue => issue.path === path) ? getIssueIngredient(snapshot, path) : null;
+      return !!ingredient && normalizeIngredientUnit(value) !== normalizeIngredientUnit(ingredient.unit);
+    })
     || accepted.size > 0
     || dismissedEstimates.size > 0
     || resolvedIssues.size > 0;

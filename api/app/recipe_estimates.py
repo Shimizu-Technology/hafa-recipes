@@ -54,8 +54,10 @@ def is_diagnostic_note(sentence: str) -> bool:
 
 # Narrow compatibility rule for diagnostic notes emitted by older extractors.
 # Avoid classifying ordinary recipe tips or human-authored recipes by keywords.
+# The optional lead-in starts at a non-space so a long whitespace run has one
+# way to match; the old `\s+(?:.{0,250}\s)?` retried the lead-in at every space.
 LEGACY_INCOMPLETE_PATTERN = (
-    r"^(?:the )?(?:description|caption|transcript|source)\s+(?:.{0,250}\s)?"
+    r"^(?:the )?(?:description|caption|transcript|source)\s+(?:\S.{0,249}\s)?"
     r"(?:does not provide a (?:full|complete) ingredient list|"
     r"does not (?:include|contain) (?:the )?(?:ingredients|cooking instructions)|"
     r"provides only a (?:dish )?description)(?:\W|$)"

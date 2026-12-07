@@ -115,6 +115,8 @@ def _singular(token: str) -> str:
 
 def _ingredient_key(name: str, context: str = "") -> tuple[frozenset[str], frozenset[str]]:
     """Return (identity words, measurement-form words) for conservative comparison."""
+    # `\([^)]*\)` backtracks badly on a long run of "(". The page-line cap in
+    # `page_components` keeps every name short, which is what makes it safe.
     head = re.sub(r"\([^)]*\)", " ", name.lower()).split(",")[0]
     words = {_singular(word) for word in re.findall(r"[a-z]+", head)}
     forms = frozenset(re.findall(r"[a-z]+", f"{name} {context}".lower())) & _FORM_WORDS

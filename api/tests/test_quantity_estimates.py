@@ -12,9 +12,11 @@ from pydantic import ValidationError
 
 from app.models.schemas import RecipeExtracted
 from app.recipe_estimates import (
+    LEGACY_INCOMPLETE_PATTERN,
     QuantityEstimate,
     is_diagnostic_note,
     normalize_recipe_estimates,
+    source_is_incomplete,
 )
 from app.recipe_review import apply_recipe_review, assess_recipe_review, review_response_fields
 from app.routers.recipes import RecipeEdit, _build_edited_extracted
@@ -638,6 +640,7 @@ def test_split_diagnostic_matcher_agrees_on_shuffled_fragments():
         "caption " * 20_000 + "x",
         ", " * 100_000,
     ],
+    ids=["source-repeat", "sentences", "missing-repeat", "extracted-from", "caption-tail", "commas"],
 )
 def test_diagnostic_matching_is_linear_on_hostile_notes(hostile):
     started = time.perf_counter()
@@ -647,3 +650,71 @@ def test_diagnostic_matching_is_linear_on_hostile_notes(hostile):
     started = time.perf_counter()
     normalize_recipe_estimates({"notes": hostile, "components": []}, clean_import_notes=True)
     assert time.perf_counter() - started < 1.0
+
+
+# The pre-fix pattern: `\s+` followed by an optional lead-in that may itself start with space.
+_OLD_LEGACY_INCOMPLETE = re.compile(
+    r"^(?:the )?(?:description|caption|transcript|source)\s+(?:.{0,250}\s)?"
+    r"(?:does not provide a (?:full|complete) ingredient list|"
+    r"does not (?:include|contain) (?:the )?(?:ingredients|cooking instructions)|"
+    r"provides only a (?:dish )?description)(?:\W|$)",
+    re.I | re.S,
+)
+LEGACY_NOTES = [
+    LEGACY_DIAGNOSTIC,
+    "The " + LEGACY_DIAGNOSTIC.lower(),
+    "The caption does not provide a complete ingredient list.",
+    "Transcript  does not include the ingredients.",
+    "Source\tdoes not contain cooking instructions.",
+    "Description\nprovides only a dish description.",
+    "The source provides only a description of the dish.",
+    "Caption " + "x" * 250 + " does not include ingredients.",
+    "Caption " + "x" * 251 + " does not include ingredients.",
+    "Caption " + "x " * 124 + "does not include ingredients.",
+    "Caption " + "x " * 126 + "does not include ingredients.",
+    "Caption    " + "x" * 249 + " does not include ingredients.",
+    "Caption    " + "x" * 250 + " does not include ingredients.",
+    "Source does not provide a full ingredient list, so amounts vary.",
+    "Source of heat matters; the caption says nothing else.",
+    "Serve with rice. The description is lovely.",
+    "",
+]
+
+
+@pytest.mark.parametrize("note", LEGACY_NOTES)
+def test_legacy_incomplete_pattern_still_matches_what_it_did(note):
+    new = re.search(LEGACY_INCOMPLETE_PATTERN, note.strip(), re.I | re.S)
+    assert bool(new) is bool(_OLD_LEGACY_INCOMPLETE.search(note.strip()))
+
+
+def test_legacy_incomplete_pattern_agrees_on_shuffled_fragments():
+    fragments = [
+        "the", "The source", "caption", "Description", "transcript", "source", " ", "  ", "\n", "\t",
+        "does not provide a full ingredient list", "does not include the ingredients",
+        "does not contain cooking instructions", "provides only a dish description",
+        "x" * 120, "x" * 240, "word", ".", ",",
+    ]
+    rng = random.Random(966)
+    for _ in range(4000):
+        text = "".join(rng.choices(fragments, k=rng.randint(1, 8))).strip()
+        assert bool(re.search(LEGACY_INCOMPLETE_PATTERN, text, re.I | re.S)) is bool(
+            _OLD_LEGACY_INCOMPLETE.search(text)
+        ), text
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "source" + " " * 200_000 + ".",
+        "The caption" + " " * 200_000 + "x",
+        "transcript " + "a " * 100_000,
+        "description\n" * 20_000,
+        "source" + " \t" * 100_000,
+    ],
+    ids=["spaces", "spaces-after-the", "word-run", "newlines", "mixed-whitespace"],
+)
+def test_legacy_incomplete_check_is_linear_on_hostile_notes(hostile):
+    # Read on every load of an imported recipe through normalized_recipe_extracted.
+    started = time.perf_counter()
+    assert source_is_incomplete({"notes": hostile}, extraction_method="whisper") is False
+    assert time.perf_counter() - started < 0.1

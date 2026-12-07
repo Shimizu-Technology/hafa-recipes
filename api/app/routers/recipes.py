@@ -1447,12 +1447,12 @@ def parse_time_to_minutes(time_str: str) -> Optional[int]:
 
     # Handle "X hours" or "X hour"
     import re
-    hours_match = re.search(r'(\d+)\s*(?:hours?|hrs?|h)', time_str)
+    hours_match = re.search(r'(?<!\d)(\d+)\s*(?:hours?|hrs?|h)', time_str)
     if hours_match:
         total_minutes += int(hours_match.group(1)) * 60
 
     # Handle "X minutes" or "X min"
-    mins_match = re.search(r'(\d+)\s*(?:minutes?|mins?|m(?!onth))', time_str)
+    mins_match = re.search(r'(?<!\d)(\d+)\s*(?:minutes?|mins?|m(?!onth))', time_str)
     if mins_match:
         total_minutes += int(mins_match.group(1))
 

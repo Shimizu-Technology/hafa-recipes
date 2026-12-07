@@ -1473,7 +1473,8 @@ class LLMService:
         text = text.replace("\u201c", '"').replace("\u201d", '"')
         text = text.replace("\u2018", "'").replace("\u2019", "'")
         text = text.replace('…', '...').replace('—', '-').replace('–', '-')
-        text = re.sub(r"[^\S\n]+$", "", text, flags=re.MULTILINE)
+        # Per-line rstrip: the equivalent MULTILINE `[^\S\n]+$` is quadratic on long space runs.
+        text = "\n".join(line.rstrip() for line in text.split("\n"))
         text = re.sub(r"\n{3,}", "\n\n", text)
         return text.strip()
     

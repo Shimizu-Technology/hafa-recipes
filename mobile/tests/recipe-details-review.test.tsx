@@ -945,6 +945,24 @@ describe('linked-site amount suggestion beside blank amount', () => {
     }
   });
 
+  it('in Check details, tapping "No unit" on an ingredient with no unit changes nothing', async () => {
+    const tree = await render(makeLinkedRecipe()); // Water has no unit stored.
+    const edit = () => host(tree, 'TouchableOpacity').find(node => node.findAllByType('Text' as any)
+      .some(text => text.props.children === 'Edit other recipe details'))!;
+    try {
+      expect(edit().props.disabled).toBe(false);
+      await act(async () => host(tree, 'TouchableOpacity', props => props.accessibilityLabel === 'No unit for Water')[0].props.onPress());
+      expect(host(tree, 'Button', props => props.title === 'Save changes')).toHaveLength(0);
+      expect(host(tree, 'Button', props => props.title === 'Done')).toHaveLength(1);
+      expect(edit().props.disabled).toBe(false);
+      await act(async () => { host(tree, 'Button', props => props.title === 'Done')[0].props.onPress(); });
+      expect(mocks.editRecipe).not.toHaveBeenCalled();
+      expect(mocks.close).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
   it('in Check details, an unconfirmed estimate unit keeps a typed amount unchecked', async () => {
     const value = makeLinkedRecipe();
     value.extracted.components[0].ingredients[1] = {
