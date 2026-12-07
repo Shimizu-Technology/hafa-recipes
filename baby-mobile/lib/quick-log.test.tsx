@@ -1047,7 +1047,8 @@ describe("the running-sleep card", () => {
     await mount();
     await press("Sleep");
     await press("Start");
-    const words = target("Saved: Sleep started")!, undo = target("Undo Sleep started")!, chip = targets().find((n) => String(n.props.accessibilityLabel).startsWith("Change time"))!;
+    // The sleep card's own time chip comes first here: what saved sits under the card (UI-07).
+    const words = target("Saved: Sleep started")!, undo = target("Undo Sleep started")!, chip = targets().filter((n) => String(n.props.accessibilityLabel).startsWith("Change time")).at(-1)!;
     // Words on their own lines; the time and Undo on the row under them, at opposite ends.
     expect(undo.parent!.findAll((n) => n === words)).toHaveLength(0);
     expect(undo.parent!.findAll((n) => n === chip)).toHaveLength(1);
@@ -1790,5 +1791,51 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await act(async () => { void fix.props.onPress(); void undo.props.onPress(); await vi.advanceTimersByTimeAsync(500); });
     expect(router.push).not.toHaveBeenCalled();
     expect(saves()).toHaveLength(0);
+  });
+});
+
+describe("a Switch never pushes down the card it was tapped on (UI-07)", () => {
+  /** Labels of the status's taps in order, top to bottom, inside `root`. */
+  const order = (root: { findAll: (match: (n: any) => boolean) => any[] }) => root.findAll((n) => String(n.type) === "Pressable").map((n) => String(n.props.accessibilityLabel));
+  const before = (labels: string[], first: RegExp, second: RegExp) => labels.findIndex((l) => first.test(l)) < labels.findIndex((l) => second.test(l));
+  it.each([["the large-text lead", true], ["an inline log at large text", false]])("in %s, what saved goes under the running card", async (_, docked) => {
+    scope.thumbReach = docked; scope.fontScale = 1.6;
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    const area = () => docked ? renderer!.root.find((n) => n.props.testID === "today-content") : renderer!.root;
+    // Nothing above the card it's about to be tapped on.
+    const card = () => order(area()).findIndex((l) => /^Feeding, left side/.test(l) || /^Feeding, right side/.test(l));
+    const above = order(area()).slice(0, card()).filter((l) => !/^Undo Left|^Saved: Left/.test(l));
+    vi.setSystemTime(start.getTime() + 60_000);
+    await press("Switch to Right");
+    expect(target("Undo Switched to Right")).toBeDefined();
+    expect(order(area()).slice(0, card())).toEqual(above);
+    expect(before(order(area()), /^Feeding, right side/, /^Undo Switched to Right/)).toBe(true);
+  });
+  it("keeps the sides so far to one line on the card, so a second Switch can't grow it and push Switch down", async () => {
+    scope.fontScale = 2;
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    for (const [minute, side] of [[1, "Right"], [2, "Left"], [3, "Right"]] as const) {
+      vi.setSystemTime(start.getTime() + minute * 60_000);
+      await press(`Switch to ${side}`);
+    }
+    const eyebrow = renderer!.root.findAll((n) => String(n.type) === "Text" && /^Feeding · /.test(String([n.props.children].flat().join(""))));
+    expect(eyebrow).toHaveLength(1);
+    expect(eyebrow[0].props.numberOfLines).toBe(1);
+  });
+  it("docked at the bottom at everyday sizes, what saved stays over the card, which the footer anchors", async () => {
+    scope.thumbReach = true; scope.fontScale = 1;
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    vi.setSystemTime(start.getTime() + 60_000);
+    await press("Switch to Right");
+    expect(before(order(renderer!.root.find((n) => n.props.testID === "today-dock")), /^Undo Switched to Right/, /^Feeding, right side/)).toBe(true);
   });
 });

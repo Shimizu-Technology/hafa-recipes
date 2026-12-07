@@ -50,7 +50,8 @@ export default function Routines() {
         />
       }
     >
-      <SyncStatus />
+      {/* What needs her stays up top; the quiet line is at the end, so ticking an item never moves the list. */}
+      <SyncStatus only="alerts" />
       <ChildFilter />
       {!!error && <Notice error>{error}</Notice>}
       <Row title="Hospital bag" numericDetail detail={bag ? packedLine(bag) : "A starter list to pack from"} icon="bag-handle-outline"
@@ -100,6 +101,7 @@ export default function Routines() {
         icon="document-outline"
         onPress={() => router.push({ pathname: "/edit", params: { kind: "source" } })}
       />
+      <SyncStatus only="line" />
     </Screen>
   );
 }

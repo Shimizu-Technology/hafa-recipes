@@ -48,7 +48,7 @@ vi.mock("@/lib/models", async () => await import("./models"));
 vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "", ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false, ensureAiConsent: async () => true }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: () => null }));
-vi.mock("@/components/sync-status", () => ({ SyncStatus: () => null }));
+vi.mock("@/components/sync-status", () => ({ SyncStatus: (props: { reserve?: boolean }) => React.createElement("SyncStatus", props) }));
 vi.mock("@/components/motion", () => ({ Swell: ({ children }: { children: React.ReactNode }) => children, FadeUp: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow", kindIcon: {} }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
@@ -416,6 +416,15 @@ it("keeps care-only history pushed with Back and disclosed care search", async (
   expect(mock.stack.at(-1)).toEqual({ pathname: "/(tabs)" });
 });
 
+it("keeps Saved's sync line room tight under search, so organizing never moves the card under it (UI-07)", async () => {
+  await mount(<Library />);
+  const status = renderer!.root.findAll(n => String(n.type) === "SyncStatus");
+  expect(status.map(n => n.props.reserve)).toEqual([true]);
+  // The mock renders a host element: its group is two levels up.
+  const group = status[0].parent!.parent!;
+  expect(group.props.style).toEqual({ gap: 4 });
+  expect(group.findAll(n => n.props.accessibilityLabel === "Search saved posts").length).toBeGreaterThan(0);
+});
 it("leads Saved's header with one Help, beside Select and the account, and fits at the largest text", async () => {
   await mount(<Library />);
   const labels = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).map(n => n.props.accessibilityLabel);

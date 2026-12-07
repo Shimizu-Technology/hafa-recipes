@@ -92,6 +92,14 @@ describe("one baby at a time", () => {
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-25" }, { id: "sister", name: "Noa", revision: 1, birth_date: "2026-10-25" }];
     mock.baby.commit = vi.fn(async () => undefined);
   };
+  it("keeps the sync line's room above the day, so a log's \"syncing\" never moves it (UI-07)", async () => {
+    await mount();
+    const status = renderer!.root.findAll((n) => String(n.type) === "SyncStatus");
+    expect(status.map((n) => n.props.reserve)).toEqual([true]);
+    // Tight over the views, not a page gap away.
+    expect(status[0].parent!.props.style).toEqual({ gap: 4 });
+    expect(status[0].parent!.findAll((n) => String(n.type) === "Segmented")).toHaveLength(1);
+  });
   it("uses the same baby for the timeline, totals, dots and logging when nothing is selected", async () => {
     two();
     await mount();

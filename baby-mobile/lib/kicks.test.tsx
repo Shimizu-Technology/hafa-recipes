@@ -139,7 +139,7 @@ it("keeps two overlapping sessions in reach, counts on the newest, and finishes 
   expect(pendingRecords(b.state).find((row) => row.id === "theirs")?.data.end_at).toBe(start.toISOString());
   expect(button("Finish this one")).toBeUndefined();
   await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
-  expect(button("Finish")).toBeUndefined();
+  expect(button("Finish")!.props.disabled).toBe(true);
 });
 
 it("takes one back, and the session with its only movement", async () => {
@@ -150,7 +150,9 @@ it("takes one back, and the session with its only movement", async () => {
   expect(session()?.data.count).toBe(1);
   await act(async () => { button("Take one back")!.props.onPress(); }); await refresh();
   expect(session()).toBeUndefined();
-  expect(button("Finish")).toBeUndefined();
+  // Still there, so nothing below moves up under her thumb, but there's nothing to finish.
+  expect(button("Finish")!.props.disabled).toBe(true);
+  expect(button("Take one back")!.props.disabled).toBe(true);
 });
 
 it("finishes with the time, and the next tap starts a new session in the history", async () => {
@@ -269,4 +271,43 @@ it("lets Finish work again once the other phone's Undo opens the session", async
   expect(session()?.data.end_at).toBeUndefined();
   await act(async () => { button("Finish")!.props.onPress(); }); await refresh();
   expect(session()?.data.end_at).toBeDefined();
+});
+
+describe("a tap never moves the target (UI-07)", () => {
+  const card = () => renderer!.root.findAll((n) => String(n.type) === "Pressable").find((n) => String(n.props.accessibilityLabel).startsWith("Movement"))!;
+  /** Each line inside the target, by the room it takes. Shown or not doesn't change it. */
+  const shape = () => card().findAll((n) => String(n.type) === "Text").map((n) => ({ fontSize: n.props.style.fontSize, lineHeight: n.props.style.lineHeight, lines: n.props.numberOfLines }));
+  /** What sits on the page above the target, in order. */
+  const above = () => {
+    const page = renderer!.root.findAll((n) => String(n.type) === "Screen")[0].children as { type: unknown; props: Record<string, unknown> }[];
+    return page.slice(0, page.findIndex((n) => String(n.props.accessibilityLabel).startsWith("Movement"))).map((n) => String(n.type));
+  };
+  const order = () => JSON.stringify(renderer!.toJSON());
+  it("keeps the timer's line, the buttons, and the sync line's room from before the first tap", async () => {
+    setup();
+    await mount();
+    const before = { shape: shape(), above: above(), minHeight: card().props.style.minHeight };
+    const timer = () => card().findAll((n) => String(n.type) === "Text")[2];
+    // There, unseen and unread, before the first tap.
+    expect(timer().props.style.opacity).toBe(0);
+    expect(timer().props.accessibilityElementsHidden).toBe(true);
+    expect(button("Finish")!.props.disabled).toBe(true);
+    expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
+    await movement();
+    expect({ shape: shape(), above: above(), minHeight: card().props.style.minHeight }).toEqual(before);
+    expect(timer().props.style.opacity).toBe(1);
+    expect(timer().props.children).toBe("0 sec");
+    expect(button("Finish")!.props.disabled).toBe(false);
+    // Under the target and its buttons, never above them.
+    expect(order().indexOf("Tap for each movement")).toBeLessThan(order().indexOf("SyncStatus"));
+    expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
+  });
+  it("keeps that room tight under the buttons, not a page gap away", async () => {
+    setup();
+    await mount();
+    const status = renderer!.root.findAll((n) => String(n.type) === "SyncStatus")[0];
+    expect(String(status.parent!.type)).toBe("View");
+    expect(status.parent!.props.style).toEqual({ gap: 4 });
+    expect(status.parent!.findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).toEqual(["Take one back", "Finish"]);
+  });
 });

@@ -25,6 +25,11 @@ import { HelpButton } from "@/components/tab-stack";
 
 /** Contractions read for this screen: a whole long labor, with room to spare. */
 const loadLimit = 500;
+/** A line kept for its room while it has nothing to say: unseen, and skipped by VoiceOver. */
+const unseen = (hidden: boolean) => (hidden ? { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" as const } : {});
+/** The room the unseen clock and spacing lines take under Start or Stop, each with its gap, at the size they grow to. */
+const unseenBelow = (fontScale: number, clock: boolean, spacing: boolean) =>
+  (clock ? 28 * Math.min(fontScale || 1, 1.4) + 4 : 0) + (spacing ? 2 * 20 * Math.min(fontScale || 1, 1.3) + 4 : 0);
 /** One big target, half asleep and mid-contraction: the first tap starts the clock, the next stops it. Each one saves. */
 export default function Contractions() {
   const b = useBaby(), c = useColors(), toast = useToast(), { fontScale, height } = useWindowDimensions(), minute = useMinuteClock(),
@@ -88,6 +93,7 @@ export default function Contractions() {
     : recent
       ? [`${secondsWords(recent.sinceStart)} since last start`, recent.lastDuration !== undefined ? `last ${secondsWords(recent.lastDuration)}` : ""].filter(Boolean).join(" · ")
       : "";
+  const drawnDown = unseenBelow(fontScale, !running, !subline) / 2;
   // Earlier sessions, up to 30 rows in all with this one.
   let room = 30 - Math.min(session.length, 30);
   const older = earlier.flatMap((one) => { const shown = one.slice(0, Math.max(0, room)); room -= shown.length; return shown.length ? [shown] : []; });
@@ -99,14 +105,17 @@ export default function Contractions() {
     <View style={{ gap: small ? 8 : 12 }}>
       <PressTarget accessibilityRole="button" accessibilityLabel={running ? [`Stop. Timing, ${elapsed}, started ${friendlyTime(running.occurred_at, minute, timeZone)}`, subline].filter(Boolean).join(". ") : subline ? `Start. ${subline}` : "Start"} accessibilityHint="Saves straight away" onPress={() => void toggle()}
         style={{ minHeight: small ? 140 : 172, borderRadius: radii.card, alignItems: "center", justifyContent: "center", gap: 4, padding: 16, backgroundColor: c.addFill }}>
-        <Text key={fontScale} maxFontSizeMultiplier={1.5} style={{ fontFamily: fonts.display, fontSize: 48, lineHeight: 56, color: c.onAdd }}>{running ? "Stop" : "Start"}</Text>
-        {!!running && <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 22, lineHeight: 28, color: c.onAdd, fontVariant: ["tabular-nums"] }}>{elapsed}</Text>}
-        {!!subline && <Text key={`s:${fontScale}`} maxFontSizeMultiplier={1.3} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.onAdd, textAlign: "center", fontVariant: ["tabular-nums"] }}>{subline}</Text>}
+        {/* Drawn down by half of what's unseen under it, with its clock, so the pair reads centred; the target itself never changes. */}
+        <Text key={fontScale} maxFontSizeMultiplier={1.5} style={{ fontFamily: fonts.display, fontSize: 48, lineHeight: 56, color: c.onAdd, transform: [{ translateY: drawnDown }] }}>{running ? "Stop" : "Start"}</Text>
+        {/* The clock's and the spacing's lines are always there, unseen when empty, so Start and Stop never change the target's size. */}
+        <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} {...unseen(!running)} style={{ fontFamily: fonts.semibold, fontSize: 22, lineHeight: 28, color: c.onAdd, fontVariant: ["tabular-nums"], opacity: running ? 1 : 0, transform: [{ translateY: drawnDown }] }}>{elapsed || secondsWords(0)}</Text>
+        <Text key={`s:${fontScale}`} maxFontSizeMultiplier={1.3} numberOfLines={2} {...unseen(!subline)} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, minHeight: 2 * 20 * Math.min(fontScale || 1, 1.3), color: c.onAdd, textAlign: "center", textAlignVertical: "center", fontVariant: ["tabular-nums"], opacity: subline ? 1 : 0 }}>{subline}</Text>
       </PressTarget>
       {/* Some calls come before any timing: this never waits on the numbers below it. */}
       {!!guidance && <Notice>{guidance}</Notice>}
       {!!pinned && <PinnedCall line={pinned} />}
-      <SyncStatus />
+      {/* What needs her, such as "Sign-in needed to sync", above this session's numbers, never under a long list. */}
+      <SyncStatus only="alerts" />
       {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}
       {others.map((row) => {
         const seconds = (now.getTime() - new Date(row.occurred_at).getTime()) / 1000;
@@ -118,7 +127,7 @@ export default function Contractions() {
         </View>;
       })}
       <StatStrip stats={sessionStats(session)} />
-      {/* Being offline already has its one calm line, up top. */}
+      {/* Being offline already has its one calm line, under this session's list. */}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {/* One line: when this session began, and how far along. */}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 12, marginTop: 4 }}>
@@ -127,6 +136,8 @@ export default function Contractions() {
       </View>
       {session.length ? <Grouped separatorInset={16}>{withGaps(session).slice(0, 30).map(listed)}</Grouped>
         : <Copy kind="small" tone="muted">Tap Start when one begins, and Stop when it ends.</Copy>}
+      {/* The quiet line, under this session's numbers, with its room kept: a Start or Stop's "syncing" never moves them, or the timer. */}
+      <SyncStatus only="line" reserve />
     </View>
     <DoctorNote childId={childId} voice={family.voice} />
     <CallSheetCard sheet={sheet} calls={calls} />

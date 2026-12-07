@@ -46,6 +46,14 @@ describe("Reminders", () => {
     await render();
     expect(scope.alerts).toEqual([]);
   });
+  it("keeps what needs her up top and the quiet line under the switches, so turning one on moves none of them (UI-07)", async () => {
+    account();
+    await render();
+    expect(view.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.only)).toEqual(["alerts", "line"]);
+    const tree = JSON.stringify(view.toJSON());
+    expect(tree.indexOf("SyncStatus")).toBeLessThan(tree.indexOf(labels()[0]));
+    expect(tree.lastIndexOf("SyncStatus")).toBeGreaterThan(tree.indexOf(labels().at(-1)!));
+  });
   it("with the flag off there's nothing to turn on", async () => {
     const b = account();
     b.state.bootstrap.reminders = undefined;

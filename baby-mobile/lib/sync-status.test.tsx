@@ -5,6 +5,7 @@ import { emptyState, type DeviceState, type Mutation } from "./models";
 
 const scope = vi.hoisted(() => ({ account: null as any }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
+vi.mock("react-native", () => ({ View: "View" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("../components/ui", () => ({ Copy: "Copy", PressTarget: "PressTarget", Row: "Row", Icon: "Icon", useColors: () => ({}) }));
 import { heldUpgradeNotice } from "./outbox";
@@ -67,4 +68,47 @@ it("counts a refused source separately from an unfinished draft without saying i
   expect(row.props.title).toBe("1 change needs attention");
   expect(row.props.detail).toContain("1 unfinished draft is also kept here");
   expect(row.props.detail).not.toContain("syncing");
+});
+
+it("keeps the quiet line's room when asked, the same height and words, so a tap that queues a change moves nothing (UI-07)", async () => {
+  await render(); scope.account.state.outbox = [];
+  await act(async () => view.update(<SyncStatus reserve />));
+  const slot = () => view.root.find((n) => ["View", "PressTarget"].includes(String(n.type)) && n.props.style?.minHeight !== undefined);
+  const line = () => slot().findAll((n) => String(n.type) === "Copy")[0].props;
+  const before = { minHeight: slot().props.style.minHeight, justify: slot().props.style.justifyContent, line: { ...line(), children: undefined } };
+  expect(String(slot().type)).toBe("View");
+  expect(slot().props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants", pointerEvents: "none" });
+  expect(slot().props.style.opacity).toBe(0);
+  // A tap queues a change: the line takes the room it already had.
+  scope.account.state.outbox = [prefs]; scope.account.state.bootstrap.reminders = { push: true }; scope.account.syncing = true;
+  await act(async () => view.update(<SyncStatus reserve />));
+  expect(String(slot().type)).toBe("PressTarget");
+  expect({ minHeight: slot().props.style.minHeight, justify: slot().props.style.justifyContent, line: { ...line(), children: undefined } }).toEqual(before);
+  expect(line().children).toBe("Saved on this phone · syncing");
+  // Without it, nothing to say is nothing on screen.
+  scope.account.state.outbox = [];
+  await act(async () => view.update(<SyncStatus />));
+  expect(view.toJSON()).toBeNull();
+});
+
+it("splits in two: what needs her where she'll see it, the quiet line under the controls (UI-07)", async () => {
+  await render({ push: true }); scope.account.syncing = true;
+  const kinds = () => view.root.findAll((n) => ["Row", "PressTarget", "View"].includes(String(n.type))).map((n) => String(n.type));
+  // Only quietly syncing: nothing up top, the line below.
+  await act(async () => view.update(<SyncStatus only="alerts" />));
+  expect(view.toJSON()).toBeNull();
+  await act(async () => view.update(<SyncStatus only="line" />));
+  expect(kinds()).toEqual(["PressTarget"]);
+  // Sign-in needed: up top, and the line has nothing to add (its room still kept when asked).
+  scope.account.needsSignIn = true;
+  await act(async () => view.update(<SyncStatus only="alerts" />));
+  expect(view.root.findAll((n) => String(n.type) === "Row").map((n) => n.props.title)).toEqual(["Sign-in needed to sync"]);
+  await act(async () => view.update(<SyncStatus only="line" />));
+  expect(view.toJSON()).toBeNull();
+  await act(async () => view.update(<SyncStatus only="line" reserve />));
+  expect(kinds()).toEqual(["View"]);
+  // An alerts-only status never holds room for a line it never shows.
+  scope.account.needsSignIn = false; scope.account.state.outbox = [];
+  await act(async () => view.update(<SyncStatus only="alerts" reserve />));
+  expect(view.toJSON()).toBeNull();
 });

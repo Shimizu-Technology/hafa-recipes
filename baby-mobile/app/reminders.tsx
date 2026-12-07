@@ -60,8 +60,8 @@ export default function Reminders() {
   const feed = prefs.kinds.feed_interval, showHours = kinds.includes("feed_interval") && (choosingHours || !!feed?.enabled);
   return <Screen title="Reminders" back>
     <Copy tone="muted">Just for you, on every phone you use. They also show on Today until you dismiss them.</Copy>
-    {/* Says "Saved on this phone" with no signal, and carries her to a change the API refused. */}
-    <SyncStatus />
+    {/* What needs her (a change the API refused, sign-in) stays up top. The quiet line is at the end, so a switch's "Saved on this phone" never moves the list. */}
+    <SyncStatus only="alerts" />
     {denied && anyOn && <View style={{ gap: 8 }}>
       <Notice>Notifications are off for Håfa Baby on this phone, so these only show on Today.</Notice>
       <Row title="Open notification settings" icon="notifications-outline" onPress={() => void Linking.openSettings().catch(() => setOpening("Open your phone’s Settings to change notification permissions."))} />
@@ -98,5 +98,6 @@ export default function Reminders() {
       </View>}
     </Section>
     <Grouped><Row title="Lists & routines" detail="Reminders you’ve set on a routine" icon="checkmark-circle-outline" onPress={() => router.push("/routines")} /></Grouped>
+    <SyncStatus only="line" />
   </Screen>;
 }
