@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type DeviceState, type Mutation } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), alert: vi.fn(), ids: 0, camera: vi.fn(), library: vi.fn(), documents: vi.fn(), permission: vi.fn() }));
+const mock = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), alert: vi.fn(), ids: 0, camera: vi.fn(), library: vi.fn(), documents: vi.fn(), permission: vi.fn(), removeLocal: vi.fn(async () => undefined) }));
 vi.mock("react-native", () => ({ View: "View", Alert: { alert: mock.alert } }));
 vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++mock.ids}` }));
@@ -11,7 +11,7 @@ vi.mock("expo-image-picker", () => ({ requestCameraPermissionsAsync: mock.permis
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: mock.documents }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/models", () => import("./models"));
-vi.mock("@/lib/files", () => ({ preserveFile: vi.fn(async (_: string, f: { uri: string; name: string; mimeType: string }) => ({ id: `local-${f.name}`, uri: f.uri, name: f.name, mime_type: f.mimeType })) }));
+vi.mock("@/lib/files", () => ({ removeLocal: mock.removeLocal, preserveFile: vi.fn(async (_: string, f: { uri: string; name: string; mimeType: string; size?: number }) => ({ id: `local-${f.name}`, uri: f.uri, name: f.name, mime_type: f.mimeType, size: f.size })) }));
 vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("../components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", tap: vi.fn(), useToast: () => mock.toast }));
@@ -22,7 +22,8 @@ const boot = { generation: 1, active: true, personal_space_id: "mine", spaces: [
 const visit = (ids: string[] = []) => ({ ...optimisticRecord({ id: "visit", kind: "event", title: "2 month checkup", body: "", child_id: "mia", occurred_at: "2026-12-01T00:00:00Z", data: { category: "appointment", timezone: "Pacific/Guam", attachment_ids: ids } }), space_id: "fam", revision: 2 });
 function setup(ids: string[] = []) {
   const account: any = { owner: "owner", state: { ...emptyState(), bootstrap: boot, records: [visit(ids)] } as unknown as DeviceState,
-    get records() { return account.state.records; }, current: () => true, latest: () => account.state,
+    get records() { return account.state.records; }, current: () => true, latest: () => account.state, sync: vi.fn(async () => undefined),
+    commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
     queue: vi.fn(async (m: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, m] }; }) };
   mock.baby = account;
   return account;
@@ -75,4 +76,39 @@ it("removes a saved paper only after she confirms", async () => {
   expect(b.queue).not.toHaveBeenCalled();
   await act(async () => { await mock.alert.mock.calls[0][2][1].onPress(); });
   expect(b.state.outbox[0]).toMatchObject({ record: { data: { attachment_ids: ["one"] } } });
+});
+
+it("refuses a PDF over 2 MB or a photo over 8 MB with a plain message, keeping nothing", async () => {
+  mock.documents.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///avs.pdf", name: "avs.pdf", mimeType: "application/pdf", size: 3 * 1024 * 1024 }] });
+  const b = await mount();
+  await choose("Choose a file");
+  expect(b.queue).not.toHaveBeenCalled();
+  expect(mock.removeLocal).toHaveBeenCalledWith("owner", "file:///avs.pdf");
+  expect(all("Notice")[0].props.children).toBe("This PDF is over 2 MB, too big to save. Take a photo of the paper instead.");
+  // The message sits under the add button, so the button never moves.
+  const order = renderer!.root.findAll((n) => ["Button", "Notice"].includes(String(n.type))).map((n) => String(n.type));
+  expect(order.slice(0, 2)).toEqual(["Button", "Notice"]);
+  mock.library.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///big.jpg", fileName: "big.jpg", mimeType: "image/jpeg", fileSize: 9 * 1024 * 1024 }] });
+  await choose("Choose from photos");
+  expect(b.queue).not.toHaveBeenCalled();
+  expect(all("Notice")[0].props.children).toBe("This photo is over 8 MB, too big to save. Choose a smaller photo, or take a new one.");
+});
+it("shows why a waiting paper was refused, takes it off without a second question, and then adds again", async () => {
+  const b = await mount();
+  const refused = { id: "m1", generation: 7, space_id: "fam", type: "save", record: visit(), error: "Choose a PDF up to 2 MiB",
+    files: [{ id: "big", uri: "file:///big.pdf", name: "big.pdf", mime_type: "application/pdf" }] } as Mutation;
+  b.state = { ...b.state, outbox: [refused] };
+  await act(async () => { renderer!.update(<VisitPapers event={visit()} />); });
+  expect(all("Notice").map((n) => n.props.children)).toContain("Couldn’t save this paper. Choose a PDF up to 2 MiB");
+  // Adding while it's stuck says what to do instead of queueing behind it.
+  mock.camera.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "summary.jpg", mimeType: "image/jpeg" }] });
+  await choose("Take a photo");
+  expect(b.queue).not.toHaveBeenCalled();
+  expect(all("Notice").map((n) => n.props.children)).toContain("A paper on this visit couldn’t be saved. Remove it first, then add this one.");
+  await act(async () => { await button("Remove from this visit").props.onPress(); });
+  expect(mock.alert).not.toHaveBeenCalled();
+  expect(b.state.outbox[0]).toMatchObject({ id: "m1", files: [], error: undefined });
+  expect(b.sync).toHaveBeenCalled();
+  await choose("Take a photo");
+  expect(b.state.outbox[1].files.map((f: { id: string }) => f.id)).toEqual(["local-summary.jpg"]);
 });

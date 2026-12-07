@@ -38,15 +38,16 @@ export function VisitShots({ visit, event, at }: { visit: Visit; event?: BabyRec
   }
   return <View style={{ gap: 10 }}>
     <Copy kind="heading">Shots at this visit</Copy>
-    {rows.length > 0 && <Grouped>{rows.map((row) => <Row key={row.id} title={row.title} icon="medkit-outline"
-      onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />)}</Grouped>}
+    {/* The controls come first and the list below them, as in Papers & photos, so adding a shot never moves them. */}
     {child && <>
       <Field label="Which shot" value={name} onChange={setName} maxLength={120} placeholder="For example, DTaP" onSubmit={() => void save()} returnKeyType="done" />
       <Button secondary size="lg" icon="add" title="Add shot" disabled={!name.trim()} busy={busy} onPress={() => void save()} />
-      {/* Under the buttons, so neither moves when it shows or goes. */}
-      {!!problem && <Notice error>{problem}</Notice>}
       {event && <VaccineCard event={event} open={sheet} setOpen={setSheet} />}
+      {/* Under every button, so none moves when it shows or goes. */}
+      {!!problem && <Notice error>{problem}</Notice>}
     </>}
+    {rows.length > 0 && <Grouped>{rows.map((row) => <Row key={row.id} title={row.title} icon="medkit-outline"
+      onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />)}</Grouped>}
   </View>;
 }
 

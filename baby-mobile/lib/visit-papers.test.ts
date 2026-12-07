@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type DeviceState, type Mutation } from "./models";
-import { paperChange, paperLimit, visitPapers } from "./visit-papers";
+import { paperChange, paperLimit, paperProblems, paperTooBig, stuckPaper, visitPapers, withoutWaitingPaper } from "./visit-papers";
 
 const boot = { generation: 1, active: true, personal_space_id: "mine", spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 7 }] };
 const visit = (ids: string[] = []) => ({ ...optimisticRecord({ id: "visit", kind: "event", title: "2 month checkup", body: "", child_id: "mia", occurred_at: "2026-12-01T00:00:00Z", data: { category: "appointment", timezone: "Pacific/Guam", attachment_ids: ids } }), space_id: "fam", revision: 3 });
@@ -37,5 +37,28 @@ describe("papers on a visit", () => {
   });
   it("keeps a personal visit's papers in the personal space", () => {
     expect(paperChange(state(), { ...visit(), space_id: "mine" }, "m1", { add: [file("a")] })).toMatchObject({ space_id: "mine", generation: 1 });
+  });
+  it("refuses a PDF over 2 MB and a photo over 8 MB before they wait to sync", () => {
+    const mb = 1024 * 1024;
+    expect(paperTooBig({ mime_type: "application/pdf", size: 2 * mb })).toBeUndefined();
+    expect(paperTooBig({ mime_type: "application/pdf", size: 3 * mb })).toBe("This PDF is over 2 MB, too big to save. Take a photo of the paper instead.");
+    expect(paperTooBig({ mime_type: "image/jpeg", size: 8 * mb })).toBeUndefined();
+    expect(paperTooBig({ mime_type: "image/heic", size: 9 * mb })).toBe("This photo is over 8 MB, too big to save. Choose a smaller photo, or take a new one.");
+    expect(paperTooBig({ mime_type: "application/pdf" })).toBeUndefined();
+  });
+  it("says why a refused paper waits, and taking it off lets the visit's queue go on without it", () => {
+    const refused = { ...paperChange(state(), visit(["kept"]), "m1", { add: [file("big")] }), error: "Choose a PDF up to 2 MiB" } as Mutation, queued = state([refused]);
+    expect(paperProblems(queued, "visit")).toEqual({ big: "Choose a PDF up to 2 MiB" });
+    expect(stuckPaper(queued, "visit")).toBe(true);
+    const cleared = withoutWaitingPaper(queued, "visit", "big");
+    expect(cleared.outbox[0]).toMatchObject({ id: "m1", error: undefined, files: [], record: { data: { attachment_ids: ["kept"] } } });
+    expect(stuckPaper(cleared, "visit")).toBe(false);
+    expect(visitPapers(cleared, visit(["kept"])).waiting).toEqual([]);
+    // A new paper after that carries only itself, not the refused one.
+    const next = paperChange(cleared, visit(["kept"]), "m2", { add: [file("small")] });
+    expect(next.type === "save" && next.files.map((f) => f.id)).toEqual(["small"]);
+  });
+  it("doesn't call a refused save with no paper stuck, so adding isn't blocked by nothing to remove", () => {
+    expect(stuckPaper(state([{ ...paperChange(state(), visit(["a"]), "m1", { remove: "a" }), error: "Baby data changed" } as Mutation]), "visit")).toBe(false);
   });
 });

@@ -39,6 +39,9 @@ it("adds a shot on the visit, linked to it and dated its day, and clears for the
   setup([shot("given", "Hep B", { label: "Shot", event_id: "visit" }), shot("other", "Flu", { label: "Shot" })]);
   await mount();
   expect(all("Row").map((n) => n.props.title)).toEqual(["Hep B"]);
+  // The field and buttons come before the list, so a new shot never moves them.
+  const order = renderer!.root.findAll((n) => ["Field", "Button", "Grouped"].includes(String(n.type))).map((n) => String(n.type));
+  expect(order).toEqual(["Field", "Button", "Button", "Grouped"]);
   expect(button("Add shot").props.disabled).toBe(true);
   await act(async () => { all("Field")[0].props.onChange("  DTaP "); });
   await act(async () => { await button("Add shot").props.onPress(); });

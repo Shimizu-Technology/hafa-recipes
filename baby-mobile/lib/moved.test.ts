@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { keepInPersonal, personalRecovery, addMutation, localFileUris, noticeTitle, notSentMessage, pendingRecords, retargeted, rejoined, retryUnavailable, withoutFamily, type Moved, recoveredNotice, upgradedState, retryMutation, draftsBeforeFamily, promotedInFamily, settledDraft, queuedChain, keepHeldDraft, inheritedFiles, baseOf, waitingForEarlier, heldDraftWarning, deviceVersion, fencedState, holdEditor, sendHeldToFamily } from "./outbox";
 import legacy from "./fixtures/legacy-family-39-40.json";
 import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type EditorDraft, type Mutation, type RecordData } from "./models";
-import { measureLinkMessage, measuresWithoutVisit, retryVisitLinks, visitWriteProblem, visitLinkMessage, keepVisitInPersonal, leftFamilyNotice, withoutReturned } from "./outbox";
+import { measureLinkMessage, measuresWithoutVisit, shotLinkMessage, visitLinkWords, retryVisitLinks, visitWriteProblem, visitLinkMessage, keepVisitInPersonal, leftFamilyNotice, withoutReturned } from "./outbox";
 
 const personal = "personal-space", family = "family-space";
 const boot = (): Bootstrap => ({ generation: 2, ai_available: false, profile: { display_name: "", timezone: "UTC", ai_consent: false }, personal_space_id: personal,
@@ -556,6 +556,21 @@ it("holds measurements whose visit is in another space, keeps them in Growth wit
   expect(kept.outbox[0].error).toBeUndefined();
   // A refreshed visit that's now in the same space lets it go on as it was.
   expect(retryVisitLinks(state({ records: [{ ...event, space_id: personal }], outbox: [stopped] }), held).outbox[0].error).toBeUndefined();
+});
+
+it("holds a shot whose visit is in another space, and keeps it in Well visits & shots without the link (#987)", () => {
+  const taken = { ...edit("s"), record: write("s", "custom", "baby", { label: "Shot", event_id: "visit" } as unknown as RecordData) } as Mutation,
+    event = { ...row("visit", 2, family), kind: "event" as const };
+  expect(visitWriteProblem(state({ records: [event], outbox: [taken] }), taken)).toBe(true);
+  expect(visitLinkWords("custom")).toBe(shotLinkMessage);
+  const stopped = { ...taken, error: shotLinkMessage } as Mutation, held = state({ records: [event], outbox: [stopped] });
+  const kept = measuresWithoutVisit(held, stopped);
+  expect(kept.outbox[0]).toMatchObject({ record: { kind: "custom", data: { label: "Shot", event_id: null } } });
+  expect(kept.outbox[0].error).toBeUndefined();
+  expect(retryVisitLinks(state({ records: [{ ...event, space_id: personal }], outbox: [stopped] }), held).outbox[0].error).toBeUndefined();
+  // Another custom log, with no visit, is never held by this.
+  const plain = { ...edit("c"), record: write("c", "custom", "baby", { label: "Teeth" } as unknown as RecordData) } as Mutation;
+  expect(visitWriteProblem(state({ records: [event], outbox: [plain] }), plain)).toBe(false);
 });
 
 describe("a moved row's waiting photo (#977)", () => {

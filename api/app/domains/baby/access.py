@@ -39,7 +39,7 @@ def caregiver_visit(row, access):
             and medical_visit(row.data or {}) and access.grant(row).role == "caregiver")
 
 
-def caregiver_diaper(row, access):
+def caregiver_hidden_photos(row, access):
     """A caregiver's row whose photos stay the parents': a diaper, or an event's papers."""
     return (getattr(access, "enabled", False) and getattr(row, "kind", None) in CAREGIVER_KINDS - CAREGIVER_PHOTO_KINDS
             and access.grant(row).role == "caregiver")
@@ -48,13 +48,13 @@ def caregiver_diaper(row, access):
 def visit_response(row, result, access):
     if caregiver_visit(row, access):
         result = {**result, "body": "", "data": {key: value for key, value in result["data"].items() if key not in VISIT_PRIVATE_FIELDS}}
-    if caregiver_diaper(row, access) and isinstance(result.get("data"), dict):
+    if caregiver_hidden_photos(row, access) and isinstance(result.get("data"), dict):
         result = {**result, "data": {key: value for key, value in result["data"].items() if key != "attachment_ids"}}
     return result
 
 
 def visit_for_reader(row, access):
-    if not (caregiver_visit(row, access) or caregiver_diaper(row, access)):
+    if not (caregiver_visit(row, access) or caregiver_hidden_photos(row, access)):
         return row
     return SimpleNamespace(**{**row.__dict__, **visit_response(row, {"body": row.body, "data": row.data}, access)})
 
