@@ -334,6 +334,29 @@ describe("the measurement at birth on the page", () => {
   it("says it's on the page, on the screen before she shares it", () => {
     expect(atBirthWords(baby, [])).toBe("measurements at birth");
     expect(atBirthWords({ birth_date: "2026-11-01" }, [])).toBe("");
+    expect(atBirthWords({ birth_date: "2026-11-01" }, [], undefined, [logged({ head: 13.5, head_unit: "in" })])).toBe("measurements at birth");
+  });
+  it("says what she corrected on the birth's Growth entry, head size too, and the details only for what it lacks (#978)", () => {
+    // Setup said 7 lb 6 oz; she corrected the entry to 7 lb 12 oz. The page is for weeks later, without the birth day.
+    const corrected = logged({ weight: 7.75, weight_unit: "lb", head: 13.75, head_unit: "in" }),
+      html = summaryHtml(page({ child: baby, atBirth: true, birth: [corrected], logs: [logged({ weight: 9, weight_unit: "lb" }, "2026-12-01T03:00:00.000Z")] }));
+    expect(html).toContain("<b>At birth.</b> 7 lb 12 oz, 20 in, head 13.75 in");
+    expect(html).not.toContain("7 lb 6 oz");
+    // When the birth day is in the page's dates, the entry is listed with the rest and isn't said twice.
+    expect(summaryHtml(page({ child: baby, atBirth: true, birth: [corrected], logs: [corrected] }))).toContain("<b>At birth.</b> 20 in");
+  });
+  it("reads the birth day's Growth entry when the dates leave it out, and only then", async () => {
+    const state = (records: BabyRecord[]) => ({ ...emptyState(), records });
+    const entry = logged({ weight: 7.75, weight_unit: "lb" }), asked: Record<string, unknown>[] = [],
+      records = vi.fn(async (filters: Record<string, unknown>) => { asked.push(filters); return { items: (filters.kinds as string[]).includes("growth") && filters.occurred_from === "2026-10-31T14:00:00.000Z" ? [entry] : [], total: 0, has_more: false }; });
+    const later = await summaryEntries({ records } as never, state([]), "baby", "2026-12-01", "2026-12-07", "Pacific/Guam", undefined, undefined, undefined, "2026-11-01");
+    expect(later.birth.map((row) => row.id)).toEqual([entry.id]);
+    expect(asked.filter((filters) => (filters.kinds as string[]).join() === "growth")).toEqual([{ kinds: ["growth"], child_id: "baby", occurred_from: "2026-10-31T14:00:00.000Z", occurred_to: "2026-11-01T14:00:00.000Z", limit: 100, offset: undefined }]);
+    asked.length = 0;
+    await summaryEntries({ records } as never, state([]), "baby", "2026-10-30", "2026-11-05", "Pacific/Guam", undefined, undefined, undefined, "2026-11-01");
+    expect(asked.some((filters) => (filters.kinds as string[]).join() === "growth")).toBe(false);
+    // On this phone, with no signal, from what it holds.
+    expect(localEntries(state([entry]), "baby", "2026-12-01", "2026-12-07", "Pacific/Guam", undefined, undefined, undefined, "2026-11-01").birth).toHaveLength(1);
   });
 });
 

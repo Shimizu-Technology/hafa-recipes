@@ -163,14 +163,20 @@ it("marks the birth measurement on the chart and the list, and its row opens the
 it("reads the birth and every checkup as one timeline, by age, naming the visit each came from (#978)", async () => {
   setup("girl");
   m.account.records = [{ id: "two-week", kind: "event", title: "2-week checkup", data: {} }];
+  // One this phone no longer holds is read by its id; one that's gone says only that it was at a visit.
+  m.account.api = { record: vi.fn(async (id: string) => { if (id === "one-month") return { id, kind: "event", title: "1-month checkup", data: {} }; throw Error("Item unavailable"); }) };
   m.rows = [
     row({ weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in", head: 13.5, head_unit: "in" }, "2026-12-09T23:00:00.000Z"),
     { ...row({ weight: 8.25, weight_unit: "lb", event_id: "two-week" }, "2026-12-24T23:00:00.000Z"), id: "visit-a" },
-    { ...row({ weight: 9.5, weight_unit: "lb", event_id: "gone" }, "2027-01-09T23:00:00.000Z"), id: "visit-b" },
+    { ...row({ weight: 9.5, weight_unit: "lb", event_id: "one-month" }, "2027-01-09T23:00:00.000Z"), id: "visit-b" },
+    { ...row({ weight: 10.5, weight_unit: "lb", event_id: "gone" }, "2027-01-20T23:00:00.000Z"), id: "visit-c" },
   ];
   await mount();
+  await act(async () => { await Promise.resolve(); });
+  expect(m.account.api.record.mock.calls.map(([id]: [string]) => id).sort()).toEqual(["gone", "one-month"]);
   expect(rows().map((props) => props.detail.split(" · ").slice(0, 3))).toEqual([
-    ["Jan 10, 2027", "4 weeks old", "At a visit"],
+    ["Jan 21, 2027", "6 weeks old", "At a visit"],
+    ["Jan 10, 2027", "4 weeks old", "1-month checkup"],
     ["Dec 25, 2026", "2 weeks old", "2-week checkup"],
     ["Dec 10, 2026", "At birth", "64th percentile"],
   ]);

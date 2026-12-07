@@ -62,14 +62,22 @@ describe("the birth's own answers", () => {
     expect(birthMeasured({ ...noMeasures("imperial"), head: "about 13" })).toEqual({ error: "Check the head size: 8 to 23 in. Or leave it blank." });
   });
   it("carry over to the other units, and are dated at the birth, never ahead of now", () => {
-    expect(measuresIn({ ...noMeasures("imperial"), lb: "7", oz: "8", length: "20", head: "13.5" }, "metric")).toEqual({ ...noMeasures("metric"), kg: "3.402", length: "50.8", head: "34.3" });
-    expect(measuresIn({ ...noMeasures("metric"), kg: "3.402", length: "50.8" }, "imperial")).toEqual({ ...noMeasures("imperial"), lb: "7", oz: "8", length: "20" });
+    expect(measuresIn({ ...noMeasures("imperial"), lb: "7", oz: "8", length: "20", head: "13.5" }, "metric")).toMatchObject({ unit: "metric", lb: "", oz: "", kg: "3.402", length: "50.8", head: "34.3" });
+    expect(measuresIn({ ...noMeasures("metric"), kg: "3.402", length: "50.8" }, "imperial")).toMatchObject({ unit: "imperial", lb: "7", oz: "8", kg: "", length: "20", head: "" });
+    // The exact value rides along, so the smallest weight there is survives a round trip instead of rounding to 99 g.
+    const there = measuresIn({ ...noMeasures("metric"), kg: "0.1" }, "imperial"), back = measuresIn(there, "metric");
+    expect(back.kg).toBe("0.1");
+    expect(birthMeasured(there)).toMatchObject({ grams: 100 });
+    expect(birthMeasured(back)).toMatchObject({ grams: 100 });
     // A typo isn't converted into something else: it stays to be fixed.
     const typo = { ...noMeasures("imperial"), length: "50" };
     expect(measuresIn(typo, "metric")).toBe(typo);
     const later = new Date("2026-12-10T00:00:00.000Z");
     expect(birthInstant("2026-12-08", "23:40", "Pacific/Guam", later).toISOString()).toBe("2026-12-08T13:40:00.000Z");
     expect(birthInstant("2026-12-08", null, "Pacific/Guam", later).toISOString()).toBe("2026-12-08T02:00:00.000Z");
+    // West of Greenwich too: 11:40 PM in Los Angeles is the next morning in UTC.
+    expect(birthInstant("2026-12-08", "23:40", "America/Los_Angeles", later).toISOString()).toBe("2026-12-09T07:40:00.000Z");
+    expect(birthInstant("2026-12-08", null, "America/Los_Angeles", later).toISOString()).toBe("2026-12-08T20:00:00.000Z");
     const now = new Date("2026-12-08T00:30:00.000Z");
     expect(birthInstant("2026-12-08", null, "Pacific/Guam", now)).toBe(now);
   });
@@ -383,8 +391,21 @@ describe("the screen", () => {
     await mount();
     await act(async () => { all("Field").find((one) => one.props.label === "Head, in")!.props.onChange("34"); });
     await save();
-    expect(all("Notice")[0].props.children).toBe("Check the head size: 8 to 23 in. Or leave it blank.");
+    expect(m.toast.mock.calls[0][0]).toBe("Check the head size: 8 to 23 in. Or leave it blank.");
     expect(m.baby.state.outbox).toHaveLength(0);
+    // A units switch with something unreadable says so, and keeps the units and what she typed.
+    await act(async () => { all("Chips")[0].props.onChange("metric"); });
+    expect(m.toast.mock.calls[1][0]).toBe("Check the head size: 8 to 23 in. Or leave it blank.");
+    expect(all("Chips")[0].props.value).toBe("imperial");
+    expect(all("Field").find((one) => one.props.label === "Head, in")!.props.value).toBe("34");
+  });
+  it("saves what Settings already had exactly as it was, when she doesn't change it", async () => {
+    m.baby.state.bootstrap.children = [{ ...baby, details: { ...baby.details, weight_at_birth_g: 3500, length_at_birth_cm: 52 } }];
+    await mount();
+    // Shown rounded, as 7 lb 11.5 oz and 20.5 in, but those aren't what's sent.
+    expect(all("Field").find((one) => one.props.label === "Length, in")!.props.value).toBe("20.5");
+    await save();
+    expect(m.baby.state.outbox[0].details).toMatchObject({ weight_at_birth_g: 3500, length_at_birth_cm: 52 });
   });
   it("keeps the names she saw, so the result can say who'll get a notification", async () => {
     await mount();
@@ -586,7 +607,9 @@ describe("the screen", () => {
     await mount();
     await act(async () => { all("Field")[2].props.onChange("17"); });
     await save();
-    expect(all("Notice")[0].props.children).toContain("Check the weight");
+    // In a toast: nothing on the screen moves for it (UI-07).
+    expect(m.toast.mock.calls[0][0]).toContain("Check the weight");
+    expect(all("Notice")).toHaveLength(0);
     expect(m.baby.state.outbox).toHaveLength(0);
   });
 });

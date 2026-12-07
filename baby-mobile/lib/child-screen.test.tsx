@@ -10,11 +10,11 @@ const f = vi.hoisted(() => ({
   generation: 3, commits: 0, spaces: undefined as unknown,
   drafts: undefined as Record<string, unknown> | undefined,
   contacts: undefined as object | undefined,
-  growth: [] as unknown[], push: vi.fn(),
+  growth: [] as unknown[], push: vi.fn(), read: true, careError: "",
 }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert }, View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { back: f.back, push: f.push }, useLocalSearchParams: () => f.params }));
-vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: f.growth }) }));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: f.growth, read: f.read, error: f.careError }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-id" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({
   state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts },
@@ -51,7 +51,7 @@ const saved = (extra: Partial<Child> = {}): Child => ({ id: "kid", name: "Mia", 
 beforeEach(() => {
   vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ now: new Date("2026-11-05T00:00:00Z"), toFake: ["Date"] });
-  f.params = {}; f.children = []; f.growth = []; f.drafts = undefined; f.contacts = undefined; f.generation = 3; f.commits = 0; vi.clearAllMocks();
+  f.params = {}; f.children = []; f.growth = []; f.read = true; f.careError = ""; f.drafts = undefined; f.contacts = undefined; f.generation = 3; f.commits = 0; vi.clearAllMocks();
   f.child.mockImplementation(async (write: Partial<Child>) => ({ revision: 1, ...write }));
 });
 afterEach(() => { act(() => view.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -594,4 +594,15 @@ it("shows the birth's Growth entry in place of the boxes it fills, so a measurem
   expect(field("Length, in").props.value).toBe("20");
   await act(async () => entry.props.onPress());
   expect(f.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "at-birth" } });
+});
+
+it("holds the birth boxes back until Growth has answered, so they don't show and then go, and shows them with no signal", async () => {
+  f.params = { id: "kid" };
+  f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402 } })];
+  f.read = false;
+  await open();
+  expect(view.root.findAll((n) => (n.type as unknown) === "Field" && n.props.label === "Weight, lb")).toHaveLength(0);
+  f.careError = "No connection.";
+  await act(async () => view.update(<ChildEditor />));
+  expect(field("Weight, lb").props.value).toBe("7");
 });

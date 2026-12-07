@@ -6,7 +6,7 @@ import { useBaby } from "@/lib/context";
 import { addMutation, withoutBirth } from "../lib/outbox";
 import { messageFor } from "../lib/models";
 import { familySpaces } from "../lib/spaces";
-import { birthInstant, birthMeasured, birthParts, birthWrite, measuresIn, noMeasures, welcome, type BirthMeasures } from "../lib/birth";
+import { birthInstant, birthMeasured, birthParts, birthWrite, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures } from "../lib/birth";
 import { careWrite, undoSaved } from "../lib/quick-care";
 import { lengthField, startingUnit, weightFields } from "../lib/child-setup";
 import { defaultRecipients, memberName, newsAvailable, queueNews, recipientWords, tellable, withoutNews } from "../lib/family-news";
@@ -34,7 +34,8 @@ export default function Birth() {
     // What Settings already holds starts here, so it's never typed twice.
     [measures, setMeasures] = useState<BirthMeasures>(() => {
       const unit = startingUnit(b.records ?? []);
-      return { ...noMeasures(unit), ...weightFields(child?.details?.weight_at_birth_g, unit), length: lengthField(child?.details?.length_at_birth_cm, unit) };
+      return { ...noMeasures(unit), ...weightFields(child?.details?.weight_at_birth_g, unit), length: lengthField(child?.details?.length_at_birth_cm, unit),
+        grams: child?.details?.weight_at_birth_g ?? null, cm: child?.details?.length_at_birth_cm ?? null };
     }),
     [members, setMembers] = useState<FamilyMember[] | null>(null), [read, setRead] = useState<FamilyMember[] | null>(null), [to, setTo] = useState<string[]>([]),
     [loadError, setLoadError] = useState(false), [tellParents, setTellParents] = useState(true), [error, setError] = useState(""), [saving, setSaving] = useState(false), saved = useRef(false);
@@ -71,16 +72,17 @@ export default function Birth() {
   if (!child) return <Screen title="Baby is here" back><Notice>Add your baby’s profile first, in Settings.</Notice></Screen>;
   // Side by side until the text is large, then one under the other, as in Settings.
   const pair = { flexDirection: fontScale >= 1.3 ? "column" as const : "row" as const, gap: 12 }, half = { flex: 1, flexBasis: "auto" as const },
-    measure = (change: Partial<BirthMeasures>) => { setError(""); setMeasures((current) => ({ ...current, ...change })); };
+    measure = (change: Parameters<typeof typedMeasure>[1]) => setMeasures((current) => typedMeasure(current, change));
+  // A measurement she has to fix is said in a toast, so nothing on the screen moves under her thumb for it.
   function switchUnit(unit: BirthMeasures["unit"]) {
     const read = birthMeasured(measures);
-    if ("error" in read) return setError(read.error);
-    setError(""); setMeasures(measuresIn(measures, unit));
+    if ("error" in read) return toast(read.error);
+    setMeasures(measuresIn(measures, unit));
   }
   async function save() {
     if (saved.current || !child) return;
     const measured = birthMeasured(measures);
-    if ("error" in measured) return setError(measured.error);
+    if ("error" in measured) return toast(measured.error);
     const today = birthParts(new Date().toISOString(), timezone, true);
     if (time && day === today.birth_date && time > today.birth_time!) return setError("That time hasn’t come yet today. Check the time of birth, or remove it.");
     saved.current = true; setSaving(true); setError("");

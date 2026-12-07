@@ -35,6 +35,7 @@ import {
   addMutation,
   visitWriteProblem,
   visitLinkMessage,
+  visitLinkWords,
   holdEditor,
   withoutHeldDraft,
   draftsBeforeFamily,
@@ -584,7 +585,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
         if (heldUntil(next) || waitingForEarlier(ref.current.outbox, next) || waitingForImport(ref.current.imports, next)) continue;
         if (visitWriteProblem(ref.current, next)) {
-          await commit((s) => ({ ...s, outbox: s.outbox.map((m) => m.id === next.id ? { ...m, error: visitLinkMessage, conflict: false } : m) }));
+          await commit((s) => ({ ...s, outbox: s.outbox.map((m) => m.id === next.id ? { ...m, error: next.type === "save" ? visitLinkWords(next.record.kind) : visitLinkMessage, conflict: false } : m) }));
           continue;
         }
         const beforeWrite = ref.current.bootstrap?.spaces;
@@ -913,7 +914,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...s,
               ...(goneRecordId ? { records: s.records.filter((r) => r.id !== goneRecordId || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
               outbox: s.outbox.map((m) =>
-                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && ["journal", "question"].includes(next.record.kind) && next.record.data.event_id ? visitLinkMessage : messageFor(e), conflict: status === 409, ...(goneRecordId ? { gone: true } : {}) } : m
+                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && ["journal", "question", "growth"].includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409, ...(goneRecordId ? { gone: true } : {}) } : m
               ),
             };
           });

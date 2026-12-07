@@ -132,7 +132,7 @@ export function VisitSections({ visit }: { visit: Visit }) {
   </>;
 }
 /** What's already on an event that's no longer an appointment. Changing its category doesn't take her words away. */
-export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<Pick<BabyRecord, "data" | "occurred_at">> }) {
+export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<Pick<BabyRecord, "data" | "occurred_at" | "child_id" | "space_id">> }) {
   const b = useBaby(), at = useVisitAt(visit), series = visitIsSeries(visit, b.records), questions = visitQuestions(b.records, visit.id), notes = visitNotes(b.records, visit.id);
   useVisitRecords(visit.id, true);
   return <>
@@ -146,6 +146,7 @@ export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<
       <Copy kind="heading">What the doctor said</Copy>
       <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>
     </View>}
+    <VisitMeasurements visit={{ ...visit, child_id: visit.child_id ?? null }} at={at} adding={false} />
   </>;
 }
 function linked(b: ReturnType<typeof useBaby>, row: BabyRecord, eventId: string | null) {
@@ -186,8 +187,8 @@ export function RecordVisit({ record }: { record: BabyRecord }) {
     change = (id: string | null, message: string) => void b.queue(linked(b, record, id)).then(() => toast(message)).catch((e) => toast(messageFor(e)));
   const series = !!event?.data.recurrence;
   if (eventId) return <Grouped>
-    {unavailable && !event ? <Copy kind="small" tone="muted">Appointment unavailable. Your note stays in Journal.</Copy> : <Row title={event ? `For ${event.title}${series ? " · Series" : ""}` : "Linked appointment"} detail={series ? "Belongs to the appointment series" : event?.data.category === "appointment" ? "Open appointment" : "Open event"} icon="calendar-outline" onPress={() => router.push({ pathname: "/event/[id]", params: visitReturn(eventId, params.fromVisit, params.visitAt) })} />}
-    {record.kind === "question" && <Row title={series ? "Take off this series" : "Take off this visit"} detail="It stays in Journal" icon="remove-circle-outline" onPress={() => change(null, series ? "Taken off this series." : "Taken off this visit.")} />}
+    {unavailable && !event ? <Copy kind="small" tone="muted">{record.kind === "growth" ? "Appointment unavailable. These measurements stay in Growth." : "Appointment unavailable. Your note stays in Journal."}</Copy> : <Row title={event ? `For ${event.title}${series ? " · Series" : ""}` : "Linked appointment"} detail={series ? "Belongs to the appointment series" : event?.data.category === "appointment" ? "Open appointment" : "Open event"} icon="calendar-outline" onPress={() => router.push({ pathname: "/event/[id]", params: visitReturn(eventId, params.fromVisit, params.visitAt) })} />}
+    {(record.kind === "question" || record.kind === "growth") && <Row title={series ? "Take off this series" : "Take off this visit"} detail={record.kind === "growth" ? "It stays in Growth" : "It stays in Journal"} icon="remove-circle-outline" onPress={() => change(null, series ? "Taken off this series." : "Taken off this visit.")} />}
   </Grouped>;
   return record.kind === "question" && visit && resolved && fitsVisit(record, { ...visit, space_id: resolved.space_id }) ? <Row numericDetail title={`Add to ${visit.title}${visit.repeats ? " series" : ""}`} detail={visit.repeats ? "Every date in this appointment series" : eventWhen(visit, today, timeZone)} icon="link-outline" onPress={() => change(visit.event_id, `Added to ${visit.title}${visit.repeats ? " series" : ""}.`)} /> : null;
 }

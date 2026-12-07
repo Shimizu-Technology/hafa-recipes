@@ -26,8 +26,16 @@ export function gramsFrom(lb: string, oz: string): number | null | "invalid" {
 }
 
 /** What the hospital measured, as she types it: pounds, ounces and inches, or kilograms and centimetres. */
-export interface BirthMeasures { unit: "imperial" | "metric"; lb: string; oz: string; kg: string; length: string; head: string }
+export interface BirthMeasures {
+  unit: "imperial" | "metric"; lb: string; oz: string; kg: string; length: string; head: string;
+  /** The exact value behind what a box shows, from Settings or a units switch, until she types in it, so rounding for show never changes it. */
+  grams?: number | null; cm?: number | null; headCm?: number | null;
+}
 export const noMeasures = (unit: BirthMeasures["unit"]): BirthMeasures => ({ unit, lb: "", oz: "", kg: "", length: "", head: "" });
+/** A change she typed: the box's exact value goes with it. */
+export function typedMeasure(form: BirthMeasures, change: Partial<Pick<BirthMeasures, "lb" | "oz" | "kg" | "length" | "head">>): BirthMeasures {
+  return { ...form, ...change, ...("lb" in change || "oz" in change || "kg" in change ? { grams: null } : {}), ...("length" in change ? { cm: null } : {}), ...("head" in change ? { headCm: null } : {}) };
+}
 
 const cmPerInch = 2.54;
 /** "50,5" reads as 50.5. Blank is null, and anything else that isn't a plain number is NaN. */
@@ -43,23 +51,24 @@ function decimal(text: string) {
  * show, never a number guessed at. Head size has no place in the details, so it's only on the entry.
  */
 export function birthMeasured(form: BirthMeasures): { grams: number | null; cm: number | null; growth: RecordData | null } | { error: string } {
+  // The entry holds what the boxes show; the details keep the exact value behind them, when there is one.
   const imperial = form.unit === "imperial", growth: Record<string, unknown> = {};
   let grams: number | null;
   if (imperial) {
     const typed = gramsFrom(form.lb, form.oz);
-    if (typed === "invalid") return { error: "Check the weight: pounds, and ounces under 16. Or leave it blank." };
-    grams = typed;
+    if (typed === "invalid" && form.grams == null) return { error: "Check the weight: pounds, and ounces under 16. Or leave it blank." };
+    grams = form.grams ?? (typed === "invalid" ? null : typed);
     if (grams !== null) Object.assign(growth, { weight: Math.round((Number(form.lb.trim() || 0) + Number(form.oz.trim().replace(",", ".") || 0) / 16) * 10000) / 10000, weight_unit: "lb" });
   } else {
     const kg = decimal(form.kg);
-    if (kg !== null && !(kg >= 0.1 && kg <= 10)) return { error: "Check the weight: 0.1 to 10 kg. Or leave it blank." };
-    grams = kg === null ? null : Math.round(kg * 1000);
+    if (form.grams == null && kg !== null && !(kg >= 0.1 && kg <= 10)) return { error: "Check the weight: 0.1 to 10 kg. Or leave it blank." };
+    grams = form.grams ?? (kg === null ? null : Math.round(kg * 1000));
     if (kg !== null) Object.assign(growth, { weight: kg, weight_unit: "kg" });
   }
-  const length = decimal(form.length), cm = length === null ? null : Math.round((imperial ? length * cmPerInch : length) * 10) / 10;
+  const length = decimal(form.length), cm = form.cm ?? (length === null ? null : Math.round((imperial ? length * cmPerInch : length) * 10) / 10);
   if (cm !== null && !(cm >= 15 && cm <= 80)) return { error: imperial ? "Check the length: 6 to 31 in. Or leave it blank." : "Check the length: 15 to 80 cm. Or leave it blank." };
   if (length !== null) Object.assign(growth, { length, length_unit: imperial ? "in" : "cm" });
-  const head = decimal(form.head), headCm = head === null ? null : imperial ? head * cmPerInch : head;
+  const head = decimal(form.head), headCm = form.headCm ?? (head === null ? null : imperial ? head * cmPerInch : head);
   if (headCm !== null && !(headCm >= 20 && headCm <= 60)) return { error: imperial ? "Check the head size: 8 to 23 in. Or leave it blank." : "Check the head size: 20 to 60 cm. Or leave it blank." };
   if (head !== null) Object.assign(growth, { head, head_unit: imperial ? "in" : "cm" });
   return { grams, cm, growth: Object.keys(growth).length ? growth as RecordData : null };
@@ -70,8 +79,8 @@ export function measuresIn(form: BirthMeasures, unit: BirthMeasures["unit"]): Bi
   const read = birthMeasured(form);
   if (unit === form.unit || "error" in read) return form;
   const plain = (value: number) => String(Math.round(value * 10) / 10), head = decimal(form.head),
-    headCm = head === null ? null : form.unit === "imperial" ? head * cmPerInch : head;
-  const next = noMeasures(unit);
+    headCm = form.headCm ?? (head === null ? null : form.unit === "imperial" ? head * cmPerInch : head);
+  const next: BirthMeasures = { ...noMeasures(unit), grams: read.grams, cm: read.cm, headCm };
   if (read.grams !== null) {
     if (unit === "metric") next.kg = String(Math.round(read.grams) / 1000);
     else {

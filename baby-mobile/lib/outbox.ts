@@ -276,9 +276,20 @@ export function retryUnavailable(state: DeviceState): DeviceState {
 }
 export const privateBabyMessage = "This baby is no longer available. Keep your note privately in Journal without the baby link.";
 export const visitLinkMessage = "This note can’t be attached across personal and family spaces. Save it privately in Journal, without the visit link, or discard it.";
+export const measureLinkMessage = "These measurements can’t be attached to a visit in another space. Keep them in Growth without the visit link, or discard them.";
+/** The kinds a visit link can stop, and what each says: measurements stay in Growth, never turned into a Journal entry. */
+const visitLinked = ["journal", "question", "growth"];
+export const visitLinkWords = (kind: string) => (kind === "growth" ? measureLinkMessage : visitLinkMessage);
+const visitLinkStop = (error?: string) => error === visitLinkMessage || error === measureLinkMessage;
+/** Measurements stopped by their visit link go on without it, and every queued change to them with them. */
+export function measuresWithoutVisit(state: DeviceState, change: Mutation): DeviceState {
+  if (change.type !== "save" || change.record.kind !== "growth") return state;
+  return { ...state, outbox: state.outbox.map((m) => m.type === "save" && m.record.id === change.record.id && !m.sent
+    ? { ...retryMutation(m), record: { ...m.record, data: { ...m.record.data, event_id: null } } } : m) };
+}
 /** Old visit captures and moved links need a decision, never an automatic publication. */
 export function visitWriteProblem(state: DeviceState, change: Mutation) {
-  if (change.type !== "save" || !["journal", "question"].includes(change.record.kind) || !change.record.data.event_id) return false;
+  if (change.type !== "save" || !visitLinked.includes(change.record.kind) || !change.record.data.event_id) return false;
   const personal = state.bootstrap?.personal_space_id, target = change.space_id ?? personal,
     event = state.records.find((row) => row.id === change.record.data.event_id),
     child = state.bootstrap?.children.find((one) => one.id === change.record.child_id);
@@ -288,7 +299,7 @@ export function visitWriteProblem(state: DeviceState, change: Mutation) {
 export function retryVisitLinks(state: DeviceState, before: DeviceState): DeviceState {
   let changed = false;
   const outbox = state.outbox.map((m) => {
-    if (m.error !== visitLinkMessage || m.localOnly || m.left_space || m.type !== "save") return m;
+    if (!visitLinkStop(m.error) || m.localOnly || m.left_space || m.type !== "save") return m;
     const event = state.records.find((row) => row.id === m.record.data.event_id), target = m.space_id ?? state.bootstrap?.personal_space_id;
     if (!event?.space_id || event.space_id !== target || !visitWriteProblem(before, m) || visitWriteProblem(state, m)) return m;
     changed = true; return retryMutation(m);
@@ -340,10 +351,10 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     from = seen && moved.revision && onlyMoved(seen, moved.record, moved.revision) ? seen.revision : undefined,
     follow = <T extends { revision?: number }>(row: T): T => (from !== undefined && moved.revision && row.revision === from ? { ...row, revision: moved.revision } : row),
     fileUploads = { ...state.fileUploads };
-  if (!isRow && change.type === "save" && (change.record.kind === "journal" && change.space_id === state.bootstrap?.personal_space_id || ["question", "journal"].includes(change.record.kind) && change.record.data.event_id))
+  if (!isRow && change.type === "save" && (change.record.kind === "journal" && change.space_id === state.bootstrap?.personal_space_id || visitLinked.includes(change.record.kind) && change.record.data.event_id))
     return { ...state, outbox: state.outbox.map((m): Mutation => {
       if (!chain.has(m.id)) return m;
-      const stopped = { ...m, error: change.record.data.event_id ? visitLinkMessage : privateBabyMessage, conflict: false };
+      const stopped = { ...m, error: change.record.data.event_id ? visitLinkWords(change.record.kind) : privateBabyMessage, conflict: false };
       return stopped.type === "save" && !change.record.data.event_id && stopped.record.child_id === moved.record.id
         ? { ...stopped, record: { ...stopped.record, child_id: null } } : stopped;
     }) };

@@ -16,6 +16,7 @@ import { MedicalSource } from "@/components/medical-source";
 import { useLogFlow } from "@/components/quick-log";
 import { SavedLog, TrackerPanel } from "@/components/tracker-panel";
 import { GrowthChart } from "../components/growth-chart";
+import { useVisitTitles } from "../lib/visit-titles";
 
 const ageWords = (months: number) => {
   const days = Math.round(months * 30.4375);
@@ -38,10 +39,12 @@ export default function Growth() {
     latest = points[points.length - 1],
     { cdc } = growthNotes;
   // Measured at a checkup, it says which, so the birth, the visits and what she logs read as one timeline.
-  const visitTitle = (point: GrowthPoint) => {
-    const id = point.record?.data.event_id;
-    return id ? b.records.find((row) => row.id === id && row.kind === "event")?.title ?? "At a visit" : "";
-  };
+  const visitOf = (point: GrowthPoint) => point.record?.data.event_id as string | null | undefined,
+    titleOf = useVisitTitles(b, points.map(visitOf)),
+    visitTitle = (point: GrowthPoint) => {
+      const id = visitOf(point);
+      return id ? titleOf(id) ?? "At a visit" : "";
+    };
   // The panel opens below the chart, so bring it up, clear of the top bar.
   useEffect(() => { if (flow.panel) scroller.current?.scrollTo({ y: Math.max(0, panelTop.current - 112), animated: true }); }, [flow.panel]);
   const summary = latest ? `${measureWords[measure]} chart. ${points.length} measurement${points.length === 1 ? "" : "s"}. The latest is ${latest.text}${latest.percentile === null ? "" : `, ${percentileWords(latest.percentile)}`}.` : `${measureWords[measure]} chart, with no measurements yet.`;

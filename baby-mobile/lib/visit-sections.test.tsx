@@ -154,6 +154,20 @@ it("on a question: one tap onto the next visit, and once on one, the way back", 
   expect((again.state.outbox[0] as any).record.data.event_id).toBeNull();
 });
 
+it("on measurements taken at a visit: the visit, a way off it that keeps them in Growth, and Growth's words when it's gone (#978)", async () => {
+  const b = setup([]);
+  await mount(<RecordVisit record={record("m", "growth", { weight: 11.5, weight_unit: "lb", event_id: "v" })} />);
+  expect(row("Take off this visit").props.detail).toBe("It stays in Growth");
+  await act(async () => { await row("Take off this visit").props.onPress(); });
+  expect((b.state.outbox[0] as any).record).toMatchObject({ kind: "growth", data: { weight: 11.5, event_id: null } });
+  await act(async () => renderer!.unmount());
+  const gone = setup([]);
+  gone.api.record = vi.fn(async () => { throw Error("Item unavailable"); });
+  await mount(<RecordVisit record={record("m", "growth", { weight: 11.5, weight_unit: "lb", event_id: "gone" })} />);
+  await act(async () => { await Promise.resolve(); });
+  expect(all("Copy").map((n) => n.props.children)).toContain("Appointment unavailable. These measurements stay in Growth.");
+});
+
 describe("a half-typed question when the baby changes", () => {
   const soon = new Date(Date.now() + 86_400_000).toISOString(), forA = { ...appointment("a-visit", soon, "Noa's check"), child_id: "noa" }, forB = { ...appointment("b-visit", soon, "Kai's check"), child_id: "kai" };
   const prepared = () => setup([...[forA, forB].map((visit) => ({ ...record(visit.event_id, "event", { category: "appointment", timezone: guam }), child_id: visit.child_id }))]);

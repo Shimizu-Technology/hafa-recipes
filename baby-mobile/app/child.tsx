@@ -37,7 +37,9 @@ function AtBirth({ child, children }: { child: Child; children: (taken: AtBirthT
   const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, day = dayRange(child.birth_date!, timeZone),
     care = useTodayCare({ kinds: ["growth"], child: child.id, occurred_from: day.from, occurred_to: day.to, poll: false }),
     entries = birthEntries(care.all, child, timeZone),
-    has = (measure: "weight" | "length") => entries.some((entry) => typeof entry.data[measure] === "number");
+    // Until the first read answers, the boxes wait rather than show and then go. With no signal, they show.
+    settled = care.read || !!care.error,
+    has = (measure: "weight" | "length") => !settled || entries.some((entry) => typeof entry.data[measure] === "number");
   return <>
     {entries.map((entry) => <Row key={entry.id} numericTitle title={growthWords(entry.data)} detail="At birth, in Growth" icon="trending-up-outline"
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: entry.id } })} />)}

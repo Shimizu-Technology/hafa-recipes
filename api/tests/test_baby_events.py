@@ -271,6 +271,10 @@ async def test_measurements_at_a_visit_link_to_it_and_follow_the_same_rules(baby
     url = f"{API}/records/{measured.json()['id']}"
     edited = await c.patch(url, headers=V2, json={"revision": 1, "data": {**WEIGHED, "weight": 11.6}})
     assert edited.status_code == 200 and edited.json()["data"]["event_id"] == visit
+    # An explicit null takes it off the visit, and it stays in Growth.
+    off = await c.patch(url, headers=V2, json={"revision": 2, "data": {**WEIGHED, "weight": 11.6, "event_id": None}})
+    assert off.status_code == 200 and "event_id" not in off.json()["data"]
+    assert (await c.patch(url, headers=V2, json={"revision": 3, "data": {**WEIGHED, "weight": 11.6, "event_id": visit}})).status_code == 200
     # Deleting the visit keeps the measurement, without the link.
     assert (await c.delete(f"{API}/records/{visit}", headers=V2, params={"revision": 1})).status_code == 204
     kept = (await c.get(url, headers=V2)).json()

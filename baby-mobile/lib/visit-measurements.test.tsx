@@ -3,8 +3,8 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type Mutation } from "./models";
 
-const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), ids: 0 }));
-vi.mock("react-native", () => ({ View: "View" }));
+const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), ids: 0, fontScale: 1 }));
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++m.ids}` }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
@@ -38,12 +38,14 @@ function setup(children: Child[], records: BabyRecord[] = []) {
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
 const button = (title: string) => all("Button").find((n) => n.props.title === title);
 const field = (label: string) => all("Field").find((n) => n.props.label === label)!;
-const mount = async (visit: { id: string; child_id: string | null; space_id?: string }, at = visitAt) => { await act(async () => { renderer = create(<VisitMeasurements visit={visit} at={at} />); }); };
+type Visit = Parameters<typeof VisitMeasurements>[0]["visit"];
+const mount = async (visit: Visit, at = visitAt, adding = true) => { await act(async () => { renderer = create(<VisitMeasurements visit={visit} at={at} adding={adding} />); }); };
+const growth = (id: string, occurred_at: string, data: Record<string, unknown>, body = "") => ({ ...optimisticRecord({ id, kind: "growth", title: "Growth", body, child_id: "isla", occurred_at, data }), revision: 1 });
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.useFakeTimers({ now: new Date("2026-12-10T03:00:00.000Z"), toFake: ["Date"] }); m.ids = 0; m.push.mockReset(); m.toast.mockReset(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.useFakeTimers({ now: new Date("2026-12-10T03:00:00.000Z"), toFake: ["Date"] }); m.ids = 0; m.fontScale = 1; m.push.mockReset(); m.toast.mockReset(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("saves what the doctor measured, with her note, as a Growth entry linked to the visit and dated at it", async () => {
+it("saves what was measured, with a note about it, as a Growth entry linked to the visit and dated at it", async () => {
   const b = setup([isla]);
   await mount({ id: "visit", child_id: "isla", space_id: "fam" });
   await act(async () => { button("Add measurements")!.props.onPress(); });
@@ -51,7 +53,9 @@ it("saves what the doctor measured, with her note, as a Growth entry linked to t
   await act(async () => { field("Ounces").props.onChange("8"); });
   await act(async () => { field("Length in in").props.onChange("23"); });
   await act(async () => { field("Head around in in").props.onChange("15.5"); });
-  await act(async () => { field("Notes (optional)").props.onChange("Right on track"); });
+  // Her note about the numbers, never labelled as the doctor's words: those stay in her private Journal (#978 review).
+  expect(field("Note (optional)").props.placeholder).toBe("Optional note about these measurements");
+  await act(async () => { field("Note (optional)").props.onChange("Right on track"); });
   await act(async () => { await button("Save measurements")!.props.onPress(); });
   expect(b.state.outbox).toHaveLength(1);
   expect(b.state.outbox[0]).toMatchObject({ type: "save", record: { kind: "growth", child_id: "isla", occurred_at: visitAt, body: "Right on track",
@@ -63,6 +67,9 @@ it("saves what the doctor measured, with her note, as a Growth entry linked to t
   expect(all("Row").map((row) => [row.props.title, row.props.detail])).toEqual([["11 lb 8 oz · 23 in · Head 15.5 in", "Right on track"]]);
   await act(async () => { all("Row")[0].props.onPress(); });
   expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: b.state.outbox[0].record.id, fromVisit: "visit", visitAt } });
+  // Undo removes it like any entry.
+  await act(async () => { await m.toast.mock.calls[0][1].onPress(); });
+  expect(b.state.outbox.map((change: Mutation) => [change.type, (change as { record?: { id: string } }).record?.id])).toEqual([["save", b.state.outbox[0].record.id], ["delete", b.state.outbox[0].record.id]]);
 });
 
 it("says what's wrong and saves nothing when there's no measurement", async () => {
@@ -72,6 +79,59 @@ it("says what's wrong and saves nothing when there's no measurement", async () =
   await act(async () => { await button("Save measurements")!.props.onPress(); });
   expect(all("Notice")[0].props.children).toBe("Enter a measurement.");
   expect(b.state.outbox).toHaveLength(0);
+  // Under Cancel, so Save and Cancel stay put; and typing doesn't take it away, so the fields don't jump either (UI-07).
+  const card = all("Card")[0].props.children.flat().filter(Boolean).map((node: any) => node.props?.title ?? String(node.type));
+  expect(card.slice(-2)).toEqual(["Cancel", "Notice"]);
+  await act(async () => { field("Pounds").props.onChange("11"); });
+  expect(all("Notice")).toHaveLength(1);
+});
+
+it("cancels to a clean form, note and all", async () => {
+  const b = setup([isla]);
+  await mount({ id: "visit", child_id: "isla" });
+  await act(async () => { button("Add measurements")!.props.onPress(); });
+  await act(async () => { field("Note (optional)").props.onChange("Half typed"); });
+  await act(async () => { button("Cancel")!.props.onPress(); });
+  await act(async () => { button("Add measurements")!.props.onPress(); });
+  expect(field("Note (optional)").props.value).toBe("");
+  expect(b.state.outbox).toHaveLength(0);
+});
+
+it("on a series, each date shows only what was measured that day", async () => {
+  setup([isla], [
+    { ...optimisticRecord({ id: "series", kind: "event", title: "Checkups", body: "", child_id: "isla", occurred_at: "2026-11-10T23:00:00.000Z", data: { recurrence: { frequency: "monthly" } } }), revision: 1 },
+    growth("nov", "2026-11-10T23:00:00.000Z", { weight: 9, weight_unit: "lb", event_id: "series" }),
+    growth("dec", visitAt, { weight: 11.5, weight_unit: "lb", event_id: "series" }),
+  ]);
+  await mount({ id: "series", child_id: "isla", data: { recurrence: { frequency: "monthly" } } as never });
+  expect(all("Row").map((row) => row.props.title)).toEqual(["11 lb 8 oz"]);
+});
+
+it("dates an all-day visit's measurements at midday on the family's clock, on the visit's own day", async () => {
+  const b = setup([isla]);
+  // All day on Dec 9 in Honolulu: its midnight there is Dec 10, 10 AM UTC, already Dec 10 in Guam.
+  await mount({ id: "allday", child_id: "isla", data: { all_day: true, timezone: "Pacific/Honolulu" } as never }, "2026-12-09T10:00:00.000Z");
+  await act(async () => { button("Add measurements")!.props.onPress(); });
+  await act(async () => { field("Pounds").props.onChange("11"); });
+  await act(async () => { await button("Save measurements")!.props.onPress(); });
+  // Midday Dec 9 in Guam.
+  expect(b.state.outbox[0].record.occurred_at).toBe("2026-12-09T02:00:00.000Z");
+});
+
+it("lists what's on an event that's no longer an appointment, without offering to add more", async () => {
+  setup([isla], [growth("m", visitAt, { weight: 11.5, weight_unit: "lb", event_id: "visit" })]);
+  await mount({ id: "visit", child_id: "isla" }, visitAt, false);
+  expect(all("Row").map((row) => row.props.title)).toEqual(["11 lb 8 oz"]);
+  expect(button("Add measurements")).toBeUndefined();
+});
+
+it("stacks pounds and ounces at large text, so neither is cut off on a small phone", async () => {
+  m.fontScale = 1.3;
+  setup([isla]);
+  await mount({ id: "visit", child_id: "isla" });
+  await act(async () => { button("Add measurements")!.props.onPress(); });
+  const pounds = renderer!.root.findAll((n) => String(n.type) === "View" && n.findAll((child) => String(child.type) === "Field" && child.props.label === "Pounds").length > 0);
+  expect(pounds.some((view) => view.props.style?.flexDirection === "column")).toBe(true);
 });
 
 it("starts in the units she last used for growth", async () => {

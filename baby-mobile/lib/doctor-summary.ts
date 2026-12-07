@@ -1,4 +1,4 @@
-import { birthWords } from "./growth-chart";
+import { birthEntries, birthWords } from "./growth-chart";
 import { contactWords } from "./contacts";
 import type { CareContact } from "./models";
 import type { BabyApi } from "./api";
@@ -32,7 +32,7 @@ const otherTextureNote = (row: BabyRecord) =>
   row.kind === "diaper" && row.data.texture === "other" && diaperTexture(row.data).startsWith("Other: ");
 
 /** Questions, however old, and in these dates: notes on care logs and journal entries. */
-function entriesIn(all: BabyRecord[], childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string) {
+function entriesIn(all: BabyRecord[], childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null) {
   all = [...new Map(all.map((row) => [row.id, row])).values()];
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone),
     inRange = (row: BabyRecord) => time(row.occurred_at) >= time(from) && time(row.occurred_at) < time(to),
@@ -46,18 +46,20 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
     logs: all.filter((row) => !!childId && row.child_id === childId && moreKinds.includes(row.kind) && !isNote(row) && inRange(row)).sort(newest),
     her: all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),
+    // The birth's Growth entry, whatever the dates: the page's "At birth" line is what she last said, not what setup first had.
+    birth: childId && birthDay ? birthEntries(all, { id: childId, birth_date: birthDay }, timezone) : [],
   };
 }
 
 /** The same, from only what this phone holds and has queued. It needs no network, and may not be everything. */
-export const localEntries = (state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string) =>
-  entriesIn(pendingRecords(state), childId, first, last, timezone, eventId, visitId, visitDay);
+export const localEntries = (state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null) =>
+  entriesIn(pendingRecords(state), childId, first, last, timezone, eventId, visitId, visitDay, birthDay);
 
 /** More than a summary can read. Better no full page than one quietly missing a note she'd want the doctor to see. */
 export class SummaryTooLong extends Error {}
 
 /** All of it, from the API. Queued changes count, as they do on the Day view. */
-export async function summaryEntries(api: Pick<BabyApi, "records">, state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string) {
+export async function summaryEntries(api: Pick<BabyApi, "records">, state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null) {
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone), rows: BabyRecord[] = [];
   const read = async (filters: Parameters<BabyApi["records"]>[0], tooLong: string) => {
     for (let page = 0; page < pagesLimit; page++) {
@@ -80,9 +82,13 @@ export async function summaryEntries(api: Pick<BabyApi, "records">, state: Devic
     await read({ kinds: ["journal", "question"], child_id: childId, include_general: true, occurred_from: day.from, occurred_to: day.to },
       "There are more journal entries on the visit day than a summary can hold.");
   }
+  if (childId && birthDay && (birthDay < first || birthDay > last)) {
+    const day = dayRange(birthDay, timezone);
+    await read({ kinds: ["growth"], child_id: childId, occurred_from: day.from, occurred_to: day.to }, "There are more growth entries on the birth day than a summary can hold.");
+  }
   const changed = new Set(state.outbox.map(mutationRecordId)),
     queued = pendingRecords(state).filter((row) => changed.has(row.id));
-  return entriesIn([...rows.filter((row) => !changed.has(row.id)), ...queued], childId, first, last, timezone, eventId, visitId, visitDay);
+  return entriesIn([...rows.filter((row) => !changed.has(row.id)), ...queued], childId, first, last, timezone, eventId, visitId, visitDay, birthDay);
 }
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (mark) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[mark]!);
@@ -162,8 +168,10 @@ export interface SummaryPage {
   visitTitle?: string;
   children?: Pick<Child, "id" | "name">[];
   child: Pick<Child, "name" | "birth_date" | "due_date" | "details"> & { id?: string } | null;
-  /** The full page: its Growth section starts with what setup says at birth. */
+  /** The full page: its Growth section starts with the measurements at birth. */
   atBirth?: boolean;
+  /** The birth's Growth entry, read for the birth day, which says those measurements before the details do. */
+  birth?: BabyRecord[];
   timezone: string;
   prepared: Date;
   questions: BabyRecord[];
@@ -251,8 +259,8 @@ function logSections(logs: BabyRecord[], timezone: string, limit: { notes: numbe
   ].join("");
 }
 /** Whether a full page will open its Growth section with the birth measurement, for the same line. */
-export const atBirthWords = (child: Pick<Child, "birth_date" | "details"> | null | undefined, logs: BabyRecord[], timezone?: string | null) =>
-  (child && birthWords(child, logs, timezone).length ? "measurements at birth" : "");
+export const atBirthWords = (child: Pick<Child, "birth_date" | "details"> | null | undefined, logs: BabyRecord[], timezone?: string | null, birth: readonly BabyRecord[] = []) =>
+  (child && birthWords(child, logs, timezone, birth).length ? "measurements at birth" : "");
 /** What else a full page will carry, in a line for the screen. */
 export function logCounts(logs: BabyRecord[]) {
   const shot = (row: BabyRecord) => trackerFor(row)?.id === "shot", many = (rows: BabyRecord[], one: string, more = `${one}s`) => (rows.length ? `${rows.length} ${rows.length === 1 ? one : more}` : "");
@@ -284,7 +292,7 @@ export function newbornReferenceShown(child: Pick<Child, "birth_date"> | null | 
 const newbornReference = () => `<p class="small">${escape(newbornReferenceLine)} Source: ${escape(newbornReferenceSource)}, ${escape(newbornReferenceUrl.replace(/^https:\/\//, ""))}.</p>`;
 
 /** One page, in black on white so it survives a photocopier. No colour, no images, no links out, and every word escaped. */
-export function summaryHtml({ stats, child, timezone, prepared, visitTitle, children, questions, notes, logs = [], her = [], atBirth }: SummaryPage, level = 0) {
+export function summaryHtml({ stats, child, timezone, prepared, visitTitle, children, questions, notes, logs = [], her = [], atBirth, birth = [] }: SummaryPage, level = 0) {
   const limit = levels[Math.min(level, lastSummaryLevel)], first = stats?.days[0]?.date, last = stats?.days[stats.days.length - 1]?.date,
     // A month of rows takes the space notes would, so its table gets tighter before any note is cut short.
     tight = !!stats && stats.days.filter(logged).length > 14, what = stats ? "care summary" : "questions and notes",
@@ -304,7 +312,7 @@ td{text-align:right;border-bottom:.5pt solid #777;padding:${tight ? ".5pt" : "1p
 <p>${visitTitle ? `For ${escape(visitTitle)}. ` : ""}${first ? `${escape(longDay(first))} to ${escape(longDay(last!))}. ` : ""}Prepared ${escape(prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" }))}. Times are ${escape(timezone)}.</p></div>
 ${stats ? `<h2>Totals</h2>${totals(stats) || "<p>Nothing logged in these days.</p>"}${newbornReferenceShown(child, stats) ? newbornReference() : ""}
 <h2>Day by day</h2>${dayTable(stats.days)}` : `<p class="small">Care totals aren’t on this page.</p>`}
-${logSections(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone) : [])}
+${logSections(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth) : [])}
 ${listSection(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters))}
 ${listSection("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`)}
 ${listSection("Notes", notes, limit.notes, (row) => noteLine(row, timezone, limit.letters, prepared))}
