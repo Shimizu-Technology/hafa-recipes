@@ -1004,7 +1004,8 @@ const styles = StyleSheet.create({
   summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', columnGap: 12, minHeight: MIN_TOUCH, marginTop: spacing.md - SUMMARY_TAP_PADDING, paddingLeft: 4 },
   summaryText: { flexShrink: 1, paddingVertical: SUMMARY_TAP_PADDING, fontSize: 15, lineHeight: 20, fontWeight: '500' },
   syncText: { fontSize: 13, lineHeight: 18, paddingLeft: 4 },
-  summaryAction: { minHeight: MIN_TOUCH, paddingVertical: SUMMARY_TAP_PADDING, paddingHorizontal: 4 },
+  // flexShrink lets the label wrap inside the row when even its own line is narrower than it (largest text, 320pt).
+  summaryAction: { flexShrink: 1, minHeight: MIN_TOUCH, paddingVertical: SUMMARY_TAP_PADDING, paddingHorizontal: 4 },
   summaryActionText: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   titleRow: {
     flexDirection: 'row',

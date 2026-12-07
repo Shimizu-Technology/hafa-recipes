@@ -779,6 +779,8 @@ describe('GroceryScreen shopping views', () => {
       // No negative margins: the action's layout box is its whole target, not a 20pt sliver of it.
       for (const key of ['margin', 'marginVertical', 'marginTop', 'marginBottom']) expect((actionStyle[key] as number | undefined) ?? 0).toBeGreaterThanOrEqual(0);
       expect(action.props.hitSlop).toBeUndefined();
+      // At the largest text on a narrow phone the label wraps inside the row instead of running past its edge.
+      expect(actionStyle.flexShrink).toBe(1);
       // The row is at least as tall as the target, and its label sits at the same tap padding as the summary text.
       expect(rowStyle.minHeight).toBe(actionStyle.minHeight);
       const summaryText = row.queryAll((node) => typeof node.type === 'string' && / left$/.test(node.props.children))[0];
