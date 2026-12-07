@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import Colors, { fontFamily, resolveFont, type ColorToken } from './Colors';
+import Colors, { fontFamily, layout, resolveFont, spacing, type ColorToken } from './Colors';
 
 function opaque(color: string, background: string): string {
   if (!color.startsWith('rgba')) return color;
@@ -124,5 +124,11 @@ describe('resolveFont', () => {
     expect(resolveFont({ fontFamily: fontFamily.semibold })).toBeNull();
     expect(resolveFont({ fontFamily: 'Menlo', fontWeight: '600' })).toBeNull();
     expect(resolveFont({ fontFamily: fontFamily.recipeTitle, fontWeight: '600' })).toEqual({ fontFamily: 'Fraunces_500Medium', fontWeight: 'normal' });
+  });
+});
+
+describe('layout', () => {
+  it('keeps the gap under a large-title header on the spacing scale (UI-08)', () => {
+    expect(layout.underHeader).toBe(spacing.md);
   });
 });

@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafetyActionModal } from '@/components/SafetyActionModal';
 import { SignInRequiredView } from '@/components/SignInRequiredView';
 import { Card, Text, View, useColors } from '@/components/Themed';
-import { fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
+import { fontSize, fontWeight, layout, radius, spacing } from '@/constants/Colors';
 import {
   useBlockedContributors,
   useCreateSafetyAppeal,
@@ -249,8 +249,8 @@ function ErrorCard({ message, onRetry }: { message: string; onRetry: () => void 
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { padding: spacing.md, gap: spacing.xl },
-  intro: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, paddingTop: spacing.sm },
+  content: { padding: spacing.md, paddingTop: layout.underHeader, gap: spacing.xl },
+  intro: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
   heroIcon: { width: 48, height: 48, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   introCopy: { flex: 1, gap: spacing.xs },
   title: { fontSize: fontSize.xl, fontWeight: fontWeight.bold },

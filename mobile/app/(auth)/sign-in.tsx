@@ -21,7 +21,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { View, Text, Input, Button, useColors } from '@/components/Themed';
 import { BrandMark } from '@/components/BrandMark';
-import { spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
+import { layout, spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
 import { clerkErrorMessage, isCancelledAppleSignIn, shouldNavigateAfterSessionActivation } from '@/lib/accountAccess';
 import { postSignInRoute } from '@/lib/authProtection';
 import { CLERK_ENVIRONMENT } from '@/lib/clerkMigration';
@@ -272,7 +272,7 @@ export default function SignInScreen() {
         <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingTop: 16, paddingBottom: insets.bottom + spacing.xl }
+            { paddingTop: layout.underHeader, paddingBottom: insets.bottom + spacing.xl }
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}

@@ -217,7 +217,7 @@ function PantryScreenContent() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 }, center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.md },
-  content: { paddingHorizontal: layout.margin, paddingTop: spacing.sm, gap: spacing.md },
+  content: { paddingHorizontal: layout.margin, paddingTop: layout.underHeader, gap: spacing.md },
   intro: { gap: spacing.xs }, heading: { fontSize: fontSize.xxl, fontWeight: fontWeight.bold },
   subheading: { fontSize: fontSize.md, lineHeight: 22 },
   primary: { minHeight: 50, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },

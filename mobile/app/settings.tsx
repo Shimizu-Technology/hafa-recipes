@@ -1017,6 +1017,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: layout.margin,
+    paddingTop: layout.underHeader,
   },
   section: {
     marginBottom: spacing.xl,

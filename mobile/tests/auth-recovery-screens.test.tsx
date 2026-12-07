@@ -70,6 +70,7 @@ vi.mock('@/components/Themed', () => ({
   }),
 }));
 vi.mock('@/constants/Colors', () => ({
+  layout: { margin: 20, underHeader: 16 },
   fontFamily: { semibold: 'DMSans-Semibold' },
   fontSize: { xs: 10, sm: 12, md: 14, lg: 18, xl: 20, xxl: 24, xxxl: 32 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
@@ -110,6 +111,19 @@ describe('authentication recovery Back controls', () => {
     authMocks.isUnknownAccount.mockReset();
     authMocks.isUnknownAccount.mockReturnValue(false);
     authMocks.setActive.mockReset();
+  });
+
+  it.each(screens)('starts the %s screen one under-header gap below the large title (UI-08)', async (_name, Screen) => {
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const flat = (style: unknown): Record<string, number> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+    try {
+      await act(async () => renderer.render(React.createElement(Screen)));
+      const scroll = renderer.container.queryAll(node => node.type === 'ScrollView')[0];
+      const eyebrow = renderer.container.queryAll(node => node.type === 'Text' && node.props.children === 'Your recipes are safe')[0];
+      // The scroll's top padding is the whole gap: the first line adds none of its own on top.
+      expect(flat(scroll.props.contentContainerStyle).paddingTop).toBe(16);
+      expect(flat(eyebrow.props.style).marginTop ?? 0).toBe(0);
+    } finally { await act(async () => renderer.unmount()); }
   });
 
   it.each(screens)('describes history navigation on the %s screen', async (_name, Screen) => {

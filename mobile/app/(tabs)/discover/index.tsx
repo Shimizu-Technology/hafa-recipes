@@ -616,10 +616,11 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
       <RecipeBrowseHeader actions={[]} />
       {isRandomLoading && <ActivityIndicator accessibilityLabel="Finding a recipe" color={colors.tint} style={{ marginVertical: 12 }} />}
       {(isLoading || (hasServerFilters && isDiscoverSearchFetching)) && !displayRecipes?.length ? (
-        <View style={{ flex: 1 }}>
-          <RNView style={[styles.listContent, { paddingTop: 8, paddingBottom: 0 }]}>{discoverTools}</RNView>
+        // A scroll view, so iOS insets the tools and skeleton below the large-title bar instead of behind it.
+        <ScrollView testID="discover-loading" contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled">
+          <RNView style={[styles.listContent, { paddingBottom: 0 }]}>{discoverTools}</RNView>
           <SkeletonRecipeList count={6} layout="grid" />
-        </View>
+        </ScrollView>
       ) : (
         <FlatList
           ref={listRef}
@@ -686,6 +687,7 @@ const styles = StyleSheet.create({
     maxWidth: 720,
     alignSelf: 'center',
     paddingHorizontal: layout.margin,
+    paddingTop: layout.underHeader,
     paddingBottom: spacing.xxl,
   },
   // Grid view styles

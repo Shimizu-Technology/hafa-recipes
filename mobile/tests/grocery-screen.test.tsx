@@ -15,6 +15,7 @@ import type { GroceryItem } from '@/types/recipe';
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
+  windowWidth: undefined as number | undefined,
   collapsedSections: JSON.stringify(['recipe:recipe-1']),
   queued: false as boolean | undefined,
   groceryState: {
@@ -73,7 +74,7 @@ function host(name: string) {
 
 vi.mock('react-native', () => ({
   PanResponder: { create: (handlers: any) => ({ panHandlers: handlers }) },
-  useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+  useWindowDimensions: () => ({ width: mocks.windowWidth ?? 402, height: 874, fontScale: 1, scale: 3 }),
   ActivityIndicator: host('ActivityIndicator'),
   Modal: (props: any) => props.visible ? React.createElement('Modal', props, props.children) : null,
   ScrollView: host('ScrollView'),
@@ -91,17 +92,17 @@ vi.mock('react-native', () => ({
     renderSectionHeader,
     ListEmptyComponent,
     ListFooterComponent, ListHeaderComponent,
-    onScrollBeginDrag,
+    onScrollBeginDrag, contentContainerStyle,
   }: {
     sections: Array<{ key: string; data: GroceryItem[] }>;
     renderItem: (info: { item: GroceryItem; index: number; section: unknown }) => React.ReactNode;
     renderSectionHeader: (info: { section: unknown }) => React.ReactNode;
     ListEmptyComponent: React.ComponentType;
     ListFooterComponent: React.ReactNode; ListHeaderComponent: React.ReactNode;
-    onScrollBeginDrag?: unknown;
+    onScrollBeginDrag?: unknown; contentContainerStyle?: unknown;
   }) => React.createElement(
     'SectionList',
-    { onScrollBeginDrag }, ListHeaderComponent,
+    { onScrollBeginDrag, contentContainerStyle }, ListHeaderComponent,
     sections.length === 0
       ? React.createElement(ListEmptyComponent)
       : sections.flatMap((section) => [
@@ -196,7 +197,7 @@ vi.mock('@/utils/haptics', () => ({
     warning: vi.fn(),
   },
 }));
-vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 },
+vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32, underHeader: 16 },
   fontFamily: { display: 'Fraunces' },
   fontSize: { xs: 10, sm: 12, md: 14, xl: 20, xxl: 24 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
@@ -267,6 +268,13 @@ vi.mock('@/hooks/useGrocery', () => ({
 }));
 
 import GroceryScreen from '../app/(tabs)/grocery';
+
+
+const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+// The row holding the list summary ("… left") and Collapse all.
+const summaryRow = (renderer: ReturnType<typeof createRoot>) => renderer.container.queryAll((node) => typeof node.type === 'string'
+  && flatStyle(node.props.style).flexDirection === 'row' && flatStyle(node.props.style).justifyContent === 'space-between'
+  && node.queryAll((child) => typeof child.props.children === 'string' && / left$/.test(child.props.children)).length > 0)[0];
 
 beforeEach(() => {
   mocks.storage.clear();
@@ -702,6 +710,88 @@ describe('GroceryScreen shopping views', () => {
       await act(async () => renderer.unmount());
     }
   });
+  it('spaces the add field, toolbar and summary evenly under the header (UI-08)', async () => {
+    mocks.queued = false;
+    mocks.groceryState.freshness = 'confirmed';
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice' }), item({ id: 'eggs', name: 'Eggs' })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      const list = renderer.container.queryAll((node) => node.type === 'SectionList')[0];
+      expect(flatStyle(list.props.contentContainerStyle).paddingTop).toBe(16);
+      // The reserved sync line sits with the list summary, below the toolbar, not between the add field and the toolbar.
+      const order = renderer.container.queryAll((node) => typeof node.type === 'string'
+        && (node.props.accessibilityLabel === 'Add an item' || node.type === 'SegmentedControl' || node.props.testID === 'grocery-sync-status'));
+      expect(order.map((node) => node.props.testID ?? node.props.accessibilityLabel)).toEqual(['Add an item', 'Grocery view', 'grocery-sync-status']);
+      const addRow = renderer.container.queryAll((node) => typeof node.type === 'string' && node.props.children
+        && React.Children.toArray(node.props.children).some((child: any) => child?.props?.accessibilityLabel === 'Add an item'))[0];
+      expect(flatStyle(addRow.props.style).marginBottom).toBe(16);
+      const row = summaryRow(renderer);
+      const summaryText = row.queryAll((node) => typeof node.type === 'string' && / left$/.test(node.props.children))[0];
+      // The text's fixed tap padding counts toward the gap, so the text sits 16 under the toolbar at any size or wrap.
+      expect(flatStyle(row.props.style).alignItems).toBe('flex-start');
+      // At the largest text the action wraps under the summary instead of squeezing it.
+      expect(flatStyle(row.props.style).flexWrap).toBe('wrap');
+      expect((flatStyle(row.props.style).marginTop as number) + (flatStyle(summaryText.props.style).paddingVertical as number)).toBe(16);
+    } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
+  });
+
+  it('keeps the summary row and the one-line sync slot the same size when a narrow check-off queues offline (UI-07)', async () => {
+    mocks.windowWidth = 320;
+    mocks.queued = false;
+    mocks.groceryState.freshness = 'confirmed';
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice' }), item({ id: 'eggs', name: 'Eggs', recipe_id: null })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const slot = () => renderer.container.queryAll((node) => node.props.testID === 'grocery-sync-status' && typeof node.type === 'string')[0];
+    const shape = () => {
+      const row = summaryRow(renderer);
+      return { style: flatStyle(row.props.style), children: row.children.map((child: any) => child.type) };
+    };
+    try {
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      const before = shape();
+      expect(before.children).toHaveLength(2);
+      // The long message can't sit beside Collapse all and push it to a second line: it's a full-width
+      // sibling under the row that never wraps.
+      expect(summaryRow(renderer).queryAll((node) => node.props.testID === 'grocery-sync-status')).toHaveLength(0);
+      expect(slot().props.numberOfLines).toBe(1);
+      expect(slot().props.adjustsFontSizeToFit).toBe(true);
+      expect(flatStyle(slot().props.style)).toMatchObject({ paddingLeft: 4, lineHeight: 18 });
+      mocks.queued = true;
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      expect(slot().props.children).toBe('Saved on this device · waiting to sync');
+      expect(shape()).toEqual(before);
+      expect(slot().props.numberOfLines).toBe(1);
+    } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; mocks.windowWidth = undefined; }
+  });
+
+  it('keeps the whole 44pt Collapse all target inside its row, so every point of it takes touches', async () => {
+    mocks.groceryState.freshness = 'confirmed';
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice' }), item({ id: 'eggs', name: 'Eggs', recipe_id: null })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      const row = summaryRow(renderer);
+      const action = row.queryAll((node) => typeof node.type === 'string' && /^(Collapse|Expand) all recipes$/.test(node.props.accessibilityLabel ?? ''))[0];
+      const actionStyle = flatStyle(action.props.style);
+      const rowStyle = flatStyle(row.props.style);
+      expect(actionStyle.minHeight).toBeGreaterThanOrEqual(44);
+      // No negative margins: the action's layout box is its whole target, not a 20pt sliver of it.
+      for (const key of ['margin', 'marginVertical', 'marginTop', 'marginBottom']) expect((actionStyle[key] as number | undefined) ?? 0).toBeGreaterThanOrEqual(0);
+      expect(action.props.hitSlop).toBeUndefined();
+      // At the largest text on a narrow phone the label wraps inside the row instead of running past its edge.
+      expect(actionStyle.flexShrink).toBe(1);
+      // The row is at least as tall as the target, and its label sits at the same tap padding as the summary text.
+      expect(rowStyle.minHeight).toBe(actionStyle.minHeight);
+      const summaryText = row.queryAll((node) => typeof node.type === 'string' && / left$/.test(node.props.children))[0];
+      expect(actionStyle.paddingVertical).toBe(flatStyle(summaryText.props.style).paddingVertical);
+      // The sync line sits below the row, never over it: Android Text ignores pointerEvents, so an overlap would
+      // take the target's lower touches, and it would cover the summary at large text.
+      const sync = renderer.container.queryAll((node) => node.props.testID === 'grocery-sync-status' && typeof node.type === 'string')[0];
+      expect(flatStyle(sync.props.style).marginTop).toBe(0);
+    } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
+  });
+
   it('holds the sync line open before a check-off queues offline, so rows do not move (UI-07)', async () => {
     mocks.queued = false;
     mocks.groceryState.freshness = 'confirmed';

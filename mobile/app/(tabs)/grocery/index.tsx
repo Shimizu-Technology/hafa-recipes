@@ -65,6 +65,7 @@ import { useTabScrollEndPadding } from '@/lib/bottomOverlay';
 import { useTabScrollToTop } from '@/lib/tabScrollToTop';
 import { HeaderIconButton, headerRightOptions } from '@/components/chrome/HeaderButton';
 import { SegmentedControl } from '@/components/chrome/SegmentedControl';
+import { MIN_TOUCH, touchInset } from '@/components/chrome/touch';
 import { AccountHeaderButton } from '@/components/TabChrome';
 import { haptics } from '@/utils/haptics';
 import { showToast } from '@/lib/toast';
@@ -844,13 +845,6 @@ function GroceryScreenContent() {
         {Platform.OS === 'web' && <TextInput accessibilityLabel="Search grocery list" placeholder="Search grocery list" placeholderTextColor={colors.textSecondary}
           value={searchQuery} onChangeText={setSearchQuery} style={{ minHeight: 44, padding: 12, borderRadius: 10, marginBottom: 8, backgroundColor: colors.surface2, color: colors.text }} />}
 
-        {/* The sync line keeps its row when empty, so a check-off that queues offline doesn't push the list down (UI-07). */}
-        {/* A blank line when there's nothing to say, so the slot scales with text size like the real one. */}
-        <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
-          style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18, marginBottom: 8 }}>
-          {syncStatus || '\u00a0'}
-        </Text>
-
         {/* Focus the shopping view while keeping completed items close by. */}
         <RNView style={[styles.viewRow, stackToolbar && styles.viewRowStacked]}>
           {((countData && countData.total > 0) || (groceryItems && groceryItems.length > 0)) && <RNView style={stackToolbar ? undefined : { flex: 1 }}>
@@ -873,6 +867,18 @@ function GroceryScreenContent() {
             <Text style={[styles.summaryActionText, { color: colors.actionText }]}>{anyExpanded ? 'Collapse all' : 'Expand all'}</Text>
           </TouchableOpacity>}
         </RNView>}
+
+        {/* The sync line sits under the list summary, not between the add field and the toolbar, so the
+            controls keep one even gap (UI-08). It keeps one line when empty and never wraps, so a check-off
+            that queues offline doesn't push the list down (UI-07). A blank line when there's nothing to say, so
+            the slot scales with text size like the real one. */}
+        {/* It sits below the summary row, never over it: an overlapping line would take Collapse all's
+            lower touches on Android, where Text ignores pointerEvents, and cover the summary at large text. */}
+        <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
+          numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
+          style={[styles.syncText, { color: colors.textSecondary, marginTop: (groceryItems?.length ?? 0) > 0 ? 0 : spacing.md }]}>
+          {syncStatus || '\u00a0'}
+        </Text>
           </>
         )}
       </RNView>}
@@ -952,6 +958,9 @@ function GroceryScreenContent() {
   );
 }
 
+// The tap padding above and below the 20pt summary line, so Collapse all is a 44pt target at default text.
+const SUMMARY_TAP_PADDING = touchInset(20);
+
 const styles = StyleSheet.create({
   pantryLink: {
     minHeight: 48,
@@ -968,11 +977,11 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: layout.margin,
+    paddingTop: layout.underHeader,
     paddingBottom: spacing.xxl,
   },
   header: {
-    paddingTop: 4,
-    paddingBottom: spacing.md,
+    paddingBottom: spacing.sm,
     paddingHorizontal: 0,
   },
   viewRow: {
@@ -987,9 +996,16 @@ const styles = StyleSheet.create({
   viewRowStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 12 },
   toolbarButtonStacked: { justifyContent: 'center', paddingVertical: 6 },
   toolbarLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
-  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, marginTop: 12, marginBottom: -8, paddingLeft: 4 },
-  summaryText: { fontSize: 15, lineHeight: 20, fontWeight: '500' },
-  summaryAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  // Add field, toolbar and summary sit one spacing.md apart; the list starts a spacing.sm below the sync line.
+  // Collapse all's whole 44pt target sits inside its row, so every point of it takes touches. The text and the
+  // action carry the same fixed tap padding and sit at the row's top, so at any text size or wrap the summary
+  // text stays spacing.md under the toolbar and lines up with the action's label. At the largest text on a
+  // narrow phone the action wraps under the summary rather than squeezing it into a sliver.
+  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', columnGap: 12, minHeight: MIN_TOUCH, marginTop: spacing.md - SUMMARY_TAP_PADDING, paddingLeft: 4 },
+  summaryText: { flexShrink: 1, paddingVertical: SUMMARY_TAP_PADDING, fontSize: 15, lineHeight: 20, fontWeight: '500' },
+  syncText: { fontSize: 13, lineHeight: 18, paddingLeft: 4 },
+  // flexShrink lets the label wrap inside the row when even its own line is narrower than it (largest text, 320pt).
+  summaryAction: { flexShrink: 1, minHeight: MIN_TOUCH, paddingVertical: SUMMARY_TAP_PADDING, paddingHorizontal: 4 },
   summaryActionText: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   titleRow: {
     flexDirection: 'row',

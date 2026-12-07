@@ -203,6 +203,18 @@ describe('IngredientSearchScreen', () => {
     }
   });
 
+  it.each([false, true])('starts the first card one under-header gap below the header (signed in: %s, UI-08)', async (signedIn) => {
+    mocks.isSignedIn = signedIn;
+    const renderer = createRoot({ textComponentTypes: ['ThemedText'] });
+    const flat = (style: unknown): Record<string, number> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+    try {
+      await act(async () => { renderer.render(React.createElement(IngredientSearchScreen)); });
+      const container = renderer.container.queryAll((node) => node.type === 'KeyboardAvoidingView')[0];
+      const firstCard = container.children.find((child: any) => typeof child !== 'string') as any;
+      expect((flat(container.props.style).paddingTop ?? 0) + (flat(firstCard.props.style).marginTop ?? 0)).toBe(16);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
   it('includes saved recipes in signed-in searches', async () => {
     mocks.isSignedIn = true;
     const renderer = createRoot({ textComponentTypes: ['ThemedText'] });

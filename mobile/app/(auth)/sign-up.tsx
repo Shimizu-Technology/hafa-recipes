@@ -20,7 +20,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { View, Text, Input, Button, useColors } from '@/components/Themed';
 import { BrandMark } from '@/components/BrandMark';
-import { spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
+import { layout, spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
 import { clerkErrorMessage, isCancelledAppleSignIn } from '@/lib/accountAccess';
 import { useFailureMessage, useRevealMessage } from '@/hooks/useRevealMessage';
 import { beginAccountOnboarding, clearAccountOnboarding, failAccountOnboarding } from '@/lib/accountOnboarding';
@@ -280,7 +280,7 @@ export default function SignUpScreen() {
         <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingTop: 16, paddingBottom: insets.bottom + spacing.xl }
+            { paddingTop: layout.underHeader, paddingBottom: insets.bottom + spacing.xl }
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -352,7 +352,7 @@ export default function SignUpScreen() {
         <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingTop: 16, paddingBottom: insets.bottom + spacing.xl }
+            { paddingTop: layout.underHeader, paddingBottom: insets.bottom + spacing.xl }
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}

@@ -42,7 +42,7 @@ vi.mock('@/components/Themed', async () => ({ TextInput: 'TextInput', TextScaleC
   background: '#fff', backgroundSecondary: '#eee', border: '#ccc', card: '#fff', cardBorder: '#ddd',
   text: '#111', textSecondary: '#444', textMuted: '#666', tint: '#165', warning: '#a61', success: '#080',
 }) }));
-vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 }, fontFamily: { display: 'Fraunces_600SemiBold' },
+vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32, underHeader: 16 }, fontFamily: { display: 'Fraunces_600SemiBold' },
   fontSize: { sm: 12, md: 14, lg: 18, xxl: 24 },
   fontWeight: { semibold: '600', bold: '700' },
   radius: { md: 8, lg: 12 },
@@ -64,6 +64,8 @@ vi.mock('@/hooks/usePantry', () => ({
 
 import PantryScreen from '../app/pantry';
 
+const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+
 function findAction(renderer: ReturnType<typeof createRoot>, label: string) {
   return renderer.container.queryAll((node) => node.type === 'TouchableOpacity' && node.props.accessibilityLabel === label)[0];
 }
@@ -81,6 +83,15 @@ describe('PantryScreen', () => {
     mocks.write.mockReset();
     mocks.write.mockResolvedValue(undefined);
     mocks.copy.mockReset();
+  });
+
+  it('starts the pantry one under-header gap below its large title (UI-08)', async () => {
+    const renderer = createRoot();
+    try {
+      await act(async () => renderer.render(<PantryScreen />));
+      const scroll = renderer.container.queryAll(node => node.type === 'ScrollView' && node.props.keyboardShouldPersistTaps === 'handled')[0];
+      expect(flatStyle(scroll.props.contentContainerStyle).paddingTop).toBe(16);
+    } finally { await act(async () => renderer.unmount()); }
   });
 
   it('edits only changed fields against the revision shown when editing began', async () => {

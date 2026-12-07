@@ -76,6 +76,7 @@ const library = vi.hoisted(() => ({
   savedTotal: undefined as number | undefined,
   searchTotal: undefined as number | undefined,
   signedIn: true,
+  loading: false,
   fontScale: 1,
   isGrid: false,
   collections: {
@@ -85,7 +86,7 @@ const library = vi.hoisted(() => ({
   refetchRecipes: vi.fn(), refetchSaved: vi.fn(),
 }));
 vi.mock('@/hooks/useRecipes', () => ({
-  useRecipes: (sourceType?: string) => ({ recipes: library.own, total: sourceType ? 10 : library.ownTotal, fetchNextPage: library.moreOwn, hasNextPage: library.hasMoreOwn, isFetchingNextPage: library.fetchingOwn, refetch: library.refetchRecipes }),
+  useRecipes: (sourceType?: string) => ({ recipes: library.own, total: sourceType ? 10 : library.ownTotal, fetchNextPage: library.moreOwn, hasNextPage: library.hasMoreOwn, isFetchingNextPage: library.fetchingOwn, refetch: library.refetchRecipes, isLoading: library.loading }),
   useSavedRecipes: () => ({ recipes: library.cached, total: library.savedTotal ?? library.cached.length, fetchNextPage: library.moreSaved, hasNextPage: library.hasMoreSaved, isFetchingNextPage: library.fetchingSaved, refetch: library.refetchSaved }),
   useSearchRecipes: (filters: Record<string, unknown>) => {
     library.filters = filters;
@@ -102,7 +103,7 @@ vi.mock('@/hooks/useViewPreference', () => ({
 vi.mock('@/hooks/usePullToRefresh', () => ({ usePullToRefresh: (refresh: () => Promise<unknown>) => ({ isPullRefreshing: false, onPullRefresh: refresh }) }));
 vi.mock('@/hooks/useDebouncedSearchQuery', () => ({ useDebouncedSearchQuery: (value: string) => value }));
 vi.mock('@/components/chrome/motion', () => ({ PressScale: 'Pressable', useIndicatorX: () => 0 }));
-vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 },
+vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32, underHeader: 16 },
   default: { light: {}, dark: {} },
   fontFamily: { semibold: 'System' },
   fontSize: { xs: 12, sm: 14, md: 16, lg: 18, xl: 24 },
@@ -134,6 +135,8 @@ vi.mock('@/components/RecipeTrustBadge', async () => {
 import CollectionsScreen from '../app/collections';
 import { HistoryScreen, GridRecipeCard, RecipeCard } from '../app/history';
 
+const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
+
 const colors = {
   card: '#fff', cardBorder: '#ddd', error: '#b00', success: '#070', text: '#111',
   textMuted: '#666', textSecondary: '#444', tint: '#155c52', warning: '#8a5a00',
@@ -147,6 +150,7 @@ beforeEach(() => {
   library.ownTotal = 0; library.searchTotal = undefined;
   library.moreSearch.mockClear(); library.moreSaved.mockClear(); library.moreOwn.mockClear();
   library.signedIn = true;
+  library.loading = false;
   library.isGrid = false;
   Object.assign(library.collections, { data: [], isLoading: false, isError: false, isFetching: false });
   library.collections.refetch.mockClear(); library.refetchRecipes.mockClear(); library.refetchSaved.mockClear();
@@ -244,6 +248,46 @@ describe('Library card VoiceOver focus', () => {
       await act(async () => row.unmount());
       await act(async () => renderer.unmount());
     }
+  });
+});
+
+describe('Library spacing under the header (UI-08)', () => {
+  it('starts the Recipes list one under-header gap below the large title', async () => {
+    library.cached = [recipe('needs_review')];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(HistoryScreen)));
+      const list = renderer.container.queryAll(instance => instance.type === 'FlatList')[0];
+      expect(flatStyle(list.props.contentContainerStyle).paddingTop).toBe(16);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('starts the Collections view one under-header gap below the large title', async () => {
+    library.cached = [recipe('ready')];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    const header = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(HistoryScreen)));
+      await act(async () => header.render(renderer.container.queryAll(n => n.type === 'FlatList')[0].props.ListHeaderComponent));
+      await act(async () => header.container.queryAll(n => n.type === 'SegmentedControl')[0].props.onChange('collections'));
+      const scroll = renderer.container.queryAll(n => n.type === 'ScrollView')[0];
+      expect(scroll.props.contentInsetAdjustmentBehavior).toBe('automatic');
+      expect(flatStyle(scroll.props.contentContainerStyle).paddingTop).toBe(16);
+    } finally { await act(async () => header.unmount()); await act(async () => renderer.unmount()); }
+  });
+
+  it('insets the loading skeleton below the large-title bar, one under-header gap down', async () => {
+    library.loading = true;
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(HistoryScreen)));
+      expect(renderer.container.queryAll(n => n.type === 'FlatList')).toHaveLength(0);
+      // A scroll view, not a plain view, so iOS starts it below the translucent bar instead of at y=0 behind it.
+      const loading = renderer.container.queryAll(n => n.props.testID === 'library-loading')[0];
+      expect(loading.type).toBe('ScrollView');
+      expect(loading.props.contentInsetAdjustmentBehavior).toBe('automatic');
+      expect(flatStyle(loading.props.contentContainerStyle).paddingTop).toBe(16);
+    } finally { await act(async () => renderer.unmount()); }
   });
 });
 
