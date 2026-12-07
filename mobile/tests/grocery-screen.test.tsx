@@ -730,6 +730,8 @@ describe('GroceryScreen shopping views', () => {
       const summaryText = row.queryAll((node) => typeof node.type === 'string' && / left$/.test(node.props.children))[0];
       // The text's fixed tap padding counts toward the gap, so the text sits 16 under the toolbar at any size or wrap.
       expect(flatStyle(row.props.style).alignItems).toBe('flex-start');
+      // At the largest text the action wraps under the summary instead of squeezing it.
+      expect(flatStyle(row.props.style).flexWrap).toBe('wrap');
       expect((flatStyle(row.props.style).marginTop as number) + (flatStyle(summaryText.props.style).paddingVertical as number)).toBe(16);
     } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
   });

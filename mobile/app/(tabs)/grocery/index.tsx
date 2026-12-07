@@ -999,8 +999,9 @@ const styles = StyleSheet.create({
   // Add field, toolbar and summary sit one spacing.md apart; the list starts a spacing.sm below the sync line.
   // Collapse all's whole 44pt target sits inside its row, so every point of it takes touches. The text and the
   // action carry the same fixed tap padding and sit at the row's top, so at any text size or wrap the summary
-  // text stays spacing.md under the toolbar and lines up with the action's label.
-  summaryRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', columnGap: 12, minHeight: MIN_TOUCH, marginTop: spacing.md - SUMMARY_TAP_PADDING, paddingLeft: 4 },
+  // text stays spacing.md under the toolbar and lines up with the action's label. At the largest text on a
+  // narrow phone the action wraps under the summary rather than squeezing it into a sliver.
+  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', columnGap: 12, minHeight: MIN_TOUCH, marginTop: spacing.md - SUMMARY_TAP_PADDING, paddingLeft: 4 },
   summaryText: { flexShrink: 1, paddingVertical: SUMMARY_TAP_PADDING, fontSize: 15, lineHeight: 20, fontWeight: '500' },
   syncText: { fontSize: 13, lineHeight: 18, paddingLeft: 4 },
   summaryAction: { minHeight: MIN_TOUCH, paddingVertical: SUMMARY_TAP_PADDING, paddingHorizontal: 4 },
