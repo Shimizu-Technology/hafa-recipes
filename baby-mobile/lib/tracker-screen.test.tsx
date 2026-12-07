@@ -771,6 +771,11 @@ describe("photos on the timeline (#977)", () => {
     // A feed has no photos to show, and no slot for them.
     expect(slot(mount(<TimelineRow record={optimisticRecord({ id: "f", kind: "sleep", title: "Sleep", body: "", child_id: "baby", occurred_at: at, data: {} }) as never} now={now} />))).toHaveLength(0);
   });
+  it("says who logged it first, then the photos, then the note, so neither is pushed past two lines", () => {
+    const view = mount(<TimelineRow record={{ ...diaper({ type: "dirty", attachment_ids: ["p"] }), body: "Seedy and a bit green, more than yesterday" } as never} now={now} logged="Leon" />);
+    expect(view.root.findByProps({ accessibilityRole: "button" }).props.accessibilityLabel)
+      .toMatch(/Diaper · Poo\. Leon · 1 photo · Seedy and a bit green/);
+  });
   it("counts a photo still waiting to upload", () => {
     const waiting = mount(<TimelineRow record={diaper({ type: "dirty" }) as never} now={now} waiting={[{ mime_type: "image/jpeg" }]} />);
     expect(waiting.root.findByProps({ accessibilityRole: "button" }).props.accessibilityLabel).toContain("1 photo");
