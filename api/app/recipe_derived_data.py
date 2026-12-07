@@ -15,7 +15,9 @@ DERIVED_KEYS = ("nutrition", "cost", "tags", "times")
 def dependency_fingerprint(extracted: dict[str, Any], key: str = "nutrition") -> str:
     """Return a stable fingerprint for the inputs used by one derived value."""
     ingredients = [
-        ingredient
+        # An offered site amount is not an input until the user accepts it.
+        {k: v for k, v in ingredient.items() if k != "siteSuggestion"}
+        if isinstance(ingredient, dict) else ingredient
         for component in (extracted.get("components") or [])
         if isinstance(component, dict)
         for ingredient in (component.get("ingredients") or [])

@@ -62,6 +62,8 @@ from app.recipe_derived_data import (
 )
 from app.recipe_estimates import (
     QuantityEstimate,
+    SiteSuggestion,
+    drop_site_suggestions,
     normalize_recipe_estimates,
     preserve_unchanged_estimates,
     source_is_incomplete,
@@ -437,6 +439,7 @@ class ManualIngredient(BaseModel):
     notes: Optional[str] = None
     estimatedCost: Optional[float] = None
     quantityEstimate: Optional[QuantityEstimate] = None
+    siteSuggestion: Optional[SiteSuggestion] = None
 
 
 class ManualComponent(BaseModel):
@@ -569,8 +572,9 @@ def _serialize_edit_components(edit: RecipeEdit) -> list[dict]:
     """Serialize canonical components while accepting the previous flat client."""
     def serialize_ingredient(ingredient: ManualIngredient) -> dict:
         value = ingredient.model_dump()
-        if "quantityEstimate" not in ingredient.model_fields_set:
-            value.pop("quantityEstimate", None)
+        for optional in ("quantityEstimate", "siteSuggestion"):
+            if optional not in ingredient.model_fields_set:
+                value.pop(optional, None)
         value.pop("estimatedCost", None)  # Older clients can echo prices for an edited amount.
         return value
 
@@ -806,6 +810,9 @@ def recipe_to_detail_response(
     response_data["has_audio_transcript"] = bool(recipe.has_audio_transcript)
     response_data["extracted"] = normalized_recipe_extracted(recipe)
     is_owner = bool(recipe.user_id and recipe.user_id == viewer_user_id)
+    if not is_owner:
+        # Linked-site suggestions are the owner's review aids, not part of the recipe.
+        drop_site_suggestions(response_data["extracted"])
     if is_owner:
         response_data["cost_estimate_pending_until"] = cost_estimate_pending_until(recipe.extracted or {})
     response = RecipeResponse.model_validate(response_data)
@@ -1097,7 +1104,9 @@ async def _save_captured_recipe(
     # Capture payloads come from a client-controlled review draft. Re-serialize
     # through the stored-recipe schema so unknown fields (including attempts to
     # smuggle the original capture text into JSONB) cannot be persisted.
-    capture_draft = normalize_recipe_estimates(capture_data.extracted, clean_import_notes=True)
+    capture_draft = normalize_recipe_estimates(
+        drop_site_suggestions(deepcopy(capture_data.extracted)), clean_import_notes=True
+    )
     capture_draft["sourceUrl"] = source_url
     capture_draft["nutrition"] = sanitized_nutrition(capture_draft.get("nutrition"))
     low_confidence, _ = normalize_extraction_confidence(capture_draft)

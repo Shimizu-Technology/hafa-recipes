@@ -72,21 +72,40 @@ class QuantityEstimate(BaseModel):
     @classmethod
     def positive_amount(cls, value: str) -> str:
         """Accept a single positive number or fraction, not arbitrary prose."""
-        value = value.replace("⁄", "/")
-        for glyph, fraction in _VULGAR_FRACTIONS.items():
-            if value.endswith(glyph):
-                prefix = value[:-1].strip()
-                value = f"{prefix} {fraction}" if prefix else fraction
-                break
-        if not re.fullmatch(r"(?:\d+(?:\.\d+)?|\d+/\d+|\d+ \d+/\d+)", value):
-            raise ValueError("Estimate must be a positive number or fraction")
-        try:
-            amount = sum(Fraction(part) for part in value.split())
-        except (ValueError, ZeroDivisionError) as exc:
-            raise ValueError("Invalid estimated amount") from exc
-        if amount <= 0 or amount > 100_000:
-            raise ValueError("Estimated amount is outside supported bounds")
-        return value
+        return _positive_amount(value)
+
+
+class SiteSuggestion(BaseModel):
+    """An amount read from a recipe page linked in the post, offered but never applied."""
+
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+    quantity: str = Field(min_length=1, max_length=30)
+    unit: str | None = Field(default=None, max_length=40)
+    site: str = Field(min_length=3, max_length=253, pattern=r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$")
+
+    @field_validator("quantity")
+    @classmethod
+    def positive_amount(cls, value: str) -> str:
+        """Ranges and prose stay on the page; only a single amount is offered."""
+        return _positive_amount(value)
+
+
+def _positive_amount(value: str) -> str:
+    value = value.replace("⁄", "/")
+    for glyph, fraction in _VULGAR_FRACTIONS.items():
+        if value.endswith(glyph):
+            prefix = value[:-1].strip()
+            value = f"{prefix} {fraction}" if prefix else fraction
+            break
+    if not re.fullmatch(r"(?:\d+(?:\.\d+)?|\d+/\d+|\d+ \d+/\d+)", value):
+        raise ValueError("Estimate must be a positive number or fraction")
+    try:
+        amount = sum(Fraction(part) for part in value.split())
+    except (ValueError, ZeroDivisionError) as exc:
+        raise ValueError("Invalid estimated amount") from exc
+    if amount <= 0 or amount > 100_000:
+        raise ValueError("Estimated amount is outside supported bounds")
+    return value
 
 
 def has_source_quantity(ingredient: dict) -> bool:
@@ -106,6 +125,63 @@ def valid_quantity_estimate(ingredient: dict) -> dict | None:
         return QuantityEstimate.model_validate(ingredient.get("quantityEstimate")).model_dump()
     except ValidationError:
         return None
+
+
+def valid_site_suggestion(ingredient: dict) -> dict | None:
+    """Offer a linked-site amount only while the ingredient has no source amount."""
+    if has_source_quantity(ingredient) or not str(ingredient.get("name") or "").strip():
+        return None
+    try:
+        return SiteSuggestion.model_validate(ingredient.get("siteSuggestion")).model_dump()
+    except ValidationError:
+        return None
+
+
+def drop_site_suggestions(recipe: dict | None) -> dict | None:
+    """Remove site suggestions from a draft; only the server's linked-page fetch adds them."""
+    for record in [recipe, *((recipe or {}).get("components") or [])]:
+        if not isinstance(record, dict):
+            continue
+        for ingredient in record.get("ingredients") or []:
+            if isinstance(ingredient, dict):
+                ingredient.pop("siteSuggestion", None)
+    return recipe
+
+
+def _ingredient_identity(ingredient: dict) -> str:
+    return " ".join(str(ingredient.get("name") or "").casefold().split())
+
+
+def _keep_stored_site_suggestions(old: dict, new: dict) -> None:
+    """Keep a suggestion only as the server stored it, on the ingredient it was offered for.
+
+    Identity is (component name, ingredient name): page amounts were matched
+    within one component, so a suggestion never follows an ingredient into a
+    different part of the recipe. A client may echo a stored suggestion or
+    omit it (older clients); it may not add one, alter its amount, unit or
+    site, move it, or carry it to a renamed ingredient. A site amount does not
+    depend on servings or steps.
+    """
+
+    def keyed(recipe: dict):
+        for component in recipe.get("components") or []:
+            if not isinstance(component, dict):
+                continue
+            part = " ".join(str(component.get("name") or "").casefold().split())
+            for item in component.get("ingredients") or []:
+                if isinstance(item, dict):
+                    yield (part, _ingredient_identity(item)), item
+
+    stored: dict[tuple, dict] = {}
+    for key, item in keyed(old):
+        if suggestion := valid_site_suggestion(item):
+            stored[key] = suggestion
+    for key, after in keyed(new):
+        if "siteSuggestion" in after:
+            if key not in stored or valid_site_suggestion(after) != stored[key]:
+                after.pop("siteSuggestion")
+        elif key in stored:
+            after["siteSuggestion"] = dict(stored[key])
 
 
 def normalize_recipe_estimates(
@@ -179,12 +255,19 @@ def normalize_recipe_estimates(
         for ingredient in record.get("ingredients") or []:
             if not isinstance(ingredient, dict):
                 continue
-            had_estimates = had_estimates or "quantityEstimate" in ingredient
+            had_estimates = had_estimates or "quantityEstimate" in ingredient or "siteSuggestion" in ingredient
             estimate = None if incomplete else valid_quantity_estimate(ingredient)
             if estimate is not None:
                 ingredient["quantityEstimate"] = estimate
             else:
                 ingredient.pop("quantityEstimate", None)
+            # A linked page states its amounts, so they stay offered even when
+            # our own source is incomplete; they never become source amounts.
+            suggestion = valid_site_suggestion(ingredient)
+            if suggestion is not None:
+                ingredient["siteSuggestion"] = suggestion
+            else:
+                ingredient.pop("siteSuggestion", None)
     if had_estimates and result.get("components"):
         # Released clients consume the flat list: preserve the same source facts
         # and estimate annotations on both views of an imported ingredient.
@@ -231,6 +314,7 @@ def preserve_unchanged_estimates(old: dict, new: dict) -> dict:
     for before, after in zip(records(old), records(result)):
         if unchanged and "quantityEstimate" not in after and valid_quantity_estimate(before):
             after["quantityEstimate"] = valid_quantity_estimate(before)
+    _keep_stored_site_suggestions(old, result)
     if not unchanged:
         for ingredient in records(result):
             ingredient.pop("quantityEstimate", None)

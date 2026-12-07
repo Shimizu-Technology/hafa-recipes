@@ -327,3 +327,19 @@ def test_active_extraction_matching_includes_recipe_attribution(monkeypatch):
             display_name="New Name",
         )
     assert conflict.value.status_code == 409
+
+
+def test_only_the_owner_sees_linked_site_suggestions(monkeypatch):
+    _, recipes = _load_recipe_routers(monkeypatch)
+    recipe = _public_recipe()
+    suggestion = {"quantity": "2", "unit": "cups", "site": "cookingsite.example"}
+    recipe.extracted = {**recipe.extracted, "components": [{"name": "Main", "steps": ["Cook."], "ingredients": [
+        {"name": "broth", "quantity": None, "unit": None, "siteSuggestion": suggestion},
+    ]}]}
+
+    def broth(response):
+        return response.extracted.model_dump()["components"][0]["ingredients"][0]
+
+    assert broth(recipes.recipe_to_detail_response(recipe, viewer_user_id=recipe.user_id))["siteSuggestion"] == suggestion
+    for viewer in (None, "user_someone_else"):
+        assert broth(recipes.recipe_to_detail_response(recipe, viewer_user_id=viewer))["siteSuggestion"] is None

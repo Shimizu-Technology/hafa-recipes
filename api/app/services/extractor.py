@@ -10,6 +10,7 @@ import sentry_sdk
 
 from app.config import get_settings
 from app.recipe_review import is_missing_quantity
+from app.services.linked_recipe_site import add_linked_site_suggestions
 from app.services.llm_client import llm_service
 from app.services.openai_client import openai_service  # Used for transcription
 from app.services.photo_posts import PhotoSourceError
@@ -483,6 +484,25 @@ class RecipeExtractor:
     """
     
     async def extract(
+        self,
+        url: str,
+        location: str = "Guam",
+        notes: str = "",
+        progress_callback=None,
+        fast_mode: bool = False
+    ) -> FullExtractionResult:
+        """Extract a recipe, then offer amounts from a recipe page the post links to.
+
+        Caption, spoken audio and on-screen text settle every stated amount
+        first. A linked page only adds labelled suggestions beside the amounts
+        still blank; the user decides whether to use them.
+        """
+        result = await self._extract_source(url, location, notes, progress_callback, fast_mode)
+        if result.success and result.recipe and not fast_mode:
+            await add_linked_site_suggestions(result.recipe, result.raw_text)
+        return result
+
+    async def _extract_source(
         self,
         url: str,
         location: str = "Guam",

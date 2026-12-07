@@ -81,6 +81,7 @@ export function buildRecipeIssueEdit(
           quantity,
           unit,
           quantityEstimate: null,
+          siteSuggestion: null,
         };
       }
       if (dismissedEstimates.has(path)) {

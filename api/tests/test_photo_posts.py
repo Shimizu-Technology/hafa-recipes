@@ -380,9 +380,11 @@ async def test_vt_short_link_is_resolved_before_photo_detection(monkeypatch):
         return httpx.Response(302,headers={"location":canonical}) if request.url.host=="vt.tiktok.com" else httpx.Response(200)
     monkeypatch.setattr("app.services.video.PublicHTTPTransport",lambda:httpx.MockTransport(handler))
     assert await VideoService.normalize_url("https://vt.tiktok.com/Synthetic/")==canonical
-    reader=AsyncMock(return_value="photo result")
+    from app.services.extractor import FullExtractionResult
+    photo_result=FullExtractionResult(success=False, error="photo result")
+    reader=AsyncMock(return_value=photo_result)
     monkeypatch.setattr(RecipeExtractor,"_extract_from_tiktok_photo",reader)
-    assert await RecipeExtractor().extract("https://vt.tiktok.com/Synthetic/")=="photo result"
+    assert await RecipeExtractor().extract("https://vt.tiktok.com/Synthetic/") is photo_result
     assert reader.await_args.kwargs["url"]==canonical
 
 async def test_audio_keeps_its_deadline_and_photo_cap_does_not_widen_uploads(monkeypatch):

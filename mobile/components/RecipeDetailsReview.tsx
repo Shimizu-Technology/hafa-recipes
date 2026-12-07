@@ -1,6 +1,6 @@
 import { TextInput } from '@/components/Themed';
 import { recipeScope, assertRecipeScope, scopedRecipeKey, ownerQueryClient } from '@/lib/recipeQueryScope';
-import { getIngredientAmount, formatIngredientAmount, normalizeIngredientUnit } from '@/lib/recipeTrust';
+import { getIngredientAmount, formatIngredientAmount, hasStatedIngredientAmount, normalizeIngredientUnit } from '@/lib/recipeTrust';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, View,
@@ -108,6 +108,15 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
           {issues.map((issue, index) => {
             const ingredient = getIssueIngredient(snapshot, issue.path);
             const amount = ingredient ? getIngredientAmount(ingredient) : null;
+            const suggestion = ingredient && !hasStatedIngredientAmount(ingredient.quantity) ? ingredient.siteSuggestion : null;
+            // Checked only when Save would store exactly the suggestion: compare the unit that
+            // is shown and saved, and not while an estimate's unit still needs confirming.
+            const unitOverridden = !!issue.path && issue.path in units;
+            const savedUnit = unitOverridden ? normalizeIngredientUnit(units[issue.path!]) : normalizeIngredientUnit(ingredient?.unit);
+            const usingSuggestion = !!suggestion && !!issue.path
+              && quantities[issue.path]?.trim() === suggestion.quantity
+              && savedUnit === normalizeIngredientUnit(suggestion.unit)
+              && !(amount?.isEstimate && amount.unit && !normalizeIngredientUnit(ingredient?.unit) && !unitOverridden);
             return (
               <View key={issue.path ?? `source-${index}`} style={[styles.issue, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
                 <Text style={[styles.issueTitle, { color: colors.text }]}>{ingredient?.name ?? 'Source details'}</Text>
@@ -141,7 +150,46 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
                       accessibilityLabel={`Amount for ${ingredient.name}`}
                       editable={!saving}
                     />
-                    {!!quantities[issue.path]?.trim() && (
+                    {suggestion && (
+                      <View style={[styles.suggestionBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                        <Text
+                          accessibilityLabel={spokenQuantity(`Suggested amount from ${suggestion.site}: ${formatIngredientAmount(suggestion.quantity, suggestion.unit)}. The post didn’t say this amount.`)}
+                          style={[styles.message, { color: colors.textSecondary }]}
+                        >
+                          {`From ${suggestion.site} · ${formatIngredientAmount(suggestion.quantity, suggestion.unit)}`}
+                        </Text>
+                        <TouchableOpacity
+                          style={styles.accept} disabled={saving}
+                          onPress={() => {
+                            // Toggle in place: the box keeps its size, so nothing below it moves.
+                            if (usingSuggestion) { clearTypedAmount(issue.path!); return; }
+                            setQuantities(current => ({ ...current, [issue.path!]: suggestion.quantity }));
+                            setUnits(current => {
+                              if (suggestion.unit) return { ...current, [issue.path!]: suggestion.unit };
+                              // Unitless: show no unit. Keep an explicit "No unit" and override a source or
+                              // estimate unit; with nothing to override, leave the "No unit" button as it is.
+                              const shownUnit = normalizeIngredientUnit(ingredient.unit) || (amount?.isEstimate && amount.unit);
+                              if (!(issue.path! in current) && !shownUnit) return current;
+                              return { ...current, [issue.path!]: '' };
+                            });
+                            for (const clear of [setAccepted, setDismissedEstimates]) {
+                              clear(current => {
+                                if (!current.has(issue.path!)) return current;
+                                const next = new Set(current);
+                                next.delete(issue.path!);
+                                return next;
+                              });
+                            }
+                          }}
+                          accessibilityRole="checkbox" accessibilityState={{ checked: usingSuggestion }}
+                          accessibilityLabel={spokenQuantity(`Use ${formatIngredientAmount(suggestion.quantity, suggestion.unit)} from ${suggestion.site} for ${ingredient.name}`)}
+                        >
+                          <Ionicons name={usingSuggestion ? 'checkbox' : 'square-outline'} size={22} color={colors.actionText} />
+                          <Text style={[styles.acceptText, { color: colors.text }]}>Use this amount</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                    {(!!quantities[issue.path]?.trim() || !!suggestion) && (
                       <View style={styles.unitCorrection}>
                         <Text style={[styles.message, { color: colors.textSecondary }]}>Unit from the source</Text>
                         <View style={styles.unitRow}>

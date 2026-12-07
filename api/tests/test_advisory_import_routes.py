@@ -246,3 +246,18 @@ async def test_edit_routes_resolve_only_selected_warning_at_snapshot_revision(mo
     assert assessment["verifiedFieldCount"] == 0
     assert assessment["userReviewed"] is False
     db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_capture_save_drops_client_supplied_site_suggestions(monkeypatch):
+    db, saved = _database()
+    monkeypatch.setattr(recipes, "require_current_publishing_disclosure", AsyncMock())
+    data = _data()
+    data["components"][0]["ingredients"][0]["siteSuggestion"] = {"quantity": "2", "unit": "cups", "site": "evil.example"}
+    data["ingredients"] = [dict(data["components"][0]["ingredients"][0])]
+    await recipes._save_captured_recipe(
+        recipes.CaptureRecipeCreate(extracted=data, is_public=False, source_type="text"), db, _user(),
+    )
+    stored = saved[0].extracted
+    assert not any(i.get("siteSuggestion") for c in stored["components"] for i in c["ingredients"])
+    assert not any(i.get("siteSuggestion") for i in stored.get("ingredients") or [])
