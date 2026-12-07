@@ -95,9 +95,9 @@ describe("Add", () => {
   it("goes Track, then Keep, then the rest for the baby, then the rest for her", async () => {
     setup([newborn]);
     await mount();
-    expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep",
+    expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Growth",
       "Keep", ...keepItems.map((item) => item.label), "Health concern",
-      "For Mia", "Pumping", "Medicine", "Temperature", "Growth", "Note", "Custom", "Shots", "Milestones",
+      "For Mia", "Pumping", "Medicine", "Temperature", "Note", "Custom", "Shots", "Milestones",
       "For you", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "What shows"]);
   });
   it("makes Keep the same tiles, saying more to VoiceOver as a hint", async () => {
@@ -305,7 +305,7 @@ describe("Add", () => {
     setup([{ ...newborn, details: { tracking: { diaper: false, pumping: true, kicks: true } } }]);
     await mount();
     const seen = shown();
-    expect(seen.slice(1, seen.indexOf("Keep"))).toEqual(["Breastfeed", "Bottle", "Sleep", "Kick counter", "Pumping"]);
+    expect(seen.slice(1, seen.indexOf("Keep"))).toEqual(["Breastfeed", "Bottle", "Sleep", "Kick counter", "Pumping", "Growth"]);
     expect(seen.slice(seen.indexOf("For Mia"))).toContain("Diaper");
   });
   it("leads with setting up a baby when there is none, with nothing to track", async () => {

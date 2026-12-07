@@ -57,7 +57,7 @@ export default function DoctorSummary() {
     [busy, setBusy] = useState<"full" | "picked" | null>(null),
     [retrying, setRetrying] = useState(false), [attempt, setAttempt] = useState(0),
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
-    key = JSON.stringify([b.owner, generation, timezone, childId, from, to, params.visit, otherQuestions, visitDay]),
+    key = JSON.stringify([b.owner, generation, timezone, childId, from, to, params.visit, otherQuestions, visitDay, child?.birth_date]),
     queue = b.state.outbox.map((change) => change.id).join(),
     // What the screen is on now, for a read that comes back after she's moved on.
     current = useRef({ key, queue, state: b.state, refresh: answer.refresh });
@@ -66,9 +66,9 @@ export default function DoctorSummary() {
     let active = true;
     if (problem) return;
     setOutcome(""); setError("");
-    const phone = localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay);
+    const phone = localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date);
     setEntries((prior) => (prior?.key === key ? prior : { key, rows: phone, server: false, failed: false }));
-    void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay).then(
+    void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date).then(
       (rows) => { if (active) setEntries({ key, rows, server: true, failed: false }); },
       (e) => { if (active) setEntries({ key, rows: phone, server: false, failed: true, tooLong: e instanceof SummaryTooLong ? e.message : undefined }); });
     return () => { active = false; };
@@ -113,7 +113,7 @@ export default function DoctorSummary() {
         // What she ticked herself goes first, so a full page never drops it for a log note.
         notes: picked!.notes,
         // The full page only: the API has them all, and this phone may not.
-        logs: numbers ? rows!.logs : [], her: numbers && mineOnPage ? rows!.her.filter(on) : [], atBirth: !!numbers },
+        logs: numbers ? rows!.logs : [], her: numbers && mineOnPage ? rows!.her.filter(on) : [], atBirth: !!numbers, birth: rows!.birth },
       result = await exportOnePagePdf((level) => withDoctor(summaryHtml(page, level), doctorOnPage ? pageDoctor : null), lastSummaryLevel, b.owner, summaryFileName(from, to, numbers ? undefined : "questions-and-notes"), check);
     if (!result.fits) setOutcome("This one runs past a page, so it wasn’t shared. Choose fewer days or untick some notes, then share again.");
     else if (result.level > 0) setOutcome("Some notes were shortened or left out to fit one page. The page says how many.");
@@ -210,8 +210,8 @@ export default function DoctorSummary() {
       {rows.logNotes.length > 0 && <Section title="Notes on your logs">
         {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), photoWords(row), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
       </Section>}
-      {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone)) && <Section title="Also on the page">
-        <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
+      {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth)) && <Section title="Also on the page">
+        <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
       </Section>}
       {!child?.birth_date && rows.her.length > 0 && <Section title="Your own logs">
         <Copy kind="small" tone="muted">As you typed them. Untick any you’d rather leave off.</Copy>

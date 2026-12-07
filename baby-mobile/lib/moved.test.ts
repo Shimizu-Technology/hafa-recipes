@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { keepInPersonal, personalRecovery, addMutation, localFileUris, noticeTitle, notSentMessage, pendingRecords, retargeted, rejoined, retryUnavailable, withoutFamily, type Moved, recoveredNotice, upgradedState, retryMutation, draftsBeforeFamily, promotedInFamily, settledDraft, queuedChain, keepHeldDraft, inheritedFiles, baseOf, waitingForEarlier, heldDraftWarning, deviceVersion, fencedState, holdEditor, sendHeldToFamily } from "./outbox";
 import legacy from "./fixtures/legacy-family-39-40.json";
 import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type EditorDraft, type Mutation, type RecordData } from "./models";
-import { retryVisitLinks, visitWriteProblem, visitLinkMessage, keepVisitInPersonal, leftFamilyNotice, withoutReturned } from "./outbox";
+import { measureLinkMessage, measuresWithoutVisit, retryVisitLinks, visitWriteProblem, visitLinkMessage, keepVisitInPersonal, leftFamilyNotice, withoutReturned } from "./outbox";
 
 const personal = "personal-space", family = "family-space";
 const boot = (): Bootstrap => ({ generation: 2, ai_available: false, profile: { display_name: "", timezone: "UTC", ai_consent: false }, personal_space_id: personal,
@@ -542,4 +542,18 @@ it("does not auto-retry a same-space server refusal without a proven earlier mis
   expect(retryVisitLinks(current, current)).toBe(current);
   expect(retryVisitLinks(current, state({ outbox: [note] }))).toBe(current);
   expect(retryVisitLinks(current, state({ records: [{ ...event, space_id: family }], outbox: [note] })).outbox[0].error).toBeUndefined();
+});
+
+it("holds measurements whose visit is in another space, keeps them in Growth without the link, and resumes once the visit is back (#978)", () => {
+  const measures = { weight: 11.5, weight_unit: "lb", event_id: "visit" } as unknown as RecordData,
+    taken = { ...edit("m"), record: write("m", "growth", "baby", measures) } as Mutation,
+    event = { ...row("visit", 2, family), kind: "event" as const };
+  expect(visitWriteProblem(state({ records: [event], outbox: [taken] }), taken)).toBe(true);
+  // Stopped with words for measurements: they're never turned into a Journal entry.
+  const stopped = { ...taken, error: measureLinkMessage } as Mutation, held = state({ records: [event], outbox: [stopped] });
+  const kept = measuresWithoutVisit(held, stopped);
+  expect(kept.outbox[0]).toMatchObject({ record: { kind: "growth", data: { weight: 11.5, event_id: null } } });
+  expect(kept.outbox[0].error).toBeUndefined();
+  // A refreshed visit that's now in the same space lets it go on as it was.
+  expect(retryVisitLinks(state({ records: [{ ...event, space_id: personal }], outbox: [stopped] }), held).outbox[0].error).toBeUndefined();
 });

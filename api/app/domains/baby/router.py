@@ -240,6 +240,7 @@ PATCH_ADDITIONS = {
     "journal": ("event_id", "just_me", "paste_origin", "concern"),
     "collection": ("just_me",),
     "question": ("event_id",),
+    "growth": ("event_id",),
 }
 
 

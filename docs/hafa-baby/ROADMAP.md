@@ -126,7 +126,8 @@ content in telemetry. UUID IDs, ISO timestamps with offsets, bounded payloads.
   `{end_at?}`; kick_session `{end_at?,count?}`; pumping `{end_at?,side?,amount?,unit?,
   duration_minutes?}`; medicine `{name,dose?}`; temperature `{value,unit:c|f,
   method?:armpit|rectal|oral|ear|forehead|other}`; growth `{weight?,weight_unit?:kg|lb,
-  length?,length_unit?:cm|in,head?,head_unit?:cm|in}` with at least one measurement;
+  length?,length_unit?:cm|in,head?,head_unit?:cm|in,event_id?}` with at least one
+  measurement, and `event_id` linking it to the well visit it was taken at (#978);
   milestone `{milestone_id?,attachment_ids?:[]}`; custom `{label?,value?,unit?}`.
   PATCH keeps the feeding and diaper additions when a client omits them; only an explicit
   null clears one, and `actions` only change through `feed-action`, `session_actions` only

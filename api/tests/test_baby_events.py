@@ -239,6 +239,47 @@ async def test_deleting_an_event_keeps_its_questions_and_notes_but_not_the_link(
         assert await db.scalar(select(BabyRecord.deleted_at).where(BabyRecord.id == event_id)) is not None
 
 
+WEIGHED = {"weight": 11.5, "weight_unit": "lb", "length": 23, "length_unit": "in"}
+
+
+def test_a_growth_entry_gains_only_an_optional_visit_link():
+    plain = RecordCreate.model_validate({"kind": "growth", "title": "Growth", "occurred_at": START, "data": WEIGHED})
+    # Unlinked, it looks exactly as it did before, so replays keep their hash.
+    assert plain.data == {**WEIGHED, "head": None, "head_unit": None}
+    with pytest.raises(ValidationError):
+        RecordCreate.model_validate({"kind": "growth", "title": "Growth", "occurred_at": START, "data": {**WEIGHED, "event_id": "nope"}})
+
+
+@needs_database
+async def test_measurements_at_a_visit_link_to_it_and_follow_the_same_rules(baby_api):
+    await allow_events(baby_api)
+    c = baby_api.client
+    noa, leo = str(uuid4()), str(uuid4())
+    for child, name in ((noa, "Noa"), (leo, "Leo")):
+        await c.post(f"{API}/children", headers=shared.GEN, json={"id": child, "name": name, "birth_date": "2026-09-10"})
+    visit = (await save(baby_api, "event", occurred_at=START, child_id=noa, data={**GUAM, "medical_visit": True, "category": "appointment"}))[0].json()["id"]
+    measured, body = await save(baby_api, "growth", child_id=noa, occurred_at=START, data={**WEIGHED, "event_id": visit})
+    assert measured.status_code == 200 and measured.json()["data"]["event_id"] == visit
+    assert (await c.post(f"{API}/records", headers=V2, json=body)).status_code == 200
+    # The visit's screen reads them by its id.
+    listed = await c.get(f"{API}/records", headers=V2, params={"event_id": visit, "kinds": ["growth"]})
+    assert [row["id"] for row in listed.json()["items"]] == [measured.json()["id"]]
+    # Another baby's measurements can't sit on Noa's visit.
+    other, _ = await save(baby_api, "growth", child_id=leo, occurred_at=START, data={**WEIGHED, "event_id": visit})
+    assert other.status_code == 422
+    # An edit from a build that doesn't know the link keeps it.
+    url = f"{API}/records/{measured.json()['id']}"
+    edited = await c.patch(url, headers=V2, json={"revision": 1, "data": {**WEIGHED, "weight": 11.6}})
+    assert edited.status_code == 200 and edited.json()["data"]["event_id"] == visit
+    # An explicit null takes it off the visit, and it stays in Growth.
+    off = await c.patch(url, headers=V2, json={"revision": 2, "data": {**WEIGHED, "weight": 11.6, "event_id": None}})
+    assert off.status_code == 200 and "event_id" not in off.json()["data"]
+    assert (await c.patch(url, headers=V2, json={"revision": 3, "data": {**WEIGHED, "weight": 11.6, "event_id": visit}})).status_code == 200
+    # Deleting the visit keeps the measurement, without the link.
+    assert (await c.delete(f"{API}/records/{visit}", headers=V2, params={"revision": 1})).status_code == 204
+    kept = (await c.get(url, headers=V2)).json()
+    assert kept["data"]["weight"] == 11.6 and "event_id" not in kept["data"]
+
 WEEKLY = {"frequency": "weekly"}
 NOV_8 = "2026-11-08T09:00:00+10:00"  # Sundays, like the series' first day, Nov 1.
 NOV_15 = "2026-11-15T09:00:00+10:00"
