@@ -101,6 +101,8 @@ REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 # One budget for every fingerprint and hop, enforced by libcurl, so a slow or
 # trickling host can't hold a worker thread (to_thread can't be cancelled).
 IMPERSONATION_DEADLINE_SECONDS = 45
+# Real ingredient lines are short. A cap keeps every parse step bounded on hostile pages.
+MAX_INGREDIENT_LINE_CHARS = 300
 
 
 class FetchDeadlineExceeded(Exception):
@@ -148,6 +150,11 @@ def _impersonated_get(url: str, impersonate: str, deadline: float) -> tuple[int,
         finally:
             session.close()
     raise httpx.TooManyRedirects(f"Too many redirects fetching {url}")
+
+
+def _strip_trailing_parenthetical(text: str, pattern: str) -> str:
+    """Remove a final parenthetical without a leading ``\\s*`` that backtracks on long whitespace."""
+    return re.sub(pattern + r'$', '', text.rstrip()).rstrip()
 
 
 def _get_domain(url: str) -> str:
@@ -959,12 +966,12 @@ class WebsiteService:
         """Parse an ingredient string into structured format."""
         # Simple parsing - AI extraction does better for complex cases
         # Format: "2 cups all-purpose flour, sifted"
-        ing_str = ing_str.strip()
+        ing_str = ing_str.strip()[:MAX_INGREDIENT_LINE_CHARS]
         
         # Clean up common artifacts from HTML
         ing_str = ing_str.replace('▢', '').replace('□', '').strip()
         # Remove price info like ($0.20)
-        ing_str = re.sub(r'\s*\(\$[\d.]+\)\s*$', '', ing_str)
+        ing_str = _strip_trailing_parenthetical(ing_str, r'\(\$[\d.]+\)')
         
         # Try to extract quantity and unit
         fractions = {'¼': '1/4', '½': '1/2', '¾': '3/4', '⅐': '1/7',
@@ -999,7 +1006,7 @@ class WebsiteService:
                 name = remaining
         
         # Clean up name - remove trailing commas and notes in parentheses for name
-        name_clean = re.sub(r'\s*\([^)]*\)\s*$', '', name)
+        name_clean = _strip_trailing_parenthetical(name, r'\([^)]*\)')
         name_clean = name_clean.rstrip(',').strip()
         
         return {
