@@ -104,6 +104,7 @@ import { refreshDue, refreshUpcoming, sendDismissals } from "./reminder-due";
 import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
+import { rememberAttachmentType } from "./concerns";
 import { accessKey, remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
 const webMemory = new Map<string, string>();
@@ -755,6 +756,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
             for (const file of files) {
               if (file.uploaded_id) continue;
               const uploaded = await uploadFile(api, file, fenceOf(next));
+              // Its type is known now, so a concern's new photo still reads as a photo once it's saved.
+              rememberAttachmentType(uploaded.id, file.mime_type);
               files = files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f));
               await commit((s) => ({
                 ...s,

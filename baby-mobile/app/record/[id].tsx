@@ -29,11 +29,12 @@ import { RelatedRows } from "../../components/related-rows";
 import { ShareToggle } from "@/components/share-toggle";
 import { duplicateHint, duplicateOf, loggedByName } from "../../lib/logged-by";
 import { SourceRecovery } from "@/components/source-recovery";
-import { babyLabel, isCaregiver } from "../../lib/spaces";
+import { addsDiaperPhotos, babyLabel, isCaregiver } from "../../lib/spaces";
 import { ApiError } from "../../lib/api";
 import { useOpenJournal } from "../../lib/use-open-journal";
 import { DeleteQuestions, RecordMenu } from "../../components/record-menu";
 import { AskButton } from "../../components/detail-chrome";
+import { concernLabel, isConcern, photoCount, waitingFiles } from "../../lib/concerns";
 export default function RecordDetail() {
   const { id } = useLocalSearchParams<{ id: string }>(),
     b = useBaby(),
@@ -87,7 +88,8 @@ export default function RecordDetail() {
         generation: b.state.bootstrap!.generation,
         type: "save",
         record: { ...record, data },
-        files: [],
+        // Files still waiting to upload go with it, so this save, now the latest, doesn't drop a photo she hasn't taken off.
+        files: inheritedFiles(b.state, record.id),
       });
       toast("Saved.");
     } catch (e) {
@@ -171,13 +173,13 @@ export default function RecordDetail() {
     clock = isCare(record.kind) || record.kind === "contraction" || record.kind === "kick_session" || moreKinds.includes(record.kind) ? b.state.bootstrap?.profile.timezone : undefined,
     dateOnly = datedOnly(record),
     summary = moreKinds.includes(record.kind) ? careSummary(record.kind, data, record.occurred_at) : "",
-    localFiles = inheritedFiles(b.state, record.id).filter(
-      (file) => !file.uploaded_id || !data.attachment_ids?.includes(file.uploaded_id)
-    );
+    // From the latest queued save, so a photo added and then taken off again offline isn't shown or counted.
+    localFiles = waitingFiles(b.state, record),
+    heading = data.label ?? (isConcern(record) ? concernLabel : kindName[record.kind]);
   return (
     <Screen
       // A saved post's own title is its heading, so the bar just says back and ⋯.
-      title={source ? "" : data.label ?? kindName[record.kind]}
+      title={source ? "" : heading}
       back
       numericSubtitle
       subtitle={source ? undefined : (dateOnly ? keyDate(recordDay(record.occurred_at, b.state.bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
@@ -187,7 +189,7 @@ export default function RecordDetail() {
         onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: record.id } })} />}
     >
       {/* Edit, organize, share and delete live in the ⋯ menu at the top right; Ask floats at the bottom right. */}
-      <RecordMenu record={record} title={data.label ?? kindName[record.kind]} onError={setError} />
+      <RecordMenu record={record} title={heading} onError={setError} />
       {source ? <SourceHero record={record} title={title} topic={tipTopic(record, b.records.filter((row) => row.kind === "collection"))}
         distance={timingDistance(data.relevance, child ?? timingChild(b.state), profileToday(new Date(), b.state.bootstrap?.profile.timezone))} />
         : !!title && !summaryHoldsTitle(record.kind, title, summary) && title !== (data.label ?? kindName[record.kind]) && <Copy kind="heading">{title}</Copy>}
@@ -237,6 +239,9 @@ export default function RecordDetail() {
           <Copy kind="heading">{careSummary("diaper", data, record.occurred_at)}</Copy>
         </Card>
       )}
+      {/* After the log, never in its way: a photo to show the doctor goes on from here or from Edit. */}
+      {record.kind === "diaper" && !record.cache_partial && addsDiaperPhotos(b.state.bootstrap, record.space_id) && <Button secondary icon="camera-outline" title={photoCount(record, localFiles) ? "Add or remove photos" : "Add a photo"}
+        onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })} />}
       {record.kind === "contraction" && (() => {
         const now = new Date(),
           seconds = lasted(record),

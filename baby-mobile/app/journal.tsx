@@ -8,6 +8,8 @@ import { createHistoryPager, historyRows } from "@/lib/history";
 import { Button, Copy, HeaderAction, FilterChips, Grouped, Empty, Loading, Notice, Row, Screen } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
 import { firstWords, writtenTitle } from "../lib/journal-title";
+import { concernLabel, isConcern } from "../lib/concerns";
+import { babyLabel } from "../lib/spaces";
 import { RecordRow } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
@@ -141,15 +143,18 @@ export function JournalContent({ careHistory = false }: { careHistory?: boolean 
       </>}
       {!careHistory && Object.entries(b.state.drafts)
         .filter(([key, d]) => !key.startsWith("chat:") && (d.kind === "journal" || d.kind === "question"))
-        .map(([key, d]) => (
-          <Row
+        .map(([key, d]) => {
+          // A concern's draft is one per baby, so it says whose, ahead of what she wrote. It's usually shared, not private.
+          const baby = isConcern(d) ? b.state.bootstrap?.children.find((child) => child.id === d.child_id) : undefined,
+            words = writtenTitle(d) || firstWords(d.body);
+          return <Row
             key={key}
-            title={writtenTitle(d) || firstWords(d.body) || "Continue writing"}
-            detail="Unfinished private draft"
+            title={isConcern(d) ? [concernLabel, baby && babyLabel(baby, b.state.bootstrap)].filter(Boolean).join(" · ") : words || "Continue writing"}
+            detail={isConcern(d) ? [words, "Unfinished draft"].filter(Boolean).join(" · ") : "Unfinished private draft"}
             icon="pencil-outline"
             onPress={() => router.push({ pathname: "/edit", params: { draft: key, kind: d.kind } })}
-          />
-        ))}
+          />;
+        })}
       {loading && !records.length ? <Loading label={careHistory ? "Loading care history…" : "Loading your journal…"} /> : records.length ? (
         <Grouped separatorInset={72}>
           {records.map((r) => (

@@ -412,3 +412,72 @@ it("does not present a future private journal's visit time as the time it was wr
   const future = row("private", "journal", "2026-12-15T09:00:00Z", "Kept question", { data: { just_me: true } });
   expect(summaryHtml(page({ notes: [future] }))).not.toContain("7:00");
 });
+
+describe("health concerns and photos (#977)", () => {
+  const photo = "11111111-2222-3333-4444-555555555555";
+  const yellow = row("c1", "journal", "2026-11-03T05:30:00.000Z", "Eyes and chest", { title: "Looks yellow", data: { concern: true, attachment_ids: [photo] } }),
+    rash = row("c2", "journal", "2026-11-04T01:00:00.000Z", "Small red dots on her cheek", { title: "Journal entry", data: { concern: true } }),
+    photoOnly = row("c3", "journal", "2026-11-04T02:00:00.000Z", "", { title: "Journal entry", data: { concern: true, attachment_ids: [photo] } }),
+    diary = row("j", "journal", "2026-11-03T06:00:00.000Z", "A quiet day"),
+    poo = row("d", "diaper", "2026-11-03T07:00:00.000Z", "", { data: { type: "dirty", color: "yellow", attachment_ids: [photo] } }),
+    plain = row("p", "diaper", "2026-11-03T08:00:00.000Z", "", { data: { type: "wet" } });
+  it("gathers this baby's concerns on their own, apart from the journal she ticks", () => {
+    const entries = localEntries({ ...emptyState(), records: [yellow, rash, photoOnly, diary, poo, plain, row("x", "journal", "2026-11-03T05:00:00.000Z", "Hers", { child_id: "sister", data: { concern: true } })] },
+      "baby", "2026-11-03", "2026-11-05", "Pacific/Guam");
+    expect(entries.concerns.map((item) => item.id)).toEqual(["c3", "c2", "c1"]);
+    expect(entries.journal.map((item) => item.id)).toEqual(["j"]);
+    // A diaper with a photo is worth a line even with no note. One without stays a count in the totals.
+    expect(entries.logNotes.map((item) => item.id)).toEqual(["d"]);
+  });
+  it("lists each concern as a dated line of text, says where its photos are, and carries no image", () => {
+    const html = summaryHtml(page({ concerns: [yellow, rash, photoOnly], notes: [poo] }));
+    expect(html).toContain("<h2>Health concerns</h2>");
+    expect(html).toContain("<li><b>Tue, Nov 3, 3:30 PM, Looks yellow.</b> Eyes and chest. Attachments in the app.</li>");
+    expect(html).toContain("<li><b>Wed, Nov 4, 11:00 AM, Health concern.</b> Small red dots on her cheek</li>");
+    expect(html).toContain("<li><b>Wed, Nov 4, 12:00 PM, Health concern.</b> Attachments in the app.</li>");
+    expect(html).toMatch(/Diaper \(colour: yellow\)\.<\/b> Photos in the app\./);
+    expect(html).not.toMatch(/<img|data:image|background-image|url\(|https?:\/\/(?!www\.cdc)/i);
+    expect(html).not.toContain(photo);
+    expect(html.indexOf("Health concerns")).toBeGreaterThan(html.indexOf("Day by day"));
+  });
+  it("has no section when there are none", () => {
+    expect(summaryHtml(page())).not.toContain("Health concerns");
+  });
+  it("finds a concern written on a visit, or on its day, the way her journal is found", () => {
+    const onVisit = row("cv", "journal", "2026-10-01T05:00:00.000Z", "Ask about this", { title: "Looks yellow", data: { concern: true, event_id: "visit" } }),
+      onDay = row("cd", "journal", "2026-11-10T01:00:00.000Z", "Same day", { title: "Rash", data: { concern: true } }),
+      held = { ...emptyState(), records: [onVisit, onDay, yellow] };
+    expect(localEntries(held, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam", "visit").concerns.map((item) => item.id)).toEqual(["c1", "cv"]);
+    expect(localEntries(held, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam", undefined, undefined, "2026-11-10").concerns.map((item) => item.id)).toEqual(["cd", "c1"]);
+    expect(localEntries(held, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam").concerns.map((item) => item.id)).toEqual(["c1"]);
+  });
+  it("keeps a clinician's instruction labelled, and a sentence ends before its photos are named", () => {
+    const told = row("ci", "journal", "2026-11-03T05:30:00.000Z", "Check the colour twice a day", { title: "Jaundice", data: { concern: true, provenance: "clinician_instruction", attachment_ids: [photo] } }),
+      stops = row("cs", "journal", "2026-11-03T06:30:00.000Z", "Is it worse?", { title: "Rash", data: { concern: true, attachment_ids: [photo] } }),
+      html = summaryHtml(page({ concerns: [told, stops] }));
+    expect(html).toContain("Check the colour twice a day <i>Clinician instruction, labelled by the parent.</i> Attachments in the app.</li>");
+    expect(html).toContain("Is it worse? Attachments in the app.</li>");
+  });
+  it("names a photo taken offline too, still waiting to upload (#977 round 2)", () => {
+    const queuedPoo = row("dq", "diaper", "2026-11-03T09:00:00.000Z", "", { data: { type: "dirty" } }),
+      file = { id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg" },
+      state = { ...emptyState(), records: [queuedPoo], outbox: [{ id: "m", generation: 1, type: "save" as const, record: queuedPoo, files: [file] }] };
+    expect(localEntries(state, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam").logNotes.map((item) => item.id)).toEqual(["dq"]);
+    const html = summaryHtml(page({ notes: [queuedPoo], concerns: [{ ...rash, data: { concern: true } }],
+      waiting: { dq: [file], c2: [{ mime_type: "application/pdf" }] } }));
+    expect(html).toContain("Diaper.</b> Photos in the app.</li>");
+    expect(html).toContain("Small red dots on her cheek. Attachments in the app.</li>");
+  });
+  it("names photos only for a diaper or a concern, as the screen does", () => {
+    const pictured = row("jp", "journal", "2026-11-03T06:00:00.000Z", "Park day", { data: { attachment_ids: [photo] } });
+    expect(summaryHtml(page({ notes: [pictured] }))).not.toMatch(/(Photos|Attachments) in the app/);
+  });
+  it("says Photos only for what's known to be images, and Attachments when a concern's items could be anything (#977)", () => {
+    // A diaper takes photos only. A concern's saved items could be a PDF, which isn't a photo, so the page doesn't say so.
+    expect(summaryHtml(page({ notes: [poo] }))).toContain("Photos in the app.");
+    const onlyPdf = row("cp", "journal", "2026-11-03T07:30:00.000Z", "Lab letter", { title: "Bilirubin", data: { concern: true, attachment_ids: [photo] } });
+    const html = summaryHtml(page({ concerns: [onlyPdf] }));
+    expect(html).toContain("Lab letter. Attachments in the app.</li>");
+    expect(html).not.toContain("Photos in the app");
+  });
+});

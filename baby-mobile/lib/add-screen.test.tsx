@@ -96,7 +96,7 @@ describe("Add", () => {
     setup([newborn]);
     await mount();
     expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Growth",
-      "Keep", ...keepItems.map((item) => item.label),
+      "Keep", ...keepItems.map((item) => item.label), "Health concern",
       "For Mia", "Pumping", "Medicine", "Temperature", "Note", "Custom", "Shots", "Milestones",
       "For you", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "What shows"]);
   });
@@ -116,6 +116,34 @@ describe("Add", () => {
     expect(past.props.title).toBe("Your journal");
     await act(async () => past.props.onPress());
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/journal", params: { filter: "all", at: expect.any(String) } });
+  });
+  it("starts a health concern for this baby in one tap from Add, after the tiles she already knows", async () => {
+    setup([newborn]);
+    await mount();
+    const labels = shown(), keep = labels.indexOf("Keep");
+    expect(labels.slice(keep + 1, keep + keepItems.length + 2)).toEqual([...keepItems.map((item) => item.label), "Health concern"]);
+    await press("Health concern");
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", concern: "1", child: "baby" } });
+  });
+  it("offers a health concern only for a baby who's here, and never to a caregiver", async () => {
+    setup([expected]);
+    await mount();
+    expect(tile("Health concern")).toBeUndefined();
+    act(() => renderer!.unmount());
+    const b = setup([{ ...newborn, space_id: "fam" }]);
+    b.state.bootstrap = { ...b.state.bootstrap!, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] } as DeviceState["bootstrap"];
+    await mount();
+    expect(tile("Health concern")).toBeUndefined();
+  });
+  it("still logs a diaper in two taps, with no photo step on the way", async () => {
+    setup([newborn]);
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0].record.data).not.toHaveProperty("attachment_ids");
+    expect(saves()[0].files).toEqual([]);
+    expect(scope.back).toHaveBeenCalledOnce();
   });
   it("after the birth, leaves the pregnancy timers out", async () => {
     setup([newborn]);

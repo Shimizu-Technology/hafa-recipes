@@ -304,6 +304,8 @@ export interface RecordData {
   /** What a custom entry is, such as "Shot". */
   label?: string;
   provenance?: "caregiver_observation" | "clinician_instruction";
+  /** A journal entry that's a health concern about the baby (lib/concerns.ts). */
+  concern?: boolean;
   url?: string;
   topics?: string[];
   source_text?: string;

@@ -1,5 +1,5 @@
 import type { Fence } from "./api";
-import type { Bootstrap, BabySpace, DeviceState, EditorDraft, Kind, RecordWrite } from "./models";
+import type { Bootstrap, BabySpace, DeviceState, EditorDraft, Kind, RecordData, RecordWrite } from "./models";
 import { trackerFor } from "./trackers";
 
 /** The API listed this account's spaces, which it only does with the family stack on. */
@@ -80,8 +80,8 @@ export function holdsFamilyWork(state: Pick<DeviceState, "bootstrap" | "records"
 /** What can be saved to a family if she says so. Care goes with its baby. */
 const choosable = new Set<Kind>(["source", "journal", "question", "routine", "event", "collection"]);
 /**
- * Shared with family, or Just me, as a new entry is written. A new post or event starts shared and a new journal entry
- * private. An event goes with a baby who's only hers, since the API keeps it in its baby's space. A draft from before
+ * Shared with family, or Just me, as a new entry is written. A new post, event or health concern starts shared and any
+ * other new journal entry private. An event or concern goes with a baby who's only hers, since the API keeps it in its baby's space. A draft from before
  * the family starts private, whatever its kind, since pending work is never published on its own, and she can still
  * choose Shared. Only a parent in a family has anything to choose.
  */
@@ -90,16 +90,17 @@ const spaceHeld = (bootstrap: Bootstrap | undefined, space?: string | null, gene
   const family = familySpaces(bootstrap).find((one) => one.id === space);
   return !!family && (generation === undefined || family.generation === generation);
 };
-export function choiceFor(bootstrap: Bootstrap | undefined, draft: Pick<EditorDraft, "kind" | "existing" | "shared" | "space_id"> & { child_id?: string | null; generation?: number }) {
+export function choiceFor(bootstrap: Bootstrap | undefined, draft: Pick<EditorDraft, "kind" | "existing" | "shared" | "space_id"> & { child_id?: string | null; generation?: number; data?: Pick<RecordData, "concern"> }) {
   const families = familySpaces(bootstrap);
   const isFamilyDraft = !!draft.space_id && draft.space_id !== bootstrap?.personal_space_id;
   const family = isFamilyDraft
     ? families.find((space) => space.id === draft.space_id && (draft.generation === undefined || space.generation === draft.generation))
     : families[0];
   if (draft.existing || family?.role !== "parent") return null;
-  const held = !!draft.space_id, personalBaby = draft.kind === "event" && bootstrap!.children.some((child) => child.id === draft.child_id && child.space_id === bootstrap!.personal_space_id);
+  const concern = draft.kind === "journal" && !!draft.data?.concern, held = !!draft.space_id,
+    personalBaby = (draft.kind === "event" || concern) && bootstrap!.children.some((child) => child.id === draft.child_id && child.space_id === bootstrap!.personal_space_id);
   if (held ? !choosable.has(draft.kind) : draft.kind !== "source" && draft.kind !== "journal" && draft.kind !== "event") return null;
-  const shared = draft.shared ?? (!held && (draft.kind === "source" || (draft.kind === "event" && !personalBaby)));
+  const shared = draft.shared ?? (!held && (draft.kind === "source" || ((draft.kind === "event" || concern) && !personalBaby)));
   return { shared, space_id: shared ? family.id : bootstrap!.personal_space_id!, just_me: !shared && draft.kind === "source" };
 }
 /**
@@ -122,7 +123,7 @@ export function stampedDraft(state: Pick<DeviceState, "bootstrap">, held: Editor
   return { ...placed, ...(choice ? { shared: choice.shared } : {}), space_id: space, generation: bootstrap!.spaces!.find((one) => one.id === space)?.generation ?? bootstrap!.generation };
 }
 type ChoosingBaby = Pick<Bootstrap, "children" | "spaces" | "personal_space_id"> & Partial<Bootstrap>;
-type ChoosingDraft = Pick<EditorDraft, "kind" | "existing" | "space_id" | "shared" | "child_id">;
+type ChoosingDraft = Pick<EditorDraft, "kind" | "existing" | "space_id" | "shared" | "child_id"> & { data?: Pick<RecordData, "concern"> };
 type SavedRow = { space_id?: string; child_id?: string | null };
 /**
  * The babies an entry can be for, since the API refuses a baby from another space. A saved entry stays where it is, and
@@ -167,6 +168,12 @@ export function visibilityWord(row: { kind: Kind; space_id?: string }, bootstrap
   if ((row.kind !== "journal" && row.kind !== "question") || families[0]?.role !== "parent") return "";
   return families.some((space) => space.id === row.space_id) ? "Shared" : "Private";
 }
+/**
+ * Whether a diaper in this space can take photos from this account. They're for a family's parents (#977): the API gives a
+ * caregiver the log without them and refuses a caregiver's upload, so a caregiver is never offered one. Her own space can.
+ */
+export const addsDiaperPhotos = (bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, space?: string | null) =>
+  familySpaces(bootstrap).find((one) => one.id === space)?.role !== "caregiver";
 /** Helping in a family, not running it. The API refuses them the rest: this is so she's never offered what it'd refuse. */
 export const isCaregiver = (bootstrap?: Pick<Bootstrap, "spaces"> | null) => familySpaces(bootstrap)[0]?.role === "caregiver";
 export const canAddBaby = (bootstrap?: Pick<Bootstrap, "spaces"> | null) => !isCaregiver(bootstrap);

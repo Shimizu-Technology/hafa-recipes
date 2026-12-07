@@ -883,6 +883,18 @@ describe("a note and a colour, seconds apart", () => {
   });
 });
 
+describe("a note on a diaper with a photo still waiting to upload (#977)", () => {
+  it("carries the photo forward, so the note, now the latest save, doesn't drop it", async () => {
+    const b = setup(), record = careWrite("diaper", "baby", { type: "dirty" }, start),
+      photo = { id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg" };
+    b.state = { ...b.state, outbox: [{ id: "create", generation: 2, type: "save", record, files: [photo] }] };
+    await amendCare(b as never, record.id, () => ({ body: "seedy" }));
+    const last = b.state.outbox.at(-1)!;
+    expect(last.type === "save" && last.files).toEqual([photo]);
+    expect(b.state.outbox[0]).toMatchObject({ id: "create", files: [photo] });
+  });
+});
+
 describe("a timer from an older build", () => {
   const timer = (started = start) => ({ child_id: "baby", generation: 2, started_at: started.toISOString(), segments: [{ side: "left" as const, started_at: started.toISOString() }] });
   it("stops another feed starting from any screen, because the guard is in the write", async () => {

@@ -457,3 +457,19 @@ describe("a new event once there's a family", () => {
     expect(stampedDraft({ bootstrap: bumped }, undefined, staleGen)).toBeNull();
   });
 });
+
+describe("a health concern (#977)", () => {
+  it("starts shared with the family, so the other parent sees it, while a journal entry still starts private", () => {
+    expect(choiceFor(boot(), { kind: "journal", existing: false, data: { concern: true } } as never)).toMatchObject({ shared: true, space_id: family });
+    expect(choiceFor(boot(), { kind: "journal", existing: false, data: {} } as never)).toMatchObject({ shared: false, space_id: personal });
+    expect(choiceFor(boot(), { kind: "journal", existing: false } as never)).toMatchObject({ shared: false, space_id: personal });
+  });
+  it("can still be Just me, and stays with a baby who's only hers", () => {
+    expect(choiceFor(boot(), { kind: "journal", existing: false, shared: false, data: { concern: true } } as never)).toMatchObject({ shared: false, space_id: personal });
+    const hers = boot([own, shared], { children: [{ id: "mine", name: "Mia", revision: 1, space_id: personal }] });
+    expect(choiceFor(hers, { kind: "journal", existing: false, child_id: "mine", data: { concern: true } } as never)).toMatchObject({ shared: false, space_id: personal });
+  });
+  it("is never shared by a caregiver, who can't write a family journal", () => {
+    expect(choiceFor(boot([own, { ...shared, role: "caregiver" }]), { kind: "journal", existing: false, data: { concern: true } } as never)).toBeNull();
+  });
+});

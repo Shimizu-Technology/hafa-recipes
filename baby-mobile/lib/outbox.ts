@@ -362,6 +362,8 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
       return stopped.type === "save" && !change.record.data.event_id && stopped.record.child_id === moved.record.id
         ? { ...stopped, record: { ...stopped.record, child_id: null } } : stopped;
     }) };
+  // One new id per waiting file, whichever save in the chain holds it, so it uploads once into the new space.
+  const renamed = new Map<string, string>();
   const outbox = state.outbox.map((m): Mutation => {
     if (!chain.has(m.id)) return m;
     const retargets = (m.retargets ?? 0) + 1,
@@ -371,7 +373,10 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     if (next.type === "event_split") return { ...next, series: restamp(follow(next.series)), event: restamp(next.event) };
     if (next.type !== "save" && next.type !== "import") return next;
     for (const file of next.files) delete fileUploads[file.id];
-    const files = m.space_id === moved.space_id ? next.files : next.files.map(({ uploaded_id: _, ...file }) => ({ ...file, id: uuid() }));
+    const files = m.space_id === moved.space_id ? next.files : next.files.map(({ uploaded_id: _, ...file }) => {
+      if (!renamed.has(file.id)) renamed.set(file.id, uuid());
+      return { ...file, id: renamed.get(file.id)! };
+    });
     // An import's files are the moved source's now. An id from the old space is one the new space would refuse.
     if (next.type === "import") return { ...next, files, ...(m.space_id !== moved.space_id ? { attachment_ids: isRow ? (moved.record.data?.attachment_ids ?? []) : [] } : {}) };
     return { ...next, record: restamp(follow(next.record)), files };
@@ -581,8 +586,11 @@ export function searchLocal(record: BabyRecord, query: string) {
     .every((word) => corpus.includes(word));
 }
 
-export function inheritedFiles(state: DeviceState, id: string) {
-  const files = state.outbox.flatMap((m) => (m.type === "save" && m.record.id === id ? m.files : []));
+export function inheritedFiles(state: Pick<DeviceState, "outbox" | "fileUploads">, id: string) {
+  // The latest queued save says what the entry keeps: each one carries forward the files it didn't take off. A photo an
+  // earlier save added and a later one removed stays in that earlier save, which still delivers it, but isn't the entry's.
+  const last = [...state.outbox].reverse().find((m) => m.type === "save" && m.record.id === id),
+    files = last?.type === "save" ? last.files : [];
   return [
     ...new Map(files.map((f) => [f.id, { ...f, uploaded_id: f.uploaded_id ?? state.fileUploads?.[f.id] }])).values(),
   ];
@@ -623,8 +631,10 @@ export function producedRevision(done: Mutation, row: BabyRecord) {
 /** An interrupted diaper edit can be acknowledged from the next revision if it has the entire intended save. */
 export function matchesDiaperEdit(change: Extract<Mutation, { type: "save" }>, row: BabyRecord) {
   const record = change.record;
-  // The widget's mark (`source`) isn't the app's to keep: the API drops it from every app edit.
-  const details = (data: BabyRecord["data"]) => Object.fromEntries(Object.entries(data).filter(([key, value]) => value != null && key !== "source"));
+  // The widget's mark (`source`) isn't the app's to keep: the API drops it from every app edit. An edit says "no photos"
+  // with an empty list, which the API stores as none at all.
+  const details = (data: BabyRecord["data"]) => Object.fromEntries(Object.entries(data).filter(([key, value]) =>
+    value != null && key !== "source" && !(key === "attachment_ids" && Array.isArray(value) && !value.length)));
   return row.id === record.id && row.kind === "diaper" && row.revision === producedRevision(change, row) &&
     (!change.space_id || row.space_id === change.space_id) && row.child_id === record.child_id &&
     row.title === record.title && row.body === record.body && instant(row.occurred_at) === instant(record.occurred_at) &&
