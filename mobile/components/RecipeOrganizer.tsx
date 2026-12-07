@@ -17,6 +17,7 @@ import { Text, View, useColors } from '@/components/Themed';
 import { fontFamily, fontSize, fontWeight, radius, spacing } from '@/constants/Colors';
 import type { Collection, MealPlanEntry } from '@/types/recipe';
 import { RecipeDetailRow } from './RecipeDetailRow';
+import { StableLabel } from './StableLabel';
 import { RecipeCollectionsCard } from './RecipeCollectionsCard';
 import { formatMealPlanDate, RecipeMealPlanCard } from './RecipeMealPlanCard';
 
@@ -278,10 +279,9 @@ export function RecipeOrganizer({
                             busy: isNoteSaveInFlight,
                           }}
                         >
-                          {isNoteSaveInFlight && <ActivityIndicator size="small" color={colors.onTint} />}
-                          <Text style={[styles.primaryButtonText, { color: colors.onTint }]}>
-                            {isNoteSaveInFlight ? 'Saving…' : 'Save note'}
-                          </Text>
+                          {/* "Saving…" replaces the label in the same width, so Cancel doesn't slide over (UI-07). */}
+                          <StableLabel style={[styles.primaryButtonText, { color: colors.onTint }]} label={isNoteSaveInFlight ? 'Saving…' : 'Save note'}
+                            states={['Save note', 'Saving…']} />
                         </TouchableOpacity>
                       </RNView>
                     </>

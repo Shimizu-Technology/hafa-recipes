@@ -105,19 +105,32 @@ describe('RecipeOrganizer', () => {
     } finally { await act(async () => renderer.unmount()); }
   });
 
-  it('keeps note save text and its busy indicator readable on the dark tint', async () => {
+  it('keeps note save text and its busy label readable on the dark tint', async () => {
     const props = organizerProps();
     const root = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => root.render(<RecipeOrganizer {...props} />));
       await act(async () => root.container.queryAll(n => n.props.accessibilityLabel === 'Open Notes. Private note')[0].props.onPress());
       await act(async () => root.container.queryAll(n => n.props.accessibilityLabel === 'Edit private recipe note')[0].props.onPress());
-      let save = root.container.queryAll(n => n.props.accessibilityLabel === 'Save private recipe note')[0];
-      const label = save.queryAll(n => n.type === 'Text')[0];
-      expect(Object.assign({}, ...[label.props.style].flat(Infinity)).color).toBe('#00261F');
+      const shown = () => root.container.queryAll(n => n.props.accessibilityLabel === 'Save private recipe note')[0]
+        .queryAll(n => n.type === 'Text' && n.props.accessible !== false)[0];
+      expect(Object.assign({}, ...[shown().props.style].flat(Infinity)).color).toBe('#00261F');
       await act(async () => root.render(<RecipeOrganizer {...props} isNoteSaving />));
-      save = root.container.queryAll(n => n.props.accessibilityLabel === 'Save private recipe note')[0];
-      expect(save.queryAll(n => n.type === 'ActivityIndicator')[0].props.color).toBe('#00261F');
+      expect(shown().props.children).toBe('Saving…');
+      expect(Object.assign({}, ...[shown().props.style].flat(Infinity)).color).toBe('#00261F');
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('sizes Save note for "Saving…" before the tap, so Cancel stays put (UI-07)', async () => {
+    const root = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => root.render(<RecipeOrganizer {...organizerProps()} />));
+      await act(async () => root.container.queryAll(n => n.props.accessibilityLabel === 'Open Notes. Private note')[0].props.onPress());
+      await act(async () => root.container.queryAll(n => n.props.accessibilityLabel === 'Edit private recipe note')[0].props.onPress());
+      const save = root.container.queryAll(n => n.props.accessibilityLabel === 'Save private recipe note')[0];
+      const sizers = save.queryAll(n => n.type === 'Text' && n.props.accessible === false).map(n => n.props.children);
+      expect(sizers).toEqual(['Save note', 'Saving…']);
+      expect(save.queryAll(n => n.type === 'ActivityIndicator')).toHaveLength(0);
     } finally { await act(async () => root.unmount()); }
   });
 

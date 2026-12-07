@@ -224,6 +224,7 @@ export default function Training() {
   const chooseActivity = (type: string) => { void run(() => store.activityType(type)); };
   const rest = restRemainingSeconds(d, now);
   const interval = exerciseElapsedSeconds(d, now);
+  const timing = d.interval_started_at != null || d.interval_elapsed_milliseconds != null;
   async function log(completed: boolean) {
     if (!current() || !step || !store || store.snapshot().active?.id !== d!.id)
       throw Error("This session changed. Review the current session before logging.");
@@ -419,11 +420,12 @@ export default function Training() {
             onPress={() => { void run(() => finish("completed")); }} />
         ) : step && e ? (
           <Button
-            title={step.side ? `Log ${step.side} side` : timed ? "Log exercise" : "Log set"}
+            // Paused says so on the button itself, so no reason line appears or disappears under it (UI-07).
+            title={d.paused && !capReached ? "Paused · resume to log" : step.side ? `Log ${step.side} side` : timed ? "Log exercise" : "Log set"}
             icon="checkmark"
             busy={busy}
             disabled={(d.paused && !capReached) || !!structureWarning}
-            disabledReason={structureWarning ? "Review this older draft before logging." : d.paused && !capReached ? "Resume your session to log this set." : undefined}
+            disabledReason={structureWarning ? "Review this older draft before logging." : undefined}
             onPress={() => {
               void run(() => log(true));
             }}
@@ -546,24 +548,32 @@ export default function Training() {
               label={`Weight · ${unit}`}
               labelHint="Change kg or lb, or how the weight is counted"
               onLabelPress={() => setWeightOpen(true)}
-              note={values.load?.trim() && convention(values) !== "total" ? conventionLabel(convention(values)) : undefined}
+              // Shown before a weight is typed too, so the first + doesn't push the −/+ row down (UI-07).
+              note={convention(values) !== "total" ? conventionLabel(convention(values)) : undefined}
               step={unit === "kg" ? 2.5 : 5}
               decimal
               value={values.load ?? ""}
               onChange={(v) => field("load", v)}
             />
           </View>
-          {metric === "time" && (d.interval_started_at != null || d.interval_elapsed_milliseconds != null ? (
+          {/* The clock and both buttons are there before Start, so starting or using the time never moves
+              Add set into the spot just tapped (UI-07). Start becomes Reset in the same cell. */}
+          {metric === "time" && (
             <>
-              <Copy kind="numericSmall">{formatClock(interval)}</Copy>
+              <Copy kind="numericSmall" tone={timing ? undefined : "muted"}>{formatClock(timing ? interval : 0)}</Copy>
               <ButtonRow>
-                <Button title="Reset timer" icon="refresh" variant="ghost" disabled={busy}
-                  onPress={() => { void run(() => store.timer("interval")); }} />
+                {timing ? (
+                  <Button title="Reset timer" icon="refresh" variant="ghost" disabled={busy}
+                    onPress={() => { void run(() => store.timer("interval")); }} />
+                ) : (
+                  <Button title="Start timer" variant="secondary" icon="timer-outline" disabled={d.paused || !!structureWarning}
+                    onPress={() => { void run(() => store.timer("interval")); }} />
+                )}
                 <Button
                   title="Use this time"
                   icon="stop-circle-outline"
                   variant="secondary"
-                  disabled={busy || (d.paused && !capReached) || !!structureWarning}
+                  disabled={!timing || busy || (d.paused && !capReached) || !!structureWarning}
                   onPress={() => {
                     field("seconds", String(interval));
                     void run(() => store.timer("interval", 0));
@@ -571,17 +581,7 @@ export default function Training() {
                 />
               </ButtonRow>
             </>
-          ) : (
-            <Button
-              title="Start timer"
-              variant="secondary"
-              icon="timer-outline"
-              disabled={d.paused || !!structureWarning}
-              onPress={() => {
-                void run(() => store.timer("interval"));
-              }}
-            />
-          ))}
+          )}
           {!timed && <Button title="Add set" icon="add" variant="ghost" disabled={busy || d.paused || !!structureWarning} onPress={() => { void run(() => store.addSet()); }} />}
           <ListRow icon="create-outline" title="Notes & feel" detail={feel ?? "Effort, how it felt, any pain"} onPress={() => setFeelOpen(true)} />
           {!!e.instructions && (

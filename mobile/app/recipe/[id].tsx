@@ -727,7 +727,9 @@ function RecipeDetailScreenContent() {
               <TouchableOpacity style={styles.scaleButton} onPress={() => setScaledServings(currentServings + 1)} accessibilityRole="button" accessibilityLabel="Increase servings">
                 <Ionicons name="add" size={22} color={colors.actionText} />
               </TouchableOpacity>
-              {isScaled && <TouchableOpacity style={styles.scaleButton} onPress={resetServings} accessibilityRole="button" accessibilityLabel="Reset to original servings"><Ionicons name="refresh" size={20} color={colors.actionText} /></TouchableOpacity>}
+              {/* Reset keeps its slot before the first change, so + doesn't slide under a second tap (UI-07). */}
+              <TouchableOpacity style={styles.scaleButton} onPress={resetServings} disabled={!isScaled} accessibilityRole="button" accessibilityLabel="Reset to original servings"
+                accessibilityState={{ disabled: !isScaled }}><Ionicons name="refresh" size={20} color={isScaled ? colors.actionText : colors.textMuted} /></TouchableOpacity>
             </RNView>}
 
             {(reviewDetails || reviewLabel || extracted.lowConfidence) && (

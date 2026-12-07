@@ -217,6 +217,22 @@ describe('AddRecipeScreen visibility', () => {
     } finally { await act(async () => renderer.unmount()); }
   });
 
+  it('keeps the Estimate pill the same size while its spinner shows (UI-07)', async () => {
+    const { api } = await import('@/lib/api');
+    vi.mocked(api.estimateNutrition).mockReturnValue(new Promise(() => {}) as never);
+    const renderer = await renderRecipe();
+    try {
+      const pill = () => renderer.root.findAllByType('TouchableOpacity' as unknown as React.ComponentType)
+        .find((node) => node.props.accessibilityLabel === 'Estimate')!;
+      const label = () => pill().findAllByType('ThemedText' as unknown as React.ComponentType).map((node) => node.props.children);
+      expect(label()).toEqual(['Estimate']);
+      await act(async () => { void pill().props.onPress(); });
+      expect(pill().findAllByType('ActivityIndicator' as unknown as React.ComponentType)).toHaveLength(1);
+      // The label stays laid out (hidden) under the spinner, so the pill keeps its width.
+      expect(label()).toEqual(['Estimate']);
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
   it('publishes only after the public choice is accepted', async () => {
     const renderer = await renderRecipe();
 

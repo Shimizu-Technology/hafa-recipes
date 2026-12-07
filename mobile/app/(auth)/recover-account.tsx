@@ -18,6 +18,7 @@ import { BrandMark } from '@/components/BrandMark';
 import { Button, Input, Text, useColors, View } from '@/components/Themed';
 import { fontFamily, fontSize, radius, spacing } from '@/constants/Colors';
 import { clerkErrorMessage, shouldNavigateAfterSessionActivation } from '@/lib/accountAccess';
+import { useRevealMessage } from '@/hooks/useRevealMessage';
 import {
   beginExistingAccountPasswordRecovery,
   completeExistingAccountPasswordRecovery,
@@ -59,6 +60,9 @@ export default function RecoverAccountScreen() {
   const [resendSeconds, setResendSeconds] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  // Counts "Send another code" taps, so a resend's confirmation is revealed but the first one isn't.
+  const [resends, setResends] = useState(0);
+  const reveal = useRevealMessage(errorMessage ?? (resends > 0 ? statusMessage : null));
 
   useEffect(() => {
     if (resendSeconds <= 0) return;
@@ -73,7 +77,8 @@ export default function RecoverAccountScreen() {
     setStatusMessage(null);
   }
 
-  function enterSecureStep() {
+  function enterSecureStep(resending: boolean) {
+    if (resending) setResends((count) => count + 1);
     setStep('secure');
     setCode('');
     setResendSeconds(RESEND_COOLDOWN_SECONDS);
@@ -82,6 +87,7 @@ export default function RecoverAccountScreen() {
 
   function returnToEmailStep() {
     clearMessages();
+    setResends(0);
     setStep('email');
     setCode('');
     setNewPassword('');
@@ -97,15 +103,16 @@ export default function RecoverAccountScreen() {
       return;
     }
 
+    const resending = step === 'secure';
     clearMessages();
     setIsLoading(true);
     try {
       await beginExistingAccountPasswordRecovery(signIn, email);
-      enterSecureStep();
+      enterSecureStep(resending);
     } catch (error: unknown) {
       if (isUnknownRecoveryAccountError(error)) {
         // Keep account existence private. The next screen is intentionally identical.
-        enterSecureStep();
+        enterSecureStep(resending);
       } else {
         setErrorMessage(clerkErrorMessage(
           error,
@@ -191,7 +198,7 @@ export default function RecoverAccountScreen() {
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <ScrollView contentInsetAdjustmentBehavior="automatic"
+        <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.content,
             { paddingTop: 16, paddingBottom: insets.bottom + spacing.xl },
@@ -211,32 +218,6 @@ export default function RecoverAccountScreen() {
                 : 'Enter the code from your email and create a password for reliable access from now on.'}
             </Text>
           </RNView>
-
-          {statusMessage && (
-            <RNView
-              style={[styles.statusBanner, {
-                backgroundColor: `${colors.success}15`,
-                borderColor: colors.success,
-              }]}
-              accessibilityLiveRegion="polite"
-            >
-              <Ionicons name="mail-unread-outline" size={20} color={colors.success} />
-              <Text style={[styles.bannerText, { color: colors.success }]}>{statusMessage}</Text>
-            </RNView>
-          )}
-
-          {errorMessage && (
-            <RNView
-              style={[styles.statusBanner, {
-                backgroundColor: `${colors.error}15`,
-                borderColor: colors.error,
-              }]}
-              accessibilityRole="alert"
-            >
-              <Ionicons name="alert-circle-outline" size={20} color={colors.error} />
-              <Text style={[styles.bannerText, { color: colors.error }]}>{errorMessage}</Text>
-            </RNView>
-          )}
 
           <RNView style={styles.form}>
             {step === 'email' ? (
@@ -262,6 +243,20 @@ export default function RecoverAccountScreen() {
                   loading={isLoading}
                   size="lg"
                 />
+                {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07). */}
+                {errorMessage && (
+                  <RNView ref={reveal.messageRef}
+                    style={[styles.statusBanner, {
+                      backgroundColor: `${colors.error}15`,
+                      borderColor: colors.error,
+                      marginBottom: 0,
+                    }]}
+                    accessibilityRole="alert"
+                  >
+                    <Ionicons name="alert-circle-outline" size={20} color={colors.error} />
+                    <Text style={[styles.bannerText, { color: colors.error }]}>{errorMessage}</Text>
+                  </RNView>
+                )}
               </>
             ) : (
               <>
@@ -363,6 +358,37 @@ export default function RecoverAccountScreen() {
                   disabled={isLoading || resendSeconds > 0}
                   variant="ghost"
                 />
+                {/* After every button in this step, so "sent" and error messages never move one (UI-07). */}
+                {(statusMessage || errorMessage) && (
+                  <RNView ref={reveal.messageRef} style={{ gap: spacing.sm }}>
+                    {statusMessage && (
+                      <RNView
+                        style={[styles.statusBanner, {
+                          backgroundColor: `${colors.success}15`,
+                          borderColor: colors.success,
+                          marginBottom: 0,
+                        }]}
+                        accessibilityLiveRegion="polite"
+                      >
+                        <Ionicons name="mail-unread-outline" size={20} color={colors.success} />
+                        <Text style={[styles.bannerText, { color: colors.success }]}>{statusMessage}</Text>
+                      </RNView>
+                    )}
+                    {errorMessage && (
+                      <RNView
+                        style={[styles.statusBanner, {
+                          backgroundColor: `${colors.error}15`,
+                          borderColor: colors.error,
+                          marginBottom: 0,
+                        }]}
+                        accessibilityRole="alert"
+                      >
+                        <Ionicons name="alert-circle-outline" size={20} color={colors.error} />
+                        <Text style={[styles.bannerText, { color: colors.error }]}>{errorMessage}</Text>
+                      </RNView>
+                    )}
+                  </RNView>
+                )}
               </>
             )}
           </RNView>

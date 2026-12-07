@@ -308,6 +308,28 @@ describe('CookModeScreen', () => {
     await act(async () => r.unmount());
   });
 
+  it('keeps Back and Next pinned when an alert problem appears after a timer starts (UI-07)', async () => {
+    mocks.alertFailure = true;
+    const r = await renderOnTimedStep();
+    const order = buttons(r).map((node) => node.props.accessibilityLabel);
+    // The alert row sits above the navigation, so the bottom-pinned Back and Next never move up.
+    expect(order.indexOf('Retry alert')).toBeGreaterThan(-1);
+    expect(order.indexOf('Retry alert')).toBeLessThan(order.indexOf('Previous step'));
+    expect(order.indexOf('Retry alert')).toBeLessThan(order.indexOf('Next step'));
+    await act(async () => r.unmount());
+  });
+
+  it('reserves room for all five step dots from the first step (UI-07)', async () => {
+    const r = await renderScreen();
+    const dots = () => r.root.findAll((node) => (node.type as unknown) === 'NativeView' && [node.props.style].flat(3).some((style: any) => style?.gap === 4 && style?.marginHorizontal === 12));
+    const width = () => Object.assign({}, ...[dots()[0].props.style].flat(3)).width;
+    expect(width()).toBe(72);
+    await act(async () => buttonByLabel(r, 'Next step').props.onPress());
+    await act(async () => buttonByLabel(r, 'Next step').props.onPress());
+    expect(width()).toBe(72);
+    await act(async () => r.unmount());
+  });
+
   it('keeps the scaled serving context when returning from the floating timer session', async () => {
     mocks.params = { id: 'recipe-1', scaleFactor: '2', servings: '8' };
     let renderer = await renderScreen();

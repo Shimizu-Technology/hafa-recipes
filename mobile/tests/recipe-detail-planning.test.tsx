@@ -283,3 +283,22 @@ it('copies ingredients and steps from recipe detail and keeps detail text select
     expect(selectableTexts).toContain('Cook');
   } finally { await act(async () => root.unmount()); }
 });
+
+it('keeps the servings stepper the same shape before and after the first change (UI-07)', async () => {
+  const stepper = (root: ReturnType<typeof createRoot>) => root.container.queryAll(node => node.type === 'TouchableOpacity' &&
+    ['Decrease servings', 'Increase servings', 'Reset to original servings'].includes(node.props.accessibilityLabel));
+  m.servings = 4; m.scaled = 4;
+  const root = createRoot();
+  try {
+    await act(async () => root.render(<RecipeDetailScreen />));
+    const scale = root.container.queryAll(node => node.type === 'Pressable' && node.props.accessibilityLabel === 'Scale')[0];
+    await act(async () => scale.props.onPress());
+    // Reset already holds its slot, so + stays put when the first tap scales the recipe.
+    expect(stepper(root).map(node => node.props.accessibilityLabel)).toEqual(['Decrease servings', 'Increase servings', 'Reset to original servings']);
+    expect(stepper(root)[2].props.disabled).toBe(true);
+    m.scaled = 5;
+    await act(async () => root.render(<RecipeDetailScreen />));
+    expect(stepper(root).map(node => node.props.accessibilityLabel)).toEqual(['Decrease servings', 'Increase servings', 'Reset to original servings']);
+    expect(stepper(root)[2].props.disabled).toBe(false);
+  } finally { await act(async () => root.unmount()); m.servings = null; m.scaled = 1; }
+});

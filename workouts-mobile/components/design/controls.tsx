@@ -93,8 +93,9 @@ export function Button({
   // action such as "Start saving workouts" stays ink.
   const start = icon === "play";
   const colors = start && kind === "primary" ? { bg: c.accent, fg: c.onAccent, border: undefined } : buttonColors(c, kind, surface);
+  // Disabled reads as disabled (muted text, 5.3:1 light, 7.4:1 dark on sunken); busy keeps full text beside its spinner.
   const { bg, fg, border } = disabled || busy
-    ? { bg: c.sunken, fg: c.text, border: c.border } : colors;
+    ? { bg: c.sunken, fg: busy ? c.text : c.muted, border: c.border } : colors;
   const inactive = disabled || busy;
   const press = usePressScale(inactive);
   const AnimatedPressable = animatedPressableComponent();
@@ -122,8 +123,9 @@ export function Button({
         paddingHorizontal: textLink || text ? 0 : BUTTON_PADDING,
         borderRadius: radii.md,
         backgroundColor: bg,
-        borderWidth: border ? 1 : 0,
-        borderColor: border,
+        // Always 1pt, transparent when there's no outline, so disabling a button never changes its size (UI-07).
+        borderWidth: 1,
+        borderColor: border ?? "transparent",
         opacity: press.opacity,
         transform: [{ scale: press.scale }],
         flexDirection: "row",
@@ -338,9 +340,12 @@ export function Chip({
       {!!trailingIcon && <Ionicons name={trailingIcon} size={15} color={fg} />}
     </>
   );
+  // A selected toggle chip shows a checkmark (16pt icon + 6pt gap). Unselected, it pads by the same 22pt split
+  // across both sides, so selecting it never grows the chip or pushes the ones after it (UI-07).
+  const checkSlot = !!onPress && role !== "button" && !icon && !selected ? 11 : 0;
   const style = {
     minHeight: onPress ? compactControl : 28,
-    paddingHorizontal: onPress ? 14 : 10,
+    paddingHorizontal: onPress ? 14 + checkSlot : 10,
     paddingVertical: onPress ? 6 : 4,
     borderRadius: radii.full,
     backgroundColor: bg,

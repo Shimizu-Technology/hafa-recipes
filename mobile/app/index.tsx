@@ -31,6 +31,7 @@ import { ShareIntentModule } from 'expo-share-intent';
 
 import { IconButton, Text, Input, Button, useColors } from '@/components/Themed';
 import ExtractionProgress from '@/components/ExtractionProgress';
+import { StableLabel } from '@/components/StableLabel';
 import { ImportSettingsPanel, ImportHelpPanel } from '@/components/ImportPanels';
 import RecipeChatModal from '@/components/RecipeChatModal';
 import { SignInBanner } from '@/components/SignInBanner';
@@ -990,7 +991,8 @@ function ExtractScreenContent() {
                 />
                 {completedRecipe.data?.is_public && <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={handleMakePrivate}
                   disabled={makePrivate.isPending} accessibilityRole="button" accessibilityLabel="Make this recipe private" accessibilityState={{ busy: makePrivate.isPending }}>
-                  <Text style={[styles.smallActionText, { color: colors.actionText }]}>{makePrivate.isPending ? 'Making private…' : 'Make private'}</Text>
+                  <StableLabel style={[styles.smallActionText, { color: colors.actionText }]} label={makePrivate.isPending ? 'Making private…' : 'Make private'}
+                    states={['Make private', 'Making private…']} />
                 </TouchableOpacity>}
                 <TouchableOpacity style={[styles.textAction, fontScale >= 1.3 && { flexWrap: 'wrap' }]} onPress={clearCompletedExtraction} accessibilityRole="button" accessibilityLabel="Dismiss saved import">
                   <Text style={[styles.smallActionText, { color: colors.textSecondary }]}>Dismiss</Text>

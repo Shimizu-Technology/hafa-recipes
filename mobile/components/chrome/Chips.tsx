@@ -29,7 +29,8 @@ export function Chip({ label, onPress, selected, icon, tone = 'default', accessi
   return <PressScale onPress={onPress} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} testID={testID}
     accessibilityState={selected === undefined ? undefined : { selected }}
     style={styles.target}>
-    <View style={[styles.chip, selected ? { backgroundColor: colors.ink } : { borderWidth: 1, borderColor: colors.border }]}>
+    {/* The border stays when selected (in the fill colour), so the chip keeps its width (UI-07). */}
+    <View style={[styles.chip, selected ? { backgroundColor: colors.ink, borderColor: colors.ink } : { borderColor: colors.border }]}>
       {tone === 'alert' && !selected && <View style={[styles.alertDot, { backgroundColor: colors.error }]} />}
       {icon && !(tone === 'alert' && !selected) && <Ionicons name={icon} size={16} color={selected ? color : colors.textSecondary} />}
       <Text style={[styles.label, { color }]}>{label}</Text>
@@ -48,7 +49,7 @@ export function ChipRow({ children, accessibilityLabel }: { children: React.Reac
 
 const styles = StyleSheet.create({
   target: { minHeight: MIN_TOUCH, justifyContent: 'center' },
-  chip: { minHeight: CHIP_HEIGHT, borderRadius: 10, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  chip: { minHeight: CHIP_HEIGHT, borderRadius: 10, borderWidth: 1, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
   label: { fontSize: 15, lineHeight: 20, fontWeight: '500' },
   rowWrap: { marginHorizontal: -layout.margin, marginTop: -touchInset(CHIP_HEIGHT), marginBottom: 12 - touchInset(CHIP_HEIGHT) },
   scroll: { flexGrow: 0 },

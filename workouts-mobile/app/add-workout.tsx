@@ -2,6 +2,7 @@ import * as Crypto from "expo-crypto";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { router } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
+import { View } from "react-native";
 import { Button, Card, Copy, Field, Notice, Screen } from "@/components/ui";
 import { useTraining } from "@/lib/context";
 import { createPrivateForm } from "@/lib/private-form";
@@ -10,6 +11,7 @@ import { blankManualDraft, restoreManualDraft, type ManualDraft } from "@/lib/ma
 import { WorkoutEditor } from "@/components/workout-editor";
 import { authoredWorkout } from "@/lib/api";
 import { workoutErrors } from "@/lib/library";
+import { useRevealMessage } from "@/lib/reveal-message";
 interface Command {
   key: string;
   generation: number;
@@ -52,6 +54,8 @@ export default function AddWorkout() {
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState<"save" | "reset">("save");
   const [error, setError] = useState("");
+  // Only a failure moves the page: a save under way (or a draft restored on opening) leaves it where she is.
+  const reveal = useRevealMessage(error);
   useEffect(() => {
     let active = true;
     setLoaded(false);
@@ -148,7 +152,7 @@ export default function AddWorkout() {
     }
   }
   return (
-    <Screen back title="New workout" subtitle="Write it once and use it again.">
+    <Screen back title="New workout" subtitle="Write it once and use it again." scrollRef={reveal.scrollRef} onScroll={reveal.onScroll}>
       <Notice>
         Your draft is private and saved on this device. Sets and reps can stay blank when you do not know them.
       </Notice>
@@ -229,11 +233,25 @@ export default function AddWorkout() {
           />
         </>
       )}
-      {!!error && <Notice error>{error}</Notice>}
-      {command && (
-        <Notice>
-          These workout details are saved on this device. Retry sends the same details to avoid a duplicate.
-        </Notice>
+      {/* Save comes before everything a save can add (errors, the device-draft notice, follow-up buttons), so
+          none of it pushes Save down; the keyboard lowers and the page scrolls just enough to show it (UI-07). */}
+      <Button
+        title={busy ? busyAction === "save" ? "Saving workout…" : "Starting another workout…" : command ? "Retry saving workout" : "Save to my library"}
+        busy={busy}
+        disabled={!loaded || resolved}
+        onPress={() => {
+          void save();
+        }}
+      />
+      {(!!error || !!command) && (
+        <View ref={reveal.messageRef} style={{ gap: 12 }}>
+          {!!error && <Notice error>{error}</Notice>}
+          {command && (
+            <Notice>
+              These workout details are saved on this device. Retry sends the same details to avoid a duplicate.
+            </Notice>
+          )}
+        </View>
       )}
       {savedId && (
         <Button
@@ -285,14 +303,6 @@ export default function AddWorkout() {
           <Button title="Keep this draft" secondary disabled={busy} onPress={() => setAbandon(false)} />
         </Card>
       )}
-      <Button
-        title={busy ? busyAction === "save" ? "Saving workout…" : "Starting another workout…" : command ? "Retry saving workout" : "Save to my library"}
-        busy={busy}
-        disabled={!loaded || resolved}
-        onPress={() => {
-          void save();
-        }}
-      />
     </Screen>
   );
 }

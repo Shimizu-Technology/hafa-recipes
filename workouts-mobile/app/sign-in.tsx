@@ -18,6 +18,7 @@ import { callbackUrl, socialSignIn } from "@/lib/social";
 import { configuration } from "@/lib/config";
 import { signupSetup } from "@/lib/signup-setup";
 import { nativeAppleSignIn } from "@/lib/native-apple-sign-in";
+import { useRevealMessage } from "@/lib/reveal-message";
 WebBrowser.maybeCompleteAuthSession();
 type Mode = "signin" | "signup" | "recover";
 export default function SignIn() {
@@ -35,6 +36,9 @@ export default function SignIn() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  // Where the last action came from: an Apple/Google error shows under those buttons, a form one after the buttons.
+  const [source, setSource] = useState<"oauth" | "form">("form");
+  const reveal = useRevealMessage(source === "form" ? error || message : null);
   const [sendUntil, setSendUntil] = useState(0);
   const [clock, setClock] = useState(Date.now);
   const sendGate = useRef(createSendGate());
@@ -128,6 +132,7 @@ export default function SignIn() {
     setPassword(reset.password);
   }
   async function submit() {
+    setSource("form");
     if (!isLoaded || !signIn || (mode === "signup" && !signupLoaded)) return;
     if (!verification && (!email.trim() || (mode !== "recover" && !password))) {
       setError("Enter your email and password.");
@@ -169,6 +174,7 @@ export default function SignIn() {
     });
   }
   async function resend() {
+    setSource("form");
     if (!verification || verification === "totp" || guard.current) return;
     if (!reserveSend()) return;
     setCode("");
@@ -178,6 +184,7 @@ export default function SignIn() {
     });
   }
   async function provider(strategy: "oauth_google" | "oauth_apple") {
+    setSource("oauth");
     if (!signIn) {setError("Sign-in is still loading. Try again in a moment.");return;}
     await run(async () => {
       if (mode === "signup") {
@@ -199,6 +206,8 @@ export default function SignIn() {
   }
   return (
     <Screen
+      scrollRef={reveal.scrollRef}
+      onScroll={reveal.onScroll}
       title={mode === "signup" ? "Create your account" : mode === "recover" ? "Recover your account" : "Sign in"}
     >
       <Card tone="hero">
@@ -245,6 +254,8 @@ export default function SignIn() {
             }}
             busy={busy}
           />
+          {/* Right under the buttons that were tapped, so it's on screen and they stay put (UI-07). */}
+          {source === "oauth" && !!error && <Notice error>{error}</Notice>}
           <Copy kind="small" tone="muted" align="center">
             or use your email
           </Copy>
@@ -316,8 +327,6 @@ export default function SignIn() {
           <Button title="Back to sign-in" variant="ghost" disabled={busy} onPress={() => switchMode("signin")} />
         </>
       )}
-      {!!message && <Notice>{message}</Notice>}
-      {!!error && <Notice error>{error}</Notice>}
       <Button
         title={
           verification
@@ -348,6 +357,14 @@ export default function SignIn() {
             <Button title="Recover my account" variant="ghost" onPress={() => switchMode("recover")} disabled={busy} />
           )}
         </>
+      )}
+      {/* After every button, so a failed submit or a resend never moves one; the keyboard lowers and the page
+          scrolls just enough to show it (UI-07). */}
+      {(!!message || (!!error && (source === "form" || !!verification || mode === "recover"))) && (
+        <View ref={reveal.messageRef} style={{ gap: 12 }}>
+          {!!message && <Notice>{message}</Notice>}
+          {!!error && (source === "form" || !!verification || mode === "recover") && <Notice error>{error}</Notice>}
+        </View>
       )}
       <Copy kind="small" tone="muted" align="center">
         Data stays separate unless you connect the apps. Deleting your Håfa account from any Håfa app deletes your data in all of them.

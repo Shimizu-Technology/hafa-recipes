@@ -379,8 +379,9 @@ export function Chip({ label, selected, onPress, size = 'md', accessibilityLabel
       style={[
         {
           backgroundColor: selected ? colors.ink : 'transparent',
-          borderWidth: selected ? 0 : 1,
-          borderColor: colors.border,
+          // Same border width and label weight in both states, so selecting a chip never nudges its neighbours (UI-07).
+          borderWidth: 1,
+          borderColor: selected ? colors.ink : colors.border,
           minHeight: onPress ? 44 : undefined,
           minWidth: onPress ? 44 : undefined,
           flexDirection: 'row',
@@ -400,7 +401,7 @@ export function Chip({ label, selected, onPress, size = 'md', accessibilityLabel
           flexShrink: 1,
           color: selected ? colors.onInk : colors.text,
           fontSize: size === 'sm' ? fontSize.xs : fontSize.sm,
-          fontWeight: selected ? '600' : '500',
+          fontWeight: '500',
           lineHeight: size === 'sm' ? 13 : 18,
           textAlign: 'center',
           includeFontPadding: false,

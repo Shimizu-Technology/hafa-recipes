@@ -31,6 +31,7 @@ import {
   signInWithBrowserProvider,
 } from '@/lib/socialAuthentication';
 import { authBackAccessibilityLabel, leaveAuthScreen } from '@/lib/authNavigation';
+import { useRevealMessage } from '@/hooks/useRevealMessage';
 import { supportedCodeFactors, secondFactorLabel, type CodeFactor } from '@/lib/signInVerification';
 
 // Required for OAuth to work properly (for Apple Sign-In)
@@ -52,6 +53,9 @@ export default function SignInScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Apple and Google failures show under their own buttons, where the tap happened.
+  const [oauthError, setOauthError] = useState<string | null>(null);
+  const reveal = useRevealMessage(errorMessage);
 
   const [verification, setVerification] = useState<{
     factors: CodeFactor[];
@@ -121,12 +125,12 @@ export default function SignInScreen() {
   };
 
   // Clear error when user starts typing
-  const clearError = () => setErrorMessage(null);
+  const clearError = () => { setErrorMessage(null); setOauthError(null); };
 
   // Email/password sign in
   const handleEmailSignIn = async () => {
     if (!isLoaded || busyRef.current) return;
-    setErrorMessage(null);
+    clearError();
 
     if (!email.trim() || !password.trim()) {
       setErrorMessage('Please enter your email and password.');
@@ -184,7 +188,7 @@ export default function SignInScreen() {
   // iOS uses Apple's native credential. Neither path is allowed to create an account.
   const handleAppleSignIn = useCallback(async () => {
     if (!isLoaded) return;
-    setErrorMessage(null);
+    clearError();
 
     setIsLoading(true);
     try {
@@ -205,13 +209,13 @@ export default function SignInScreen() {
         await setActive({ session: result.sessionId });
         if (shouldNavigateAfterSessionActivation(CLERK_ENVIRONMENT)) router.replace(postSignInRoute(entry));
       } else if (result.status === 'account_not_found') {
-        setErrorMessage('This Apple account is not connected to an existing library. Restore your library by email below, then connect Apple from inside Håfa.');
+        setOauthError('This Apple account is not connected to an existing library. Restore your library by email below, then connect Apple from inside Håfa.');
       } else if (result.status === 'incomplete') {
-        setErrorMessage('Could not finish signing in with Apple. Please try again.');
+        setOauthError('Could not finish signing in with Apple. Please try again.');
       }
     } catch (error: unknown) {
       if (!isCancelledAppleSignIn(error)) {
-        setErrorMessage(clerkErrorMessage(error, 'Could not sign in with Apple. Please try again.'));
+        setOauthError(clerkErrorMessage(error, 'Could not sign in with Apple. Please try again.'));
       }
     } finally {
       setIsLoading(false);
@@ -222,7 +226,7 @@ export default function SignInScreen() {
   // NOTE: Native Google Sign-In was causing crashes, using web flow for stability
   const handleGoogleSignIn = useCallback(async () => {
     if (!isLoaded) return;
-    setErrorMessage(null);
+    clearError();
 
     setIsLoading(true);
     try {
@@ -236,12 +240,12 @@ export default function SignInScreen() {
         await setActive({ session: result.sessionId });
         if (shouldNavigateAfterSessionActivation(CLERK_ENVIRONMENT)) router.replace(postSignInRoute(entry));
       } else if (result.status === 'account_not_found') {
-        setErrorMessage('This Google account is not connected to an existing library. Restore your library by email below, then connect Google from inside Håfa.');
+        setOauthError('This Google account is not connected to an existing library. Restore your library by email below, then connect Google from inside Håfa.');
       } else if (result.status === 'incomplete') {
-        setErrorMessage('Could not finish signing in with Google. Please try again.');
+        setOauthError('Could not finish signing in with Google. Please try again.');
       }
     } catch (error: unknown) {
-      setErrorMessage(clerkErrorMessage(error, 'Could not sign in with Google. Please try again.'));
+      setOauthError(clerkErrorMessage(error, 'Could not sign in with Google. Please try again.'));
     } finally {
       setIsLoading(false);
     }
@@ -265,7 +269,7 @@ export default function SignInScreen() {
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <ScrollView contentInsetAdjustmentBehavior="automatic"
+        <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.scrollContent,
             { paddingTop: 16, paddingBottom: insets.bottom + spacing.xl }
@@ -316,6 +320,14 @@ export default function SignInScreen() {
               </Text>
             </TouchableOpacity>
           </RNView>
+          {/* Right under the buttons that were tapped, so it's on screen and they stay put (UI-07). */}
+          {oauthError && (
+            <RNView testID="oauth-error" style={[styles.errorBanner, styles.oauthError, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
+              accessibilityRole="alert">
+              <Ionicons name="alert-circle" size={20} color={colors.error} />
+              <Text style={[styles.errorText, { color: colors.error }]}>{oauthError}</Text>
+            </RNView>
+          )}
 
           {/* Divider */}
           <RNView style={styles.dividerContainer}>
@@ -325,17 +337,6 @@ export default function SignInScreen() {
           </RNView>
 
           </>}
-
-          {/* Error Banner */}
-          {errorMessage && (
-            <RNView
-              style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
-              accessibilityRole="alert"
-            >
-              <Ionicons name="alert-circle" size={20} color={colors.error} />
-              <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
-            </RNView>
-          )}
 
           {verification ? (
             <RNView style={styles.form}>
@@ -388,6 +389,16 @@ export default function SignInScreen() {
                   variant="outline"
                 />
               ))}
+              {/* After every code action, so a failed Verify or Send never moves a button (UI-07). */}
+              {errorMessage && (
+                <RNView ref={reveal.messageRef}
+                  style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
+                  accessibilityRole="alert"
+                >
+                  <Ionicons name="alert-circle" size={20} color={colors.error} />
+                  <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
+                </RNView>
+              )}
             </RNView>
           ) : <>
           {/* Email Form */}
@@ -450,6 +461,17 @@ export default function SignInScreen() {
               loading={isLoading}
               size="lg"
             />
+            {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07).
+                After a failure the keyboard lowers and the page scrolls just enough to show it. */}
+            {errorMessage && (
+              <RNView ref={reveal.messageRef}
+                style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
+                accessibilityRole="alert"
+              >
+                <Ionicons name="alert-circle" size={20} color={colors.error} />
+                <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
+              </RNView>
+            )}
 
             <Link href={'/(auth)/recover-account' as any} asChild>
               <TouchableOpacity
@@ -574,6 +596,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     fontSize: fontSize.sm,
   },
+  oauthError: { marginBottom: spacing.lg },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -581,7 +604,6 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     borderRadius: radius.md,
     borderWidth: 0,
-    marginBottom: spacing.lg,
   },
   errorText: {
     flex: 1,

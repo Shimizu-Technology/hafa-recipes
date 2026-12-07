@@ -23,8 +23,11 @@ function host(name: string) {
     React.createElement(name, props, props.children as React.ReactNode);
 }
 
+const keyboard = vi.hoisted(() => ({ isVisible: vi.fn(() => false), dismiss: vi.fn(), addListener: vi.fn(() => ({ remove: vi.fn() })) }));
 vi.mock('react-native', () => ({
   Alert: { alert: vi.fn() },
+  Keyboard: keyboard,
+  useWindowDimensions: () => ({ width: 375, height: 667, fontScale: 1 }),
   KeyboardAvoidingView: host('KeyboardAvoidingView'),
   Linking: { openURL: vi.fn() },
   Platform: { OS: 'ios' },
@@ -237,6 +240,24 @@ describe('authentication recovery Back controls', () => {
     } finally {
       await act(async () => renderer.unmount());
     }
+  });
+
+  it('shows the code-sent and error messages after Send another code, so no button moves (UI-07)', async () => {
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(RecoverAccountScreen)));
+      const emailInput = renderer.container.queryAll((instance) => instance.type === 'Input' && instance.props.placeholder === 'you@example.com')[0];
+      await act(async () => emailInput.props.onChangeText('first@example.com'));
+      await act(async () => renderer.container.queryAll((instance) => instance.type === 'Button' && instance.props.title === 'Continue securely')[0].props.onPress());
+      const order = () => renderer.container.queryAll((instance) => instance.type === 'Button' ||
+        (instance.type === 'NativeView' && (instance.props.accessibilityLiveRegion === 'polite' || instance.props.accessibilityRole === 'alert')))
+        .map((instance) => instance.type === 'Button' ? String(instance.props.title) : instance.props.accessibilityRole === 'alert' ? 'error' : 'sent');
+      expect(order().slice(-2)).toEqual([expect.stringMatching(/^Send another code/), 'sent']);
+      authMocks.beginRecovery.mockRejectedValueOnce(new Error('offline'));
+      authMocks.isUnknownAccount.mockReturnValue(false);
+      await act(async () => renderer.container.queryAll((instance) => instance.type === 'Button' && String(instance.props.title).startsWith('Send another code'))[0].props.onPress());
+      expect(order().slice(-2)).toEqual([expect.stringMatching(/^Send another code/), 'error']);
+    } finally { await act(async () => renderer.unmount()); }
   });
 
   it('discards verification and password input before changing the recovery email', async () => {

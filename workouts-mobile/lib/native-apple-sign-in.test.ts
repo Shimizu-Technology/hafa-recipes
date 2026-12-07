@@ -28,8 +28,10 @@ vi.mock("@clerk/expo", () => ({ useSSO: () => ({ startSSOFlow: fixture.sso }) })
 vi.mock("./signup-setup", () => ({ signupSetup: { begin: fixture.begin } }));
 vi.mock("./config", () => ({ configuration: { clerkEnvironment: "production" } }));
 vi.mock("expo-web-browser", () => ({ maybeCompleteAuthSession: vi.fn(), openAuthSessionAsync: vi.fn() }));
+const keyboard = vi.hoisted(() => ({ isVisible: vi.fn(() => false), dismiss: vi.fn(), addListener: vi.fn(() => ({ remove: vi.fn() })) }));
 vi.mock("react-native", () => ({
-  View: "View", Platform: { OS: "ios" }, useColorScheme: () => "light",
+  View: "View", Platform: { OS: "ios" }, useColorScheme: () => "light", Keyboard: keyboard,
+  useWindowDimensions: () => ({ width: 375, height: 667, fontScale: 1 }),
   AppState: { addEventListener: () => ({ remove() {} }) },
 }));
 vi.mock("@/components/ui", () => ({
@@ -210,4 +212,33 @@ it("creating an account asks no age question", async () => {
   expect(fixture.prepare).toHaveBeenCalledExactlyOnceWith({ strategy: "email_code" });
   expect(field("Verification code")).toBeDefined();
   expect(errors()).toHaveLength(0);
+});
+
+/** Errors and the main controls in render order: the Apple button, Fields, the submit Button and error Notices. */
+function layout() {
+  const type = (node: { type: unknown }) => String(node.type);
+  return renderer!.root.findAll((node) => typeof node.type === "string" && (
+    type(node) === "AppleAuthenticationButton" || type(node) === "Field" || (type(node) === "Notice" && node.props.error) ||
+    (type(node) === "Button" && ["Sign in", "Create a new account", "Recover my account"].includes(node.props.title))))
+    .map((node) => type(node) === "Button" ? node.props.title : type(node) === "Notice" ? "error" : type(node) === "Field" ? "field" : "apple");
+}
+
+it("shows an Apple failure right under the Apple button, above the email form (UI-07)", async () => {
+  fixture.authorize.mockResolvedValue({ identityToken: null });
+  await act(async () => { renderer = create(createElement(SignIn)); });
+  await pressApple();
+  expect(layout().slice(0, 3)).toEqual(["apple", "error", "field"]);
+});
+
+it("shows a failed email sign-in after every button and lowers the keyboard to reveal it (UI-07)", async () => {
+  fixture.create.mockRejectedValue({ errors: [{ code: "form_password_incorrect" }] });
+  keyboard.isVisible.mockReturnValue(true);
+  try {
+    await act(async () => { renderer = create(createElement(SignIn)); });
+    await act(async () => field("Email").props.onChange("person@example.test"));
+    await act(async () => field("Password").props.onChange("wrong"));
+    await act(async () => { field("Password").props.onSubmit(); });
+    expect(layout().slice(-4)).toEqual(["Sign in", "Create a new account", "Recover my account", "error"]);
+    expect(keyboard.dismiss).toHaveBeenCalled();
+  } finally { keyboard.isVisible.mockReturnValue(false); }
 });

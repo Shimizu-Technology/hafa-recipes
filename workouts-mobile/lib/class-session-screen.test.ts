@@ -90,6 +90,15 @@ describe("interval round controls", () => {
     expect(control("Round 2 done")!.props.disabled).toBe(false);
   });
 
+  it("reserves no Undo for a part that can never undo, so Pause keeps the whole row (UI-07)", async () => {
+    await start();
+    await s.classAct(skipPart, 0);
+    await s.classAct(startPart, 0);
+    await render(30_000);
+    expect(control("Pause")).toBeDefined();
+    expect(control("Undo")).toBeUndefined();
+  });
+
   it("shows the store's stale-tap error and leaves the new round unlogged", async () => {
     await start();
     await render(6 * min - 1);
@@ -159,6 +168,21 @@ describe("class runner (Nov 17)", () => {
     expect(control("400 m Run: Treadmill")).toBeDefined();
     expect(control("+1 round")).toBeDefined();
     expect(control("Undo")).toBeDefined();
+  });
+  it("keeps Undo beside Pause before the first round, so the first +1 round doesn't resize the row (UI-07)", async () => {
+    await s.classAct(startPart, 0);
+    await render(5 * min);
+    expect(control("Undo")!.props.disabled).toBe(true);
+    expect(control("Undo")!.props.accessibilityHint).toBe("Nothing to undo yet");
+    expect(control("Pause")).toBeDefined();
+    control("Buy-in done")!.props.onPress(); await apply(); await render(now);
+    expect(control("Undo")!.props.disabled).toBe(false);
+  });
+  it("keeps Undo beside Skip set before the first set (UI-07)", async () => {
+    for (let i = 0; i < 3; i++) await s.classAct(skipPart, 0);
+    await render(1000);
+    expect(control("Skip set")).toBeDefined();
+    expect(control("Undo")!.props.disabled).toBe(true);
   });
   it("rests 3:00 between A and B with ±15 s and Start B now, announcing the cap", async () => {
     await s.classAct(startPart, 0);

@@ -108,7 +108,18 @@ it("keeps disabled button text readable and explains a material blocker", () => 
   expect(press.props.style.opacity.value).toBe(1);
   expect(press.props.accessibilityHint).toBe("Resume to log this set.");
   expect(view!.root.findAllByType("Copy" as never).map(item => item.props.children)).toContain("Resume to log this set.");
-  expect(view!.root.findAllByType("Copy" as never)[0].props.color).toBe(light.text);
+  // Muted reads as disabled and still clears 4.5:1 on the sunken fill.
+  expect(view!.root.findAllByType("Copy" as never)[0].props.color).toBe(light.muted);
+});
+
+it("keeps a 1pt border enabled and disabled, so disabling a button never changes its height (UI-07)", () => {
+  const border = (disabled: boolean) => {
+    act(() => { view = create(createElement(Button, { title: "Undo", variant: "secondary", disabled, onPress() {} })); });
+    const style = view!.root.findByType("Pressable" as never).props.style;
+    return style.borderWidth;
+  };
+  expect(border(false)).toBe(1);
+  expect(border(true)).toBe(1);
 });
 
 it("keeps coral for workout starts (play icon) and ink for setup calls to action", () => {
@@ -208,6 +219,18 @@ it("exposes independent chips as checked controls in native and browser accessib
   expect(chip.props.accessibilityState.checked).toBe(true);
   expect(chip.props["aria-checked"]).toBe(true);
   expect(chip.props["aria-pressed"]).toBeUndefined();
+});
+
+it("keeps a toggle chip the same width when it is checked (UI-07)", () => {
+  const width = (selected: boolean, icon?: string) => {
+    act(() => { view = create(createElement(Chip, { label: "Dumbbell", selected, icon: icon as never, onPress() {} })); });
+    const chip = view!.root.findByType("Pressable" as never);
+    const icons = chip.findAllByType("Icon" as never).length;
+    // Label width is the same in both states; compare padding plus the 16pt icon and 6pt gap for each icon shown.
+    return chip.props.style[0].paddingHorizontal * 2 + icons * (16 + 6);
+  };
+  expect(width(true)).toBe(width(false));
+  expect(width(true, "barbell-outline")).toBe(width(false, "barbell-outline"));
 });
 
 it("photo cards keep one credit line and a separate accessible save action", () => {
