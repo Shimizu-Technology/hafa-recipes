@@ -3466,3 +3466,55 @@ describe("the care widgets' hooks", () => {
     expect(care.order).toEqual(["clear", "clerk sign-out"]);
   });
 });
+
+describe("a family made while a pass is in flight never wipes a dismissed alert (#979 round 16)", () => {
+  const child = { id: "baby", name: "Mia", revision: 1, due_date: "2026-11-20", space_id: "p" },
+    personal = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 },
+    only = { ...bootstrap, active: true, personal_space_id: "p", spaces: [personal], children: [child] },
+    both = { ...bootstrap, active: true, personal_space_id: "p", spaces: [personal, family], children: [{ ...child, space_id: "f", revision: 2 }] },
+    contraction = (k: number, space: string, revision: number): BabyRecord => ({ ...optimisticRecord({ id: `c${k}`, kind: "contraction", title: "Contraction", body: "", child_id: "baby",
+      occurred_at: new Date(Date.parse("2026-11-04T12:00:00.000Z") - k * 300_000).toISOString(), data: { end_at: new Date(Date.parse("2026-11-04T12:00:00.000Z") - k * 300_000 + 60_000).toISOString() } }), revision, space_id: space }),
+    alert = { at: "2026-11-04T12:00:00.000Z", anchorId: "c0", rule: { apart_min: 5, long_min: 1, hours: 1 }, dismissed: true, notice: "2026-11-04T12:00:00.000Z", author: "" },
+    leaf = (id: string, cursor: number, items: any[], generation = 1) => ({ id, generation, access_version: 1, cursor, has_more: false, reset: false, items }),
+    moved = (fresh: BabyRecord[] = []) => ({ cursor: { p: 20, f: 14 }, has_more: false, removed_space_ids: [], spaces: [
+      leaf("p", 20, [{ id: "baby", seq: 6, removed: true }, ...Array.from({ length: 13 }, (_, k) => ({ id: `c${k}`, seq: 7 + k, removed: true })), ...fresh.map((r, k) => ({ ...r, seq: 30 + k, entity: "record" }))]),
+      leaf("f", 14, [{ ...both.children[0], seq: 1, entity: "child" }, ...Array.from({ length: 13 }, (_, k) => ({ ...contraction(k, "f", 2), seq: 2 + k, entity: "record" }))], 2)] });
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap: only, records: Array.from({ length: 13 }, (_, k) => contraction(k, "p", 1)), laborAlerts: { baby: alert }, changes: { cursor: { p: 5 }, access: { p: 1 } } } as unknown as DeviceState;
+  });
+  it("reads the bootstrap again when an answer names a family it doesn't list, so the move is taken in whole and the alert is kept", async () => {
+    let made = false;
+    mock.api = { ...mock.api, bootstrap: vi.fn(async () => (made ? both : only)), changes: vi.fn(async () => { const first = !made; made = true; const answer = moved(); return first ? answer : { ...answer, spaces: [leaf("p", 20, []), answer.spaces[1]] }; }) };
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.state.laborAlerts?.baby).toEqual(alert);
+    expect(baby.state.bootstrap?.children.map((c) => c.space_id)).toEqual(["f"]);
+    expect(baby.state.records.filter((r) => r.kind === "contraction").map((r) => r.space_id)).toEqual(Array(13).fill("f"));
+    expect(baby.state.changes?.cursor).toMatchObject({ p: 20, f: 14 });
+  });
+  it("holds in ONE pass too: two queued taps the API says were removed each pull changes, and a third pull follows, with no bootstrap listing the family in between", async () => {
+    const tap = (id: string, record_id: string) => ({ id, generation: 1, type: "session_action" as const, record_id, action: { id, action: "tap" as const, at: "2026-11-04T12:10:00.000Z" } });
+    mock.saved = { ...mock.saved!, outbox: [tap("t1", "c3"), tap("t2", "c4")] } as DeviceState;
+    mock.api = { ...mock.api, bootstrap: vi.fn(async () => only), changes: vi.fn(async () => moved()),
+      sessionAction: vi.fn(async () => { throw new ApiError("Not found", 404); }), record: vi.fn(async () => { throw new ApiError("Not found", 404); }) };
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(mock.api.changes.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(baby.state.laborAlerts?.baby).toEqual(alert);
+    expect(baby.state.bootstrap?.children.map((c) => c.space_id)).toEqual(["p"]);
+  });
+  it("never takes in a family the bootstrap never lists, however many pulls a pass makes, and the known family keeps syncing", async () => {
+    const fresh = { ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:05:00.000Z", data: { type: "wet" } }), revision: 1, space_id: "p" };
+    mock.api = { ...mock.api, bootstrap: vi.fn(async () => only), changes: vi.fn(async () => moved([fresh])) };
+    await mount();
+    for (let n = 0; n < 5; n++) await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.state.laborAlerts?.baby).toEqual(alert);
+    expect(baby.state.bootstrap?.children.map((c) => c.space_id)).toEqual(["p"]);
+    expect(baby.state.records.filter((r) => r.kind === "contraction").map((r) => r.space_id)).toEqual(Array(13).fill("p"));
+    // The known family's rows arrive, and its cursor moves; the unlisted one's never does.
+    expect(baby.state.records.map((r) => r.id)).toContain("diaper");
+    expect(baby.state.changes?.cursor.f).toBeUndefined();
+    expect(baby.state.changes?.access.f).toBeUndefined();
+  });
+});

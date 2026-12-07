@@ -224,8 +224,6 @@ export function BabyProvider({ children }: PropsWithChildren) {
     reportAgain = useRef(false),
     lastReport = useRef(""),
     rerun = useRef(false),
-    // Answers held back for naming a family the bootstrap doesn't list yet, in a row (`applyChanges`): after two, one that never turns up is taken in anyway.
-    unknownSpaceAnswers = useRef(0),
     /** A pass asked for while leaving the app found one running: its rerun runs in the background too, once. */
     rerunLeaving = useRef(false),
     onlineRef = useRef(true),
@@ -481,6 +479,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
   /** What other phones did. A failure is quiet: everything here stays as it is and the next pass asks from the same place. */
   async function pullChanges() {
     const lease = api.lease();
+    // Whether the bootstrap was read again in this pull because an answer named a family it doesn't list.
+    let askedBootstrap = false;
     try {
       for (let page = 0; page < changePagesPerPass; page++) {
         // A long first snapshot doesn't carry on once she's left, or under another account.
@@ -488,13 +488,19 @@ export function BabyProvider({ children }: PropsWithChildren) {
         const held = ref.current.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
         let result: ReturnType<typeof applyChanges> | undefined;
         await commit((s) => {
-          result = applyChanges(s, answer, Crypto.randomUUID, { allowUnknownSpaces: unknownSpaceAnswers.current >= 2 });
+          result = applyChanges(s, answer, Crypto.randomUUID);
           // A bootstrap sent before this removal can't bring the family back.
-          if (answer.removed_space_ids.length) api.fenceBootstraps?.();
+          if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
           return result.state;
         }, lease);
-        unknownSpaceAnswers.current = result?.unknown ? unknownSpaceAnswers.current + 1 : 0;
         if (result?.changed && current()) setChangeTick((tick) => tick + 1);
+        // The answer named a family this phone's bootstrap doesn't list (one just made or joined, mid-pass): its page was left alone (`applyChanges`). Read the bootstrap again, once
+        // here, and ask again; if it still doesn't list it, that family waits (never taken in unlisted) and the known ones carry on, the next timed pass trying again.
+        if (result?.unknown && !askedBootstrap) {
+          askedBootstrap = true;
+          if (!(await mergeBootstrap(await api.bootstrap()))) return;
+          continue;
+        }
         // An answer that says there's more without moving on would only ask the same thing forever.
         // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.
         if (!result?.more || sameChanges(ref.current.changes, held)) return;

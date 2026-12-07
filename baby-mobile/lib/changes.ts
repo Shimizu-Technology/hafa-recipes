@@ -42,17 +42,18 @@ export const removedFrom = (state: Pick<DeviceState, "removed">, space: string |
  * from one space and new in another, in either order. Queued changes and drafts are never touched: a removal can be a
  * move, so it settles nothing. A delete waiting on "Still delete?" is only marked for the sync loop to read the row again.
  */
-export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: () => string, options?: { allowUnknownSpaces?: boolean }): { state: DeviceState; changed: boolean; more: boolean; unknown?: string[] } {
-  // A page for a family this phone's bootstrap doesn't list yet (one just made or joined, whose bootstrap is still on its way) isn't taken in, nor is any other page of the answer, and no
-  // cursor moves: the baby's move out of one space and into that one would otherwise be seen half way, and sanitizing would drop the baby and its alert as if it were lost. The next
-  // pass, with a bootstrap that knows the family, asks again from the same place. `allowUnknownSpaces` is the way out if one never turns up, so it can't hold sync still.
-  if (!options?.allowUnknownSpaces && spacesLive(state.bootstrap)) {
-    const known = new Set(state.bootstrap!.spaces!.map((space) => space.id)), unknown = answer.spaces.filter((page) => !known.has(page.id)).map((page) => page.id);
-    if (unknown.length) return { state, changed: false, more: false, unknown };
-  }
+export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: () => string): { state: DeviceState; changed: boolean; more: boolean; unknown?: string[] } {
+  // Never takes in a space the bootstrap doesn't list. A page for a family this phone doesn't know yet (one just made or joined, whose bootstrap is still on its way) is skipped
+  // whole: its rows aren't taken in and its cursor and access don't move, so it's asked for again from the start once the bootstrap lists it, or never if it never does (nothing is read
+  // that can't be). The move-out half of a baby's move into it (the baby's or its rows' removal from the space it left) is skipped too, as is the removal of any baby this
+  // phone has while one is held back: the baby, its contractions and its alert stay where they were until the family is known, so sanitizing can't see the baby as lost.
+  // The known spaces carry on as usual.
+  const listed = spacesLive(state.bootstrap) ? new Set(state.bootstrap!.spaces!.map((space) => space.id)) : null,
+    held = listed ? answer.spaces.filter((page) => !listed.has(page.id)) : [], pages = held.length ? answer.spaces.filter((page) => listed!.has(page.id)) : answer.spaces,
+    arriving = new Set(held.flatMap((page) => page.items.map((item) => item.id)));
   const personal = state.bootstrap?.personal_space_id,
     cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [], resync = new Set(state.changes?.resync), moreSpaces = new Set(state.changes?.moreSpaces);
-  let next = state, changed = false, more = answer.has_more;
+  let next = state, changed = false, more = held.length ? pages.some((page) => page.has_more) : answer.has_more;
   for (const space of answer.removed_space_ids) {
     const left = withoutFamily(next, space, uuid);
     changed = true;
@@ -64,7 +65,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   }
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
-  for (const page of answer.spaces) {
+  for (const page of pages) {
     access[page.id] = page.access_version;
     cursor[page.id] = page.cursor;
     // A reset drops the family's babies and rows and sends them again over the pages that follow: until the last, they're on their way, not gone.
@@ -80,6 +81,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     }
     for (const item of page.items) {
       if (item.removed) {
+        if (held.length && (arriving.has(item.id) || children.some((child) => child.id === item.id))) continue;
         removed.push(removalKey(page.id, item.id));
         if (next.outbox.some((m) => askingAgain(m) && m.type === "delete" && m.record.id === item.id && (m.space_id ?? spaceOf(m.record, personal)) === page.id)) {
           next = { ...next, outbox: next.outbox.map((m) => (askingAgain(m) && m.type === "delete" && m.record.id === item.id ? { ...m, recheck: true } : m)) };
@@ -122,5 +124,5 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   const resumed = retryVisitLinks(refreshed, state);
   // Dropping an alert is a change to what's on screen too.
   const pruned = !!alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length;
-  return { changed: changed || pruned || resumed !== refreshed, more, state: resumed };
+  return { changed: changed || pruned || resumed !== refreshed, more, state: resumed, ...(held.length ? { unknown: held.map((page) => page.id) } : {}) };
 }
