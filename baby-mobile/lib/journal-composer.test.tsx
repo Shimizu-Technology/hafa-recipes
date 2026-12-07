@@ -548,6 +548,33 @@ describe("#977 round 1: a concern's draft follows its baby", () => {
     await act(async () => { await account.drain(); });
     expect(account.state.outbox.at(-1)).toMatchObject({ space_id: "fam", record: { child_id: "b", title: "Bea looks yellow" } });
   });
+  it("keeps a draft from before the family Just me, as the page showed it, when she picks another family baby", async () => {
+    const before: EditorDraft = { id: "pre", kind: "journal", title: "Before the family", body: "", child_id: "a", occurred_at: "2026-11-04T09:52:00.000Z",
+      data: { concern: true }, files: [], space_id: "me", generation: 1 };
+    const account = setup([], { "new:concern:a": before }, [{ id: "a", name: "Ana", revision: 1, space_id: "fam" } as never, { id: "b", name: "Bea", revision: 1, space_id: "fam" } as never]);
+    account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+      { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
+    scope.params = { kind: "journal", concern: "1", child: "a" };
+    await open();
+    expect(texts().flat().join(" ")).toMatch(/Just me/);
+    await choose("b");
+    await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+    expect(account.state.drafts["new:concern:b"]).toMatchObject({ id: "pre", child_id: "b", space_id: "me", shared: false });
+    expect(texts().flat().join(" ")).toMatch(/Just me/);
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    const saved = account.state.outbox.at(-1);
+    expect(saved.space_id ?? "me").toBe("me");
+    expect(saved.record).toMatchObject({ child_id: "b", title: "Before the family" });
+  });
+  it("stores no blank draft while moving one she hasn't written in", async () => {
+    const account = setup([], {}, twins);
+    scope.params = { kind: "journal", concern: "1", child: "a" };
+    await open();
+    await choose("b");
+    await act(async () => { await account.drain(); });
+    expect(Object.keys(account.state.drafts).filter((key) => key.startsWith("new:concern"))).toEqual([]);
+  });
   it("keeps Just me when she chose it herself", async () => {
     const account = setup([], {}, [{ id: "a", name: "Ana", revision: 1, space_id: "fam" } as never, { id: "b", name: "Bea", revision: 1, space_id: "fam" } as never]);
     account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [

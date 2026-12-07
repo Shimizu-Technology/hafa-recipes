@@ -71,3 +71,12 @@ describe("a concern's saved items, once their type is known (#977 round 2)", () 
     expect(inAppWords(row("journal", { concern: true, attachment_ids: ["known-photo", "unread"] }))).toBe("Attachments in the app.");
   });
 });
+
+describe("a photo's type, from the upload that just returned (#977)", () => {
+  it("keeps a concern's new photo reading as a photo once it's saved", () => {
+    expect(photoWords(row("journal", { concern: true, attachment_ids: ["fresh-upload"] }))).toBe("1 attachment");
+    // What sync does when the upload answers (context.tsx).
+    rememberAttachmentType("fresh-upload", "image/jpeg");
+    expect(photoWords(row("journal", { concern: true, attachment_ids: ["fresh-upload"] }))).toBe("1 photo");
+  });
+});

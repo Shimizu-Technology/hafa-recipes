@@ -283,17 +283,24 @@ export default function Edit() {
     const held = state.drafts[to];
     if (held && held.id !== d.id && keepDraft(held, true))
       return setBabyNotice(`${name} already has an unfinished health concern. Save or discard this one first, then open that one from Add.`);
-    // Placed afresh for the new baby. Who can see it starts as that baby's default, unless she chose otherwise: a concern
-    // begun for a baby who's only hers was Just me, and it goes Shared once it's for a family's baby.
-    const defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared,
-      fresh: EditorDraft = { ...d, child_id: id, space_id: undefined, generation: undefined, shared: d.shared === undefined || d.shared === defaultBefore ? undefined : d.shared },
-      next = stampedDraft(state, undefined, fresh) ?? fresh;
+    // Placed afresh for the new baby. Who can see it stays as the page shows it, unless that was only the old baby's
+    // default: a concern begun for a baby who's only hers was Just me, and it goes Shared once it's for a family's baby.
+    // A draft from before the family shows Just me without having chosen it, and pending private words are never
+    // published because a family appeared, so what's shown is what's compared, not what's stored.
+    const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared,
+      fresh: EditorDraft = { ...d, child_id: id, space_id: undefined, generation: undefined, shared: shown === undefined || shown === defaultBefore ? undefined : shown },
+      next = stampedDraft(state, undefined, fresh);
+    if (!next) return setBabyNotice("You’re no longer in this family, so this concern can’t be for that baby.");
     slotRef.current = to;
     change({ child_id: id, space_id: next.space_id, generation: next.generation, shared: next.shared });
     void b.commit((current) => {
+      // Placed again from what the phone holds when this write runs. One whose place has gone since stays where it was.
+      const placed = current.bootstrap?.active === false ? null : stampedDraft(current, undefined, fresh);
+      if (!placed) return current;
       const drafts = { ...current.drafts };
       delete drafts[from];
-      return { ...current, drafts: { ...drafts, [to]: next } };
+      // A blank draft isn't kept, here or anywhere: the next save stores it once there's something in it.
+      return { ...current, drafts: keepDraft(placed, changed.current) ? { ...drafts, [to]: placed } : drafts };
     }).catch((e) => setError(messageFor(e)));
   }
   /** A file taken off the draft. One already uploaded goes from what's saved too, or it would come back with the save. */

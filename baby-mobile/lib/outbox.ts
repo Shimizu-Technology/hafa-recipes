@@ -362,6 +362,8 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
       return stopped.type === "save" && !change.record.data.event_id && stopped.record.child_id === moved.record.id
         ? { ...stopped, record: { ...stopped.record, child_id: null } } : stopped;
     }) };
+  // One new id per waiting file, whichever save in the chain holds it, so it uploads once into the new space.
+  const renamed = new Map<string, string>();
   const outbox = state.outbox.map((m): Mutation => {
     if (!chain.has(m.id)) return m;
     const retargets = (m.retargets ?? 0) + 1,
@@ -371,7 +373,10 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     if (next.type === "event_split") return { ...next, series: restamp(follow(next.series)), event: restamp(next.event) };
     if (next.type !== "save" && next.type !== "import") return next;
     for (const file of next.files) delete fileUploads[file.id];
-    const files = m.space_id === moved.space_id ? next.files : next.files.map(({ uploaded_id: _, ...file }) => ({ ...file, id: uuid() }));
+    const files = m.space_id === moved.space_id ? next.files : next.files.map(({ uploaded_id: _, ...file }) => {
+      if (!renamed.has(file.id)) renamed.set(file.id, uuid());
+      return { ...file, id: renamed.get(file.id)! };
+    });
     // An import's files are the moved source's now. An id from the old space is one the new space would refuse.
     if (next.type === "import") return { ...next, files, ...(m.space_id !== moved.space_id ? { attachment_ids: isRow ? (moved.record.data?.attachment_ids ?? []) : [] } : {}) };
     return { ...next, record: restamp(follow(next.record)), files };
