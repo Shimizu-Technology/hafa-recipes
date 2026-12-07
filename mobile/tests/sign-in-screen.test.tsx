@@ -20,8 +20,11 @@ function host(name: string) {
     React.createElement(name, props, props.children as React.ReactNode);
 }
 
+const keyboard = vi.hoisted(() => ({ isVisible: vi.fn(() => false), dismiss: vi.fn(), addListener: vi.fn(() => ({ remove: vi.fn() })) }));
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'),
+  Keyboard: keyboard,
+  useWindowDimensions: () => ({ width: 375, height: 667, fontScale: 1 }),
   Alert: { alert: vi.fn() },
   Image: host('Image'),
   KeyboardAvoidingView: host('KeyboardAvoidingView'),
@@ -240,8 +243,9 @@ describe('SignInScreen', () => {
     } finally { await act(async () => renderer.unmount()); }
   });
 
-  it('shows a failed password sign-in below Sign In, so the button stays put for a retry (UI-07)', async () => {
+  it('shows a failed password sign-in below Sign In and lowers the keyboard to reveal it (UI-07)', async () => {
     clerkMocks.create.mockRejectedValue(new Error('wrong password'));
+    keyboard.isVisible.mockReturnValue(true);
     const renderer = createRoot({ textComponentTypes: ['Text'] });
     try {
       await act(async () => renderer.render(React.createElement(SignInScreen)));
@@ -255,6 +259,38 @@ describe('SignInScreen', () => {
         (node.type === 'NativeView' && node.props.accessibilityRole === 'alert') || node.type === 'Input')
         .map((node) => node.type === 'Button' ? 'submit' : node.type === 'Input' ? 'field' : 'error');
       expect(order).toEqual(['field', 'field', 'submit', 'error']);
+      expect(keyboard.dismiss).toHaveBeenCalled();
+    } finally { await act(async () => renderer.unmount()); keyboard.isVisible.mockReturnValue(false); keyboard.dismiss.mockClear(); }
+  });
+
+  it('shows an Apple or Google failure right under those buttons, not below the email form (UI-07)', async () => {
+    const { signInWithBrowserProvider } = await import('@/lib/socialAuthentication');
+    vi.mocked(signInWithBrowserProvider).mockResolvedValue({ status: 'account_not_found' } as never);
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(SignInScreen)));
+      const google = renderer.container.queryAll((node) => node.props.accessibilityLabel === 'Continue with Google')[0];
+      await act(async () => google.props.onPress());
+      const order = renderer.container.queryAll((node) => node.props.accessibilityLabel === 'Continue with Google' ||
+        node.props.testID === 'oauth-error' || node.type === 'Input')
+        .filter((node) => typeof node.type === 'string')
+        .map((node) => node.type === 'Input' ? 'field' : node.props.testID ? 'error' : 'google');
+      expect(order).toEqual(['google', 'error', 'field', 'field']);
+      expect(renderedText(renderer)).toContain('This Google account is not connected');
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('shows a failed code after every code button, so Send a new code stays put (UI-07)', async () => {
+    const renderer = await renderPasswordSignIn({ status: 'needs_second_factor', supportedSecondFactors: [emailFactor] });
+    try {
+      clerkMocks.attemptSecondFactor.mockRejectedValue(new Error('invalid code'));
+      await enterCode(renderer, '000000');
+      await press(renderer, 'Verify and sign in');
+      const order = renderer.container.queryAll((node) => node.type === 'Button' ||
+        (node.type === 'NativeView' && node.props.accessibilityRole === 'alert'))
+        .map((node) => node.type === 'Button' ? node.props.title : 'error');
+      expect(order.at(-1)).toBe('error');
+      expect(order).toContain('Send a new code');
     } finally { await act(async () => renderer.unmount()); }
   });
 

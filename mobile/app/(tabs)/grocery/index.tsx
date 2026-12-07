@@ -845,9 +845,10 @@ function GroceryScreenContent() {
           value={searchQuery} onChangeText={setSearchQuery} style={{ minHeight: 44, padding: 12, borderRadius: 10, marginBottom: 8, backgroundColor: colors.surface2, color: colors.text }} />}
 
         {/* The sync line keeps its row when empty, so a check-off that queues offline doesn't push the list down (UI-07). */}
+        {/* A blank line when there's nothing to say, so the slot scales with text size like the real one. */}
         <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
-          style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18, minHeight: 18, marginBottom: 8 }}>
-          {syncStatus}
+          style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18, marginBottom: 8 }}>
+          {syncStatus || ' '}
         </Text>
 
         {/* Focus the shopping view while keeping completed items close by. */}

@@ -1490,12 +1490,13 @@ const createStyles = (cook: ReturnType<typeof useColors>) => StyleSheet.create({
   navButtonTextDisabled: {
     color: cook.textMuted,
   },
-  // Room for all five dots from step 1, so Back and Next keep their width as the dots fill in (UI-07).
+  // Room for all five dots (the current one is 24 wide) from step 1, so Back and Next keep their width as
+  // the dots fill in (UI-07).
   stepDots: {
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 4,
-    width: 5 * 8 + 4 * 4,
+    width: 24 + 4 * 8 + 4 * 4,
     marginHorizontal: 12,
   },
   stepDot: {

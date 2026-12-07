@@ -323,10 +323,10 @@ describe('CookModeScreen', () => {
     const r = await renderScreen();
     const dots = () => r.root.findAll((node) => (node.type as unknown) === 'NativeView' && [node.props.style].flat(3).some((style: any) => style?.gap === 4 && style?.marginHorizontal === 12));
     const width = () => Object.assign({}, ...[dots()[0].props.style].flat(3)).width;
-    expect(width()).toBe(56);
+    expect(width()).toBe(72);
     await act(async () => buttonByLabel(r, 'Next step').props.onPress());
     await act(async () => buttonByLabel(r, 'Next step').props.onPress());
-    expect(width()).toBe(56);
+    expect(width()).toBe(72);
     await act(async () => r.unmount());
   });
 

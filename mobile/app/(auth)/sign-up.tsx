@@ -22,6 +22,7 @@ import { View, Text, Input, Button, useColors } from '@/components/Themed';
 import { BrandMark } from '@/components/BrandMark';
 import { spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
 import { clerkErrorMessage, isCancelledAppleSignIn } from '@/lib/accountAccess';
+import { useRevealMessage } from '@/hooks/useRevealMessage';
 import { beginAccountOnboarding, clearAccountOnboarding, failAccountOnboarding } from '@/lib/accountOnboarding';
 import { CLERK_ENVIRONMENT, getOrCreateInstallationId, onboardProductionAccount } from '@/lib/clerkMigration';
 import { authBackAccessibilityLabel, leaveAuthScreen } from '@/lib/authNavigation';
@@ -50,9 +51,12 @@ export default function SignUpScreen() {
   const [pendingVerification, setPendingVerification] = useState(false);
   const [verificationCode, setVerificationCode] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Apple and Google failures show under their own buttons, where the tap happened.
+  const [oauthError, setOauthError] = useState<string | null>(null);
+  const reveal = useRevealMessage(errorMessage);
 
   // Clear error when user starts typing
-  const clearError = () => setErrorMessage(null);
+  const clearError = () => { setErrorMessage(null); setOauthError(null); };
 
   const completeExplicitSignUp = useCallback(async (
     sessionId: string,
@@ -179,7 +183,7 @@ export default function SignUpScreen() {
   // Account creation is explicit here; native iOS preserves Apple's relay identity.
   const handleAppleSignUp = useCallback(async () => {
     if (!isLoaded) return;
-    setErrorMessage(null);
+    clearError();
 
     setIsLoading(true);
     try {
@@ -202,9 +206,9 @@ export default function SignUpScreen() {
         if (result.status === 'complete' && result.createdSessionId && result.createdUserId) {
           await completeExplicitSignUp(result.createdSessionId, result.createdUserId);
         } else if (result.verifications.externalAccount.status === 'transferable') {
-          setErrorMessage('This Apple account already has a recipe library. Please sign in instead.');
+          setOauthError('This Apple account already has a recipe library. Please sign in instead.');
         } else {
-          setErrorMessage('Could not finish creating your Apple account. Please try again.');
+          setOauthError('Could not finish creating your Apple account. Please try again.');
         }
       } else {
         const result = await startSSOFlow({
@@ -217,12 +221,12 @@ export default function SignUpScreen() {
         ) {
           await completeExplicitSignUp(result.createdSessionId, result.signUp.createdUserId, result.setActive);
         } else if (result.createdSessionId) {
-          setErrorMessage('This Apple account already has a recipe library. Please sign in instead.');
+          setOauthError('This Apple account already has a recipe library. Please sign in instead.');
         }
       }
     } catch (error: unknown) {
       if (!isCancelledAppleSignIn(error)) {
-        setErrorMessage(clerkErrorMessage(error, 'Could not sign up with Apple. Please try again.'));
+        setOauthError(clerkErrorMessage(error, 'Could not sign up with Apple. Please try again.'));
       }
     } finally {
       setIsLoading(false);
@@ -233,7 +237,7 @@ export default function SignUpScreen() {
   // NOTE: Native Google Sign-In was causing crashes, using web flow for stability
   const handleGoogleSignUp = useCallback(async () => {
     if (!isLoaded) return;
-    setErrorMessage(null);
+    clearError();
 
     setIsLoading(true);
     try {
@@ -248,10 +252,10 @@ export default function SignUpScreen() {
       ) {
         await completeExplicitSignUp(result.createdSessionId, result.signUp.createdUserId, result.setActive);
       } else if (result.createdSessionId) {
-        setErrorMessage('This Google account already has a recipe library. Please sign in instead.');
+        setOauthError('This Google account already has a recipe library. Please sign in instead.');
       }
     } catch (error: unknown) {
-      setErrorMessage(clerkErrorMessage(error, 'Could not sign up with Google. Please try again.'));
+      setOauthError(clerkErrorMessage(error, 'Could not sign up with Google. Please try again.'));
     } finally {
       setIsLoading(false);
     }
@@ -272,7 +276,7 @@ export default function SignUpScreen() {
             <Ionicons name="chevron-back" size={24} color={colors.text} />
             <Text style={[styles.backButtonText, { color: colors.text }]}>Back</Text>
           </TouchableOpacity>) }} />
-        <ScrollView contentInsetAdjustmentBehavior="automatic"
+        <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.scrollContent,
             { paddingTop: 16, paddingBottom: insets.bottom + spacing.xl }
@@ -313,9 +317,10 @@ export default function SignUpScreen() {
               loading={isLoading}
               size="lg"
             />
-            {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07). */}
+            {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07).
+                After a failure the keyboard lowers and the page scrolls just enough to show it. */}
             {errorMessage && (
-              <RNView style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}>
+              <RNView ref={reveal.messageRef} accessibilityRole="alert" style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}>
                 <Ionicons name="alert-circle" size={20} color={colors.error} />
                 <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
               </RNView>
@@ -343,7 +348,7 @@ export default function SignUpScreen() {
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <ScrollView contentInsetAdjustmentBehavior="automatic"
+        <ScrollView {...reveal.scrollProps} contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             styles.scrollContent,
             { paddingTop: 16, paddingBottom: insets.bottom + spacing.xl }
@@ -389,6 +394,14 @@ export default function SignUpScreen() {
               </Text>
             </TouchableOpacity>
           </RNView>
+          {/* Right under the buttons that were tapped, so it's on screen and they stay put (UI-07). */}
+          {oauthError && (
+            <RNView testID="oauth-error" style={[styles.errorBanner, styles.oauthError, { backgroundColor: colors.error + '15', borderColor: colors.error }]}
+              accessibilityRole="alert">
+              <Ionicons name="alert-circle" size={20} color={colors.error} />
+              <Text style={[styles.errorText, { color: colors.error }]}>{oauthError}</Text>
+            </RNView>
+          )}
 
           {/* Divider */}
           <RNView style={styles.dividerContainer}>
@@ -472,9 +485,10 @@ export default function SignUpScreen() {
               loading={isLoading}
               size="lg"
             />
-            {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07). */}
+            {/* Below the button, so a failed attempt never pushes it down under a retry tap (UI-07).
+                After a failure the keyboard lowers and the page scrolls just enough to show it. */}
             {errorMessage && (
-              <RNView style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}>
+              <RNView ref={reveal.messageRef} accessibilityRole="alert" style={[styles.errorBanner, { backgroundColor: colors.error + '15', borderColor: colors.error }]}>
                 <Ionicons name="alert-circle" size={20} color={colors.error} />
                 <Text style={[styles.errorText, { color: colors.error }]}>{errorMessage}</Text>
               </RNView>
@@ -583,6 +597,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     fontSize: fontSize.sm,
   },
+  oauthError: { marginBottom: spacing.lg },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',

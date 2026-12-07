@@ -821,20 +821,8 @@ function ManualRecipeForm() {
             <RNView style={styles.section}>
               <RNView style={styles.labelRow}>
                 <Text style={[styles.label, { color: colors.text }]}>Tags</Text>
-                <TouchableOpacity
-                  onPress={handleSuggestTags}
-                  disabled={isGeneratingTags || ingredients.filter(i => i.name.trim()).length === 0}
-                  style={[styles.aiButton, { backgroundColor: colors.tint }]}
-                >
-                  {isGeneratingTags ? (
-                    <ActivityIndicator size="small" color={colors.onTint} />
-                  ) : (
-                    <>
-                      <Ionicons name="sparkles" size={14} color={colors.onTint} />
-                      <Text style={[styles.aiButtonText, { color: colors.onTint }]}>Suggest</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
+                <AiPill label="Suggest" busy={isGeneratingTags} onPress={handleSuggestTags}
+                  disabled={isGeneratingTags || ingredients.filter(i => i.name.trim()).length === 0} />
               </RNView>
               <TextInput
                 style={[styles.input, { color: colors.text, borderColor: colors.border }]}
@@ -862,20 +850,8 @@ function ManualRecipeForm() {
             <RNView style={styles.section}>
               <RNView style={styles.labelRow}>
                 <Text style={[styles.label, { color: colors.text }]}>Nutrition</Text>
-                <TouchableOpacity
-                  onPress={handleEstimateNutrition}
-                  disabled={isEstimatingNutrition || ingredients.filter(i => i.name.trim()).length === 0}
-                  style={[styles.aiButton, { backgroundColor: colors.tint }]}
-                >
-                  {isEstimatingNutrition ? (
-                    <ActivityIndicator size="small" color={colors.onTint} />
-                  ) : (
-                    <>
-                      <Ionicons name="sparkles" size={14} color={colors.onTint} />
-                      <Text style={[styles.aiButtonText, { color: colors.onTint }]}>Estimate</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
+                <AiPill label="Estimate" busy={isEstimatingNutrition} onPress={handleEstimateNutrition}
+                  disabled={isEstimatingNutrition || ingredients.filter(i => i.name.trim()).length === 0} />
               </RNView>
               
               {nutritionMatchesInputs && (estimatedNutrition || estimatedNutritionTotal) ? (
@@ -920,6 +896,21 @@ function ManualRecipeForm() {
         </View>
       </KeyboardAvoidingView>
     </>
+  );
+}
+
+/** A small AI action. The label stays laid out under the spinner, so the pill keeps its size while it works (UI-07). */
+function AiPill({ label, busy, disabled, onPress }: { label: string; busy: boolean; disabled: boolean; onPress: () => void }) {
+  const colors = useColors();
+  return (
+    <TouchableOpacity onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{ disabled, busy }} style={[styles.aiButton, { backgroundColor: colors.tint }]}>
+      <RNView style={[styles.aiButtonContent, busy && styles.aiButtonHidden]}>
+        <Ionicons name="sparkles" size={14} color={colors.onTint} />
+        <Text style={[styles.aiButtonText, { color: colors.onTint }]}>{label}</Text>
+      </RNView>
+      {busy && <ActivityIndicator style={styles.aiButtonSpinner} size="small" color={colors.onTint} />}
+    </TouchableOpacity>
   );
 }
 
@@ -1087,13 +1078,16 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
   aiButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
+    minWidth: 44,
+    minHeight: 32,
+    justifyContent: 'center',
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
     borderRadius: radius.full,
   },
+  aiButtonContent: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  aiButtonHidden: { opacity: 0 },
+  aiButtonSpinner: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   aiButtonText: {
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
