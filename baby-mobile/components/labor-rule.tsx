@@ -37,7 +37,7 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
       await b.commit((s) => s.bootstrap ? { ...s, bootstrap: { ...s.bootstrap, children: s.bootstrap.children.map((one) => one.id === result.id ? result : one) } } : s);
       tap("success");
       setDraft(null);
-      toast(next ? `Saved. The timer checks for ${ruleName(next)}.` : applies ? `Back to ${ruleName(defaultRule)}.` : "Cleared. No default rule applies before 37 weeks.");
+      toast(next ? `Saved. The timer checks for ${ruleName(next)}.` : applies ? `Back to ${ruleName(defaultRule)}.` : week === undefined ? "Cleared." : "Cleared. No default rule applies before 37 weeks.");
     } catch (failure) {
       // Someone changed the profile since: read it again, and she can save once more.
       if (failure instanceof ApiError && failure.status === 409) void Promise.resolve(b.refresh()).catch(() => undefined);

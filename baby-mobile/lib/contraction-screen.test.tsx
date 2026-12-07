@@ -41,7 +41,7 @@ vi.mock("@/components/feed-timer", async () => {
 vi.mock("@/components/doctor-note", () => import("../components/doctor-note"));
 vi.mock("@/components/medical-source", () => import("../components/medical-source"));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
-const effects = vi.hoisted(() => ({ buzz: vi.fn(), lockScreen: vi.fn(async (_owner: string, _child: string) => undefined), announce: vi.fn(), clearLockScreen: vi.fn(async (_child: string) => undefined) }));
+const effects = vi.hoisted(() => ({ buzz: vi.fn(), lockScreen: vi.fn(async (_owner: string, _child: string) => undefined), announce: vi.fn(), clearLockScreen: vi.fn(async (_child: string) => undefined), reconcile: vi.fn(async (_owner: string, _expecting: readonly string[]) => undefined) }));
 vi.mock("../lib/labor-alert-effects", () => ({ alertEffects: effects }));
 import Contractions from "../app/contractions";
 import { LaborAlertWatcher } from "../components/labor-alert-watcher";
@@ -837,23 +837,131 @@ describe("when her rule is met (#979)", () => {
     expect(alerts()).toHaveLength(0);
   });
 
-  it("retracts it, and its Lock Screen notice, when the stop it matched at is undone, but not while the list is still being read", async () => {
+  it("withdraws it, with a tombstone, and its Lock Screen notice, when the stop it matched at is undone, whether or not the list has been read, and raises a new match after", async () => {
     const b = term();
     b.state = { ...b.state, records: almost() };
     await mount();
     await timeOne();
     expect(alerts()).toHaveLength(1);
-    const first = saves()[0].record.id, reopened = () => { b.state = { ...b.state, outbox: b.state.outbox.filter((m: Mutation) => m.type !== "session_action") }; };
-    scope.read = false;
-    reopened();
+    // Offline, or the list cut short: the contraction is provably reopened here, so it doesn't matter.
+    scope.read = false; scope.incomplete = true;
+    b.state = { ...b.state, outbox: b.state.outbox.filter((m: Mutation) => m.type !== "session_action") };
     await settle();
+    expect(alerts()).toHaveLength(0);
+    expect(b.state.laborAlerts!.baby).toMatchObject({ retracted: true });
+    expect(effects.clearLockScreen).toHaveBeenCalledWith("baby");
+    const clears = effects.clearLockScreen.mock.calls.length;
+    await settle(); await settle();
+    // Once: it settles, and nothing is cleared again.
+    expect(effects.clearLockScreen.mock.calls.length).toBe(clears);
+    // Stop again: a new match, so it buzzes and warns again.
+    scope.read = true; scope.incomplete = false;
+    await act(async () => { vi.advanceTimersByTime(90_000); });
+    await act(async () => { await target("Stop")!.props.onPress(); }); await settle();
     expect(alerts()).toHaveLength(1);
+    expect(effects.buzz).toHaveBeenCalledTimes(2);
+    expect(effects.lockScreen).toHaveBeenCalledTimes(2);
+    expect(b.state.laborAlerts!.baby.retracted).toBeUndefined();
+  });
+
+  it("only the watcher decides: the timer never raises or retracts, however its own list differs", async () => {
+    const b = term();
+    b.state = { ...b.state, records: almost() };
+    await mount();
+    await timeOne();
+    // The timer's list (care.all) comes from the same state, so a delete anywhere shows here as the watcher sees it: one commit, no flapping.
+    const saved = vi.fn(), commit = b.commit;
+    b.commit = vi.fn(async (change: (state: DeviceState) => DeviceState) => { const before = b.state.laborAlerts; await commit(change); if (b.state.laborAlerts !== before) saved(); }) as any;
+    b.state = { ...b.state, outbox: b.state.outbox.filter((m: Mutation) => m.type !== "session_action") };
+    for (let n = 0; n < 6; n++) await settle();
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(effects.clearLockScreen.mock.calls.filter(([id]) => id === "baby")).toHaveLength(1);
+  });
+
+  it("moves it to the newest contraction when the one it matched at is deleted and the rule still holds: no buzz, and a dismissal stays", async () => {
+    const b = term(), rows = Array.from({ length: 13 }, (_, k) => ended(`m${k}`, 1 + 5 * k, 60));
+    b.state = { ...b.state, records: rows, laborAlerts: { baby: { at: rows[1].occurred_at, anchorId: "m1", rule: { apart_min: 5, long_min: 1, hours: 1 }, dismissed: true } } };
+    await mount();
+    expect(effects.buzz).not.toHaveBeenCalled();
+    b.state = { ...b.state, records: rows.filter((r) => r.id !== "m1") };
+    await settle();
+    expect(effects.buzz).not.toHaveBeenCalled();
+    expect(b.state.laborAlerts!.baby).toMatchObject({ anchorId: "m0", dismissed: true });
+    expect(alerts()).toHaveLength(0);
+    expect(parked()).toHaveLength(1);
+  });
+
+  it("stays dismissed through an unbroken labor of 3 hours: no second buzz at 2 hours, read or not", async () => {
+    const b = term(), labor = Array.from({ length: 37 }, (_, k) => ended(`l${k}`, 1 + 5 * k, 60)), first = labor[labor.length - 1];
+    b.state = { ...b.state, records: labor, laborAlerts: { baby: { at: new Date(new Date(first.occurred_at).getTime() + 55 * 60_000).toISOString(), anchorId: "l24", rule: { apart_min: 5, long_min: 1, hours: 1 }, dismissed: true } } };
+    scope.read = false;
+    await mount();
     scope.read = true;
     await settle();
-    expect(first).toBeDefined();
+    expect(effects.buzz).not.toHaveBeenCalled();
+    expect(b.state.laborAlerts!.baby.dismissed).toBe(true);
+    expect(parked()).toHaveLength(1);
+  });
+
+  it("doesn't bring yesterday's alert back on the first contraction of a new session", async () => {
+    const b = term();
+    b.state = { ...b.state, laborAlerts: { baby: { at: new Date(start.getTime() - 9 * 3600_000).toISOString(), anchorId: "old", rule: { apart_min: 5, long_min: 1, hours: 1 } } } };
+    await mount();
     expect(alerts()).toHaveLength(0);
-    expect(b.state.laborAlerts?.baby).toBeUndefined();
-    expect(effects.clearLockScreen).toHaveBeenCalledWith("baby");
+    await act(async () => { await target("Start")!.props.onPress(); }); await settle();
+    expect(alerts()).toHaveLength(0);
+    expect(parked()).toHaveLength(0);
+  });
+
+  it("watches every baby she's expecting, not the one the timer follows, and opens that baby's timer from the toast", async () => {
+    const b = term();
+    const sibling = { id: "sib", name: "Noa", revision: 1, due_date: "2026-11-25", birth_date: undefined };
+    // The older child is unborn too, and selected; the matched contractions are the other baby's.
+    b.state = { ...b.state, selectedChild: "sib", records: [ended("h-1", 0.5, 60), ...almost()],
+      bootstrap: { ...b.state.bootstrap!, children: [sibling as any, ...b.state.bootstrap!.children] } };
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(effects.buzz).toHaveBeenCalledTimes(1);
+    expect(b.state.laborAlerts!.baby).toBeDefined();
+    expect(b.state.laborAlerts!.sib).toBeUndefined();
+    await act(async () => scope.toast.mock.lastCall![1].onPress());
+    expect(b.state.selectedChild).toBe("baby");
+    expect(scope.push).toHaveBeenCalledWith("/contractions");
+  });
+
+  it("takes this account's notices for a baby she's no longer expecting away, and keeps the ones for her babies", async () => {
+    const b = term();
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    expect(effects.reconcile).toHaveBeenLastCalledWith("kami", ["baby"]);
+    // The family is left or removed: the baby is gone from this phone.
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [] } };
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(effects.reconcile).toHaveBeenLastCalledWith("kami", []);
+  });
+
+  it("only keeps its clock running while there's a baby she's expecting or an alert, and not for a born baby", async () => {
+    const b = term({ birth_date: "2026-11-01" });
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    expect(vi.getTimerCount()).toBe(0);
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [{ ...b.state.bootstrap!.children[0], birth_date: undefined }] } };
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("tries to clear an alert for a born baby again if the save fails, and marks it done only once it's gone", async () => {
+    const b = term({ birth_date: "2026-11-05" });
+    b.state = { ...b.state, laborAlerts: { baby: { at: start.toISOString(), anchorId: "h0", rule: { apart_min: 5, long_min: 1, hours: 1 } } } };
+    let fails = 1;
+    b.commit = vi.fn(async (change: (state: DeviceState) => DeviceState) => { if (fails-- > 0) throw Error("disk"); b.state = change(b.state); });
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    expect(b.state.laborAlerts!.baby).toBeDefined();
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(b.state.laborAlerts).toEqual({});
   });
 
   it("shows the rule that actually matched, and raises a new rule met later in the same session even after a dismissal", async () => {
@@ -1062,6 +1170,15 @@ describe("when her rule is met (#979)", () => {
       await act(async () => titled("Clear saved rule")[0].props.onPress());
       expect(scope.toast.mock.lastCall![0]).toBe("Cleared. No default rule applies before 37 weeks.");
       expect(scope.toast.mock.lastCall![0]).not.toContain("Back to 5-1-1");
+    });
+    it("with no week known, clearing says just that it's cleared", async () => {
+      const b = setup();
+      b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [{ ...b.state.bootstrap!.children[0], due_date: undefined, details: { labor_rule: { apart_min: 4, long_min: 1, hours: 1 } } }] } };
+      api(b);
+      await mount();
+      await press("When to go: 4-1-1. Change it");
+      await act(async () => titled("Clear saved rule")[0].props.onPress());
+      expect(scope.toast.mock.lastCall![0]).toBe("Cleared.");
     });
     it("keeps each number inside what the API takes", async () => {
       const b = term();

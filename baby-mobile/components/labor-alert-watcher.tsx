@@ -1,48 +1,77 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AppState } from "react-native";
 import { router, usePathname } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { ownContractions } from "../lib/contractions";
 import { laborView } from "../lib/labor";
-import { useLaborWatcher } from "../lib/labor-alert";
+import { useLaborWatcher, type Watched } from "../lib/labor-alert";
 import { alertEffects } from "../lib/labor-alert-effects";
 import { activeRule, alertOver } from "../lib/labor-rule";
 import { familySpaces } from "../lib/spaces";
 import { pregnancyProgress, profileToday, timingChild } from "../lib/timing";
-import { useMinuteClock } from "@/components/care-glance";
 import { useToast } from "@/components/ui";
 
+/** Ticks every 30 seconds while it's wanted and the app is in front, and not at all in the background. */
+function useWatcherClock(wanted: boolean) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!wanted) return;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stop = () => { if (timer) clearInterval(timer); timer = undefined; };
+    const start = () => { stop(); setNow(new Date()); timer = setInterval(() => setNow(new Date()), 30_000); };
+    if (AppState.currentState === "active") start();
+    const subscription = AppState.addEventListener("change", (status) => { if (status === "active") start(); else stop(); });
+    return () => { stop(); subscription.remove(); };
+  }, [wanted]);
+  return now;
+}
+
 /**
- * Mounted once, inside the signed-in provider: checks her rule over the contractions this phone has, whichever screen
- * she's on, so her partner's phone raises it too once their contractions sync (#979). The banner itself lives on the
- * timer; anywhere else a toast says it and opens the timer. Also takes the Lock Screen notice away when its session is
- * over, or the baby is born or gone.
+ * Mounted once, inside the signed-in provider: the one place her rule is checked (#979), for every baby she's still
+ * expecting (not only the one the timer follows), over the contractions this phone has (`b.records`, the outbox applied), whichever screen
+ * she's on. Her partner's phone raises it too once their contractions sync. The timer only shows what's kept here; anywhere
+ * else a toast says it and opens that baby's timer. It also takes the Lock Screen notice away when its session is
+ * over, the baby is born or has gone, or she's no longer in that family.
  */
 export function LaborAlertWatcher() {
-  const b = useBaby(), toast = useToast(), pathname = usePathname(), minute = useMinuteClock(), now = new Date(Math.max(minute.getTime(), Date.now())),
-    timeZone = b.state.bootstrap?.profile.timezone, today = profileToday(minute, timeZone), child = timingChild(b.state, today),
-    unborn = !!child && !child.birth_date, childId = unborn ? child!.id : null,
-    week = unborn && child!.due_date ? pregnancyProgress(child!.due_date, today)?.week : undefined,
-    rule = unborn ? activeRule(child, week) : null, rows = childId ? ownContractions(b.records, childId) : [],
-    voice = unborn ? laborView(child, b.owner, b.state.bootstrap?.people, { inFamily: familySpaces(b.state.bootstrap).some((space) => space.id === child!.space_id), members: null }).voice : "neutral" as const;
-  useLaborWatcher(childId, rows, rule, now, voice, false, (words) => {
-    if (pathname !== "/contractions") toast(words, { label: "Open", onPress: () => router.push("/contractions") });
+  const b = useBaby(), toast = useToast(), pathname = usePathname(), bootstrap = b.state.bootstrap, timeZone = bootstrap?.profile.timezone,
+    children = (bootstrap?.children ?? []).filter((child) => !child.birth_date), alerts = b.state.laborAlerts ?? {},
+    clock = useWatcherClock(children.length > 0 || Object.values(alerts).some((alert) => !alert.retracted)), now = new Date(Math.max(clock.getTime(), Date.now())),
+    today = profileToday(clock, timeZone), records = b.records;
+  const watched: Watched[] = children.map((child) => ({
+    id: child.id, rows: ownContractions(records, child.id),
+    rule: activeRule(child, child.due_date ? pregnancyProgress(child.due_date, today)?.week : undefined),
+    // Without the family's members (a call this runs without), a solo parent in a family whose expecting parent isn't confirmed reads
+    // "neutral" here, where the timer, which has them, says "your". Never "your" on her partner's phone, which is the case that matters.
+    voice: laborView(child, b.owner, bootstrap?.people, { inFamily: familySpaces(bootstrap).some((space) => space.id === child.space_id), members: null }).voice,
+  }));
+  const timerChild = timingChild(b.state, today)?.id;
+  useLaborWatcher(watched, now, (id, words) => {
+    // On the timer for that baby the banner is the signal. Anywhere else, a toast that opens it, on that baby.
+    if (pathname === "/contractions" && timerChild === id) return;
+    toast(words, { label: "Open", onPress: () => { void b.commit((s) => ({ ...s, selectedChild: id })).catch(() => undefined); router.push("/contractions"); } });
   });
-  // Notices for alerts that no longer matter: the session is over, the baby is born or has gone.
-  const cleared = useRef(new Set<string>());
+  // Notices for alerts that no longer matter: the session is over, or the baby is born or gone.
+  const cleared = useRef(new Set<string>()), clearing = useRef(new Set<string>());
   useEffect(() => {
-    if (!b.state.bootstrap) return;
-    for (const [id, alert] of Object.entries(b.state.laborAlerts ?? {})) {
-      const one = b.state.bootstrap?.children.find((kid) => kid.id === id), key = `${id}:${alert.at}`;
+    if (!bootstrap) return;
+    for (const [id, alert] of Object.entries(alerts)) {
+      const one = bootstrap.children.find((kid) => kid.id === id), key = `${id}:${alert.at}`;
       if (cleared.current.has(key)) continue;
       if (!one || one.birth_date) {
-        cleared.current.add(key);
+        if (clearing.current.has(key)) continue;
+        clearing.current.add(key);
         void alertEffects.clearLockScreen(id);
-        void Promise.resolve(b.commit((s) => { const { [id]: _, ...rest } = s.laborAlerts ?? {}; return { ...s, laborAlerts: rest }; })).catch(() => undefined);
-      } else if (alertOver(ownContractions(b.records, id), alert, now)) {
+        // Marked done only once the alert is really gone, so a failed save is tried again.
+        void Promise.resolve(b.commit((s) => { const { [id]: _, ...rest } = s.laborAlerts ?? {}; return { ...s, laborAlerts: rest }; })).then(() => { cleared.current.add(key); }).catch(() => undefined).finally(() => { clearing.current.delete(key); });
+      } else if (alertOver(ownContractions(records, id), alert, now)) {
         cleared.current.add(key);
         void alertEffects.clearLockScreen(id);
       }
     }
   });
+  // And any left on the phone for a baby she's no longer expecting (family removed or left, child deleted), whatever the list says.
+  const expecting = children.map((child) => child.id).join(",");
+  useEffect(() => { if (bootstrap && b.owner) void alertEffects.reconcile(b.owner, expecting ? expecting.split(",") : []); }, [expecting, !!bootstrap, b.owner]);
   return null;
 }

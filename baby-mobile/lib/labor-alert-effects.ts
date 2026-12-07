@@ -27,6 +27,18 @@ export const alertEffects = {
   },
   /** Said aloud by VoiceOver, since a banner that appears under her finger is silent to it. */
   announce: (words: string) => { if (Platform.OS !== "web") void Promise.resolve(AccessibilityInfo.announceForAccessibility(words)).catch(() => undefined); },
+  /**
+   * Takes away this account's notices for any baby that isn't one she's still expecting (the family was left or removed, the
+   * child deleted, the baby born): scheduled and already delivered, whatever the app's own list says.
+   */
+  async reconcile(owner: string, expecting: readonly string[]) {
+    if (Platform.OS === "web") return;
+    const keep = new Set(expecting.map(noticeId)), strays = (id: string, data: unknown) => (data as { laborOwner?: string } | undefined)?.laborOwner === owner && !keep.has(id);
+    await Promise.allSettled([
+      Notifications.getAllScheduledNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => strays(n.identifier, n.content.data)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)))),
+      Notifications.getPresentedNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => strays(n.request.identifier, n.request.content.data)).map((n) => Notifications.dismissNotificationAsync(n.request.identifier)))),
+    ]);
+  },
   async clearLockScreen(childId: string) {
     if (Platform.OS === "web") return;
     // Each on its own: one failing (nothing waiting, nothing delivered) mustn't skip the other.

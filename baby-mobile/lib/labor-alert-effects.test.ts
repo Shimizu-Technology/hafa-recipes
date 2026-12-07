@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const native = vi.hoisted(() => ({ cancelFails: false, dismissFails: false, granted: true, scheduled: [] as any[], cancelled: [] as string[], dismissed: [] as string[], haptics: [] as string[], announced: [] as string[], os: "ios" }));
+const native = vi.hoisted(() => ({ allScheduled: [] as any[], allPresented: [] as any[], cancelFails: false, dismissFails: false, granted: true, scheduled: [] as any[], cancelled: [] as string[], dismissed: [] as string[], haptics: [] as string[], announced: [] as string[], os: "ios" }));
 vi.mock("react-native", () => ({ Platform: { get OS() { return native.os; } }, AccessibilityInfo: { announceForAccessibility: (words: string) => { native.announced.push(words); } } }));
 vi.mock("expo-haptics", () => ({ NotificationFeedbackType: { Warning: "warning" }, notificationAsync: vi.fn(async (kind: string) => { native.haptics.push(kind); }) }));
 vi.mock("expo-notifications", () => ({
   SchedulableTriggerInputTypes: { TIME_INTERVAL: "timeInterval" },
   getPermissionsAsync: vi.fn(async () => ({ granted: native.granted })),
+  getAllScheduledNotificationsAsync: vi.fn(async () => native.allScheduled),
+  getPresentedNotificationsAsync: vi.fn(async () => native.allPresented),
   scheduleNotificationAsync: vi.fn(async (request: unknown) => { native.scheduled.push(request); return "x"; }),
   cancelScheduledNotificationAsync: vi.fn(async (id: string) => { native.cancelled.push(id); if (native.cancelFails) throw Error("nothing scheduled"); }),
   dismissNotificationAsync: vi.fn(async (id: string) => { native.dismissed.push(id); if (native.dismissFails) throw Error("nothing delivered"); }),
@@ -12,7 +14,7 @@ vi.mock("expo-notifications", () => ({
 import { alertEffects, lockScreenDelaySeconds } from "./labor-alert-effects";
 import { matchLockScreen } from "./labor-rule";
 
-beforeEach(() => { Object.assign(native, { cancelFails: false, dismissFails: false, granted: true, scheduled: [], cancelled: [], dismissed: [], haptics: [], announced: [], os: "ios" }); });
+beforeEach(() => { Object.assign(native, { allScheduled: [], allPresented: [], cancelFails: false, dismissFails: false, granted: true, scheduled: [], cancelled: [], dismissed: [], haptics: [], announced: [], os: "ios" }); });
 
 describe("what reaches her when she isn't looking at the app (#979)", () => {
   it("schedules one local notice for a baby, in 30 seconds, with fixed words: no name, numbers or child in the text", async () => {
@@ -57,5 +59,16 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     await alertEffects.lockScreen("kami", "baby");
     await alertEffects.clearLockScreen("baby");
     expect([native.haptics, native.scheduled, native.cancelled]).toEqual([[], [], []]);
+  });
+  it("takes this account's notices for a baby she's no longer expecting away, scheduled or delivered, and only those", async () => {
+    const waiting = (id: string, owner = "kami") => ({ identifier: id, content: { data: { laborOwner: owner } } }), shown = (id: string, owner = "kami") => ({ request: { identifier: id, content: { data: { laborOwner: owner } } } });
+    native.allScheduled = [waiting("labor-rule:baby"), waiting("labor-rule:gone"), waiting("labor-rule:theirs", "someone"), { identifier: "other", content: { data: {} } }];
+    native.allPresented = [shown("labor-rule:baby"), shown("labor-rule:gone"), shown("labor-rule:theirs", "someone")];
+    await alertEffects.reconcile("kami", ["baby"]);
+    expect(native.cancelled).toEqual(["labor-rule:gone"]);
+    expect(native.dismissed).toEqual(["labor-rule:gone"]);
+    native.cancelled = []; native.dismissed = [];
+    await alertEffects.reconcile("kami", []);
+    expect(native.cancelled.sort()).toEqual(["labor-rule:baby", "labor-rule:gone"]);
   });
 });

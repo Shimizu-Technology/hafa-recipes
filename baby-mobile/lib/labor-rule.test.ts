@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { optimisticRecord, type BabyRecord } from "./models";
 import { ownContractions } from "./contractions";
-import { activeRule, alertOver, defaultRule, matchAction, matchHeadline, matchLockScreen, matchWords, oneEach, readRule, ruleLine, ruleMet, ruleName, ruleOf, ruleSaved, sameAlert, stillMet, type LaborAlert, type LaborRule } from "./labor-rule";
+import { activeRule, alertOver, defaultRule, matchAction, matchHeadline, matchLockScreen, matchWords, oneEach, readRule, ruleLine, ruleMet, ruleName, ruleOf, ruleSaved, anchorGone, decideAlert, sameAlert, type LaborAlert, type LaborRule } from "./labor-rule";
 
 const now = new Date("2026-12-08T02:00:00.000Z"), T = now.getTime() - 10 * 60_000;
 /** A contraction that began `before` seconds before the anchor T, lasting `seconds` (none: never stopped). */
@@ -196,10 +196,17 @@ describe("one unbroken session, and no hole in the hour", () => {
     const burst = Array.from({ length: 15 }, (_, k) => row(`b${k}`, k * 120, 60));
     expect(met([...burst, row("top", 3600, 60)])).toBeNull();
   });
-  it("lets a gap be 3 × 5:30 (16:30) and not a second more", () => {
-    const burst = Array.from({ length: 15 }, (_, k) => row(`b${k}`, k * 120, 60)), last = 14 * 120;
-    expect(met([...burst, row("mid", last + 990, 60), row("top", 3600, 60)])).not.toBeNull();
-    expect(met([...burst, row("mid", last + 991, 60), row("top", 3600, 60)])).toBeNull();
+  it("lets a gap be 2.5 × 5:30 (13:45) and not a second more", () => {
+    const burst = Array.from({ length: 15 }, (_, k) => row(`b${k}`, k * 120, 60)), last = 14 * 120,
+      spaced = (gap: number) => [...burst, row("m1", last + gap, 60), row("m2", last + 2 * gap, 60), row("top", 3600, 60)];
+    expect(met(spaced(825))).not.toBeNull();
+    expect(met(spaced(826))).toBeNull();
+  });
+  it("never lets a gap be over half the hour, whatever the spacing: a 15-1-1's longest is 30 minutes", () => {
+    const rule = { apart_min: 15, long_min: 1, hours: 1 }, cluster = [0, 200, 400, 600, 800, 1000].map((before, k) => row(`k${k}`, before, 60)),
+      rows = (gap: number) => [...cluster, row("x", 1000 + gap, 60), row("top", 3600, 60)];
+    expect(met(rows(1800), rule)).not.toBeNull();
+    expect(met(rows(1801), rule)).toBeNull();
   });
   it("still passes with one missed tap: a gap of 10 minutes in a 5-minute hour", () => {
     expect(met(every(300, 13).filter((r) => r.id !== "c6"))).not.toBeNull();
@@ -244,19 +251,90 @@ describe("remembering an alert by time, not by a contraction's id", () => {
 describe("the alert's own moment", () => {
   const hour = every(300, 13), anchor = met(hour)!, held: LaborAlert = { at: anchor.at, anchorId: anchor.anchorId, rule: defaultRule };
   it("stands while the contraction it matched at is stopped, and slowing down afterwards never takes it back", () => {
-    expect(stillMet(hour, held, now)).toBe(true);
-    expect(stillMet(ownContractions([...hour, row("n", 0, 60, T + 1500_000)], "baby"), held, new Date(T + 3000_000))).toBe(true);
+    expect(anchorGone(hour, held)).toBe(false);
+    expect(anchorGone(ownContractions([...hour, row("n", 0, 60, T + 1500_000)], "baby"), held)).toBe(false);
   });
-  it("is taken back when its stop is undone or its contraction is deleted", () => {
-    expect(stillMet(hour.map((r) => r.id === "c0" ? row("c0", 0) : r), held, now)).toBe(false);
-    expect(stillMet(hour.filter((r) => r.id !== "c0"), held, now)).toBe(false);
+  it("is gone when its stop is undone (reopened) or its contraction is deleted", () => {
+    expect(anchorGone(hour.map((r) => r.id === "c0" ? row("c0", 0) : r), held)).toBe(true);
+    expect(anchorGone(hour.filter((r) => r.id !== "c0"), held)).toBe(true);
   });
   it("is found by time when the other phone's copy of it is the one kept", () => {
-    expect(stillMet(hour.map((r) => r.id === "c0" ? row("twin", -4, 61) : r), held, now)).toBe(true);
+    expect(anchorGone(hour.map((r) => r.id === "c0" ? row("twin", -4, 61) : r), held)).toBe(false);
   });
   it("is over once nothing has been timed for 2 hours after it", () => {
     expect(alertOver(hour, held, new Date(T + 2 * 3600_000))).toBe(false);
     expect(alertOver(hour, held, new Date(T + 2 * 3600_000 + 1000))).toBe(true);
     expect(alertOver([...hour, row("n", -3600, 60, T + 3600_000)], held, new Date(T + 4 * 3600_000))).toBe(false);
+  });
+  it("is still over when a new session starts hours later: yesterday's alert isn't brought back by contraction #1", () => {
+    const yesterday: LaborAlert = { ...held, at: new Date(T - 9 * 3600_000).toISOString() }, rows = hour.map((r) => row(r.id, Number((new Date(T).getTime() - new Date(r.occurred_at).getTime()) / 1000) + 9 * 3600, 60));
+    const start = row("new", 0, undefined, now.getTime() - 30_000);
+    expect(alertOver([...rows, start], yesterday, now)).toBe(true);
+    // An unbroken run from the alert, even one that goes on for hours, keeps it alive.
+    const run = Array.from({ length: 40 }, (_, k) => row(`r${k}`, k * 600, 60, T + 6 * 3600_000));
+    expect(alertOver([...hour, ...run], held, new Date(T + 6 * 3600_000 + 600_000))).toBe(false);
+  });
+});
+
+describe("one cluster of saves", () => {
+  it("compares with the cluster's first start, so a run of saves each 40 seconds apart isn't all one", () => {
+    const run = ownContractions([row("a", 0), row("b", 40), row("c", 80), row("d", 120)], "baby");
+    expect(oneEach(run).map((r) => r.id)).toEqual(["a", "c"]);
+  });
+});
+
+describe("what to do about an alert (one decider, one set of rows)", () => {
+  const hour = every(300, 13), anchor = met(hour)!, held: LaborAlert = { at: anchor.at, anchorId: anchor.anchorId, rule: defaultRule };
+  /** Applies a decision to what's held, as the watcher does. */
+  const apply = (decision: ReturnType<typeof decideAlert>, was: LaborAlert | undefined): LaborAlert | undefined =>
+    !decision ? was : decision.kind === "retract" ? { ...was!, retracted: true } : decision.kind === "move" ? { ...was!, at: decision.met.at, anchorId: decision.met.anchorId } : { at: decision.met.at, anchorId: decision.met.anchorId, rule: defaultRule };
+  const decide = (rows: BabyRecord[], was?: LaborAlert, rule: LaborRule | null = defaultRule, at = now) => decideAlert(ownContractions(rows, "baby"), rule, at, was);
+  it("raises the first time, and then says nothing on the same rows", () => {
+    const first = decide(hour);
+    expect(first).toMatchObject({ kind: "raise" });
+    expect(decide(hour, apply(first, undefined))).toBeNull();
+  });
+  it("settles in one pass whichever list it's given: deleting the anchor moves or retracts, then nothing more", () => {
+    const without = hour.filter((r) => !["c0", "c1", "c2"].includes(r.id)), gone = decide(without, held);
+    // Without it the hour doesn't hold: withdrawn once, and then nothing, on any number of looks.
+    expect(gone).toEqual({ kind: "retract" });
+    const tomb = apply(gone, held);
+    for (let n = 0; n < 5; n++) expect(decide(without, tomb)).toBeNull();
+    // Delete the anchor of an alert made at the second-newest contraction while the newest keeps the rule: it moves, quietly, then nothing.
+    const all = every(300, 14), second: LaborAlert = { at: all[1].occurred_at, anchorId: "c1", rule: defaultRule }, rest = all.filter((r) => r.id !== "c1"), moved = decide(rest, second);
+    expect(moved).toMatchObject({ kind: "move", met: { anchorId: "c0" } });
+    const after = apply(moved, second);
+    expect(after).toMatchObject({ anchorId: "c0", rule: defaultRule });
+    for (let n = 0; n < 5; n++) expect(decide(rest, after)).toBeNull();
+  });
+  it("keeps a dismissal when the anchor is deleted while the rule still holds, and doesn't raise", () => {
+    const all = every(300, 14), dismissed: LaborAlert = { at: all[1].occurred_at, anchorId: "c1", rule: defaultRule, dismissed: true }, decision = decide(all.filter((r) => r.id !== "c1"), dismissed);
+    expect(decision).toMatchObject({ kind: "move" });
+    expect(apply(decision, dismissed)).toMatchObject({ dismissed: true, anchorId: "c0" });
+  });
+  it("raises again after a withdrawal when a new match comes (undo Stop, then Stop again)", () => {
+    const reopened = hour.map((r) => r.id === "c0" ? row("c0", 0) : r).filter((r) => !["c1", "c2", "c3"].includes(r.id)), gone = decide(reopened, held);
+    expect(gone).toEqual({ kind: "retract" });
+    const tomb = apply(gone, held)!, again = decide([row("c0b", -20, 60), ...hour.filter((r) => r.id !== "c0")], tomb, defaultRule, new Date(T + 5 * 60_000));
+    expect(again).toMatchObject({ kind: "raise" });
+  });
+  it("stays quiet through a 3 hour unbroken session, dismissed or not", () => {
+    const long = Array.from({ length: 37 }, (_, k) => row(`l${k}`, k * 300, 60, T + 3 * 3600_000)), dismissed: LaborAlert = { ...held, dismissed: true };
+    // Judged at each hour of an unbroken labor.
+    for (const hours of [1, 2, 3]) {
+      const at = new Date(T + hours * 3600_000 + 600_000), rows = [...hour, ...long.filter((r) => new Date(r.occurred_at).getTime() <= at.getTime())];
+      expect(decide(rows, dismissed, defaultRule, at)).toBeNull();
+      expect(decide(rows, held, defaultRule, at)).toBeNull();
+    }
+  });
+  it("raises a new session only after a break of over 2 hours", () => {
+    const next = every(300, 13, 60, T + 4 * 3600_000).map((r) => ({ ...r, id: `n${r.id}` }));
+    expect(decide([...hour, ...next], held, defaultRule, new Date(T + 4 * 3600_000 + 600_000))).toMatchObject({ kind: "raise" });
+  });
+  it("raises a different rule met in the same session, even after a dismissal, and not when no rule applies", () => {
+    const three = { apart_min: 3, long_min: 1, hours: 1 }, close = every(180, 21);
+    expect(decide(close, { ...held, dismissed: true }, three)).toMatchObject({ kind: "raise" });
+    expect(decide(hour, held, null)).toBeNull();
+    expect(decide(hour.filter((r) => r.id !== "c0"), held, null)).toEqual({ kind: "retract" });
   });
 });

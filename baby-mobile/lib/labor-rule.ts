@@ -58,8 +58,11 @@ export const spacingTolerancePercent = 10;
 export const lengthSlackSeconds = 10;
 /** Two phones timing one contraction save two, a few seconds apart. Starts this close are one contraction. */
 export const sameContractionMs = 60_000;
-/** One missed tap is a gap of about twice the spacing. A gap over this many times the allowed spacing breaks the hour. */
-export const gapFactor = 3;
+/**
+ * One missed tap is a gap of about twice the spacing. A gap over this many times the allowed spacing breaks the hour, and
+ * never one over half the hour (nor over 2 hours): `longestGap`.
+ */
+export const gapFactor = 2.5;
 
 const time = (row: BabyRecord) => new Date(row.occurred_at).getTime();
 /** Which of two saves of one contraction to keep: the one with an end, then the longer one. */
@@ -73,9 +76,10 @@ const better = (a: BabyRecord, b: BabyRecord) => {
  */
 export function oneEach(newestFirst: readonly BabyRecord[]) {
   const kept: BabyRecord[] = [];
+  // Within a minute of the cluster's first start, not of the last one kept, so a run of saves can't chain into one.
+  let first = NaN;
   for (const row of newestFirst) {
-    const last = kept[kept.length - 1];
-    if (last && Math.abs(time(last) - time(row)) <= sameContractionMs) { if (better(last, row)) kept[kept.length - 1] = row; } else kept.push(row);
+    if (kept.length && Math.abs(first - time(row)) <= sameContractionMs) { if (better(kept[kept.length - 1], row)) kept[kept.length - 1] = row; } else { kept.push(row); first = time(row); }
   }
   return kept;
 }
@@ -97,8 +101,8 @@ function chain(list: readonly BabyRecord[], from: number) {
  *        (t - oldest start) / (count - 1)  <=  1.1 * A minutes          (count >= 2)
  *   2. Span, "for H hours": the oldest began no more than 1.1 * A minutes after the window opened, so timing begun 40
  *      minutes ago can't pass on a good average alone.
- *   3. No hole: no start-to-start gap in the window is over 3 * 1.1 * A minutes (and never over 2 hours). One missed
- *      tap (about 2 * A) still passes; a quiet 30 minutes inside a good average doesn't.
+ *   3. No hole: no start-to-start gap in the window is over 2.5 * 1.1 * A minutes (and never over 2 hours, or half of
+ *      H). One missed tap (about 2 * A) still passes; a quiet 30 minutes inside a good average doesn't.
  *   4. Length: of those with an end, at least 3 in 4 lasted D minutes less 10 seconds, and at least half of the
  *      window's contractions have an end at all (a forgotten Stop is a forgotten tap, not a short contraction, but a
  *      window of nothing but those proves nothing).
@@ -113,7 +117,7 @@ function windowMet(list: readonly BabyRecord[], from: number, rule: LaborRule) {
     window = session.filter((row) => time(row) >= opened);
   const oldest = time(window[window.length - 1]);
   if (window.length < 2 || (at - oldest) / (window.length - 1) > apart || oldest - opened > apart) return null;
-  const longest = Math.min(gapFactor * apart, sessionGap);
+  const longest = Math.min(gapFactor * apart, sessionGap, (rule.hours * hour) / 2);
   if (window.some((row, index) => index > 0 && time(window[index - 1]) - time(row) > longest)) return null;
   const lengths = window.flatMap((row) => { const seconds = lasted(row); return seconds === undefined ? [] : [seconds]; }),
     long = lengths.filter((seconds) => seconds >= rule.long_min * 60 - lengthSlackSeconds);
@@ -128,43 +132,62 @@ export function ruleMet(rows: readonly BabyRecord[], rule: LaborRule, now = new 
   return found && { at: found.at, anchorId: found.anchorId, chainStart: time(found.session[found.session.length - 1]) };
 }
 
-/** What this phone remembers of the alert, by child: the rule that actually matched, and the contraction it matched at. */
-export interface LaborAlert { at: string; anchorId: string; rule: LaborRule; dismissed?: boolean }
 /**
- * Whether a saved alert is for the session `met` is in, with the same rule: its time falls inside the current unbroken
- * chain, so a contraction that syncs late, one deleted, or the cache being replaced by the full list never makes it another
- * session. Judged by time, never by a contraction's id.
+ * What this phone remembers of the alert, by child: the rule that actually matched, and the contraction it matched at.
+ * `retracted` is a tombstone: the contraction it matched at was undone or deleted, so it's withdrawn, and a later match is a new alert.
  */
-export function sameAlert(held: LaborAlert | undefined, rule: LaborRule, met: NonNullable<ReturnType<typeof ruleMet>>) {
+export interface LaborAlert { at: string; anchorId: string; rule: LaborRule; dismissed?: boolean; retracted?: boolean }
+type Met = NonNullable<ReturnType<typeof ruleMet>>;
+/**
+ * Whether a saved alert is for the session `met` is in, with the same rule. The alert's time falls inside the current
+ * unbroken chain, or within 2 hours either side of it (no gap over 2 hours is proven, so its own contraction was only deleted or
+ * hasn't synced). So a late sync, a deleted oldest contraction, or the cache being replaced by the full list never
+ * makes it another session, and neither does a long unbroken labor: only a break of over 2 hours does. By time, never by id.
+ */
+export function sameAlert(held: LaborAlert | undefined, rule: LaborRule, met: Met) {
   if (!held || !sameRule(held.rule, rule)) return false;
   const at = new Date(held.at).getTime();
-  return at >= met.chainStart && at <= new Date(met.at).getTime();
+  // After the newest stopped one too, by up to 2 hours: its own contraction was deleted, and the one before it is the newest now.
+  return at >= met.chainStart - sessionGap && at <= new Date(met.at).getTime() + sessionGap;
 }
 /**
- * Whether the alert's own moment still stands: the contraction it matched at is still stopped (not undone, deleted or
- * reopened) and the rule still holds as of it. Later slowing down doesn't retract it.
+ * Whether the contraction the alert matched at is provably gone: deleted, or undone and reopened. A stopped copy of it
+ * (the other phone's save) within a minute still stands for it. Judged on the row alone, never on a list that may be short.
  */
-export function stillMet(rows: readonly BabyRecord[], held: LaborAlert, now = new Date()) {
-  const list = settled(rows, now), at = new Date(held.at).getTime(),
-    from = list.findIndex((row) => row.data.end_at && (row.id === held.anchorId || Math.abs(time(row) - at) <= sameContractionMs));
-  return from >= 0 && !!windowMet(list, from, held.rule);
-}
-/** Its session is over once nothing was timed in the 2 hours after it: the banner goes, though the alert is kept. */
+export const anchorGone = (rows: readonly BabyRecord[], held: LaborAlert) => {
+  const at = new Date(held.at).getTime();
+  return !rows.some((row) => row.data.end_at && (row.id === held.anchorId || Math.abs(time(row) - at) <= sameContractionMs));
+};
+/**
+ * Its session is over once nothing was timed in the 2 hours after it: the banner goes, though the alert is kept. Walks
+ * forward from the alert through its own unbroken run only, so a contraction that starts a new session, hours later,
+ * doesn't bring an old alert back.
+ */
 export function alertOver(rows: readonly BabyRecord[], held: LaborAlert, now = new Date()) {
-  const newest = rows.reduce((latest, row) => Math.max(latest, time(row)), new Date(held.at).getTime());
-  return now.getTime() - newest > sessionGap;
+  let end = new Date(held.at).getTime();
+  for (const start of rows.map(time).filter((t) => t >= end - sameContractionMs).sort((a, b) => a - b)) {
+    if (start - end > sessionGap) break;
+    end = Math.max(end, start);
+  }
+  return now.getTime() - end > sessionGap;
 }
 
+export type LaborDecision = { kind: "raise" | "move"; met: Met } | { kind: "retract" } | null;
 /**
- * Whether the rule has just been met in a session this phone hasn't raised it for. A saved alert is the same session when
- * its time is inside the current unbroken run of contractions, with the same rule (`sameAlert`); a different rule met in the
- * same session is new, even if the old alert was dismissed. Rows that may be only what this phone had (`read` false) can't
- * show a break, so with an alert for the same rule held they only raise a new one after a gap of over 2 hours.
+ * The one decision for a baby, from one set of rows (`b.records`, which has the outbox's deletes, saves and undone stops
+ * applied) and the alert this phone holds, so two lists can never disagree about it:
+ *  - nothing held (or withdrawn): raise when the rule is met;
+ *  - held and its contraction stands: nothing, except a different rule that is now met, or a session that began after a
+ *    break of over 2 hours, which raises again;
+ *  - held and its contraction is gone: the same rule still met in the same session moves it to the new contraction
+ *    (nothing buzzes, a dismissal stays); otherwise a new match raises, and with none it's withdrawn (retracted).
+ * After any of these, deciding again on the same rows gives nothing.
  */
-export function toRaise(rows: readonly BabyRecord[], rule: LaborRule, now: Date, held: LaborAlert | undefined, read: boolean) {
-  const met = ruleMet(rows, rule, now);
-  if (!met) return null;
-  if (!held || !sameRule(held.rule, rule)) return met;
-  if (new Date(met.at).getTime() - new Date(held.at).getTime() > sessionGap) return met;
-  return !read || sameAlert(held, rule, met) ? null : met;
+export function decideAlert(rows: readonly BabyRecord[], rule: LaborRule | null, now: Date, held: LaborAlert | undefined): LaborDecision {
+  const met = rule ? ruleMet(rows, rule, now) : null, live = held && !held.retracted ? held : undefined;
+  if (!live) return met ? { kind: "raise", met } : null;
+  const same = !!met && sameAlert(live, rule!, met);
+  if (!anchorGone(rows, live)) return met && !same ? { kind: "raise", met } : null;
+  if (met) return same ? { kind: "move", met } : { kind: "raise", met };
+  return { kind: "retract" };
 }

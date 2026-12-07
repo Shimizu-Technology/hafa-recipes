@@ -69,7 +69,8 @@ export default function Contractions() {
     // Her doctor's rule, checked after every saved contraction (the app-wide `LaborAlertWatcher` raises it). The timer shows
     // the rule only when it can fire: hers, or the app's own 5-1-1 from a known 37 weeks.
     rule = unborn ? activeRule(child, week) : null,
-    laborAlert = useLaborAlert(unborn ? childId : null, rows, now, care.read, care.incomplete),
+    // The watcher keeps the alert; the timer only reads it, from the same rows the watcher judges on.
+    laborAlert = useLaborAlert(unborn ? childId : null, ownContractions(b.records, childId), now),
     // The first person she chose to call, kept on the first screen so it never moves down as contractions are timed.
     pinned = pinnedCall(calls);
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
