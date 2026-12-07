@@ -975,6 +975,8 @@ class CustomData(DomainModel):
     label: str | None = Field(default=None, min_length=1, max_length=80)
     value: float | None = Field(default=None, ge=-1000000, le=1000000)
     unit: str | None = Field(default=None, max_length=20)
+    # A shot given at a checkup. Checked against the owner's events on save, as a visit's measurements are (#987).
+    event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 DATA_MODELS = {

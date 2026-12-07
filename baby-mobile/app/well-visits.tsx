@@ -98,7 +98,8 @@ export default function WellVisits() {
           <Button secondary title="Cancel" onPress={() => setAdding(false)} />
         </Card> : <Button secondary title="Record a shot" onPress={() => setAdding(true)} />}
         {shots.length ? <Grouped>
-          {shots.map((row) => <Row key={row.id} numericDetail title={row.title} detail={dayName(dayOfRecord(row, timeZone))} icon="medkit-outline"
+          {shots.map((row) => <Row key={row.id} numericDetail title={row.title} icon="medkit-outline"
+            detail={[dayName(dayOfRecord(row, timeZone)), pendingRecords(b.state).find((event) => event.id === row.data.event_id && event.kind === "event")?.title].filter(Boolean).join(" · ")}
             onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
         </Grouped> : !adding && <Copy kind="small" tone="muted">Shots you record show up here, and on that day in Tracker.</Copy>}
       </Section>

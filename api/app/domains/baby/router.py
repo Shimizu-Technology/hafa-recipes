@@ -235,12 +235,13 @@ async def record_reply(db, row, access):
 # Clients that predate these fields omit them; only an explicit null clears one.
 SOURCE_ADDITIONS = ("relevance", "suggested_category", "just_me", "user_text", "legacy_saved_text")
 PATCH_ADDITIONS = {
-    "event": ("medical_visit", "just_me", "provider_default_at", "provider_default", "paste_origin", "clinician_age", "doctor", "due_date_snapshot", "results", "result_status", "follow_up"),
+    "event": ("medical_visit", "just_me", "provider_default_at", "provider_default", "paste_origin", "clinician_age", "doctor", "due_date_snapshot", "results", "result_status", "follow_up", "attachment_ids"),
     "diaper": ("color", *DIAPER_TEXTURE_FIELDS, "attachment_ids"),
     "journal": ("event_id", "just_me", "paste_origin", "concern"),
     "collection": ("just_me",),
     "question": ("event_id",),
     "growth": ("event_id",),
+    "custom": ("event_id",),
 }
 
 
@@ -1219,8 +1220,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     no_event_link_from_legacy(client, body.data)
     if access.enabled and access.target.role == "caregiver" and body.kind not in CAREGIVER_KINDS:
         raise HTTPException(403, "This role cannot save this kind of item")
-    if access.enabled and access.target.role == "caregiver" and body.kind == "diaper" and body.data.get("attachment_ids"):
-        raise HTTPException(403, "Only a parent can add photos to a diaper")
+    if access.enabled and access.target.role == "caregiver" and body.kind in ("diaper", "event") and body.data.get("attachment_ids"):
+        raise HTTPException(403, "Only a parent can add photos to a diaper" if body.kind == "diaper" else "Only a parent can add papers to a visit")
     member = access.member
     if body.kind == "source" and body.data.get("relevance") is not None:
         body.data["relevance"] = user_timing(body.data["relevance"])

@@ -43,3 +43,6 @@ export const datedOnly = ({ kind, data }: Pick<BabyRecord, "kind" | "data">) => 
 /** Shots she recorded for this child, newest first. A custom entry labelled "Shot" is all a shot is. */
 export const recordedShots = (rows: readonly BabyRecord[], childId: string | null) =>
   rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.child_id === childId).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+/** Shots given at one visit, oldest first, as she added them. */
+export const visitShots = (rows: readonly BabyRecord[], eventId: string) =>
+  rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.data.event_id === eventId).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.created_at.localeCompare(b.created_at));

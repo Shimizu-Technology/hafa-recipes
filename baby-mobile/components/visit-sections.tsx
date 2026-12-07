@@ -13,6 +13,8 @@ import { profileToday } from "@/lib/timing";
 import { Button, Choice, Copy, Field, Grouped, Notice, Row, tap, useToast } from "./ui";
 import { kindIcon } from "./record-row";
 import { VisitMeasurements } from "./visit-measurements";
+import { VisitPapers } from "./visit-papers";
+import { VisitShots } from "./visit-shots";
 
 type Visit = Pick<BabyRecord, "id" | "child_id"> & Partial<Pick<BabyRecord, "title" | "space_id" | "occurred_at" | "data">> & { repeats?: boolean; return_at?: string };
 const openRecord = (row: BabyRecord, visit: { id: string }, at?: string) => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } });
@@ -60,6 +62,19 @@ function VisitCapture({ visit, kind, drafts }: { visit: Visit; kind: "question" 
   useEffect(() => { if (family?.role === "caregiver") current.current.choose(target, false); }, [family?.role, target]);
   useFocusEffect(useCallback(() => { if (!current.current.typed[target]?.trim()) current.current.choose(target, defaultShared); }, [target, defaultShared]));
   if (kind === "question" && family?.role === "caregiver") return null;
+  /** The doctor's words with photos, in Journal's editor: what she's typed so far goes along, with the same sharing. */
+  async function withPhotos() {
+    const id = Crypto.randomUUID(), slot = `visit-note:${id}`;
+    try {
+      await b.commit((state) => {
+        const record = visitCapture(state, id, "journal", words.typed[target] ?? "", visit, shared),
+          space = record.data.just_me ? state.bootstrap!.personal_space_id : (state.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id);
+        return { ...state, drafts: { ...state.drafts, [slot]: { ...record, files: [], shared, ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation } : {}) } } };
+      });
+      words.write(target, "");
+      router.push({ pathname: "/edit", params: { draft: slot, kind: "journal" } });
+    } catch (e) { toast(messageFor(e)); }
+  }
   return <View style={{ gap: 8 }}>
     {kind === "journal" && <Copy kind="small" tone="muted">Your own words in Journal. Private unless you choose to share.</Copy>}
     {family && <>
@@ -85,6 +100,7 @@ function VisitCapture({ visit, kind, drafts }: { visit: Visit; kind: "question" 
         toast(privateNote ? `Saved on this phone in Journal. Not attached to the shared ${series ? "series" : "visit"}.` : "Saved on this phone. Waiting to sync.");
         void b.sync();
       }} />
+    {kind === "journal" && <Button variant="ghost" icon="camera-outline" title="Add a photo with the doctor’s words" onPress={() => void withPhotos()} />}
   </View>;
 }
 /** A family visit holds questions about each baby, so it says whose each one is. */
@@ -123,12 +139,14 @@ export function VisitSections({ visit }: { visit: Visit }) {
         onPress={() => void b.queue(linked(b, row, visit.id)).then(() => toast(series ? "Added to this series." : "Added to this visit.")).catch((e) => toast(messageFor(e)))} />)}</Grouped>
     </View>}
     <VisitMeasurements visit={visit} at={at} />
+    <VisitShots visit={visit} event={b.records.find((row) => row.id === visit.id && row.kind === "event")} at={at} />
     <View style={{ gap: 10 }}>
       <Copy kind="heading">What the doctor said</Copy>
       {notes.length > 0 && <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}
       <VisitCapture visit={visit} kind="journal" drafts={noteDrafts} />
     </View>
-    {b.records.find((row) => row.id === visit.id && row.kind === "event") && <EventNotes event={b.records.find((row) => row.id === visit.id)!} />}
+    {b.records.find((row) => row.id === visit.id && row.kind === "event") && <VisitPapers event={b.records.find((row) => row.id === visit.id)!} />}
+    {b.records.find((row) => row.id === visit.id && row.kind === "event") && <EventNotes event={b.records.find((row) => row.id === visit.id)!} visit />}
   </>;
 }
 /** What's already on an event that's no longer an appointment. Changing its category doesn't take her words away. */
@@ -194,7 +212,7 @@ export function RecordVisit({ record }: { record: BabyRecord }) {
 }
 
 /** Ordinary event notes use Journal's existing photo editor and never imply clinician instructions. */
-export function EventNotes({ event }: { event: BabyRecord }) {
+export function EventNotes({ event, visit }: { event: BabyRecord; visit?: boolean }) {
   const b = useBaby(), toast = useToast(), [shared, setShared] = useState(false);
   useVisitRecords(event.id, true);
   const notes = b.records.filter((row) => row.kind === "journal" && row.data.event_id === event.id && row.data.provenance !== "clinician_instruction");
@@ -209,8 +227,8 @@ export function EventNotes({ event }: { event: BabyRecord }) {
     } catch (e) { toast(messageFor(e)); }
   }
   return <View style={{ gap: 10 }}>
-    <Copy kind="heading">Notes & handouts</Copy>
-    <Copy kind="small" tone="muted">Your words and photos in Journal. Class material is saved by you, without creating instructions or reminders. Private notes on shared events stay in Journal without a family link.</Copy>
+    <Copy kind="heading">{visit ? "Your own notes" : "Notes & handouts"}</Copy>
+    <Copy kind="small" tone="muted">{visit ? "Your words and photos in Journal. Private notes on shared visits stay in Journal without a family link." : "Your words and photos in Journal. Class material is saved by you, without creating instructions or reminders. Private notes on shared events stay in Journal without a family link."}</Copy>
     {b.state.bootstrap?.spaces?.some((space) => space.id === event.space_id && space.kind === "family" && space.role === "parent") && <Choice label="Share this new note with the family on this event" selected={shared} onPress={() => setShared(!shared)} />}
     <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} icon="document-text-outline" onPress={() => openRecord(row, event, event.occurred_at)} />)}
       <Row title="Write a note or add photos" icon="add-outline" onPress={() => void write()} /></Grouped>

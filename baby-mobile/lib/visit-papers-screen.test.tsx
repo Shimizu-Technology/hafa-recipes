@@ -1,0 +1,78 @@
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { emptyState, optimisticRecord, type DeviceState, type Mutation } from "./models";
+
+const mock = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), alert: vi.fn(), ids: 0, camera: vi.fn(), library: vi.fn(), documents: vi.fn(), permission: vi.fn() }));
+vi.mock("react-native", () => ({ View: "View", Alert: { alert: mock.alert } }));
+vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++mock.ids}` }));
+vi.mock("expo-image-picker", () => ({ requestCameraPermissionsAsync: mock.permission, launchCameraAsync: mock.camera, launchImageLibraryAsync: mock.library }));
+vi.mock("expo-document-picker", () => ({ getDocumentAsync: mock.documents }));
+vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
+vi.mock("@/lib/models", () => import("./models"));
+vi.mock("@/lib/files", () => ({ preserveFile: vi.fn(async (_: string, f: { uri: string; name: string; mimeType: string }) => ({ id: `local-${f.name}`, uri: f.uri, name: f.name, mime_type: f.mimeType })) }));
+vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
+vi.mock("../components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
+vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", tap: vi.fn(), useToast: () => mock.toast }));
+import { VisitPapers } from "../components/visit-papers";
+
+let renderer: ReactTestRenderer | undefined;
+const boot = { generation: 1, active: true, personal_space_id: "mine", spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 7 }] };
+const visit = (ids: string[] = []) => ({ ...optimisticRecord({ id: "visit", kind: "event", title: "2 month checkup", body: "", child_id: "mia", occurred_at: "2026-12-01T00:00:00Z", data: { category: "appointment", timezone: "Pacific/Guam", attachment_ids: ids } }), space_id: "fam", revision: 2 });
+function setup(ids: string[] = []) {
+  const account: any = { owner: "owner", state: { ...emptyState(), bootstrap: boot, records: [visit(ids)] } as unknown as DeviceState,
+    get records() { return account.state.records; }, current: () => true, latest: () => account.state,
+    queue: vi.fn(async (m: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, m] }; }) };
+  mock.baby = account;
+  return account;
+}
+const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
+const button = (title: string) => all("Button").find((n) => n.props.title === title)!;
+async function mount(ids: string[] = []) { const b = setup(ids); await act(async () => { renderer = create(<VisitPapers event={visit(ids)} />); }); return b; }
+async function choose(title: string) {
+  await act(async () => { button("Add a paper or photo").props.onPress(); });
+  expect(all("ActionSheet")[0].props.visible).toBe(true);
+  await act(async () => { await all("ActionSheet")[0].props.actions.find((a: { title: string }) => a.title === title).onPress(); });
+}
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.ids = 0; mock.permission.mockResolvedValue({ granted: true }); });
+afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+
+it("adds a photo of a paper in two taps, onto the visit in its family space, and says both parents see it", async () => {
+  mock.camera.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "summary.jpg", mimeType: "image/jpeg" }] });
+  const b = await mount(["earlier"]);
+  expect(all("Copy").map((n) => n.props.children)).toContain("After-visit summaries, handouts and the vaccine card. Both parents see them.");
+  await choose("Take a photo");
+  expect(b.queue).toHaveBeenCalledTimes(1);
+  expect(b.state.outbox[0]).toMatchObject({ type: "save", space_id: "fam", generation: 7, record: { id: "visit", revision: 2, data: { attachment_ids: ["earlier"] } }, files: [{ id: "local-summary.jpg", mime_type: "image/jpeg" }] });
+  expect(mock.toast).toHaveBeenCalledWith("Added to this visit. It will sync when a connection is available.");
+  // The add button stays where it was; the saved paper and then the new one are below it.
+  await act(async () => { renderer!.update(<VisitPapers event={visit(["earlier"])} />); });
+  expect(all("PrivateAttachment").map((n) => n.props.id)).toEqual(["earlier"]);
+  expect(all("Copy").map((n) => n.props.children)).toContain("Saved on this phone. Waiting to sync.");
+});
+it("adds a PDF from the clinic as a file, and nothing when she cancels", async () => {
+  mock.documents.mockResolvedValueOnce({ canceled: true });
+  const b = await mount();
+  await choose("Choose a file");
+  expect(b.queue).not.toHaveBeenCalled();
+  mock.documents.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///avs.pdf", name: "avs.pdf", mimeType: "application/pdf" }] });
+  await choose("Choose a file");
+  expect(mock.documents).toHaveBeenLastCalledWith(expect.objectContaining({ type: ["image/*", "application/pdf"] }));
+  expect(b.state.outbox[0].files[0]).toMatchObject({ name: "avs.pdf", mime_type: "application/pdf" });
+});
+it("says so when the camera is off, and saves nothing", async () => {
+  mock.permission.mockResolvedValue({ granted: false });
+  const b = await mount();
+  await choose("Take a photo");
+  expect(b.queue).not.toHaveBeenCalled();
+  expect(all("Notice")[0].props.children).toContain("Camera access is off");
+});
+it("removes a saved paper only after she confirms", async () => {
+  const b = await mount(["one", "two"]);
+  await act(async () => { all("Button").filter((n) => n.props.title === "Remove from this visit")[1].props.onPress(); });
+  expect(mock.alert).toHaveBeenCalledWith("Remove from this visit?", "Both parents will stop seeing it here.", expect.any(Array));
+  expect(b.queue).not.toHaveBeenCalled();
+  await act(async () => { await mock.alert.mock.calls[0][2][1].onPress(); });
+  expect(b.state.outbox[0]).toMatchObject({ record: { data: { attachment_ids: ["one"] } } });
+});
