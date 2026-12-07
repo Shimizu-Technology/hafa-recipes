@@ -91,7 +91,8 @@ const start = (cluster: Cluster) => time(cluster.row);
  * run of re-taps around a contraction is always one cluster, however the better save moves):
  *  - it started within a minute of it; or
  *  - it ran into it: it ended after that start, and ran 3 minutes or less (one left running, or stopped hours late,
- *    never swallows real contractions).
+ *    never swallows real contractions); and such a save also joins every cluster before it that it ran into the oldest save of, so a middle
+ *    re-tap that began a cluster of its own can't split one contraction in two.
  * A cluster can be a chain of saves, so it can hold two contractions that are provably distinct (each save only a duplicate of
  * its neighbour): it is then counted as the most it could be wherever that would make the alert earlier (`distinct`).
  * Newest first in, newest first out. This is for ONE person's rows (`byAuthor`): two people's rows are never merged.
@@ -104,9 +105,17 @@ export function clusterRows(newestFirst: readonly BabyRecord[]): Cluster[] {
       cluster.earliest = Math.min(cluster.earliest, begun);
       cluster.saves.push(save);
       if (better(cluster.row, row)) cluster.row = row;
-      continue;
+    } else clusters.push({ row, earliest: begun, latest: begun, saves: [save] });
+    // A save that ran into the oldest save of the cluster BEFORE the last one (a middle re-tap having started a cluster of its own) joins it to that one, so one
+    // contraction saved three ways is never two. Merging only lowers the count and widens a cluster's [earliest, latest].
+    if (save.end !== undefined && save.end - begun <= longestContractionMs) {
+      while (clusters.length > 1 && clusters[clusters.length - 2].earliest < save.end) {
+        const last = clusters.pop()!, before = clusters[clusters.length - 1];
+        before.earliest = Math.min(before.earliest, last.earliest);
+        before.saves.push(...last.saves);
+        if (better(before.row, last.row)) before.row = last.row;
+      }
     }
-    clusters.push({ row, earliest: begun, latest: begun, saves: [save] });
   }
   return clusters;
 }

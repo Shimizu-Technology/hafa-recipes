@@ -1193,7 +1193,7 @@ describe("when her rule is met (#979)", () => {
   });
 
   /** A baby in a family with its pass of `/changes` in progress: `mark` is what the phone holds of it (a reset's `resync`, or a pass with pages left, `more`). */
-  function inPass(mark: { resync?: string[]; more?: boolean } | null, rows: BabyRecord[], alert?: LaborAlertT) {
+  function inPass(mark: { resync?: string[]; more?: boolean; moreSpaces?: string[] } | null, rows: BabyRecord[], alert?: LaborAlertT) {
     const b = term({ space_id: "f", generation: 2 }), family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }, home = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 };
     b.state = { ...b.state, records: rows, changes: { cursor: { f: 0 }, access: { f: 2 }, ...(mark ?? {}) }, ...(alert ? { laborAlerts: { baby: alert } } : {}),
       bootstrap: { ...b.state.bootstrap!, personal_space_id: "p", spaces: [home, family] } as DeviceState["bootstrap"] };
@@ -1217,44 +1217,76 @@ describe("when her rule is met (#979)", () => {
       expect(effects.buzz).not.toHaveBeenCalled();
       expect(b.state.laborAlerts).toBeUndefined();
     });
-    it("a pass that has pages left is a phone last synced at the cursor it reached: a match on it raises with no live alert held, and a stalled pass never silences her own taps", async () => {
-      const b = inPass({ more: true }, long);
-      await act(async () => { renderer = create(<LaborAlertWatcher />); });
-      await refreshWatcher();
-      expect(effects.buzz).toHaveBeenCalledTimes(1);
-      expect(b.state.laborAlerts!.baby.anchorId).toBe("l0");
-      // The pages that follow only add to it: nothing buzzes again, and the held alert is neither moved nor taken back until the pass is done.
-      b.state = { ...b.state, records: [...long, ...short] };
-      await refreshWatcher();
-      expect(effects.buzz).toHaveBeenCalledTimes(1);
-      expect(b.state.laborAlerts!.baby.retracted).toBeUndefined();
-    });
-    it("her own timing on the timer raises while a pass has pages left (a stuck `more`), but not while her family's snapshot is being sent again", async () => {
-      const b = inPass({ more: true }, almost());
-      scope.path = "/contractions";
-      await mount();
-      await timeOne();
-      expect(effects.buzz).toHaveBeenCalledTimes(1);
-      expect(alerts()).toHaveLength(1);
-      await act(async () => renderer!.unmount());
-      effects.buzz.mockClear();
-      const reset = inPass({ resync: ["f"], more: true }, almost());
-      scope.path = "/contractions";
-      await mount();
-      await timeOne();
-      expect(effects.buzz).not.toHaveBeenCalled();
-      expect(alerts()).toHaveLength(0);
-      expect(reset.state.laborAlerts).toBeUndefined();
-    });
-    it("and a match that holds on all the rows raises once the last page is in", async () => {
-      const b = inPass({ resync: ["f"] }, [ended("h-1", 0.5, 60), ...almost()]);
+    // Pages are by each row's current sequence, which an edit or a delete moves to a later page: a half pass is no earlier state of the family (Neon, round 14).
+    const marks = (spaces: string[]) => ({ more: true, moreSpaces: spaces });
+    const done = { cursor: { f: 9 }, access: { f: 2 } };
+    const l = (k: number) => ended(`l${k}`, 0.5 + 5 * k, 60), s5 = (k: number, seconds = 20) => ended(`s${k}`, 3 + 5 * k, seconds);
+    it("a short contraction edited onto the last page can't let page one raise: 12 of 17 long never met 5-1-1, and 12 of 16 would", async () => {
+      const longs = Array.from({ length: 12 }, (_, k) => l(k)), shorts = [0, 1, 2, 3, 4].map((k) => s5(k)), firstPage = [...longs, ...shorts.slice(0, 4)];
+      const b = inPass(marks(["f"]), firstPage);
       await act(async () => { renderer = create(<LaborAlertWatcher />); });
       await refreshWatcher();
       expect(effects.buzz).not.toHaveBeenCalled();
-      b.state = { ...b.state, changes: { cursor: { f: 5 }, access: { f: 2 } } };
+      expect(b.state.laborAlerts).toBeUndefined();
+      b.state = { ...b.state, records: [...firstPage, shorts[4]], changes: done };
       await refreshWatcher();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      expect(b.state.laborAlerts).toBeUndefined();
+    });
+    it("a partner's later shortening of contractions, on the last page, can't be raised over from the stale copies on page one", async () => {
+      const stale = Array.from({ length: 12 }, (_, k) => l(k)), b = inPass(marks(["f"]), stale);
+      await act(async () => { renderer = create(<LaborAlertWatcher />); });
+      await refreshWatcher();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      const edited = stale.map((r, k) => k % 3 === 1 ? { ...r, revision: 2, data: { end_at: new Date(new Date(r.occurred_at).getTime() + 20_000).toISOString() } } : r);
+      b.state = { ...b.state, records: edited, changes: done };
+      await refreshWatcher();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      expect(b.state.laborAlerts).toBeUndefined();
+    });
+    it("a stale rule on the baby (its row, with the new rule, is on the last page) can't be raised over from page one", async () => {
+      const b = inPass(marks(["f"]), [ended("h-1", 0.5, 60), ...almost()]);
+      await act(async () => { renderer = create(<LaborAlertWatcher />); });
+      await refreshWatcher();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      // Her partner changed the rule to 3-1-1: contractions 5 minutes apart don't meet it.
+      b.state = { ...b.state, changes: done, bootstrap: { ...b.state.bootstrap!, children: [{ ...b.state.bootstrap!.children[0], revision: 2, details: { labor_rule: { apart_min: 3, long_min: 1, hours: 1 } } } as any] } };
+      await refreshWatcher();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      expect(b.state.laborAlerts).toBeUndefined();
+    });
+    it("and a match that holds on all the rows raises once its family's last page is in, with another family's stalled pass no hindrance", async () => {
+      const b = inPass(marks(["g"]), [ended("h-1", 0.5, 60), ...almost()]);
+      await act(async () => { renderer = create(<LaborAlertWatcher />); });
+      await refreshWatcher();
+      // Its own family ("f") has nothing to come: only "g" is stalled. It raises.
       expect(effects.buzz).toHaveBeenCalledTimes(1);
       expect(b.state.laborAlerts!.baby.anchorId).toBe("h-1");
+    });
+    it("a phone that wrote only the older `more` (no families named) waits for every family", async () => {
+      const b = inPass({ more: true }, [ended("h-1", 0.5, 60), ...almost()]);
+      await act(async () => { renderer = create(<LaborAlertWatcher />); });
+      await refreshWatcher();
+      expect(effects.buzz).not.toHaveBeenCalled();
+      b.state = { ...b.state, changes: done };
+      await refreshWatcher();
+      expect(effects.buzz).toHaveBeenCalledTimes(1);
+    });
+    it("her own timing on the timer waits while her family is mid-pass (pages to come, or its snapshot sent again), and raises once the pass is done", async () => {
+      for (const mark of [marks(["f"]), { resync: ["f"], more: true, moreSpaces: [] as string[] }]) {
+        effects.buzz.mockClear();
+        const b = inPass(mark, almost());
+        scope.path = "/contractions";
+        await mount();
+        await timeOne();
+        expect(effects.buzz).not.toHaveBeenCalled();
+        expect(alerts()).toHaveLength(0);
+        b.state = { ...b.state, changes: done };
+        await settle();
+        expect(effects.buzz).toHaveBeenCalledTimes(1);
+        expect(alerts()).toHaveLength(1);
+        await act(async () => renderer!.unmount());
+      }
     });
     it("a partial page that drops the held alert's contraction doesn't retract it, so a later page never re-raises it without its dismissal", async () => {
       const full = [ended("h-1", 0.5, 60), ...almost()], held: LaborAlertT = { at: full[0].occurred_at, anchorId: "h-1", rule: { apart_min: 5, long_min: 1, hours: 1 }, dismissed: true, notice: full[0].occurred_at };

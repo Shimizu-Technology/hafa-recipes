@@ -62,6 +62,16 @@ function instance(seed: number) {
     if (early && dup.seconds !== undefined && dup.start + dup.seconds * 1000 <= first.start + 30_000) continue;
     real[index].push(dup); duplicated.add(index);
   }
+  // And now and then one contraction saved three ways that only overlap transitively: its latest save, a middle re-tap more than a minute before it that ended
+  // before it began, and an earliest save within a minute of the middle one that ran (3 minutes or less) across the latest one's start.
+  if (g.next() < 0.2) {
+    const index = g.int(0, real.length - 1), [first] = real[index];
+    if (real[index].length === 1) {
+      const middle: Save = { start: first.start - g.int(61, 90) * 1000, seconds: g.int(10, 55) }, earliest: Save = { start: middle.start - g.int(0, 50) * 1000, seconds: 0 };
+      earliest.seconds = Math.min(180, Math.ceil((first.start - earliest.start) / 1000) + g.int(5, 40));
+      if (earliest.seconds <= 180) real[index].push(middle, earliest);
+    }
+  }
   // When it's judged: well after the newest (any save left running is old by then), right up to and past the 2 hour cutoff from its earliest save, or
   // while the newest is fresh enough that a save left running is still being timed (so it isn't counted yet).
   const mode = g.next(), later = mode < 0.4 ? 40 * 60_000 : mode < 0.8 ? 2 * hour - g.int(-30, 70) * 1000 : g.int(3, 25) * 60_000;

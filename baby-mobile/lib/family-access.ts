@@ -54,7 +54,7 @@ export function accessFence(readState: () => DeviceState, shown: DeviceState = r
 /** Filter the proposed state before any caller can publish or persist it. */
 export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptions): DeviceState {
   // A reset mark means something only with spaces listed: without them (the feature off) nothing is coming back, so it goes.
-  if ((state.changes?.resync || state.changes?.more) && !spacesLive(state.bootstrap)) { const { resync: _, more: __, ...changes } = state.changes; state = { ...state, changes }; }
+  if ((state.changes?.resync || state.changes?.more) && !spacesLive(state.bootstrap)) { const { resync: _, more: __, moreSpaces: ___, ...changes } = state.changes; state = { ...state, changes }; }
   const { bootstrap, feedTimer, organizeRun, laborAlerts, ...rest } = state;
   if (!options?.strict && !accessConfirmed(bootstrap)) return state;
   const previous = options?.previous?.bootstrap;

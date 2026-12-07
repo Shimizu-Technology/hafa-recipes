@@ -782,3 +782,45 @@ describe("a save left running, the 2 hour cutoff, and a short save outside the h
     expect(met([...hour, row("y", 3590, 60), row("z", 3630, 40)], defaultRule, after(300))).not.toBeNull();
   });
 });
+
+describe("one contraction saved three ways that overlap only transitively is one contraction (#979 round 14)", () => {
+  const rule431 = { apart_min: 4, long_min: 3, hours: 1 };
+  it("4-3-1: re-taps of c7 (a middle one that ended before its latest save began, and an earliest one that ran across it) don't make it two", () => {
+    // Fourteen contractions 275 s apart, 175 s each: 4:35 apart, over the 4:24 allowed, so not met.
+    const run = Array.from({ length: 14 }, (_, k) => row(`c${k}`, k * 275, 175));
+    expect(met(run, rule431)).toBeNull();
+    // c7 began 1925 s before the anchor. A 20 s save at 1885 and a 60 s one at 1800 are its re-taps: with c7, the last is within a minute of the middle one, and c7 runs across the 20 s one.
+    const rows = [...run, row("rt1", 1885, 20), row("rt2", 1800, 60)];
+    expect(clusterRows(ownContractions(rows, "baby"))).toHaveLength(14);
+    expect(met(rows, rule431)).toBeNull();
+  });
+  it("5-1-1: a 180 s save across a contraction and a middle save of it, on an hour that is too slow", () => {
+    // Eleven 342 s apart (5:42, over 5:30). c5 is the latest save (60 s, 1710 before); a 20 s middle save 90 s before it, which ended before it began; and a 180 s earliest save,
+    // 50 s before the middle one, which ran across c5's start.
+    const run = Array.from({ length: 11 }, (_, k) => row(`c${k}`, k * 342, 60));
+    expect(met(run)).toBeNull();
+    const rows = [...run, row("middle", 1800, 20), row("earliest", 1850, 180)];
+    expect(clusterRows(ownContractions(rows, "baby"))).toHaveLength(11);
+    expect(met(rows)).toBeNull();
+  });
+  it("the merged cluster keeps the better save and spans all three", () => {
+    const rows = ownContractions([row("latest", 0, 60), row("middle", 90, 20), row("earliest", 140, 180)], "baby"), [cluster] = clusterRows(rows);
+    expect(clusterRows(rows)).toHaveLength(1);
+    expect(cluster).toMatchObject({ earliest: T - 140_000, latest: T });
+    expect(cluster.row.id).toBe("earliest");
+  });
+});
+
+describe("a dismissal survives another parent's hour within the same session (CodeRabbit 4830475864)", () => {
+  // Parent A matched and dismissed at 12:00, Parent B's matching hour runs 14:05 to 15:05 (T is 15:05): 125 minutes after the alert.
+  const by = (r: BabyRecord, who: string): BabyRecord => ({ ...r, created_by: who });
+  const hourB = Array.from({ length: 13 }, (_, k) => by(row(`b${k}`, k * 300, 60), "B")), alertAt = row("a-alert", 11100, 60), held: LaborAlert = { at: alertAt.occurred_at, anchorId: "a-alert", rule: defaultRule, dismissed: true, author: "A" };
+  it("with Parent A's contraction at 13:30 bridging the two (no break over 2 hours), the same session: the dismissed alert stays and nothing raises", () => {
+    const rows = ownContractions([...hourB, by(row("a-bridge", 5700, 60), "A"), by(alertAt, "A")], "baby");
+    expect(decideAlert(rows, defaultRule, now, held, "B")).toBeNull();
+  });
+  it("without it (a break of 125 minutes), it is a new session: it raises", () => {
+    const rows = ownContractions([...hourB, by(alertAt, "A")], "baby");
+    expect(decideAlert(rows, defaultRule, now, held, "B")).toMatchObject({ kind: "raise" });
+  });
+});

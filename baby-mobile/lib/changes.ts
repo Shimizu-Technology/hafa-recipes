@@ -30,7 +30,7 @@ export const changePagesPerPass = 20;
 export function sameChanges(a: DeviceState["changes"], b: DeviceState["changes"]) {
   const same = (x: Record<string, number> | undefined, y: Record<string, number> | undefined) => { const xs = Object.keys(x ?? {}), ys = Object.keys(y ?? {}); return xs.length === ys.length && xs.every((key) => x![key] === y?.[key]); };
   const list = (x: string[] | undefined) => [...(x ?? [])].sort().join("\0");
-  return same(a?.cursor, b?.cursor) && same(a?.access, b?.access) && !!a?.more === !!b?.more && list(a?.resync) === list(b?.resync);
+  return same(a?.cursor, b?.cursor) && same(a?.access, b?.access) && !!a?.more === !!b?.more && list(a?.moreSpaces) === list(b?.moreSpaces) && list(a?.resync) === list(b?.resync);
 }
 const removedKept = 300;
 const removalKey = (space: string, id: string) => `${space}:${id}`;
@@ -44,7 +44,7 @@ export const removedFrom = (state: Pick<DeviceState, "removed">, space: string |
  */
 export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: () => string): { state: DeviceState; changed: boolean; more: boolean } {
   const personal = state.bootstrap?.personal_space_id,
-    cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [], resync = new Set(state.changes?.resync);
+    cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [], resync = new Set(state.changes?.resync), moreSpaces = new Set(state.changes?.moreSpaces);
   let next = state, changed = false, more = answer.has_more;
   for (const space of answer.removed_space_ids) {
     const left = withoutFamily(next, space, uuid);
@@ -53,6 +53,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     delete cursor[space];
     delete access[space];
     resync.delete(space);
+    moreSpaces.delete(space);
   }
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
@@ -62,6 +63,8 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     // A reset drops the family's babies and rows and sends them again over the pages that follow: until the last, they're on their way, not gone.
     if (page.reset) resync.add(page.id);
     else if (!page.has_more) resync.delete(page.id);
+    // Which families have pages still to come, one by one: a stalled pass in one family says nothing about another's rows.
+    if (page.has_more) moreSpaces.add(page.id); else moreSpaces.delete(page.id);
     if (page.reset) {
       for (const [id, row] of rows) if (spaceOf(row, personal) === page.id) rows.delete(id);
       children = children.filter((child) => spaceOf(child, personal) !== page.id);
@@ -104,7 +107,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       ...(alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length ? { laborAlerts: alerts } : {}),
       // `more` is only a mark with spaces listed (`sanitizeFamilyAccess` strips it otherwise, and an answer that says more without moving on must read as unchanged).
       // The pull loop compares these field by field (`sameChanges`), so the order they're written in means nothing.
-      changes: { cursor, access, ...(more && spacesLive(next.bootstrap) ? { more: true } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
+      changes: { cursor, access, ...(more && spacesLive(next.bootstrap) ? { more: true, moreSpaces: [...moreSpaces] } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
       ...(removed.length ? { removed: [...(next.removed ?? []), ...removed].slice(-removedKept) } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
       ...(next.bootstrap && children !== next.bootstrap.children ? { bootstrap: { ...next.bootstrap, children } } : {}),

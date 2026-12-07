@@ -75,12 +75,23 @@ describe("applying what the other phone did", () => {
   it("asks for the next page", () => {
     expect(applyChanges(start(), answer(page(personal, [], { has_more: true }))).more).toBe(true);
   });
+  it("marks the families whose pages are still to come, one by one, and none once the pass is done", () => {
+    let state = applyChanges(start(), answer(page(personal, [], { has_more: false }), page(family, [], { has_more: true }))).state;
+    expect(state.changes).toMatchObject({ more: true, moreSpaces: [family] });
+    // The next answer: the family is done, the personal space has more.
+    state = applyChanges(state, answer(page(personal, [], { has_more: true }), page(family, [], { has_more: false }))).state;
+    expect(state.changes).toMatchObject({ more: true, moreSpaces: [personal] });
+    state = applyChanges(state, answer(page(personal, [], { has_more: false }), page(family, [], { has_more: false }))).state;
+    expect(state.changes?.more).toBeUndefined();
+    expect(state.changes?.moreSpaces).toBeUndefined();
+    expect(sameChanges({ cursor: {}, access: {}, more: true, moreSpaces: ["a"] }, { cursor: {}, access: {}, more: true, moreSpaces: ["b"] })).toBe(false);
+  });
   it("on a reset drops that space's rows at once and starts again from nothing, leaving the other space alone", () => {
     const { state, changed, more } = applyChanges(
       start({ records: [row("mine", 1, personal), row("shared", 1, family)], changes: { cursor: { [personal]: 5, [family]: 8 }, access: { [personal]: 1, [family]: 1 } } }),
       answer(page(family, [], { reset: true, cursor: 0, access_version: 2 })));
     expect(state.records.map((r) => r.id)).toEqual(["mine"]);
-    expect(state.changes).toEqual({ cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family], more: true });
+    expect(state.changes).toEqual({ cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family], more: true, moreSpaces: [] });
     expect(changed).toBe(true);
     expect(more).toBe(true);
   });
