@@ -1,6 +1,6 @@
 import { TextInput } from '@/components/Themed';
 import { recipeScope, assertRecipeScope, scopedRecipeKey, ownerQueryClient } from '@/lib/recipeQueryScope';
-import { getIngredientAmount, formatIngredientAmount, normalizeIngredientUnit } from '@/lib/recipeTrust';
+import { getIngredientAmount, formatIngredientAmount, hasStatedIngredientAmount, normalizeIngredientUnit } from '@/lib/recipeTrust';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, View,
@@ -108,6 +108,10 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
           {issues.map((issue, index) => {
             const ingredient = getIssueIngredient(snapshot, issue.path);
             const amount = ingredient ? getIngredientAmount(ingredient) : null;
+            const suggestion = ingredient && !hasStatedIngredientAmount(ingredient.quantity) ? ingredient.siteSuggestion : null;
+            const usingSuggestion = !!suggestion && !!issue.path
+              && quantities[issue.path]?.trim() === suggestion.quantity
+              && (units[issue.path] ?? '') === (suggestion.unit ?? '');
             return (
               <View key={issue.path ?? `source-${index}`} style={[styles.issue, { backgroundColor: colors.backgroundSecondary, borderColor: colors.border }]}>
                 <Text style={[styles.issueTitle, { color: colors.text }]}>{ingredient?.name ?? 'Source details'}</Text>
@@ -141,7 +145,44 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
                       accessibilityLabel={`Amount for ${ingredient.name}`}
                       editable={!saving}
                     />
-                    {!!quantities[issue.path]?.trim() && (
+                    {suggestion && (
+                      <View style={[styles.suggestionBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                        <Text
+                          accessibilityLabel={spokenQuantity(`Suggested amount from ${suggestion.site}: ${formatIngredientAmount(suggestion.quantity, suggestion.unit)}. The post didn’t say this amount.`)}
+                          style={[styles.message, { color: colors.textSecondary }]}
+                        >
+                          {`From ${suggestion.site} · ${formatIngredientAmount(suggestion.quantity, suggestion.unit)}`}
+                        </Text>
+                        <TouchableOpacity
+                          style={styles.accept} disabled={saving}
+                          onPress={() => {
+                            // Toggle in place: the box keeps its size, so nothing below it moves.
+                            if (usingSuggestion) { clearTypedAmount(issue.path!); return; }
+                            setQuantities(current => ({ ...current, [issue.path!]: suggestion.quantity }));
+                            setUnits(current => {
+                              const next = { ...current, [issue.path!]: suggestion.unit ?? '' };
+                              // Without a unit, leave "No unit" untouched unless an estimate's unit needs overriding.
+                              if (!suggestion.unit && !(amount?.isEstimate && amount.unit)) delete next[issue.path!];
+                              return next;
+                            });
+                            for (const clear of [setAccepted, setDismissedEstimates]) {
+                              clear(current => {
+                                if (!current.has(issue.path!)) return current;
+                                const next = new Set(current);
+                                next.delete(issue.path!);
+                                return next;
+                              });
+                            }
+                          }}
+                          accessibilityRole="checkbox" accessibilityState={{ checked: usingSuggestion }}
+                          accessibilityLabel={spokenQuantity(`Use ${formatIngredientAmount(suggestion.quantity, suggestion.unit)} from ${suggestion.site} for ${ingredient.name}`)}
+                        >
+                          <Ionicons name={usingSuggestion ? 'checkbox' : 'square-outline'} size={22} color={colors.actionText} />
+                          <Text style={[styles.acceptText, { color: colors.text }]}>Use this amount</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                    {(!!quantities[issue.path]?.trim() || !!suggestion) && (
                       <View style={styles.unitCorrection}>
                         <Text style={[styles.message, { color: colors.textSecondary }]}>Unit from the source</Text>
                         <View style={styles.unitRow}>

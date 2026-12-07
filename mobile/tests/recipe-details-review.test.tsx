@@ -689,3 +689,97 @@ describe('optional AI estimate suggestion beside blank amount', () => {
     }
   });
 });
+
+describe('linked-site amount suggestion beside blank amount', () => {
+  const site = 'cookingsite.example';
+  const makeLinkedRecipe = () => {
+    const value = structuredClone(recipe);
+    value.extracted.components[0].ingredients = [
+      // A stale suggestion on a stated amount is never shown.
+      { name: 'Rice', quantity: '2', unit: 'cups', siteSuggestion: { quantity: '9', unit: 'cups', site } },
+      { name: 'Water', quantity: null, unit: null, siteSuggestion: { quantity: '3', unit: 'cups', site } },
+      { name: 'Salt', quantity: null, unit: null, siteSuggestion: { quantity: '1', unit: 'tsp', site } },
+    ];
+    value.extraction_evidence = { version: 2, assessment: { issues: [
+      { code: 'missing_quantity', path: 'components.0.ingredients.1.quantity', message: 'Amount not stated.' },
+      { code: 'missing_quantity', path: 'components.0.ingredients.2.quantity', message: 'Amount not stated.' },
+    ] } };
+    return value;
+  };
+  // Host nodes and their labels in order; values and checked states are excluded.
+  const skeleton = (tree: ReactTestRenderer) => tree.root
+    .findAll(node => typeof node.type === 'string')
+    .map(node => `${node.type as string}:${node.props.accessibilityLabel ?? ''}`);
+  const useWater = (tree: ReactTestRenderer) => host(tree, 'TouchableOpacity', props =>
+    props.accessibilityRole === 'checkbox' && /^Use 3 cups from cookingsite\.example for Water$/.test(props.accessibilityLabel))[0];
+
+  it('offers the site amount only beside blanks, labelled with the site, and never fills it in', async () => {
+    const tree = await render(makeLinkedRecipe());
+    try {
+      const text = JSON.stringify(tree.toJSON());
+      expect(text).toContain(`From ${site} · 3 cups`);
+      expect(text).toContain(`From ${site} · 1 tsp`);
+      expect(text).not.toContain('9 cups');
+      const labels = host(tree, 'Text').map(node => node.props.accessibilityLabel).filter(Boolean);
+      expect(labels).toContain(`Suggested amount from ${site}: 3 cups. The post didn’t say this amount.`);
+      expect(host(tree, 'TextInput', props => props.accessibilityLabel === 'Amount for Water')[0].props.value).toBe('');
+      expect(useWater(tree).props.accessibilityState.checked).toBe(false);
+      await act(async () => { host(tree, 'Button', props => props.title === 'Done')[0].props.onPress(); });
+      expect(mocks.editRecipe).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('accepting fills that one amount without moving anything, and saves only that amount', async () => {
+    const tree = await render(makeLinkedRecipe());
+    try {
+      const before = skeleton(tree);
+      await act(async () => useWater(tree).props.onPress());
+      expect(skeleton(tree)).toEqual(before);
+      expect(host(tree, 'TextInput', props => props.accessibilityLabel === 'Amount for Water')[0].props.value).toBe('3');
+      expect(host(tree, 'TextInput', props => props.accessibilityLabel === 'Unit for Water')[0].props.value).toBe('cups');
+      expect(host(tree, 'TextInput', props => props.accessibilityLabel === 'Amount for Salt')[0].props.value).toBe('');
+      expect(useWater(tree).props.accessibilityState.checked).toBe(true);
+
+      await act(async () => { host(tree, 'Button', props => props.title === 'Save changes')[0].props.onPress(); });
+      const edit = mocks.editRecipe.mock.calls[0][1];
+      expect(edit.components[0].ingredients[1]).toMatchObject({ quantity: '3', unit: 'cups', siteSuggestion: null });
+      expect(edit.components[0].ingredients[2]).toMatchObject({ quantity: null, siteSuggestion: { quantity: '1', unit: 'tsp', site } });
+      expect(edit.verified_paths).toEqual(['components.0.ingredients.1.quantity', 'components.0.ingredients.1.unit']);
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+
+  it('accepts and un-accepts in the editor in place, keeping other suggestions unsaved', async () => {
+    mocks.editorRecipe = { ...makeLinkedRecipe(), is_public: false };
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(<EditRecipeScreen />); });
+    try {
+      const amount = (n: number) => host(tree, 'TextInput', props => props.accessibilityLabel === `Ingredient ${n} amount`)[0];
+      const unit = (n: number) => host(tree, 'TextInput', props => props.accessibilityLabel === `Ingredient ${n} unit`)[0];
+      expect(JSON.stringify(tree.toJSON())).toContain(`From ${site}: 3 cups`);
+      expect(JSON.stringify(tree.toJSON())).not.toContain('9 cups');
+      expect(amount(2).props.value).toBe('');
+
+      const before = skeleton(tree);
+      await act(async () => useWater(tree).props.onPress());
+      expect(skeleton(tree)).toEqual(before);
+      expect([amount(2).props.value, unit(2).props.value]).toEqual(['3', 'cups']);
+      expect(amount(3).props.value).toBe('');
+      expect(useWater(tree).props.accessibilityState.checked).toBe(true);
+
+      await act(async () => host(tree, 'TouchableOpacity')[0].props.onPress());
+      const saved = mocks.editorSubmit.mock.calls.at(-1)![0].data;
+      expect(saved.components[0].ingredients[1]).toMatchObject({ quantity: '3', unit: 'cups', siteSuggestion: null });
+      expect(saved.components[0].ingredients[2]).toMatchObject({ quantity: null, siteSuggestion: { quantity: '1', unit: 'tsp', site } });
+
+      await act(async () => useWater(tree).props.onPress());
+      expect(skeleton(tree)).toEqual(before);
+      expect(amount(2).props.value).toBe('');
+    } finally {
+      await act(async () => tree.unmount());
+    }
+  });
+});

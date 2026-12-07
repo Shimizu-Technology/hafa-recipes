@@ -62,6 +62,7 @@ from app.recipe_derived_data import (
 )
 from app.recipe_estimates import (
     QuantityEstimate,
+    SiteSuggestion,
     normalize_recipe_estimates,
     preserve_unchanged_estimates,
     source_is_incomplete,
@@ -437,6 +438,7 @@ class ManualIngredient(BaseModel):
     notes: Optional[str] = None
     estimatedCost: Optional[float] = None
     quantityEstimate: Optional[QuantityEstimate] = None
+    siteSuggestion: Optional[SiteSuggestion] = None
 
 
 class ManualComponent(BaseModel):
@@ -569,8 +571,9 @@ def _serialize_edit_components(edit: RecipeEdit) -> list[dict]:
     """Serialize canonical components while accepting the previous flat client."""
     def serialize_ingredient(ingredient: ManualIngredient) -> dict:
         value = ingredient.model_dump()
-        if "quantityEstimate" not in ingredient.model_fields_set:
-            value.pop("quantityEstimate", None)
+        for optional in ("quantityEstimate", "siteSuggestion"):
+            if optional not in ingredient.model_fields_set:
+                value.pop(optional, None)
         value.pop("estimatedCost", None)  # Older clients can echo prices for an edited amount.
         return value
 

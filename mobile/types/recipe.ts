@@ -8,6 +8,13 @@ export interface QuantityEstimate {
   reason: string;
 }
 
+/** An amount from a recipe page linked in the post. Offered beside a blank amount, never applied. */
+export interface SiteSuggestion {
+  quantity: string;
+  unit: string | null;
+  site: string;
+}
+
 export interface Ingredient {
   quantity: string | null;
   unit: string | null;
@@ -16,6 +23,7 @@ export interface Ingredient {
   estimatedCost?: number | null;
   /** A suggested amount, never a quantity claimed to be in the source. */
   quantityEstimate?: QuantityEstimate | null;
+  siteSuggestion?: SiteSuggestion | null;
 }
 
 export interface RecipeComponent {

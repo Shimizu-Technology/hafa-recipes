@@ -7,7 +7,7 @@ import { OriginalPagesRejectedError } from './captureSaveFailure';
  * API client for the Recipe Extractor FastAPI backend.
  */
 
-import type { QuantityEstimate, NutritionValues } from '@/types/recipe';
+import type { QuantityEstimate, NutritionValues, SiteSuggestion } from '@/types/recipe';
 import type { PantryMutationRequest, PantrySnapshot, PantryTransferLine } from '@/types/pantry';
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
 import { appendRecipeImage } from './imageMultipart';
@@ -1499,6 +1499,7 @@ class ApiClient {
           notes?: string | null;
           estimatedCost?: number | null;
           quantityEstimate?: QuantityEstimate | null;
+          siteSuggestion?: SiteSuggestion | null;
         }>;
         steps: string[];
         notes?: string | null;
@@ -1510,6 +1511,7 @@ class ApiClient {
         notes?: string | null;
         estimatedCost?: number | null;
         quantityEstimate?: QuantityEstimate | null;
+        siteSuggestion?: SiteSuggestion | null;
       }>;
       steps: string[];
       notes?: string | null;

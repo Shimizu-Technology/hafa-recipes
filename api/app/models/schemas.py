@@ -13,7 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.recipe_estimates import QuantityEstimate, has_source_quantity
+from app.recipe_estimates import QuantityEstimate, SiteSuggestion, has_source_quantity
 
 # ============================================================
 # Nested Types (matching TypeScript interfaces)
@@ -27,12 +27,15 @@ class Ingredient(BaseModel):
     notes: Optional[str] = None
     estimatedCost: Optional[float] = None
     quantityEstimate: Optional[QuantityEstimate] = None
+    # Offered from a recipe page linked in the post; never a source amount.
+    siteSuggestion: Optional[SiteSuggestion] = None
 
     @model_validator(mode="after")
     def preserve_source_amount(self):
-        """A supplied source amount always takes precedence over an estimate."""
-        if has_source_quantity(self.model_dump(exclude={"quantityEstimate"})):
+        """A supplied source amount always takes precedence over a suggestion."""
+        if has_source_quantity(self.model_dump(exclude={"quantityEstimate", "siteSuggestion"})):
             self.quantityEstimate = None
+            self.siteSuggestion = None
         return self
 
     @field_validator("quantity", mode="before")

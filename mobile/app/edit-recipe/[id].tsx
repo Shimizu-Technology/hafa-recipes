@@ -24,7 +24,7 @@ import type { NutritionEstimateValues } from '@/lib/api';
  * For extracted recipes, saves the original on first edit.
  */
 
-import type { QuantityEstimate, Recipe } from '@/types/recipe';
+import type { QuantityEstimate, Recipe, SiteSuggestion } from '@/types/recipe';
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useAuth } from '@clerk/expo';
 import {
@@ -69,8 +69,16 @@ interface IngredientInput {
   notes: string;
   estimatedCost?: number | null;
   quantityEstimate?: QuantityEstimate | null;
+  siteSuggestion?: SiteSuggestion | null;
   confirmedNoAmount?: boolean;
   reviewedFields: IngredientFieldReview;
+}
+
+/** The amount fields hold exactly the linked-site suggestion. */
+function isUsingSiteSuggestion(ingredient: IngredientInput): boolean {
+  const suggestion = ingredient.siteSuggestion;
+  return !!suggestion && ingredient.quantity.trim() === suggestion.quantity
+    && (!suggestion.unit || ingredient.unit.trim() === suggestion.unit.trim());
 }
 
 interface StepInput {
@@ -269,6 +277,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
           unit: ingredient.unit || '',
           notes: ingredient.notes || '',
           quantityEstimate: ingredient.quantityEstimate,
+          siteSuggestion: ingredient.siteSuggestion,
           estimatedCost: ingredient.estimatedCost ?? null,
           reviewedFields: {
             name: isRecipePathVerified(evidence, `${evidencePrefix}.name`),
@@ -331,6 +340,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
         unit: ing.unit.trim() || null,
         notes: ing.notes.trim() || null,
         quantityEstimate: ing.quantity.trim() ? null : ing.quantityEstimate,
+        siteSuggestion: ing.quantity.trim() ? null : ing.siteSuggestion,
       }));
 
     const validSteps = steps
@@ -349,6 +359,7 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
             unit: ingredient.unit.trim() || null,
             notes: ingredient.notes.trim() || null,
             quantityEstimate: ingredient.quantity.trim() ? null : ingredient.quantityEstimate,
+            siteSuggestion: ingredient.quantity.trim() ? null : ingredient.siteSuggestion,
             estimatedCost: ingredient.estimatedCost ?? null,
           })),
         steps: steps
@@ -726,6 +737,29 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
           ...ingredient.reviewedFields,
           quantity: true,
           ...(suggestedUnit ? { unit: true } : {}),
+        },
+      };
+    }));
+    setEstimateInputsChanged(true);
+    setNutritionRecalculated(false);
+  };
+
+  // Toggle a linked-site amount in place. The estimate stays until save so the
+  // card keeps its layout; saving a stated amount drops both suggestions.
+  const toggleSiteSuggestion = (id: string) => {
+    setIngredients(current => current.map(ingredient => {
+      const suggestion = ingredient.siteSuggestion;
+      if (ingredient.id !== id || !suggestion) return ingredient;
+      if (isUsingSiteSuggestion(ingredient)) return { ...ingredient, quantity: '' };
+      return {
+        ...ingredient,
+        quantity: suggestion.quantity,
+        unit: suggestion.unit?.trim() || ingredient.unit,
+        confirmedNoAmount: false,
+        reviewedFields: {
+          ...ingredient.reviewedFields,
+          quantity: true,
+          ...(suggestion.unit?.trim() ? { unit: true } : {}),
         },
       };
     }));
@@ -1154,7 +1188,29 @@ export function EditRecipeForm({ owner, capture }: { owner: string | null | unde
                     </RNView>
                   </RNView>
                   
-                  {!ingredient.quantity.trim() && ingredient.quantityEstimate && (
+                  {ingredient.siteSuggestion && (!ingredient.quantity.trim() || isUsingSiteSuggestion(ingredient)) && (
+                    <RNView style={[styles.estimateSuggestionBox, styles.siteSuggestionRow]}>
+                      <Text
+                        accessibilityLabel={spokenQuantity(`Suggested amount from ${ingredient.siteSuggestion.site}: ${formatIngredientAmount(ingredient.siteSuggestion.quantity, ingredient.siteSuggestion.unit)}. The post didn’t say this amount.`)}
+                        style={{ flex: 1, color: colors.textMuted, fontSize: fontSize.sm }}
+                      >
+                        {`From ${ingredient.siteSuggestion.site}: ${formatIngredientAmount(ingredient.siteSuggestion.quantity, ingredient.siteSuggestion.unit)}`}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => toggleSiteSuggestion(ingredient.id)}
+                        style={[styles.useEstimateButton, { borderColor: colors.border, backgroundColor: colors.background }]}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: isUsingSiteSuggestion(ingredient) }}
+                        accessibilityLabel={spokenQuantity(`Use ${formatIngredientAmount(ingredient.siteSuggestion.quantity, ingredient.siteSuggestion.unit)} from ${ingredient.siteSuggestion.site} for ${ingredient.name || `ingredient ${index + 1}`}`)}
+                      >
+                        <RNView style={styles.siteSuggestionToggle}>
+                          <Ionicons name={isUsingSiteSuggestion(ingredient) ? 'checkbox' : 'square-outline'} size={18} color={colors.actionText} />
+                          <Text style={{ color: colors.actionText, fontSize: fontSize.sm, fontWeight: '600' }}>Use</Text>
+                        </RNView>
+                      </TouchableOpacity>
+                    </RNView>
+                  )}
+                  {ingredient.quantityEstimate && (!ingredient.quantity.trim() || isUsingSiteSuggestion(ingredient)) && (
                     <RNView style={styles.estimateSuggestionBox}>
                       <Text accessibilityLabel={spokenQuantity(`Optional AI estimate: ${formatIngredientAmount(ingredient.quantityEstimate.quantity, ingredient.quantityEstimate.unit)}. Leave blank, type your own amount, or use this suggestion.`)} style={{ color: colors.textMuted, fontSize: fontSize.sm }}>
                         {`AI estimate: ${formatIngredientAmount(ingredient.quantityEstimate.quantity, ingredient.quantityEstimate.unit)} (optional suggestion)`}
@@ -1862,6 +1918,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     flexWrap: 'wrap',
+  },
+  siteSuggestionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  siteSuggestionToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
   },
   useEstimateButton: {
     minHeight: 36,

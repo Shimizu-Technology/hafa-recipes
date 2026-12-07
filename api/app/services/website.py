@@ -417,6 +417,20 @@ class WebsiteService:
         raise httpx.TooManyRedirects(f"Too many redirects fetching {url}")
 
     @classmethod
+    async def fetch_linked_page(cls, url: str) -> tuple[str, str]:
+        """Fetch one public page linked from a post, returning (html, final_url).
+
+        Uses the import guards: public-destination checks on the URL and every
+        redirect, the response-size cap and a client timeout. There is no
+        browser-fingerprint retry, so a caller's deadline cancels it cleanly.
+        """
+        await assert_public_http_url(url)
+        async with httpx.AsyncClient(timeout=10.0, transport=PublicHTTPTransport()) as client:
+            response = await cls._get_with_safe_redirects(client, url, cls.HEADERS.copy())
+            response.raise_for_status()
+            return response.text, str(response.url)
+
+    @classmethod
     async def _fetch_html_with_error(cls, url: str) -> tuple[Optional[str], Optional[str]]:
         """
         Fetch HTML content from URL with error type.
