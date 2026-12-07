@@ -397,6 +397,7 @@ describe("the alert may be late, never early: what a forgotten tap forgives (#97
     ["21 minutes of 4-minute contractions inside a slow hour", [240, 240, 240, 240, 240, 700, 700, 700]],
     ["a fading labor, each gap 30 seconds longer", [250, 280, 310, 340, 370, 400, 430, 460, 490]],
     ["every gap longer than 5:30 (8 × 5:45 and 8:40)", [345, 345, 345, 345, 345, 345, 345, 345, 520]],
+    ["5 × 4:00 then 4 × 8:45 (true average 6:07; one forgiven gap would have let it in)", [240, 240, 240, 240, 240, 525, 525, 525, 525]],
   ])("is not met by %s", (_name, gaps) => {
     expect(met(fromGaps(gaps))).toBeNull();
   });
@@ -417,6 +418,11 @@ describe("the alert may be late, never early: what a forgotten tap forgives (#97
     const two = { apart_min: 5, long_min: 1, hours: 2 };
     expect(met(without(every(330, 22), "c5", "c12"), two)).not.toBeNull();
     expect(met(without(every(330, 22), "c4", "c9", "c14"), two)).toBeNull();
+  });
+  it("forgives nothing when long gaps aren't rare: more than one per rule hour over 1.5 times the usual gap, however long", () => {
+    // Usual 4:00, forgiving one 8:00 gap would pass; a second long gap (even a short one over 1.5×) turns all forgiveness off.
+    expect(met(fromGaps([240, 240, 240, 240, 240, 240, 240, 240, 480, 360]))).toBeNull();
+    expect(met(fromGaps([300, 300, 300, 300, 300, 300, 300, 300, 300, 600]))).not.toBeNull();
   });
   it("still passes one real missed tap at 4:36 to 5:30", () => {
     for (const gap of [276, 300, 330]) expect(met(without1(every(gap, Math.floor(3600 / gap) + (gap === 330 ? 1 : 1)), "c5"))).not.toBeNull();
