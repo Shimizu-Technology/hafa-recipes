@@ -103,12 +103,15 @@ All phase-2 eval entry points share one cumulative ledger (`~/.local/state/hafa-
 The source order for a video is caption, then spoken audio, then on-screen text. Frames run only after the text draft comes back uncertain or fails, so on-screen text is already the last thing read. This PR closes two gaps in that rule:
 
 - The frame prompt now states the order outright and no longer invites the model to "correct" an amount. On-screen text fills only amounts that the caption and the transcript leave out (prompt version `recipe-video-frames-v4`).
-- After the frame read, any ingredient amount the caption or spoken draft already stated is put back if the frame read changed it. A name stated twice with different amounts is left alone.
+- After the frame read, an amount the caption or spoken draft stated is put back if the frame read changed it, but only when the ingredient matches without ambiguity. Names are compared after trimming and casefolding. A name that occurs once in each draft matches by name. A repeated name matches only by component and name, and only when that pair occurs once in each draft; two occurrences of one name in the same component (two salts in Main with different amounts) are skipped. A blank text amount is never copied from another occurrence, so frames can still fill it. The restored ingredient's `quantityEstimate` suggestion is dropped. Renamed ingredients (`rice` → `jasmine rice`) and renamed components don't match, so the frame amount stands.
 
 Tests in `api/tests/test_video_frame_evidence.py`:
 
 - `test_on_screen_only_amounts_need_frames_and_stay_flagged_without_them`: with frames on, an amount shown only on screen is recovered. With frames off, it stays blank, the draft is low confidence, and review flags `missing_quantity` (`needs_review`). This already held on `main`; the test pins it.
-- `test_on_screen_text_fills_blank_amounts_but_never_replaces_stated_ones`: the caption's "2 cups rice" survives an on-screen "3 cups", while a blank salt amount is filled from the screen. This test, and the prompt assertions, fail without the change.
+- `test_on_screen_text_fills_blank_amounts_but_never_replaces_stated_ones`: the caption's amount survives a different on-screen one ("2 cups" vs "3 cups", a "2-3 cloves" range, and "2 cloves" vs "1 tbsp"), while a blank salt amount is filled from the screen. This test, and the prompt assertions, fail without the change.
+- `test_a_name_stated_once_and_blank_once_keeps_each_occurrence_apart`: a marinade's "2 tbsp soy sauce" neither overwrites the dipping sauce's frame-read "1/4 cup" nor fills its blank. If frames recover nothing, the frame draft isn't adopted.
+- `test_a_new_component_sharing_a_name_keeps_its_own_amount`: a glaze found only in the frames keeps its own salt.
+- `test_restored_amount_drops_the_frame_reads_stale_estimate`: a restored amount carries no leftover `quantityEstimate`.
 
 The measurement above predates this change. The change can only keep an amount the caption or audio stated, so it can't add invented amounts. It has not been re-measured on the real set: a frames-on re-run reserves $16.15 worst case, which fits the $20 cap but not the $10 cap this task was given.
 
