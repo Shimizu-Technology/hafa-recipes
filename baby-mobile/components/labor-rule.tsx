@@ -37,14 +37,17 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
       if (next ? !sameRule(kept, next) : !!kept) throw Error("That couldn’t be saved yet. Try again after updating Håfa Baby.");
       // The answer goes over the baby this phone holds only while that's the same baby, in the same space and generation it was sent for, and only if it's newer:
       // another parent's later save that synced first stays (as in People to call).
+      let applied = false;
       await b.commit((s) => {
         const held = s.bootstrap?.children.find((one) => one.id === result.id);
-        return sameSpace(s, generation) && !!held && held.space_id === child.space_id && held.generation === child.generation && result.revision > held.revision
-          ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === result.id ? result : one) } } : s;
+        applied = sameSpace(s, generation) && !!held && held.space_id === child.space_id && held.generation === child.generation && result.revision > held.revision;
+        return applied ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === result.id ? result : one) } } : s;
       });
       tap("success");
       setDraft(null);
-      toast(next ? `Saved. The timer checks for ${ruleName(next)}.` : applies ? `Back to ${ruleName(defaultRule)}.` : week === undefined ? "Cleared." : "Cleared. No default rule applies before 37 weeks.");
+      // If a newer change came in first, what's showing is that one: not "saved" with the numbers she sent.
+      toast(!applied ? "Saved, but it was changed again at the same time. The timer checks what’s showing now."
+        : next ? `Saved. The timer checks for ${ruleName(next)}.` : applies ? `Back to ${ruleName(defaultRule)}.` : week === undefined ? "Cleared." : "Cleared. No default rule applies before 37 weeks.");
     } catch (failure) {
       // Someone changed the profile since: read it again, and she can save once more.
       if (failure instanceof ApiError && failure.status === 409) void Promise.resolve(b.refresh()).catch(() => undefined);
@@ -59,6 +62,8 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
       <Copy kind="label" numeric>{active ? ruleLine(active) : sentence}</Copy>
       <Copy kind="small" tone="muted">{!active ? (mayChange ? `If ${doctor} gave numbers for when to go, set them here. The timer tells you when ${contractionsOf(voice)} match them.` : "Not set. A parent in the family can set it.")
         : saved ? asDoctorSaid : `A common rule. Change it to what ${doctor} said. The timer tells you when ${contractionsOf(voice)} match it.`}</Copy>
+      {/* So nobody is surprised when two phones taking turns don't add up: each person's own timing is judged on its own. */}
+      {!!active && <Copy kind="small" tone="muted">The alert counts each person’s own timing.</Copy>}
     </View>
     {!draft && mayChange && <Button secondary title={!active ? "Set when to go" : saved ? "Change when to go" : `Change to what ${doctor} said`} accessibilityLabel={`${sentence}. ${active ? "Change it" : "Set it"}`} onPress={() => setDraft(rule)} />}
     {!!draft && mayChange && <View style={{ gap: space.sm }}>

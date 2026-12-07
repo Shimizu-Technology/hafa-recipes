@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyChanges as applied, type ChangesAnswer, type ChangesPage, removedFrom } from "./changes";
 import { accessKey, spacesLive } from "./spaces";
-import { emptyState, optimisticRecord, type Bootstrap, type DeviceState } from "./models";
+import { emptyState, optimisticRecord, type Bootstrap, type Child, type DeviceState } from "./models";
 
 const personal = "p0000000-0000-0000-0000-000000000000", family = "f0000000-0000-0000-0000-000000000000";
 const boot = (extra: Partial<Bootstrap> = {}): Bootstrap => ({ generation: 1, ai_available: false, children: [],
@@ -98,13 +98,33 @@ describe("applying what the other phone did", () => {
     expect(state.changes?.resync).toBeUndefined();
     expect(state.changes?.cursor[family]).toBe(2);
   });
-  it("drops a baby's alert when the API says that baby is gone, even on a page that isn't the last, and keeps the alert of one merely missing from a partial snapshot (#979)", () => {
+  describe("a baby's alert and the API saying it's gone (#979)", () => {
     const alert = { at: "2026-12-08T00:00:00.000Z", anchorId: "x", rule: { apart_min: 5, long_min: 1, hours: 1 } };
-    const reset = applyChanges(start({ laborAlerts: { gone: alert, here: alert }, changes: { cursor: { [family]: 8 }, access: { [family]: 1 } } }), answer(page(family, [], { reset: true, cursor: 0, access_version: 2, has_more: true }))).state;
-    expect(reset.laborAlerts).toEqual({ gone: alert, here: alert });
-    const { state } = applyChanges(reset, answer(page(family, [{ id: "gone", removed: true, seq: 3 }], { cursor: 3, access_version: 2, has_more: true })));
-    expect(state.laborAlerts).toEqual({ here: alert });
-    expect(state.changes?.resync).toEqual([family]);
+    const child = (id: string, space_id: string, revision = 1): Child => ({ id, name: id, revision, space_id, generation: 1 });
+    const held = (...children: ReturnType<typeof child>[]) => start({ bootstrap: boot({ children }), laborAlerts: { baby: alert, other: alert }, changes: { cursor: { [personal]: 5, [family]: 5 }, access: { [personal]: 1, [family]: 1 } } });
+    it("goes with a baby that's removed and never comes back, once the last page is in, and not before", () => {
+      const first = applyChanges(held(child("baby", family), child("other", family)), answer(page(family, [{ id: "baby", removed: true, seq: 6 }], { cursor: 6, has_more: true })));
+      expect(first.state.laborAlerts).toEqual({ baby: alert, other: alert });
+      expect(applyChanges(first.state, answer(page(family, [], { cursor: 7 }))).state.laborAlerts).toEqual({ other: alert });
+    });
+    it("stays when the baby only moved between spaces, in either order, on one answer", () => {
+      const moved = (item: ChangesPage["items"][number]) => item;
+      const out = { id: "baby", removed: true as const, seq: 6 }, entered = { ...child("baby", personal, 2), seq: 7, entity: "child" as const };
+      // Removed from the family, then sent in the personal space.
+      expect(applyChanges(held(child("baby", family), child("other", family)), answer(page(family, [moved(out)], { cursor: 6 }), page(personal, [moved(entered)], { cursor: 7 }))).state.laborAlerts).toEqual({ baby: alert, other: alert });
+      // Sent in the personal space first, then removed from the family.
+      expect(applyChanges(held(child("baby", family), child("other", family)), answer(page(personal, [moved(entered)], { cursor: 7 }), page(family, [moved(out)], { cursor: 6 }))).state.laborAlerts).toEqual({ baby: alert, other: alert });
+    });
+    it("stays when the removal comes in one pass and the baby in the next", () => {
+      const first = applyChanges(held(child("baby", family), child("other", family)), answer(page(family, [{ id: "baby", removed: true, seq: 6 }], { cursor: 6, has_more: true })));
+      const next = applyChanges(first.state, answer(page(personal, [{ ...child("baby", personal, 2), seq: 7, entity: "child" }], { cursor: 7 })));
+      expect(next.state.laborAlerts).toEqual({ baby: alert, other: alert });
+    });
+    it("stays for a baby merely missing from a partial snapshot, with no removal on record", () => {
+      const reset = applyChanges(held(child("baby", family), child("other", family)), answer(page(family, [], { reset: true, cursor: 0, access_version: 2, has_more: true }))).state;
+      expect(reset.laborAlerts).toEqual({ baby: alert, other: alert });
+      expect(applyChanges(reset, answer(page(family, [], { cursor: 1, access_version: 2, has_more: true }))).state.laborAlerts).toEqual({ baby: alert, other: alert });
+    });
   });
   it("forgets a family's reset mark when it's left", () => {
     const { state } = applyChanges(start({ changes: { cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family] } }),

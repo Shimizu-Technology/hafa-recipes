@@ -75,39 +75,56 @@ const better = (a: BabyRecord, b: BabyRecord) => {
 };
 /** The longest a real contraction is (`ruleLimits.long_min`'s top): a row longer than this is a Stop forgotten, or a wrong end, not a contraction to merge others into. */
 export const longestContractionMs = 3 * 60_000;
-/** How far apart two people's rows of one contraction may start: one phone's tap and the other's, a little late. */
-export const partnerStartMs = 2 * 60_000;
-/** How far into the next one a contraction must run to count as the same one: a few seconds of Stop lag at a 2-minute pace isn't. */
-export const overlapMs = 10_000;
 /**
- * Rows of one contraction count once (merging only lowers the count, which can only make the alert later). A row joins the one
- * kept before it (the cluster) when it:
+ * Rows of one person's one contraction count once (merging only lowers the count, which can only make the alert later). A row
+ * joins the one kept before it (the cluster) when it:
  *  - started within a minute of the cluster's first start (a fixed reference, so a run of saves can't chain into one); or
- *  - runs at least 10 seconds into the row kept (not the old reference: when a longer row replaces the kept one, the interval
- *    moves with it), as the other phone's late start does; a few seconds of Stop lag isn't. Only a row that itself ran 3 minutes or less can merge this way:
- *    one left running, or stopped hours late, never swallows real contractions; or
- *  - started within 2 minutes of the reference and is from someone else (or has no end to tell by): her phone and her
- *    partner's can start 65 seconds apart and end before the other begins. Rows by the same person stay apart at a minute.
- * The stopped (or longer) one is kept. Newest first in, newest first out.
+ *  - runs any time into the row kept (not the old reference: when a longer row replaces the kept one, the interval moves
+ *    with it). Only a row that itself ran 3 minutes or less can merge this way: one left running, or stopped hours late,
+ *    never swallows real contractions.
+ * The stopped (or longer) one is kept, but it takes the cluster's first start, so a merge never moves where the hour begins or
+ * ends. Newest first in, newest first out. This is for ONE person's rows (`byAuthor`): two people's rows are never merged.
  */
 export function oneEach(newestFirst: readonly BabyRecord[]) {
   const kept: BabyRecord[] = [];
-  let reference = NaN;
+  // `reference` is the cluster's first start (where the kept row is placed); `realStart` is where the kept row really began, which a replacement moves, and which overlap is checked against.
+  let reference = NaN, realStart = NaN;
   for (const row of newestFirst) {
     const retained = kept[kept.length - 1];
     if (retained) {
-      const start = time(row), end = row.data.end_at ? new Date(row.data.end_at).getTime() : NaN, apart = Math.abs(reference - start),
-        overlaps = Number.isFinite(end) && end - start <= longestContractionMs && end - time(retained) >= overlapMs,
-        partner = apart <= partnerStartMs && ((row.created_by != null && retained.created_by != null && row.created_by !== retained.created_by) || !row.data.end_at);
-      if (apart <= sameContractionMs || overlaps || partner) { if (better(retained, row)) kept[kept.length - 1] = row; continue; }
+      const start = time(row), end = row.data.end_at ? new Date(row.data.end_at).getTime() : NaN,
+        overlaps = Number.isFinite(end) && end - start <= longestContractionMs && end > realStart;
+      if (Math.abs(reference - start) <= sameContractionMs || overlaps) {
+        if (better(retained, row)) {
+          const seconds = lasted(row);
+          // Its own length, from where the cluster began.
+          kept[kept.length - 1] = { ...row, occurred_at: new Date(reference).toISOString(), ...(seconds === undefined ? {} : { data: { ...row.data, end_at: new Date(reference + seconds * 1000).toISOString() } }) };
+          realStart = start;
+        }
+        continue;
+      }
     }
     kept.push(row);
-    reference = time(row);
+    reference = realStart = time(row);
   }
   return kept;
 }
-/** The stopped contractions, one each, newest first: what the rule is judged on. One still being timed isn't in it. */
-const settled = (rows: readonly BabyRecord[], now: Date) => oneEach(rows.filter((row) => !isContractionTiming(row, now)));
+/** Whose timing a row is: its author, or, for one still queued on this phone, this phone's person. */
+const authorOf = (row: BabyRecord, owner?: string | null) => row.created_by ?? owner ?? "";
+/**
+ * Each person's own stopped contractions, one each, newest first (`rows` newest first). The rule is judged on each person's alone:
+ * one person's taps can't count twice, and nothing guesses which rows of two phones are the same contraction. If Leon and Kami take
+ * turns timing, the alert waits until one of them has an hour of their own (late, never early). One still being timed isn't in it.
+ */
+export function byAuthor(rows: readonly BabyRecord[], now: Date, owner?: string | null) {
+  const groups = new Map<string, BabyRecord[]>();
+  for (const row of rows) {
+    if (isContractionTiming(row, now)) continue;
+    const who = authorOf(row, owner), group = groups.get(who);
+    if (group) group.push(row); else groups.set(who, [row]);
+  }
+  return [...groups.values()].map(oneEach);
+}
 /** From `from` back through the contractions with no break over 2 hours: one timing session, newest first. */
 function chain(list: readonly BabyRecord[], from: number) {
   let end = from;
@@ -136,9 +153,13 @@ function chain(list: readonly BabyRecord[], from: number) {
  *      window's contractions have an end at all (a forgotten Stop is a forgotten tap, not a short contraction, but a
  *      window of nothing but those proves nothing).
  *
- * Contractions that start within a minute of each other are one (two phones timing it). One still being timed isn't
+ * All of this is judged on ONE person's own timing at a time (`byAuthor`: a row's `created_by`, or this phone's person for one
+ * still queued), and the rule is met when any one person's timing meets it. Rows of one person's one contraction count once
+ * (within a minute of its start, or running any time into it, if the row ran 3 minutes or less); two people's rows are never
+ * merged or guessed at, so two phones can't make the alert earlier than one person alone would. If two people take turns
+ * timing, the alert waits until one of them has an hour of their own: late, never early. One still being timed isn't
  * counted, and one with no end counts for spacing but not length. Not met when the anchor began over 2 hours ago (that
- * session is over). It is worked out from the saved contractions and the rule alone, so every phone agrees.
+ * session is over). It is worked out from the saved contractions, the rule and whose phone this is, so it can be late but not early.
  */
 function windowMet(list: readonly BabyRecord[], from: number, rule: LaborRule) {
   const session = chain(list, from), at = time(session[0]), hour = 60 * 60_000,
@@ -158,19 +179,33 @@ function windowMet(list: readonly BabyRecord[], from: number, rule: LaborRule) {
   if (lengths.length * 2 < window.length || long.length * 4 < lengths.length * 3) return null;
   return { at: session[0].occurred_at, anchorId: session[0].id, session };
 }
-/** Whether the rule is met now, and the anchor it was met at. `rows` newest first. */
-export function ruleMet(rows: readonly BabyRecord[], rule: LaborRule, now = new Date()) {
-  const list = settled(rows, now), from = list.findIndex((row) => row.data.end_at);
-  if (from < 0 || now.getTime() - time(list[from]) > sessionGap) return null;
-  const found = windowMet(list, from, rule);
-  return found && { at: found.at, anchorId: found.anchorId, chainStart: time(found.session[found.session.length - 1]) };
+/**
+ * Whether the rule is met now, and the anchor it was met at. `rows` newest first. It's met when any one person's own timing meets
+ * it (`byAuthor`; a row still queued here is `owner`'s), and the match is the newest such person's: so two phones can never make
+ * it earlier than one person alone would be.
+ */
+export function ruleMet(rows: readonly BabyRecord[], rule: LaborRule, now = new Date(), owner?: string | null) {
+  let best: { at: string; anchorId: string; chainStart: number } | null = null;
+  for (const list of byAuthor(rows, now, owner)) {
+    const from = list.findIndex((row) => row.data.end_at);
+    if (from < 0 || now.getTime() - time(list[from]) > sessionGap) continue;
+    const found = windowMet(list, from, rule);
+    if (found && (!best || new Date(found.at).getTime() > new Date(best.at).getTime())) best = { at: found.at, anchorId: found.anchorId, chainStart: time(found.session[found.session.length - 1]) };
+  }
+  return best;
 }
 
 /**
  * What this phone remembers of the alert, by child: the rule that actually matched, and the contraction it matched at.
  * `retracted` is a tombstone: the contraction it matched at was undone or deleted, so it's withdrawn, and a later match is a new alert.
  */
-export interface LaborAlert { at: string; anchorId: string; rule: LaborRule; dismissed?: boolean; retracted?: boolean }
+export interface LaborAlert {
+  at: string; anchorId: string; rule: LaborRule; dismissed?: boolean; retracted?: boolean;
+  /** The moment its Lock Screen notice was named for (the `at` it was raised at). A move changes `at` and keeps this, so the right notice is the one cleared. */
+  notice?: string;
+}
+/** Which alert it is, for telling one from another: the notice it was raised with. */
+export const alertId = (alert: Pick<LaborAlert, "at" | "notice">) => alert.notice ?? alert.at;
 type Met = NonNullable<ReturnType<typeof ruleMet>>;
 /**
  * Whether a saved alert is for the session `met` is in, with the same rule. The alert's time falls inside the current
@@ -212,14 +247,20 @@ export function alertOver(rows: readonly BabyRecord[], held: LaborAlert, now = n
  * The newest contraction near the alert's own time (up to 2 hours before it, onward) at which its rule holds, or null: where an
  * alert whose contraction was deleted can follow to, if labor has slowed since.
  */
-function nearMatch(rows: readonly BabyRecord[], held: LaborAlert, now: Date) {
-  const list = settled(rows, now), floor = new Date(held.at).getTime() - sessionGap;
-  for (let index = 0; index < list.length && time(list[index]) >= floor; index++) {
-    if (!list[index].data.end_at) continue;
-    const found = windowMet(list, index, held.rule);
-    if (found) return { at: found.at, anchorId: found.anchorId, chainStart: time(found.session[found.session.length - 1]) };
+function nearMatch(rows: readonly BabyRecord[], held: LaborAlert, now: Date, owner?: string | null) {
+  const floor = new Date(held.at).getTime() - sessionGap;
+  let best: { at: string; anchorId: string; chainStart: number } | null = null;
+  for (const list of byAuthor(rows, now, owner)) {
+    for (let index = 0; index < list.length && time(list[index]) >= floor; index++) {
+      if (!list[index].data.end_at) continue;
+      const found = windowMet(list, index, held.rule);
+      if (found) {
+        if (!best || new Date(found.at).getTime() > new Date(best.at).getTime()) best = { at: found.at, anchorId: found.anchorId, chainStart: time(found.session[found.session.length - 1]) };
+        break;
+      }
+    }
   }
-  return null;
+  return best;
 }
 
 export type LaborDecision = { kind: "raise" | "move"; met: Met } | { kind: "retract" } | null;
@@ -235,12 +276,12 @@ export type LaborDecision = { kind: "raise" | "move"; met: Met } | { kind: "retr
  *    began apart from it is a new session and raises. With no match anywhere it's withdrawn (retracted).
  * After any of these, deciding again on the same rows gives nothing.
  */
-export function decideAlert(rows: readonly BabyRecord[], rule: LaborRule | null, now: Date, held: LaborAlert | undefined): LaborDecision {
-  const met = rule ? ruleMet(rows, rule, now) : null, live = held && !held.retracted ? held : undefined;
+export function decideAlert(rows: readonly BabyRecord[], rule: LaborRule | null, now: Date, held: LaborAlert | undefined, owner?: string | null): LaborDecision {
+  const met = rule ? ruleMet(rows, rule, now, owner) : null, live = held && !held.retracted ? held : undefined;
   if (!live) return met ? { kind: "raise", met } : null;
   if (!anchorGone(rows, live)) return met && !sameAlert(live, rule!, met) ? { kind: "raise", met } : null;
   if (met && !sameRule(live.rule, rule)) return { kind: "raise", met };
-  const near = nearMatch(rows, live, now);
+  const near = nearMatch(rows, live, now, owner);
   if (near && new Date(live.at).getTime() >= near.chainStart - sameContractionMs) return { kind: "move", met: near };
   return met ? { kind: "raise", met } : { kind: "retract" };
 }

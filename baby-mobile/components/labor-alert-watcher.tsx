@@ -6,7 +6,7 @@ import { ownContractions } from "../lib/contractions";
 import { laborView } from "../lib/labor";
 import { useLaborWatcher, type Watched } from "../lib/labor-alert";
 import { alertEffects } from "../lib/labor-alert-effects";
-import { activeRule, alertOver } from "../lib/labor-rule";
+import { activeRule, alertId, alertOver } from "../lib/labor-rule";
 import { familySpaces, spacesLive } from "../lib/spaces";
 import { pregnancyProgress, profileToday, timingChild } from "../lib/timing";
 import { useToast } from "@/components/ui";
@@ -74,7 +74,7 @@ export function LaborAlertWatcher() {
       } else if (one && !resyncing(one.space_id) && !cleared.current.has(key) && alertOver(ownContractions(records, id), alert, now)) {
         cleared.current.add(key);
         // That alert's own notice only: one that has replaced it (a new session, this very render) keeps its.
-        void alertEffects.clearLockScreen(b.owner ?? "", id, alert.at);
+        void alertEffects.clearLockScreen(b.owner ?? "", id, alertId(alert));
       }
     }
   });

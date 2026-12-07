@@ -737,7 +737,7 @@ describe("when her rule is met (#979)", () => {
     expect(effects.buzz).toHaveBeenCalledTimes(1);
     expect(effects.announce).toHaveBeenCalledWith(`${headline} ${action}`);
     expect(effects.lockScreen).toHaveBeenCalledWith("kami", "baby", "mine", b.state.laborAlerts!.baby.at);
-    expect(b.state.laborAlerts!.baby).toEqual({ at: start.toISOString(), anchorId: saves()[0].record.id, rule: { apart_min: 5, long_min: 1, hours: 1 } });
+    expect(b.state.laborAlerts!.baby).toEqual({ at: start.toISOString(), anchorId: saves()[0].record.id, rule: { apart_min: 5, long_min: 1, hours: 1 }, notice: start.toISOString() });
     // It doesn't nag: more contractions, slower ones too, keep the same banner and raise nothing.
     await act(async () => { vi.advanceTimersByTime(20 * 60_000); });
     await timeOne(30);
@@ -1213,6 +1213,47 @@ describe("when her rule is met (#979)", () => {
     expect(b.state.laborAlerts!.baby).toMatchObject({ anchorId: "m0", dismissed: true });
   });
 
+  describe("after a move, the notice that's cleared is the one that was scheduled (#979 final)", () => {
+    const five = { apart_min: 5, long_min: 1, hours: 1 };
+    async function moved() {
+      const b = term(), rows = Array.from({ length: 13 }, (_, k) => ended(`m${k}`, 1 + 5 * k, 60)), original = rows[1].occurred_at;
+      b.state = { ...b.state, records: rows.filter((r) => r.id !== "m1"), laborAlerts: { baby: { at: original, anchorId: "m1", rule: five, notice: original } } };
+      await mount();
+      await settle();
+      expect(b.state.laborAlerts!.baby).toMatchObject({ anchorId: "m0", notice: original });
+      expect(b.state.laborAlerts!.baby.at).not.toBe(original);
+      return { b, original, rows };
+    }
+    it("Dismiss clears the original notice, not one named for where the alert moved to", async () => {
+      const { original, b } = await moved();
+      effects.clearLockScreen.mockClear();
+      await dismiss();
+      expect(effects.clearLockScreen).toHaveBeenCalledWith("kami", "baby", original);
+      expect(effects.clearLockScreen).not.toHaveBeenCalledWith("kami", "baby", b.state.laborAlerts!.baby.at);
+    });
+    it("a retraction clears the original notice too", async () => {
+      const { original, b } = await moved();
+      effects.clearLockScreen.mockClear();
+      b.state = { ...b.state, records: [] };
+      await settle(); await settle();
+      expect(b.state.laborAlerts!.baby.retracted).toBe(true);
+      expect(effects.clearLockScreen).toHaveBeenCalledWith("kami", "baby", original);
+    });
+    it("a stale retraction decided for an alert that has since been replaced leaves the replacement alone", async () => {
+      const b = term(), only = ended("m0", 1, 60), old = new Date(start.getTime() - 20 * 60_000).toISOString();
+      b.state = { ...b.state, records: [only], laborAlerts: { baby: { at: old, anchorId: "gone", rule: five, notice: old } } };
+      // Between deciding to withdraw the old alert and writing it, a new one (for a contraction that's still there) takes its place.
+      const replacement = { at: only.occurred_at, anchorId: "m0", rule: five, notice: `${only.occurred_at}#new` };
+      let swapped = false;
+      b.commit = vi.fn(async (change: (state: DeviceState) => DeviceState) => { if (!swapped) { swapped = true; b.state = { ...b.state, laborAlerts: { baby: replacement } }; } b.state = change(b.state); });
+      scope.path = "/";
+      await act(async () => { renderer = create(<LaborAlertWatcher />); });
+      await act(async () => renderer!.update(<LaborAlertWatcher />));
+      await act(async () => renderer!.update(<LaborAlertWatcher />));
+      expect(b.state.laborAlerts!.baby).toEqual(replacement);
+    });
+  });
+
   it("a stale Undo never recreates an alert that was cleared, withdrawn or replaced meanwhile, and otherwise changes only its dismissal", async () => {
     const b = term();
     b.state = { ...b.state, records: almost() };
@@ -1402,7 +1443,7 @@ describe("when her rule is met (#979)", () => {
     const press = (label: string) => act(async () => renderer!.root.findAll((n) => ["Pressable", "Button"].includes(String(n.type)) && n.props.accessibilityLabel === label)[0].props.onPress());
     function api(b: any, keeps = true) {
       b.refresh = vi.fn();
-      b.api.child = vi.fn(async (value: any) => keeps ? { ...b.state.bootstrap.children[0], revision: 2, details: { ...b.state.bootstrap.children[0].details, ...value.details, ...(value.details.labor_rule === null ? { labor_rule: undefined } : {}) } } : b.state.bootstrap.children[0]);
+      b.api.child = vi.fn(async (value: any) => keeps ? { ...b.state.bootstrap.children[0], revision: b.state.bootstrap.children[0].revision + 1, details: { ...b.state.bootstrap.children[0].details, ...value.details, ...(value.details.labor_rule === null ? { labor_rule: undefined } : {}) } } : b.state.bootstrap.children[0]);
     }
     it("is named where her doctor's note is, saves with the baby, and the timer follows it", async () => {
       const b = term();
@@ -1459,6 +1500,9 @@ describe("when her rule is met (#979)", () => {
       b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [newer] } };
       await act(async () => { answer({ ...b.state.bootstrap!.children[0], revision: 2, details: { labor_rule: { apart_min: 4, long_min: 1, hours: 1 } } }); await saving; });
       expect(b.state.bootstrap!.children[0]).toEqual(newer);
+      // And it doesn't say "saved" with the numbers she sent: what's showing is the newer change.
+      expect(scope.toast.mock.lastCall![0]).toContain("changed again");
+      expect(scope.toast.mock.lastCall![0]).not.toContain("Saved. The timer checks for");
     });
     it("keeps each number inside what the API takes", async () => {
       const b = term();

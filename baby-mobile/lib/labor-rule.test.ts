@@ -9,7 +9,7 @@ const row = (id: string, before: number, seconds?: number, at = T): BabyRecord =
   occurred_at: new Date(at - before * 1000).toISOString(), data: seconds === undefined ? {} : { end_at: new Date(at - before * 1000 + seconds * 1000).toISOString() } }), revision: 1 });
 /** Contractions every `every` seconds back from the anchor, `count` of them, each `seconds` long. */
 const every = (every: number, count: number, seconds = 60, at = T) => Array.from({ length: count }, (_, k) => row(`c${k}`, k * every, seconds, at));
-const met = (rows: BabyRecord[], rule: LaborRule = defaultRule, at = now) => ruleMet(ownContractions(rows, "baby"), rule, at);
+const met = (rows: BabyRecord[], rule: LaborRule = defaultRule, at = now, owner?: string) => ruleMet(ownContractions(rows, "baby"), rule, at, owner);
 
 describe("the default rule", () => {
   it("is 5-1-1, and is how the app names it", () => {
@@ -460,26 +460,81 @@ describe("one contraction, however many rows (#979 round 6)", () => {
     });
   });
   it("a 2-1-1 run whose Stop is a few seconds late isn't merged pair by pair", () => {
-    const rule = { apart_min: 2, long_min: 1, hours: 1 }, run = Array.from({ length: 31 }, (_, k) => row(`c${k}`, k * 120, 125));
+    // A minute and 5 seconds each, every 2 minutes: the lag never reaches the next one.
+    const rule = { apart_min: 2, long_min: 1, hours: 1 }, run = Array.from({ length: 31 }, (_, k) => row(`c${k}`, k * 120, 65));
     expect(met(run, rule)).not.toBeNull();
     expect(oneEach(ownContractions(run, "baby"))).toHaveLength(31);
   });
-  describe("her phone and her partner's: rows that start more than a minute apart", () => {
-    it("her row has no end, and the partner's started 65 seconds late: still one contraction (6:04 spacing is not 3:02)", () => {
-      const hers = Array.from({ length: 10 }, (_, k) => by(row(`h${k}`, k * 364, undefined as unknown as number), "kami")).map((r) => ({ ...r, data: {} })),
-        theirs = Array.from({ length: 10 }, (_, k) => by(row(`p${k}`, k * 364 - 65, 60), "leon"));
-      expect(met([...hers, ...theirs], defaultRule, later)).toBeNull();
-      expect(oneEach(ownContractions([...hers, ...theirs], "baby"))).toHaveLength(10);
+});
+
+describe("each person's own timing (#979 final)", () => {
+  const by = (r: BabyRecord, who: string): BabyRecord => ({ ...r, created_by: who });
+  const hourOf = (who: string, gap: number, count: number, offset = 0, seconds = 60, ended = true) =>
+    Array.from({ length: count }, (_, k) => { const r = by(row(`${who}${k}`, k * gap - offset, seconds), who); return ended ? r : { ...r, data: {} }; });
+  const later = new Date(T + 40 * 60_000);
+  const kami = (rows: BabyRecord[], rule: LaborRule = defaultRule, at = now) => met(rows, rule, at, "kami");
+  it("one person timing an on-pace hour fires, whoever's phone this is", () => {
+    expect(kami(hourOf("leon", 300, 13))).not.toBeNull();
+    expect(kami(hourOf("kami", 300, 13))).not.toBeNull();
+  });
+  describe("two people timing the same contractions never fire earlier than one alone", () => {
+    it.each([
+      ["with ends, 65 s apart, overlapping (90 s long)", 90, true, 65],
+      ["with ends, 65 s apart, not overlapping (60 s long)", 60, true, 65],
+      ["her row with no end, the partner's started 65 s late", 60, false, 65],
+      ["with ends, 100 s apart", 60, true, 100],
+      ["with ends, 20 s apart", 60, true, 20],
+    ])("6:04 spacing, %s", (_name, seconds, ended, offset) => {
+      const both = [...hourOf("kami", 364, 10, 0, seconds, ended), ...hourOf("leon", 364, 10, -offset, 60)];
+      expect(kami(hourOf("kami", 364, 10, 0, seconds, ended))).toBeNull();
+      expect(kami(both, defaultRule, later)).toBeNull();
     });
-    it("her row ended before the partner's began, 65 seconds late: one contraction (8:00 spacing is not 4:00)", () => {
-      const hers = Array.from({ length: 8 }, (_, k) => by(row(`h${k}`, k * 480, 60), "kami")), theirs = Array.from({ length: 8 }, (_, k) => by(row(`p${k}`, k * 480 - 65, 60), "leon"));
-      expect(met([...hers, ...theirs])).toBeNull();
-      expect(oneEach(ownContractions([...hers, ...theirs], "baby"))).toHaveLength(8);
+    it("8:00 spacing, with each person's rows 65 seconds apart", () => {
+      expect(kami([...hourOf("kami", 480, 8), ...hourOf("leon", 480, 8, -65)])).toBeNull();
     });
-    it("rows by the same person stay two at a minute and 5 seconds, and so do two people's more than 2 minutes apart", () => {
-      expect(oneEach(ownContractions([by(row("a", 0, 30), "kami"), by(row("b", 65, 30), "kami")], "baby"))).toHaveLength(2);
-      expect(oneEach(ownContractions([by(row("a", 0, 30), "kami"), by(row("b", 125, 30), "leon")], "baby"))).toHaveLength(2);
-      expect(oneEach(ownContractions([by(row("a", 0, 30), "kami"), by(row("b", 115, 30), "leon")], "baby"))).toHaveLength(1);
+    it("two phones on a good hour fire exactly when one of them would", () => {
+      expect(kami([...hourOf("kami", 300, 13), ...hourOf("leon", 300, 13, -65)])).not.toBeNull();
+    });
+  });
+  it("two people taking turns, each half-on-pace, don't fire: the alert waits until one of them has an hour of their own", () => {
+    const rows = Array.from({ length: 13 }, (_, k) => by(row(`t${k}`, k * 300, 60), k % 2 ? "leon" : "kami"));
+    expect(kami(rows)).toBeNull();
+    // One of them timing the hour through does.
+    expect(kami(Array.from({ length: 13 }, (_, k) => by(row(`t${k}`, k * 300, 60), "kami")))).not.toBeNull();
+  });
+  it("a row still queued on this phone (no author) is its person's, so queued and synced rows of one person are one person's timing", () => {
+    const mixed = Array.from({ length: 13 }, (_, k) => k % 2 ? by(row(`m${k}`, k * 300, 60), "kami") : row(`m${k}`, k * 300, 60));
+    expect(met(mixed, defaultRule, now, "kami")).not.toBeNull();
+    // On another person's phone the unsigned half is theirs, and neither half is an hour.
+    expect(met(mixed, defaultRule, now, "leon")).toBeNull();
+  });
+  it("no author at all, two phones on one account: rows are one person's, merged by start and overlap only", () => {
+    const hour = (offset: number, seconds: number) => Array.from({ length: 10 }, (_, k) => row(`x${offset}-${k}`, k * 364 - offset, seconds));
+    // Overlapping (90 s long, 65 s apart) or within a minute: counted once, so 6:04 stays 6:04.
+    expect(met([...hour(0, 90), ...hour(-65, 90)], defaultRule, now, "kami")).toBeNull();
+    expect(met([...hour(0, 60), ...hour(-40, 60)], defaultRule, now, "kami")).toBeNull();
+  });
+  it("any overlap at all merges rows of one person: 1 to 9 seconds too", () => {
+    expect(oneEach(ownContractions([row("a", 0, 60), row("b", 61, 66)], "baby"))).toHaveLength(1);
+    expect(oneEach(ownContractions([row("a", 0, 30), row("b", 100, 105)], "baby"))).toHaveLength(1);
+    expect(oneEach(ownContractions([row("a", 0, 30), row("b", 100, 99)], "baby"))).toHaveLength(2);
+  });
+  it("a merge never moves where the hour begins or ends: the kept row takes the cluster's first start", () => {
+    const kept = oneEach(ownContractions([row("A", 0, 60), row("B", 30, 90)], "baby"));
+    expect(kept).toHaveLength(1);
+    expect(kept[0].id).toBe("B");
+    expect(kept[0].occurred_at).toBe(new Date(T).toISOString());
+    expect(kept[0].data.end_at).toBe(new Date(T + 90_000).toISOString());
+  });
+  describe("which alert is which when the person matching changes", () => {
+    const hour = (who: string, offset = 0) => hourOf(who, 300, 13, offset), asKami = (rows: BabyRecord[], held?: LaborAlert) => decideAlert(ownContractions(rows, "baby"), defaultRule, now, held, "kami");
+    it("is the same session: Kami matched, then Leon's own timing of the same labor matches too, and nothing raises again", () => {
+      const first = asKami(hour("kami")), held: LaborAlert = { at: (first as any).met.at, anchorId: (first as any).met.anchorId, rule: defaultRule, notice: (first as any).met.at };
+      expect(first).toMatchObject({ kind: "raise" });
+      expect(asKami([...hour("kami"), ...hour("leon", -65)], held)).toBeNull();
+      // And the other way: Leon's match first, then Kami's.
+      const second = asKami(hour("leon")), heldByLeon: LaborAlert = { at: (second as any).met.at, anchorId: (second as any).met.anchorId, rule: defaultRule, notice: (second as any).met.at };
+      expect(asKami([...hour("leon"), ...hour("kami", -65)], heldByLeon)).toBeNull();
     });
   });
 });
