@@ -3,6 +3,7 @@ import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
 import { messageFor, type Attachment } from "@/lib/models";
 import { openAttachment } from "@/lib/files";
+import { rememberAttachmentType } from "../lib/concerns";
 import { Button, Card, Copy, Loading, Notice } from "./ui";
 
 /** Authorized images never enter a public URL or the shared image disk cache. */
@@ -27,6 +28,7 @@ export function PrivateAttachment({ id }: { id: string }) {
         if (!active || !b.current()) return;
         if (!auth) throw Error("Sign in again to open this file.");
         setMetadata(item);
+        rememberAttachmentType(id, item.mime_type);
         setToken(auth);
       } catch (e) {
         if (active && b.current()) setError(messageFor(e));

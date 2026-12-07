@@ -23,6 +23,7 @@ import { MoreLogs } from "@/components/more-logs";
 import { loggableWords, panelTrackers, trackerOn, trackersFor, trackingKey } from "../../../lib/trackers";
 import { LegacyTimer } from "@/components/feed-timer";
 import { OrderToggle, TimelineRow, WeekStrip, dayTitle } from "@/components/tracker-day";
+import { waitingFiles } from "../../../lib/concerns";
 import { familyLine } from "../../../lib/logged-by";
 import { canChangeBaby } from "../../../lib/spaces";
 import { TrackerMonth } from "@/components/tracker-month";
@@ -98,7 +99,7 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
   }, [params.day, params.child, params.at]);
   const addEvent = (key: string) => router.push({ pathname: "/edit", params: { kind: "event", day: key, ...(pushed && scope ? { child: scope } : {}) } }),
     pick = (key: string) => setPicked(key === today ? null : key),
-    logRow = (entry: (typeof rows)[number]) => <TimelineRow key={entry.id} record={entry} rows={care.all} day={day} timeZone={timezone} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} />,
+    logRow = (entry: (typeof rows)[number]) => <TimelineRow key={entry.id} record={entry} rows={care.all} day={day} timeZone={timezone} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} waiting={waitingFiles(b.state, entry)} />,
     blank = (() => {
       if (future) return { title: "Nothing planned yet", body: "This day is still ahead. The calendar is where to add to it.", action: <HeaderPill title="Open the calendar" onPress={() => setView("month")} /> };
       const title = day === today ? "Nothing logged today" : "Nothing logged this day";

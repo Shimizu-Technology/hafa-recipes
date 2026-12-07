@@ -29,11 +29,12 @@ import { ensureAiConsent } from "../lib/ai-consent";
 import { staysWithBaby } from "../lib/well-visits";
 import { dataFrom, formFrom, logTitle, moreKinds, type LogForm } from "../lib/more-logs";
 import { trackerFor, type Tracker } from "../lib/trackers";
+import { isConcern } from "../lib/concerns";
 import { LogFields } from "../components/log-fields";
 import { ComposerOpening, JournalComposer } from "../components/journal-composer";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
-import { babiesFor, babyLabel, caregiverKeeps, choiceFor, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
+import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { chosenEnd, contractionEndProblem, endFollowsStops, endSettable, secondsWords, startLocked, timedStartProblem, timerSetTimes, withTimerEnd } from "../lib/contractions";
@@ -57,7 +58,9 @@ function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): Edit
               ? { topics: [], status: "saved" }
               : kind === "collection"
                 ? { record_ids: [] }
-                : {},
+                : kind === "journal"
+                  ? prefill
+                  : {},
   };
 }
 /** An untitled question is listed by its first words. A journal entry has no title stored, and a source's placeholder stays for a processed title. */
@@ -65,18 +68,22 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
-    slot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.kind ?? "journal"));
+    openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.kind ?? "journal"));
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
+    // Said where she chose the baby, which can be the details sheet over the page.
+    [babyNotice, setBabyNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [saved, setSaved] = useState(false),
     [item, setItem] = useState(""),
     [showDetails, setShowDetails] = useState(!!params.id);
   const latest = useRef<EditorDraft | null>(null),
+    // Where this draft is kept. A new concern's moves with its baby (`chooseBaby`), so it's a ref, not the route's.
+    slotRef = useRef(openedSlot),
     loaded = useRef(false),
     logFormProblem = useRef(""),
     // Which tracker this entry is stays as it opened, so typing someone else's label can't swap the fields mid-word.
@@ -96,7 +103,8 @@ export default function Edit() {
         // can't be sent, Edit doesn't open, since an Undo of it would leave the draft built on an end that never was.
         if (params.id && (await releaseEnd(b, params.id)) && endUndo?.recordId === params.id) { endUndo.dismiss(); endUndo = undefined; }
         if (!active) return;
-        let d = b.state.drafts[slot] && settledDraft(b.state.drafts[slot], b.state);
+        slotRef.current = openedSlot;
+        let d = b.state.drafts[openedSlot] && settledDraft(b.state.drafts[openedSlot], b.state);
         restored.current = !!d;
         if (!d && params.id) {
           let row = b.records.find((r) => r.id === params.id);
@@ -131,7 +139,7 @@ export default function Edit() {
           if (space) d = { ...d, space_id: space, ...(spaceGen !== undefined ? { generation: spaceGen } : {}), shared: space !== boot.personal_space_id };
         }
         d ??= kind === "event" ? newEvent(Crypto.randomUUID(), child, params.day ?? dayKey(profileToday(new Date(), timezone)), timezone)
-          : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : {});
+          : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : {});
         // The page won't say the same words twice. That's all this does: what's stored stays, and goes back as it was unless she types a title.
         if (d.kind === "journal") {
           const row = b.records.find((r) => r.id === d!.id);
@@ -148,16 +156,16 @@ export default function Edit() {
     })();
     return () => {
       active = false;
-      if (!retired.current && latest.current) void b.saveDraft(slot, keeps(latest.current) ? latest.current : null).catch(() => undefined);
+      if (!retired.current && latest.current) void b.saveDraft(slotRef.current, keeps(latest.current) ? latest.current : null).catch(() => undefined);
     };
-  }, [slot]);
+  }, [openedSlot]);
   useEffect(() => {
     if (!draft || !loaded.current || retired.current) return;
     setSaved(false);
     const timer = setTimeout(() => {
       if (retired.current) return;
       void b
-        .saveDraft(slot, keeps(draft) ? draft : null)
+        .saveDraft(slotRef.current, keeps(draft) ? draft : null)
         .then(() => setSaved(keeps(draft)))
         .catch((e) => setError(messageFor(e)));
     }, 400);
@@ -168,10 +176,10 @@ export default function Edit() {
   useEffect(() => {
     const app = AppState.addEventListener("change", (s) => {
       if (s !== "active" && !retired.current && latest.current)
-        void b.saveDraft(slot, keeps(latest.current) ? latest.current : null).catch(() => undefined);
+        void b.saveDraft(slotRef.current, keeps(latest.current) ? latest.current : null).catch(() => undefined);
     });
     return () => app.remove();
-  }, [slot]);
+  }, [openedSlot]);
   // Only the revision moves while a change this draft was built on lands or goes away behind it. What she's typing stays.
   useEffect(() => {
     const open = latest.current;
@@ -230,7 +238,8 @@ export default function Edit() {
           type === "camera"
             ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
             : await ImagePicker.launchImageLibraryAsync({
-                mediaTypes: ["images", "videos"],
+                // A diaper takes photos only; anything else keeps videos too.
+                mediaTypes: latest.current?.kind === "diaper" ? ["images"] : ["images", "videos"],
                 allowsMultipleSelection: true,
                 quality: 0.8,
                 selectionLimit: 4,
@@ -248,7 +257,60 @@ export default function Edit() {
       }
       if (!b.current()) return;
       change({ files: [...latest.current!.files, ...files] });
-      await b.saveDraft(slot, latest.current!);
+      await b.saveDraft(slotRef.current, latest.current!);
+    });
+  }
+  /**
+   * The baby this is for. A new concern's draft is kept with its baby (#977), so choosing another takes it to that baby's
+   * slot in one write, moved rather than cleared, so no upload is let go. One that baby already has is never overwritten.
+   */
+  function chooseBaby(id: string | null) {
+    setBabyNotice("");
+    const d = latest.current, from = slotRef.current, state = b.latest ? b.latest() : b.state, boot = state.bootstrap ?? b.state.bootstrap!,
+      baby = boot.children.find((child) => child.id === id), name = baby ? babyLabel(baby, boot) : "That baby";
+    if (!d || d.existing) return change({ child_id: id });
+    if (d.kind === "diaper") {
+      // Its space follows its baby. A family where she's a caregiver takes no diaper photos, so ones picked are let go.
+      const placed = { space_id: undefined, generation: undefined };
+      if (d.files.length && !addsDiaperPhotos(boot, spaceForNew(state, { ...d, ...placed, child_id: id }))) {
+        setBabyNotice(`Photos aren’t added to ${baby?.name.trim() || "this baby"}’s diapers from this account, so the ones you picked were taken off.`);
+        return change({ child_id: id, ...placed, files: [] });
+      }
+      return change({ child_id: id, ...placed });
+    }
+    const to = `new:concern:${id ?? ""}`;
+    if (!isConcern(d) || !from.startsWith("new:concern:") || to === from) return change({ child_id: id });
+    const held = state.drafts[to];
+    if (held && held.id !== d.id && keepDraft(held, true))
+      return setBabyNotice(`${name} already has an unfinished health concern. Save or discard this one first, then open that one from Add.`);
+    // Placed afresh for the new baby. Who can see it stays as the page shows it, unless that was only the old baby's
+    // default: a concern begun for a baby who's only hers was Just me, and it goes Shared once it's for a family's baby.
+    // A draft from before the family shows Just me without having chosen it, and pending private words are never
+    // published because a family appeared, so what's shown is what's compared, not what's stored.
+    const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared,
+      fresh: EditorDraft = { ...d, child_id: id, space_id: undefined, generation: undefined, shared: shown === undefined || shown === defaultBefore ? undefined : shown },
+      next = stampedDraft(state, undefined, fresh);
+    if (!next) return setBabyNotice("You’re no longer in this family, so this concern can’t be for that baby.");
+    slotRef.current = to;
+    change({ child_id: id, space_id: next.space_id, generation: next.generation, shared: next.shared });
+    void b.commit((current) => {
+      // Placed again from what the phone holds when this write runs. One whose place has gone since stays where it was.
+      const placed = current.bootstrap?.active === false ? null : stampedDraft(current, undefined, fresh);
+      if (!placed) return current;
+      const drafts = { ...current.drafts };
+      delete drafts[from];
+      // A blank draft isn't kept, here or anywhere: the next save stores it once there's something in it.
+      return { ...current, drafts: keepDraft(placed, changed.current) ? { ...drafts, [to]: placed } : drafts };
+    }).catch((e) => setError(messageFor(e)));
+  }
+  /** A file taken off the draft. One already uploaded goes from what's saved too, or it would come back with the save. */
+  function removeFile(id: string) {
+    void run(async () => {
+      // Private originals stay until device cleanup; another queued revision may still need this file.
+      const file = latest.current!.files.find((held) => held.id === id), uploaded = file && (file.uploaded_id ?? b.state.fileUploads?.[file.id]);
+      change({ files: latest.current!.files.filter((held) => held.id !== id),
+        ...(uploaded ? { data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== uploaded) } } : {}) });
+      await b.saveDraft(slotRef.current, latest.current!);
     });
   }
   function validate(d: EditorDraft) {
@@ -331,14 +393,16 @@ export default function Edit() {
         const scope = choiceFor(boot, given)?.space_id ?? given.space_id,
           pregnancy = pregnancyForVisit(given, boot.children, scope),
           fitted = snapshotVisit(fit(given), pregnancy?.due_date, pregnancy?.birth_date),
-          from = stampedDraft(state, state.drafts[slot], fitted.kind === "event" ? eventWrite(fitted) : withFittingVisit(fitted, records));
+          from = stampedDraft(state, state.drafts[slotRef.current], fitted.kind === "event" ? eventWrite(fitted) : withFittingVisit(fitted, records));
         if (!from) return null;
         const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, ...record } = from,
           choice = choiceFor(boot, from),
           data = choice?.just_me ? { ...from.data, just_me: true } : from.data;
         // A timed contraction's end goes by its own action, so what's saved keeps the end this phone has now.
+        // An edit of a diaper always says which photos it keeps, even none, so taking the last one off is said out loud.
+        // A new one leaves an empty list out, so what it sends hashes as it did before photos.
         const diaperData = from.kind === "diaper"
-          ? withDiaperTexture(data, data.texture, data.texture_note)
+          ? { ...withDiaperTexture(data, data.texture, data.texture_note), ...(from.existing ? { attachment_ids: data.attachment_ids ?? [] } : {}) }
           : from.kind === "contraction" ? withTimerEnd(data, records.find((row) => row.id === from.id)) : data;
         return {
           id, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
@@ -357,7 +421,7 @@ export default function Edit() {
         retired.current = true;
         await b.commit((s) => {
           const drafts = { ...s.drafts };
-          delete drafts[slot];
+          delete drafts[slotRef.current];
           return queueRemovedUploads(s, { ...s, drafts });
         });
         latest.current = null;
@@ -378,7 +442,7 @@ export default function Edit() {
       try {
         await b.commit((s) => {
           const drafts = { ...s.drafts };
-          delete drafts[slot];
+          delete drafts[slotRef.current];
           // Built here, from what has landed by the time this write runs: the tap can land after she pressed Save.
           const settled = build(settledDraft(d, s), s);
           if (!settled) {
@@ -494,7 +558,7 @@ export default function Edit() {
           void run(async () => {
             retired.current = true;
             try {
-              await b.saveDraft(slot, null);
+              await b.saveDraft(slotRef.current, null);
             } catch (error) {
               retired.current = false;
               throw error;
@@ -526,6 +590,9 @@ export default function Edit() {
     if (draft.log_form && opened) { try { dataFrom(opened.id, draft.log_form, draft.data); logFormProblem.current = ""; } catch (e) { logFormProblem.current = messageFor(e); } }
   }
   const log = draft ? openedAs.current?.tracker : undefined, isLog = log?.opens === "panel";
+  // A diaper's photos go where it does: a saved one stays in its space, and a new one follows its baby.
+  const diaperPhotos = draft?.kind === "diaper" && addsDiaperPhotos(b.state.bootstrap,
+    draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft));
   // A contraction the timer touched (see startLocked): its start stays as the timer set it; its end has its own action.
   const timesLocked = draft?.kind === "contraction" && startLocked(b.records.find((r) => r.id === draft.id));
   const notesField = draft && ((!["feeding", "sleep", "diaper"].includes(draft.kind) || showDetails) && (
@@ -543,7 +610,7 @@ export default function Edit() {
           placeholder="Write anything you want to keep with this entry."
         />
       ));
-  if (!draft && !error && (params.kind ?? b.state.drafts[slot]?.kind ?? b.records.find((r) => r.id === params.id)?.kind) === "journal") return <ComposerOpening />;
+  if (!draft && !error && (params.kind ?? b.state.drafts[openedSlot]?.kind ?? b.records.find((r) => r.id === params.id)?.kind) === "journal") return <ComposerOpening />;
   if (!draft)
     return (
       <Screen title="Your draft" back>
@@ -570,7 +637,7 @@ export default function Edit() {
         : [{ label: "For me / general", value: "" }]),
       ...babiesFor(b.state.bootstrap!, draft, b.records.find((row) => row.id === draft.id)).map((c) => ({ label: babyLabel(c, b.state.bootstrap), value: c.id })),
     ]}
-    onChange={(id) => change({ child_id: id || null })}
+    onChange={(id) => chooseBaby(id || null)}
   />;
   const sharing = (() => { const choice = choiceFor(b.state.bootstrap, draft);
     return choice && <>
@@ -586,21 +653,16 @@ export default function Edit() {
     />;
     const choice = choiceFor(b.state.bootstrap, draft), row = b.records.find((r) => r.id === draft.id), babies = b.state.bootstrap!.children,
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(b.state.bootstrap!, draft, row)) : undefined;
-    return <JournalComposer draft={draft} change={change} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
+    return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
       status={[forBaby && babyLabel(forBaby, b.state.bootstrap), choice ? (choice.shared ? "Shared" : "Just me") : visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
-      onRemoveFile={(id) => void run(async () => {
-        // Private originals stay until device cleanup; another queued revision may still need this file.
-        const file = latest.current!.files.find((held) => held.id === id), uploaded = file && (file.uploaded_id ?? b.state.fileUploads?.[file.id]);
-        change({ files: latest.current!.files.filter((held) => held.id !== id),
-          ...(uploaded ? { data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== uploaded) } } : {}) });
-        await b.saveDraft(slot, latest.current!);
-      })}
+      onRemoveFile={removeFile}
       onRemoveSaved={(id) => change({ data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== id) } })}
       onSave={() => void save()} onDiscard={discard}
       details={<>
         {babies.length > 0 && <View style={{ gap: 8 }}><Copy kind="small">Who is this for?</Copy>{whoFor}</View>}
+        {!!babyNotice && <Notice error>{babyNotice}</Notice>}
         {choice && <View><Copy kind="small">Who can see this?</Copy>{sharing}</View>}
         {caregiverKeeps(b.state, draft) && <Copy kind="small" tone="muted">Only you can see this. It isn’t shared with the family.</Copy>}
         {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
@@ -625,6 +687,7 @@ export default function Edit() {
     >
       {!!error && <Notice error>{error}</Notice>}
       {log?.about !== "her" && (showDetails || !["question", "collection", "source"].includes(draft.kind)) && b.state.bootstrap!.children.length > 0 && whoFor}
+      {!!babyNotice && <Notice error>{babyNotice}</Notice>}
       {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
       {caregiverKeeps(b.state, draft) && <Copy kind="small" tone="muted">Only you can see this. It isn’t shared with the family.</Copy>}
       {draft.kind === "source" && <Field label="Original link" purpose="url" value={draft.data.url ?? ""}
@@ -930,17 +993,17 @@ export default function Edit() {
       {["feeding", "sleep", "diaper"].includes(draft.kind) && (
         <Button
           secondary
-          title={showDetails ? "Hide optional notes" : "Add a label or note"}
+          title={showDetails ? "Hide optional notes" : diaperPhotos ? "Add a photo, label or note" : "Add a label or note"}
           onPress={() => setShowDetails(!showDetails)}
         />
       )}
       {!writing && draft.kind !== "collection" && notesField}
-      {(["source", "question"].includes(draft.kind)) && (!writing || showDetails) && (
-        <Section title="Photos & documents">
+      {(["source", "question"].includes(draft.kind) || diaperPhotos) && (!writing || showDetails) && (draft.kind !== "diaper" || showDetails) && (
+        <Section title={draft.kind === "diaper" ? "Photos" : "Photos & documents"}>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <Button secondary title="Photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
             <Button secondary title="Camera" icon="camera-outline" onPress={() => void choose("camera")} />
-            <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />
+            {draft.kind !== "diaper" && <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />}
           </View>
           {draft.files.map((f) => (
             <Card key={f.id} tone="soft">
@@ -948,20 +1011,11 @@ export default function Edit() {
                 <Image source={{ uri: f.uri }} style={{ height: 150, borderRadius: 14 }} accessibilityLabel={f.name} />
               )}
               <Copy>{f.name}</Copy>
-              <Button
-                variant="ghost"
-                title="Remove attachment"
-                onPress={() =>
-                  void run(async () => {
-                    change({ files: latest.current!.files.filter((file) => file.id !== f.id) });
-                    await b.saveDraft(slot, latest.current!);
-                    // Retain private originals until device cleanup; another queued revision may still need this file.
-                  })
-                }
-              />
+              <Button variant="ghost" title="Remove attachment" onPress={() => removeFile(f.id)} />
             </Card>
           ))}
-          {(draft.data.attachment_ids ?? []).map((id, index) => (
+          {/* An uploaded photo is in both lists until the record settles; it's shown once, from the copy on this phone. */}
+          {(draft.data.attachment_ids ?? []).filter((id) => !draft.files.some((f) => (f.uploaded_id ?? b.state.fileUploads?.[f.id]) === id)).map((id, index) => (
             <Button
               key={id}
               variant="ghost"

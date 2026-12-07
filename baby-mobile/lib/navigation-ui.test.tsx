@@ -1031,3 +1031,51 @@ it("filters Care history by Feeds, Diapers, Sleep and Contractions", async () =>
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(2);
 });
+
+it("#977: a diaper's photo button counts one still waiting to upload, and a concern's page goes by what it is", async () => {
+  const diaper = { ...row("poo", "feeding"), kind: "diaper" as const, title: "Diaper", body: "", child_id: null, data: { type: "dirty" as const } };
+  const queued = { id: "m", generation: 1, type: "save", record: diaper, files: [{ id: "f", uri: "file:///f", name: "f.jpg", mime_type: "image/jpeg" }] };
+  const button = (title: string) => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).find((n) => n.props.accessibilityLabel === title);
+  mock.baby.records = [diaper];
+  mock.baby.state = { ...mock.baby.state, records: [diaper], outbox: [] };
+  mock.params = { id: "poo" };
+  await mount(<RecordDetail />);
+  expect(button("Add a photo")).toBeDefined();
+  await act(async () => renderer!.unmount());
+  mock.baby.state = { ...mock.baby.state, outbox: [queued] };
+  await mount(<RecordDetail />);
+  expect(button("Add or remove photos")).toBeDefined();
+  await act(async () => renderer!.unmount());
+  const concern = { ...row("yellow", "journal"), title: "Journal entry", body: "", data: { concern: true, attachment_ids: ["p"] } };
+  mock.baby.records = [concern];
+  mock.baby.state = { ...mock.baby.state, records: [concern], outbox: [] };
+  mock.params = { id: "yellow" };
+  await mount(<RecordDetail />);
+  expect(JSON.stringify(renderer!.toJSON())).toContain("Health concern");
+  expect(JSON.stringify(renderer!.toJSON())).not.toContain("Journal entry");
+});
+it("#977 round 1: never offers a caregiver a diaper photo, and a parent still gets the button", async () => {
+  const diaper = { ...row("poo", "feeding"), kind: "diaper" as const, title: "Diaper", body: "", child_id: null, space_id: "fam", data: { type: "dirty" as const } };
+  const button = (title: string) => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).find((n) => n.props.accessibilityLabel === title);
+  for (const [role, offered] of [["caregiver", false], ["parent", true]] as const) {
+    mock.baby.records = [diaper];
+    mock.baby.state = { ...mock.baby.state, records: [diaper], outbox: [], bootstrap: { ...mock.baby.state.bootstrap, personal_space_id: "me",
+      spaces: [{ id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role, generation: 1 }] } };
+    mock.params = { id: "poo" };
+    await mount(<RecordDetail />);
+    expect(!!button("Add a photo"), role).toBe(offered);
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+  }
+});
+it("#977 round 2: names a concern's unfinished draft by its baby, so two babies' drafts don't look the same", async () => {
+  const concern = (child: string) => ({ id: `d-${child}`, kind: "journal" as const, title: "", body: "Looks yellow", child_id: child, occurred_at: "2026-10-30T00:00:00Z", data: { concern: true }, files: [] });
+  mock.baby.state = { ...mock.baby.state, drafts: { "new:concern:a": concern("a"), "new:concern:b": concern("b"), "new:journal": { ...concern("a"), id: "j", data: {}, body: "A thought" } },
+    bootstrap: { ...mock.baby.state.bootstrap, children: [{ id: "a", name: "Ana", revision: 1 }, { id: "b", name: "Bea", revision: 1 }] } };
+  await mount(<Journal />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  const drafts = renderer!.root.findAll((n) => String(n.type) === "Row" || String(n.type) === "AnimatedPressable").map((n) => n.props.title ?? n.props.accessibilityLabel).filter(Boolean);
+  expect(drafts.some((t: string) => t.startsWith("Health concern · Ana"))).toBe(true);
+  expect(drafts.some((t: string) => t.startsWith("Health concern · Bea"))).toBe(true);
+  expect(drafts.some((t: string) => t.startsWith("A thought"))).toBe(true);
+});

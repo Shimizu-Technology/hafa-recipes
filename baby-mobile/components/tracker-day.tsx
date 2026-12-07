@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { careSummary, summaryHoldsTitle } from "@/lib/care-format";
-import { kindName, type BabyRecord } from "@/lib/models";
+import { kindName, type BabyRecord, type LocalFile } from "@/lib/models";
 import { feedOverdue, feedProgress } from "@/lib/feed-reducer";
 import { addDays, clockIn, keyDate, recordDay, weekOf } from "@/lib/tracker";
 import { Icon, PressTarget, fonts, radii, typeScale, useColors } from "./ui";
@@ -11,6 +11,7 @@ import { kickDetail } from "@/lib/kicks";
 import { datedOnly } from "../lib/well-visits";
 import { whoseLog } from "../lib/trackers";
 import { recordIcon } from "./record-row";
+import { concernLabel, holdsPhotos, isConcern, photoWords } from "../lib/concerns";
 
 const letters = ["S", "M", "T", "W", "T", "F", "S"];
 /** Weeks either side of the one on screen, one swipe apart. */
@@ -66,15 +67,20 @@ export function timelineDetail(record: BabyRecord, { rows = [record], day, timeZ
 }
 
 /** One thing that happened: when, what, and a way in to change it. */
-export function TimelineRow({ record, rows, day, timeZone, pending, now, logged }: { record: BabyRecord; rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; pending?: boolean; now: Date; logged?: string }) {
+export function TimelineRow({ record, rows, day, timeZone, pending, now, logged, waiting }: { record: BabyRecord; rows?: readonly BabyRecord[]; day?: string; timeZone?: string | null; pending?: boolean; now: Date; logged?: string;
+  /** Photos queued for this entry and not on it yet, so one still uploading counts. */
+  waiting?: readonly Pick<LocalFile, "mime_type">[] }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), when = datedOnly(record) ? "" : timeOf(record.occurred_at, timeZone), stacked = fontScale >= 1.5,
     summary = careSummary(record.kind, record.data, record.occurred_at, now, timeZone),
-    title = summary || (record.data.label ?? kindName[record.kind]),
+    concern = isConcern(record),
+    title = summary || (record.data.label ?? (concern ? concernLabel : kindName[record.kind])),
     // What she typed and any note on it, both, so a note never hides a reading.
-    typed = summaryHoldsTitle(record.kind, record.title, summary) || record.title === title ? "" : record.title,
+    typed = summaryHoldsTitle(record.kind, record.title, summary) || record.title === title || (concern && record.title === kindName.journal) ? "" : record.title,
     said = timelineDetail(record, { rows, day, timeZone, now }),
-    // A note or question with one line has that line as its title too, and says it once. Who logged it leads, so a long note can't push it past the two lines.
-    detail = [logged, typed, said === typed.trim() ? "" : said, whoseLog(record), pending ? "Saved on this phone" : ""].filter(Boolean).join(" · ");
+    photos = photoWords(record, waiting),
+    // A note or question with one line has that line as its title too, and says it once. Who logged it leads, and how
+    // many photos it has comes next, so a long note can't push either past the two lines.
+    detail = [logged, photos, typed, said === typed.trim() ? "" : said, whoseLog(record), pending ? "Saved on this phone" : ""].filter(Boolean).join(" · ");
   return <PressTarget accessibilityRole="button" accessibilityLabel={`${when ? `${when}, ` : ""}${title}${detail ? `. ${detail}` : ""}`} accessibilityHint="Opens this entry to change it"
     onPress={() => router.push({ pathname: "/record/[id]", params: { id: record.id } })}
     style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "center", gap: stacked ? 4 : 10, minHeight: 62, paddingVertical: 9, paddingLeft: 14, paddingRight: 12, backgroundColor: c.surface }}>
@@ -87,6 +93,8 @@ export function TimelineRow({ record, rows, day, timeZone, pending, now, logged 
         <Text key={`t:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text, fontVariant: ["tabular-nums"] }}>{title}</Text>
         {!!detail && <Text key={`d:${fontScale}`} numberOfLines={2} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted, fontVariant: ["tabular-nums"] }}>{detail}</Text>}
       </View>
+      {/* A diaper or concern keeps this slot whether or not it has a photo, so adding one can't change how the row wraps. */}
+      {holdsPhotos(record) && <View style={{ width: 16, alignItems: "center" }}>{!!photos && <Icon name="camera-outline" size={16} color={c.muted} />}</View>}
       <Icon name="chevron-forward" size={18} color={c.muted} />
     </View>
   </PressTarget>;

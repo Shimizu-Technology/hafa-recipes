@@ -557,3 +557,16 @@ it("holds measurements whose visit is in another space, keeps them in Growth wit
   // A refreshed visit that's now in the same space lets it go on as it was.
   expect(retryVisitLinks(state({ records: [{ ...event, space_id: personal }], outbox: [stopped] }), held).outbox[0].error).toBeUndefined();
 });
+
+describe("a moved row's waiting photo (#977)", () => {
+  it("gets one new id across the whole chain, so it uploads once into the new space", () => {
+    const photo = { id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg", uploaded_id: "personal-upload" },
+      first = edit("a", 3, { files: [photo] }), second = edit("a", undefined, { id: "m-a2", files: [photo], base: { after: ["m-a"] } });
+    const next = retargeted(state({ records: [row("a", 3)], outbox: [first, second], fileUploads: { f: "personal-upload" } }), first, moved(), uuid);
+    const ids = next.outbox.flatMap((m) => (m.type === "save" ? m.files.map((file) => file.id) : []));
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(1);
+    expect(ids[0]).not.toBe("f");
+    expect(next.outbox.every((m) => m.type !== "save" || m.files.every((file) => !file.uploaded_id))).toBe(true);
+  });
+});

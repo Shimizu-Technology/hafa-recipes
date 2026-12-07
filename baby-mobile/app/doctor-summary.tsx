@@ -5,7 +5,7 @@ import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
-import { atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange, withDoctor } from "@/lib/doctor-summary";
+import { concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange, withDoctor } from "@/lib/doctor-summary";
 import { accessFence } from "@/lib/family-access";
 import { exportOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
@@ -15,7 +15,8 @@ import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, Row, S
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
-import { babyLabel } from "../lib/spaces";
+import { babyLabel, visibilityWord } from "../lib/spaces";
+import { isConcern, photoWords, waitingFiles } from "../lib/concerns";
 import { contactWords, summaryDoctor } from "../lib/contacts";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
 
@@ -79,13 +80,16 @@ export default function DoctorSummary() {
   // A tick is for this baby's page. An entry with no baby shows on each, and shouldn't arrive already ticked.
   useEffect(() => { setPicks({}); }, [b.owner, generation, childId, params.visit]);
   const held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = answer.stats,
-    on = (row: BabyRecord) => picks[row.id] ?? (row.kind !== "journal" && !row.data.just_me && (!params.visit || row.kind !== "question" || row.data.event_id === params.visit) && (row.kind !== "question" || !row.child_id || row.child_id === childId)),
+    // A concern was written for the doctor, so it starts ticked. Only one kept as Just me inside a family she parents in
+    // starts unticked, like any private entry; with no family there's nobody it's private from.
+    privateRow = (row: BabyRecord) => visibilityWord(row, b.state.bootstrap) === "Private",
+    on = (row: BabyRecord) => picks[row.id] ?? ((row.kind !== "journal" || (isConcern(row) && !privateRow(row))) && !row.data.just_me && (!params.visit || row.kind !== "question" || row.data.event_id === params.visit) && (row.kind !== "question" || !row.child_id || row.child_id === childId)),
     flip = (row: BabyRecord) => setPicks((prior) => ({ ...prior, [row.id]: !on(row) })),
     mineOnPage = !child?.birth_date || (!!childId && mineFor === childId),
     pageDoctor = summaryDoctor(child, b.state.bootstrap, profileToday(nowDate, timezone)),
     doctorKey = JSON.stringify([childId, pageDoctor?.name, pageDoctor?.phone]),
     doctorOnPage = !!pageDoctor && doctorFor === doctorKey,
-    picked = rows ? { questions: rows.questions.filter(on), notes: [...rows.journal, ...rows.logNotes].filter(on) } : null,
+    picked = rows ? { questions: rows.questions.filter(on), concerns: rows.concerns.filter(on), notes: [...rows.journal, ...rows.logNotes].filter(on) } : null,
     waiting = stats ? waitingEntries(b.state, childId, stats, timezone) : 0,
     // Why the totals can't go on a page right now. A wrong total is worse than no page.
     why = problem ? "" : held?.tooLong ? held.tooLong : answer.error || held?.failed ? "Håfa can’t be reached right now, and the totals come from there. You can still share your questions and notes."
@@ -105,7 +109,9 @@ export default function DoctorSummary() {
 
   async function send(numbers: CareStats | null, check: () => void) {
     const page = { stats: numbers, children, visitTitle: params.visit ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Appointment series" : ""}` : undefined, child, timezone, prepared: new Date(),
-        questions: picked!.questions,
+        questions: picked!.questions, concerns: picked!.concerns,
+        // A photo taken offline is named too, though only words go on the page.
+        waiting: Object.fromEntries([...picked!.concerns, ...picked!.notes].map((row) => [row.id, waitingFiles(b.state, row)])),
         // What she ticked herself goes first, so a full page never drops it for a log note.
         notes: picked!.notes,
         // The full page only: the API has them all, and this phone may not.
@@ -149,12 +155,12 @@ export default function DoctorSummary() {
     {!!outcome && <Notice>{outcome}</Notice>}
     {!!error && <Notice error>{error}</Notice>}
     <Button title="Share PDF" busy={busy === "full"} disabled={!ready || !!busy} onPress={() => void share()} />
-    <Button secondary title="Share questions and notes" busy={busy === "picked"} disabled={!picked || !picked.questions.length && !picked.notes.length || !!busy} onPress={() => void sharePicked()} />
+    <Button secondary title="Share questions and notes" busy={busy === "picked"} disabled={!picked || !picked.questions.length && !picked.concerns.length && !picked.notes.length || !!busy} onPress={() => void sharePicked()} />
   </View>;
   // At large text a docked pair of buttons takes half the screen, so they go at the end of the page.
   return <Screen title="Doctor summary" back footer={fontScale < 1.5 ? buttons : undefined}>
     <Stack.Screen options={headerActions(<CareActions />)} />
-    <Copy kind="small" tone="muted">One page with daily totals, your questions and the notes you choose.</Copy>
+    <Copy kind="small" tone="muted">One page with daily totals, your questions, health concerns and the notes you choose.</Copy>
     {!!params.visit && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
     {children.length > 1 && <Chips scroll label="Baby" value={childId ?? ""} onChange={(id) => setChild(id || null)} options={children.map((one) => ({ label: babyLabel(one, b.state.bootstrap), value: one.id }))} />}
     <Chips scroll label="Summary range" value={selectedRange} onChange={(value) => {
@@ -199,8 +205,12 @@ export default function DoctorSummary() {
         {!!params.visit && <Choice label="Show other saved questions" detail="Other questions start unticked." selected={otherQuestions} onPress={() => setOtherQuestions((shown) => !shown)} />}
         {rows.questions.length ? list(rows.questions, (row) => [row.child_id ? `For ${children.find((one) => one.id === row.child_id)?.name ?? "baby"}` : "General", params.visit && row.data.event_id !== params.visit && (row.data.event_id ? "Another visit" : "No visit"), summaryWords(row).detail].filter(Boolean).join(" · "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">No questions saved yet.</Copy>}
       </Section>
+      {rows.concerns.length > 0 && <Section title="Health concerns">
+        <Copy kind="small" tone="muted">Listed as words and dates. Photos and files stay in the app.</Copy>
+        {list(rows.concerns, (row) => [when(row), privateRow(row) ? "Private" : "", photoWords(row, waitingFiles(b.state, row)), summaryWords(row).detail].filter(Boolean).join(". "), concernTitle)}
+      </Section>}
       {rows.logNotes.length > 0 && <Section title="Notes on your logs">
-        {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
+        {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), photoWords(row, waitingFiles(b.state, row)), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
       </Section>}
       {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth)) && <Section title="Also on the page">
         <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>

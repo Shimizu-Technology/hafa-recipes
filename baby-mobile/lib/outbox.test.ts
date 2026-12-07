@@ -759,3 +759,32 @@ describe("#920 CodeRabbit regression fixes", () => {
     expect(rereadHeld(changedGen, "tap-1", null, beforeSpaces)).toBe(false);
   });
 });
+
+describe("a photo added to a diaper still waiting to sync (#977)", () => {
+  it("queues behind the create, takes the revision it makes, and keeps its photo and its explicit list", () => {
+    const diaper = { ...optimisticRecord({ id: "d", kind: "diaper", title: "Diaper", body: "", child_id: "baby", occurred_at: "2026-11-04T00:00:00.000Z", data: { type: "dirty" } }), revision: undefined },
+      photo = { id: "p", uri: "file:///private/p.jpg", name: "p.jpg", mime_type: "image/jpeg" },
+      create: Mutation = { id: "m1", type: "save", generation: 1, record: diaper, files: [] };
+    let state = addMutation({ ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: "UTC", ai_consent: false } } }, create);
+    const edit: Mutation = { id: "m2", type: "save", generation: 1, record: { ...diaper, data: { type: "dirty", attachment_ids: [] } }, files: [photo], base: baseOf(state, "d") };
+    state = addMutation(state, edit);
+    expect(state.outbox.map((m) => m.id)).toEqual(["m1", "m2"]);
+    expect(state.outbox[1]).toMatchObject({ files: [photo], base: { after: ["m1"] } });
+    const landed = { ...diaper, revision: 1, created_at: "", updated_at: "" };
+    const next = advancePending(state.outbox[1], create, landed);
+    expect(next).toMatchObject({ record: { revision: 1, data: { type: "dirty", attachment_ids: [] } }, files: [photo], base: { after: [] } });
+  });
+});
+
+describe("a photo added and taken off again offline (#977)", () => {
+  it("is the entry's no more: the latest queued save says what it keeps, and the earlier one still holds it to deliver", () => {
+    const diaper = { id: "d", kind: "diaper" as const, title: "Diaper", body: "", child_id: "baby", occurred_at: "2026-11-04T00:00:00.000Z", data: { type: "dirty" as const } },
+      photo = { id: "p", uri: "file:///private/p.jpg", name: "p.jpg", mime_type: "image/jpeg" },
+      added: Mutation = { id: "m1", type: "save", generation: 1, record: diaper, files: [photo] },
+      removed: Mutation = { id: "m2", type: "save", generation: 1, record: { ...diaper, data: { type: "dirty", attachment_ids: [] } }, files: [] };
+    expect(inheritedFiles({ ...emptyState(), outbox: [added] }, "d")).toEqual([photo]);
+    const state = { ...emptyState(), outbox: [added, removed] };
+    expect(inheritedFiles(state, "d")).toEqual([]);
+    expect(state.outbox[0]).toMatchObject({ files: [photo] });
+  });
+});

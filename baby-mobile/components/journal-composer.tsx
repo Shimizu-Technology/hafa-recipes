@@ -8,6 +8,7 @@ import { friendlyTime } from "@/lib/care-format";
 import { useBaby } from "@/lib/context";
 import type { EditorDraft } from "@/lib/models";
 import { tooLong } from "../lib/text-limits";
+import { concernLabel, rememberAttachmentType } from "../lib/concerns";
 import { DateField } from "./date-field";
 import { Button, Copy, Icon, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, typeScale, useColors, type IconName } from "./ui";
 
@@ -29,6 +30,7 @@ function SavedThumb({ id }: { id: string }) {
   useEffect(() => {
     let active = true;
     void b.api.attachment(id).then(async (item) => {
+      rememberAttachmentType(id, item.mime_type);
       const token = item.mime_type.startsWith("image/") ? await b.getToken() : null;
       if (active && token) setSource({ uri: b.api.attachmentUrl(id), headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } });
     }).catch(() => undefined);
@@ -64,9 +66,11 @@ function DockButton({ icon, label, badge, onPress }: { icon: IconName; label: st
  * can have waits in the dock, which rides on the keyboard with Save, or behind it in the details sheet. `details` is what
  * the sheet holds, and it's what every other kind has on its form, so the rules for each stay in one place.
  */
-export function JournalComposer({ draft, change, titleHidden, saved, error, busy, status, details, canDiscard, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
+export function JournalComposer({ draft, change, concern = false, titleHidden, saved, error, busy, status, details, canDiscard, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
   draft: EditorDraft;
   change: (value: Partial<EditorDraft>) => void;
+  /** A health concern (lib/concerns.ts): the same page, asking what she noticed. */
+  concern?: boolean;
   /** Its stored title would only say the first line again, so the box starts blank. The title itself stays as it is until she types one. */
   titleHidden: boolean;
   /** The draft has reached this phone's storage. */
@@ -160,14 +164,16 @@ export function JournalComposer({ draft, change, titleHidden, saved, error, busy
       <ScrollView ref={scroller} style={{ flex: 1 }} alwaysBounceVertical scrollEventThrottle={64}
         onLayout={(event) => { page.current.height = event.nativeEvent.layout.height; }} onScroll={(event) => { page.current.offset = event.nativeEvent.contentOffset.y; }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
         contentInsetAdjustmentBehavior="never" contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 22, paddingTop: space.header }}>
+        {concern && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">{concernLabel}</Copy></View>}
         {draft.data.provenance === "clinician_instruction" && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">Clinician instruction · labeled by you</Copy></View>}
-        <TextInput key={`t:${fontScale}`} ref={title} accessibilityLabel="Title, optional" value={titleUntouched ? "" : draft.title} placeholder="Title (optional)" placeholderTextColor={c.muted} selectionColor={c.accentText}
+        <TextInput key={`t:${fontScale}`} ref={title} accessibilityLabel={concern ? "What you noticed" : "Title, optional"} value={titleUntouched ? "" : draft.title} placeholder={concern ? "What did you notice?" : "Title (optional)"}
+          autoFocus={concern && !draft.existing} placeholderTextColor={c.muted} selectionColor={c.accentText}
           // Wraps instead of sliding sideways. Return goes on to the entry, and a pasted line break is only a space.
           multiline scrollEnabled={false} submitBehavior="submit" returnKeyType="next" onSubmitEditing={() => body.current?.focus()}
           onChangeText={(text) => { setTitleUntouched(false); change({ title: text.replace(/\s*\n\s*/g, " ") }); }} autoCapitalize="sentences" maxFontSizeMultiplier={titleTextLimit}
           style={{ ...typeScale.title1, padding: 0, color: c.text, textAlignVertical: "top" }} />
-        <TextInput key={`b:${fontScale}`} ref={body} accessibilityLabel="Your entry" value={draft.body} placeholder={fontScale >= 2 ? "How are you doing?" : "How are you doing? What would you like to remember?"} placeholderTextColor={c.muted} selectionColor={c.accentText}
-          multiline scrollEnabled={false} autoFocus={!draft.existing}
+        <TextInput key={`b:${fontScale}`} ref={body} accessibilityLabel="Your entry" value={draft.body} placeholder={concern ? fontScale >= 2 ? "Where, and since when?" : "Where, since when, and anything else for the doctor" : fontScale >= 2 ? "How are you doing?" : "How are you doing? What would you like to remember?"} placeholderTextColor={c.muted} selectionColor={c.accentText}
+          multiline scrollEnabled={false} autoFocus={!concern && !draft.existing}
           onChangeText={(text) => { page.current.text = text; change({ body: text }); }}
           onSelectionChange={(event) => { page.current.caret = event.nativeEvent.selection.end; }}
           onLayout={(event) => { page.current.bodyTop = event.nativeEvent.layout.y; }} onContentSizeChange={(event) => followWriting(event.nativeEvent.contentSize.height)} autoCapitalize="sentences" maxFontSizeMultiplier={0}
