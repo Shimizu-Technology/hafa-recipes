@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, View } from "react-native";
+import { AccessibilityInfo, View, useWindowDimensions } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { addMutation, withoutBirth } from "../lib/outbox";
 import { messageFor } from "../lib/models";
 import { familySpaces } from "../lib/spaces";
-import { birthParts, birthWrite, gramsFrom, welcome } from "../lib/birth";
+import { birthInstant, birthMeasured, birthParts, birthWrite, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures } from "../lib/birth";
+import { careWrite, undoSaved } from "../lib/quick-care";
+import { lengthField, startingUnit, weightFields } from "../lib/child-setup";
 import { defaultRecipients, memberName, newsAvailable, queueNews, recipientWords, tellable, withoutNews } from "../lib/family-news";
 import { expectingFor } from "../lib/expecting";
 import { ExpectingAsk } from "@/components/expecting-ask";
@@ -14,21 +16,27 @@ import { undoShown } from "../lib/running-feed";
 import type { FamilyMember } from "../lib/family";
 import { DateField } from "@/components/date-field";
 import { TimeField } from "@/components/time-field";
-import { Button, Choice, Copy, Field, Notice, Screen, Section, tap, useToast } from "@/components/ui";
+import { Button, Chips, Choice, Copy, Field, Notice, Screen, Section, tap, useToast } from "@/components/ui";
 
 /**
  * "Baby is here": one calm screen, everything but the date optional. The time starts empty: a time of birth is only
  * ever one she chose. Saving keeps it all on this phone first, turns on newborn care at once, and tells the family
- * members she leaves ticked: her partner by default.
+ * members she leaves ticked: her partner by default. The hospital's measurements are the first Growth entry, at the birth.
  */
 export default function Birth() {
-  const b = useBaby(), toast = useToast(), { id } = useLocalSearchParams<{ id?: string }>(),
+  const b = useBaby(), toast = useToast(), { id } = useLocalSearchParams<{ id?: string }>(), { fontScale } = useWindowDimensions(),
     bootstrap = b.state.bootstrap!, timezone = bootstrap.profile.timezone,
     // Opened for a baby, it's that baby or none: a refresh that took it away must never put this birth on another one.
     child = id ? bootstrap.children.find((one) => one.id === id) : bootstrap.children.find((one) => !one.birth_date && one.due_date);
   const [name, setName] = useState(child?.name ?? ""),
     [day, setDay] = useState(() => birthParts(new Date().toISOString(), timezone, false).birth_date),
-    [time, setTime] = useState<string | null>(null), [lb, setLb] = useState(""), [oz, setOz] = useState(""),
+    [time, setTime] = useState<string | null>(null),
+    // What Settings already holds starts here, so it's never typed twice.
+    [measures, setMeasures] = useState<BirthMeasures>(() => {
+      const unit = startingUnit(b.records ?? []);
+      return { ...noMeasures(unit), ...weightFields(child?.details?.weight_at_birth_g, unit), length: lengthField(child?.details?.length_at_birth_cm, unit),
+        grams: child?.details?.weight_at_birth_g ?? null, cm: child?.details?.length_at_birth_cm ?? null };
+    }),
     [members, setMembers] = useState<FamilyMember[] | null>(null), [read, setRead] = useState<FamilyMember[] | null>(null), [to, setTo] = useState<string[]>([]),
     [loadError, setLoadError] = useState(false), [tellParents, setTellParents] = useState(true), [error, setError] = useState(""), [saving, setSaving] = useState(false), saved = useRef(false);
   const family = familySpaces(bootstrap).find((space) => space.id === child?.space_id), canTell = !!family && newsAvailable(bootstrap, family.id),
@@ -62,25 +70,39 @@ export default function Birth() {
     <Button secondary title="Back to Today" onPress={() => router.back()} />
   </Screen>;
   if (!child) return <Screen title="Baby is here" back><Notice>Add your baby’s profile first, in Settings.</Notice></Screen>;
-  const grams = gramsFrom(lb, oz);
+  // Side by side until the text is large, then one under the other, as in Settings.
+  const pair = { flexDirection: fontScale >= 1.3 ? "column" as const : "row" as const, gap: 12 }, half = { flex: 1, flexBasis: "auto" as const },
+    measure = (change: Parameters<typeof typedMeasure>[1]) => setMeasures((current) => typedMeasure(current, change));
+  // A measurement she has to fix is said in a toast, so nothing on the screen moves under her thumb for it.
+  function switchUnit(unit: BirthMeasures["unit"]) {
+    const read = birthMeasured(measures);
+    if ("error" in read) return toast(read.error);
+    setMeasures(measuresIn(measures, unit));
+  }
   async function save() {
     if (saved.current || !child) return;
-    if (grams === "invalid") return setError("Check the weight: pounds, and ounces under 16. Or leave it blank.");
+    const measured = birthMeasured(measures);
+    if ("error" in measured) return toast(measured.error);
     const today = birthParts(new Date().toISOString(), timezone, true);
     if (time && day === today.birth_date && time > today.birth_time!) return setError("That time hasn’t come yet today. Check the time of birth, or remove it.");
     saved.current = true; setSaving(true); setError("");
     // Sent only after Undo has gone from the screen, however long that is for her: VoiceOver keeps it up longer.
     // One moment for both, so the news always leaves after Undo has gone.
     const until = Date.now() + undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
-    const birth_date = day, birth_time = time, extras = birthWrite(child, name, birth_time, grams),
+    const birth_date = day, birth_time = time, extras = birthWrite(child, name, birth_time, measured.grams, measured.cm),
+      // Its own entry, in the baby's space like any other, held as long as Undo shows so Undo can take it back unsent.
+      growth = measured.growth && careWrite("growth", child.id, measured.growth, birthInstant(birth_date, birth_time, timezone)), growthChange = Crypto.randomUUID(),
       birth = Crypto.randomUUID(), news = Crypto.randomUUID(), previous = child.birth_date ?? null, generation = bootstrap.generation,
       before = Object.fromEntries(Object.keys(extras.details ?? {}).map((key) => [key, child.details?.[key as "birth_time"] ?? null])),
       undoFields = { ...(extras.name ? { previous_name: child.name } : {}), ...(extras.details ? { previous_details: before } : {}) };
     try {
-      await b.commit((s) => queueNews(addMutation(s, { id: birth, generation, type: "child_birth", child_id: child.id, birth_date, previous, ...extras, ...undoFields }),
+      await b.commit((s) => {
+        const born = addMutation(s, { id: birth, generation, type: "child_birth", child_id: child.id, birth_date, previous, ...extras, ...undoFields });
+        return queueNews(growth ? addMutation(born, { id: growthChange, generation, type: "save", record: growth, files: [], hold_until: new Date(until).toISOString(), held_create: true }) : born,
         { id: news, news: "birth", child_id: child.id, to: canTell && !unread ? to : [], ...(unread && tellParents ? { parents: true } : {}),
           names: Object.fromEntries((members ?? []).map((member) => [member.app_user_id, memberName(member)])),
-          queued_at: new Date().toISOString(), hold_until: new Date(until + 500).toISOString() }));
+          queued_at: new Date().toISOString(), hold_until: new Date(until + 500).toISOString() });
+      });
       void b.sync();
       tap("success");
       const told = unread ? (tellParents ? "your partner" : "") : canTell && members ? recipientWords(members, to) : "";
@@ -93,6 +115,8 @@ export default function Birth() {
             return addMutation(unsent, { id: Crypto.randomUUID(), generation, type: "child_birth", child_id: child.id, birth_date: previous, previous: birth_date,
               ...(extras.name ? { name: child.name } : {}), ...(extras.details ? { details: before } : {}) });
           });
+          // The measurements go with it: taken back unsent, or removed like any entry once they've gone.
+          if (growth) await undoSaved(b, growth, undefined, growthChange)();
           void b.sync();
           toast("Undone.");
         } catch (failure) { toast(messageFor(failure)); }
@@ -115,10 +139,17 @@ export default function Birth() {
       <TimeField label="Time of birth (optional)" value={time} placeholder="Add the time of birth" onChange={setTime} />
       {!!time && <Button variant="ghost" title="Remove the time" onPress={() => setTime(null)} />}
     </Section>
-    <Section title="Weight (optional)">
-      <View style={{ flexDirection: "row", gap: 12 }}>
-        <View style={{ flex: 1 }}><Field label="lb" value={lb} onChange={setLb} numeric maxLength={2} /></View>
-        <View style={{ flex: 1 }}><Field label="oz" value={oz} onChange={setOz} numeric maxLength={4} /></View>
+    <Section title="Measurements (optional)">
+      <Copy kind="small" tone="muted">From the hospital. They start your baby’s Growth chart.</Copy>
+      <Chips label="Units" value={measures.unit} onChange={(unit) => switchUnit(unit as BirthMeasures["unit"])}
+        options={[{ label: "lb and in", value: "imperial" }, { label: "kg and cm", value: "metric" }]} />
+      {measures.unit === "imperial" ? <View style={pair}>
+        <View style={half}><Field label="lb" value={measures.lb} onChange={(lb) => measure({ lb })} numeric maxLength={2} /></View>
+        <View style={half}><Field label="oz" value={measures.oz} onChange={(oz) => measure({ oz })} numeric maxLength={4} /></View>
+      </View> : <Field label="kg" value={measures.kg} onChange={(kg) => measure({ kg })} numeric maxLength={5} />}
+      <View style={pair}>
+        <View style={half}><Field label={`Length, ${measures.unit === "imperial" ? "in" : "cm"}`} value={measures.length} onChange={(length) => measure({ length })} numeric maxLength={5} /></View>
+        <View style={half}><Field label={`Head, ${measures.unit === "imperial" ? "in" : "cm"}`} value={measures.head} onChange={(head) => measure({ head })} numeric maxLength={5} /></View>
       </View>
     </Section>
     {canTell && <Section title="Tell your family">

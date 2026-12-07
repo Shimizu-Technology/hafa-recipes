@@ -4,7 +4,7 @@ import type { BabyRecord } from "./models";
 import { careSummary, weightText } from "./care-format";
 import { changeWeightUnit, dataFrom, formFrom, lastDose, lastLog, logTitle, moreKinds, noteLabel, recentCustomLabels, recentMedicines, recentVitamins, startForm } from "./more-logs";
 import { retriedSave } from "./outbox";
-import { keepItems, moreKinds as panelKinds, panelTrackers, shotLabel, trackedKinds, trackerById, trackerFor, trackers, trackersFor, whoseLog } from "./trackers";
+import { keepItems, moreKinds as panelKinds, panelTrackers, shotLabel, trackedKinds, trackerById, trackerFor, trackerOn, trackers, trackersFor, whoseLog } from "./trackers";
 import { historyKinds } from "./history";
 import { datedOnly } from "./well-visits";
 import { timelineKinds } from "./tracker";
@@ -18,9 +18,19 @@ describe("the one list of trackers", () => {
   const on = (stage: "expecting" | "born") => ids(trackers.filter((tracker) => tracker.defaultOn.includes(stage)));
   it("starts each stage as EXACT_PLAN section 16's table says", () => {
     expect(on("expecting")).toEqual(["kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"]);
-    expect(on("born")).toEqual(["breast", "bottle", "diaper", "sleep"]);
+    // Growth too, from the birth: the hospital's measurements and every checkup's go on its chart (#978).
+    expect(on("born")).toEqual(["breast", "bottle", "diaper", "sleep", "growth"]);
     expect(ids(trackersFor("born"))).toEqual(["breast", "bottle", "diaper", "sleep", "kicks", "contractions", "pumping", "medicine", "temperature", "growth", "note", "custom", "feeling", "my_weight", "blood_pressure", "vitamins", "shot", "milestone"]);
     expect(ids(panelTrackers("expecting"))).toEqual(["feeling", "my_weight", "blood_pressure", "vitamins"]);
+  });
+  it("turns Growth on when the baby is born, leaves it off if she turned it off, and changes nothing while expecting", () => {
+    const growth = trackerById("growth")!;
+    expect(trackerOn(growth, "born")).toBe(true);
+    expect(trackerOn(growth, "born", { tracking: { growth: false } })).toBe(false);
+    // However she's feeding, which decides the feeds' own defaults.
+    expect(trackerOn(growth, "born", { feeding: "bottle" })).toBe(true);
+    expect(trackerOn(growth, "expecting")).toBe(false);
+    expect(ids(trackersFor("expecting"))).not.toContain("growth");
   });
   it("gives every tracker what Add and what-shows need, once each", () => {
     expect(new Set(ids(trackers)).size).toBe(trackers.length);
@@ -196,7 +206,7 @@ describe("from the review of #543", () => {
   it("12: offers feeds, diapers, sleep, kicks and contractions in both stages, and her logs after birth", () => {
     for (const id of ["breast", "bottle", "diaper", "sleep", "kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"])
       expect(trackerById(id)!.offeredIn).toEqual(["expecting", "born"]);
-    expect(trackers.filter((tracker) => tracker.defaultOn.includes("born")).map((tracker) => tracker.id)).toEqual(["breast", "bottle", "diaper", "sleep"]);
+    expect(trackers.filter((tracker) => tracker.defaultOn.includes("born")).map((tracker) => tracker.id)).toEqual(["breast", "bottle", "diaper", "sleep", "growth"]);
     expect(trackers.filter((tracker) => tracker.defaultOn.includes("expecting")).map((tracker) => tracker.id)).toEqual(["kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"]);
     expect(panelTrackers("born").map((tracker) => tracker.id)).toEqual(expect.arrayContaining(["blood_pressure", "pumping", "custom"]));
   });
@@ -259,4 +269,11 @@ describe("from the re-check of #543", () => {
     const form = changeWeightUnit(formFrom("growth", { weight: 7.5156, weight_unit: "lb" } as never), "kg");
     expect(dataFrom("growth", form)).toMatchObject({ weight: 3.41, weight_unit: "kg" });
   });
+});
+
+it("keeps a growth entry on the visit it was measured at through an edit, and takes it off when that's asked", () => {
+  const typed = { ...startForm("growth", [], "baby"), lb: "11", oz: "8" };
+  expect(dataFrom("growth", typed, { weight: 11, weight_unit: "lb", event_id: "visit" })).toEqual({ weight: 11.5, weight_unit: "lb", event_id: "visit" });
+  expect(dataFrom("growth", typed, { event_id: null })).toEqual({ weight: 11.5, weight_unit: "lb", event_id: null });
+  expect(dataFrom("growth", typed)).toEqual({ weight: 11.5, weight_unit: "lb" });
 });

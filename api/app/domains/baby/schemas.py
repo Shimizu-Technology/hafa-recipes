@@ -954,6 +954,8 @@ class GrowthData(DomainModel):
     length_unit: Literal["cm", "in"] | None = None
     head: float | None = Field(default=None, gt=0, le=100)
     head_unit: Literal["cm", "in"] | None = None
+    # Measured at a well visit. Checked against the owner's events on save, as a visit note is.
+    event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def measured_with_units(self):

@@ -621,10 +621,10 @@ export type Mutation = {
       previous: string | null;
       /** From the birth flow: her name for the baby and the birth answers, sent with the date. */
       name?: string;
-      details?: Pick<ChildDetails, "birth_time" | "weight_at_birth_g">;
+      details?: Pick<ChildDetails, "birth_time" | "weight_at_birth_g" | "length_at_birth_cm">;
       /** What those were before, for Undo: null was nothing. */
       previous_name?: string;
-      previous_details?: Pick<ChildDetails, "birth_time" | "weight_at_birth_g">;
+      previous_details?: Pick<ChildDetails, "birth_time" | "weight_at_birth_g" | "length_at_birth_cm">;
       hold_until?: string;
       sent?: boolean;
       attempts?: number;

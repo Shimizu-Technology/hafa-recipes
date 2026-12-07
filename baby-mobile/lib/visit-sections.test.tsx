@@ -25,6 +25,7 @@ vi.mock("./ui", () => ui);
 vi.mock("./record-row", () => ({ kindIcon: { question: "q", journal: "j" } }));
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/record-row", () => ({ kindIcon: { question: "q", journal: "j" } }));
+vi.mock("../components/visit-measurements", () => ({ VisitMeasurements: "VisitMeasurements" }));
 import { LinkQuestions, NextVisitQuestions, RecordVisit, useVisitDrafts, VisitLinks, VisitQuestions, VisitSections } from "../components/visit-sections";
 import { useVisitRecords } from "@/lib/use-visit";
 
@@ -151,6 +152,20 @@ it("on a question: one tap onto the next visit, and once on one, the way back", 
   await act(async () => { await row("Take off this visit").props.onPress(); });
   // Explicit null: the API keeps a link that's only left out.
   expect((again.state.outbox[0] as any).record.data.event_id).toBeNull();
+});
+
+it("on measurements taken at a visit: the visit, a way off it that keeps them in Growth, and Growth's words when it's gone (#978)", async () => {
+  const b = setup([]);
+  await mount(<RecordVisit record={record("m", "growth", { weight: 11.5, weight_unit: "lb", event_id: "v" })} />);
+  expect(row("Take off this visit").props.detail).toBe("It stays in Growth");
+  await act(async () => { await row("Take off this visit").props.onPress(); });
+  expect((b.state.outbox[0] as any).record).toMatchObject({ kind: "growth", data: { weight: 11.5, event_id: null } });
+  await act(async () => renderer!.unmount());
+  const gone = setup([]);
+  gone.api.record = vi.fn(async () => { throw Error("Item unavailable"); });
+  await mount(<RecordVisit record={record("m", "growth", { weight: 11.5, weight_unit: "lb", event_id: "gone" })} />);
+  await act(async () => { await Promise.resolve(); });
+  expect(all("Copy").map((n) => n.props.children)).toContain("Appointment unavailable. These measurements stay in Growth.");
 });
 
 describe("a half-typed question when the baby changes", () => {

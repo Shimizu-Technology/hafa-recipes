@@ -809,10 +809,13 @@ export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props 
     </View>;
     return renderDock(footer, status, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")), arrivals.count);
   }
-  const log = <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
+  const log = (shown: readonly Tracker[]) => <View onTouchStart={quick.flow.track} style={{ gap: 8 }}>
     <QuickPanels quick={quick} keepsPlace={largeText} />
-    {tileGrid(tiles)}
+    {tileGrid(shown)}
   </View>;
-  if (!renderDock) return log;
-  return largeText ? renderDock(undefined, undefined, log) : renderDock(log);
+  if (!renderDock) return log(tiles);
+  if (largeText || !coreTiles.length) return renderDock(undefined, undefined, log(tiles));
+  // The dock holds the four she taps most and nothing else, so a tracker switched on (Growth, from the birth) can't add
+  // a row under them and lift them up the screen. The others scroll with the page, as they do in large text.
+  return renderDock(log(coreTiles), undefined, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")));
 }

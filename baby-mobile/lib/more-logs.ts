@@ -141,7 +141,8 @@ export function dataFrom(id: string, form: LogForm, base: Record<string, unknown
   if (form.length.trim()) { made.length = measured(form.length, 300); made.length_unit = form.lengthUnit; }
   if (form.head.trim()) { made.head = measured(form.head, 100); made.head_unit = form.headUnit; }
   if (!Object.keys(made).length) throw Error("Enter a measurement.");
-  return made as RecordData;
+  // Taken at a visit, it stays on that visit through an edit. An explicit null is the link taken off, and goes as one.
+  return ("event_id" in base ? { ...made, event_id: base.event_id } : made) as RecordData;
 }
 const withoutKeys = (data: Record<string, unknown>, keys: string[]) => Object.fromEntries(Object.entries(data).filter(([key]) => !keys.includes(key)));
 

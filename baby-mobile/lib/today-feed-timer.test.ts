@@ -58,7 +58,7 @@ const ui = await vi.hoisted(async () => {
     typeScale: { headline: {} }, radii: { tile: 22 }, Grouped: "Grouped", Row: "Row", Section: "Section", useColors: () => ({ text: "#000", hero: "#fff", action: scope.tint }), useToast: () => scope.toast,
     fonts: { regular: "r", semibold: "s", bold: "b" }, easeOut: () => 0, tap: () => void scope.haptic(),
     // The docked footer holds the quick log, so render it inside the screen.
-    Screen: ({ children, footer, ...props }: Record<string, unknown>) => createElement("Screen", { ...props, docked: !!footer }, children as never, footer as never),
+    Screen: ({ children, footer, ...props }: Record<string, unknown>) => createElement("Screen", { ...props, docked: !!footer }, children as never, createElement("Footer", null, footer as never)),
   };
 });
 vi.mock("@/components/ui", () => ui);
@@ -579,7 +579,7 @@ describe("Today follows the trackers", () => {
     expect(find("TrackerSuggestion", () => true)).toHaveLength(0);
   });
   it("points to What shows when she's turned everything off, rather than leave no way back", async () => {
-    baby({ tracking: { breast: false, bottle: false, diaper: false, sleep: false } });
+    baby({ tracking: { breast: false, bottle: false, diaper: false, sleep: false, growth: false } });
     await render();
     const row = find("Row", (p) => p.title === "What shows")[0];
     expect(row).toBeDefined();
@@ -596,7 +596,24 @@ describe("Today follows the trackers", () => {
     baby({});
     await render();
     expect(tiles()).toContain("Breastfeed");
-    for (const label of ["Pumping", "Medicine", "Temperature", "Growth", "How I’m feeling"]) expect(tiles()).not.toContain(label);
+    for (const label of ["Pumping", "Medicine", "Temperature", "How I’m feeling"]) expect(tiles()).not.toContain(label);
+    // Growth is on from the birth (#978). It scrolls with the page, so the dock keeps the four she taps most.
+    expect(tiles()).toContain("Growth");
+  });
+  it("docks only the four she taps most, however many trackers are on, so a new one never lifts them (#978, UI-07)", async () => {
+    baby({ tracking: { temperature: true, pumping: true } });
+    for (const fontScale of [1, 1.3]) {
+      scope.fontScale = fontScale;
+      await render();
+      const docked = find("Footer", () => true)[0].findAll((node) => String(node.type) === "Pressable").map((node) => node.props.accessibilityLabel);
+      expect(docked.filter((label: string) => ["Breastfeed", "Bottle", "Diaper", "Sleep"].some((word) => label?.startsWith(word)))).toHaveLength(4);
+      for (const label of ["Growth", "Temperature", "Pumping"]) {
+        expect(docked.some((one: string) => one?.startsWith(label))).toBe(false);
+        expect(tiles().some((one: string) => one?.startsWith(label))).toBe(true);
+      }
+      await act(async () => renderer!.unmount()); renderer = undefined;
+    }
+    scope.fontScale = 1;
   });
 });
 

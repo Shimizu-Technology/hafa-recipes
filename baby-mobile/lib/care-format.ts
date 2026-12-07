@@ -101,6 +101,11 @@ function finite(value: unknown): value is number {
 }
 
 /** One readable line for a care entry, e.g. "Breastfeeding · Left side · 15 min". */
+/** A growth entry's numbers, in the units she gave them: "7 lb 8 oz · 20 in · Head 13.5 in". */
+export function growthWords(data: Record<string, any>) {
+  return [finite(data.weight) && weightText(data.weight, data.weight_unit), finite(data.length) && `${data.length} ${data.length_unit}`, finite(data.head) && `Head ${data.head} ${data.head_unit}`].filter(Boolean).join(" · ");
+}
+
 export function careSummary(kind: Kind, data: RecordData, occurredAt: string, now = new Date(), timeZone?: string | null) {
   if (kind === "feeding") {
     const parts = [data.method === "breast" ? "Breastfeeding" : data.method === "bottle" ? "Bottle" : "Feeding"];
@@ -137,7 +142,7 @@ export function careSummary(kind: Kind, data: RecordData, occurredAt: string, no
   if (kind === "pumping") return [kindName.pumping, sides[d.side as "left"], finite(d.amount) && `${d.amount} ${d.unit === "oz" ? "oz" : "mL"}`, finite(d.duration_minutes) && duration(d.duration_minutes)].filter(Boolean).join(" · ");
   if (kind === "medicine") return [kindName.medicine, d.name, d.dose].filter(Boolean).join(" · ");
   if (kind === "temperature") return [kindName.temperature, finite(d.value) && `${d.value} °${d.unit === "c" ? "C" : "F"}`, methodWords[d.method as "armpit"]].filter(Boolean).join(" · ");
-  if (kind === "growth") return [kindName.growth, finite(d.weight) && weightText(d.weight, d.weight_unit), finite(d.length) && `${d.length} ${d.length_unit}`, finite(d.head) && `Head ${d.head} ${d.head_unit}`].filter(Boolean).join(" · ");
+  if (kind === "growth") return [kindName.growth, growthWords(d)].filter(Boolean).join(" · ");
   if (kind === "custom" && finite(d.value)) return [d.label ?? kindName.custom, `${d.value}${d.unit ? ` ${d.unit}` : ""}`].join(" · ");
   return "";
 }
