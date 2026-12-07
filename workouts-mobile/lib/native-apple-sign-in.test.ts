@@ -46,6 +46,7 @@ const complete = { status: "complete", createdSessionId: "synthetic-session" } a
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   for (const mock of Object.values(fixture)) mock.mockReset();
+  keyboard.dismiss.mockClear();
   fixture.authorize.mockResolvedValue({ identityToken: "synthetic-identity-token" });
   fixture.nonce.mockReturnValue("6d3671b8-28a0-42d0-a7d9-042cd8bd56bd");
   fixture.create.mockResolvedValue(complete);
@@ -239,6 +240,36 @@ it("shows a failed email sign-in after every button and lowers the keyboard to r
     await act(async () => field("Password").props.onChange("wrong"));
     await act(async () => { field("Password").props.onSubmit(); });
     expect(layout().slice(-4)).toEqual(["Sign in", "Create a new account", "Recover my account", "error"]);
+    expect(keyboard.dismiss).toHaveBeenCalled();
+  } finally { keyboard.isVisible.mockReturnValue(false); }
+});
+
+it("reveals the same sign-in error each time it is shown again (UI-07)", async () => {
+  keyboard.isVisible.mockReturnValue(true);
+  try {
+    await act(async () => { renderer = create(createElement(SignIn)); });
+    // Nothing typed, so each submit fails with the same text.
+    await act(async () => { field("Password").props.onSubmit(); });
+    expect(errors()).toHaveLength(1);
+    expect(keyboard.dismiss).toHaveBeenCalledTimes(1);
+    await act(async () => { field("Password").props.onSubmit(); });
+    expect(keyboard.dismiss).toHaveBeenCalledTimes(2);
+  } finally { keyboard.isVisible.mockReturnValue(false); }
+});
+
+it("reveals the error when Apple moves on to email verification and preparing the email fails (UI-07)", async () => {
+  fixture.create.mockResolvedValue({
+    status: "needs_second_factor",
+    supportedSecondFactors: [{ strategy: "email_code", emailAddressId: "email" }],
+    prepareSecondFactor: vi.fn().mockRejectedValue(Error("offline")),
+  });
+  keyboard.isVisible.mockReturnValue(true);
+  try {
+    await act(async () => { renderer = create(createElement(SignIn)); });
+    await pressApple();
+    expect(field("Verification code")).toBeDefined();
+    // It renders after the verification controls, so it has to be revealed like any form error.
+    expect(errors()).toHaveLength(1);
     expect(keyboard.dismiss).toHaveBeenCalled();
   } finally { keyboard.isVisible.mockReturnValue(false); }
 });

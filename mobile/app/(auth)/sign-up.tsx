@@ -22,7 +22,7 @@ import { View, Text, Input, Button, useColors } from '@/components/Themed';
 import { BrandMark } from '@/components/BrandMark';
 import { spacing, fontSize, fontWeight, radius, fontFamily } from '@/constants/Colors';
 import { clerkErrorMessage, isCancelledAppleSignIn } from '@/lib/accountAccess';
-import { useRevealMessage } from '@/hooks/useRevealMessage';
+import { useFailureMessage, useRevealMessage } from '@/hooks/useRevealMessage';
 import { beginAccountOnboarding, clearAccountOnboarding, failAccountOnboarding } from '@/lib/accountOnboarding';
 import { CLERK_ENVIRONMENT, getOrCreateInstallationId, onboardProductionAccount } from '@/lib/clerkMigration';
 import { authBackAccessibilityLabel, leaveAuthScreen } from '@/lib/authNavigation';
@@ -50,10 +50,10 @@ export default function SignUpScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [pendingVerification, setPendingVerification] = useState(false);
   const [verificationCode, setVerificationCode] = useState('');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage, failures] = useFailureMessage();
   // Apple and Google failures show under their own buttons, where the tap happened.
   const [oauthError, setOauthError] = useState<string | null>(null);
-  const reveal = useRevealMessage(errorMessage);
+  const reveal = useRevealMessage(errorMessage, failures);
 
   // Clear error when user starts typing
   const clearError = () => { setErrorMessage(null); setOauthError(null); };
@@ -101,7 +101,8 @@ export default function SignUpScreen() {
   // Email/password sign up
   const handleEmailSignUp = async () => {
     if (!isLoaded) return;
-    setErrorMessage(null);
+    // Starting an email sign-up also drops an Apple or Google failure left under those buttons.
+    clearError();
 
     if (!email.trim() || !password.trim()) {
       setErrorMessage('Please enter your email and password.');

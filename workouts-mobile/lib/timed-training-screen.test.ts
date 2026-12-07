@@ -47,7 +47,7 @@ const workout: Workout = { id: "source", generation: 1, revision: 1, title: "Who
     exercises: Array.from({ length: 9 }, (_, index) => ({ name: `Exercise ${index + 1}`, reps_min: 10 })) }] };
 async function settle() { for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); }); }
 const footer = () => Children.toArray(renderer!.root.findByType("Screen" as never).props.footer.props.children)
-  .find(child => isValidElement(child) && child.type === ("Button" as never)) as ReactElement<{ title: string; disabled: boolean; busy: boolean; onPress(): void }>;
+  .find(child => isValidElement(child) && child.type === ("Button" as never)) as ReactElement<{ title: string; fit?: boolean; disabled: boolean; busy: boolean; onPress(): void }>;
 const text = () => renderer!.root.findAllByType("Copy" as never).map((node) => node.children.filter((child) => typeof child === "string").join("")).join("\n");
 beforeEach(async () => {
   fixture.fontScale = 1;
@@ -180,7 +180,7 @@ const field = (label: string) => [...renderer!.root.findAllByType("Field" as nev
   .find(node => node.props.label === label)!;
 const done = () => renderer!.root.findByType("Screen" as never).props.footer;
 function footerAction(title: string) {
-  function find(children: unknown): ReactElement<{ title: string; disabled: boolean; busy: boolean; onPress(): void }> | undefined {
+  function find(children: unknown): ReactElement<{ title: string; fit?: boolean; disabled: boolean; busy: boolean; onPress(): void }> | undefined {
     for (const child of Children.toArray(children as never)) {
       if (!isValidElement<{ title?: string; children?: unknown }>(child)) continue;
       if (child.type === ("Button" as never) && child.props.title === title) return child as never;
@@ -705,8 +705,11 @@ it("says Paused on Log set itself instead of a line under it, so it doesn't move
   // The reason is the button's own label, changed in place, so sighted users see it without a new line.
   expect(footer().props.title).toBe("Paused · resume to log");
   expect(renderer!.root.findAllByType("Notice" as never).some((node) => node.props.children === "Paused. Time away isn’t counted as training.")).toBe(true);
+  // One line that shrinks, so the longer paused label can't wrap and make the footer taller at a large text size.
+  expect(footer().props.fit).toBe(true);
   await act(async () => { action("Resume").props.onPress(); }); await settle();
   expect(footer().props.title).toBe("Log set");
+  expect(footer().props.fit).toBe(true);
 });
 
 it("lays out the exercise timer before Start, so starting or using the time never moves Add set (UI-07)", async () => {

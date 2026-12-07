@@ -54,8 +54,14 @@ export default function AddWorkout() {
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState<"save" | "reset">("save");
   const [error, setError] = useState("");
-  // Only a failure moves the page: a save under way (or a draft restored on opening) leaves it where she is.
-  const reveal = useRevealMessage(error);
+  // Only a failed save attempt moves the page: a save under way, or a warning about a draft restored on
+  // opening, leaves it where she is. The id changes on every failed save, so the same error twice reveals twice.
+  const [saveFailure, setSaveFailure] = useState<{ message: string; id: number } | null>(null);
+  const reveal = useRevealMessage(error && error === saveFailure?.message ? error : null, saveFailure?.id);
+  function failSave(message: string) {
+    setError(message);
+    setSaveFailure((previous) => ({ message, id: (previous?.id ?? 0) + 1 }));
+  }
   useEffect(() => {
     let active = true;
     setLoaded(false);
@@ -66,6 +72,7 @@ export default function AddWorkout() {
     setSavedId(null);
     setAbandon(false);
     setError("");
+    setSaveFailure(null);
     creationKey.current = Crypto.randomUUID();
     void form
       .load()
@@ -122,7 +129,7 @@ export default function AddWorkout() {
         if (errors.length) throw Error(errors.join(" "));
       }
     } catch (e) {
-      setError((e as Error).message);
+      failSave((e as Error).message);
       return;
     }
     guard.current = true;
@@ -145,7 +152,7 @@ export default function AddWorkout() {
       current();
       router.replace({ pathname: "/workout/[id]", params: { id: saved.id } });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save the workout. Your local draft is safe.");
+      failSave(e instanceof Error ? e.message : "Could not save the workout. Your local draft is safe.");
     } finally {
       guard.current = false;
       setBusy(false);

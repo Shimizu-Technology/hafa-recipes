@@ -18,7 +18,7 @@ import { BrandMark } from '@/components/BrandMark';
 import { Button, Input, Text, useColors, View } from '@/components/Themed';
 import { fontFamily, fontSize, radius, spacing } from '@/constants/Colors';
 import { clerkErrorMessage, shouldNavigateAfterSessionActivation } from '@/lib/accountAccess';
-import { useRevealMessage } from '@/hooks/useRevealMessage';
+import { useFailureMessage, useRevealMessage } from '@/hooks/useRevealMessage';
 import {
   beginExistingAccountPasswordRecovery,
   completeExistingAccountPasswordRecovery,
@@ -58,11 +58,11 @@ export default function RecoverAccountScreen() {
   const [step, setStep] = useState<'email' | 'secure'>('email');
   const [isLoading, setIsLoading] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage, failures] = useFailureMessage();
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   // Counts "Send another code" taps, so a resend's confirmation is revealed but the first one isn't.
   const [resends, setResends] = useState(0);
-  const reveal = useRevealMessage(errorMessage ?? (resends > 0 ? statusMessage : null));
+  const reveal = useRevealMessage(errorMessage ?? (resends > 0 ? statusMessage : null), failures + resends);
 
   useEffect(() => {
     if (resendSeconds <= 0) return;

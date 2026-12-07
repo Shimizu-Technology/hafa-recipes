@@ -122,6 +122,20 @@ it("keeps a 1pt border enabled and disabled, so disabling a button never changes
   expect(border(true)).toBe(1);
 });
 
+it("keeps a fitted label on one line at a large text size, so a longer label never makes the button taller (UI-07)", () => {
+  f.fontScale = 3;
+  const render = (title: string, fit: boolean) => {
+    act(() => { view = create(createElement(Button, { title, fit, disabled: true, onPress() {} })); });
+    const label = view!.root.findAllByType("Copy" as never)[0].props;
+    return { fit: label.fit, minHeight: view!.root.findByType("Pressable" as never).props.style.minHeight };
+  };
+  const running = render("Log set", true);
+  const paused = render("Paused · resume to log", true);
+  expect(paused).toEqual(running);
+  expect(paused.fit).toBe(true);
+  expect(render("Paused · resume to log", false).fit).toBe(false);
+});
+
 it("keeps coral for workout starts (play icon) and ink for setup calls to action", () => {
   const bg = (props: object) => {
     act(() => { view = create(createElement(Button, { onPress() {}, ...props } as never)); });

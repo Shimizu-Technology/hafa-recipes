@@ -73,4 +73,32 @@ describe('SignUpScreen (UI-07)', () => {
       expect(mocks.keyboard.dismiss).toHaveBeenCalled();
     } finally { await act(async () => renderer.unmount()); mocks.keyboard.isVisible.mockReturnValue(false); }
   });
+  it('clears a Google failure when an email sign-up starts', async () => {
+    mocks.startSSOFlow.mockRejectedValue(new Error('cancelled'));
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(SignUpScreen)));
+      const google = renderer.container.queryAll((node) => node.type === 'TouchableOpacity' && node.props.onPress &&
+        String(node.props.children?.[1]?.props?.children ?? '').includes('Google'))[0];
+      await act(async () => google.props.onPress());
+      expect(kinds(renderer, 'Create Account')).toContain('oauth-error');
+      const create = renderer.container.queryAll((node) => node.type === 'Button' && node.props.title === 'Create Account')[0];
+      await act(async () => create.props.onPress());
+      expect(kinds(renderer, 'Create Account')).not.toContain('oauth-error');
+    } finally { await act(async () => renderer.unmount()); }
+  });
+
+  it('reveals the same form error again when it is submitted twice', async () => {
+    mocks.keyboard.isVisible.mockReturnValue(true);
+    mocks.keyboard.dismiss.mockClear();
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(SignUpScreen)));
+      const create = () => renderer.container.queryAll((node) => node.type === 'Button' && node.props.title === 'Create Account')[0];
+      await act(async () => create().props.onPress());
+      expect(mocks.keyboard.dismiss).toHaveBeenCalledTimes(1);
+      await act(async () => create().props.onPress());
+      expect(mocks.keyboard.dismiss).toHaveBeenCalledTimes(2);
+    } finally { await act(async () => renderer.unmount()); mocks.keyboard.isVisible.mockReturnValue(false); }
+  });
 });
