@@ -1762,6 +1762,21 @@ describe("round 5: what leaving, Undo and fixing send", () => {
     await act(async () => { void fix.props.onPress(); await vi.advanceTimersByTimeAsync(3000); });
     expect(router.push).toHaveBeenCalledTimes(2);
   });
+  it("doesn't open Edit when the row goes away while Tap to fix is still writing (#946)", async () => {
+    const b = setup();
+    await mount();
+    await press("Diaper");
+    await press("Poo");
+    await act(async () => note().props.onFocus());
+    await act(async () => note().props.onChangeText("seedy"));
+    b.commit.mockImplementation(() => new Promise<void>(() => undefined));
+    vi.mocked(router.push).mockClear();
+    const fix = targets().find((n) => String(n.props.accessibilityLabel).startsWith("Saved: Poo"))!;
+    await act(async () => { void fix.props.onPress(); await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => { renderer!.unmount(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(router.push).not.toHaveBeenCalled();
+  });
   it("doesn't open Edit when she taps Undo while Tap to fix is still writing (#946)", async () => {
     const b = setup(), commit = b.commit.getMockImplementation()!;
     await mount();
