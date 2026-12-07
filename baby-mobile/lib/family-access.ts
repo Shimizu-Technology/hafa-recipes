@@ -54,7 +54,7 @@ export function accessFence(readState: () => DeviceState, shown: DeviceState = r
 /** Filter the proposed state before any caller can publish or persist it. */
 export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptions): DeviceState {
   // A reset mark means something only with spaces listed: without them (the feature off) nothing is coming back, so it goes.
-  if (state.changes?.resync && !spacesLive(state.bootstrap)) { const { resync: _, ...changes } = state.changes; state = { ...state, changes }; }
+  if ((state.changes?.resync || state.changes?.more) && !spacesLive(state.bootstrap)) { const { resync: _, more: __, ...changes } = state.changes; state = { ...state, changes }; }
   const { bootstrap, feedTimer, organizeRun, laborAlerts, ...rest } = state;
   if (!options?.strict && !accessConfirmed(bootstrap)) return state;
   const previous = options?.previous?.bootstrap;
@@ -77,10 +77,11 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   };
   // A family whose snapshot is being sent again has none of its babies here for a moment: its alerts stay, as they stay for a baby that is only absent
   // (a family that's really gone is pruned by `withoutFamily`/`fencedState`). One whose baby isn't known anywhere is kept only while a reset is on.
-  const resyncing = new Set((spacesLive(bootstrap) ? state.changes?.resync ?? [] : []).filter((id) => held(id))), midReset = (id: string) => {
-    if (!resyncing.size || childIds.has(id)) return false;
+  // The same while pages of a pass are still to come (`changes.more`): a baby moving between spaces is out of one before it's in the other, and each page is committed on its own.
+  const resyncing = new Set((spacesLive(bootstrap) ? state.changes?.resync ?? [] : []).filter((id) => held(id))), more = spacesLive(bootstrap) && !!state.changes?.more, midReset = (id: string) => {
+    if ((!resyncing.size && !more) || childIds.has(id)) return false;
     const child = scopedById.get(id);
-    return !child ? true : !!child.space_id && resyncing.has(child.space_id) && held(child.space_id);
+    return !child ? true : !!child.space_id && held(child.space_id) && (more || resyncing.has(child.space_id));
   };
   const keepsDraft = (draft: Scoped & { id: string }) => keeps(draft) && (draft.space_id !== undefined || keeps(scopedById.get(draft.id) ?? {}));
   const keepsMutation = (m: Mutation) => {

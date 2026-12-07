@@ -459,8 +459,8 @@ describe("a contraction another phone deleted (no change-fetching, #979)", () =>
   });
   it("is left alone when more than one page answered the read, even when the totals agree: pages read one after another can shift as another phone writes", async () => {
     let calls = 0;
-    const account = setup(async () => { calls += 1; return calls === 1 ? Response.json({ items: [contraction("kept")], total: 2, has_more: true, server_now: "2026-12-08T01:00:00Z" })
-      : Response.json({ items: [], total: 2, has_more: false, server_now: "2026-12-08T01:00:00Z" }); });
+    const account = setup(async () => { calls += 1; return calls === 1 ? Response.json({ items: [contraction("kept")], total: 3, has_more: true, server_now: "2026-12-08T01:00:00Z" })
+      : Response.json({ items: [contraction("second")], total: 3, has_more: false, server_now: "2026-12-08T01:00:00Z" }); });
     account.state.records = [contraction("kept"), contraction("deleted-elsewhere")];
     await act(async () => { renderer = TestRenderer.create(React.createElement(function Many() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 2, limit: 1 }); return null; })); });
     expect(account.state.records.map((r) => r.id)).toContain("deleted-elsewhere");

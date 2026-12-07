@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useBaby } from "@/lib/context";
 import type { BabyRecord } from "./models";
-import { alertId, alertOver, decideAlert, matchWords, ruleName, sameRule, type LaborAlert, type LaborRule } from "./labor-rule";
+import { alertId, alertNotice, alertOver, decideAlert, matchWords, ruleName, sameRule, type LaborAlert, type LaborRule } from "./labor-rule";
 import type { Voice } from "./labor";
 import { alertEffects } from "./labor-alert-effects";
 
@@ -31,7 +31,7 @@ export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised
       let next: LaborAlert;
       if (decision.kind === "retract") {
         // Once. A new match after this fires again.
-        if (fired.current[id] !== `retracted:${held!.at}`) { fired.current[id] = `retracted:${held!.at}`; void alertEffects.clearLockScreen(b.owner ?? "", id, alertId(held!)); }
+        if (fired.current[id] !== `retracted:${held!.at}`) { fired.current[id] = `retracted:${held!.at}`; void alertEffects.clearLockScreen(b.owner ?? "", id, alertNotice(held!)); }
         next = { ...held!, retracted: true };
       } else {
         const { met } = decision;
@@ -41,13 +41,13 @@ export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised
           if (fired.current[id] !== key) {
             fired.current[id] = key;
             alertEffects.buzz();
-            void alertEffects.lockScreen(b.owner ?? "", id, voice, met.at);
+            void alertEffects.lockScreen(b.owner ?? "", id, voice, alertNotice({ at: met.at, rule: rule! }));
             alertEffects.announce(matchWords(rule!, voice));
             onRaised?.(id, matchWords(rule!, voice));
           }
         }
         // Moving keeps the rule it matched and a dismissal as it is when the write applies (read inside the update, not as it was at render); a raise is new.
-        next = decision.kind === "move" ? { ...held!, at: met.at, anchorId: met.anchorId } : { at: met.at, anchorId: met.anchorId, rule: rule!, notice: met.at };
+        next = decision.kind === "move" ? { ...held!, at: met.at, anchorId: met.anchorId, author: met.author } : { at: met.at, anchorId: met.anchorId, rule: rule!, notice: met.at, author: met.author };
       }
       if (saving.current.has(id)) continue;
       saving.current.add(id);
@@ -56,7 +56,7 @@ export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised
       void Promise.resolve(b.commit((s) => {
         const current = s.laborAlerts?.[id], same = !!current && alertId(current) === was;
         // A move follows what's stored now: if it was dismissed, undone or withdrawn meanwhile, that stands; one that's gone, or another alert by now, isn't touched.
-        const written = kind === "move" ? (same && !current!.retracted ? { ...current!, at: next.at, anchorId: next.anchorId } : undefined) : kind === "retract" ? (same ? { ...current!, retracted: true } : undefined) : next;
+        const written = kind === "move" ? (same && !current!.retracted ? { ...current!, at: next.at, anchorId: next.anchorId, author: next.author, notice: alertId(current!) } : undefined) : kind === "retract" ? (same ? { ...current!, retracted: true } : undefined) : next;
         return written ? { ...s, laborAlerts: { ...s.laborAlerts, [id]: written } } : s;
       })).catch(() => undefined).finally(() => { saving.current.delete(id); });
     }
@@ -80,7 +80,7 @@ export function useLaborAlert(childId: string | null, rows: readonly BabyRecord[
     alert: live && !held!.dismissed ? held! : null,
     /** Dismissed, with the session still going: a way back to it. */
     parked: live && !!held!.dismissed ? held! : null,
-    dismiss: async () => { await set(true); void alertEffects.clearLockScreen(b.owner ?? "", childId!, alertId(held!)); },
+    dismiss: async () => { await set(true); void alertEffects.clearLockScreen(b.owner ?? "", childId!, alertNotice(held!)); },
     undo: () => set(false),
   };
 }

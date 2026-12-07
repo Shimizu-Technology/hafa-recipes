@@ -6,7 +6,7 @@ import { ownContractions } from "../lib/contractions";
 import { laborView } from "../lib/labor";
 import { useLaborWatcher, type Watched } from "../lib/labor-alert";
 import { alertEffects } from "../lib/labor-alert-effects";
-import { activeRule, alertId, alertOver } from "../lib/labor-rule";
+import { activeRule, alertNotice, alertOver } from "../lib/labor-rule";
 import { familySpaces, spacesLive } from "../lib/spaces";
 import { pregnancyProgress, profileToday, timingChild } from "../lib/timing";
 import { useToast } from "@/components/ui";
@@ -54,8 +54,12 @@ export function LaborAlertWatcher() {
     // On the timer for that baby the banner is the signal. Anywhere else, a toast that opens it, on that baby.
     if (pathname === "/contractions" && timerChild === id) return;
     toast(words, { label: "Open", onPress: async () => {
-      // Only once that baby is selected does it open: if the phone couldn't keep that, she stays where she is and is told, never taken to another baby's timer.
-      try { await b.commit((s) => ({ ...s, selectedChild: id })); router.push("/contractions"); } catch { toast("Couldn’t open that baby’s timer. Open it from Today."); }
+      // Only once that baby is selected does it open: if the phone couldn't keep that, or the baby has gone since, she stays where she is and is told, never taken to another baby's timer.
+      let chosen = false;
+      try {
+        await b.commit((s) => { chosen = !!s.bootstrap?.children.some((child) => child.id === id); return chosen ? { ...s, selectedChild: id } : s; });
+        if (chosen) router.push("/contractions"); else toast("That baby isn’t here any more.");
+      } catch { toast("Couldn’t open that baby’s timer. Open it from Today."); }
     } });
   });
   // Notices for alerts that no longer matter: the baby is born, or the session is over. An alert for a baby that's merely not here is left alone: a
@@ -65,6 +69,10 @@ export function LaborAlertWatcher() {
     if (!bootstrap) return;
     for (const [id, alert] of Object.entries(alerts)) {
       const one = bootstrap.children.find((kid) => kid.id === id), key = `${id}:${alert.at}`;
+      // A birth still queued (or being undone) shows as born here already: the alert is hidden (the timer reads it only for an unborn baby) but kept, and
+      // cleaned up only once the birth is confirmed. Undoing it brings the alert back, with its dismissal.
+      const birthQueued = b.state.outbox.some((m) => m.type === "child_birth" && m.child_id === id && !!m.birth_date);
+      if (one?.birth_date && birthQueued) continue;
       if (one?.birth_date) {
         if (clearing.current.has(key)) continue;
         clearing.current.add(key);
@@ -74,7 +82,7 @@ export function LaborAlertWatcher() {
       } else if (one && !resyncing(one.space_id) && !cleared.current.has(key) && alertOver(ownContractions(records, id), alert, now)) {
         cleared.current.add(key);
         // That alert's own notice only: one that has replaced it (a new session, this very render) keeps its.
-        void alertEffects.clearLockScreen(b.owner ?? "", id, alertId(alert));
+        void alertEffects.clearLockScreen(b.owner ?? "", id, alertNotice(alert));
       }
     }
   });

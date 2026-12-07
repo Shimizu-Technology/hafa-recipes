@@ -124,4 +124,14 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     expect(native.order).toContain("cancel");
     expect(native.cancelled).toContain(id("baby"));
   });
+  it("names a notice by its alert and its rule: clearing one never cancels a replacement for another rule at the same moment", async () => {
+    const waiting = (identifier: string) => ({ identifier, content: { data: { laborOwner: "kami", child_id: "baby" } } });
+    native.allScheduled = [waiting(id("baby", `${AT}:5-1-1`)), waiting(id("baby", `${AT}:3-1-1`))];
+    await alertEffects.clearLockScreen("kami", "baby", `${AT}:5-1-1`);
+    expect(native.cancelled).toEqual([id("baby", `${AT}:5-1-1`)]);
+    // Clearing the baby's notices as a whole (no alert named) still takes both.
+    native.cancelled = [];
+    await alertEffects.clearLockScreen("kami", "baby");
+    expect(native.cancelled.sort()).toEqual([id("baby", `${AT}:3-1-1`), id("baby", `${AT}:5-1-1`)].sort());
+  });
 });

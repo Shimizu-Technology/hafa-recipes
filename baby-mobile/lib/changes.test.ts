@@ -80,7 +80,7 @@ describe("applying what the other phone did", () => {
       start({ records: [row("mine", 1, personal), row("shared", 1, family)], changes: { cursor: { [personal]: 5, [family]: 8 }, access: { [personal]: 1, [family]: 1 } } }),
       answer(page(family, [], { reset: true, cursor: 0, access_version: 2 })));
     expect(state.records.map((r) => r.id)).toEqual(["mine"]);
-    expect(state.changes).toEqual({ cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family] });
+    expect(state.changes).toEqual({ cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family], more: true });
     expect(changed).toBe(true);
     expect(more).toBe(true);
   });
@@ -120,11 +120,52 @@ describe("applying what the other phone did", () => {
       const next = applyChanges(first.state, answer(page(personal, [{ ...child("baby", personal, 2), seq: 7, entity: "child" }], { cursor: 7 })));
       expect(next.state.laborAlerts).toEqual({ baby: alert, other: alert });
     });
+    it("isn't dropped while a family's snapshot is still being sent again, even when another space's last page lands first", () => {
+      const state = start({ bootstrap: boot({ children: [] }), laborAlerts: { baby: alert }, removed: [`${family}:baby`], changes: { cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family] } });
+      const other = applyChanges(state, answer(page(personal, [], { cursor: 6 })));
+      expect(other.more).toBe(false);
+      expect(other.state.laborAlerts).toEqual({ baby: alert });
+      expect(other.state.changes?.resync).toEqual([family]);
+      // Its own last page: the mark goes, and the baby, removed and not back, takes its alert with it.
+      const done = applyChanges(other.state, answer(page(family, [], { cursor: 2, access_version: 2 })));
+      expect(done.state.changes?.resync).toBeUndefined();
+      expect(done.state.laborAlerts).toEqual({});
+    });
     it("stays for a baby merely missing from a partial snapshot, with no removal on record", () => {
       const reset = applyChanges(held(child("baby", family), child("other", family)), answer(page(family, [], { reset: true, cursor: 0, access_version: 2, has_more: true }))).state;
       expect(reset.laborAlerts).toEqual({ baby: alert, other: alert });
       expect(applyChanges(reset, answer(page(family, [], { cursor: 1, access_version: 2, has_more: true }))).state.laborAlerts).toEqual({ baby: alert, other: alert });
     });
+  });
+  it("a baby moving between spaces keeps its alert through each pass, each committed and sanitized on its own, and isn't re-raised (#979)", async () => {
+    const { sanitizeFamilyAccess } = await import("./family-access");
+    const alert = { at: "2026-12-08T00:00:00.000Z", anchorId: "x", rule: { apart_min: 5, long_min: 1, hours: 1 }, dismissed: true };
+    const here = (c: Child[]) => start({ bootstrap: boot({ children: c, spaces: [{ id: personal, kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: family, kind: "family", role: "parent", generation: 1, access_version: 1 }] }),
+      laborAlerts: { baby: alert }, changes: { cursor: { [personal]: 5, [family]: 5 }, access: { [personal]: 1, [family]: 1 } } });
+    const baby: Child = { id: "baby", name: "baby", revision: 1, space_id: family, generation: 1 }, before = here([baby]);
+    // Pass 1: the baby leaves the family, with more pages to come. The phone sanitizes what it just committed.
+    const one = applyChanges(before, answer(page(family, [{ id: "baby", removed: true, seq: 6 }], { cursor: 6, has_more: true })));
+    expect(one.more).toBe(true);
+    expect(one.state.changes?.more).toBe(true);
+    const keptOne = sanitizeFamilyAccess(one.state, { previous: before });
+    expect(keptOne.bootstrap!.children).toEqual([]);
+    expect(keptOne.laborAlerts).toEqual({ baby: alert });
+    // Pass 2: it arrives in the personal space, and that's the last page.
+    const two = applyChanges(keptOne, answer(page(personal, [{ ...baby, space_id: personal, revision: 2, seq: 7, entity: "child" }], { cursor: 7 })));
+    expect(two.state.changes?.more).toBeUndefined();
+    const keptTwo = sanitizeFamilyAccess(two.state, { previous: keptOne });
+    expect(keptTwo.bootstrap!.children.map((c) => c.id)).toEqual(["baby"]);
+    expect(keptTwo.laborAlerts).toEqual({ baby: alert });
+    // A baby that never comes back is dropped once the last page is in, not before.
+    const gone = applyChanges(sanitizeFamilyAccess(one.state, { previous: before }), answer(page(personal, [], { cursor: 7 })));
+    expect(gone.state.laborAlerts).toEqual({});
+    expect(gone.changed).toBe(true);
+  });
+  it("writes its marks in the order sanitizing writes them back, so a pull loop comparing them as text sees an unchanged answer as unchanged (#979)", async () => {
+    const { sanitizeFamilyAccess } = await import("./family-access");
+    const start2 = start({ bootstrap: boot({ spaces: [{ id: personal, kind: "personal", role: "parent", generation: 1, access_version: 1 }] }), changes: { cursor: { [personal]: 0 }, access: { [personal]: 2 }, resync: [personal], more: true } });
+    const { state } = applyChanges(start2, answer(page(personal, [], { reset: true, cursor: 0, access_version: 2, has_more: true })));
+    expect(JSON.stringify(sanitizeFamilyAccess(state, { previous: start2 }).changes)).toBe(JSON.stringify(state.changes));
   });
   it("forgets a family's reset mark when it's left", () => {
     const { state } = applyChanges(start({ changes: { cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family] } }),

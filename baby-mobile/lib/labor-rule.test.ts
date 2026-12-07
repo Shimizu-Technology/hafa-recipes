@@ -21,7 +21,7 @@ describe("the default rule", () => {
   });
   it("is met by an hour of contractions 5 minutes apart and a minute long, and carries when and which contraction it was met at", () => {
     const result = met(every(300, 13))!;
-    expect(result).toEqual({ at: new Date(T).toISOString(), anchorId: "c0", chainStart: T - 3600_000 });
+    expect(result).toEqual({ at: new Date(T).toISOString(), anchorId: "c0", author: "", chainStart: T - 3600_000 });
   });
   it("is met a little off 5-1-1: the spacing and the length are 'about'", () => {
     expect(met(every(320, 12, 55))).not.toBeNull();
@@ -535,6 +535,76 @@ describe("each person's own timing (#979 final)", () => {
       // And the other way: Leon's match first, then Kami's.
       const second = asKami(hour("leon")), heldByLeon: LaborAlert = { at: (second as any).met.at, anchorId: (second as any).met.anchorId, rule: defaultRule, notice: (second as any).met.at };
       expect(asKami([...hour("leon"), ...hour("kami", -65)], heldByLeon)).toBeNull();
+    });
+  });
+});
+
+describe("the last round (#979)", () => {
+  const by = (r: BabyRecord, who: string | null): BabyRecord => ({ ...r, created_by: who });
+  const five = defaultRule;
+  describe("a cluster's earliest save sets where the hour began", () => {
+    it("2-1-1: a same-person second row 59 seconds into the oldest contraction can't shorten the hour", () => {
+      const rule = { apart_min: 2, long_min: 1, hours: 1 }, run = Array.from({ length: 27 }, (_, k) => row(`c${k}`, k * 130, 60));
+      // The oldest began 3569 s before the anchor (true average 132.2 s, over 132); a second row starts 59 s into it, at 3510 (placed average 130).
+      const oldest = row("old", 3569, 60), second = row("c27", 3510, 60);
+      expect(met([...run, oldest], rule)).toBeNull();
+      expect(met([...run, oldest, second], rule)).toBeNull();
+      expect(oneEach(ownContractions([oldest, second], "baby"))).toHaveLength(1);
+    });
+    it("5-1-1: an oldest row 175 s long, re-tapped 170 s in, can't shorten it either", () => {
+      const run = Array.from({ length: 10 }, (_, k) => row(`c${k}`, k * 344, 60)), oldest = row("old", 3440, 175), retap = row("retap", 3270, 60);
+      expect(met([...run, oldest])).toBeNull();
+      expect(met([...run, oldest, retap])).toBeNull();
+      expect(oneEach(ownContractions([oldest, retap], "baby"))).toHaveLength(1);
+    });
+    it("still fires when the hour really is on pace with the same re-taps", () => {
+      const run = Array.from({ length: 11 }, (_, k) => row(`c${k}`, k * 300, 60)), oldest = row("old", 3440, 175), retap = row("retap", 3270, 60);
+      expect(met([...run, oldest, retap])).not.toBeNull();
+    });
+  });
+
+  describe("a hand-over between people is one session", () => {
+    const hour = (who: string, at: number) => Array.from({ length: 13 }, (_, k) => by(row(`${who}${k}`, k * 300, 60, at), who));
+    const hours = (n: number) => n * 3600_000, asKami = (rows: BabyRecord[], held?: LaborAlert, at = now) => decideAlert(ownContractions(rows, "baby"), five, at, held, "kami");
+    const leonsAlert: LaborAlert = { at: new Date(T).toISOString(), anchorId: "leon0", rule: five, notice: new Date(T).toISOString(), author: "leon" };
+    it("Kami takes over from Leon more than 2 hours later with no gap in the combined rows: no re-raise, and a dismissal stays", () => {
+      const rows = [...hour("leon", T), by(row("leon-late", 0, 60, T + hours(1.5)), "leon"), ...hour("kami", T + hours(3.5))], at = new Date(T + hours(3.5) + 600_000);
+      expect(asKami(rows, leonsAlert, at)).toBeNull();
+      expect(asKami(rows, { ...leonsAlert, dismissed: true }, at)).toBeNull();
+      // On their own, Kami's rows start more than 2 hours after the alert; combined, they follow on.
+      expect(decideAlert(ownContractions(hour("kami", T + hours(3.5)), "baby"), five, at, leonsAlert, "kami")).toMatchObject({ kind: "raise" });
+    });
+    it("Kami takes over 2.5 minutes after Leon, then Leon deletes his anchor: the alert moves, it isn't a new session", () => {
+      const kami = Array.from({ length: 13 }, (_, k) => by(row(`kami${k}`, (12 - k) * 300 - 150, 60, T + 3600_000 + 150_000 - 150_000 + 0), "kami")).map((r) => r),
+        rows = [...hour("leon", T).filter((r) => r.id !== "leon0"), ...Array.from({ length: 13 }, (_, k) => by(row(`kami${k}`, k * 300, 60, T + 150_000 + 3600_000), "kami"))],
+        at = new Date(T + 150_000 + 3600_000 + 600_000);
+      expect(kami).toHaveLength(13);
+      expect(asKami(rows, leonsAlert, at)).toMatchObject({ kind: "move", met: { anchorId: "kami0", author: "kami" } });
+    });
+    it("a real gap of 3 hours between them still raises", () => {
+      const rows = [...hour("leon", T), ...hour("kami", T + hours(4))], at = new Date(T + hours(4) + 600_000);
+      expect(asKami(rows, leonsAlert, at)).toMatchObject({ kind: "raise" });
+    });
+  });
+
+  it("a former member's rows are nobody's current person's: 6:04 spacing with Kami's rows and a former member's 65 seconds later doesn't fire", () => {
+    const kami = Array.from({ length: 10 }, (_, k) => by(row(`k${k}`, k * 364, 60), "kami")), former = Array.from({ length: 10 }, (_, k) => by(row(`f${k}`, k * 364 - 65, 60), null));
+    expect(met([...kami, ...former], five, now, "kami")).toBeNull();
+    // Their own on-pace timing is still theirs, and counts for what it is.
+    expect(met(Array.from({ length: 13 }, (_, k) => by(row(`f${k}`, k * 300, 60), null)), five, now, "kami")).not.toBeNull();
+  });
+
+  describe("an alert's contraction is the same only for the same person's other save", () => {
+    const rows = [by(row("other", -20, 60), "leon")], held: LaborAlert = { at: new Date(T).toISOString(), anchorId: "k0", rule: five, author: "kami" };
+    it("another person's row within a minute doesn't keep a withdrawn alert up", () => {
+      expect(anchorGone(ownContractions(rows, "baby"), held, "kami")).toBe(true);
+    });
+    it("her own other save does, the row with its own id always does, and an alert from before authors were recorded accepts any", () => {
+      expect(anchorGone(ownContractions([by(row("twin", -20, 60), "kami")], "baby"), held, "kami")).toBe(false);
+      expect(anchorGone(ownContractions([by(row("k0", 500, 60), "leon")], "baby"), held, "kami")).toBe(false);
+      expect(anchorGone(ownContractions(rows, "baby"), { ...held, author: undefined }, "kami")).toBe(false);
+      // A row still queued here is hers when this phone is hers.
+      expect(anchorGone(ownContractions([row("queued", -20, 60)], "baby"), held, "kami")).toBe(false);
     });
   });
 });

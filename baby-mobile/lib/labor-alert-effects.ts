@@ -8,7 +8,10 @@ import { ordered } from "./reminders";
 /** How long after the rule is met the Lock Screen notice waits. With the app open it never shows (it's silent in the foreground), and Dismiss cancels it. */
 export const lockScreenDelaySeconds = 30;
 const prefix = (childId: string) => `labor-rule:${childId}:`;
-/** Named by the baby and the alert (its `at`), so clearing one alert's notice can never cancel the notice of the one that replaced it. */
+/**
+ * `labor-rule:<child>:<alert's moment>:<rule>`. The `at` argument everywhere below is that last part (`alertNotice`): the alert and its rule, so clearing one
+ * alert's notice can never cancel the one that replaced it, even for another rule at the same moment. Clearing a baby's notices matches the prefix.
+ */
 const noticeId = (childId: string, at: string) => `${prefix(childId)}${at}`;
 /** One line per owner, the same one reminders use (so sign-out's clear waits for a notice being scheduled): a Dismiss during the permission check can't be overtaken by the notice it meant to cancel. */
 const inOrder = <T>(owner: string, work: () => Promise<T>) => ordered(owner, work);

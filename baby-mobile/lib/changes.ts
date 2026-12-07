@@ -1,6 +1,6 @@
 import type { BabyRecord, Child, DeviceState } from "./models";
 import { askingAgain, withoutFamily, retryVisitLinks } from "./outbox";
-import { spaceOf } from "./spaces";
+import { spaceOf, spacesLive } from "./spaces";
 
 /** A row as `/changes` sends it, or just its id once it's gone. */
 export type ChangeItem = { id: string; seq: number } & (
@@ -90,16 +90,21 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   }
   // A baby the API said is gone takes its alert with it, once all the pages are in and it still isn't here: a baby that only moved between spaces (removed from
   // one, sent in the other, in either order or across passes) keeps it, and one merely missing from a partial snapshot has no removal on record, so keeps it too.
-  const everRemoved = [...(next.removed ?? []), ...removed], alerts = !more && next.laborAlerts
+  // Only once nothing is coming: no pass has pages left and no family is still being sent again (another space's page finishing doesn't settle that).
+  const everRemoved = [...(next.removed ?? []), ...removed], alerts = !more && resync.size === 0 && next.laborAlerts
     ? Object.fromEntries(Object.entries(next.laborAlerts).filter(([id]) => children.some((child) => child.id === id) || !everRemoved.some((key) => key.endsWith(`:${id}`)))) : undefined;
   const refreshed: DeviceState = {
       ...next,
       ...(alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length ? { laborAlerts: alerts } : {}),
-      changes: { cursor, access, ...(resync.size ? { resync: [...resync] } : {}) },
+      // `more` is only a mark with spaces listed (`sanitizeFamilyAccess` strips it otherwise, and an answer that says more without moving on must read as unchanged).
+      // In the order `sanitizeFamilyAccess` writes them back (`more`, then `resync`): the pull loop compares what it wrote with what's held as text.
+      changes: { cursor, access, ...(more && spacesLive(next.bootstrap) ? { more: true } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
       ...(removed.length ? { removed: [...(next.removed ?? []), ...removed].slice(-removedKept) } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
       ...(next.bootstrap && children !== next.bootstrap.children ? { bootstrap: { ...next.bootstrap, children } } : {}),
   };
   const resumed = retryVisitLinks(refreshed, state);
-  return { changed: changed || resumed !== refreshed, more, state: resumed };
+  // Dropping an alert is a change to what's on screen too.
+  const pruned = !!alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length;
+  return { changed: changed || pruned || resumed !== refreshed, more, state: resumed };
 }

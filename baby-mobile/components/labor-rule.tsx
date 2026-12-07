@@ -40,7 +40,9 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
       let applied = false;
       await b.commit((s) => {
         const held = s.bootstrap?.children.find((one) => one.id === result.id);
-        applied = sameSpace(s, generation) && !!held && held.space_id === child.space_id && held.generation === child.generation && result.revision > held.revision;
+        const alreadyHere = !!held && held.revision === result.revision && (next ? sameRule(readRule(held.details?.labor_rule), next) : !readRule(held.details?.labor_rule));
+        // Newer than what's held, or the very answer this phone already synced in: saved. A newer one by someone else is shown, and said so.
+        applied = sameSpace(s, generation) && !!held && held.space_id === child.space_id && held.generation === child.generation && (result.revision > held.revision || alreadyHere);
         return applied ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === result.id ? result : one) } } : s;
       });
       tap("success");
@@ -51,8 +53,8 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
     } catch (failure) {
       // Someone changed the profile since: read it again, and she can save once more.
       if (failure instanceof ApiError && failure.status === 409) void Promise.resolve(b.refresh()).catch(() => undefined);
-      // Rule changes aren't queued: offline, nothing was kept anywhere.
-      toast(failure instanceof ApiError && failure.status === 0 ? "No signal right now, so nothing was saved. Try again once you’re back online." : messageFor(failure));
+      // Rule changes aren't queued, but with no answer there's no telling if it went through: say so, and let her look before she changes it again.
+      toast(failure instanceof ApiError && failure.status === 0 ? "Couldn’t confirm the save. Check the rule shown before changing it again." : messageFor(failure));
     } finally { inFlight.current = false; setBusy(false); }
   }
   const sentence = active ? `${ruleLine(active)}${saved ? "" : ` (change to what ${doctor} said)`}` : "When to go: not set",
