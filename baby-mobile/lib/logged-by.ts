@@ -28,8 +28,9 @@ export const loggedWord = (row: Pick<BabyRecord, "space_id" | "created_by">, boo
 /** Today's diaper row's second line in a family: who did the last change, or that there's none yet, so the first one never adds a line. Nothing outside a family. */
 export function lastChangeLine(last: Pick<BabyRecord, "space_id" | "created_by"> | undefined, child: { space_id?: string | null }, bootstrap: Bootstrap | undefined, owner: string) {
   if (!inFamily(child, bootstrap)) return "";
-  const name = last ? loggedWord(last, bootstrap, owner) : "";
-  return name ? `Last by ${name}` : "No changes yet";
+  // "You" or a name; the fallbacks read as plain words mid-sentence: "Last by a family member".
+  const name = last ? loggedByName(last, bootstrap, owner) : "";
+  return name ? `Last by ${name === "you" ? "You" : name}` : "No changes yet";
 }
 /** On the record itself, where she can act on it. */
 export const duplicateHint = (other: BabyRecord, bootstrap: Bootstrap | undefined, owner: string) =>
