@@ -148,7 +148,9 @@ class BabyAccess:
             details["record"] = jsonable_encoder({key: getattr(row, key) for key in (
                 "id", "kind", "title", "body", "child_id", "occurred_at", "data", "revision",
                 "created_at", "updated_at", "space_id", "generation", "name", "birth_date", "due_date", "details") if hasattr(row, key)})
-            if getattr(row, "kind", None) == "event":
+            if getattr(row, "kind", None) in ("event", "diaper"):
+                # The same reader's view as any other answer: a caregiver's visit without its private fields, and a
+                # caregiver's diaper without its photos.
                 details["record"] = visit_response(row, details["record"], self)
             if getattr(row, "kind", None) == "journal" and row.child_id:
                 from app.domains.baby.models import BabyChild

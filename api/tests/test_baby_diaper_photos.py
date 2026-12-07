@@ -208,3 +208,33 @@ async def test_a_concerns_photos_survive_an_older_builds_edit(baby_api, monkeypa
     assert edited.json()["data"] == {"concern": True, "attachment_ids": [photo], "provenance": "caregiver_observation"}
     async with baby_api.sessions() as db:
         assert (await db.get(BabyAttachment, photo)).state == "ready"
+
+
+async def test_a_caregivers_moved_answer_carries_no_diaper_photo(baby_api, family, upload):  # noqa: F811
+    c = baby_api.client
+    diaper, _, diaper_photo, _ = await family_diaper_and_concern(baby_api, family, upload)
+    await make_caregiver(baby_api, family)
+    async with baby_api.sessions() as db:
+        personal = (await db.get(BabyMembership, "other")).personal_space_id
+    # Written to the wrong space, the API answers with the row as it stands: the caregiver's view of it.
+    moved = await c.patch(f"{API}/records/{diaper['id']}", headers=records.headers(personal, "other", 1),
+                          json={"revision": 1, "data": {"type": "wet"}})
+    assert moved.status_code == 409, moved.text
+    answer = moved.json()
+    assert answer["code"] == "moved"
+    assert answer["record"]["data"] == {"type": "dirty"}
+    assert diaper_photo not in moved.text
+    # A parent's own moved answer still has it.
+    async with baby_api.sessions() as db:
+        mine = (await db.get(BabyMembership, "owner")).personal_space_id
+    parent = await c.patch(f"{API}/records/{diaper['id']}", headers=records.headers(mine, "owner", 1),
+                           json={"revision": 1, "data": {"type": "wet"}})
+    assert parent.status_code == 409 and parent.json()["record"]["data"]["attachment_ids"] == [diaper_photo]
+
+
+async def test_a_caregivers_diaper_edit_with_no_data_object_is_refused(baby_api, family, upload):  # noqa: F811
+    diaper, _, _, _ = await family_diaper_and_concern(baby_api, family, upload)
+    await make_caregiver(baby_api, family)
+    edited = await baby_api.client.patch(f"{API}/records/{diaper['id']}", headers=records.headers(family, "other"),
+                                         json={"revision": 1, "data": None})
+    assert edited.status_code == 422, edited.text

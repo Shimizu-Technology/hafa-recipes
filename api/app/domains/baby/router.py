@@ -1317,8 +1317,9 @@ async def patch_record(
         values["body"] = row.body
         values["data"] = {key: value for key, value in values["data"].items() if key not in VISIT_PRIVATE_FIELDS}
         values["data"].update({key: value for key, value in row.data.items() if key in VISIT_PRIVATE_FIELDS})
-    if caregiver_diaper(row, access):
-        # Photos a caregiver can't see stay as the parents left them, whatever the edit sent.
+    if caregiver_diaper(row, access) and isinstance(values["data"], dict):
+        # Photos a caregiver can't see stay as the parents left them, whatever the edit sent. Data that isn't an object is
+        # left for validation to refuse.
         values["data"] = {key: value for key, value in values["data"].items() if key != "attachment_ids"}
         if row.data.get("attachment_ids"):
             values["data"]["attachment_ids"] = deepcopy(row.data["attachment_ids"])

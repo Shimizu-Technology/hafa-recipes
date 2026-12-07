@@ -8,7 +8,7 @@ import { friendlyTime } from "@/lib/care-format";
 import { useBaby } from "@/lib/context";
 import type { EditorDraft } from "@/lib/models";
 import { tooLong } from "../lib/text-limits";
-import { concernLabel } from "../lib/concerns";
+import { concernLabel, rememberAttachmentType } from "../lib/concerns";
 import { DateField } from "./date-field";
 import { Button, Copy, Icon, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, typeScale, useColors, type IconName } from "./ui";
 
@@ -30,6 +30,7 @@ function SavedThumb({ id }: { id: string }) {
   useEffect(() => {
     let active = true;
     void b.api.attachment(id).then(async (item) => {
+      rememberAttachmentType(id, item.mime_type);
       const token = item.mime_type.startsWith("image/") ? await b.getToken() : null;
       if (active && token) setSource({ uri: b.api.attachmentUrl(id), headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } });
     }).catch(() => undefined);

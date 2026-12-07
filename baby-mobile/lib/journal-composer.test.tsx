@@ -527,9 +527,59 @@ describe("#977 round 1: a concern's draft follows its baby", () => {
     await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
     expect(account.state.drafts["new:concern:b"]).toMatchObject({ id: "held", title: "Bea's cough" });
     expect(account.state.drafts["new:concern:a"]).toMatchObject({ title: "Ana looks yellow", child_id: "a" });
-    expect(JSON.stringify(renderer!.toJSON())).toContain("already has an unfinished health concern");
+    // Said in the sheet she chose from, not behind it.
+    const sheet = renderer!.root.findAll((node) => String(node.type) === "Modal")[0];
+    expect(sheet.findAll((node) => String(node.type) === "Notice").map((node) => [node.props.children].flat().join(""))
+      .some((text) => text.includes("Bea already has an unfinished health concern"))).toBe(true);
+  });
+  it("is placed afresh for the new baby: begun for a baby who's only hers, it goes Shared in the family", async () => {
+    const account = setup([], {}, [{ id: "a", name: "Ana", revision: 1, space_id: "me" } as never, { id: "b", name: "Bea", revision: 1, space_id: "fam" } as never]);
+    account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+      { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
+    scope.params = { kind: "journal", concern: "1", child: "a" };
+    await open();
+    expect(texts().flat().join(" ")).toMatch(/Just me/);
+    await type("What you noticed", "Bea looks yellow");
+    await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+    await choose("b");
+    await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+    expect(account.state.drafts["new:concern:b"]).toMatchObject({ child_id: "b", space_id: "fam", shared: true });
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    expect(account.state.outbox.at(-1)).toMatchObject({ space_id: "fam", record: { child_id: "b", title: "Bea looks yellow" } });
+  });
+  it("keeps Just me when she chose it herself", async () => {
+    const account = setup([], {}, [{ id: "a", name: "Ana", revision: 1, space_id: "fam" } as never, { id: "b", name: "Bea", revision: 1, space_id: "fam" } as never]);
+    account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+      { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
+    scope.params = { kind: "journal", concern: "1", child: "a" };
+    await open();
+    await type("What you noticed", "Just between us");
+    const details = renderer!.root.findAll((node) => (String(node.type) === "Pressable" || String(node.type) === "PressTarget") && /Details$/.test(node.props.accessibilityLabel ?? ""))[0];
+    await act(async () => details.props.onPress());
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Choice" && node.props.label === "Just me")[0].props.onPress());
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Who is this for?")[0].props.onChange("b"));
+    await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+    expect(account.state.drafts["new:concern:b"]).toMatchObject({ child_id: "b", space_id: "me", shared: false });
   });
 });
+it("#977 round 2: a new diaper moved to a baby whose family she helps in lets go of its picked photos, and says so", async () => {
+  const photo = { id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg" };
+  const draft: EditorDraft = { id: "nd", kind: "diaper", title: "", body: "", child_id: "a", occurred_at: "2026-11-04T09:52:00.000Z", data: { type: "dirty" }, files: [photo] };
+  const account = setup([], { "new:diaper": draft }, [{ id: "a", name: "Ana", revision: 1, space_id: "me" } as never, { id: "b", name: "Bea", revision: 1, space_id: "fam" } as never]);
+  account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+    { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] };
+  scope.params = { kind: "diaper" };
+  await open();
+  const who = renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Who is this for?")[0];
+  await act(async () => who.props.onChange("b"));
+  await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+  expect(account.state.drafts["new:diaper"]).toMatchObject({ child_id: "b", files: [] });
+  expect(renderer!.root.findAll((node) => String(node.type) === "Notice").map((node) => [node.props.children].flat().join(""))
+    .some((text) => text.includes("Photos aren’t added to Bea’s diapers"))).toBe(true);
+  expect(renderer!.root.findAll((node) => String(node.type) === "Section" && node.props.title === "Photos")).toHaveLength(0);
+});
+
 it("#977 round 1: offers a caregiver no diaper photo controls, in a family's diaper they can still edit", async () => {
   const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
   const photos = () => renderer!.root.findAll((node) => String(node.type) === "Section" && node.props.title === "Photos");
@@ -550,4 +600,24 @@ it("#977 round 1: offers a caregiver no diaper photo controls, in a family's dia
   await open();
   expect(photos()).toHaveLength(0);
   expect(renderer!.root.findAll((node) => String(node.type) === "Button" && ["Photos", "Camera", "Files"].includes(node.props.title))).toHaveLength(0);
+});
+it("#977 round 2: a photo added, saved, taken off and saved again offline stays off when Edit opens again", async () => {
+  const diaper = entry({ id: "d", kind: "diaper", title: "Diaper", body: "", child_id: "baby", data: { type: "dirty" } });
+  const photo = { id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg" };
+  const account = setup([diaper], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
+  account.state = { ...account.state, outbox: [
+    { id: "m1", generation: 1, type: "save", record: { ...diaper, data: { type: "dirty", attachment_ids: [] } }, files: [photo] },
+    { id: "m2", generation: 1, type: "save", record: { ...diaper, data: { type: "dirty", attachment_ids: [] } }, files: [] },
+  ] };
+  scope.params = { id: "d", kind: "diaper" };
+  await open();
+  expect(renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Remove attachment")).toHaveLength(0);
+  const footer = renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer;
+  await act(async () => footer.props.onPress());
+  await act(async () => { await account.drain(); });
+  const saved = account.state.outbox.at(-1);
+  expect(saved.files).toEqual([]);
+  expect(saved.record.data.attachment_ids).toEqual([]);
+  // The first save still holds the photo it was given, to deliver in order.
+  expect(account.state.outbox.find((m: { id: string }) => m.id === "m1").files).toEqual([photo]);
 });

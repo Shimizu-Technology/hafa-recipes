@@ -1068,3 +1068,14 @@ it("#977 round 1: never offers a caregiver a diaper photo, and a parent still ge
     renderer = undefined;
   }
 });
+it("#977 round 2: names a concern's unfinished draft by its baby, so two babies' drafts don't look the same", async () => {
+  const concern = (child: string) => ({ id: `d-${child}`, kind: "journal" as const, title: "", body: "Looks yellow", child_id: child, occurred_at: "2026-10-30T00:00:00Z", data: { concern: true }, files: [] });
+  mock.baby.state = { ...mock.baby.state, drafts: { "new:concern:a": concern("a"), "new:concern:b": concern("b"), "new:journal": { ...concern("a"), id: "j", data: {}, body: "A thought" } },
+    bootstrap: { ...mock.baby.state.bootstrap, children: [{ id: "a", name: "Ana", revision: 1 }, { id: "b", name: "Bea", revision: 1 }] } };
+  await mount(<Journal />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  const drafts = renderer!.root.findAll((n) => String(n.type) === "Row" || String(n.type) === "AnimatedPressable").map((n) => n.props.title ?? n.props.accessibilityLabel).filter(Boolean);
+  expect(drafts.some((t: string) => t.startsWith("Health concern · Ana"))).toBe(true);
+  expect(drafts.some((t: string) => t.startsWith("Health concern · Bea"))).toBe(true);
+  expect(drafts.some((t: string) => t.startsWith("A thought"))).toBe(true);
+});

@@ -775,3 +775,16 @@ describe("a photo added to a diaper still waiting to sync (#977)", () => {
     expect(next).toMatchObject({ record: { revision: 1, data: { type: "dirty", attachment_ids: [] } }, files: [photo], base: { after: [] } });
   });
 });
+
+describe("a photo added and taken off again offline (#977)", () => {
+  it("is the entry's no more: the latest queued save says what it keeps, and the earlier one still holds it to deliver", () => {
+    const diaper = { id: "d", kind: "diaper" as const, title: "Diaper", body: "", child_id: "baby", occurred_at: "2026-11-04T00:00:00.000Z", data: { type: "dirty" as const } },
+      photo = { id: "p", uri: "file:///private/p.jpg", name: "p.jpg", mime_type: "image/jpeg" },
+      added: Mutation = { id: "m1", type: "save", generation: 1, record: diaper, files: [photo] },
+      removed: Mutation = { id: "m2", type: "save", generation: 1, record: { ...diaper, data: { type: "dirty", attachment_ids: [] } }, files: [] };
+    expect(inheritedFiles({ ...emptyState(), outbox: [added] }, "d")).toEqual([photo]);
+    const state = { ...emptyState(), outbox: [added, removed] };
+    expect(inheritedFiles(state, "d")).toEqual([]);
+    expect(state.outbox[0]).toMatchObject({ files: [photo] });
+  });
+});

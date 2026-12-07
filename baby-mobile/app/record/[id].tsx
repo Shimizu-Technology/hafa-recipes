@@ -16,7 +16,7 @@ import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { moreKinds } from "../../lib/more-logs";
 import { datedOnly } from "../../lib/well-visits";
 import { keyDate, recordDay } from "@/lib/tracker";
-import { mutationRecordId, replaceRecord } from "@/lib/outbox";
+import { inheritedFiles, mutationRecordId, replaceRecord } from "@/lib/outbox";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { Button, Card, Chips, Choice, Copy, Grouped, Loading, Notice, Row, Screen, Section, useToast } from "@/components/ui";
 import { RecordRow } from "@/components/record-row";
@@ -88,7 +88,8 @@ export default function RecordDetail() {
         generation: b.state.bootstrap!.generation,
         type: "save",
         record: { ...record, data },
-        files: [],
+        // Files still waiting to upload go with it, so this save, now the latest, doesn't drop a photo she hasn't taken off.
+        files: inheritedFiles(b.state, record.id),
       });
       toast("Saved.");
     } catch (e) {

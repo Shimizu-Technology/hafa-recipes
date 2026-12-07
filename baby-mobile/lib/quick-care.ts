@@ -3,7 +3,7 @@ import type { useBaby } from "./context";
 import type { BabyRecord, Child, DeviceState, Kind, Mutation, RecordData, RecordWrite, SessionAction } from "./models";
 import { kindName } from "./models";
 import { instant, newestFirst } from "./feed-reducer";
-import { addMutation, heldAsBefore, heldUntil, pendingRecords, same, undoable, withoutBirth, withoutChain, withoutEnd, withoutQueued } from "./outbox";
+import { addMutation, heldAsBefore, inheritedFiles, heldUntil, pendingRecords, same, undoable, withoutBirth, withoutChain, withoutEnd, withoutQueued } from "./outbox";
 import { withTimerEnd } from "./contractions";
 import { isCare } from "./care-format";
 import { moreKinds } from "./trackers";
@@ -227,7 +227,8 @@ export async function amendCare(b: Account, id: string, change: (record: BabyRec
   const mutation = Crypto.randomUUID(), generation = b.state.bootstrap!.generation;
   await b.commit((state) => {
     const record = pendingRecords(state).find((row) => row.id === id);
-    return record ? addMutation(state, { id: mutation, generation, type: "save", record: { ...record, ...change(record) }, files: [] }) : state;
+    // Files still waiting to upload go with it, so this save, now the latest, doesn't drop a photo she hasn't taken off.
+    return record ? addMutation(state, { id: mutation, generation, type: "save", record: { ...record, ...change(record) }, files: inheritedFiles(state, id) }) : state;
   });
   void b.sync();
 }

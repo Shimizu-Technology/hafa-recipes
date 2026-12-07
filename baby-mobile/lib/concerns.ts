@@ -1,4 +1,5 @@
-import type { BabyRecord, DeviceState, LocalFile, Mutation } from "./models";
+import type { BabyRecord, DeviceState, LocalFile } from "./models";
+import { inheritedFiles } from "./outbox";
 
 /**
  * A health concern is a journal entry marked `concern` (#977): what she noticed about the baby, with photos for the doctor.
@@ -16,20 +17,27 @@ export const holdsPhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind 
  */
 export function waitingFiles(state: Pick<DeviceState, "outbox" | "fileUploads"> | undefined, row: Pick<BabyRecord, "id" | "data">): LocalFile[] {
   if (!state?.outbox) return [];
-  const saved = new Set(row.data.attachment_ids ?? []),
-    last = [...state.outbox].reverse().find((m): m is Extract<Mutation, { type: "save" }> => m.type === "save" && m.record.id === row.id);
-  return [...new Map((last?.files ?? []).map((file) => [file.id, { ...file, uploaded_id: file.uploaded_id ?? state.fileUploads?.[file.id] }])).values()]
-    .filter((file) => !file.uploaded_id || !saved.has(file.uploaded_id));
+  const saved = new Set(row.data.attachment_ids ?? []);
+  return inheritedFiles(state, row.id).filter((file) => !file.uploaded_id || !saved.has(file.uploaded_id));
 }
 
 /**
+ * Saved items' types, once this phone has read their metadata (opening the entry, or a thumbnail in Edit). Only the type
+ * is kept, in memory, keyed by an attachment's own id, so nothing about its content stays behind.
+ */
+const knownTypes = new Map<string, string>();
+export const rememberAttachmentType = (id: string, mimeType: string) => void knownTypes.set(id, mimeType);
+/**
  * What an entry holds, by type where that's known. A diaper takes photos only (Edit offers no files for one). A concern's
- * saved items can be either, and only their metadata says which, so they're counted as attachments; its waiting copies are known.
+ * saved items can be either: once their metadata is read they're photos or files, and until then attachments. Waiting copies are known.
  */
 export function attachmentTally(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
-  const saved = row.data.attachment_ids?.length ?? 0, localPhotos = waiting.filter((file) => file.mime_type.startsWith("image/")).length,
+  const ids = row.data.attachment_ids ?? [], localPhotos = waiting.filter((file) => file.mime_type.startsWith("image/")).length,
     localFiles = waiting.length - localPhotos;
-  return row.kind === "diaper" ? { photos: saved + localPhotos, files: localFiles, attachments: 0 } : { photos: localPhotos, files: localFiles, attachments: saved };
+  if (row.kind === "diaper") return { photos: ids.length + localPhotos, files: localFiles, attachments: 0 };
+  const types = ids.map((id) => knownTypes.get(id)), photos = types.filter((type) => type?.startsWith("image/")).length,
+    unknown = types.filter((type) => !type).length;
+  return { photos: localPhotos + photos, files: localFiles + ids.length - photos - unknown, attachments: unknown };
 }
 /** How many photos or files an entry holds, saved and waiting. */
 export const photoCount = (row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) => {

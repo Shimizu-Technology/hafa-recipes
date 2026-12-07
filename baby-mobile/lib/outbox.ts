@@ -581,8 +581,11 @@ export function searchLocal(record: BabyRecord, query: string) {
     .every((word) => corpus.includes(word));
 }
 
-export function inheritedFiles(state: DeviceState, id: string) {
-  const files = state.outbox.flatMap((m) => (m.type === "save" && m.record.id === id ? m.files : []));
+export function inheritedFiles(state: Pick<DeviceState, "outbox" | "fileUploads">, id: string) {
+  // The latest queued save says what the entry keeps: each one carries forward the files it didn't take off. A photo an
+  // earlier save added and a later one removed stays in that earlier save, which still delivers it, but isn't the entry's.
+  const last = [...state.outbox].reverse().find((m) => m.type === "save" && m.record.id === id),
+    files = last?.type === "save" ? last.files : [];
   return [
     ...new Map(files.map((f) => [f.id, { ...f, uploaded_id: f.uploaded_id ?? state.fileUploads?.[f.id] }])).values(),
   ];

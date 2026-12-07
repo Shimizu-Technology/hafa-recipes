@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, type BabyRecord, type LocalFile, type Mutation } from "./models";
-import { inAppWords, photoCount, photoWords, waitingFiles } from "./concerns";
+import { inAppWords, photoCount, photoWords, rememberAttachmentType, waitingFiles } from "./concerns";
 
 const row = (kind: BabyRecord["kind"], data: BabyRecord["data"]) => ({ id: "r", kind, data });
 const image = (id: string, uploaded_id?: string): LocalFile => ({ id, uri: `file:///${id}`, name: `${id}.jpg`, mime_type: "image/jpeg", ...(uploaded_id ? { uploaded_id } : {}) });
@@ -58,5 +58,16 @@ describe("what the doctor summary says in place of files (#977)", () => {
     expect(inAppWords(row("journal", { concern: true }), [image("x"), pdf("z")])).toBe("Attachments in the app.");
     expect(inAppWords(row("journal", { concern: true, attachment_ids: ["a"] }))).toBe("Attachments in the app.");
     expect(inAppWords(row("journal", { concern: true }))).toBe("");
+  });
+});
+
+describe("a concern's saved items, once their type is known (#977 round 2)", () => {
+  it("reads a saved photo as a photo, a saved PDF as a file, and only an unread one as an attachment", () => {
+    rememberAttachmentType("known-photo", "image/webp");
+    rememberAttachmentType("known-pdf", "application/pdf");
+    expect(photoWords(row("journal", { concern: true, attachment_ids: ["known-photo"] }))).toBe("1 photo");
+    expect(photoWords(row("journal", { concern: true, attachment_ids: ["known-photo", "known-pdf", "unread"] }))).toBe("1 photo · 1 file · 1 attachment");
+    expect(inAppWords(row("journal", { concern: true, attachment_ids: ["known-photo"] }))).toBe("Photos in the app.");
+    expect(inAppWords(row("journal", { concern: true, attachment_ids: ["known-photo", "unread"] }))).toBe("Attachments in the app.");
   });
 });

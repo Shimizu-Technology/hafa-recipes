@@ -458,6 +458,16 @@ describe("health concerns and photos (#977)", () => {
     expect(html).toContain("Check the colour twice a day <i>Clinician instruction, labelled by the parent.</i> Attachments in the app.</li>");
     expect(html).toContain("Is it worse? Attachments in the app.</li>");
   });
+  it("names a photo taken offline too, still waiting to upload (#977 round 2)", () => {
+    const queuedPoo = row("dq", "diaper", "2026-11-03T09:00:00.000Z", "", { data: { type: "dirty" } }),
+      file = { id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg" },
+      state = { ...emptyState(), records: [queuedPoo], outbox: [{ id: "m", generation: 1, type: "save" as const, record: queuedPoo, files: [file] }] };
+    expect(localEntries(state, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam").logNotes.map((item) => item.id)).toEqual(["dq"]);
+    const html = summaryHtml(page({ notes: [queuedPoo], concerns: [{ ...rash, data: { concern: true } }],
+      waiting: { dq: [file], c2: [{ mime_type: "application/pdf" }] } }));
+    expect(html).toContain("Diaper.</b> Photos in the app.</li>");
+    expect(html).toContain("Small red dots on her cheek. Attachments in the app.</li>");
+  });
   it("names photos only for a diaper or a concern, as the screen does", () => {
     const pictured = row("jp", "journal", "2026-11-03T06:00:00.000Z", "Park day", { data: { attachment_ids: [photo] } });
     expect(summaryHtml(page({ notes: [pictured] }))).not.toMatch(/(Photos|Attachments) in the app/);

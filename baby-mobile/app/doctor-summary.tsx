@@ -16,7 +16,7 @@ import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
 import { babyLabel, visibilityWord } from "../lib/spaces";
-import { isConcern, photoWords } from "../lib/concerns";
+import { isConcern, photoWords, waitingFiles } from "../lib/concerns";
 import { contactWords, summaryDoctor } from "../lib/contacts";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
 
@@ -110,6 +110,8 @@ export default function DoctorSummary() {
   async function send(numbers: CareStats | null, check: () => void) {
     const page = { stats: numbers, children, visitTitle: params.visit ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Appointment series" : ""}` : undefined, child, timezone, prepared: new Date(),
         questions: picked!.questions, concerns: picked!.concerns,
+        // A photo taken offline is named too, though only words go on the page.
+        waiting: Object.fromEntries([...picked!.concerns, ...picked!.notes].map((row) => [row.id, waitingFiles(b.state, row)])),
         // What she ticked herself goes first, so a full page never drops it for a log note.
         notes: picked!.notes,
         // The full page only: the API has them all, and this phone may not.
@@ -205,10 +207,10 @@ export default function DoctorSummary() {
       </Section>
       {rows.concerns.length > 0 && <Section title="Health concerns">
         <Copy kind="small" tone="muted">Listed as words and dates. Photos and files stay in the app.</Copy>
-        {list(rows.concerns, (row) => [when(row), privateRow(row) ? "Private" : "", photoWords(row), summaryWords(row).detail].filter(Boolean).join(". "), concernTitle)}
+        {list(rows.concerns, (row) => [when(row), privateRow(row) ? "Private" : "", photoWords(row, waitingFiles(b.state, row)), summaryWords(row).detail].filter(Boolean).join(". "), concernTitle)}
       </Section>}
       {rows.logNotes.length > 0 && <Section title="Notes on your logs">
-        {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), photoWords(row), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
+        {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), photoWords(row, waitingFiles(b.state, row)), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
       </Section>}
       {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth)) && <Section title="Also on the page">
         <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>

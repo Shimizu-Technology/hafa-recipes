@@ -75,6 +75,8 @@ export default function Edit() {
     openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.kind ?? "journal"));
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
+    // Said where she chose the baby, which can be the details sheet over the page.
+    [babyNotice, setBabyNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [saved, setSaved] = useState(false),
     [item, setItem] = useState(""),
@@ -263,19 +265,35 @@ export default function Edit() {
    * slot in one write, moved rather than cleared, so no upload is let go. One that baby already has is never overwritten.
    */
   function chooseBaby(id: string | null) {
-    const d = latest.current, from = slotRef.current, to = `new:concern:${id ?? ""}`;
-    if (!d || !isConcern(d) || d.existing || !from.startsWith("new:concern:") || to === from) return change({ child_id: id });
-    const held = (b.latest ? b.latest() : b.state).drafts[to];
-    if (held && held.id !== d.id && keepDraft(held, true)) {
-      const baby = b.state.bootstrap!.children.find((child) => child.id === id);
-      return setError(`${baby ? babyLabel(baby, b.state.bootstrap) : "That baby"} already has an unfinished health concern. Save or discard this one first, then open that one from Add.`);
+    setBabyNotice("");
+    const d = latest.current, from = slotRef.current, state = b.latest ? b.latest() : b.state, boot = state.bootstrap ?? b.state.bootstrap!,
+      baby = boot.children.find((child) => child.id === id), name = baby ? babyLabel(baby, boot) : "That baby";
+    if (!d || d.existing) return change({ child_id: id });
+    if (d.kind === "diaper") {
+      // Its space follows its baby. A family where she's a caregiver takes no diaper photos, so ones picked are let go.
+      const placed = { space_id: undefined, generation: undefined };
+      if (d.files.length && !addsDiaperPhotos(boot, spaceForNew(state, { ...d, ...placed, child_id: id }))) {
+        setBabyNotice(`Photos aren’t added to ${baby?.name.trim() || "this baby"}’s diapers from this account, so the ones you picked were taken off.`);
+        return change({ child_id: id, ...placed, files: [] });
+      }
+      return change({ child_id: id, ...placed });
     }
+    const to = `new:concern:${id ?? ""}`;
+    if (!isConcern(d) || !from.startsWith("new:concern:") || to === from) return change({ child_id: id });
+    const held = state.drafts[to];
+    if (held && held.id !== d.id && keepDraft(held, true))
+      return setBabyNotice(`${name} already has an unfinished health concern. Save or discard this one first, then open that one from Add.`);
+    // Placed afresh for the new baby. Who can see it starts as that baby's default, unless she chose otherwise: a concern
+    // begun for a baby who's only hers was Just me, and it goes Shared once it's for a family's baby.
+    const defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared,
+      fresh: EditorDraft = { ...d, child_id: id, space_id: undefined, generation: undefined, shared: d.shared === undefined || d.shared === defaultBefore ? undefined : d.shared },
+      next = stampedDraft(state, undefined, fresh) ?? fresh;
     slotRef.current = to;
-    change({ child_id: id });
-    void b.commit((state) => {
-      const drafts = { ...state.drafts };
+    change({ child_id: id, space_id: next.space_id, generation: next.generation, shared: next.shared });
+    void b.commit((current) => {
+      const drafts = { ...current.drafts };
       delete drafts[from];
-      return { ...state, drafts: { ...drafts, [to]: latest.current! } };
+      return { ...current, drafts: { ...drafts, [to]: next } };
     }).catch((e) => setError(messageFor(e)));
   }
   /** A file taken off the draft. One already uploaded goes from what's saved too, or it would come back with the save. */
@@ -637,6 +655,7 @@ export default function Edit() {
       onSave={() => void save()} onDiscard={discard}
       details={<>
         {babies.length > 0 && <View style={{ gap: 8 }}><Copy kind="small">Who is this for?</Copy>{whoFor}</View>}
+        {!!babyNotice && <Notice error>{babyNotice}</Notice>}
         {choice && <View><Copy kind="small">Who can see this?</Copy>{sharing}</View>}
         {caregiverKeeps(b.state, draft) && <Copy kind="small" tone="muted">Only you can see this. It isn’t shared with the family.</Copy>}
         {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
@@ -661,6 +680,7 @@ export default function Edit() {
     >
       {!!error && <Notice error>{error}</Notice>}
       {log?.about !== "her" && (showDetails || !["question", "collection", "source"].includes(draft.kind)) && b.state.bootstrap!.children.length > 0 && whoFor}
+      {!!babyNotice && <Notice error>{babyNotice}</Notice>}
       {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
       {caregiverKeeps(b.state, draft) && <Copy kind="small" tone="muted">Only you can see this. It isn’t shared with the family.</Copy>}
       {draft.kind === "source" && <Field label="Original link" purpose="url" value={draft.data.url ?? ""}
