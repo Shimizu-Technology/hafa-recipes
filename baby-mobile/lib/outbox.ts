@@ -183,7 +183,9 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       drafts = Object.fromEntries(Object.entries(state.drafts).filter(([, draft]) => kept(draft.space_id))),
       heldDrafts = state.heldDrafts?.filter((held) => kept(held.draft.space_id)),
       fileIds = new Set([...Object.values(drafts).flatMap((draft) => draft.files), ...heldFiles({ ...state, heldDrafts }), ...outbox.flatMap((m) => ("files" in m ? m.files : []))].map((file) => file.id)),
-      babyDrafts = Object.entries(childDrafts ?? {}).filter(([id]) => familyBaby(id));
+      babyDrafts = Object.entries(childDrafts ?? {}).filter(([id]) => familyBaby(id)),
+      // A surviving family whose snapshot is coming back has none of its babies here for a moment: its alerts wait with it, as in `sanitizeFamilyAccess`.
+      midReset = (id: string) => !!changes?.resync?.some(kept) && !state.bootstrap?.children?.some((child) => child.id === id);
     return {
       ...rest,
       records: state.records.filter((row) => kept(row.space_id)),
@@ -195,7 +197,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       imports: state.imports.filter((job) => kept(job.space_id)),
       selectedChild: familyBaby(state.selectedChild) ? state.selectedChild : null,
       ...(feedTimer && familyBaby(feedTimer.child_id) ? { feedTimer } : {}),
-      ...(laborAlerts && Object.keys(laborAlerts).some(familyBaby) ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => familyBaby(id))) } : {}),
+      ...(laborAlerts && Object.keys(laborAlerts).some((id) => familyBaby(id) || midReset(id)) ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => familyBaby(id) || midReset(id))) } : {}),
       ...(settled && surviving.size ? { settled } : {}),
       ...(babyDrafts.length ? { childDrafts: Object.fromEntries(babyDrafts) } : {}),
       ...(changes && surviving.size ? { changes: { cursor: Object.fromEntries(Object.entries(changes.cursor).filter(([id]) => kept(id))), access: Object.fromEntries(Object.entries(changes.access).filter(([id]) => kept(id))),

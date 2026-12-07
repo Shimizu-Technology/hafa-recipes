@@ -517,4 +517,17 @@ describe("the reset mark (#979 round 4)", () => {
     // "g" isn't held any more, so its mark protects nothing: the baby, absent, is dropped.
     expect(sanitizeFamilyAccess(mid, { previous: { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild, { ...familyChild, space_id: "g", generation: 3 }] } } }).laborAlerts).toEqual({ mine: alert });
   });
+  it("hands back only the marks of families that are held, so one that isn't can't pause anything", () => {
+    const before = marked(), mid: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, family] }, changes: { cursor: {}, access: {}, resync: ["f", "g"] } };
+    expect(sanitizeFamilyAccess(mid, { previous: before }).changes?.resync).toEqual(["f"]);
+    const none: DeviceState = { ...mid, changes: { cursor: {}, access: {}, resync: ["g"] } };
+    expect(sanitizeFamilyAccess(none, { previous: before }).changes).toEqual({ cursor: {}, access: {} });
+  });
+  it("keeps a surviving family's alerts through a change of the account's generation, while that family's snapshot is coming back, but not its own born-away babies'", () => {
+    const state = marked(), mid: DeviceState = { ...state, bootstrap: { ...state.bootstrap!, children: [ownChild] }, changes: { ...state.changes!, resync: ["f"] } };
+    const kept = fencedState(mid, { generation: 5, spaces: [personal, family] });
+    expect(kept.laborAlerts).toEqual({ "family-child": alert });
+    // Without a reset mark, a baby that isn't here is gone.
+    expect(fencedState({ ...mid, changes: { cursor: {}, access: {} } }, { generation: 5, spaces: [personal, family] }).laborAlerts).toBeUndefined();
+  });
 });

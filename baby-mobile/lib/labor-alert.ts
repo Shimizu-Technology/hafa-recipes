@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useBaby } from "@/lib/context";
 import type { BabyRecord } from "./models";
-import { alertOver, decideAlert, matchWords, ruleName, type LaborAlert, type LaborRule } from "./labor-rule";
+import { alertOver, decideAlert, matchWords, ruleName, sameRule, type LaborAlert, type LaborRule } from "./labor-rule";
 import type { Voice } from "./labor";
 import { alertEffects } from "./labor-alert-effects";
 
@@ -22,15 +22,16 @@ export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised
   useEffect(() => {
     for (const { id, rule, voice, rows, resyncing } of watched) {
       const held: LaborAlert | undefined = b.state.laborAlerts?.[id];
-      // Mid-reset the rows are only some of the family's: no conclusion is drawn from what's missing (no move, no retraction) while an alert is held.
+      // Mid-reset the rows are only some of the family's: no conclusion is drawn from what's missing (no move, no retraction, no same-rule re-raise) while an alert is held.
       // With none held, a match from the rows that are here is a match.
-      if (resyncing && held && !held.retracted) continue;
       const decision = decideAlert(rows, rule, now, held);
       if (!decision) continue;
+      // Only a match for a different rule, or for a clearly new session (the alert is over on the rows this phone has), is allowed through.
+      if (resyncing && held && !held.retracted && !(decision.kind === "raise" && (!sameRule(held.rule, rule) || alertOver(rows, held, now)))) continue;
       let next: LaborAlert;
       if (decision.kind === "retract") {
         // Once. A new match after this fires again.
-        if (fired.current[id] !== `retracted:${held!.at}`) { fired.current[id] = `retracted:${held!.at}`; void alertEffects.clearLockScreen(id, b.owner ?? ""); }
+        if (fired.current[id] !== `retracted:${held!.at}`) { fired.current[id] = `retracted:${held!.at}`; void alertEffects.clearLockScreen(b.owner ?? "", id); }
         next = { ...held!, retracted: true };
       } else {
         const { met } = decision;
@@ -69,7 +70,7 @@ export function useLaborAlert(childId: string | null, rows: readonly BabyRecord[
     alert: live && !held!.dismissed ? held! : null,
     /** Dismissed, with the session still going: a way back to it. */
     parked: live && !!held!.dismissed ? held! : null,
-    dismiss: async () => { await set(true); void alertEffects.clearLockScreen(childId!, b.owner ?? ""); },
+    dismiss: async () => { await set(true); void alertEffects.clearLockScreen(b.owner ?? "", childId!); },
     undo: () => set(false),
   };
 }

@@ -62,8 +62,8 @@ export const sameContractionMs = 60_000;
 export const cachedContractionLimit = 500;
 export const cachedContractionHours = 48;
 /**
- * One missed tap is a gap of about twice the spacing. A gap over this many times the allowed spacing breaks the hour, and
- * never one over half the hour (nor over 2 hours): `longestGap`.
+ * A gap over this many times the allowed spacing breaks the hour, and never one over half the hour (nor over 2 hours).
+ * A rejection only: it forgives nothing.
  */
 export const gapFactor = 2.5;
 
@@ -75,14 +75,17 @@ const better = (a: BabyRecord, b: BabyRecord) => {
 };
 /**
  * Contractions that started within a minute of each other are one: both parents' phones timing it, or one phone's tap
- * saved twice. The stopped (or longer) one is kept. Newest first in, newest first out.
+ * saved twice. So is one that started while an earlier one was still going (the other phone's late start): a contraction
+ * that ends after the cluster's first start overlaps it, and two never overlap. Merging only lowers the count, which
+ * can only make the alert later. The stopped (or longer) one is kept. Newest first in, newest first out.
  */
 export function oneEach(newestFirst: readonly BabyRecord[]) {
   const kept: BabyRecord[] = [];
   // Within a minute of the cluster's first start, not of the last one kept, so a run of saves can't chain into one.
   let first = NaN;
   for (const row of newestFirst) {
-    if (kept.length && Math.abs(first - time(row)) <= sameContractionMs) { if (better(kept[kept.length - 1], row)) kept[kept.length - 1] = row; } else { kept.push(row); first = time(row); }
+    const overlaps = !!row.data.end_at && new Date(row.data.end_at).getTime() > first;
+    if (kept.length && (Math.abs(first - time(row)) <= sameContractionMs || overlaps)) { if (better(kept[kept.length - 1], row)) kept[kept.length - 1] = row; } else { kept.push(row); first = time(row); }
   }
   return kept;
 }
@@ -100,18 +103,18 @@ function chain(list: readonly BabyRecord[], from: number) {
  * stopped contraction, at time t) when, in the anchor's own timing session (a break over 2 hours ends it, so an earlier
  * session never counts) and among the contractions that began in the H hours up to t (the window):
  *
- *   1. Spacing: they average A minutes apart or less, start to start, with 10% tolerance:
- *        (t - oldest start) / intervals  <=  1.1 * A minutes          (count >= 2)
- *      where intervals is count - 1 plus `forgiven`: a forgotten tap leaves a gap of about two usual gaps, and counts as
- *      two. Exactly this is forgiven, and nothing more: only when the hour is on pace (the median gap, `usual`, is within
- *      1.1 * A) and long gaps are rare (at most H gaps over 1.5 * `usual`, one per rule hour, whatever their length; with
- *      more, nothing is forgiven); and then only a gap from 1.7 to 2.5 times `usual`. So the alert may be late, never
- *      early: an hour whose true average is over 1.1 * A (uneven, fading, or mostly slow) is never rescued.
+ *   1. Spacing: they average A minutes apart or less, start to start, with 10% tolerance, plainly:
+ *        (t - oldest start) / (count - 1)  <=  1.1 * A minutes          (count >= 2)
+ *      A forgotten tap is absorbed only by that 10% (one missed tap at the nominal pace: 5:00 gives 3600/11 = 5:27, 4:00
+ *      gives 4:17, 3:00 gives 3:09); nothing else is forgiven, because no rule can tell a missed tap from a genuinely
+ *      slower hour. A slower hour with a missed tap alerts later, never earlier.
  *   2. Span, "for H hours": the oldest began no more than 1.1 * A minutes after the window opened, so timing begun 40
  *      minutes ago can't pass on a good average alone.
  *   3. No hole: no start-to-start gap in the window is over 2.5 * 1.1 * A minutes (and never over half of H; the 2 hour
- *      cap is a defensive guard that never binds today, since the window is at most 4 hours and half of it is 2). One
- *      missed tap (about 2 * A) passes; a quiet 30 minutes inside a good average doesn't.
+ *      cap is a defensive guard that never binds today, since the window is at most 4 hours and half of it is 2). This
+ *      only ever rejects: a quiet 30 minutes inside a good average doesn't pass.
+ *   3b. On a rule of more than one hour, the newest hour must also pass on its own (the same rule for 1 hour), so a fast
+ *      first hour can't carry a slow newest one.
  *   4. Length: of those with an end, at least 3 in 4 lasted D minutes less 10 seconds, and at least half of the
  *      window's contractions have an end at all (a forgotten Stop is a forgotten tap, not a short contraction, but a
  *      window of nothing but those proves nothing).
@@ -129,12 +132,10 @@ function windowMet(list: readonly BabyRecord[], from: number, rule: LaborRule) {
   const longest = Math.min(gapFactor * apart, sessionGap, (rule.hours * hour) / 2),
     gaps = window.slice(1).map((row, index) => time(window[index]) - time(row));
   if (gaps.some((gap) => gap > longest)) return null;
-  // A forgotten tap is a gap of about two usual gaps (the median): it counts as two. Only when the hour is on pace (`usual` within the allowed spacing) and
-  // long gaps are rare (no more than one per rule hour of gaps over 1.5 times `usual`, however long); then only those from 1.7 to 2.5 times `usual` count
-  // as two. With more long gaps than that nothing is forgiven, and anything else counts once, so this can never make the alert early.
-  const usual = [...gaps].sort((x, y) => x - y)[Math.floor(gaps.length / 2)], longGaps = gaps.filter((gap) => gap > 1.5 * usual),
-    forgiven = usual <= apart && longGaps.length <= rule.hours ? longGaps.filter((gap) => gap >= 1.7 * usual && gap <= 2.5 * usual).length : 0;
-  if ((at - oldest) / (gaps.length + forgiven) > apart) return null;
+  // Plain: no gap is ever counted as more than one interval, so this can never make the alert early.
+  if ((at - oldest) / gaps.length > apart) return null;
+  // The newest hour of a longer rule has to hold on its own.
+  if (rule.hours > 1 && !windowMet(list, from, { ...rule, hours: 1 })) return null;
   const lengths = window.flatMap((row) => { const seconds = lasted(row); return seconds === undefined ? [] : [seconds]; }),
     long = lengths.filter((seconds) => seconds >= rule.long_min * 60 - lengthSlackSeconds);
   if (lengths.length * 2 < window.length || long.length * 4 < lengths.length * 3) return null;

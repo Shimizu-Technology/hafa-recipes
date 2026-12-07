@@ -42,7 +42,7 @@ export const alertEffects = {
       Notifications.getPresentedNotificationsAsync().then((all) => Promise.allSettled(all.filter((n) => strays(n.request.identifier, n.request.content.data)).map((n) => Notifications.dismissNotificationAsync(n.request.identifier)))),
     ]);
   }),
-  clearLockScreen: (childId: string, owner = "") => inOrder(owner, async () => {
+  clearLockScreen: (owner: string, childId: string) => inOrder(owner, async () => {
     if (Platform.OS === "web") return;
     // Each on its own: one failing (nothing waiting, nothing delivered) mustn't skip the other.
     await Promise.allSettled([Notifications.cancelScheduledNotificationAsync(noticeId(childId)), Notifications.dismissNotificationAsync(noticeId(childId))]);

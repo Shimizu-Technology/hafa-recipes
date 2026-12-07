@@ -465,4 +465,11 @@ describe("a contraction another phone deleted (no change-fetching, #979)", () =>
     await act(async () => { renderer = TestRenderer.create(React.createElement(function Many() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 2, limit: 1 }); return null; })); });
     expect(account.state.records.map((r) => r.id)).toContain("deleted-elsewhere");
   });
+  it("compares its window as instants: a bound written with an offset is the same moment as one written in Z", async () => {
+    // 10:00+10:00 is 00:00Z. A string comparison would call a row at 00:30Z earlier than the bound and leave it.
+    const account = setup(async () => answer([contraction("kept")]));
+    account.state.records = [{ ...contraction("kept"), occurred_at: "2026-12-08T00:30:00Z" }, { ...contraction("deleted-elsewhere"), occurred_at: "2026-12-08T00:30:00Z" }];
+    await act(async () => { renderer = TestRenderer.create(React.createElement(function Windowed() { result = useTodayCare({ kinds: ["contraction"], child: "baby", occurred_from: "2026-12-08T10:00:00+10:00", occurred_to: "2026-12-08T11:00:00+00:00" }); return null; })); });
+    expect(account.state.records.map((r) => r.id)).toEqual(["kept"]);
+  });
 });

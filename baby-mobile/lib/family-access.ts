@@ -161,6 +161,8 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(feedTimer && keepsChild(feedTimer.child_id) ? { feedTimer } : {}),
     // Her baby's "rule met" alerts go with the baby, or the family it's in.
     ...(laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => keepsChild(id) || midReset(id))) } : {}),
+    // Only for a family still held: a mark for one that isn't would pause reconciling for nothing.
+    ...(state.changes?.resync ? { changes: (({ resync: _, ...others }) => resyncing.size ? { ...others, resync: [...resyncing] } : others)(state.changes) } : {}),
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter(keepsReminder) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter(keepsReminder) } : {}),
   }));

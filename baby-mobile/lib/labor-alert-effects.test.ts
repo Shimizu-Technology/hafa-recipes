@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const native = vi.hoisted(() => ({ allScheduled: [] as any[], allPresented: [] as any[], cancelFails: false, dismissFails: false, granted: true, scheduled: [] as any[], cancelled: [] as string[], dismissed: [] as string[], haptics: [] as string[], announced: [] as string[], os: "ios" }));
+const native = vi.hoisted(() => ({ order: [] as string[], allScheduled: [] as any[], allPresented: [] as any[], cancelFails: false, dismissFails: false, granted: true, scheduled: [] as any[], cancelled: [] as string[], dismissed: [] as string[], haptics: [] as string[], announced: [] as string[], os: "ios" }));
 vi.mock("react-native", () => ({ Platform: { get OS() { return native.os; } }, AccessibilityInfo: { announceForAccessibility: (words: string) => { native.announced.push(words); } } }));
 vi.mock("expo-haptics", () => ({ NotificationFeedbackType: { Warning: "warning" }, notificationAsync: vi.fn(async (kind: string) => { native.haptics.push(kind); }) }));
 vi.mock("expo-notifications", () => ({
@@ -7,14 +7,14 @@ vi.mock("expo-notifications", () => ({
   getPermissionsAsync: vi.fn(async () => ({ granted: native.granted })),
   getAllScheduledNotificationsAsync: vi.fn(async () => native.allScheduled),
   getPresentedNotificationsAsync: vi.fn(async () => native.allPresented),
-  scheduleNotificationAsync: vi.fn(async (request: any) => { native.scheduled.push(request); native.allScheduled.push({ identifier: request.identifier, content: request.content }); return "x"; }),
-  cancelScheduledNotificationAsync: vi.fn(async (id: string) => { native.cancelled.push(id); if (native.cancelFails) throw Error("nothing scheduled"); }),
-  dismissNotificationAsync: vi.fn(async (id: string) => { native.dismissed.push(id); if (native.dismissFails) throw Error("nothing delivered"); }),
+  scheduleNotificationAsync: vi.fn(async (request: any) => { native.order.push("schedule"); native.scheduled.push(request); native.allScheduled.push({ identifier: request.identifier, content: request.content }); return "x"; }),
+  cancelScheduledNotificationAsync: vi.fn(async (id: string) => { native.order.push("cancel"); native.cancelled.push(id); if (native.cancelFails) throw Error("nothing scheduled"); }),
+  dismissNotificationAsync: vi.fn(async (id: string) => { native.order.push("dismiss"); native.dismissed.push(id); if (native.dismissFails) throw Error("nothing delivered"); }),
 }));
 import { alertEffects, lockScreenDelaySeconds } from "./labor-alert-effects";
 import { matchLockScreen } from "./labor-rule";
 
-beforeEach(() => { Object.assign(native, { allScheduled: [], allPresented: [], cancelFails: false, dismissFails: false, granted: true, scheduled: [], cancelled: [], dismissed: [], haptics: [], announced: [], os: "ios" }); });
+beforeEach(() => { Object.assign(native, { order: [], allScheduled: [], allPresented: [], cancelFails: false, dismissFails: false, granted: true, scheduled: [], cancelled: [], dismissed: [], haptics: [], announced: [], os: "ios" }); });
 
 describe("what reaches her when she isn't looking at the app (#979)", () => {
   it("schedules one local notice for a baby, in 30 seconds, with fixed words: no name, numbers or child in the text", async () => {
@@ -34,16 +34,16 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     expect(native.scheduled).toEqual([]);
   });
   it("takes the waiting notice and one already delivered away when she dismisses the alert", async () => {
-    await alertEffects.clearLockScreen("baby");
+    await alertEffects.clearLockScreen("kami", "baby");
     expect(native.cancelled).toEqual(["labor-rule:baby"]);
     expect(native.dismissed).toEqual(["labor-rule:baby"]);
   });
   it("takes the delivered one away even if nothing was waiting, and the waiting one even if nothing was delivered", async () => {
     native.cancelFails = true;
-    await alertEffects.clearLockScreen("baby");
+    await alertEffects.clearLockScreen("kami", "baby");
     expect(native.dismissed).toEqual(["labor-rule:baby"]);
     native.cancelFails = false; native.dismissFails = true; native.cancelled = []; native.dismissed = [];
-    await alertEffects.clearLockScreen("baby");
+    await alertEffects.clearLockScreen("kami", "baby");
     expect(native.cancelled).toEqual(["labor-rule:baby"]);
   });
   it("buzzes with a firm haptic and says it aloud", async () => {
@@ -57,7 +57,7 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     native.os = "web";
     alertEffects.buzz();
     await alertEffects.lockScreen("kami", "baby");
-    await alertEffects.clearLockScreen("baby");
+    await alertEffects.clearLockScreen("kami", "baby");
     expect([native.haptics, native.scheduled, native.cancelled]).toEqual([[], [], []]);
   });
   it("takes this account's notices for a baby she's no longer expecting away, scheduled or delivered, and only those", async () => {
@@ -76,14 +76,15 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const notifications = await import("expo-notifications");
     (notifications.getPermissionsAsync as unknown as { mockImplementationOnce: (f: () => Promise<{ granted: boolean }>) => void }).mockImplementationOnce(async () => { await gate; return { granted: true }; });
-    const scheduling = alertEffects.lockScreen("kami", "baby"), clearing = alertEffects.clearLockScreen("baby");
-    await Promise.resolve();
-    expect(native.cancelled).toEqual([]);
+    const scheduling = alertEffects.lockScreen("kami", "baby"), clearing = alertEffects.clearLockScreen("kami", "baby");
+    // Let everything that isn't held up run: the cancel must still be waiting behind the notice, not racing it.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(native.order).toEqual([]);
     release();
     await Promise.all([scheduling, clearing]);
-    // The notice was scheduled first and the cancel came after it, so nothing is left waiting.
+    expect(native.order[0]).toBe("schedule");
+    expect(native.order.slice(1).sort()).toEqual(["cancel", "dismiss"]);
     expect(native.scheduled).toHaveLength(1);
-    expect(native.cancelled).toEqual(["labor-rule:baby"]);
   });
   it("is one line with sign-out's clear for the same owner: a notice being scheduled is cancelled by it, not left behind", async () => {
     let release!: () => void;
@@ -92,10 +93,12 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     (notifications.getPermissionsAsync as unknown as { mockImplementationOnce: (f: () => Promise<{ granted: boolean }>) => void }).mockImplementationOnce(async () => { await gate; return { granted: true }; });
     const { clearReminders } = await import("./reminders");
     const scheduling = alertEffects.lockScreen("kami", "baby"), signOut = clearReminders("kami");
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(native.order).toEqual([]);
     release();
     await Promise.all([scheduling, signOut]);
-    expect(native.scheduled).toHaveLength(1);
+    expect(native.order[0]).toBe("schedule");
+    expect(native.order).toContain("cancel");
     expect(native.cancelled).toContain("labor-rule:baby");
   });
 });

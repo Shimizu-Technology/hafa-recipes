@@ -65,12 +65,12 @@ export function LaborAlertWatcher() {
       if (one?.birth_date) {
         if (clearing.current.has(key)) continue;
         clearing.current.add(key);
-        void alertEffects.clearLockScreen(id, b.owner ?? "");
+        void alertEffects.clearLockScreen(b.owner ?? "", id);
         // Done only once the alert is really gone, so a failed save is tried again.
         void Promise.resolve(b.commit((s) => { const { [id]: _, ...rest } = s.laborAlerts ?? {}; return { ...s, laborAlerts: rest }; })).catch(() => undefined).finally(() => { clearing.current.delete(key); });
       } else if (one && !resyncing(one.space_id) && !cleared.current.has(key) && alertOver(ownContractions(records, id), alert, now)) {
         cleared.current.add(key);
-        void alertEffects.clearLockScreen(id, b.owner ?? "");
+        void alertEffects.clearLockScreen(b.owner ?? "", id);
       }
     }
   });
