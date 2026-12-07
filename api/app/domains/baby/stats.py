@@ -452,6 +452,8 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
         return [day for day in finished if day[category][key]]
 
     fed, changed, slept = logged("feeding", "count"), logged("diapers", "count"), logged("sleep", "total_minutes")
+    # Summed before each day is rounded, then rounded once, as the formula and breast milk split is.
+    bottle_totals = {key: rounded(total("feeding", key)) for key in ("bottle_ml", "bottle_oz")}
     for day in days.values():
         for key in ("breast_minutes", "bottle_ml", "bottle_oz"):
             day["feeding"][key] = rounded(day["feeding"][key])
@@ -474,8 +476,7 @@ def summarize(rows, stats_range, zone, *, complete=True, checkup=False):
             "right": total("feeding", "right"),
             "both": total("feeding", "both"),
             "bottle_count": bottles,
-            "bottle_ml": rounded(total("feeding", "bottle_ml")),
-            "bottle_oz": rounded(total("feeding", "bottle_oz")),
+            **bottle_totals,
             "bottle_contents": {
                 contents: {**counts, "ml": rounded(counts["ml"]), "oz": rounded(counts["oz"])}
                 for contents, counts in milk.items()

@@ -344,6 +344,12 @@ describe("who logged each row", () => {
     await mount();
     expect(logged()).toEqual(["Leon", "You", "You"]);
   });
+  it("puts the name ahead of a long note, so the two-line clamp can't cut it off", async () => {
+    family();
+    mock.care = [{ ...shared("theirs", "2026-11-04T02:00:00.000Z", "them"), body: "Blowout all the way up the back, changed the onesie and the sheet too, then a bath before bed" }];
+    await mount();
+    expect(logged()[0]).toMatch(/^Leon · Blowout/);
+  });
   it("names nobody in her own space", async () => {
     family();
     mock.care = [shared("mine", "2026-11-04T02:00:00.000Z", "me", "p")];

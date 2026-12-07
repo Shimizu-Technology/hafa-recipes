@@ -27,7 +27,7 @@ export interface CareStats {
   days: StatsDay[];
   feeding: { count: number; average_per_day: number | null; average_gap_minutes: number | null; longest_gap_minutes?: number | null; left: number; right: number; both: number; bottle_count: number; bottle_ml: number; bottle_oz: number;
     /** What was in the bottles that say. An older API leaves it out. */
-    bottle_contents?: Record<BottleContents, { count: number; ml: number; oz: number }>; breast_minutes: number; timed_breast_feeds: number; unknown_end_feeds: number; days_logged: number; days_total: number };
+    bottle_contents?: Partial<Record<BottleContents, { count: number; ml: number; oz: number }>>; breast_minutes: number; timed_breast_feeds: number; unknown_end_feeds: number; days_logged: number; days_total: number };
   diapers: { count: number; pee: number; poo: number; dry: number; average_per_day: number | null; days_logged: number; days_total: number };
   sleep: { total_minutes: number; average_minutes_per_day: number | null; longest_minutes: number; sleeps: number; open: { record_id: string; started_at: string }[]; unusable: number; days_logged: number; days_total: number };
   contractions: { count: number; timed: number; average_seconds: number | null };
@@ -38,13 +38,13 @@ type BottleContents = "formula" | "breast_milk";
 const volume = ({ oz, ml }: { oz: number; ml: number }) => [oz && `${oz} oz`, ml && `${ml} mL`].filter(Boolean).join(" and ");
 /** Formula next to breast milk, then the bottles logged before it could be said. Nothing until one bottle says. */
 export function bottleSplit(feeding: CareStats["feeding"]) {
-  const held = feeding.bottle_contents;
-  if (!held || held.formula.count + held.breast_milk.count === 0) return null;
-  const unmarked = Math.max(0, feeding.bottle_count - held.formula.count - held.breast_milk.count),
-    parts = [{ name: "Formula", ...held.formula }, { name: "Breast milk", ...held.breast_milk }],
+  const none = { count: 0, ml: 0, oz: 0 }, formula = feeding.bottle_contents?.formula ?? none, milk = feeding.bottle_contents?.breast_milk ?? none;
+  if (formula.count + milk.count === 0) return null;
+  const unmarked = Math.max(0, feeding.bottle_count - formula.count - milk.count),
+    parts = [{ name: "Formula", ...formula }, { name: "Breast milk", ...milk }],
     items = parts.map((part) => [`${part.name} ${part.count}`, volume(part)].filter(Boolean).join(" · "));
   return {
-    values: [held.formula.count, held.breast_milk.count, unmarked],
+    values: [formula.count, milk.count, unmarked],
     items: unmarked ? [...items, `Not marked ${unmarked}`] : items,
     spoken: [...parts.map((part) => [`${part.name} ${part.count === 1 ? "1 bottle" : `${part.count} bottles`}`, volume(part)].filter(Boolean).join(", ")), unmarked ? `${unmarked} not marked` : ""].filter(Boolean).join("; "),
   };

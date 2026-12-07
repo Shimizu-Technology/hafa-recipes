@@ -197,6 +197,16 @@ def test_bottles_split_formula_from_breast_milk_in_every_range():
     assert feeding["bottle_count"] == 6 and feeding["bottle_oz"] == 10.5 and feeding["left"] == 1
 
 
+def test_bottle_totals_and_the_split_round_once_so_they_agree():
+    # 1.04 + 1.04 is 2.08: rounding each day first would say 2.0 here and 2.1 in the split.
+    rows = [
+        row("feeding", guam(11, 2, 8), method="bottle", amount=1.04, unit="oz", contents="formula"),
+        row("feeding", guam(11, 3, 8), method="bottle", amount=1.04, unit="oz", contents="formula"),
+    ]
+    feeding = summarize(rows, last_days(7, GUAM, AT), GUAM)["feeding"]
+    assert feeding["bottle_oz"] == feeding["bottle_contents"]["formula"]["oz"] == 2.1
+
+
 def test_rolling_window_closing_at_midnight_has_no_new_day():
     window = rolling_24h(GUAM, guam(11, 4))
     assert window.days == [date(2026, 11, 3)]

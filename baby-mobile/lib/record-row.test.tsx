@@ -91,16 +91,22 @@ describe("Private or Shared, on writing", () => {
     const by = async (space: string, created_by?: string) => {
       const seen = await shown({ ...row("journal", {}, "Tonight", "", null), space_id: space, ...(created_by ? { created_by } : {}) });
       await act(async () => renderer!.unmount());
-      return seen.detail.split(" · ").slice(-2).join(" · ");
+      return seen.detail;
     };
-    expect(await by("fam", "leon")).toBe("Shared · Leon");
-    expect(await by("fam", "kami")).toBe("Shared · You");
-    expect(await by("fam")).toBe("Shared · You");
+    expect(await by("fam", "leon")).toMatch(/^Journal entry · Leon · .* · Shared$/);
+    expect(await by("fam", "kami")).toMatch(/^Journal entry · You · .* · Shared$/);
+    expect(await by("fam")).toMatch(/^Journal entry · You · /);
     expect(await by("me", "kami")).not.toMatch(/You|Kami|Leon/);
+  });
+  it("keeps the name ahead of a long entry, so the two lines can't cut it off", async () => {
+    family("parent");
+    const long = "We had a long night and I want to remember every part of it, from the first cry to the last feed at dawn.";
+    const seen = await shown({ ...row("journal", {}, "Night", long, null), space_id: "fam", created_by: "leon" });
+    expect(seen.detail.indexOf("Leon")).toBeLessThan(seen.detail.indexOf("We had"));
   });
   it("names who logged a tracker row in a family, and nobody outside one", async () => {
     family("parent");
-    expect((await shown({ ...row("diaper", { type: "wet" }, ""), space_id: "fam", created_by: "leon" })).detail).toMatch(/ · Leon$/);
+    expect((await shown({ ...row("diaper", { type: "wet" }, ""), space_id: "fam", created_by: "leon" })).detail).toBe("Leon · 2:14 PM");
     await act(async () => renderer!.unmount());
     m.spaces = undefined;
     expect((await shown({ ...row("diaper", { type: "wet" }, ""), space_id: "fam", created_by: "leon" })).detail).not.toMatch(/Leon|You/);

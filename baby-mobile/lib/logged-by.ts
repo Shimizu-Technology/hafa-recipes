@@ -1,14 +1,14 @@
 import type { BabyRecord, Bootstrap, Kind } from "./models";
 import { familySpaces } from "./spaces";
 
-const inFamily = (row: Pick<BabyRecord, "space_id">, bootstrap?: Bootstrap) => !!row.space_id && familySpaces(bootstrap).some((space) => space.id === row.space_id);
+const inFamily = (row: { space_id?: string | null }, bootstrap?: Bootstrap) => !!row.space_id && familySpaces(bootstrap).some((space) => space.id === row.space_id);
 /** Who logged a shared entry, for a sentence. Nothing outside a family, where it can only be her. */
 export function loggedByName(row: Pick<BabyRecord, "space_id" | "created_by">, bootstrap: Bootstrap | undefined, owner: string) {
   if (!inFamily(row, bootstrap)) return "";
   // Still queued on this phone, so the API hasn't said, and it's hers.
   if (row.created_by === undefined || row.created_by === owner) return "you";
   if (row.created_by === null || !(row.created_by in (bootstrap?.people ?? {}))) return "a former member";
-  return bootstrap?.people?.[row.created_by] || "a family member";
+  return bootstrap?.people?.[row.created_by]?.trim() || "a family member";
 }
 /** Things two parents might both log for the same moment. Two kick sessions or notes at once are just two. */
 const duplicable = new Set<Kind>(["feeding", "sleep", "diaper", "pumping", "medicine", "temperature"]);
@@ -25,10 +25,11 @@ export function duplicateOf(row: BabyRecord, rows: readonly BabyRecord[], owner:
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** Who logged it, as a row says it: "You" or "Leon". Nothing outside a family. */
 export const loggedWord = (row: Pick<BabyRecord, "space_id" | "created_by">, bootstrap: Bootstrap | undefined, owner: string) => capital(loggedByName(row, bootstrap, owner));
-/** Who logged the newest of a count, like "Last by Leon". Nothing outside a family. */
-export function lastLoggedBy(row: Pick<BabyRecord, "space_id" | "created_by"> | undefined, bootstrap: Bootstrap | undefined, owner: string) {
-  const name = row ? loggedByName(row, bootstrap, owner) : "";
-  return name && `Last by ${name}`;
+/** Today's diaper row's second line in a family: who did the last change, or that there's none yet, so the first one never adds a line. Nothing outside a family. */
+export function lastChangeLine(last: Pick<BabyRecord, "space_id" | "created_by"> | undefined, child: { space_id?: string | null }, bootstrap: Bootstrap | undefined, owner: string) {
+  if (!inFamily(child, bootstrap)) return "";
+  const name = last ? loggedWord(last, bootstrap, owner) : "";
+  return name ? `Last by ${name}` : "No changes yet";
 }
 /** On the record itself, where she can act on it. */
 export const duplicateHint = (other: BabyRecord, bootstrap: Bootstrap | undefined, owner: string) =>

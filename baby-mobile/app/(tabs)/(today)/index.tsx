@@ -26,7 +26,7 @@ import { WhileYouSlept } from "@/components/while-you-slept";
 import { MedicineToday } from "@/components/medicine-today";
 import { BabySetupCard } from "@/components/stage-options";
 import { canAddBaby, canChangeBaby } from "../../../lib/spaces";
-import { lastLoggedBy, loggedWord } from "../../../lib/logged-by";
+import { lastChangeLine, loggedWord } from "../../../lib/logged-by";
 import { LegacyTimer } from "@/components/feed-timer";
 import { QuickLog } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
@@ -80,6 +80,7 @@ export default function Today() {
   const sleepEntry = glance.openSleep ?? glance.lastSleep,
     sleepTitle = glance.openSleeps.length > 1 ? `${glance.openSleeps.length} sleeps running` : glance.openSleep ? "Sleeping now" : glance.lastSleep ? "Awake" : "Sleep",
     sleepDetail = sleepGlanceDetail(glance, now),
+    lastChange = child ? lastChangeLine(glance.lastDiaper, child, b.state.bootstrap, b.owner) : "",
     routine = routines[0],
     trackerAge = child ? trackerStage(child, today) : "born",
     // A sleep already running keeps its button until it's ended, switched off or not.
@@ -214,7 +215,7 @@ export default function Today() {
         {showCare && showing("sleep") && <Row title={sleepTitle} detail={sleepDetail} numericDetail icon={kindIcon.sleep}
           onPress={() => router.push(sleepEntry ? { pathname: "/record/[id]", params: { id: sleepEntry.id } } : "/care-history")} />}
         {showCare && showing("diaper") && <Row title={`${glance.diapers.total} diaper${glance.diapers.total === 1 ? "" : "s"} today`} numericTitle numericDetail
-          detail={[`${glance.diapers.wet} pee · ${glance.diapers.dirty} poo`, lastLoggedBy(glance.lastDiaper, b.state.bootstrap, b.owner)].filter(Boolean).join(" · ")} icon={kindIcon.diaper}
+          detail={[`${glance.diapers.wet} pee · ${glance.diapers.dirty} poo`, lastChange].filter(Boolean).join("\n")} detailLines={lastChange ? 2 : undefined} icon={kindIcon.diaper}
           onPress={() => router.push("/care-history")} />}
         {showCare && !showing("milestone") && <Row title="Milestones" detail="CDC’s list, and your keepsakes" icon={kindIcon.milestone} onPress={() => router.push("/milestones")} />}
         {showCare && !showing("shot") && <Row title="Well visits & shots" detail="Suggested visits, and the shots you record" icon={kindIcon.custom} onPress={() => router.push("/well-visits")} />}
