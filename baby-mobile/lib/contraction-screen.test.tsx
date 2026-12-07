@@ -680,6 +680,9 @@ describe("sync on the timer screen (UI-07)", () => {
     expect(label()).toBe((28 * Math.min(fontScale, 1.4) + 4 + 2 * 20 * Math.min(fontScale, 1.3) + 4) / 2);
     await act(async () => target("Start")!.props.onPress()); await refresh();
     // The first one timing: its clock shows, and only the spacing is unseen.
-    expect(target("Stop")!.findAll((n) => String(n.type) === "Text")[0].props.style.transform[0].translateY).toBe((2 * 20 * Math.min(fontScale, 1.3) + 4) / 2);
+    const [stop, clock] = target("Stop")!.findAll((n) => String(n.type) === "Text");
+    expect(stop.props.style.transform[0].translateY).toBe((2 * 20 * Math.min(fontScale, 1.3) + 4) / 2);
+    // Its clock moves with it, so Stop never draws over the time.
+    expect(clock.props.style.transform[0].translateY).toBe(stop.props.style.transform[0].translateY);
   });
 });
