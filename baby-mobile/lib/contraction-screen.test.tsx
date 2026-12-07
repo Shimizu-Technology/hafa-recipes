@@ -577,8 +577,8 @@ describe("the pinned Call button (#912)", () => {
     await mount();
     expect(pinned()).toHaveLength(1);
     expect(pinned()[0].props).toMatchObject({ title: "Call Dr. Sheih’s clinic", accessibilityLabel: "Call Dr. Sheih’s clinic, 671-555-0100", size: "lg" });
-    // The warning notice first, then the call, then the rest of the first screen.
-    const tree = json(), order = ["Start", "right away", "Call Dr. Sheih’s clinic", "SyncStatus", "Timed"];
+    // The warning notice first, then the call, then the rest of the first screen. The sync line's kept room is under this session's numbers.
+    const tree = json(), order = ["Start", "right away", "Call Dr. Sheih’s clinic", "Timed", "SyncStatus"];
     expect(order.map((text) => tree.indexOf(text))).toEqual(order.map((text) => tree.indexOf(text)).sort((x, y) => x - y));
     expect(tree.indexOf("right away")).toBeGreaterThanOrEqual(0);
     await act(async () => pinned()[0].props.onPress());
@@ -625,5 +625,29 @@ describe("the pinned Call button (#912)", () => {
       expect(pinned()[0].props).toMatchObject({ title: "Call Dr. Sheih’s clinic", maxFontSizeMultiplier: 2 });
       expect(pinned()[0].props.title).not.toContain("671");
     }
+  });
+});
+
+describe("Start and Stop never change the target's size (UI-07)", () => {
+  const card = () => target("Start") ?? target("Stop")!;
+  const shape = () => card().findAll((n) => String(n.type) === "Text").map((n) => ({ fontSize: n.props.style.fontSize, lineHeight: n.props.style.lineHeight, minHeight: n.props.style.minHeight, lines: n.props.numberOfLines }));
+  it.each([1, 1.3, 3])("keeps the clock's and the spacing's lines, at text size %s", async (fontScale) => {
+    setup();
+    scope.fontScale = fontScale;
+    await mount();
+    const before = shape(), hidden = () => card().findAll((n) => String(n.type) === "Text").map((n) => n.props.style.opacity ?? 1);
+    expect(hidden()).toEqual([1, 0, 0]);
+    // Two lines of room for the spacing, at the size it grows to.
+    expect(before[2].minHeight).toBe(2 * 20 * Math.min(fontScale, 1.3));
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    expect(target("Stop")).toBeDefined();
+    expect(shape()).toEqual(before);
+    expect(hidden()[1]).toBe(1);
+    await act(async () => { vi.advanceTimersByTime(45_000); });
+    await act(async () => target("Stop")!.props.onPress()); await refresh();
+    // Stopped: the spacing says when the last one was, in the same room.
+    expect(shape()).toEqual(before);
+    expect(hidden()).toEqual([1, 0, 1]);
+    expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
   });
 });

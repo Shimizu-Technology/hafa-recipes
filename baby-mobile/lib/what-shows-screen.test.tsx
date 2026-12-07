@@ -102,7 +102,8 @@ describe("What shows", () => {
     const b = setup([newborn]);
     b.online = false;
     await mount();
-    expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus")).toHaveLength(1);
+    // Its room kept from the start, so the switch's "Saved on this phone" moves none of the others (UI-07).
+    expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
     await flip("Diaper", false);
     expect(named("Diaper").props.value).toBe(false);
     expect(queued()).toHaveLength(1);

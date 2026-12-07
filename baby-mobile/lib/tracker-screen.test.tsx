@@ -92,6 +92,10 @@ describe("one baby at a time", () => {
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-25" }, { id: "sister", name: "Noa", revision: 1, birth_date: "2026-10-25" }];
     mock.baby.commit = vi.fn(async () => undefined);
   };
+  it("keeps the sync line's room above the day, so a log's \"syncing\" never moves it (UI-07)", async () => {
+    await mount();
+    expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
+  });
   it("uses the same baby for the timeline, totals, dots and logging when nothing is selected", async () => {
     two();
     await mount();

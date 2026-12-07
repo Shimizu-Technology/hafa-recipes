@@ -79,17 +79,22 @@ export default function Kicks() {
   return <Screen title="Kick counter" back>
     <Notice>Baby moving less or stopped? Seek medical care immediately. Don’t wait to finish a count.</Notice>
     <Button title="Open Help" onPress={() => router.push("/help")} />
-    <SyncStatus />
+    {/* Nothing above the target or inside it appears with a tap, so a second tap lands where the first did. */}
     <PressTarget accessibilityRole="button" accessibilityLabel={`Movement. ${open?.data.count ?? 0} so far`} accessibilityHint="Counts one movement and saves it" onPress={movement}
       style={{ minHeight: 168, borderRadius: radii.card, alignItems: "center", justifyContent: "center", gap: 2, padding: 16, backgroundColor: c.action }}>
       <Text key={fontScale} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.display, fontSize: 64, lineHeight: 72, color: c.onAction, fontVariant: ["tabular-nums"] }}>{open?.data.count ?? 0}</Text>
       <Text key={`m:${fontScale}`} maxFontSizeMultiplier={1.5} style={{ fontFamily: fonts.semibold, fontSize: 20, lineHeight: 26, color: c.onAction, textAlign: "center" }}>Tap for each movement</Text>
-      {!!open && <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.medium, fontSize: 16, lineHeight: 22, color: c.onAction, fontVariant: ["tabular-nums"] }}>{secondsWords(sessionSeconds(open, now))}</Text>}
+      {/* The timer's line is there before the first tap, unseen, so starting it never makes the target taller. */}
+      <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} accessibilityElementsHidden={!open} importantForAccessibility={open ? undefined : "no-hide-descendants"}
+        style={{ fontFamily: fonts.medium, fontSize: 16, lineHeight: 22, color: c.onAction, fontVariant: ["tabular-nums"], opacity: open ? 1 : 0 }}>{secondsWords(open ? sessionSeconds(open, now) : 0)}</Text>
     </PressTarget>
-    {!!open && <View style={{ flexDirection: fontScale >= 1.3 ? "column" : "row", gap: 8 }}>
-      <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? undefined : 0 }}><Button secondary title="Take one back" onPress={takeBack} /></View>
-      <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? undefined : 0 }}><Button title="Finish" onPress={() => finish(open)} /></View>
-    </View>}
+    {/* Always here, so taking back the only movement or finishing never pulls what's below up under her thumb. */}
+    <View style={{ flexDirection: fontScale >= 1.3 ? "column" : "row", gap: 8 }}>
+      <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? undefined : 0 }}><Button secondary title="Take one back" disabled={!open} onPress={takeBack} /></View>
+      <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? undefined : 0 }}><Button title="Finish" disabled={!open} onPress={() => open && finish(open)} /></View>
+    </View>
+    {/* Under the buttons, with its room kept, so the first tap's "Saved on this phone · syncing" never moves them. */}
+    <SyncStatus reserve />
     {others.map((row) => <Card key={row.id} tone="soft">
       <Copy kind="label">Another session is still open</Copy>
       <Copy numeric kind="small" tone="muted">{`${friendlyTime(row.occurred_at, minute, timeZone)} · ${kickDetail(row, now)}`}</Copy>

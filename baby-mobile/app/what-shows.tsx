@@ -39,8 +39,8 @@ export default function WhatShows() {
     </View>;
   return <Screen title="What shows" back>
     <Copy tone="muted">What’s on gets a button on Today and Tracker. Off only hides the button: everything logged stays in Tracker, Stats, the doctor summary and history, and Add always has it all.</Copy>
-    {/* Says "Saved on this phone" with no signal, and carries her to a change the API refused. */}
-    <SyncStatus />
+    {/* Says "Saved on this phone" with no signal, and carries her to a change the API refused. Its room is kept, so a switch never moves the list. */}
+    <SyncStatus reserve />
     {children.length > 1 && <Chips label="Baby" value={child.id} options={children.map((one) => ({ label: babyLabel(one, bootstrap), value: one.id }))} onChange={setPicked} />}
     {group(`For ${babyLabel(child, bootstrap)}`, listed.filter((tracker) => tracker.about === "baby"))}
     {group("For you", listed.filter((tracker) => tracker.about === "her"))}

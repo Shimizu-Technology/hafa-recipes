@@ -1,8 +1,15 @@
+import { View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { noticeTitle, waitingToSend, recoverySummary, heldUpgradeNotice } from "../lib/outbox";
 import { Copy, Icon, PressTarget, Row, useColors } from "./ui";
-export function SyncStatus() {
+/** The one quiet line, at its height: what a reserved slot holds while there's nothing to say. */
+const lineHeight = 44;
+/**
+ * `reserve` keeps the quiet line's room while there's nothing to say, for a screen whose controls sit under it: the tap
+ * that queues a change, and the sync that sends it, never move them.
+ */
+export function SyncStatus({ reserve = false }: { reserve?: boolean }) {
   const b = useBaby(), c = useColors();
   if (b.needsSignIn)
     return <Row title="Sign-in needed to sync" detail="Your entries and drafts are saved on this phone."
@@ -19,11 +26,15 @@ export function SyncStatus() {
       icon="cloud-upload-outline" onPress={() => router.push("/sync")} />;
   if (drafts) return <Row title={recoverySummary(b.state)} detail={b.state.feedNotices?.includes(heldUpgradeNotice) ? heldUpgradeNotice : "Your unfinished words stay on this phone. Review them when you’re ready."} icon="document-text-outline" onPress={() => router.push("/sync")} />;
   const offline = !b.online || b.unreachable;
-  if (!offline && !waiting.length) return null;
+  // The same words, unseen and unread, so the slot is the line's height at every text size.
+  if (!offline && !waiting.length) return reserve ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
+    style={{ minHeight: lineHeight, justifyContent: "center", opacity: 0 }}>
+    <Copy kind="small" tone="muted" lines={1}>Saved on this phone · syncing</Copy>
+  </View> : null;
   const message = offline ? waiting.length ? "Saved on this phone · offline" : "Offline · showing what’s on this phone"
     : b.syncing ? "Saved on this phone · syncing" : "Saved on this phone";
   return <PressTarget accessibilityRole="button" accessibilityLabel={`${message}. Review sync status`}
-    onPress={() => router.push("/sync")} style={{ minHeight: 44, justifyContent: "center" }}>
+    onPress={() => router.push("/sync")} style={{ minHeight: lineHeight, justifyContent: "center" }}>
     <Copy kind="small" tone="muted" lines={1}>{message}</Copy>
   </PressTarget>;
 }

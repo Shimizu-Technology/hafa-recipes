@@ -223,6 +223,15 @@ it("restores a persisted timer after restart and hides one from an older space",
   expect(find("Pressable", (p) => p.accessibilityLabel === "Breastfeed")).toHaveLength(1);
 });
 
+it("keeps the sync line's room under the date, so a quick log's \"syncing\" never moves the page (UI-07)", async () => {
+  setup();
+  await render();
+  const status = find("SyncStatus", () => true);
+  expect(status.map((n) => n.props.reserve)).toEqual([true]);
+  // In the date's own group, not a line of its own that comes and goes.
+  expect(String(status[0].parent!.type)).toBe("View");
+  expect(status[0].parent!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toHaveLength(1);
+});
 it("renders the initial empty care state without raw text in the screen layout", async () => {
   setup();
   await render();
@@ -648,6 +657,8 @@ describe("the contraction timer leads Today from 37 weeks (#912)", () => {
     expecting("2026-11-10");
     await render();
     expect(order()).toEqual(["Contraction timer", ...cards]);
+    // The sync line's room is kept, so a log's "syncing" never moves the tiles under it (UI-07).
+    expect(find("SyncStatus", () => true).map((n) => n.props.reserve)).toEqual([true]);
     const row = find("Row", (p) => p.title === "Contraction timer")[0];
     expect(row.props).toMatchObject({ detail: "Start, stop, and this session", icon: "pulse-outline" });
     // Right under the date, above everything that can push it off a small phone's first screen.

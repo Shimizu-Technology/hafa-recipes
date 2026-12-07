@@ -50,7 +50,7 @@ export default function Routines() {
         />
       }
     >
-      <SyncStatus />
+      <SyncStatus reserve />
       <ChildFilter />
       {!!error && <Notice error>{error}</Notice>}
       <Row title="Hospital bag" numericDetail detail={bag ? packedLine(bag) : "A starter list to pack from"} icon="bag-handle-outline"

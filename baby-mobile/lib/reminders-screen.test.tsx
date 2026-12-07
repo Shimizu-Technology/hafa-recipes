@@ -46,6 +46,11 @@ describe("Reminders", () => {
     await render();
     expect(scope.alerts).toEqual([]);
   });
+  it("keeps the sync line's room above the switches, so turning one on moves none of them (UI-07)", async () => {
+    account();
+    await render();
+    expect(view.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
+  });
   it("with the flag off there's nothing to turn on", async () => {
     const b = account();
     b.state.bootstrap.reminders = undefined;
