@@ -712,7 +712,7 @@ describe('GroceryScreen shopping views', () => {
       await act(async () => renderer.render(React.createElement(GroceryScreen)));
       expect(slot()).toHaveLength(1);
       // A blank line, not a fixed height, so the reserved row grows with Dynamic Type like the real message.
-      expect(slot()[0].props.children).toBe(' ');
+      expect(slot()[0].props.children).toBe('\u00a0');
       expect(slot()[0].props.accessibilityElementsHidden).toBe(true);
       expect(renderedText(renderer)).not.toContain('waiting to sync');
       mocks.queued = true;

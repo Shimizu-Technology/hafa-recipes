@@ -848,7 +848,7 @@ function GroceryScreenContent() {
         {/* A blank line when there's nothing to say, so the slot scales with text size like the real one. */}
         <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
           style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18, marginBottom: 8 }}>
-          {syncStatus || ' '}
+          {syncStatus || '\u00a0'}
         </Text>
 
         {/* Focus the shopping view while keeping completed items close by. */}

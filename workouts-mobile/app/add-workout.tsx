@@ -54,7 +54,8 @@ export default function AddWorkout() {
   const [busy, setBusy] = useState(false);
   const [busyAction, setBusyAction] = useState<"save" | "reset">("save");
   const [error, setError] = useState("");
-  const reveal = useRevealMessage(error || (command ? "device-draft" : ""));
+  // Only a failure moves the page: a save under way (or a draft restored on opening) leaves it where she is.
+  const reveal = useRevealMessage(error);
   useEffect(() => {
     let active = true;
     setLoaded(false);

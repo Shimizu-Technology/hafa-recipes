@@ -1007,6 +1007,27 @@ it("keeps Save above everything a failed save adds, so a retry lands on it (UI-0
   expect(order.indexOf("Start another workout")).toBeGreaterThan(save);
 });
 
+it("leaves the keyboard and page alone while a save is under way and when it succeeds (UI-07)", async () => {
+  const { Keyboard } = await import("react-native");
+  await mount(AddWorkout);
+  const editor = () => nodes("WorkoutEditor")[0];
+  await act(async () => editor().props.onChange({
+    ...editor().props.value, title: "Rows",
+    blocks: [{ id: "main", label: "Main session", grouping: "sequential", exercises: [{ name: "Row" }] }]
+  }));
+  vi.mocked(Keyboard.dismiss).mockClear();
+  // She's still typing when she taps Save.
+  vi.spyOn(Keyboard, "isVisible").mockReturnValue(true);
+  const pending = deferred<Workout>();
+  fixture.saveWorkout.mockReturnValueOnce(pending.promise);
+  await click("Save to my library");
+  await settle();
+  expect(Keyboard.dismiss).not.toHaveBeenCalled();
+  await act(async () => pending.resolve({ id: "workout" } as Workout));
+  await settle();
+  expect(Keyboard.dismiss).not.toHaveBeenCalled();
+});
+
 it("mounted manual creation locks stale callbacks and replays identical body/key after lost acknowledgment and remount", async () => {
   await mount(AddWorkout);
   const editor = () => nodes("WorkoutEditor")[0];
