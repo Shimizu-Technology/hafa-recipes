@@ -94,6 +94,7 @@ export default function Today() {
       <Row key="journal" title="Journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => router.navigate(journalHome())} />,
     ];
   const titleText = child?.name.trim() || "Today";
+  const dateLine = <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>;
   const addBirth = () => child && router.push({ pathname: "/child", params: { id: child.id, stage: "here" } });
   const [, setContractionExpiry] = useState(0);
   const contractionNow = new Date(Math.max(now.getTime(), Date.now()));
@@ -124,11 +125,18 @@ export default function Today() {
   if (expecting && child) return (
     <Screen scrollRef={scroller} title={titleText}>
       <Stack.Screen options={{ title: titleText }} />
-      <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>
-      {timerFirst && (timingRow || <Row title={timerTile!.label} detail={timerTile!.detail} icon={timerTile!.icon}
-        onPress={() => { tap(); router.push("/contractions"); }} />)}
-      {/* Its room is kept, so a log's "syncing" never moves the tiles below. */}
-      <SyncStatus reserve />
+      {/* The sync line's room is kept, tight under the date or the timer that leads from 37 weeks, so a log's "syncing" never moves the tiles below. */}
+      {timerFirst ? <>
+        {dateLine}
+        <View style={{ gap: 4 }}>
+          {timingRow || <Row title={timerTile!.label} detail={timerTile!.detail} icon={timerTile!.icon}
+            onPress={() => { tap(); router.push("/contractions"); }} />}
+          <SyncStatus reserve />
+        </View>
+      </> : <View style={{ gap: 4 }}>
+        {dateLine}
+        <SyncStatus reserve />
+      </View>}
       <DeleteQuestions />
       <DueReminders />
       <NewsAsk />
@@ -169,7 +177,7 @@ export default function Today() {
       <Stack.Screen options={{ title: titleText }} />
       {/* The quiet sync line keeps its room under the date, so a log's "syncing" never moves the page under her thumb. */}
       <View style={{ gap: 4 }}>
-        <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>
+        {dateLine}
         <SyncStatus reserve />
       </View>
       <DeleteQuestions />

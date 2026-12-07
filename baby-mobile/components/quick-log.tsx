@@ -704,8 +704,9 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     { at, saved, setSaved, needTime, change, amend, undo } = flow, whose = who ? `For ${who}` : undefined,
     panel = section === "status" ? null : flow.panel,
     showStatus = section !== "panel";
-  return <>
-    {showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined} onArm={flow.arm} onFix={flow.fix}
+  // Docked tiles sit under the status and anchor it; the lead and an inline log read from the top.
+  const topDown = section === "status" || !!keepsPlace;
+  const justSaved = showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined} onArm={flow.arm} onFix={flow.fix}
       texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {
@@ -718,7 +719,12 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
       onColor={(color) => amend((row) => ({ data: { ...row.data, color: color ?? null } }))}
       onTexture={(texture) => amend((row) => ({ data: withDiaperTexture(row.data, texture) }))}
       onTextureNote={(note) => amend((row) => row.data.texture === "other" ? { data: withDiaperTexture(row.data, "other", note) } : {})}
-      onNote={(note) => amend((row) => (row.body === note ? {} : { body: note }))} />}
+      onNote={(note) => amend((row) => (row.body === note ? {} : { body: note }))} />;
+  return <>
+    {/* Docked at the bottom, what just saved grows upward over the running card, which stays put. Read top-down (the
+      large-text lead, or inline above the tiles), it goes under the card instead, so a Switch never pushes down the card
+      it was tapped on. */}
+    {!topDown && justSaved}
     {showStatus && running && <RunningCard feed={running} timeZone={timeZone}
       onSwitch={() => {
         const at = new Date();
@@ -731,6 +737,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
       }} />}
     {showStatus && openSleep && <SleepCard sleeps={openSleeps} timeZone={timeZone} onEnd={() => void endSleeps(new Date())}
       onStart={(occurred_at) => void amendCare(b, openSleep.id, () => ({ occurred_at })).catch((e) => toast(messageFor(e)))} />}
+    {topDown && justSaved}
     {panel === "breast" && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {(["left", "right", "both"] as const).map((choice) => <Option key={choice} label={word[choice]} strong={choice === next} detail={choice === next ? "Next" : undefined} twoColumns={twoColumns}

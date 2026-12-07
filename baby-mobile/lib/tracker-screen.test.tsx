@@ -94,7 +94,11 @@ describe("one baby at a time", () => {
   };
   it("keeps the sync line's room above the day, so a log's \"syncing\" never moves it (UI-07)", async () => {
     await mount();
-    expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
+    const status = renderer!.root.findAll((n) => String(n.type) === "SyncStatus");
+    expect(status.map((n) => n.props.reserve)).toEqual([true]);
+    // Tight over the views, not a page gap away.
+    expect(status[0].parent!.props.style).toEqual({ gap: 4 });
+    expect(status[0].parent!.findAll((n) => String(n.type) === "Segmented")).toHaveLength(1);
   });
   it("uses the same baby for the timeline, totals, dots and logging when nothing is selected", async () => {
     two();

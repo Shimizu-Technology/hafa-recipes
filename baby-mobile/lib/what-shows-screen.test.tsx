@@ -102,8 +102,12 @@ describe("What shows", () => {
     const b = setup([newborn]);
     b.online = false;
     await mount();
-    // Its room kept from the start, so the switch's "Saved on this phone" moves none of the others (UI-07).
-    expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
+    // What needs her up top; the quiet line after the last switch, so its "Saved on this phone" moves none of them (UI-07).
+    const status = renderer!.root.findAll((n) => String(n.type) === "SyncStatus");
+    expect(status.map((n) => n.props.only)).toEqual(["alerts", "line"]);
+    const tree = JSON.stringify(renderer!.toJSON()), lastSwitch = Math.max(...renderer!.root.findAll((n) => String(n.type) === "Switch").map((n) => tree.indexOf(String(n.props.accessibilityLabel))));
+    expect(lastSwitch).toBeGreaterThan(0);
+    expect(tree.lastIndexOf("SyncStatus")).toBeGreaterThan(lastSwitch);
     await flip("Diaper", false);
     expect(named("Diaper").props.value).toBe(false);
     expect(queued()).toHaveLength(1);

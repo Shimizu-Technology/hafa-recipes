@@ -651,14 +651,22 @@ describe("the contraction timer leads Today from 37 weeks (#912)", () => {
     expecting("2026-11-11");
     await render();
     expect(order()).toEqual([...cards, "Contraction timer"]);
+    // The sync line's room, tight under the date (UI-07).
+    const status = find("SyncStatus", () => true);
+    expect(status.map((n) => n.props.reserve)).toEqual([true]);
+    expect(status[0].parent!.props.style).toEqual({ gap: 4 });
+    expect(status[0].parent!.findAll((n) => String(n.type) === "Copy")).toHaveLength(1);
     expect(find("Row", (p) => p.title === "Contraction timer")).toEqual([]);
   });
   it("at 37w0d, puts the timer above the one-time cards and the week, once, and opens it in one tap", async () => {
     expecting("2026-11-10");
     await render();
     expect(order()).toEqual(["Contraction timer", ...cards]);
-    // The sync line's room is kept, so a log's "syncing" never moves the tiles under it (UI-07).
-    expect(find("SyncStatus", () => true).map((n) => n.props.reserve)).toEqual([true]);
+    // The sync line's room is kept, tight under the timer, so a log's "syncing" never moves the tiles under it (UI-07).
+    const status = find("SyncStatus", () => true);
+    expect(status.map((n) => n.props.reserve)).toEqual([true]);
+    expect(status[0].parent!.props.style).toEqual({ gap: 4 });
+    expect(status[0].parent!.findAll((n) => String(n.type) === "Row" && n.props.title === "Contraction timer")).toHaveLength(1);
     const row = find("Row", (p) => p.title === "Contraction timer")[0];
     expect(row.props).toMatchObject({ detail: "Start, stop, and this session", icon: "pulse-outline" });
     // Right under the date, above everything that can push it off a small phone's first screen.

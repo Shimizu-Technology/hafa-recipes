@@ -302,4 +302,12 @@ describe("a tap never moves the target (UI-07)", () => {
     expect(order().indexOf("Tap for each movement")).toBeLessThan(order().indexOf("SyncStatus"));
     expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
   });
+  it("keeps that room tight under the buttons, not a page gap away", async () => {
+    setup();
+    await mount();
+    const status = renderer!.root.findAll((n) => String(n.type) === "SyncStatus")[0];
+    expect(String(status.parent!.type)).toBe("View");
+    expect(status.parent!.props.style).toEqual({ gap: 4 });
+    expect(status.parent!.findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).toEqual(["Take one back", "Finish"]);
+  });
 });

@@ -88,13 +88,15 @@ export default function Kicks() {
       <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} accessibilityElementsHidden={!open} importantForAccessibility={open ? undefined : "no-hide-descendants"}
         style={{ fontFamily: fonts.medium, fontSize: 16, lineHeight: 22, color: c.onAction, fontVariant: ["tabular-nums"], opacity: open ? 1 : 0 }}>{secondsWords(open ? sessionSeconds(open, now) : 0)}</Text>
     </PressTarget>
-    {/* Always here, so taking back the only movement or finishing never pulls what's below up under her thumb. */}
-    <View style={{ flexDirection: fontScale >= 1.3 ? "column" : "row", gap: 8 }}>
-      <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? undefined : 0 }}><Button secondary title="Take one back" disabled={!open} onPress={takeBack} /></View>
-      <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? undefined : 0 }}><Button title="Finish" disabled={!open} onPress={() => open && finish(open)} /></View>
+    <View style={{ gap: 4 }}>
+      {/* Always here, so taking back the only movement or finishing never pulls what's below up under her thumb. */}
+      <View style={{ flexDirection: fontScale >= 1.3 ? "column" : "row", gap: 8 }}>
+        <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? undefined : 0 }}><Button secondary title="Take one back" disabled={!open} onPress={takeBack} /></View>
+        <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? undefined : 0 }}><Button title="Finish" disabled={!open} onPress={() => open && finish(open)} /></View>
+      </View>
+      {/* Tight under the buttons, with its room kept, so the first tap's "Saved on this phone · syncing" never moves them. */}
+      <SyncStatus reserve />
     </View>
-    {/* Under the buttons, with its room kept, so the first tap's "Saved on this phone · syncing" never moves them. */}
-    <SyncStatus reserve />
     {others.map((row) => <Card key={row.id} tone="soft">
       <Copy kind="label">Another session is still open</Copy>
       <Copy numeric kind="small" tone="muted">{`${friendlyTime(row.occurred_at, minute, timeZone)} · ${kickDetail(row, now)}`}</Copy>
@@ -107,7 +109,7 @@ export default function Kicks() {
       <MedicalSource source={cdcWarningSignsSource} url={cdcWarningSignsUrl} />
       <Copy kind="small" tone="muted">{cdcReuseNote}</Copy>
     </Card>
-    {/* Being offline already has its one calm line, up top. */}
+    {/* Being offline already has its one calm line, under the buttons. */}
     {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
     {rows.length ? <Section title="History">
       <Grouped>{rows.slice(0, 50).map((row) => <Row key={row.id} numericTitle numericDetail title={friendlyTime(row.occurred_at, minute, timeZone)} detail={kickDetail(row, now)}

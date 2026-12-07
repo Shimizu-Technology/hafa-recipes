@@ -111,9 +111,12 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
   return (
     <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
       <Stack.Screen options={{ title: "Tracker", ...(pushed ? headerActions(<CareActions />) : {}) }} />
-      <SyncStatus reserve />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? setLinkedChild : undefined} />}
-      <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
+      {/* The sync line's room is kept, tight over the views, so a log's "syncing" never moves the day below. */}
+      <View style={{ gap: 4 }}>
+        <SyncStatus reserve />
+        <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
+      </View>
       {view !== "stats" && <QuietRow title="Doctor summary" detail="One page to bring to an appointment"
         onPress={() => router.push({ pathname: "/doctor-summary", params: { child: scope ?? undefined } })} />}
       {view === "month" ? <>

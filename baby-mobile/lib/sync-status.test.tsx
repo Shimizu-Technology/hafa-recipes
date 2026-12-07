@@ -90,3 +90,25 @@ it("keeps the quiet line's room when asked, the same height and words, so a tap 
   await act(async () => view.update(<SyncStatus />));
   expect(view.toJSON()).toBeNull();
 });
+
+it("splits in two: what needs her where she'll see it, the quiet line under the controls (UI-07)", async () => {
+  await render({ push: true }); scope.account.syncing = true;
+  const kinds = () => view.root.findAll((n) => ["Row", "PressTarget", "View"].includes(String(n.type))).map((n) => String(n.type));
+  // Only quietly syncing: nothing up top, the line below.
+  await act(async () => view.update(<SyncStatus only="alerts" />));
+  expect(view.toJSON()).toBeNull();
+  await act(async () => view.update(<SyncStatus only="line" />));
+  expect(kinds()).toEqual(["PressTarget"]);
+  // Sign-in needed: up top, and the line has nothing to add (its room still kept when asked).
+  scope.account.needsSignIn = true;
+  await act(async () => view.update(<SyncStatus only="alerts" />));
+  expect(view.root.findAll((n) => String(n.type) === "Row").map((n) => n.props.title)).toEqual(["Sign-in needed to sync"]);
+  await act(async () => view.update(<SyncStatus only="line" />));
+  expect(view.toJSON()).toBeNull();
+  await act(async () => view.update(<SyncStatus only="line" reserve />));
+  expect(kinds()).toEqual(["View"]);
+  // An alerts-only status never holds room for a line it never shows.
+  scope.account.needsSignIn = false; scope.account.state.outbox = [];
+  await act(async () => view.update(<SyncStatus only="alerts" reserve />));
+  expect(view.toJSON()).toBeNull();
+});

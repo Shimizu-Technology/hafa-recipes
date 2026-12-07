@@ -577,8 +577,8 @@ describe("the pinned Call button (#912)", () => {
     await mount();
     expect(pinned()).toHaveLength(1);
     expect(pinned()[0].props).toMatchObject({ title: "Call Dr. Sheih’s clinic", accessibilityLabel: "Call Dr. Sheih’s clinic, 671-555-0100", size: "lg" });
-    // The warning notice first, then the call, then the rest of the first screen. The sync line's kept room is under this session's numbers.
-    const tree = json(), order = ["Start", "right away", "Call Dr. Sheih’s clinic", "Timed", "SyncStatus"];
+    // The warning notice first, then the call, what needs her about sync, then the rest of the first screen.
+    const tree = json(), order = ["Start", "right away", "Call Dr. Sheih’s clinic", "SyncStatus", "Timed"];
     expect(order.map((text) => tree.indexOf(text))).toEqual(order.map((text) => tree.indexOf(text)).sort((x, y) => x - y));
     expect(tree.indexOf("right away")).toBeGreaterThanOrEqual(0);
     await act(async () => pinned()[0].props.onPress());
@@ -648,6 +648,38 @@ describe("Start and Stop never change the target's size (UI-07)", () => {
     // Stopped: the spacing says when the last one was, in the same room.
     expect(shape()).toEqual(before);
     expect(hidden()).toEqual([1, 0, 1]);
-    expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
+  });
+});
+
+describe("sync on the timer screen (UI-07)", () => {
+  const statuses = () => renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => ({ only: n.props.only, reserve: !!n.props.reserve }));
+  it("keeps what needs her above this session's numbers, and the quiet line's room under its list", async () => {
+    const b = setup();
+    b.state = { ...b.state, outbox: [], } as DeviceState;
+    await mount();
+    for (let i = 0; i < 3; i++) {
+      await act(async () => target("Start")!.props.onPress()); await refresh();
+      await act(async () => { vi.advanceTimersByTime(30_000); });
+      await act(async () => target("Stop")!.props.onPress()); await refresh();
+      await act(async () => { vi.advanceTimersByTime(60_000); });
+    }
+    expect(statuses()).toEqual([{ only: "alerts", reserve: false }, { only: "line", reserve: true }]);
+    const tree = json();
+    // "Sign-in needed to sync" is never under a long list: it comes before the numbers and the first row.
+    expect(tree.indexOf("SyncStatus")).toBeLessThan(tree.indexOf("Spacing is measured"));
+    expect(tree.lastIndexOf("SyncStatus")).toBeGreaterThan(tree.indexOf("Spacing is measured"));
+    expect(listed().length).toBeGreaterThan(0);
+    expect(tree.lastIndexOf("SyncStatus")).toBeGreaterThan(tree.indexOf(String(listed().at(-1)!.props.accessibilityLabel)));
+  });
+  it.each([1, 1.3, 3])("draws Start down by half of what's unseen under it, at text size %s, so it reads centred", async (fontScale) => {
+    setup();
+    scope.fontScale = fontScale;
+    await mount();
+    const label = () => target("Start")!.findAll((n) => String(n.type) === "Text")[0].props.style.transform[0].translateY;
+    // Nothing timed yet: both lines unseen.
+    expect(label()).toBe((28 * Math.min(fontScale, 1.4) + 4 + 2 * 20 * Math.min(fontScale, 1.3) + 4) / 2);
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    // The first one timing: its clock shows, and only the spacing is unseen.
+    expect(target("Stop")!.findAll((n) => String(n.type) === "Text")[0].props.style.transform[0].translateY).toBe((2 * 20 * Math.min(fontScale, 1.3) + 4) / 2);
   });
 });
