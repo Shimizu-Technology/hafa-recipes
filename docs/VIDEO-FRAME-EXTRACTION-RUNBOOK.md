@@ -24,6 +24,23 @@ ingredients, package sizes, quantities, and bridge steps. A visual result can
 replace a text draft only when it preserves ingredient and instruction coverage
 and measurably reduces uncertainty or adds supported content.
 
+On-screen text is the last source, after the caption and the spoken audio. It
+fills only amounts both leave out. After the frame read, an amount the text
+draft stated is restored only when the ingredient matches without ambiguity:
+
+- Names are compared after trimming and casefolding.
+- A name that occurs once in the text draft and once in the frame draft
+  matches by name.
+- A name that repeats in either draft matches only by component and name, and
+  only when that pair occurs once in each draft. Two occurrences of one name in
+  the same component (two salts in Main with different amounts) are skipped.
+- Only a stated amount is restored; a blank text amount stays open for the
+  frames. The restored ingredient's `quantityEstimate` suggestion is dropped.
+- Renamed ingredients (`rice` → `jasmine rice`) don't match, so the frame
+  amount stands. A repeated name in a renamed or unnamed component doesn't match
+  either; a name that occurs once in each draft still matches whatever its
+  component is called.
+
 ## Privacy and retention
 
 The downloaded video and extracted JPEGs live in one uniquely named temporary
@@ -52,6 +69,8 @@ The flag defaults to false. Before enabling production traffic:
 6. Inspect temporary storage after every terminal path.
 7. Record acquisition success, added latency, model cost, missing-field recall,
    unsupported-fact count, and false-ready rate.
+
+Measured accuracy and cost on the fixed real-import set: [FRAME-READING-EVAL-2026-12-06.md](./FRAME-READING-EVAL-2026-12-06.md).
 
 Start with internal traffic. Do not expand if unsupported cooking-critical facts
 increase, cleanup fails, or latency and cost exceed the agreed guardrails.
