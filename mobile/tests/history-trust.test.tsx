@@ -102,7 +102,7 @@ vi.mock('@/hooks/useViewPreference', () => ({
 vi.mock('@/hooks/usePullToRefresh', () => ({ usePullToRefresh: (refresh: () => Promise<unknown>) => ({ isPullRefreshing: false, onPullRefresh: refresh }) }));
 vi.mock('@/hooks/useDebouncedSearchQuery', () => ({ useDebouncedSearchQuery: (value: string) => value }));
 vi.mock('@/components/chrome/motion', () => ({ PressScale: 'Pressable', useIndicatorX: () => 0 }));
-vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 },
+vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32, underHeader: 16 },
   default: { light: {}, dark: {} },
   fontFamily: { semibold: 'System' },
   fontSize: { xs: 12, sm: 14, md: 16, lg: 18, xl: 24 },
@@ -133,6 +133,8 @@ vi.mock('@/components/RecipeTrustBadge', async () => {
 
 import CollectionsScreen from '../app/collections';
 import { HistoryScreen, GridRecipeCard, RecipeCard } from '../app/history';
+
+const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 
 const colors = {
   card: '#fff', cardBorder: '#ddd', error: '#b00', success: '#070', text: '#111',
@@ -244,6 +246,18 @@ describe('Library card VoiceOver focus', () => {
       await act(async () => row.unmount());
       await act(async () => renderer.unmount());
     }
+  });
+});
+
+describe('Library spacing under the header (UI-08)', () => {
+  it('starts the Recipes list one under-header gap below the large title', async () => {
+    library.cached = [recipe('needs_review')];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(HistoryScreen)));
+      const list = renderer.container.queryAll(instance => instance.type === 'FlatList')[0];
+      expect(flatStyle(list.props.contentContainerStyle).paddingTop).toBe(16);
+    } finally { await act(async () => renderer.unmount()); }
   });
 });
 

@@ -617,7 +617,7 @@ export function DiscoverScreen({ active = true }: { active?: boolean } = {}) {
       {isRandomLoading && <ActivityIndicator accessibilityLabel="Finding a recipe" color={colors.tint} style={{ marginVertical: 12 }} />}
       {(isLoading || (hasServerFilters && isDiscoverSearchFetching)) && !displayRecipes?.length ? (
         <View style={{ flex: 1 }}>
-          <RNView style={[styles.listContent, { paddingTop: 8, paddingBottom: 0 }]}>{discoverTools}</RNView>
+          <RNView style={[styles.listContent, { paddingBottom: 0 }]}>{discoverTools}</RNView>
           <SkeletonRecipeList count={6} layout="grid" />
         </View>
       ) : (
@@ -686,6 +686,7 @@ const styles = StyleSheet.create({
     maxWidth: 720,
     alignSelf: 'center',
     paddingHorizontal: layout.margin,
+    paddingTop: layout.underHeader,
     paddingBottom: spacing.xxl,
   },
   // Grid view styles

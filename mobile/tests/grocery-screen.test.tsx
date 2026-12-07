@@ -91,17 +91,17 @@ vi.mock('react-native', () => ({
     renderSectionHeader,
     ListEmptyComponent,
     ListFooterComponent, ListHeaderComponent,
-    onScrollBeginDrag,
+    onScrollBeginDrag, contentContainerStyle,
   }: {
     sections: Array<{ key: string; data: GroceryItem[] }>;
     renderItem: (info: { item: GroceryItem; index: number; section: unknown }) => React.ReactNode;
     renderSectionHeader: (info: { section: unknown }) => React.ReactNode;
     ListEmptyComponent: React.ComponentType;
     ListFooterComponent: React.ReactNode; ListHeaderComponent: React.ReactNode;
-    onScrollBeginDrag?: unknown;
+    onScrollBeginDrag?: unknown; contentContainerStyle?: unknown;
   }) => React.createElement(
     'SectionList',
-    { onScrollBeginDrag }, ListHeaderComponent,
+    { onScrollBeginDrag, contentContainerStyle }, ListHeaderComponent,
     sections.length === 0
       ? React.createElement(ListEmptyComponent)
       : sections.flatMap((section) => [
@@ -196,7 +196,7 @@ vi.mock('@/utils/haptics', () => ({
     warning: vi.fn(),
   },
 }));
-vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 },
+vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32, underHeader: 16 },
   fontFamily: { display: 'Fraunces' },
   fontSize: { xs: 10, sm: 12, md: 14, xl: 20, xxl: 24 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
@@ -267,6 +267,9 @@ vi.mock('@/hooks/useGrocery', () => ({
 }));
 
 import GroceryScreen from '../app/(tabs)/grocery';
+
+
+const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 
 beforeEach(() => {
   mocks.storage.clear();
@@ -702,6 +705,28 @@ describe('GroceryScreen shopping views', () => {
       await act(async () => renderer.unmount());
     }
   });
+  it('spaces the add field, toolbar and summary evenly under the header (UI-08)', async () => {
+    mocks.queued = false;
+    mocks.groceryState.freshness = 'confirmed';
+    mocks.groceryState.items = [item({ id: 'rice', name: 'Rice' }), item({ id: 'eggs', name: 'Eggs' })];
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    try {
+      await act(async () => renderer.render(React.createElement(GroceryScreen)));
+      const list = renderer.container.queryAll((node) => node.type === 'SectionList')[0];
+      expect(flatStyle(list.props.contentContainerStyle).paddingTop).toBe(16);
+      // The reserved sync line sits with the list summary, below the toolbar, not between the add field and the toolbar.
+      const order = renderer.container.queryAll((node) => typeof node.type === 'string'
+        && (node.props.accessibilityLabel === 'Add an item' || node.type === 'SegmentedControl' || node.props.testID === 'grocery-sync-status'));
+      expect(order.map((node) => node.props.testID ?? node.props.accessibilityLabel)).toEqual(['Add an item', 'Grocery view', 'grocery-sync-status']);
+      const addRow = renderer.container.queryAll((node) => typeof node.type === 'string' && node.props.children
+        && React.Children.toArray(node.props.children).some((child: any) => child?.props?.accessibilityLabel === 'Add an item'))[0];
+      expect(flatStyle(addRow.props.style).marginBottom).toBe(16);
+      const summary = renderer.container.queryAll((node) => typeof node.type === 'string'
+        && node.queryAll((child) => child.props.testID === 'grocery-sync-status').length > 0 && flatStyle(node.props.style).flexDirection === 'row')[0];
+      expect(flatStyle(summary.props.style).marginTop).toBe(16);
+    } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
+  });
+
   it('holds the sync line open before a check-off queues offline, so rows do not move (UI-07)', async () => {
     mocks.queued = false;
     mocks.groceryState.freshness = 'confirmed';

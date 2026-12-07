@@ -83,7 +83,7 @@ vi.mock('@/hooks/useMealPlan', () => ({
   useMealPlanWeek: vi.fn(),
 }));
 vi.mock('@/hooks/useRecipes', () => ({ useRecipe: vi.fn() }));
-vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 },
+vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32, underHeader: 16 },
   fontFamily: { semibold: 'System' },
   fontSize: { xs: 12, sm: 14, md: 16, lg: 18, xl: 24 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
@@ -103,6 +103,8 @@ import PlannerScreen, { MealSlot } from '../app/(tabs)/planner';
 import * as planHooks from '@/hooks/useMealPlan';
 import { useRecipe } from '@/hooks/useRecipes';
 import { scrollTabToTop } from '@/lib/tabScrollToTop';
+
+const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 
 function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -192,6 +194,16 @@ describe('planner loading recovery', () => {
   });
 
   afterEach(() => vi.useRealTimers());
+
+  it('starts the week one under-header gap below the large title (UI-08)', async () => {
+    vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [] }, refetch } as any);
+    const root = createRoot();
+    try {
+      await act(async () => root.render(<PlannerScreen />));
+      const scroll = root.container.queryAll(node => node.type === 'ScrollView' && !!node.props.onScrollBeginDrag)[0];
+      expect(flatStyle(scroll.props.contentContainerStyle).paddingTop).toBe(16);
+    } finally { await act(async () => root.unmount()); }
+  });
 
   it('leaves an untouched Plan alone and re-taps back to the expanded large title after dragging', async () => {
     vi.mocked(planHooks.useMealPlanWeek).mockReturnValue({ data: { days: [] }, refetch } as any);

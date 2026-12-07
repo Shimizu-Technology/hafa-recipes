@@ -590,7 +590,7 @@ export function HistoryScreen({ active = true }: { active?: boolean } = {}) {
             onOpen={collection => router.push(`/collection/${collection.id}`)} onCreate={() => setShowCreateCollection(true)} />}
         </ScrollView>
       ) : isLoading && !displayRecipes?.length ? (
-        <SkeletonRecipeList count={isGrid ? 6 : 4} layout={isGrid ? 'grid' : 'list'} />
+        <RNView style={{ paddingTop: layout.underHeader }}><SkeletonRecipeList count={isGrid ? 6 : 4} layout={isGrid ? 'grid' : 'list'} /></RNView>
       ) : (
         <FlatList
           ref={listRef}
@@ -682,6 +682,7 @@ const styles = StyleSheet.create({
     maxWidth: 720,
     alignSelf: 'center',
     paddingHorizontal: layout.margin,
+    paddingTop: layout.underHeader,
     paddingBottom: spacing.xxl,
   },
   titleRow: {

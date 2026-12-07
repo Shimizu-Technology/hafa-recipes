@@ -66,7 +66,7 @@ vi.mock('@/components/Themed', async () => {
     }),
   };
 });
-vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32 },
+vi.mock('@/constants/Colors', () => ({ layout: { margin: 20, gridGap: 16, section: 32, underHeader: 16 },
   fontFamily: { displaySemibold: 'Fraunces', medium: 'DMSans', regular: 'DMSans' },
   fontSize: { xs: 11, sm: 13, md: 15, lg: 18, xl: 20, xxl: 24 },
   fontWeight: { medium: '500', semibold: '600', bold: '700' },
@@ -157,6 +157,9 @@ function byLabel(renderer: ReactTestRenderer, label: string) {
 function byText(renderer: ReactTestRenderer, text: string) {
   return touchables(renderer).find((node) => textOf(node) === text)!;
 }
+
+
+const flatStyle = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 
 const SOURCE_LABELS = ['All Sources', 'TikTok', 'YouTube', 'Instagram', 'Website', 'Manual'];
 
@@ -262,6 +265,21 @@ describe('Discover accessibility', () => {
       expect(contributors.props.visible).toBe(true);
       await act(async () => contributors.props.onSelectContributor({ contributor_id: 'maria', display_name: 'Maria' }));
       expect(mocks.searchArgs.at(-1)).toEqual(expect.objectContaining({ extractorId: 'maria', extractorName: 'Maria' }));
+    } finally { await act(async () => renderer.unmount()); }
+  });
+});
+
+describe('Discover spacing under the header (UI-08)', () => {
+  it.each([true, false])('starts the search row one under-header gap below the large title (loading: %s)', async (loading) => {
+    mocks.loading = loading;
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<DiscoverScreen />); });
+    try {
+      // Loading draws the tools in a plain view above the skeleton; loaded draws them as the list header.
+      const content = loading
+        ? renderer.root.findAll(node => typeof node.type === 'string' && flatStyle(node.props.style).maxWidth === 720)[0].props.style
+        : renderer.root.findByType('FlatList' as any).props.contentContainerStyle;
+      expect(flatStyle(content).paddingTop).toBe(16);
     } finally { await act(async () => renderer.unmount()); }
   });
 });

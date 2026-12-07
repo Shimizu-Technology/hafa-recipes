@@ -926,6 +926,7 @@ const styles = StyleSheet.create({
   },
   signedOutContent: {
     padding: layout.margin,
+    paddingTop: layout.underHeader,
     gap: spacing.lg,
   },
   signedOutHero: {
@@ -1127,7 +1128,7 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     paddingHorizontal: layout.margin,
-    paddingVertical: 16,
+    paddingTop: layout.underHeader,
     paddingBottom: spacing.xl,
   },
   dayTitle: {
