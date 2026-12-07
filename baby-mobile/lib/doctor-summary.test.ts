@@ -409,7 +409,7 @@ describe("health concerns and photos (#977)", () => {
   it("lists each concern as a dated line of text, says where its photos are, and carries no image", () => {
     const html = summaryHtml(page({ concerns: [yellow, rash, photoOnly], notes: [poo] }));
     expect(html).toContain("<h2>Health concerns</h2>");
-    expect(html).toContain("<li><b>Tue, Nov 3, 3:30 PM, Looks yellow.</b> Eyes and chest Photos in the app.</li>");
+    expect(html).toContain("<li><b>Tue, Nov 3, 3:30 PM, Looks yellow.</b> Eyes and chest. Photos in the app.</li>");
     expect(html).toContain("<li><b>Wed, Nov 4, 11:00 AM, Health concern.</b> Small red dots on her cheek</li>");
     expect(html).toContain("<li><b>Wed, Nov 4, 12:00 PM, Health concern.</b> Photos in the app.</li>");
     expect(html).toMatch(/Diaper \(colour: yellow\)\.<\/b> Photos in the app\./);
@@ -419,5 +419,24 @@ describe("health concerns and photos (#977)", () => {
   });
   it("has no section when there are none", () => {
     expect(summaryHtml(page())).not.toContain("Health concerns");
+  });
+  it("finds a concern written on a visit, or on its day, the way her journal is found", () => {
+    const onVisit = row("cv", "journal", "2026-10-01T05:00:00.000Z", "Ask about this", { title: "Looks yellow", data: { concern: true, event_id: "visit" } }),
+      onDay = row("cd", "journal", "2026-11-10T01:00:00.000Z", "Same day", { title: "Rash", data: { concern: true } }),
+      held = { ...emptyState(), records: [onVisit, onDay, yellow] };
+    expect(localEntries(held, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam", "visit").concerns.map((item) => item.id)).toEqual(["c1", "cv"]);
+    expect(localEntries(held, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam", undefined, undefined, "2026-11-10").concerns.map((item) => item.id)).toEqual(["cd", "c1"]);
+    expect(localEntries(held, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam").concerns.map((item) => item.id)).toEqual(["c1"]);
+  });
+  it("keeps a clinician's instruction labelled, and a sentence ends before its photos are named", () => {
+    const told = row("ci", "journal", "2026-11-03T05:30:00.000Z", "Check the colour twice a day", { title: "Jaundice", data: { concern: true, provenance: "clinician_instruction", attachment_ids: [photo] } }),
+      stops = row("cs", "journal", "2026-11-03T06:30:00.000Z", "Is it worse?", { title: "Rash", data: { concern: true, attachment_ids: [photo] } }),
+      html = summaryHtml(page({ concerns: [told, stops] }));
+    expect(html).toContain("Check the colour twice a day <i>Clinician instruction, labelled by the parent.</i> Photos in the app.</li>");
+    expect(html).toContain("Is it worse? Photos in the app.</li>");
+  });
+  it("names photos only for a diaper or a concern, as the screen does", () => {
+    const pictured = row("jp", "journal", "2026-11-03T06:00:00.000Z", "Park day", { data: { attachment_ids: [photo] } });
+    expect(summaryHtml(page({ notes: [pictured] }))).not.toContain("Photos in the app");
   });
 });

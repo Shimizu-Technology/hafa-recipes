@@ -608,8 +608,10 @@ export function producedRevision(done: Mutation, row: BabyRecord) {
 /** An interrupted diaper edit can be acknowledged from the next revision if it has the entire intended save. */
 export function matchesDiaperEdit(change: Extract<Mutation, { type: "save" }>, row: BabyRecord) {
   const record = change.record;
-  // The widget's mark (`source`) isn't the app's to keep: the API drops it from every app edit.
-  const details = (data: BabyRecord["data"]) => Object.fromEntries(Object.entries(data).filter(([key, value]) => value != null && key !== "source"));
+  // The widget's mark (`source`) isn't the app's to keep: the API drops it from every app edit. An edit says "no photos"
+  // with an empty list, which the API stores as none at all.
+  const details = (data: BabyRecord["data"]) => Object.fromEntries(Object.entries(data).filter(([key, value]) =>
+    value != null && key !== "source" && !(key === "attachment_ids" && Array.isArray(value) && !value.length)));
   return row.id === record.id && row.kind === "diaper" && row.revision === producedRevision(change, row) &&
     (!change.space_id || row.space_id === change.space_id) && row.child_id === record.child_id &&
     row.title === record.title && row.body === record.body && instant(row.occurred_at) === instant(record.occurred_at) &&

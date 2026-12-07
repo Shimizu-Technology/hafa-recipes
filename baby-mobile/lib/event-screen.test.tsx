@@ -965,7 +965,8 @@ describe("editing a diaper", () => {
       expect(note()).toBeUndefined();
       if (type === "wet") expect(chips("Texture")).toBeUndefined();
       await press("Button", "Save changes");
-      expect(b.state.outbox[0].record.data).toEqual({ type, texture });
+      // An edit always says which photos it keeps, even none (#977).
+      expect(b.state.outbox[0].record.data).toEqual({ type, texture, attachment_ids: [] });
       expect(b.state.outbox[0].record.data).not.toHaveProperty("texture_note");
     },
   );
@@ -974,6 +975,6 @@ describe("editing a diaper", () => {
     const b = await openDiaper({ type: "both", texture: "other", texture_note: "stringy" });
     await act(async () => note().props.onChange(" "));
     await press("Button", "Save changes");
-    expect(b.state.outbox[0].record.data).toEqual({ type: "both", texture: "other", texture_note: null });
+    expect(b.state.outbox[0].record.data).toEqual({ type: "both", texture: "other", texture_note: null, attachment_ids: [] });
   });
 });

@@ -1031,3 +1031,26 @@ it("filters Care history by Feeds, Diapers, Sleep and Contractions", async () =>
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(2);
 });
+
+it("#977: a diaper's photo button counts one still waiting to upload, and a concern's page goes by what it is", async () => {
+  const diaper = { ...row("poo", "feeding"), kind: "diaper" as const, title: "Diaper", body: "", child_id: null, data: { type: "dirty" as const } };
+  const queued = { id: "m", generation: 1, type: "save", record: diaper, files: [{ id: "f", uri: "file:///f", name: "f.jpg", mime_type: "image/jpeg" }] };
+  const button = (title: string) => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).find((n) => n.props.accessibilityLabel === title);
+  mock.baby.records = [diaper];
+  mock.baby.state = { ...mock.baby.state, records: [diaper], outbox: [] };
+  mock.params = { id: "poo" };
+  await mount(<RecordDetail />);
+  expect(button("Add a photo")).toBeDefined();
+  await act(async () => renderer!.unmount());
+  mock.baby.state = { ...mock.baby.state, outbox: [queued] };
+  await mount(<RecordDetail />);
+  expect(button("Add or remove photos")).toBeDefined();
+  await act(async () => renderer!.unmount());
+  const concern = { ...row("yellow", "journal"), title: "Journal entry", body: "", data: { concern: true, attachment_ids: ["p"] } };
+  mock.baby.records = [concern];
+  mock.baby.state = { ...mock.baby.state, records: [concern], outbox: [] };
+  mock.params = { id: "yellow" };
+  await mount(<RecordDetail />);
+  expect(JSON.stringify(renderer!.toJSON())).toContain("Health concern");
+  expect(JSON.stringify(renderer!.toJSON())).not.toContain("Journal entry");
+});

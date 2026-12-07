@@ -11,7 +11,7 @@ import { addDays, clockIn, dayRange, keyDate, recordDay } from "./tracker";
 import { moreKinds, trackerFor } from "./trackers";
 import { noTitle } from "./journal-title";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
-import { concernLabel, isConcern, photoCount, photosInApp } from "./concerns";
+import { concernLabel, holdsPhotos, isConcern, photoCount, photosInApp } from "./concerns";
 
 /** A page holds a month of daily rows and still has room for the rest. */
 export const summaryMaxDays = 31;
@@ -44,7 +44,8 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     // A log with no baby isn't this baby's, unlike a general note. A diaper with photos is worth a line too.
     logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "diaper" && photoCount(row) > 0))).sort(newest),
     // What she noticed about this baby in these dates, each a line of text.
-    concerns: all.filter((row) => isConcern(row) && forBaby(row) && inRange(row)).sort(newest),
+    // What she noticed about this baby, each a line of text, found the way her journal is: by the visit, or these dates.
+    concerns: all.filter((row) => isConcern(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
     journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
     logs: all.filter((row) => !!childId && row.child_id === childId && moreKinds.includes(row.kind) && !isNote(row) && inRange(row)).sort(newest),
@@ -207,8 +208,16 @@ function noteLine(row: BabyRecord, timezone: string, letters: number, prepared: 
     colour = row.kind === "diaper" && row.data.color ? ` (colour: ${escape(row.data.color)})` : "",
     texture = row.kind === "diaper" ? diaperTexture(row.data) : "",
     from = row.data.provenance === "clinician_instruction" ? " <i>Clinician instruction, labelled by the parent.</i>" : "",
-    photos = photoCount(row) ? ` ${photosInApp}` : "";
+    photos = photosLine(row, from ? "." : body);
   return `<li><b>${escape(when)}${title ? `, ${escape(title)}` : ""}${colour}${texture ? ` · ${escape(texture)}` : ""}.</b>${body ? ` ${escape(body)}` : ""}${from}${photos}</li>`;
+}
+/**
+ * Where a diaper's or concern's photos are, after the words before it: a sentence of its own, so a note that ends
+ * without a full stop gets one first. Other entries say nothing about their files, as on the screen.
+ */
+function photosLine(row: BabyRecord, before: string) {
+  if (!holdsPhotos(row) || !photoCount(row)) return "";
+  return `${before && !/[.!?…]$/.test(before.trim()) ? "." : ""} ${photosInApp}`;
 }
 /** What a concern goes by: what she noticed, or else its kind. */
 export const concernTitle = (row: Pick<BabyRecord, "title" | "body">) => {
@@ -217,8 +226,9 @@ export const concernTitle = (row: Pick<BabyRecord, "title" | "body">) => {
 };
 /** A concern as a dated line of text. Its photos stay in the app. */
 function concernLine(row: BabyRecord, timezone: string, letters: number) {
-  const title = repeatsTitle(row) || row.title.trim() === noTitle ? "" : row.title.trim(), body = clipped(row.body, letters);
-  return `<li><b>${escape(loggedAt(row, timezone))}, ${escape(title || concernLabel)}.</b>${body ? ` ${escape(body)}` : ""}${photoCount(row) ? ` ${photosInApp}` : ""}</li>`;
+  const title = repeatsTitle(row) || row.title.trim() === noTitle ? "" : row.title.trim(), body = clipped(row.body, letters),
+    from = row.data.provenance === "clinician_instruction" ? " <i>Clinician instruction, labelled by the parent.</i>" : "";
+  return `<li><b>${escape(loggedAt(row, timezone))}, ${escape(title || concernLabel)}.</b>${body ? ` ${escape(body)}` : ""}${from}${photosLine(row, from ? "." : body)}</li>`;
 }
 /** The question, then her notes on it. A title that ends in its own punctuation needs no colon. */
 function questionLine(row: BabyRecord, letters: number, children: SummaryPage["children"]) {

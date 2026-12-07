@@ -21,3 +21,16 @@ describe("the widget's diaper mark", () => {
     expect(savedDetails({ type: "wet", source: "widget" })).toEqual(["Type: wet"]);
   });
 });
+
+describe("a diaper edit whose answer was lost (#977)", () => {
+  // The retry is refused (409), so the app reads the row back: the edit landed if the row is what it sent.
+  it("matches after taking the last photo off: the edit said [] and the API stores none", () => {
+    expect(matchesDiaperEdit(edit({ type: "dirty", attachment_ids: [] }), diaper({ type: "dirty" }, 2))).toBe(true);
+    expect(matchesDiaperEdit(edit({ type: "dirty" }), diaper({ type: "dirty", attachment_ids: [] }, 2))).toBe(true);
+  });
+  it("still tells photos apart", () => {
+    expect(matchesDiaperEdit(edit({ type: "dirty", attachment_ids: ["p"] }), diaper({ type: "dirty", attachment_ids: ["p"] }, 2))).toBe(true);
+    expect(matchesDiaperEdit(edit({ type: "dirty", attachment_ids: [] }), diaper({ type: "dirty", attachment_ids: ["p"] }, 2))).toBe(false);
+    expect(matchesDiaperEdit(edit({ type: "dirty", attachment_ids: ["p"] }), diaper({ type: "dirty" }, 2))).toBe(false);
+  });
+});

@@ -15,7 +15,7 @@ import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, Row, S
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
-import { babyLabel, spacesLive } from "../lib/spaces";
+import { babyLabel, visibilityWord } from "../lib/spaces";
 import { isConcern, photoWords } from "../lib/concerns";
 import { contactWords, summaryDoctor } from "../lib/contacts";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
@@ -80,8 +80,9 @@ export default function DoctorSummary() {
   // A tick is for this baby's page. An entry with no baby shows on each, and shouldn't arrive already ticked.
   useEffect(() => { setPicks({}); }, [b.owner, generation, childId, params.visit]);
   const held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = answer.stats,
-    // A concern shared with the family starts ticked: it was written for the doctor. One she kept to herself doesn't.
-    privateRow = (row: BabyRecord) => spacesLive(b.state.bootstrap) && (!row.space_id || row.space_id === b.state.bootstrap!.personal_space_id),
+    // A concern was written for the doctor, so it starts ticked. Only one kept as Just me inside a family she parents in
+    // starts unticked, like any private entry; with no family there's nobody it's private from.
+    privateRow = (row: BabyRecord) => visibilityWord(row, b.state.bootstrap) === "Private",
     on = (row: BabyRecord) => picks[row.id] ?? ((row.kind !== "journal" || (isConcern(row) && !privateRow(row))) && !row.data.just_me && (!params.visit || row.kind !== "question" || row.data.event_id === params.visit) && (row.kind !== "question" || !row.child_id || row.child_id === childId)),
     flip = (row: BabyRecord) => setPicks((prior) => ({ ...prior, [row.id]: !on(row) })),
     mineOnPage = !child?.birth_date || (!!childId && mineFor === childId),

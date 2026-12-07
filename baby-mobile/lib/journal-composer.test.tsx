@@ -425,7 +425,7 @@ it("#977: opens a health concern for the baby, shared with the family, in its ow
   await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
   // The unfinished journal entry is still there, untouched.
   expect(account.state.drafts["new:journal"].body).toBe("Half a diary entry");
-  expect(account.state.drafts["new:concern"]).toMatchObject({ title: "Looks yellow", child_id: "baby", data: { concern: true } });
+  expect(account.state.drafts["new:concern:baby"]).toMatchObject({ title: "Looks yellow", child_id: "baby", data: { concern: true } });
   await act(async () => control("Save journal entry").props.onPress());
   await act(async () => { await account.drain(); });
   const saved = account.state.outbox.at(-1);
@@ -441,7 +441,9 @@ it("#977: keeps a new diaper's photo behind its details, shows an existing one's
   expect(photos()).toHaveLength(0);
   await act(async () => button("Add a photo, label or note").props.onPress());
   expect(photos()).toHaveLength(1);
-  expect(["Photos", "Camera", "Files"].every((title) => photos()[0].findAll((node) => node.props.title === title).length)).toBe(true);
+  // Photos only, from the library or the camera: no files for a diaper.
+  expect(["Photos", "Camera"].every((title) => photos()[0].findAll((node) => node.props.title === title).length)).toBe(true);
+  expect(photos()[0].findAll((node) => node.props.title === "Files")).toHaveLength(0);
   await act(async () => renderer!.unmount());
   const diaper = entry({ id: "d", kind: "diaper", title: "Diaper", body: "", child_id: "baby", data: { type: "dirty", attachment_ids: ["p1"] } });
   const account = setup([diaper], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
@@ -454,4 +456,39 @@ it("#977: keeps a new diaper's photo behind its details, shows an existing one's
   await act(async () => footer.props.onPress());
   await act(async () => { await account.drain(); });
   expect(account.state.outbox.at(-1).record.data).toMatchObject({ type: "dirty", attachment_ids: [] });
+});
+it("#977: keeps a concern's draft with its baby, so another baby's starts empty", async () => {
+  const twins = [{ id: "a", name: "Ana", revision: 1 }, { id: "b", name: "Bea", revision: 1 }];
+  const account = setup([], {}, twins);
+  scope.params = { kind: "journal", concern: "1", child: "a" };
+  await open();
+  await type("What you noticed", "Ana looks yellow");
+  await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+  await act(async () => renderer!.unmount());
+  renderer = undefined;
+  scope.params = { kind: "journal", concern: "1", child: "b" };
+  await open();
+  expect(input("What you noticed").props.value).toBe("");
+  await act(async () => { await account.drain(); });
+  expect(account.state.drafts["new:concern:a"]).toMatchObject({ title: "Ana looks yellow", child_id: "a", data: { concern: true } });
+  expect(account.state.drafts["new:concern:b"]?.title ?? "").toBe("");
+});
+it("#977: taking off a diaper photo that already uploaded takes its upload off what's saved too", async () => {
+  const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+  const diaper = entry({ id: "d", kind: "diaper", title: "Diaper", body: "", child_id: "baby", data: { type: "dirty", attachment_ids: ["kept"] } });
+  const draft: EditorDraft = { ...diaper, existing: true, files: [{ id: "f", uri: "file:///f", name: "f.jpg", mime_type: "image/jpeg", uploaded_id: "up" }],
+    data: { type: "dirty", attachment_ids: ["kept", "up"] } };
+  const account = setup([diaper], { "record:d": draft }, [{ id: "baby", name: "Mia", revision: 1 }]);
+  scope.params = { id: "d", kind: "diaper" };
+  await open();
+  // The uploaded copy shows once, from this phone, and isn't also offered as a saved attachment.
+  expect(renderer!.root.findAll((node) => String(node.type) === "Button" && /^Remove saved attachment/.test(node.props.title))).toHaveLength(1);
+  await act(async () => button("Remove attachment").props.onPress());
+  await act(async () => { await account.drain(); });
+  const footer = renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer;
+  await act(async () => footer.props.onPress());
+  await act(async () => { await account.drain(); });
+  const saved = account.state.outbox.at(-1);
+  expect(saved.files).toEqual([]);
+  expect(saved.record.data.attachment_ids).toEqual(["kept"]);
 });

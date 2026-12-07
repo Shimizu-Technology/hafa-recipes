@@ -3,10 +3,10 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BabyRecord } from "./models";
 
-const m = vi.hoisted(() => ({ children: [] as unknown[], spaces: undefined as unknown }));
+const m = vi.hoisted(() => ({ children: [] as unknown[], spaces: undefined as unknown, outbox: [] as unknown[] }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text" }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { children: m.children, spaces: m.spaces, profile: { timezone: "Pacific/Guam" } } } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { outbox: m.outbox, bootstrap: { children: m.children, spaces: m.spaces, profile: { timezone: "Pacific/Guam" } } } }) }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("../components/ui", () => ({ Row: "Row", fonts: {}, useColors: () => ({}) }));
@@ -21,7 +21,7 @@ async function shown(record: BabyRecord) {
   await act(async () => { renderer = create(<RecordRow record={record} now={now} />); });
   return renderer!.root.findByType("Row" as never).props as { title: string; detail: string };
 }
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.children = [{ id: "baby", name: "Mia" }]; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.children = [{ id: "baby", name: "Mia" }]; m.outbox = []; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("2: reads a log on the family's clock, as Tracker and its Last do", async () => {
@@ -107,7 +107,19 @@ it("#977: marks a diaper or concern with its photos, and leaves other rows as th
   await act(async () => renderer!.unmount());
   const concern = await shown(row("journal", { concern: true, attachment_ids: [photo, photo + "0"] }, "Looks yellow", "Eyes and chest"));
   expect(concern.title).toBe("Looks yellow");
-  expect(concern.detail).toMatch(/^Health concern · .*2 photos/);
+  expect(concern.detail).toMatch(/^Health concern · .*2 attachments/);
   await act(async () => renderer!.unmount());
   expect((await shown(row("journal", { attachment_ids: [photo] }, "A walk", "In the park"))).detail).not.toContain("photo");
+});
+it("#977: counts a photo still waiting to upload, and names a photo-only concern by what it is", async () => {
+  const diaper = row("diaper", { type: "dirty" }, "Diaper");
+  m.outbox = [{ id: "m", generation: 1, type: "save", record: diaper, files: [{ id: "f", uri: "file:///f", name: "f.jpg", mime_type: "image/jpeg" }] }];
+  expect((await shown(diaper)).detail).toContain("1 photo");
+  await act(async () => renderer!.unmount());
+  m.outbox = [];
+  const photoOnly = await shown(row("journal", { concern: true, attachment_ids: ["p"] }, "Journal entry", ""));
+  expect(photoOnly.title).toBe("Health concern");
+  // Said once: the title already says what it is.
+  expect(photoOnly.detail).not.toContain("Health concern");
+  expect(photoOnly.detail).toContain("1 attachment");
 });

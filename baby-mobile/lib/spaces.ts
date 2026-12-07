@@ -123,7 +123,7 @@ export function stampedDraft(state: Pick<DeviceState, "bootstrap">, held: Editor
   return { ...placed, ...(choice ? { shared: choice.shared } : {}), space_id: space, generation: bootstrap!.spaces!.find((one) => one.id === space)?.generation ?? bootstrap!.generation };
 }
 type ChoosingBaby = Pick<Bootstrap, "children" | "spaces" | "personal_space_id"> & Partial<Bootstrap>;
-type ChoosingDraft = Pick<EditorDraft, "kind" | "existing" | "space_id" | "shared" | "child_id">;
+type ChoosingDraft = Pick<EditorDraft, "kind" | "existing" | "space_id" | "shared" | "child_id"> & { data?: Pick<RecordData, "concern"> };
 type SavedRow = { space_id?: string; child_id?: string | null };
 /**
  * The babies an entry can be for, since the API refuses a baby from another space. A saved entry stays where it is, and

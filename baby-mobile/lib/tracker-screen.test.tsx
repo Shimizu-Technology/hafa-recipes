@@ -728,3 +728,27 @@ describe("the extra logs on the timeline", () => {
     expect(label({ ...entry("x", "custom", at, { label: "Shot" }), title: "Hep B" } as never)).toBe("Shot. Hep B");
   });
 });
+
+describe("photos on the timeline (#977)", () => {
+  const at = "2026-11-04T02:30:00.000Z",
+    diaper = (data: BabyRecord["data"]) => optimisticRecord({ id: "d", kind: "diaper", title: "Diaper", body: "", child_id: "baby", occurred_at: at, data }),
+    mount = (element: React.ReactElement) => { let view: ReactTestRenderer; act(() => { view = create(element); }); return view!; },
+    slot = (view: ReactTestRenderer) => view.root.findAll((n) => String(n.type) === "View" && n.props.style?.width === 16),
+    camera = (view: ReactTestRenderer) => view.root.findAll((n) => n.props.name === "camera-outline");
+  it("keeps a diaper's camera slot whether or not it has a photo, so adding one can't rewrap the row", () => {
+    const bare = mount(<TimelineRow record={diaper({ type: "dirty" }) as never} now={now} />),
+      shot = mount(<TimelineRow record={diaper({ type: "dirty", attachment_ids: ["p"] }) as never} now={now} />);
+    expect(slot(bare)).toHaveLength(1);
+    expect(camera(bare)).toHaveLength(0);
+    expect(slot(shot)).toHaveLength(1);
+    expect(camera(shot)).toHaveLength(1);
+    expect(shot.root.findByProps({ accessibilityRole: "button" }).props.accessibilityLabel).toContain("1 photo");
+    // A feed has no photos to show, and no slot for them.
+    expect(slot(mount(<TimelineRow record={optimisticRecord({ id: "f", kind: "sleep", title: "Sleep", body: "", child_id: "baby", occurred_at: at, data: {} }) as never} now={now} />))).toHaveLength(0);
+  });
+  it("counts a photo still waiting to upload", () => {
+    const waiting = mount(<TimelineRow record={diaper({ type: "dirty" }) as never} now={now} waiting={[{ mime_type: "image/jpeg" }]} />);
+    expect(waiting.root.findByProps({ accessibilityRole: "button" }).props.accessibilityLabel).toContain("1 photo");
+    expect(camera(waiting)).toHaveLength(1);
+  });
+});

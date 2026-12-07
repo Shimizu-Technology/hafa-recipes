@@ -93,7 +93,7 @@ async def refresh_access(db, access, generation, space_id=None):
 
 def attachment_visibility(access):
     record = select(BabyRecord.id).where(
-        access.condition(BabyRecord), BabyRecord.space_id == BabyAttachment.space_id,
+        access.condition(BabyRecord, photos=True), BabyRecord.space_id == BabyAttachment.space_id,
         BabyRecord.deleted_at.is_(None),
         BabyRecord.data["attachment_ids"].contains(func.jsonb_build_array(cast(BabyAttachment.id, String))),
     ).exists()
@@ -111,7 +111,7 @@ async def attachment_for(db, access, identifier, *, write=False, deleting=False)
     reference = True
     if row.app_user_id != access.actor:
         reference = await db.scalar(select(BabyRecord.id).where(
-            access.condition(BabyRecord), BabyRecord.space_id == row.space_id,
+            access.condition(BabyRecord, photos=True), BabyRecord.space_id == row.space_id,
             BabyRecord.deleted_at.is_(None),
             BabyRecord.data["attachment_ids"].contains([str(row.id)])).limit(1))
         if reference is None and not deleting:

@@ -624,14 +624,27 @@ describe("health concerns (#977)", () => {
     expect(section).toBeDefined();
     const item = choices().find((n) => n.props.label === "Looks yellow")!;
     expect(item.props.selected).toBe(true);
-    expect(item.props.detail).toContain("1 photo");
+    // A concern's saved items can be photos or files, and only their metadata says which.
+    expect(item.props.detail).toContain("1 attachment");
     // A concern isn't also in the journal she ticks.
     const journal = renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === "Your journal")!;
     expect(journal.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label)).not.toContain("Looks yellow");
     await share();
-    expect(mock.shared[0]).toContain("Looks yellow.</b> Eyes and chest Photos in the app.");
+    expect(mock.shared[0]).toContain("Looks yellow.</b> Eyes and chest. Photos in the app.");
     expect(mock.shared[0]).not.toMatch(/<img|data:image/);
     expect(mock.shared[0]).not.toContain(photo);
+  });
+  it.each([
+    ["with no family flag (spaces unset)", undefined, undefined, true],
+    ["with the flag on and no family", [{ id: "me", kind: "personal", role: "parent", generation: 1 }], "me", true],
+    ["in a family, kept as Just me", [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }], "me", false],
+    ["in a family, shared", [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }], "fam", true],
+  ])("starts a solo parent's concern ticked, and only a Just me one in a family unticked: %s", async (_, spaces, space, ticked) => {
+    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...(spaces ? { personal_space_id: "me", spaces } : {}) };
+    serve([concern("c", "Looks yellow", space as string | undefined)]);
+    await mount();
+    expect(choices().find((n) => n.props.label === "Looks yellow")!.props.selected).toBe(ticked);
+    expect(choices().find((n) => n.props.label === "Looks yellow")!.props.detail.includes("Private")).toBe(!ticked);
   });
   it("leaves a concern she kept to herself unticked, like any private entry", async () => {
     mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };

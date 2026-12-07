@@ -72,7 +72,7 @@ export default function Edit() {
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
-    slot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? "concern" : params.kind ?? "journal"));
+    slot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.kind ?? "journal"));
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -233,7 +233,8 @@ export default function Edit() {
           type === "camera"
             ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
             : await ImagePicker.launchImageLibraryAsync({
-                mediaTypes: ["images", "videos"],
+                // A diaper takes photos only; anything else keeps videos too.
+                mediaTypes: latest.current?.kind === "diaper" ? ["images"] : ["images", "videos"],
                 allowsMultipleSelection: true,
                 quality: 0.8,
                 selectionLimit: 4,
@@ -251,6 +252,16 @@ export default function Edit() {
       }
       if (!b.current()) return;
       change({ files: [...latest.current!.files, ...files] });
+      await b.saveDraft(slot, latest.current!);
+    });
+  }
+  /** A file taken off the draft. One already uploaded goes from what's saved too, or it would come back with the save. */
+  function removeFile(id: string) {
+    void run(async () => {
+      // Private originals stay until device cleanup; another queued revision may still need this file.
+      const file = latest.current!.files.find((held) => held.id === id), uploaded = file && (file.uploaded_id ?? b.state.fileUploads?.[file.id]);
+      change({ files: latest.current!.files.filter((held) => held.id !== id),
+        ...(uploaded ? { data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== uploaded) } } : {}) });
       await b.saveDraft(slot, latest.current!);
     });
   }
@@ -340,8 +351,10 @@ export default function Edit() {
           choice = choiceFor(boot, from),
           data = choice?.just_me ? { ...from.data, just_me: true } : from.data;
         // A timed contraction's end goes by its own action, so what's saved keeps the end this phone has now.
+        // An edit of a diaper always says which photos it keeps, even none, so taking the last one off is said out loud.
+        // A new one leaves an empty list out, so what it sends hashes as it did before photos.
         const diaperData = from.kind === "diaper"
-          ? withDiaperTexture(data, data.texture, data.texture_note)
+          ? { ...withDiaperTexture(data, data.texture, data.texture_note), ...(from.existing ? { attachment_ids: data.attachment_ids ?? [] } : {}) }
           : from.kind === "contraction" ? withTimerEnd(data, records.find((row) => row.id === from.id)) : data;
         return {
           id, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
@@ -593,13 +606,7 @@ export default function Edit() {
       status={[forBaby && babyLabel(forBaby, b.state.bootstrap), choice ? (choice.shared ? "Shared" : "Just me") : visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
-      onRemoveFile={(id) => void run(async () => {
-        // Private originals stay until device cleanup; another queued revision may still need this file.
-        const file = latest.current!.files.find((held) => held.id === id), uploaded = file && (file.uploaded_id ?? b.state.fileUploads?.[file.id]);
-        change({ files: latest.current!.files.filter((held) => held.id !== id),
-          ...(uploaded ? { data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== uploaded) } } : {}) });
-        await b.saveDraft(slot, latest.current!);
-      })}
+      onRemoveFile={removeFile}
       onRemoveSaved={(id) => change({ data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== id) } })}
       onSave={() => void save()} onDiscard={discard}
       details={<>
@@ -943,7 +950,7 @@ export default function Edit() {
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <Button secondary title="Photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
             <Button secondary title="Camera" icon="camera-outline" onPress={() => void choose("camera")} />
-            <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />
+            {draft.kind !== "diaper" && <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />}
           </View>
           {draft.files.map((f) => (
             <Card key={f.id} tone="soft">
@@ -951,20 +958,11 @@ export default function Edit() {
                 <Image source={{ uri: f.uri }} style={{ height: 150, borderRadius: 14 }} accessibilityLabel={f.name} />
               )}
               <Copy>{f.name}</Copy>
-              <Button
-                variant="ghost"
-                title="Remove attachment"
-                onPress={() =>
-                  void run(async () => {
-                    change({ files: latest.current!.files.filter((file) => file.id !== f.id) });
-                    await b.saveDraft(slot, latest.current!);
-                    // Retain private originals until device cleanup; another queued revision may still need this file.
-                  })
-                }
-              />
+              <Button variant="ghost" title="Remove attachment" onPress={() => removeFile(f.id)} />
             </Card>
           ))}
-          {(draft.data.attachment_ids ?? []).map((id, index) => (
+          {/* An uploaded photo is in both lists until the record settles; it's shown once, from the copy on this phone. */}
+          {(draft.data.attachment_ids ?? []).filter((id) => !draft.files.some((f) => (f.uploaded_id ?? b.state.fileUploads?.[f.id]) === id)).map((id, index) => (
             <Button
               key={id}
               variant="ghost"

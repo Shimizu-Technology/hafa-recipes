@@ -17,6 +17,8 @@ CAREGIVER_KINDS = frozenset({
     "feeding", "sleep", "diaper", "routine", "event", "contraction", "kick_session",
     "pumping", "medicine", "temperature", "growth", "milestone", "custom",
 })
+# A caregiver reads a diaper's log but never its photos, which can be intimate or clinical (#977).
+CAREGIVER_PHOTO_KINDS = CAREGIVER_KINDS - {"diaper"}
 
 
 VISIT_PRIVATE_FIELDS = frozenset({"results", "result_status", "follow_up", "paste_origin", "clinician_age", "due_date_snapshot", "doctor", "provider_default", "provider_default_at"})
@@ -36,14 +38,21 @@ def caregiver_visit(row, access):
             and medical_visit(row.data or {}) and access.grant(row).role == "caregiver")
 
 
+def caregiver_diaper(row, access):
+    return (getattr(access, "enabled", False) and getattr(row, "kind", None) == "diaper"
+            and access.grant(row).role == "caregiver")
+
+
 def visit_response(row, result, access):
     if caregiver_visit(row, access):
         result = {**result, "body": "", "data": {key: value for key, value in result["data"].items() if key not in VISIT_PRIVATE_FIELDS}}
+    if caregiver_diaper(row, access) and isinstance(result.get("data"), dict):
+        result = {**result, "data": {key: value for key, value in result["data"].items() if key != "attachment_ids"}}
     return result
 
 
 def visit_for_reader(row, access):
-    if not caregiver_visit(row, access):
+    if not (caregiver_visit(row, access) or caregiver_diaper(row, access)):
         return row
     return SimpleNamespace(**{**row.__dict__, **visit_response(row, {"body": row.body, "data": row.data}, access)})
 
@@ -101,14 +110,15 @@ class BabyAccess:
         if generation != expected:
             raise HTTPException(409, "Baby data changed; refresh before saving")
 
-    def condition(self, model):
+    def condition(self, model, *, photos=False):
+        """Rows this reader may see. With `photos`, only the records whose attachments it may open."""
         if not self.enabled:
             return and_(model.app_user_id == self.actor, model.generation == self.member.generation)
         conditions = []
         for grant in self.spaces:
             condition = and_(model.space_id == grant.id, model.generation == grant.generation)
             if grant.role == "caregiver" and hasattr(model, "kind"):
-                condition = and_(condition, model.kind.in_(CAREGIVER_KINDS))
+                condition = and_(condition, model.kind.in_(CAREGIVER_PHOTO_KINDS if photos else CAREGIVER_KINDS))
             if grant.role == "caregiver" and model in (BabyImport, BabyShareCapture):
                 condition = and_(condition, model.app_user_id == self.actor)
             conditions.append(condition)

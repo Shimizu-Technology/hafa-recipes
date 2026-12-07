@@ -1218,6 +1218,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     no_event_link_from_legacy(client, body.data)
     if access.enabled and access.target.role == "caregiver" and body.kind not in CAREGIVER_KINDS:
         raise HTTPException(403, "This role cannot save this kind of item")
+    if access.enabled and access.target.role == "caregiver" and body.kind == "diaper" and body.data.get("attachment_ids"):
+        raise HTTPException(403, "Only a parent can add photos to a diaper")
     member = access.member
     if body.kind == "source" and body.data.get("relevance") is not None:
         body.data["relevance"] = user_timing(body.data["relevance"])
@@ -1304,7 +1306,7 @@ async def patch_record(
             **values["data"],
             "actions": retimed(values["data"]["actions"], body.occurred_at.isoformat()),
         }
-    from app.domains.baby.access import VISIT_PRIVATE_FIELDS, caregiver_visit
+    from app.domains.baby.access import VISIT_PRIVATE_FIELDS, caregiver_diaper, caregiver_visit
 
     if row.kind in ("event", "journal") and isinstance(body.data, dict) and "paste_origin" in body.data and body.data["paste_origin"] != row.data.get("paste_origin") and row.app_user_id != access.actor:
         raise HTTPException(403, "Only the person who added the original words can remove or change them")
@@ -1314,6 +1316,11 @@ async def patch_record(
         values["body"] = row.body
         values["data"] = {key: value for key, value in values["data"].items() if key not in VISIT_PRIVATE_FIELDS}
         values["data"].update({key: value for key, value in row.data.items() if key in VISIT_PRIVATE_FIELDS})
+    if caregiver_diaper(row, access):
+        # Photos a caregiver can't see stay as the parents left them, whatever the edit sent.
+        values["data"] = {key: value for key, value in values["data"].items() if key != "attachment_ids"}
+        if row.data.get("attachment_ids"):
+            values["data"]["attachment_ids"] = deepcopy(row.data["attachment_ids"])
     if row.kind == "event":
         stamp_provider_default(values["data"], row.data)
         from app.domains.baby.access import medical_visit
@@ -1330,7 +1337,10 @@ async def patch_record(
         if row.child_id not in await readable_journal_children(db, [row], access):
             valid.child_id = None
     valid.child_id = await personal_child_link(db, access, valid.child_id, row.kind, valid.data.get("attachment_ids", []))
-    await validate_relations(db, access, generation, valid.child_id, valid.data,
+    # The parents' photos a caregiver keeps unseen were checked when a parent saved them, and aren't theirs to open.
+    checked = ({key: value for key, value in valid.data.items() if key != "attachment_ids"}
+               if caregiver_diaper(row, access) else valid.data)
+    await validate_relations(db, access, generation, valid.child_id, checked,
                              record_id=row.id, kind=row.kind)
     if row.kind == "event":
         await check_series_cap(db, access, generation, valid.data, record_id=row.id)
