@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { View } from "react-native";
+import { View, useWindowDimensions } from "react-native";
 import { methodWords } from "../lib/care-format";
 import { changeWeightUnit, type LogForm } from "../lib/more-logs";
 import { Chips, Field } from "@/components/ui";
@@ -9,7 +9,9 @@ export const sideWords = { left: "Left", right: "Right", both: "Both" } as const
 /** The fields for one kind of log. It holds what she has typed; the panel and the editor each decide what to do with it. */
 export function LogFields({ id, start, autoFocus, onChange }: { id: string; start: LogForm; autoFocus?: boolean; onChange?: (form: LogForm) => void }) {
   // Follows `start` until she changes something.
-  const [typed, setTyped] = useState<LogForm | null>(null), form = typed ?? start,
+  const [typed, setTyped] = useState<LogForm | null>(null), form = typed ?? start, { fontScale } = useWindowDimensions(),
+    // Side by side until the text is large, then one under the other, as on the birth screen and in Settings.
+    pair = { flexDirection: fontScale >= 1.3 ? "column" as const : "row" as const, gap: 8 }, half = { flex: 1, flexBasis: "auto" as const },
     set = (change: Partial<LogForm>) => { const next = { ...form, ...change }; setTyped(next); onChange?.(next); },
     unit = (value: string, options: [string, string][], change: (one: string) => void, label: string) =>
     <Chips label={label} value={value} onChange={change} options={options.map(([id, word]) => ({ value: id, label: word }))} />;
@@ -40,9 +42,9 @@ export function LogFields({ id, start, autoFocus, onChange }: { id: string; star
     <View style={{ flex: 1 }}><Field numeric label="Bottom number" value={form.bottom} onChange={(bottom) => set({ bottom })} /></View>
   </View>;
   return <>
-    {form.weightUnit === "lb" ? <View style={{ flexDirection: "row", gap: 8 }}>
-      <View style={{ flex: 1 }}><Field numeric label="Pounds" value={form.lb} onChange={(lb) => set({ lb })} /></View>
-      <View style={{ flex: 1 }}><Field numeric label="Ounces" value={form.oz} onChange={(oz) => set({ oz })} /></View>
+    {form.weightUnit === "lb" ? <View style={pair}>
+      <View style={half}><Field numeric label="Pounds" value={form.lb} onChange={(lb) => set({ lb })} /></View>
+      <View style={half}><Field numeric label="Ounces" value={form.oz} onChange={(oz) => set({ oz })} /></View>
     </View> : <Field numeric label="Weight in kg" value={form.kg} onChange={(kg) => set({ kg })} />}
     {unit(form.weightUnit, [["lb", "lb & oz"], ["kg", "kg"]], (next) => set(changeWeightUnit(form, next as LogForm["weightUnit"])), "Weight unit")}
     <Field numeric label={`Length in ${form.lengthUnit}`} value={form.length} onChange={(length) => set({ length })} />

@@ -12,7 +12,7 @@ it("asks for one visit's records by its id, and never lists private journal entr
   const pages: Record<string, unknown>[] = [],
     read = vi.fn(async (filters: Record<string, unknown>) => { pages.push(filters); return { items: [], total: 0, has_more: false }; });
   for (const { filters } of visitReads("visit", true)) await read({ ...filters });
-  expect(pages).toEqual([{ kinds: ["question", "journal"], event_id: "visit" }, { kind: "question" }]);
+  expect(pages).toEqual([{ kinds: ["question", "journal", "growth"], event_id: "visit" }, { kind: "question" }]);
   expect(visitReads("visit", false).map((item) => item.filters)).toEqual([{ kinds: ["question"], event_id: "visit" }]);
   expect(pages.some((filters) => filters.kind === "journal" && !filters.event_id)).toBe(false);
 });
@@ -25,6 +25,7 @@ it("reaches records older than any fixed number of pages", async () => {
 it("tells what each read is the whole of", () => {
   const [linked, questions] = visitReads("visit", true);
   expect(linked.belongs(row(1, { event_id: "visit" }, "journal"))).toBe(true);
+  expect(linked.belongs(row(6, { event_id: "visit" }, "growth"))).toBe(true);
   expect(linked.belongs(row(2, {}, "journal"))).toBe(false);
   expect(linked.belongs(row(3, { event_id: "visit" }, "event"))).toBe(false);
   expect(questions.belongs(row(4, {}))).toBe(true);

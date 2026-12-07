@@ -73,6 +73,10 @@ async def test_event_links_require_same_space_and_event_kind(baby_api, family, m
     result = await c.post("/api/v1/baby/records", headers=records.headers(family),
                           json=shared.payload("journal", data={"event_id": question["id"]}))
     assert result.status_code == 422
+    # Measurements taken at a visit follow the same rule: a family baby's can't sit on a personal visit (#978).
+    result = await c.post("/api/v1/baby/records", headers=records.headers(family),
+                          json=shared.payload("growth", data={"weight": 11.5, "weight_unit": "lb", "event_id": event["id"]}))
+    assert result.status_code == 422
 
 
 async def test_queued_routines_and_events_retarget_but_private_sources_do_not(baby_api, family, monkeypatch):
