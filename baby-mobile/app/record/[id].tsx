@@ -16,7 +16,7 @@ import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { moreKinds } from "../../lib/more-logs";
 import { datedOnly } from "../../lib/well-visits";
 import { keyDate, recordDay } from "@/lib/tracker";
-import { inheritedFiles, mutationRecordId, replaceRecord } from "@/lib/outbox";
+import { mutationRecordId, replaceRecord } from "@/lib/outbox";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { Button, Card, Chips, Choice, Copy, Grouped, Loading, Notice, Row, Screen, Section, useToast } from "@/components/ui";
 import { RecordRow } from "@/components/record-row";
@@ -29,12 +29,12 @@ import { RelatedRows } from "../../components/related-rows";
 import { ShareToggle } from "@/components/share-toggle";
 import { duplicateHint, duplicateOf, loggedByName } from "../../lib/logged-by";
 import { SourceRecovery } from "@/components/source-recovery";
-import { babyLabel, isCaregiver } from "../../lib/spaces";
+import { addsDiaperPhotos, babyLabel, isCaregiver } from "../../lib/spaces";
 import { ApiError } from "../../lib/api";
 import { useOpenJournal } from "../../lib/use-open-journal";
 import { DeleteQuestions, RecordMenu } from "../../components/record-menu";
 import { AskButton } from "../../components/detail-chrome";
-import { concernLabel, isConcern, photoCount } from "../../lib/concerns";
+import { concernLabel, isConcern, photoCount, waitingFiles } from "../../lib/concerns";
 export default function RecordDetail() {
   const { id } = useLocalSearchParams<{ id: string }>(),
     b = useBaby(),
@@ -172,9 +172,8 @@ export default function RecordDetail() {
     clock = isCare(record.kind) || record.kind === "contraction" || record.kind === "kick_session" || moreKinds.includes(record.kind) ? b.state.bootstrap?.profile.timezone : undefined,
     dateOnly = datedOnly(record),
     summary = moreKinds.includes(record.kind) ? careSummary(record.kind, data, record.occurred_at) : "",
-    localFiles = inheritedFiles(b.state, record.id).filter(
-      (file) => !file.uploaded_id || !data.attachment_ids?.includes(file.uploaded_id)
-    ),
+    // From the latest queued save, so a photo added and then taken off again offline isn't shown or counted.
+    localFiles = waitingFiles(b.state, record),
     heading = data.label ?? (isConcern(record) ? concernLabel : kindName[record.kind]);
   return (
     <Screen
@@ -240,7 +239,7 @@ export default function RecordDetail() {
         </Card>
       )}
       {/* After the log, never in its way: a photo to show the doctor goes on from here or from Edit. */}
-      {record.kind === "diaper" && !record.cache_partial && <Button secondary icon="camera-outline" title={photoCount(record, localFiles) ? "Add or remove photos" : "Add a photo"}
+      {record.kind === "diaper" && !record.cache_partial && addsDiaperPhotos(b.state.bootstrap, record.space_id) && <Button secondary icon="camera-outline" title={photoCount(record, localFiles) ? "Add or remove photos" : "Add a photo"}
         onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })} />}
       {record.kind === "contraction" && (() => {
         const now = new Date(),

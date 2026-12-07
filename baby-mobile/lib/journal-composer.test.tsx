@@ -1,6 +1,6 @@
 import React from "react";
 import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type EditorDraft } from "./models";
 const scope = vi.hoisted(() => ({
   account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(),
@@ -491,4 +491,63 @@ it("#977: taking off a diaper photo that already uploaded takes its upload off w
   const saved = account.state.outbox.at(-1);
   expect(saved.files).toEqual([]);
   expect(saved.record.data.attachment_ids).toEqual(["kept"]);
+});
+describe("#977 round 1: a concern's draft follows its baby", () => {
+  const twins = [{ id: "a", name: "Ana", revision: 1 }, { id: "b", name: "Bea", revision: 1 }];
+  async function choose(id: string) {
+    const details = renderer!.root.findAll((node) => (String(node.type) === "Pressable" || String(node.type) === "PressTarget") && /Details$/.test(node.props.accessibilityLabel ?? ""))[0];
+    await act(async () => details.props.onPress());
+    const who = renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Who is this for?")[0];
+    await act(async () => who.props.onChange(id));
+  }
+  it("moves to the chosen baby's slot, so what she wrote is kept with that baby", async () => {
+    const account = setup([], {}, twins);
+    scope.params = { kind: "journal", concern: "1", child: "a" };
+    await open();
+    await type("What you noticed", "Bea has a rash");
+    await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+    await choose("b");
+    await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+    expect(account.state.drafts["new:concern:a"]).toBeUndefined();
+    expect(account.state.drafts["new:concern:b"]).toMatchObject({ title: "Bea has a rash", child_id: "b", data: { concern: true } });
+    // And it saves from there, for that baby, leaving nothing behind.
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    expect(account.state.outbox.at(-1).record).toMatchObject({ title: "Bea has a rash", child_id: "b" });
+    expect(Object.keys(account.state.drafts).filter((key) => key.startsWith("new:concern"))).toEqual([]);
+  });
+  it("never overwrites the other baby's unfinished concern", async () => {
+    const theirs: EditorDraft = { id: "held", kind: "journal", title: "Bea's cough", body: "", child_id: "b", occurred_at: "2026-11-04T09:52:00.000Z", data: { concern: true }, files: [] };
+    const account = setup([], { "new:concern:b": theirs }, twins);
+    scope.params = { kind: "journal", concern: "1", child: "a" };
+    await open();
+    await type("What you noticed", "Ana looks yellow");
+    await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+    await choose("b");
+    await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+    expect(account.state.drafts["new:concern:b"]).toMatchObject({ id: "held", title: "Bea's cough" });
+    expect(account.state.drafts["new:concern:a"]).toMatchObject({ title: "Ana looks yellow", child_id: "a" });
+    expect(JSON.stringify(renderer!.toJSON())).toContain("already has an unfinished health concern");
+  });
+});
+it("#977 round 1: offers a caregiver no diaper photo controls, in a family's diaper they can still edit", async () => {
+  const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+  const photos = () => renderer!.root.findAll((node) => String(node.type) === "Section" && node.props.title === "Photos");
+  const caregiving = (account: any) => { account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+    { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] }; };
+  const kid = { id: "baby", name: "Mia", revision: 1, space_id: "fam" } as never;
+  caregiving(setup([], {}, [kid]));
+  scope.params = { kind: "diaper" };
+  await open();
+  expect(button("Add a label or note")).toBeDefined();
+  expect(button("Add a photo, label or note")).toBeUndefined();
+  await act(async () => button("Add a label or note").props.onPress());
+  expect(photos()).toHaveLength(0);
+  await act(async () => renderer!.unmount());
+  const diaper = entry({ id: "d", kind: "diaper", title: "Diaper", body: "", child_id: "baby", space_id: "fam", data: { type: "dirty" } } as Partial<BabyRecord>);
+  caregiving(setup([diaper], {}, [kid]));
+  scope.params = { id: "d", kind: "diaper" };
+  await open();
+  expect(photos()).toHaveLength(0);
+  expect(renderer!.root.findAll((node) => String(node.type) === "Button" && ["Photos", "Camera", "Files"].includes(node.props.title))).toHaveLength(0);
 });

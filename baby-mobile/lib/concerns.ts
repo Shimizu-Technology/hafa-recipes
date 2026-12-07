@@ -1,4 +1,4 @@
-import type { BabyRecord, DeviceState, LocalFile } from "./models";
+import type { BabyRecord, DeviceState, LocalFile, Mutation } from "./models";
 
 /**
  * A health concern is a journal entry marked `concern` (#977): what she noticed about the baby, with photos for the doctor.
@@ -9,14 +9,17 @@ export const isConcern = (row: Pick<BabyRecord, "kind" | "data">) => row.kind ==
 /** The entries a parent adds photos to for the doctor. Other rows say nothing about their files. */
 export const holdsPhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "diaper" || isConcern(row);
 
-type Held = Pick<LocalFile, "id" | "mime_type" | "uploaded_id">;
-/** This phone's copies of files queued for a record and not yet on the row it has, so one waiting to upload still counts. */
-export function waitingFiles(state: Pick<DeviceState, "outbox" | "fileUploads"> | undefined, row: Pick<BabyRecord, "id" | "data">): Held[] {
+/**
+ * This phone's copies of files queued for a record and not yet on the row it has, so one waiting to upload still counts.
+ * Only the latest queued save says what it keeps: each edit carries forward the files it didn't take off, so a photo an
+ * earlier save added and a later one removed isn't waiting any more.
+ */
+export function waitingFiles(state: Pick<DeviceState, "outbox" | "fileUploads"> | undefined, row: Pick<BabyRecord, "id" | "data">): LocalFile[] {
   if (!state?.outbox) return [];
   const saved = new Set(row.data.attachment_ids ?? []),
-    files = state.outbox.flatMap((m) => (m.type === "save" && m.record.id === row.id ? m.files : []));
-  return [...new Map(files.map((file) => [file.id, file])).values()]
-    .filter((file) => { const id = file.uploaded_id ?? state.fileUploads?.[file.id]; return !id || !saved.has(id); });
+    last = [...state.outbox].reverse().find((m): m is Extract<Mutation, { type: "save" }> => m.type === "save" && m.record.id === row.id);
+  return [...new Map((last?.files ?? []).map((file) => [file.id, { ...file, uploaded_id: file.uploaded_id ?? state.fileUploads?.[file.id] }])).values()]
+    .filter((file) => !file.uploaded_id || !saved.has(file.uploaded_id));
 }
 
 /**
@@ -40,5 +43,12 @@ export function photoWords(row: Pick<BabyRecord, "kind" | "data">, waiting: read
   const { photos, files, attachments } = attachmentTally(row, waiting);
   return [counted(photos, "photo"), counted(files, "file"), counted(attachments, "attachment")].filter(Boolean).join(" · ");
 }
-/** What the doctor summary says in place of a photo. No image ever goes on the page. */
-export const photosInApp = "Photos in the app.";
+/**
+ * What the doctor summary says in place of what's attached. No image ever goes on the page. "Photos" only when every one
+ * is known to be an image, by the same rule as the counts; a concern's saved items could be a PDF, so they're attachments.
+ */
+export function inAppWords(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
+  const { photos, files, attachments } = attachmentTally(row, waiting);
+  if (!photos && !files && !attachments) return "";
+  return files || attachments ? "Attachments in the app." : "Photos in the app.";
+}

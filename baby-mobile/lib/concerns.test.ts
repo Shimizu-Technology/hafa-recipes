@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, type BabyRecord, type LocalFile, type Mutation } from "./models";
-import { photoCount, photoWords, waitingFiles } from "./concerns";
+import { inAppWords, photoCount, photoWords, waitingFiles } from "./concerns";
 
 const row = (kind: BabyRecord["kind"], data: BabyRecord["data"]) => ({ id: "r", kind, data });
 const image = (id: string, uploaded_id?: string): LocalFile => ({ id, uri: `file:///${id}`, name: `${id}.jpg`, mime_type: "image/jpeg", ...(uploaded_id ? { uploaded_id } : {}) });
@@ -32,5 +32,31 @@ describe("photo words (#977)", () => {
     expect(waitingFiles(landed, row("diaper", { type: "dirty", attachment_ids: ["up1"] }))).toHaveLength(0);
     expect(waitingFiles({ ...emptyState(), outbox: [save([image("f1")])], fileUploads: { f1: "up1" } }, row("diaper", { type: "dirty", attachment_ids: ["up1"] }))).toHaveLength(0);
     expect(waitingFiles(undefined, row("diaper", { type: "dirty" }))).toEqual([]);
+  });
+});
+
+describe("from the latest queued save (#977)", () => {
+  const record = { id: "r", kind: "diaper" as const, title: "Diaper", body: "", child_id: "baby", occurred_at: "2026-11-04T00:00:00.000Z", data: { type: "dirty" as const } };
+  const save = (id: string, files: LocalFile[]): Mutation => ({ id, generation: 1, type: "save", files, record });
+  it("stops counting a photo added offline and taken off in a later saved edit", () => {
+    const added = { ...emptyState(), outbox: [save("m1", [image("f1")])] };
+    expect(photoWords(row("diaper", { type: "dirty" }), waitingFiles(added, row("diaper", { type: "dirty" })))).toBe("1 photo");
+    const removed = { ...emptyState(), outbox: [save("m1", [image("f1")]), save("m2", [])] };
+    expect(waitingFiles(removed, row("diaper", { type: "dirty" }))).toEqual([]);
+    expect(photoWords(row("diaper", { type: "dirty" }), waitingFiles(removed, row("diaper", { type: "dirty" })))).toBe("");
+    // A later edit that kept it still carries it, and it's counted once.
+    const kept = { ...emptyState(), outbox: [save("m1", [image("f1")]), save("m2", [image("f1")])] };
+    expect(waitingFiles(kept, row("diaper", { type: "dirty" }))).toHaveLength(1);
+  });
+});
+
+describe("what the doctor summary says in place of files (#977)", () => {
+  it("says Photos only when every one is a known image, and Attachments otherwise", () => {
+    expect(inAppWords(row("diaper", { type: "dirty", attachment_ids: ["a"] }))).toBe("Photos in the app.");
+    expect(inAppWords(row("journal", { concern: true }), [image("x")])).toBe("Photos in the app.");
+    expect(inAppWords(row("journal", { concern: true }), [pdf("z")])).toBe("Attachments in the app.");
+    expect(inAppWords(row("journal", { concern: true }), [image("x"), pdf("z")])).toBe("Attachments in the app.");
+    expect(inAppWords(row("journal", { concern: true, attachment_ids: ["a"] }))).toBe("Attachments in the app.");
+    expect(inAppWords(row("journal", { concern: true }))).toBe("");
   });
 });

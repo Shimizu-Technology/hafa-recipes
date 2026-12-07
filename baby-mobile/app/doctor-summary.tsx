@@ -204,7 +204,7 @@ export default function DoctorSummary() {
         {rows.questions.length ? list(rows.questions, (row) => [row.child_id ? `For ${children.find((one) => one.id === row.child_id)?.name ?? "baby"}` : "General", params.visit && row.data.event_id !== params.visit && (row.data.event_id ? "Another visit" : "No visit"), summaryWords(row).detail].filter(Boolean).join(" · "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">No questions saved yet.</Copy>}
       </Section>
       {rows.concerns.length > 0 && <Section title="Health concerns">
-        <Copy kind="small" tone="muted">Listed as words and dates. Photos stay in the app.</Copy>
+        <Copy kind="small" tone="muted">Listed as words and dates. Photos and files stay in the app.</Copy>
         {list(rows.concerns, (row) => [when(row), privateRow(row) ? "Private" : "", photoWords(row), summaryWords(row).detail].filter(Boolean).join(". "), concernTitle)}
       </Section>}
       {rows.logNotes.length > 0 && <Section title="Notes on your logs">

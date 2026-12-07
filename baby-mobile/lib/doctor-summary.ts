@@ -11,7 +11,7 @@ import { addDays, clockIn, dayRange, keyDate, recordDay } from "./tracker";
 import { moreKinds, trackerFor } from "./trackers";
 import { noTitle } from "./journal-title";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
-import { concernLabel, holdsPhotos, isConcern, photoCount, photosInApp } from "./concerns";
+import { concernLabel, holdsPhotos, inAppWords, isConcern, photoCount } from "./concerns";
 
 /** A page holds a month of daily rows and still has room for the rest. */
 export const summaryMaxDays = 31;
@@ -225,7 +225,7 @@ function noteLine(row: BabyRecord, timezone: string, letters: number, prepared: 
  */
 function photosLine(row: BabyRecord, before: string) {
   if (!holdsPhotos(row) || !photoCount(row)) return "";
-  return `${before && !/[.!?…]$/.test(before.trim()) ? "." : ""} ${photosInApp}`;
+  return `${before && !/[.!?…]$/.test(before.trim()) ? "." : ""} ${inAppWords(row)}`;
 }
 /** What a concern goes by: what she noticed, or else its kind. */
 export const concernTitle = (row: Pick<BabyRecord, "title" | "body">) => {

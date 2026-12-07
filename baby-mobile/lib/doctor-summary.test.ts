@@ -432,9 +432,9 @@ describe("health concerns and photos (#977)", () => {
   it("lists each concern as a dated line of text, says where its photos are, and carries no image", () => {
     const html = summaryHtml(page({ concerns: [yellow, rash, photoOnly], notes: [poo] }));
     expect(html).toContain("<h2>Health concerns</h2>");
-    expect(html).toContain("<li><b>Tue, Nov 3, 3:30 PM, Looks yellow.</b> Eyes and chest. Photos in the app.</li>");
+    expect(html).toContain("<li><b>Tue, Nov 3, 3:30 PM, Looks yellow.</b> Eyes and chest. Attachments in the app.</li>");
     expect(html).toContain("<li><b>Wed, Nov 4, 11:00 AM, Health concern.</b> Small red dots on her cheek</li>");
-    expect(html).toContain("<li><b>Wed, Nov 4, 12:00 PM, Health concern.</b> Photos in the app.</li>");
+    expect(html).toContain("<li><b>Wed, Nov 4, 12:00 PM, Health concern.</b> Attachments in the app.</li>");
     expect(html).toMatch(/Diaper \(colour: yellow\)\.<\/b> Photos in the app\./);
     expect(html).not.toMatch(/<img|data:image|background-image|url\(|https?:\/\/(?!www\.cdc)/i);
     expect(html).not.toContain(photo);
@@ -455,11 +455,19 @@ describe("health concerns and photos (#977)", () => {
     const told = row("ci", "journal", "2026-11-03T05:30:00.000Z", "Check the colour twice a day", { title: "Jaundice", data: { concern: true, provenance: "clinician_instruction", attachment_ids: [photo] } }),
       stops = row("cs", "journal", "2026-11-03T06:30:00.000Z", "Is it worse?", { title: "Rash", data: { concern: true, attachment_ids: [photo] } }),
       html = summaryHtml(page({ concerns: [told, stops] }));
-    expect(html).toContain("Check the colour twice a day <i>Clinician instruction, labelled by the parent.</i> Photos in the app.</li>");
-    expect(html).toContain("Is it worse? Photos in the app.</li>");
+    expect(html).toContain("Check the colour twice a day <i>Clinician instruction, labelled by the parent.</i> Attachments in the app.</li>");
+    expect(html).toContain("Is it worse? Attachments in the app.</li>");
   });
   it("names photos only for a diaper or a concern, as the screen does", () => {
     const pictured = row("jp", "journal", "2026-11-03T06:00:00.000Z", "Park day", { data: { attachment_ids: [photo] } });
-    expect(summaryHtml(page({ notes: [pictured] }))).not.toContain("Photos in the app");
+    expect(summaryHtml(page({ notes: [pictured] }))).not.toMatch(/(Photos|Attachments) in the app/);
+  });
+  it("says Photos only for what's known to be images, and Attachments when a concern's items could be anything (#977)", () => {
+    // A diaper takes photos only. A concern's saved items could be a PDF, which isn't a photo, so the page doesn't say so.
+    expect(summaryHtml(page({ notes: [poo] }))).toContain("Photos in the app.");
+    const onlyPdf = row("cp", "journal", "2026-11-03T07:30:00.000Z", "Lab letter", { title: "Bilirubin", data: { concern: true, attachment_ids: [photo] } });
+    const html = summaryHtml(page({ concerns: [onlyPdf] }));
+    expect(html).toContain("Lab letter. Attachments in the app.</li>");
+    expect(html).not.toContain("Photos in the app");
   });
 });

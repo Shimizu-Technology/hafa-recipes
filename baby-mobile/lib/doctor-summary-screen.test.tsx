@@ -630,7 +630,7 @@ describe("health concerns (#977)", () => {
     const journal = renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === "Your journal")!;
     expect(journal.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label)).not.toContain("Looks yellow");
     await share();
-    expect(mock.shared[0]).toContain("Looks yellow.</b> Eyes and chest. Photos in the app.");
+    expect(mock.shared[0]).toContain("Looks yellow.</b> Eyes and chest. Attachments in the app.");
     expect(mock.shared[0]).not.toMatch(/<img|data:image/);
     expect(mock.shared[0]).not.toContain(photo);
   });

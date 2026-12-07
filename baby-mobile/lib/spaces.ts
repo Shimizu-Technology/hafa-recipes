@@ -168,6 +168,12 @@ export function visibilityWord(row: { kind: Kind; space_id?: string }, bootstrap
   if ((row.kind !== "journal" && row.kind !== "question") || families[0]?.role !== "parent") return "";
   return families.some((space) => space.id === row.space_id) ? "Shared" : "Private";
 }
+/**
+ * Whether a diaper in this space can take photos from this account. They're for a family's parents (#977): the API gives a
+ * caregiver the log without them and refuses a caregiver's upload, so a caregiver is never offered one. Her own space can.
+ */
+export const addsDiaperPhotos = (bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, space?: string | null) =>
+  familySpaces(bootstrap).find((one) => one.id === space)?.role !== "caregiver";
 /** Helping in a family, not running it. The API refuses them the rest: this is so she's never offered what it'd refuse. */
 export const isCaregiver = (bootstrap?: Pick<Bootstrap, "spaces"> | null) => familySpaces(bootstrap)[0]?.role === "caregiver";
 export const canAddBaby = (bootstrap?: Pick<Bootstrap, "spaces"> | null) => !isCaregiver(bootstrap);

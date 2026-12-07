@@ -1054,3 +1054,17 @@ it("#977: a diaper's photo button counts one still waiting to upload, and a conc
   expect(JSON.stringify(renderer!.toJSON())).toContain("Health concern");
   expect(JSON.stringify(renderer!.toJSON())).not.toContain("Journal entry");
 });
+it("#977 round 1: never offers a caregiver a diaper photo, and a parent still gets the button", async () => {
+  const diaper = { ...row("poo", "feeding"), kind: "diaper" as const, title: "Diaper", body: "", child_id: null, space_id: "fam", data: { type: "dirty" as const } };
+  const button = (title: string) => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).find((n) => n.props.accessibilityLabel === title);
+  for (const [role, offered] of [["caregiver", false], ["parent", true]] as const) {
+    mock.baby.records = [diaper];
+    mock.baby.state = { ...mock.baby.state, records: [diaper], outbox: [], bootstrap: { ...mock.baby.state.bootstrap, personal_space_id: "me",
+      spaces: [{ id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role, generation: 1 }] } };
+    mock.params = { id: "poo" };
+    await mount(<RecordDetail />);
+    expect(!!button("Add a photo"), role).toBe(offered);
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+  }
+});
