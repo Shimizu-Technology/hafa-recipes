@@ -451,11 +451,14 @@ describe("a contraction another phone deleted (no change-fetching, #979)", () =>
     expect(account.state.records.map((r) => r.id).sort()).toEqual(["kept", "newer", "queued"]);
   });
   it("is left alone by an answer that isn't complete (it is still taken in), or when the API fetches changes itself", async () => {
-    // One page was read and the API says there are more: the answer is merged, and what it doesn't list isn't concluded gone.
-    const account = setup(async () => Response.json({ items: [contraction("kept"), contraction("fresh")], total: 3, has_more: true, server_now: "2026-12-08T01:00:00Z" }));
+    // One full page was read (100 distinct rows) and the API says there are more: the read stops there, the answer is merged, and what it doesn't list isn't concluded gone.
+    let requests = 0;
+    const full = Array.from({ length: 100 }, (_, k) => contraction(`r${k}`)), account = setup(async () => { requests += 1; return Response.json({ items: full, total: 150, has_more: true, server_now: "2026-12-08T01:00:00Z" }); });
     account.state.records = [contraction("kept"), contraction("deleted-elsewhere")];
     await act(async () => { renderer = TestRenderer.create(React.createElement(function One() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 1 }); return null; })); });
-    expect(account.state.records.map((r) => r.id).sort()).toEqual(["deleted-elsewhere", "fresh", "kept"]);
+    expect(requests).toBe(1);
+    expect(account.state.records).toHaveLength(102);
+    expect(account.state.records.map((r) => r.id)).toContain("deleted-elsewhere");
     await act(async () => renderer?.unmount()); renderer = undefined;
     const live = await read(answer([contraction("kept")]), (account) => { account.state.bootstrap = { ...account.state.bootstrap!, spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }] as never, personal_space_id: "p" }; });
     expect(live.state.records.map((r) => r.id)).toContain("deleted-elsewhere");

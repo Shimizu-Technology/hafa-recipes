@@ -4,7 +4,7 @@ import { router, usePathname } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { ownContractions } from "../lib/contractions";
 import { laborView } from "../lib/labor";
-import { midPass, useLaborWatcher, type Watched } from "../lib/labor-alert";
+import { midPass, passOf, useLaborWatcher, type Watched } from "../lib/labor-alert";
 import { alertEffects } from "../lib/labor-alert-effects";
 import { activeRule, alertNotice, alertOver } from "../lib/labor-rule";
 import { familySpaces } from "../lib/spaces";
@@ -41,7 +41,7 @@ export function LaborAlertWatcher() {
     clock = useWatcherClock(children.length > 0 || Object.entries(alerts).some(([id, alert]) => !alert.retracted || !unborn.has(id))), now = new Date(Math.max(clock.getTime(), Date.now())),
     today = profileToday(clock, timeZone), records = b.records;
   const watched: Watched[] = children.map((child) => ({
-    id: child.id, midPass: midPass(b.state, child.id), rows: ownContractions(records, child.id),
+    id: child.id, pass: passOf(b.state, child.id) ?? undefined, rows: ownContractions(records, child.id),
     rule: activeRule(child, child.due_date ? pregnancyProgress(child.due_date, today)?.week : undefined),
     // Without the family's members (a call this runs without), a solo parent in a family whose expecting parent isn't confirmed reads
     // "neutral" here, where the timer, which has them, says "your". Never "your" on her partner's phone, which is the case that matters.

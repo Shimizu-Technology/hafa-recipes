@@ -178,7 +178,7 @@ function chain(list: readonly Cluster[], from: number) {
  * counted, and one with no end counts for spacing but not length. Not met when the anchor began over 2 hours ago (that
  * session is over). It is worked out from the saved contractions, the rule and whose phone this is, so it can be late but not early.
  */
-function windowMet(list: readonly Cluster[], from: number, rule: LaborRule) {
+function windowMet(list: readonly Cluster[], from: number, rule: LaborRule, now?: number): { at: string; anchorId: string; session: Cluster[] } | null {
   const session = chain(list, from), head = session[0], hour = 60 * 60_000,
     apart = (rule.apart_min * 60_000 * (100 + spacingTolerancePercent)) / 100;
   // THE CONSERVATIVE PRINCIPLE: a cluster is several saves of one contraction, and which one was really the contraction isn't known, so each
@@ -188,6 +188,11 @@ function windowMet(list: readonly Cluster[], from: number, rule: LaborRule) {
   const widest = head.earliest - rule.hours * hour, narrowest = head.latest - rule.hours * hour, within = (from: number, ok: (cluster: Cluster) => boolean) => { let end = from; while (end < session.length && ok(session[end])) end++; return session.slice(0, end); },
     wide = within(0, (cluster) => cluster.latest >= widest), narrow = within(0, (cluster) => cluster.earliest >= narrowest && cluster.latest >= widest);
   if (narrow.length < 2) return null;
+  // A save of the newest contraction that was never stopped may be the real one: then the newest stopped one is the one before it, and the hour anchored there has to pass too (its session as well).
+  if (head.saves.some((save) => save.end === undefined)) {
+    const next = list.findIndex((cluster, index) => index > from && cluster.row.data.end_at);
+    if (next < 0 || (now !== undefined && now - list[next].earliest > sessionGap) || !windowMet(list, next, rule, now)) return null;
+  }
   // Span: the oldest sure one began no more than 1.1 * A after the widest window opened, where its LAST save is the one measured.
   if (narrow[narrow.length - 1].latest - widest > apart) return null;
   // No hole, anywhere in the widest window: from the older cluster's earliest start to the newer one's latest.
@@ -204,7 +209,7 @@ function windowMet(list: readonly Cluster[], from: number, rule: LaborRule) {
   const bar = rule.long_min * 60 - lengthSlackSeconds, sure = new Set(narrow);
   let counted = 0, ended = 0, lengths = 0, long = 0;
   for (const cluster of wide) {
-    const shorts = distinct(cluster.saves.filter((save) => (seconds(save) ?? Infinity) < bar)), open = cluster.saves.some((save) => save.end === undefined);
+    const shorts = distinct(cluster.saves.filter((save) => save.start >= widest && (seconds(save) ?? Infinity) < bar)), open = cluster.saves.some((save) => save.end === undefined);
     lengths += shorts;
     if (!shorts && sure.has(cluster) && !open) { lengths++; long++; }
     // At least half of the window's contractions have an end at all.
@@ -223,8 +228,8 @@ export function ruleMet(rows: readonly BabyRecord[], rule: LaborRule, now = new 
   let best: Found | null = null;
   for (const { who, list } of byAuthor(rows, now, owner)) {
     const from = list.findIndex((cluster) => cluster.row.data.end_at);
-    if (from < 0 || now.getTime() - start(list[from]) > sessionGap) continue;
-    const found = windowMet(list, from, rule);
+    if (from < 0 || now.getTime() - list[from].earliest > sessionGap) continue;
+    const found = windowMet(list, from, rule, now.getTime());
     if (found && (!best || new Date(found.at).getTime() > new Date(best.at).getTime())) best = { at: found.at, anchorId: found.anchorId, author: who, chainStart: found.session[found.session.length - 1].earliest };
   }
   return best && { ...best, chainStart: Math.min(best.chainStart, sessionStart(rows, new Date(best.at).getTime(), now)) };
@@ -308,7 +313,7 @@ function nearMatch(rows: readonly BabyRecord[], held: LaborAlert, now: Date, own
   for (const { who, list } of byAuthor(rows, now, owner)) {
     for (let index = 0; index < list.length && start(list[index]) >= floor; index++) {
       if (!list[index].row.data.end_at) continue;
-      const found = windowMet(list, index, held.rule);
+      const found = windowMet(list, index, held.rule, now.getTime());
       if (found) {
         if (!best || new Date(found.at).getTime() > new Date(best.at).getTime()) best = { at: found.at, anchorId: found.anchorId, author: who, chainStart: found.session[found.session.length - 1].earliest };
         break;

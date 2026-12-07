@@ -9,7 +9,7 @@ import { oneEach, ruleMet, type LaborRule } from "./labor-rule";
  * Start repeated, a longer save that ran into it, a save left running), and which save stands for it isn't known. So whenever
  * `ruleMet` fires on all the saves, it has to fire on the clean data for EVERY way of picking one save per real contraction.
  */
-const seeds = Number(process.env.ORACLE_SEEDS) || 1500, hour = 60 * 60_000, now = new Date("2026-12-08T04:00:00.000Z"), anchor = now.getTime() - 40 * 60_000;
+const seeds = Number(process.env.ORACLE_SEEDS) || 1500, hour = 60 * 60_000, anchor = Date.parse("2026-12-08T03:20:00.000Z");
 
 /** A small seeded generator, so a failure is the same failure next time. */
 function seeded(seed: number) {
@@ -23,11 +23,13 @@ const rows = (saves: Save[][]): BabyRecord[] => saves.flatMap((one, index) => on
 /** Two saves a minute apart or less, or one running into the next, are duplicates of each other: they can't be saves of two different contractions. */
 const conflict = (a: Save, b: Save) => { const [older, newer] = a.start <= b.start ? [a, b] : [b, a]; return newer.start - older.start <= 60_000 || (older.seconds !== undefined && older.seconds <= 180 && older.start + older.seconds * 1000 > newer.start); };
 /** Every way of picking one save per real contraction that gives a clean list: no two picks duplicates of each other (the picks of two real contractions never are). */
-function* selections(saves: Save[][]): Generator<Save[]> {
+function* selections(saves: Save[][], now: Date): Generator<Save[]> {
   const pick: Save[] = [];
+  // A save still being timed (never stopped, under 30 minutes old) isn't a contraction yet, so it isn't a clean reading of one: a real contraction with a stopped copy is counted from that copy (a known limit, in the ROADMAP).
+  const timing = (save: Save) => save.seconds === undefined && now.getTime() - save.start < 30 * 60_000;
   function* go(index: number): Generator<Save[]> {
     if (index === saves.length) { yield [...pick]; return; }
-    for (const save of saves[index]) { if (pick.slice(0, index).some((other) => conflict(other, save))) continue; pick[index] = save; yield* go(index + 1); }
+    for (const save of saves[index]) { if (timing(save) || pick.slice(0, index).some((other) => conflict(other, save))) continue; pick[index] = save; yield* go(index + 1); }
   }
   yield* go(0);
 }
@@ -37,7 +39,7 @@ const describeInstance = (real: Save[][], picked: Save[]) => real.flatMap((one, 
 
 const rules: LaborRule[] = [{ apart_min: 5, long_min: 1, hours: 1 }, { apart_min: 2, long_min: 1, hours: 1 }, { apart_min: 3, long_min: 2, hours: 1 }, { apart_min: 4, long_min: 3, hours: 1 }, { apart_min: 5, long_min: 1, hours: 2 }, { apart_min: 3, long_min: 1, hours: 2 }];
 
-/** One instance: real contractions around the rule's pace and length, and duplicates on a few of them that never blur two contractions together. */
+/** One instance: real contractions around the rule's pace and length, duplicates on a few of them (the newest included, and some never stopped), and when it's judged. */
 function instance(seed: number) {
   const g = seeded(seed), rule = g.pick(rules), apart = rule.apart_min * 60, bar = rule.long_min * 60, pace = apart * (0.92 + g.next() * 0.2), covered = rule.hours * 3600 * (0.96 + g.next() * 0.1);
   const real: Save[][] = [];
@@ -56,32 +58,40 @@ function instance(seed: number) {
     const index = g.int(0, real.length - 1), [first] = real[index];
     if (real[index].length >= 3) continue;
     const early = g.next() < 0.3, offset = early ? -g.int(45, 120) : g.int(-59, 59), ends = early ? g.int(120, 180) : g.int(15, bar + 70);
-    const dup: Save = { start: first.start + offset * 1000, seconds: !early && index !== 0 && g.next() < 0.12 ? undefined : ends };
+    const dup: Save = { start: first.start + offset * 1000, seconds: !early && g.next() < 0.12 ? undefined : ends };
     if (early && dup.seconds !== undefined && dup.start + dup.seconds * 1000 <= first.start + 30_000) continue;
     real[index].push(dup); duplicated.add(index);
   }
-  return { rule, real };
+  // When it's judged: well after the newest (any save left running is old by then), right up to and past the 2 hour cutoff from its earliest save, or
+  // while the newest is fresh enough that a save left running is still being timed (so it isn't counted yet).
+  const mode = g.next(), later = mode < 0.4 ? 40 * 60_000 : mode < 0.8 ? 2 * hour - g.int(-30, 70) * 1000 : g.int(3, 25) * 60_000;
+  return { rule, real, now: new Date(anchor + later) };
 }
 
 describe("never early: the oracle (#979)", () => {
   it("fires on all the saves only if it fires on the clean data for every way of picking one save per contraction", () => {
-    let fired = 0, withDuplicates = 0;
+    let fired = 0, withDuplicates = 0, checked = 0;
     const failures: string[] = [];
     for (let seed = 1; seed <= seeds; seed++) {
-      const { rule, real } = instance(seed), all = ownContractions(rows(real), "baby");
+      const { rule, real, now } = instance(seed), all = ownContractions(rows(real), "baby");
       if (real.every((one) => one.length === 1)) continue;
       withDuplicates++;
       if (!ruleMet(all, rule, now)) continue;
       fired++;
-      for (const picked of selections(real)) {
+      // Only a firing that has a clean reading says anything: with none, there's nothing to be early against.
+      let readings = 0;
+      for (const picked of selections(real, now)) {
+        readings++;
         const clean = ownContractions(rows(picked.map((save) => [save])), "baby");
         if (oneEach(clean).length !== clean.length) throw new Error(`seed ${seed}: the clean data wasn't clean`);
         if (!ruleMet(clean, rule, now)) { failures.push(`seed ${seed} ${rule.apart_min}-${rule.long_min}-${rule.hours}${process.env.ORACLE_DEBUG ? `\n${describeInstance(real, picked)}` : ""}`); break; }
       }
+      if (readings) checked++;
     }
     // The instances do exercise the rule: a good share fire, and a good share have duplicates.
     expect(withDuplicates).toBeGreaterThan(seeds * 0.6);
     expect(fired).toBeGreaterThan(seeds * 0.06);
+    expect(checked).toBeGreaterThan(fired * 0.9);
     expect(failures).toEqual([]);
   }, 600_000);
 

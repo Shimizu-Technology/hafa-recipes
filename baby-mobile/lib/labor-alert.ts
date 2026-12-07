@@ -7,18 +7,22 @@ import type { Voice } from "./labor";
 import { alertEffects } from "./labor-alert-effects";
 
 /** One unborn baby the watcher keeps an eye on: the rule that applies to them now, and how they're talked about. */
-export interface Watched { id: string; rule: LaborRule | null; voice: Voice; rows: readonly BabyRecord[]; midPass?: boolean }
+export interface Watched { id: string; rule: LaborRule | null; voice: Voice; rows: readonly BabyRecord[]; pass?: Pass }
 
+/** Which kind of pass of `/changes` has this baby's rows only partly in: its family's snapshot sent again (`resync`), or a pass with pages left (`more`). */
+export type Pass = "resync" | "more";
 /**
- * Whether this baby's rows are only some of what's coming: its family's snapshot was reset and is being sent again (`changes.resync`), or a pass of
- * `/changes` still has pages (`changes.more`, which isn't per family: a baby moving between spaces may be on a later page). With no spaces listed (the feature
- * off) these marks mean nothing. Nothing is concluded from rows in this state (#979): not a raise, a move, a retraction, nor that a session is over.
+ * Whether this baby's rows are only some of what's coming (#979): its family's snapshot was reset and is being sent again (`changes.resync`), or a pass
+ * of `/changes` still has pages (`changes.more`, which isn't per family: a baby moving between spaces may be on a later page). With no spaces listed (the
+ * feature off) these marks mean nothing. A reset wins: its rows are the family's snapshot rebuilt from nothing.
  */
-export function midPass(state: Pick<DeviceState, "bootstrap" | "changes">, childId: string | null | undefined) {
-  if (!spacesLive(state.bootstrap)) return false;
+export function passOf(state: Pick<DeviceState, "bootstrap" | "changes">, childId: string | null | undefined): Pass | null {
+  if (!spacesLive(state.bootstrap)) return null;
   const space = state.bootstrap?.children.find((child) => child.id === childId)?.space_id;
-  return !!state.changes?.more || (!!space && !!state.changes?.resync?.includes(space));
+  return !!space && !!state.changes?.resync?.includes(space) ? "resync" : state.changes?.more ? "more" : null;
 }
+/** Nothing is concluded from rows in either state: not that a session is over, nor that a contraction is gone. */
+export const midPass = (state: Pick<DeviceState, "bootstrap" | "changes">, childId: string | null | undefined) => passOf(state, childId) !== null;
 
 /**
  * THE ONE DECIDER for every baby's alert (#979). It reads one set of rows per baby (`b.records` with the outbox's deletes,
@@ -32,13 +36,17 @@ export function midPass(state: Pick<DeviceState, "bootstrap" | "changes">, child
 export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised?: (id: string, words: string) => void) {
   const b = useBaby(), fired = useRef<Record<string, string>>({}), saving = useRef(new Set<string>());
   useEffect(() => {
-    for (const { id, rule, voice, rows, midPass: partial } of watched) {
+    for (const { id, rule, voice, rows, pass } of watched) {
       const held: LaborAlert | undefined = b.state.laborAlerts?.[id];
-      // Mid-pass the rows are only some of what's coming: nothing is decided, neither a raise (a match from some of the rows may not hold on all of them: early),
-      // nor a move or a retraction (a missing contraction may be on a later page, and a retraction followed by a raise would lose a dismissal). It's decided on the last page.
-      if (partial) continue;
+      // While a family's snapshot is sent again its rows are rebuilt from nothing: nothing is decided, neither a raise (a match from some of the rows may not hold
+      // on all of them: early), nor a move or a retraction (a contraction missing now may be on a later page, and a retraction followed by a raise would lose a dismissal).
+      if (pass === "resync") continue;
       const decision = decideAlert(rows, rule, now, held, b.owner);
       if (!decision) continue;
+      // A pass with pages left (`more`) is a phone that last synced at the cursor it has reached, since pages come in order: what it holds is a real, earlier state of
+      // the family's rows, so a match on it with no live alert held is raised, and this phone's own taps are never silenced by a pass that has stalled (backgrounded,
+      // failed, capped). A move, a retraction, or a raise over a live alert waits for the last page, which is what could take them back.
+      if (pass === "more" && (decision.kind !== "raise" || (held && !held.retracted))) continue;
       let next: LaborAlert;
       if (decision.kind === "retract") {
         // Once. A new match after this fires again.

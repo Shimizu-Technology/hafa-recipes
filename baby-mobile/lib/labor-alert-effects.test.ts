@@ -50,16 +50,15 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     await alertEffects.clearLockScreen("kami", "baby", AT);
     expect(native.cancelled).toEqual([id("baby")]);
   });
-  it("says whether the notice is gone, so a refusal can be tried again: nothing there is fine, the phone refusing is not", async () => {
-    // Nothing waiting and nothing delivered is a success, for one alert's notice and for all of a baby's.
-    native.cancelFails = true;
+  it("says whether the notice is gone, so a refusal can be tried again: nothing there is fine, the phone refusing either half is not", async () => {
+    // Nothing waiting and nothing delivered (the phone has nothing to take, and says so by finishing) is a success, for one alert's notice and for all of a baby's.
     expect(await alertEffects.clearLockScreen("kami", "baby", AT)).toBe(true);
-    native.cancelFails = false;
     expect(await alertEffects.clearLockScreen("kami", "baby")).toBe(true);
-    // Both refused, or a delivered one that can't be dismissed: not gone.
-    native.cancelFails = true; native.dismissFails = true;
+    // Either half refused: not gone, so the caller asks again (a delivered notice that can't be dismissed stays on the Lock Screen).
+    native.cancelFails = true;
     expect(await alertEffects.clearLockScreen("kami", "baby", AT)).toBe(false);
-    native.cancelFails = false;
+    native.cancelFails = false; native.dismissFails = true;
+    expect(await alertEffects.clearLockScreen("kami", "baby", AT)).toBe(false);
     native.allPresented = [{ request: { identifier: id("baby"), content: { data: { laborOwner: "kami", child_id: "baby" } } } }];
     expect(await alertEffects.clearLockScreen("kami", "baby")).toBe(false);
     native.dismissFails = false;

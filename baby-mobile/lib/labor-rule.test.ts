@@ -748,3 +748,37 @@ describe("a duplicate save can't move any check toward a match (#979 round 7)", 
     expect(met([...hour, ...open])).toBeNull();
   });
 });
+
+describe("a save left running, the 2 hour cutoff, and a short save outside the hour (#979 round 8)", () => {
+  const after = (seconds: number) => new Date(T + seconds * 1000);
+  const sixty = (every: number) => Array.from({ length: 12 }, (_, k) => row(`c${k}`, k * every, 60));
+  it("a newest contraction with a copy that was never stopped needs the hour to hold one contraction earlier too (CodeRabbit 805, 785)", () => {
+    // Twelve 60 s contractions 310 s apart, judged 40 minutes after the newest (no longer being timed): met. The newest also has a copy that was never stopped.
+    const hour = sixty(310);
+    expect(met(hour, defaultRule, after(2400))).not.toBeNull();
+    expect(met([...hour, row("never-stopped", 0)], defaultRule, after(2400))).toBeNull();
+    // If that copy is the real contraction, the newest stopped one is the one before it, and eleven in 3100 s is no hour.
+    expect(met([row("never-stopped", 0), ...hour.slice(1)], defaultRule, after(2400))).toBeNull();
+    // At 300 s apart as well.
+    expect(met(sixty(300), defaultRule, after(2400))).not.toBeNull();
+    expect(met([...sixty(300), row("never-stopped", 0)], defaultRule, after(2400))).toBeNull();
+  });
+  it("and the earlier anchor's own session has to be within 2 hours of now", () => {
+    // The hour is met at the newest, whose copy was never stopped; the one before it began 2 hours and 5 minutes ago: no session left to be met in.
+    const hour = sixty(300);
+    expect(met([...hour, row("never-stopped", 0)], defaultRule, after(7200 - 290))).toBeNull();
+    expect(met(hour, defaultRule, after(7200 - 290))).not.toBeNull();
+  });
+  it("the 2 hour cutoff is measured from the newest contraction's earliest save, not the longer copy that is kept (CodeRabbit 769)", () => {
+    const hour = [...sixty(300), row("longer", -50, 70)];
+    expect(met(hour, defaultRule, after(7190))).not.toBeNull();
+    expect(met(hour, defaultRule, after(7220))).toBeNull();
+    expect(met(sixty(300), defaultRule, after(7220))).toBeNull();
+  });
+  it("a short save that began before the hour can't count against it (CodeRabbit 822)", () => {
+    // Twelve every 300 s (three of them 40 s) and one at 3540: a 40 s copy of the one at 3630 began before the widest hour, so it's no part of it; one at 3590 is.
+    const hour = [...Array.from({ length: 12 }, (_, k) => row(`c${k}`, k * 300, [3, 6, 9].includes(k) ? 40 : 60)), row("x", 3540, 60)];
+    expect(met(hour, defaultRule, after(300))).not.toBeNull();
+    expect(met([...hour, row("y", 3590, 60), row("z", 3630, 40)], defaultRule, after(300))).not.toBeNull();
+  });
+});

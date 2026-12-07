@@ -64,13 +64,13 @@ export const alertEffects = {
   }),
   /**
    * With `at`, only that alert's notice. Without it, every notice for the baby (when the baby is born, say). Whether it's done: false if the
-   * phone refused (with `at`, if it refused both the waiting one and the delivered one; nothing there to take is not a refusal).
+   * phone refused (with `at`, if it refused either the waiting one or the delivered one; the phone saying nothing was there is not a refusal).
    */
   clearLockScreen: (owner: string, childId: string, at?: string): Promise<boolean> => inOrder(owner, async () => {
     if (Platform.OS === "web") return true;
     if (at !== undefined) {
       const id = noticeId(childId, at);
-      return (await Promise.allSettled([Notifications.cancelScheduledNotificationAsync(id), Notifications.dismissNotificationAsync(id)])).some((result) => result.status === "fulfilled");
+      return allDone(await Promise.allSettled([Notifications.cancelScheduledNotificationAsync(id), Notifications.dismissNotificationAsync(id)]));
     }
     const mine = (found: string) => found.startsWith(prefix(childId));
     return takeAway(mine, mine);
