@@ -71,4 +71,18 @@ describe("what reaches her when she isn't looking at the app (#979)", () => {
     await alertEffects.reconcile("kami", []);
     expect(native.cancelled.sort()).toEqual(["labor-rule:baby", "labor-rule:gone"]);
   });
+  it("runs one at a time, so a Dismiss during the permission check can't be overtaken by the notice it meant to cancel", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const notifications = await import("expo-notifications");
+    (notifications.getPermissionsAsync as unknown as { mockImplementationOnce: (f: () => Promise<{ granted: boolean }>) => void }).mockImplementationOnce(async () => { await gate; return { granted: true }; });
+    const scheduling = alertEffects.lockScreen("kami", "baby"), clearing = alertEffects.clearLockScreen("baby");
+    await Promise.resolve();
+    expect(native.cancelled).toEqual([]);
+    release();
+    await Promise.all([scheduling, clearing]);
+    // The notice was scheduled first and the cancel came after it, so nothing is left waiting.
+    expect(native.scheduled).toHaveLength(1);
+    expect(native.cancelled).toEqual(["labor-rule:baby"]);
+  });
 });

@@ -804,7 +804,8 @@ export interface DeviceState {
   /** Which storage shape this was saved in. None means a build before spaces. */
   version?: number;
   /** How far `/changes` has come in each space, and the access versions that came with it. */
-  changes?: { cursor: Record<string, number>; access: Record<string, number> };
+  /** `resync`: families whose snapshot was reset and isn't all in yet. Their babies and rows are being brought back, so nothing is concluded from them being missing (#979). */
+  changes?: { cursor: Record<string, number>; access: Record<string, number>; resync?: string[] };
 }
 export const emptyState = (): DeviceState => ({
   version: deviceVersion,

@@ -172,7 +172,8 @@ async function reconcileOwnedMedicine(owner: string, wanted: MedicineReminder[])
 }
 
 const pending = new Map<string, Promise<unknown>>();
-function ordered<T>(owner: string, work: () => Promise<T>) {
+/** One at a time per key: whatever touches the phone's notifications under the same owner waits for the one before it. */
+export function ordered<T>(owner: string, work: () => Promise<T>) {
   const next = (pending.get(owner) ?? Promise.resolve()).catch(() => undefined).then(work);
   pending.set(owner, next);
   return next;

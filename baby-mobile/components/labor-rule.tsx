@@ -8,7 +8,7 @@ import { activeRule, defaultApplies, defaultRule, matchAction, matchHeadline, re
 import type { Voice } from "../lib/labor";
 import type { CallLine } from "../lib/contacts";
 import { friendlyTime } from "../lib/care-format";
-import { Button, Copy, Icon, PressTarget, QuietRow, fonts, radii, space, tap, useColors, useToast } from "./ui";
+import { Button, Copy, Icon, PressTarget, fonts, radii, space, tap, useColors, useToast } from "./ui";
 import { PinnedCall } from "./call-contact";
 
 /** Her doctor, in whose words it is: hers, the family's everyday ones, or her partner's view of her by name. */
@@ -109,7 +109,17 @@ export function RuleBanner({ rule, voice, at, note, noteLabel, call, timeZone, n
   </View>;
 }
 
+/** The parked row's text stops growing here, so with Call under it they stay on the first screen of an SE at the largest sizes. */
+const parkedTextLimit = 1.4;
 /** After a dismissal, for as long as its session goes on: one quiet row that brings the banner back, so a dismissal is never final. */
 export function RuleParked({ rule, at, timeZone, now, onShow }: { rule: LaborRule; at: string; timeZone?: string | null; now: Date; onShow: () => void }) {
-  return <QuietRow title={`Rule matched · Show`} detail={`${ruleName(rule)} at ${friendlyTime(at, now, timeZone)}`} onPress={onShow} />;
+  const c = useColors(), { fontScale } = useWindowDimensions(), detail = `${ruleName(rule)} at ${friendlyTime(at, now, timeZone)}`;
+  return <PressTarget accessibilityRole="button" accessibilityLabel={`Rule matched. Show. ${detail}`} onPress={onShow}
+    style={{ minHeight: 44, paddingVertical: space.sm, flexDirection: "row", alignItems: "center", gap: space.sm }}>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text key={fontScale} maxFontSizeMultiplier={parkedTextLimit} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.text }}>Rule matched · Show</Text>
+      <Text key={`d:${fontScale}`} maxFontSizeMultiplier={parkedTextLimit} style={{ fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, color: c.muted, fontVariant: ["tabular-nums"] }}>{detail}</Text>
+    </View>
+    <Icon name="chevron-forward" size={16} color={c.muted} />
+  </PressTarget>;
 }

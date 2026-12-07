@@ -433,3 +433,28 @@ it("has no answer before the API has spoken for this view", async () => {
   await mount();
   expect(result.answer).toBeNull();
 });
+
+describe("a contraction another phone deleted (no change-fetching, #979)", () => {
+  const contraction = (id: string, updated_at = "2026-12-08T00:00:00Z") => ({ ...optimisticRecord({ id, kind: "contraction", child_id: "baby", occurred_at: "2026-12-08T00:00:00Z", title: "Contraction", body: "", data: {} }), revision: 1, updated_at });
+  function Contractions() { result = useTodayCare({ kinds: ["contraction"], child: "baby" }); return null; }
+  const answer = (rows: ReturnType<typeof contraction>[], extra: object = {}) => Response.json({ items: rows, total: rows.length, has_more: false, server_now: "2026-12-08T01:00:00Z", ...extra });
+  async function read(response: Response, mutate?: (account: ReturnType<typeof setup>) => void) {
+    const account = setup(async () => response);
+    account.state.records = [contraction("kept"), contraction("deleted-elsewhere"), contraction("newer", "2026-12-08T01:00:01Z"), contraction("queued")];
+    account.state.outbox = [{ id: "m", generation: 1, type: "save", record: contraction("queued"), files: [] } as never];
+    mutate?.(account);
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Contractions)); });
+    return account;
+  }
+  it("is dropped from this phone once a complete answer doesn't have it, unless it's queued here or newer than the answer", async () => {
+    const account = await read(answer([contraction("kept")]));
+    expect(account.state.records.map((r) => r.id).sort()).toEqual(["kept", "newer", "queued"]);
+  });
+  it("is left alone by an answer that isn't complete, or when the API fetches changes itself", async () => {
+    const partial = await read(answer([contraction("kept")], { has_more: true }));
+    expect(partial.state.records.map((r) => r.id)).toContain("deleted-elsewhere");
+    await act(async () => renderer?.unmount()); renderer = undefined;
+    const live = await read(answer([contraction("kept")]), (account) => { account.state.bootstrap = { ...account.state.bootstrap!, spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }] as never, personal_space_id: "p" }; });
+    expect(live.state.records.map((r) => r.id)).toContain("deleted-elsewhere");
+  });
+});

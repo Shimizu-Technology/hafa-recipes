@@ -15,6 +15,18 @@ describe("routine cache persistence migration", () => {
     expect(kept.map((row) => row.id)).toContain("weekly-class");
     expect(kept).toHaveLength(201);
   });
+  it("keeps every contraction of the last 2 days, up to 500, behind any number of newer logs, so a relaunch mid-labor keeps the hour an alert matched (#979)", () => {
+    const now = Date.now(), labor = Array.from({ length: 520 }, (_, n) => optimisticRecord({ id: `c${n}`, kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: new Date(now - (n + 1) * 300_000).toISOString(), data: {} })),
+      logs = Array.from({ length: 300 }, (_, n) => row(`source-${n}`, "source")), old = optimisticRecord({ id: "old", kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: new Date(now - 72 * 3_600_000).toISOString(), data: {} }),
+      kept = persistedCache("records", [...logs, ...labor.slice(0, 20), old, ...labor.slice(20)]) as typeof labor;
+    const ids = kept.map((r) => r.id);
+    // The first 500 of the last 2 days all stay, behind 300 other logs that are held to the 200; the 520th and a 3-day-old one are held to the ordinary cap too.
+    expect(ids.filter((id) => id.startsWith("c"))).toHaveLength(500);
+    expect(ids).toContain("c499");
+    expect(ids).not.toContain("c519");
+    expect(ids).not.toContain("old");
+    expect(ids.filter((id) => id.startsWith("source"))).toHaveLength(200);
+  });
   it("keeps every old routine independently of the recent nonroutine cache cap", () => {
     const records = [
       ...Array.from({ length: 220 }, (_, i) => row("source" + i, "source")),

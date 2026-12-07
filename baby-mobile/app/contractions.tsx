@@ -134,9 +134,11 @@ export default function Contractions() {
         call={pinned} timeZone={timeZone} now={minute} onDismiss={() => void dismissAlert()} />}
       {/* While its session goes on, a dismissal can always be taken back, even after a Started or Stopped toast has replaced its Undo. */}
       {!!laborAlert.parked && <RuleParked rule={laborAlert.parked.rule} at={laborAlert.parked.at} timeZone={timeZone} now={minute} onShow={() => void laborAlert.undo().catch((e) => toast(messageFor(e)))} />}
+      {/* With an alert, live or parked, Call comes straight under it, ahead of the long notice, so it's on the first screen at any text size. */}
+      {!!pinned && !!laborAlert.parked && <PinnedCall line={pinned} />}
       {/* Some calls come before any timing: this never waits on the numbers below it. */}
       {!!guidance && <Notice>{guidance}</Notice>}
-      {!!pinned && !laborAlert.alert && <PinnedCall line={pinned} />}
+      {!!pinned && !laborAlert.alert && !laborAlert.parked && <PinnedCall line={pinned} />}
       {/* What needs her, such as "Sign-in needed to sync", above this session's numbers, never under a long list. */}
       <SyncStatus only="alerts" />
       {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}

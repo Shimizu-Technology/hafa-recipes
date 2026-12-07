@@ -117,7 +117,15 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
           return local.current.deleted.has(row.id) || (prior && prior.revision > row.revision)
             ? rows : replaceRecord(rows, row);
         }, state.records);
-        return { ...state, records };
+        // Without change-fetching nothing else tells this phone another phone deleted a contraction. A complete answer (nothing more to read)
+        // does: one the API doesn't have, that this phone isn't sending and that was saved before the API answered, is gone. (An alert's
+        // retraction depends on it, #979.)
+        const cutoff = serverAt ? Date.parse(serverAt) : NaN, window = (row: BabyRecord) => (!occurred_from || row.occurred_at >= occurred_from) && (!occurred_to || row.occurred_at < occurred_to),
+          answered = new Set(items.map((row) => row.id)),
+          kept = !response.has_more && !overlapped && Number.isFinite(cutoff) && typeof childId === "string" && !spacesLive(state.bootstrap) && kinds.includes("contraction")
+            ? records.filter((row) => !(row.kind === "contraction" && row.child_id === childId && window(row) && !answered.has(row.id) && !local.current.ids.has(row.id) && !queuedSave(state, row.id) && Date.parse(row.updated_at) <= cutoff))
+            : records;
+        return { ...state, records: kept };
       });
       if (valid()) {
         // Gone from this answer means gone: another phone deleted it, and it mustn't stay as the last dose.

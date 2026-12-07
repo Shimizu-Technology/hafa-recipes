@@ -35,10 +35,13 @@ function useWatcherClock(wanted: boolean) {
  */
 export function LaborAlertWatcher() {
   const b = useBaby(), toast = useToast(), pathname = usePathname(), bootstrap = b.state.bootstrap, timeZone = bootstrap?.profile.timezone,
-    children = (bootstrap?.children ?? []).filter((child) => !child.birth_date), alerts = b.state.laborAlerts ?? {},
-    clock = useWatcherClock(children.length > 0 || Object.values(alerts).some((alert) => !alert.retracted)), now = new Date(Math.max(clock.getTime(), Date.now())),
+    children = (bootstrap?.children ?? []).filter((child) => !child.birth_date), alerts = b.state.laborAlerts ?? {}, unborn = new Set(children.map((child) => child.id)),
+    // A family whose snapshot was reset is being sent again, page by page: its babies and rows aren't gone, so nothing is judged from them until it's all in.
+    resync = new Set(b.state.changes?.resync), resyncing = (space?: string) => !!space && resync.has(space),
+    // Wanted while there's a baby she's expecting, a live alert, or an alert left behind for a baby who is born or gone (so a cleanup that failed is tried again).
+    clock = useWatcherClock(children.length > 0 || Object.entries(alerts).some(([id, alert]) => !alert.retracted || !unborn.has(id))), now = new Date(Math.max(clock.getTime(), Date.now())),
     today = profileToday(clock, timeZone), records = b.records;
-  const watched: Watched[] = children.map((child) => ({
+  const watched: Watched[] = children.filter((child) => !resyncing(child.space_id)).map((child) => ({
     id: child.id, rows: ownContractions(records, child.id),
     rule: activeRule(child, child.due_date ? pregnancyProgress(child.due_date, today)?.week : undefined),
     // Without the family's members (a call this runs without), a solo parent in a family whose expecting parent isn't confirmed reads
@@ -51,27 +54,28 @@ export function LaborAlertWatcher() {
     if (pathname === "/contractions" && timerChild === id) return;
     toast(words, { label: "Open", onPress: () => { void b.commit((s) => ({ ...s, selectedChild: id })).catch(() => undefined); router.push("/contractions"); } });
   });
-  // Notices for alerts that no longer matter: the session is over, or the baby is born or gone.
+  // Notices for alerts that no longer matter: the baby is born, or the session is over. An alert for a baby that's merely not here is left alone: a
+  // reset or a failed read isn't a reason to lose it, and `withoutFamily`/`fencedState` prune the ones really gone.
   const cleared = useRef(new Set<string>()), clearing = useRef(new Set<string>());
   useEffect(() => {
     if (!bootstrap) return;
     for (const [id, alert] of Object.entries(alerts)) {
       const one = bootstrap.children.find((kid) => kid.id === id), key = `${id}:${alert.at}`;
-      if (cleared.current.has(key)) continue;
-      if (!one || one.birth_date) {
+      if (one?.birth_date) {
         if (clearing.current.has(key)) continue;
         clearing.current.add(key);
         void alertEffects.clearLockScreen(id);
-        // Marked done only once the alert is really gone, so a failed save is tried again.
-        void Promise.resolve(b.commit((s) => { const { [id]: _, ...rest } = s.laborAlerts ?? {}; return { ...s, laborAlerts: rest }; })).then(() => { cleared.current.add(key); }).catch(() => undefined).finally(() => { clearing.current.delete(key); });
-      } else if (alertOver(ownContractions(records, id), alert, now)) {
+        // Done only once the alert is really gone, so a failed save is tried again.
+        void Promise.resolve(b.commit((s) => { const { [id]: _, ...rest } = s.laborAlerts ?? {}; return { ...s, laborAlerts: rest }; })).catch(() => undefined).finally(() => { clearing.current.delete(key); });
+      } else if (one && !resyncing(one.space_id) && !cleared.current.has(key) && alertOver(ownContractions(records, id), alert, now)) {
         cleared.current.add(key);
         void alertEffects.clearLockScreen(id);
       }
     }
   });
-  // And any left on the phone for a baby she's no longer expecting (family removed or left, child deleted), whatever the list says.
-  const expecting = children.map((child) => child.id).join(",");
-  useEffect(() => { if (bootstrap && b.owner) void alertEffects.reconcile(b.owner, expecting ? expecting.split(",") : []); }, [expecting, !!bootstrap, b.owner]);
+  // And any left on the phone for a baby she's no longer expecting (the baby is born, or its family was left or removed), whatever the list says,
+  // but never while a snapshot is coming back, and never for a baby this phone still holds an alert for.
+  const keep = [...new Set([...unborn, ...Object.keys(alerts)])].sort().join(",");
+  useEffect(() => { if (bootstrap && b.owner && resync.size === 0) void alertEffects.reconcile(b.owner, keep ? keep.split(",") : []); }, [keep, !!bootstrap, b.owner, resync.size]);
   return null;
 }

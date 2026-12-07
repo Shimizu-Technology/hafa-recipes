@@ -400,7 +400,7 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
       heldDrafts.push({ id: uuid(), slot, draft: { ...draft, generation: generationOf(state.bootstrap, space) ?? draft.generation } });
     } else drafts[slot] = draft.child_id && lost.has(draft.child_id) ? { ...draft, child_id: null } : draft;
   }
-  const { [space]: _, ...cursor } = state.changes?.cursor ?? {}, { [space]: __, ...access } = state.changes?.access ?? {};
+  const { [space]: _, ...cursor } = state.changes?.cursor ?? {}, { [space]: __, ...access } = state.changes?.access ?? {}, resync = state.changes?.resync?.filter((id) => id !== space);
   // The family's contacts, and every draft for them, aren't hers to keep once she's left. Nor is her place there, which a
   // late write would otherwise be checked against (mayHold) until the next bootstrap says so; its generation is kept
   // (`leftFamilies`), so if it comes back as another generation, what's queued for this one still retires.
@@ -415,7 +415,7 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((item) => item.space_id !== space) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((item) => item.space_id !== space) } : {}),
     outbox: state.outbox.map((m) => m.space_id === space ? { ...m, error: notSentMessage, conflict: false, left_space: space } : m.type === "save" && m.record.kind === "journal" && m.record.child_id && lost.has(m.record.child_id) ? { ...m, record: { ...m.record, child_id: null } } : m),
-    ...(state.changes ? { changes: { cursor, access } } : {}),
+    ...(state.changes ? { changes: { cursor, access, ...(resync?.length ? { resync } : {}) } } : {}),
   }, leftFamilyNotice);
 }
 /** Back in a family this phone had stopped writing to: what was waiting for it goes again, if she can write it there now. */

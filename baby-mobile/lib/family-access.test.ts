@@ -484,3 +484,16 @@ describe("a baby's \"rule met\" alert goes with the baby or its family (#979)", 
     expect("laborAlerts" in fencedState(before, 5)).toBe(false);
   });
 });
+
+describe("an alert stays while its family's snapshot is being sent again (#979)", () => {
+  it("is kept for a baby that's only absent mid-reset, and dropped once the reset is over and the baby is really not there", () => {
+    const before = phone([personal, family]), mid: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild] }, changes: { cursor: {}, access: {}, resync: ["f"] } };
+    expect(sanitizeFamilyAccess(mid, { previous: before }).laborAlerts).toEqual({ mine: alert, "family-child": alert });
+    const over: DeviceState = { ...mid, changes: { cursor: {}, access: {} } };
+    expect(sanitizeFamilyAccess(over, { previous: before }).laborAlerts).toEqual({ mine: alert });
+  });
+  it("is still dropped mid-reset when the family itself is no longer held", () => {
+    const before = phone([personal, family]), gone: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, spaces: [personal], children: [ownChild] }, changes: { cursor: {}, access: {}, resync: ["f"] } };
+    expect(sanitizeFamilyAccess(gone, { previous: before }).laborAlerts).toEqual({ mine: alert });
+  });
+});

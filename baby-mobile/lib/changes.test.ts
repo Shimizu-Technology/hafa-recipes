@@ -80,9 +80,28 @@ describe("applying what the other phone did", () => {
       start({ records: [row("mine", 1, personal), row("shared", 1, family)], changes: { cursor: { [personal]: 5, [family]: 8 }, access: { [personal]: 1, [family]: 1 } } }),
       answer(page(family, [], { reset: true, cursor: 0, access_version: 2 })));
     expect(state.records.map((r) => r.id)).toEqual(["mine"]);
-    expect(state.changes).toEqual({ cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 } });
+    expect(state.changes).toEqual({ cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family] });
     expect(changed).toBe(true);
     expect(more).toBe(true);
+  });
+  it("marks a family as coming back from a reset until the last page of its snapshot is in, and leaves the other alone (#979)", () => {
+    let state = applyChanges(start({ records: [row("shared", 1, family)], changes: { cursor: { [personal]: 5, [family]: 8 }, access: { [personal]: 1, [family]: 1 } } }),
+      answer(page(family, [], { reset: true, cursor: 0, access_version: 2, has_more: true }))).state;
+    expect(state.changes?.resync).toEqual([family]);
+    // Pages that still say there's more keep it marked, each committed on its own.
+    state = applyChanges(state, answer(page(family, [{ ...row("shared", 1, family), seq: 1, entity: "record" }], { cursor: 1, access_version: 2, has_more: true }))).state;
+    expect(state.changes?.resync).toEqual([family]);
+    // Another space's page being the last one doesn't end it.
+    state = applyChanges(state, answer(page(personal, [], { cursor: 6 }))).state;
+    expect(state.changes?.resync).toEqual([family]);
+    state = applyChanges(state, answer(page(family, [], { cursor: 2, access_version: 2, has_more: false }))).state;
+    expect(state.changes?.resync).toBeUndefined();
+    expect(state.changes?.cursor[family]).toBe(2);
+  });
+  it("forgets a family's reset mark when it's left", () => {
+    const { state } = applyChanges(start({ changes: { cursor: { [personal]: 5, [family]: 0 }, access: { [personal]: 1, [family]: 2 }, resync: [family] } }),
+      { ...answer(page(personal, [], { cursor: 5 })), removed_space_ids: [family] });
+    expect(state.changes?.resync).toBeUndefined();
   });
   it("forgets a space it's no longer in", () => {
     const { state, changed } = applyChanges(

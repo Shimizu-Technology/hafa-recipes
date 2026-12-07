@@ -6,16 +6,22 @@ import { createPartitionVault, type EncryptedFiles } from "./partition-vault";
 import { recoveredState } from "./outbox";
 import type { BabyRecord, DeviceState } from "./models";
 import { holdsFamilyWork } from "./spaces";
+import { cachedContractionHours, cachedContractionLimit } from "./labor-rule";
 const encoder = new TextEncoder(),
   decoder = new TextDecoder();
 export function persistedCache(section: string, value: unknown) {
   if (section !== "records") return value;
   let fullSources = 0,
-    recent = 0;
+    recent = 0,
+    contractions = 0;
+  // Every contraction of the last 2 days (up to 500) is kept, out of the 200: a relaunch in the middle of a long labor mustn't
+  // lose the one an alert was made at, or the hour it matched (#979).
+  const horizon = Date.now() - cachedContractionHours * 60 * 60_000;
   // Reminder restoration must survive an offline restart, even behind a busy journal. So must the calendar and what's on
   // its visits: an old repeat sits far behind a few days of newborn logs.
   return (value as BabyRecord[])
-    .filter((record) => record.kind === "routine" || record.kind === "event" || !!record.data.event_id || recent++ < 200)
+    .filter((record) => record.kind === "routine" || record.kind === "event" || !!record.data.event_id ||
+      (record.kind === "contraction" && new Date(record.occurred_at).getTime() >= horizon && contractions++ < cachedContractionLimit) || recent++ < 200)
     .map((record) => {
       if (record.kind !== "source") return record;
       if (

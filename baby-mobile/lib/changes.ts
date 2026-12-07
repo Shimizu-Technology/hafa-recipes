@@ -38,7 +38,7 @@ export const removedFrom = (state: Pick<DeviceState, "removed">, space: string |
  */
 export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: () => string): { state: DeviceState; changed: boolean; more: boolean } {
   const personal = state.bootstrap?.personal_space_id,
-    cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [];
+    cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [], resync = new Set(state.changes?.resync);
   let next = state, changed = false, more = answer.has_more;
   for (const space of answer.removed_space_ids) {
     const left = withoutFamily(next, space, uuid);
@@ -46,12 +46,16 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     next = left;
     delete cursor[space];
     delete access[space];
+    resync.delete(space);
   }
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
   for (const page of answer.spaces) {
     access[page.id] = page.access_version;
     cursor[page.id] = page.cursor;
+    // A reset drops the family's babies and rows and sends them again over the pages that follow: until the last, they're on their way, not gone.
+    if (page.reset) resync.add(page.id);
+    else if (!page.has_more) resync.delete(page.id);
     if (page.reset) {
       for (const [id, row] of rows) if (spaceOf(row, personal) === page.id) rows.delete(id);
       children = children.filter((child) => spaceOf(child, personal) !== page.id);
@@ -86,7 +90,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   }
   const refreshed: DeviceState = {
       ...next,
-      changes: { cursor, access },
+      changes: { cursor, access, ...(resync.size ? { resync: [...resync] } : {}) },
       ...(removed.length ? { removed: [...(next.removed ?? []), ...removed].slice(-removedKept) } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
       ...(next.bootstrap && children !== next.bootstrap.children ? { bootstrap: { ...next.bootstrap, children } } : {}),

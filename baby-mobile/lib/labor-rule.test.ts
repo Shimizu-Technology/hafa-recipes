@@ -335,6 +335,53 @@ describe("what to do about an alert (one decider, one set of rows)", () => {
     const three = { apart_min: 3, long_min: 1, hours: 1 }, close = every(180, 21);
     expect(decide(close, { ...held, dismissed: true }, three)).toMatchObject({ kind: "raise" });
     expect(decide(hour, held, null)).toBeNull();
-    expect(decide(hour.filter((r) => r.id !== "c0"), held, null)).toEqual({ kind: "retract" });
+    // No rule applies now, but its own rule still held a contraction before: it follows that one.
+    expect(decide(hour.filter((r) => r.id !== "c0"), held, null)).toMatchObject({ kind: "move", met: { anchorId: "c1" } });
+    expect(decide(hour.filter((r) => !["c0", "c1", "c2"].includes(r.id)), held, null)).toEqual({ kind: "retract" });
+  });
+});
+
+describe("one forgotten tap is forgiven, not just let past the hole check", () => {
+  const without = (rows: BabyRecord[], ...ids: string[]) => rows.filter((r) => !ids.includes(r.id));
+  it.each([[276, 14], [300, 13], [310, 12], [320, 12], [330, 12]])("passes at %i seconds apart (%i contractions) with one tap missed", (gap, count) => {
+    // 4:36 to 5:30 apart, one missed in the middle: a gap of twice the spacing, counted as two intervals.
+    expect(met(without(every(gap, count), "c5"))).not.toBeNull();
+  });
+  it("doesn't forgive a tap when the spacing is over, or two in a row, or steady slow spacing", () => {
+    expect(met(without(every(340, 11), "c5"))).toBeNull();
+    expect(met(without(every(330, 13), "c5", "c6"))).toBeNull();
+    // Steady 5:00 spacing against a 3-1-1 isn't doubled just because each gap is over 1.5 × its allowed 3:18.
+    expect(met(every(300, 13), { apart_min: 3, long_min: 1, hours: 1 })).toBeNull();
+  });
+  it("forgives one tap in a custom rule too: 3-1-1 at 3:10 apart", () => {
+    const rule = { apart_min: 3, long_min: 1, hours: 1 };
+    expect(met(without(every(190, 19), "c8"), rule)).not.toBeNull();
+    expect(met(without(every(205, 18), "c8"), rule)).toBeNull();
+  });
+});
+
+describe("following an alert whose contraction was deleted (#979 round 3)", () => {
+  const all = every(300, 13), anchor0 = met(all)!, held: LaborAlert = { at: anchor0.at, anchorId: "c0", rule: defaultRule };
+  const decide = (rows: BabyRecord[], was: LaborAlert | undefined, at = now) => decideAlert(ownContractions(rows, "baby"), defaultRule, at, was);
+  it("moves to the newest earlier contraction where its rule still held when labor has slowed since", () => {
+    const slow = [row("s1", -1500, 60), row("s2", -3000, 60)], rows = all.filter((r) => r.id !== "c1").concat(slow), anchorIsC1: LaborAlert = { ...held, at: all[1].occurred_at, anchorId: "c1" };
+    // The newest two (25 and 50 minutes on) are too far apart to match, and c1 is gone; c0 still ends an hour of 5-1-1.
+    expect(decide(rows, anchorIsC1, new Date(T + 3100_000))).toMatchObject({ kind: "move", met: { anchorId: "c0" } });
+  });
+  it("retracts only when no contraction near it holds the rule", () => {
+    expect(decide(all.filter((r) => !["c0", "c1", "c2", "c3"].includes(r.id)), held)).toEqual({ kind: "retract" });
+  });
+  it("raises a real new session within 2 hours of an old alert whose session was deleted on the other phone", () => {
+    const old: LaborAlert = { ...held, at: new Date(T - 90 * 60_000).toISOString(), anchorId: "old", dismissed: true };
+    expect(decide(all, old)).toMatchObject({ kind: "raise", met: { anchorId: "c0" } });
+    // But the deleted contraction right beside this run, inside it, is followed quietly.
+    const inside: LaborAlert = { ...held, at: new Date(T - 120_000).toISOString(), anchorId: "gone", dismissed: true };
+    expect(decide(all.filter((r) => r.id !== "c0"), inside, new Date(T + 6 * 60_000))).toMatchObject({ kind: "move" });
+  });
+  it("doesn't call an alert's contraction gone when the cache may only have been cut short: older than every one of 500", () => {
+    const longLabor = Array.from({ length: 500 }, (_, k) => row(`l${k}`, k * 60, 60)), older: LaborAlert = { ...held, at: new Date(T - 600 * 60_000).toISOString(), anchorId: "gone" };
+    expect(anchorGone(ownContractions(longLabor, "baby"), older)).toBe(false);
+    // The same alert with a short list is simply gone.
+    expect(anchorGone(ownContractions(longLabor.slice(0, 40), "baby"), older)).toBe(true);
   });
 });

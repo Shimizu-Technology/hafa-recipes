@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
+import type { LaborAlert as LaborAlertT } from "./labor-rule";
+import { applyChanges } from "./changes";
+import { sanitizeFamilyAccess } from "./family-access";
 
 const scope = vi.hoisted(() => ({ height: 0, fontScale: 1, careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
   careOptions: null as unknown, incomplete: false, read: true, path: "/contractions", copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
@@ -703,7 +706,7 @@ describe("when her rule is met (#979)", () => {
   /** Eleven, 5 minutes apart, 60 seconds each, the oldest 55 minutes ago: one more at the start makes an hour of 5-1-1. */
   const almost = () => Array.from({ length: 11 }, (_, k) => ended(`h${k}`, 5 + 5 * k, 60));
   const alerts = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.accessibilityRole === "alert");
-  const parked = () => renderer!.root.findAll((n) => String(n.type) === "QuietRow" && n.props.title === "Rule matched · Show");
+  const parked = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && String(n.props.accessibilityLabel).startsWith("Rule matched. Show"));
   const settle = async () => { await refresh(); await refresh(); };
   const timeOne = async (seconds = 60) => {
     await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
@@ -1012,6 +1015,99 @@ describe("when her rule is met (#979)", () => {
     // On the timer itself the banner is the signal: no toast on top of it.
     scope.toast.mockClear();
     scope.path = "/contractions";
+  });
+
+  it("walks a /changes reset through several pages without clearing the alert, cancelling the notice, or bringing back a dismissed banner (#979)", async () => {
+    const b = term({ space_id: "f", generation: 2 }), family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 }, home = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 };
+    const rows = almost().map((r) => ({ ...r, space_id: "f", generation: 2 })), anchorRow = rows[0];
+    b.state = { ...b.state, records: rows, changes: { cursor: { p: 5, f: 8 }, access: { p: 1, f: 1 } },
+      bootstrap: { ...b.state.bootstrap!, personal_space_id: "p", spaces: [home, family] } as DeviceState["bootstrap"],
+      laborAlerts: { baby: { at: anchorRow.occurred_at, anchorId: anchorRow.id, rule: { apart_min: 5, long_min: 1, hours: 1 }, dismissed: true } } };
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    const reconciles = () => effects.reconcile.mock.calls.length;
+    expect(effects.reconcile).toHaveBeenLastCalledWith("kami", ["baby"]);
+    const first = reconciles(), page = (items: any[], extra: object = {}) => ({ spaces: [{ id: "f", generation: 2, access_version: 2, cursor: items.length, has_more: false, reset: false, items, ...extra }], cursor: { f: items.length }, has_more: false, removed_space_ids: [] });
+    const step = async (answer: ReturnType<typeof page>) => {
+      const before = b.state, result = applyChanges(b.state, answer, () => "id");
+      b.state = sanitizeFamilyAccess(result.state, { previous: before });
+      await act(async () => renderer!.update(<LaborAlertWatcher />));
+      await act(async () => renderer!.update(<LaborAlertWatcher />));
+    };
+    const stays = (calls = first) => { expect(b.state.laborAlerts!.baby).toMatchObject({ dismissed: true }); expect(b.state.laborAlerts!.baby.retracted).toBeUndefined(); expect(effects.clearLockScreen).not.toHaveBeenCalled(); expect(effects.buzz).not.toHaveBeenCalled(); expect(reconciles()).toBe(calls); };
+    // The reset: the family's babies and rows are gone for now.
+    await step(page([], { reset: true, cursor: 0, has_more: true }));
+    expect(b.state.bootstrap!.children).toEqual([]);
+    expect(b.state.changes!.resync).toEqual(["f"]);
+    stays();
+    // The baby comes back before its contractions do: not a baby with no contractions.
+    await step(page([{ ...b.state.bootstrap!.children[0] ?? { id: "baby", name: "Mia", revision: 1, due_date: "2026-11-20", space_id: "f", generation: 2 }, seq: 1, entity: "child" }], { has_more: true }));
+    expect(b.state.bootstrap!.children.map((c) => c.id)).toEqual(["baby"]);
+    stays();
+    await step(page(rows.slice(5).map((r, n) => ({ ...r, seq: 2 + n, entity: "record" })), { has_more: true }));
+    stays();
+    // The last page: everything is back, the anchor with it. Nothing was lost, nothing buzzes, and her dismissal stands.
+    await step(page(rows.slice(0, 5).map((r, n) => ({ ...r, seq: 20 + n, entity: "record" }))));
+    expect(b.state.changes!.resync).toBeUndefined();
+    // Reconciling picks up again once the snapshot is whole, and keeps the notice for the baby she's still expecting.
+    stays(first + 1);
+    expect(effects.reconcile).toHaveBeenLastCalledWith("kami", ["baby"]);
+  });
+
+  it("at twice the text size on an iPhone SE keeps Call straight under the parked row, ahead of the long notice, and caps the row's text", async () => {
+    scope.fontScale = 2; scope.height = 667;
+    const b = term(), people = { entries: [{ id: "c", name: "Dr. Sheih’s clinic", phone: "671-555-0100", call: true }], call_sheet: ["c"] };
+    b.state = { ...b.state, records: almost(), bootstrap: { ...b.state.bootstrap!, contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people } } as DeviceState["bootstrap"] };
+    await mount();
+    await timeOne();
+    await dismiss();
+    expect(alerts()).toHaveLength(0);
+    expect(parked()).toHaveLength(1);
+    const tree = json();
+    expect(tree.indexOf("Rule matched · Show")).toBeLessThan(tree.indexOf("Call Dr. Sheih’s clinic"));
+    expect(tree.indexOf("Call Dr. Sheih’s clinic")).toBeLessThan(tree.indexOf("If you think you’re in labor"));
+    expect(parked()[0].findAll((n) => String(n.type) === "Text").every((n) => n.props.maxFontSizeMultiplier <= 1.5)).toBe(true);
+    // It's the one Call: under the parked row, not again below the notice. And with no alert at all it's where it always was (#912).
+    expect(renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Call Dr. Sheih’s clinic")).toHaveLength(1);
+    expect(target("Start") ?? target("Stop")).toBeDefined();
+  });
+
+  it("keeps Call below the notice when there's no alert, as it always was", async () => {
+    const b = term(), people = { entries: [{ id: "c", name: "Dr. Sheih’s clinic", phone: "671-555-0100", call: true }], call_sheet: ["c"] };
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people } } as DeviceState["bootstrap"] };
+    await mount();
+    expect(json().indexOf("If you think you’re in labor")).toBeLessThan(json().indexOf("Call Dr. Sheih’s clinic"));
+  });
+
+  it("keeps the notice of an alert this phone still holds, even for a baby that isn't here, when it reconciles", async () => {
+    const b = term();
+    b.state = { ...b.state, laborAlerts: { ghost: { at: start.toISOString(), anchorId: "x", rule: { apart_min: 5, long_min: 1, hours: 1 } } } };
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    expect(effects.reconcile).toHaveBeenLastCalledWith("kami", ["baby", "ghost"]);
+    expect(b.state.laborAlerts!.ghost).toBeDefined();
+    expect(effects.clearLockScreen).not.toHaveBeenCalled();
+  });
+
+  it("clears a born baby's alert even after its session-over notice was already cleared, and keeps the clock for a failed cleanup", async () => {
+    const b = term(), old: LaborAlertT = { at: new Date(start.getTime() - 5 * 3600_000).toISOString(), anchorId: "x", rule: { apart_min: 5, long_min: 1, hours: 1 }, dismissed: true };
+    b.state = { ...b.state, laborAlerts: { baby: old } };
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    // Its session is over (and its contraction long gone): its notice was cleared once already.
+    const before = effects.clearLockScreen.mock.calls.length;
+    expect(before).toBeGreaterThan(0);
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [{ ...b.state.bootstrap!.children[0], birth_date: "2026-11-05" }] } };
+    let fails = 1;
+    b.commit = vi.fn(async (change: (state: DeviceState) => DeviceState) => { if (fails-- > 0) throw Error("disk"); b.state = change(b.state); });
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(effects.clearLockScreen.mock.calls.length).toBe(before + 1);
+    // The save failed: the alert is still there for a born baby, and the clock stays on to try again.
+    expect(b.state.laborAlerts!.baby).toBeDefined();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(b.state.laborAlerts).toEqual({});
   });
 
   it("buzzes once, and only retries the save, if keeping the alert fails", async () => {
