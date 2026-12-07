@@ -96,7 +96,7 @@ import { clearFiles, removeLocal, uploadFile } from "./files";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, changePagesPerPass, removedFrom } from "./changes";
+import { applyChanges, changePagesPerPass, removedFrom, sameChanges } from "./changes";
 import { forgetInvite } from "./family";
 import { nativePushDevice } from "./push-native";
 import { createCareWidget } from "./care-widget";
@@ -493,7 +493,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }, lease);
         if (result?.changed && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
-        if (!result?.more || JSON.stringify(result.state.changes) === JSON.stringify(held)) return;
+        // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.
+        if (!result?.more || sameChanges(ref.current.changes, held)) return;
       }
       rerun.current = true;
     } catch { /* The next pass carries on from the saved cursor. */ }

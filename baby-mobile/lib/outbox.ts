@@ -201,7 +201,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...(settled && surviving.size ? { settled } : {}),
       ...(babyDrafts.length ? { childDrafts: Object.fromEntries(babyDrafts) } : {}),
       ...(changes && surviving.size ? { changes: { cursor: Object.fromEntries(Object.entries(changes.cursor).filter(([id]) => kept(id))), access: Object.fromEntries(Object.entries(changes.access).filter(([id]) => kept(id))),
-        ...(changes.resync?.some(kept) ? { resync: changes.resync.filter(kept) } : {}) } } : {}),
+        ...(changes.more ? { more: true } : {}), ...(changes.resync?.some(kept) ? { resync: changes.resync.filter(kept) } : {}) } } : {}),
     };
   }
   if (retired.size) {
@@ -220,7 +220,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((item) => !gone(item.space_id)) } : {}),
       ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((item) => !gone(item.space_id)) } : {}),
       ...(state.changes ? { changes: { cursor: Object.fromEntries(Object.entries(state.changes.cursor).filter(([id]) => !gone(id))), access: Object.fromEntries(Object.entries(state.changes.access).filter(([id]) => !gone(id))),
-        ...(state.changes.resync?.some((id) => !gone(id)) ? { resync: state.changes.resync.filter((id) => !gone(id)) } : {}) } } : {}),
+        ...(state.changes.more ? { more: true } : {}), ...(state.changes.resync?.some((id) => !gone(id)) ? { resync: state.changes.resync.filter((id) => !gone(id)) } : {}) } } : {}),
     };
   }
   return state;
@@ -428,7 +428,7 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((item) => item.space_id !== space) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((item) => item.space_id !== space) } : {}),
     outbox: state.outbox.map((m) => m.space_id === space ? { ...m, error: notSentMessage, conflict: false, left_space: space } : m.type === "save" && m.record.kind === "journal" && m.record.child_id && lost.has(m.record.child_id) ? { ...m, record: { ...m.record, child_id: null } } : m),
-    ...(state.changes ? { changes: { cursor, access, ...(resync?.length ? { resync } : {}) } } : {}),
+    ...(state.changes ? { changes: { cursor, access, ...(state.changes.more ? { more: true } : {}), ...(resync?.length ? { resync } : {}) } } : {}),
   }, leftFamilyNotice);
 }
 /** Back in a family this phone had stopped writing to: what was waiting for it goes again, if she can write it there now. */

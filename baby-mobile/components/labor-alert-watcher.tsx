@@ -62,21 +62,20 @@ export function LaborAlertWatcher() {
       } catch { toast("Couldn’t open that baby’s timer. Open it from Today."); }
     } });
   });
-  // Notices for alerts that no longer matter: the baby is born, or the session is over. An alert for a baby that's merely not here is left alone: a
+  // Notices for alerts that no longer matter: the baby is shown as born, or the session is over. An alert for a baby that's merely not here is left alone: a
   // reset or a failed read isn't a reason to lose it, and `withoutFamily`/`fencedState` prune the ones really gone.
   const cleared = useRef(new Set<string>()), clearing = useRef(new Set<string>());
   useEffect(() => {
     if (!bootstrap) return;
     for (const [id, alert] of Object.entries(alerts)) {
       const one = bootstrap.children.find((kid) => kid.id === id), key = `${id}:${alert.at}`;
-      // A birth still queued (or being undone) shows as born here already: the alert is hidden (the timer reads it only for an unborn baby) but kept, and
-      // cleaned up only once the birth is confirmed. Undoing it brings the alert back, with its dismissal.
-      const birthQueued = b.state.outbox.some((m) => m.type === "child_birth" && m.child_id === id && !!m.birth_date);
-      if (one?.birth_date && birthQueued) continue;
       if (one?.birth_date) {
-        if (clearing.current.has(key)) continue;
+        // A baby shown as born (a birth still queued, or just confirmed with its Undo showing) has no notice to wait for: it goes, once. The alert itself is kept, hidden (the timer reads
+        // it only for an unborn baby), with its dismissal, so Undoing the birth brings it back. It's removed only once its session is over, which is past any Undo.
+        if (!cleared.current.has(`born:${key}`)) { cleared.current.add(`born:${key}`); void alertEffects.clearLockScreen(b.owner ?? "", id); }
+        const birthQueued = b.state.outbox.some((m) => m.type === "child_birth" && m.child_id === id && !!m.birth_date);
+        if (birthQueued || clearing.current.has(key) || !alertOver(ownContractions(records, id), alert, now)) continue;
         clearing.current.add(key);
-        void alertEffects.clearLockScreen(b.owner ?? "", id);
         // Done only once the alert is really gone, so a failed save is tried again.
         void Promise.resolve(b.commit((s) => { const { [id]: _, ...rest } = s.laborAlerts ?? {}; return { ...s, laborAlerts: rest }; })).catch(() => undefined).finally(() => { clearing.current.delete(key); });
       } else if (one && !resyncing(one.space_id) && !cleared.current.has(key) && alertOver(ownContractions(records, id), alert, now)) {

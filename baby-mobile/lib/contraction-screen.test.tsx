@@ -972,7 +972,8 @@ describe("when her rule is met (#979)", () => {
 
   it("tries to clear an alert for a born baby again if the save fails, and marks it done only once it's gone", async () => {
     const b = term({ birth_date: "2026-11-05" });
-    b.state = { ...b.state, laborAlerts: { baby: { at: start.toISOString(), anchorId: "h0", rule: { apart_min: 5, long_min: 1, hours: 1 } } } };
+    // Its session is long over.
+    b.state = { ...b.state, laborAlerts: { baby: { at: new Date(start.getTime() - 5 * 3600_000).toISOString(), anchorId: "h0", rule: { apart_min: 5, long_min: 1, hours: 1 } } } };
     let fails = 1;
     b.commit = vi.fn(async (change: (state: DeviceState) => DeviceState) => { if (fails-- > 0) throw Error("disk"); b.state = change(b.state); });
     scope.path = "/";
@@ -1274,6 +1275,19 @@ describe("when her rule is met (#979)", () => {
     });
   });
 
+  it("a stale write for an alert replaced by one for another rule at the same moment leaves the replacement alone", async () => {
+    const b = term(), only = ended("m0", 1, 60), old = new Date(start.getTime() - 20 * 60_000).toISOString(), five = { apart_min: 5, long_min: 1, hours: 1 };
+    b.state = { ...b.state, records: [only], laborAlerts: { baby: { at: old, anchorId: "gone", rule: five, notice: old } } };
+    // The same notice id, but a different rule, and a contraction that's still there.
+    const replacement = { at: only.occurred_at, anchorId: "m0", rule: { apart_min: 3, long_min: 1, hours: 1 }, notice: old };
+    let swapped = false;
+    b.commit = vi.fn(async (change: (state: DeviceState) => DeviceState) => { if (!swapped) { swapped = true; b.state = { ...b.state, laborAlerts: { baby: replacement } }; } b.state = change(b.state); });
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(b.state.laborAlerts!.baby).toEqual(replacement);
+  });
+
   it("a stale Undo never recreates an alert that was cleared, withdrawn or replaced meanwhile, and otherwise changes only its dismissal", async () => {
     const b = term();
     b.state = { ...b.state, records: almost() };
@@ -1330,7 +1344,8 @@ describe("when her rule is met (#979)", () => {
       await act(async () => renderer!.update(<LaborAlertWatcher />));
       await act(async () => renderer!.update(<LaborAlertWatcher />));
       expect(b.state.laborAlerts!.baby).toMatchObject({ dismissed: true });
-      expect(effects.clearLockScreen).not.toHaveBeenCalled();
+      // The notice goes (a baby shown as born has none to wait for), once; the alert is kept.
+      expect(effects.clearLockScreen.mock.calls.filter(([, id]) => id === "baby")).toEqual([["kami", "baby"]]);
       // Undone: the baby isn't born, the queue is empty, and the alert is just as it was.
       b.state = { ...b.state, outbox: [], bootstrap: { ...b.state.bootstrap!, children: [{ ...b.state.bootstrap!.children[0], birth_date: undefined }] } };
       await act(async () => renderer!.update(<LaborAlertWatcher />));
@@ -1338,18 +1353,25 @@ describe("when her rule is met (#979)", () => {
       expect(b.state.laborAlerts!.baby).toMatchObject({ dismissed: true, anchorId: "h0" });
       expect(effects.buzz).not.toHaveBeenCalled();
     });
-    it("is cleaned up only once the birth is confirmed: nothing queued, and the baby born", async () => {
+    it("keeps the alert, and its dismissal, even once the birth is confirmed, while its session goes on: an Undo that's still showing finds it; it goes once the session is over", async () => {
       const b = term();
-      b.state = { ...b.state, laborAlerts: { baby: { at: start.toISOString(), anchorId: "h0", rule: five } } };
+      b.state = { ...b.state, records: almost(), laborAlerts: { baby: { at: start.toISOString(), anchorId: "h0", rule: five, dismissed: true } } };
       scope.path = "/";
       born(b, true);
       await act(async () => { renderer = create(<LaborAlertWatcher />); });
-      expect(b.state.laborAlerts!.baby).toBeDefined();
       born(b, false);
       await act(async () => renderer!.update(<LaborAlertWatcher />));
       await act(async () => renderer!.update(<LaborAlertWatcher />));
+      expect(b.state.laborAlerts!.baby).toMatchObject({ dismissed: true });
+      // An Undo of the birth after it was confirmed: the baby is unborn again, and the alert is as it was.
+      b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [{ ...b.state.bootstrap!.children[0], birth_date: undefined }] } };
+      await act(async () => renderer!.update(<LaborAlertWatcher />));
+      expect(b.state.laborAlerts!.baby).toMatchObject({ dismissed: true });
+      born(b, false);
+      await act(async () => { vi.advanceTimersByTime(3 * 3600_000); });
+      await act(async () => renderer!.update(<LaborAlertWatcher />));
+      await act(async () => renderer!.update(<LaborAlertWatcher />));
       expect(b.state.laborAlerts).toEqual({});
-      expect(effects.clearLockScreen).toHaveBeenCalledWith("kami", "baby");
     });
   });
 
@@ -1412,7 +1434,7 @@ describe("when her rule is met (#979)", () => {
     expect(scope.toast).toHaveBeenCalledTimes(1);
   });
 
-  it("clears the notice, and the alert, when the baby is born or removed", async () => {
+  it("clears the notice at once when the baby is born, and the alert once its session is over", async () => {
     const b = term();
     b.state = { ...b.state, records: almost(), laborAlerts: { baby: { at: start.toISOString(), anchorId: "h0", rule: { apart_min: 5, long_min: 1, hours: 1 } } } };
     scope.path = "/";
@@ -1421,6 +1443,10 @@ describe("when her rule is met (#979)", () => {
     b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [{ ...b.state.bootstrap!.children[0], birth_date: "2026-11-05" }] } };
     await act(async () => renderer!.update(<LaborAlertWatcher />));
     expect(effects.clearLockScreen).toHaveBeenCalledWith("kami", "baby");
+    expect(b.state.laborAlerts!.baby).toBeDefined();
+    await act(async () => { vi.advanceTimersByTime(3 * 3600_000); });
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
     expect(b.state.laborAlerts).toEqual({});
   });
 

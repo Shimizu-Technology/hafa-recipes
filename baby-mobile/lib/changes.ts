@@ -26,6 +26,12 @@ export interface ChangesAnswer {
 }
 /** Every page goes through here, so a first snapshot can't run a sync pass for long. The next pass carries on. */
 export const changePagesPerPass = 20;
+/** Whether two pulls left the sync marks the same, field by field (not as text: the order a mark was written in means nothing). */
+export function sameChanges(a: DeviceState["changes"], b: DeviceState["changes"]) {
+  const same = (x: Record<string, number> | undefined, y: Record<string, number> | undefined) => { const xs = Object.keys(x ?? {}), ys = Object.keys(y ?? {}); return xs.length === ys.length && xs.every((key) => x![key] === y?.[key]); };
+  const list = (x: string[] | undefined) => [...(x ?? [])].sort().join("\0");
+  return same(a?.cursor, b?.cursor) && same(a?.access, b?.access) && !!a?.more === !!b?.more && list(a?.resync) === list(b?.resync);
+}
 const removedKept = 300;
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */

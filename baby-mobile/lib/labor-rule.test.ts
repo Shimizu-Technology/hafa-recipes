@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { optimisticRecord, type BabyRecord } from "./models";
 import { ownContractions } from "./contractions";
-import { activeRule, alertOver, defaultRule, matchAction, matchHeadline, matchLockScreen, matchWords, oneEach, readRule, ruleLine, ruleMet, ruleName, ruleOf, ruleSaved, anchorGone, decideAlert, sameAlert, type LaborAlert, type LaborRule } from "./labor-rule";
+import { activeRule, alertOver, clusterRows, defaultRule, matchAction, matchHeadline, matchLockScreen, matchWords, oneEach, readRule, ruleLine, ruleMet, ruleName, ruleOf, ruleSaved, anchorGone, decideAlert, sameAlert, type LaborAlert, type LaborRule } from "./labor-rule";
 
 const now = new Date("2026-12-08T02:00:00.000Z"), T = now.getTime() - 10 * 60_000;
 /** A contraction that began `before` seconds before the anchor T, lasting `seconds` (none: never stopped). */
@@ -519,12 +519,13 @@ describe("each person's own timing (#979 final)", () => {
     expect(oneEach(ownContractions([row("a", 0, 30), row("b", 100, 105)], "baby"))).toHaveLength(1);
     expect(oneEach(ownContractions([row("a", 0, 30), row("b", 100, 99)], "baby"))).toHaveLength(2);
   });
-  it("a merge never moves where the hour begins or ends: the kept row takes the cluster's first start", () => {
-    const kept = oneEach(ownContractions([row("A", 0, 60), row("B", 30, 90)], "baby"));
+  it("a merge keeps the better save whole, unchanged, and notes the earliest start and the shortest length on the side", () => {
+    const rows = ownContractions([row("A", 0, 60), row("B", 30, 90)], "baby"), kept = oneEach(rows), [cluster] = clusterRows(rows);
     expect(kept).toHaveLength(1);
-    expect(kept[0].id).toBe("B");
-    expect(kept[0].occurred_at).toBe(new Date(T).toISOString());
-    expect(kept[0].data.end_at).toBe(new Date(T + 90_000).toISOString());
+    expect(kept[0]).toBe(rows[1]);
+    expect(kept[0].occurred_at).toBe(new Date(T - 30_000).toISOString());
+    expect(kept[0].data.end_at).toBe(new Date(T + 60_000).toISOString());
+    expect(cluster).toMatchObject({ earliest: T - 30_000, shortest: 60 });
   });
   describe("which alert is which when the person matching changes", () => {
     const hour = (who: string, offset = 0) => hourOf(who, 300, 13, offset), asKami = (rows: BabyRecord[], held?: LaborAlert) => decideAlert(ownContractions(rows, "baby"), defaultRule, now, held, "kami");
@@ -606,5 +607,53 @@ describe("the last round (#979)", () => {
       // A row still queued here is hers when this phone is hers.
       expect(anchorGone(ownContractions([row("queued", -20, 60)], "baby"), held, "kami")).toBe(false);
     });
+  });
+});
+
+describe("merging inside one person's saves, measured late and never early (#979 final)", () => {
+  const rule2 = { apart_min: 2, long_min: 1, hours: 1 }, rule22 = { apart_min: 2, long_min: 1, hours: 2 };
+  it("the pair of saves is the better one whole: a short newer save and a longer older one don't combine into a pass neither would", () => {
+    // 5-1-1: twelve singles from now back 3200 s (3 at 40 s, 9 at 65 s), and the oldest contraction saved twice: a1 (30 s, 3590 before) and a2 (70 s, 3640 before: older than the hour).
+    const singles = Array.from({ length: 12 }, (_, k) => row(`s${k}`, Math.round(k * 3200 / 11), k < 3 ? 40 : 65)), a1 = row("a1", 3590, 30), a2 = row("a2", 3640, 70);
+    expect(met([...singles, a1])).toBeNull();   // a1 is short
+    expect(met([...singles, a2])).toBeNull();   // a2 began before the hour: the singles alone don't cover it
+    expect(met([...singles, a1, a2])).toBeNull(); // joined, a1's place with a2's length would pass; the better save whole doesn't
+    // The same hour with a single, long save at a1's place does fire.
+    expect(met([...singles, row("only", 3590, 70)])).not.toBeNull();
+  });
+  it("tracks no state on the caller's rows: the same rows with and without a deleted duplicate give what fresh clones give", () => {
+    // A valid 2-1-1 run, 130 s apart, and a duplicate save 59 s before its oldest that would stretch the hour past what's allowed.
+    const run = Array.from({ length: 28 }, (_, k) => row(`c${k}`, k * 130, 60)), dup = row("dup", 27 * 130 + 59, 60), clone = (rows: BabyRecord[]) => rows.map((r) => ({ ...r, data: { ...r.data } }));
+    expect(met([...run, dup], rule2)).toBeNull();
+    // Now the duplicate is deleted: the surviving objects are the very same ones.
+    expect(met(run, rule2)).not.toBeNull();
+    expect(met(clone(run), rule2)).not.toBeNull();
+  });
+  it("a gap is measured from the older cluster's earliest start: a re-tapped contraction can't hide a hole", () => {
+    // Dense every 150 s to 1800, then a gap of 800 to N (kept: longer, ended 100 s) whose earlier save R began 55 s before it (855 s from the one before), then 2900, 3200, 3500.
+    const dense = Array.from({ length: 13 }, (_, k) => row(`d${k}`, k * 150, 60)), tail = [2900, 3200, 3500].map((before, k) => row(`t${k}`, before, 60)),
+      n = row("n", 2600, 100), r = row("r", 2655, 60);
+    expect(met([...dense, n, ...tail])).not.toBeNull();
+    expect(met([...dense, n, r, ...tail])).toBeNull();
+  });
+  it("the span is checked against the anchor's earliest start, so a re-tapped anchor can't shorten it (2-1-1)", () => {
+    const run = Array.from({ length: 30 }, (_, k) => row(`c${k}`, k * 120, k === 0 ? 100 : 60)), early = row("early", 60, 60);
+    expect(met(run, rule2)).not.toBeNull();
+    expect(met([...run, early], rule2)).toBeNull();
+  });
+  it("and the same on a 2-hour rule (2-1-2)", () => {
+    const run = Array.from({ length: 60 }, (_, k) => row(`c${k}`, k * 120, k === 0 ? 100 : 60)), early = row("early", 60, 60);
+    expect(met(run, rule22)).not.toBeNull();
+    expect(met([...run, early], rule22)).toBeNull();
+  });
+  it("a cluster is as long as its shortest ended save: a repeated Start chaining two real contractions on a 2-1-1 can't hide the short one", () => {
+    // Real contractions Y (40 s, at 0) and X (70 s, 120 before); a longer repeated Start X2 (90 s, 55 before) is within a minute of Y and overlaps X: all three are one cluster.
+    const y = row("Y", 0, 40), x2 = row("X2", 55, 90), x = row("X", 120, 70), clusters = clusterRows(ownContractions([y, x2, x], "baby"));
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0]).toMatchObject({ shortest: 40, earliest: T - 120_000 });
+    expect(clusters[0].row).toBe(x2);
+    // On a 2-1-1 hour where every pair of real contractions is chained like this, the short ones count as short: it doesn't fire.
+    const triples = Array.from({ length: 15 }, (_, k) => [row(`y${k}`, k * 240, 40), row(`r${k}`, k * 240 + 55, 90), row(`x${k}`, k * 240 + 120, 70)]).flat();
+    expect(met(triples, rule2)).toBeNull();
   });
 });

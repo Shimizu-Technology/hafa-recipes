@@ -76,50 +76,46 @@ const better = (a: BabyRecord, b: BabyRecord) => {
 /** The longest a real contraction is (`ruleLimits.long_min`'s top): a row longer than this is a Stop forgotten, or a wrong end, not a contraction to merge others into. */
 export const longestContractionMs = 3 * 60_000;
 /**
+ * One person's saves of one contraction, kept as one cluster. `row` is the better save, kept WHOLE and unchanged (the stopped,
+ * or longer, one): its own start, end and length are what it said. The rest is only for measuring, and only ever on the
+ * side that can make the alert later, never earlier: `earliest` is where the cluster really began (its earliest save's start),
+ * and `shortest` is the shortest of its ended saves (the cluster counts as that long, so a short save can't hide behind a longer
+ * one). Tracked here, per cluster, never on the caller's rows.
+ */
+export interface Cluster { row: BabyRecord; earliest: number; shortest?: number }
+const start = (cluster: Cluster) => time(cluster.row);
+/**
  * Rows of one person's one contraction count once (merging only lowers the count, which can only make the alert later). A row
- * joins the one kept before it (the cluster) when it:
+ * joins the cluster kept before it when it:
  *  - started within a minute of the cluster's first start (a fixed reference, so a run of saves can't chain into one); or
  *  - runs any time into the row kept (not the old reference: when a longer row replaces the kept one, the interval moves
  *    with it). Only a row that itself ran 3 minutes or less can merge this way: one left running, or stopped hours late,
  *    never swallows real contractions.
- * The stopped (or longer) one is kept, but it takes the cluster's first start, so a merge never moves where the hour begins or
- * ends. Newest first in, newest first out. This is for ONE person's rows (`byAuthor`): two people's rows are never merged.
+ * Newest first in, newest first out. This is for ONE person's rows (`byAuthor`): two people's rows are never merged.
  */
-const earliestOf = new WeakMap<BabyRecord, number>();
-/** Where a kept row's cluster really began: its earliest save's start. The row itself is placed at the cluster's newest start. */
-const earliest = (row: BabyRecord) => earliestOf.get(row) ?? time(row);
-export function oneEach(newestFirst: readonly BabyRecord[]) {
-  const kept: BabyRecord[] = [];
-  let first = NaN;
-  // `reference` is the cluster's first start (where the kept row is placed); `realStart` is where the kept row really began, which a replacement moves, and which overlap is checked against.
+export function clusterRows(newestFirst: readonly BabyRecord[]): Cluster[] {
+  const clusters: Cluster[] = [];
+  // `reference` is the cluster's first (newest) start; `realStart` is where the kept row really began, which a replacement moves, and which overlap is checked against.
   let reference = NaN, realStart = NaN;
   for (const row of newestFirst) {
-    const retained = kept[kept.length - 1];
-    if (retained) {
-      const start = time(row), end = row.data.end_at ? new Date(row.data.end_at).getTime() : NaN,
-        overlaps = Number.isFinite(end) && end - start <= longestContractionMs && end > realStart;
-      if (Math.abs(reference - start) <= sameContractionMs || overlaps) {
-        first = Math.min(first, start);
-        if (better(retained, row)) {
-          const seconds = lasted(row);
-          // Its own length, from where the cluster began.
-          kept[kept.length - 1] = { ...row, occurred_at: new Date(reference).toISOString(), ...(seconds === undefined ? {} : { data: { ...row.data, end_at: new Date(reference + seconds * 1000).toISOString() } }) };
-          realStart = start;
-        }
-        earliestOf.set(kept[kept.length - 1], first);
-        continue;
-      }
+    const cluster = clusters[clusters.length - 1], begun = time(row), seconds = lasted(row), end = row.data.end_at ? new Date(row.data.end_at).getTime() : NaN;
+    if (cluster && (Math.abs(reference - begun) <= sameContractionMs || (Number.isFinite(end) && end - begun <= longestContractionMs && end > realStart))) {
+      cluster.earliest = Math.min(cluster.earliest, begun);
+      if (seconds !== undefined) cluster.shortest = cluster.shortest === undefined ? seconds : Math.min(cluster.shortest, seconds);
+      if (better(cluster.row, row)) { cluster.row = row; realStart = begun; }
+      continue;
     }
-    kept.push(row);
-    reference = realStart = first = time(row);
+    clusters.push({ row, earliest: begun, shortest: seconds });
+    reference = realStart = begun;
   }
-  return kept;
+  return clusters;
 }
-/** Whose timing a row is: its author, or, for one still queued on this phone, this phone's person. */
-/** A row with no author yet (queued here) is this phone's person's; one whose author is gone (`null`, a former member) is nobody's current person, and never this phone's. */
+/** The kept save of each cluster: one person's contractions, one each. */
+export const oneEach = (newestFirst: readonly BabyRecord[]) => clusterRows(newestFirst).map((cluster) => cluster.row);
+/** Whose timing a row is: its author, or, for one still queued on this phone, this phone's person. One whose author is gone (`null`: every deleted account shares this one group) is nobody's current person, and never this phone's. */
 const authorOf = (row: BabyRecord, owner?: string | null) => row.created_by === undefined ? owner ?? "" : row.created_by ?? "\0former";
 /**
- * Each person's own stopped contractions, one each, newest first (`rows` newest first). The rule is judged on each person's alone:
+ * Each person's own stopped contractions as clusters, newest first (`rows` newest first). The rule is judged on each person's alone:
  * one person's taps can't count twice, and nothing guesses which rows of two phones are the same contraction. If Leon and Kami take
  * turns timing, the alert waits until one of them has an hour of their own (late, never early). One still being timed isn't in it.
  */
@@ -130,12 +126,12 @@ export function byAuthor(rows: readonly BabyRecord[], now: Date, owner?: string 
     const who = authorOf(row, owner), group = groups.get(who);
     if (group) group.push(row); else groups.set(who, [row]);
   }
-  return [...groups].map(([who, group]) => ({ who, list: oneEach(group) }));
+  return [...groups].map(([who, group]) => ({ who, list: clusterRows(group) }));
 }
-/** From `from` back through the contractions with no break over 2 hours: one timing session, newest first. */
-function chain(list: readonly BabyRecord[], from: number) {
+/** From `from` back through the clusters with no break over 2 hours: one timing session, newest first. */
+function chain(list: readonly Cluster[], from: number) {
   let end = from;
-  while (end + 1 < list.length && time(list[end]) - time(list[end + 1]) <= sessionGap) end++;
+  while (end + 1 < list.length && start(list[end]) - start(list[end + 1]) <= sessionGap) end++;
   return list.slice(from, end + 1);
 }
 
@@ -168,24 +164,25 @@ function chain(list: readonly BabyRecord[], from: number) {
  * counted, and one with no end counts for spacing but not length. Not met when the anchor began over 2 hours ago (that
  * session is over). It is worked out from the saved contractions, the rule and whose phone this is, so it can be late but not early.
  */
-function windowMet(list: readonly BabyRecord[], from: number, rule: LaborRule) {
-  const session = chain(list, from), at = time(session[0]), hour = 60 * 60_000,
+function windowMet(list: readonly Cluster[], from: number, rule: LaborRule) {
+  const session = chain(list, from), head = session[0], at = start(head), hour = 60 * 60_000,
     apart = (rule.apart_min * 60_000 * (100 + spacingTolerancePercent)) / 100, opened = at - rule.hours * hour,
-    window = session.filter((row) => time(row) >= opened);
-  if (window.length < 2 || time(window[window.length - 1]) - opened > apart) return null;
-  // The span check is on where the oldest is placed; the average runs from where its cluster began, so merging its saves never shortens the hour. Both are conservative.
-  const oldest = earliest(window[window.length - 1]);
+    window = session.filter((cluster) => start(cluster) >= opened);
+  // Every measure below leans toward lateness: where a cluster's saves differ, the one that makes the hour look shorter or denser is never used.
+  // The span runs from the anchor's earliest start to where the oldest is kept; the average from the oldest's earliest start; each gap from the older cluster's earliest start.
+  if (window.length < 2 || start(window[window.length - 1]) - (head.earliest - rule.hours * hour) > apart) return null;
   const longest = Math.min(gapFactor * apart, sessionGap, (rule.hours * hour) / 2),
-    gaps = window.slice(1).map((row, index) => time(window[index]) - time(row));
+    gaps = window.slice(1).map((cluster, index) => start(window[index]) - cluster.earliest);
   if (gaps.some((gap) => gap > longest)) return null;
   // Plain: no gap is ever counted as more than one interval, so this can never make the alert early.
-  if ((at - oldest) / gaps.length > apart) return null;
+  if ((at - window[window.length - 1].earliest) / gaps.length > apart) return null;
   // The newest hour of a longer rule has to hold on its own.
   if (rule.hours > 1 && !windowMet(list, from, { ...rule, hours: 1 })) return null;
-  const lengths = window.flatMap((row) => { const seconds = lasted(row); return seconds === undefined ? [] : [seconds]; }),
+  // A cluster is as long as its shortest ended save.
+  const lengths = window.flatMap((cluster) => cluster.shortest === undefined ? [] : [cluster.shortest]),
     long = lengths.filter((seconds) => seconds >= rule.long_min * 60 - lengthSlackSeconds);
   if (lengths.length * 2 < window.length || long.length * 4 < lengths.length * 3) return null;
-  return { at: session[0].occurred_at, anchorId: session[0].id, session };
+  return { at: head.row.occurred_at, anchorId: head.row.id, session };
 }
 /**
  * Whether the rule is met now, and the anchor it was met at. `rows` newest first. It's met when any one person's own timing meets
@@ -195,10 +192,10 @@ function windowMet(list: readonly BabyRecord[], from: number, rule: LaborRule) {
 export function ruleMet(rows: readonly BabyRecord[], rule: LaborRule, now = new Date(), owner?: string | null) {
   let best: Found | null = null;
   for (const { who, list } of byAuthor(rows, now, owner)) {
-    const from = list.findIndex((row) => row.data.end_at);
-    if (from < 0 || now.getTime() - time(list[from]) > sessionGap) continue;
+    const from = list.findIndex((cluster) => cluster.row.data.end_at);
+    if (from < 0 || now.getTime() - start(list[from]) > sessionGap) continue;
     const found = windowMet(list, from, rule);
-    if (found && (!best || new Date(found.at).getTime() > new Date(best.at).getTime())) best = { at: found.at, anchorId: found.anchorId, author: who, chainStart: time(found.session[found.session.length - 1]) };
+    if (found && (!best || new Date(found.at).getTime() > new Date(best.at).getTime())) best = { at: found.at, anchorId: found.anchorId, author: who, chainStart: found.session[found.session.length - 1].earliest };
   }
   return best && { ...best, chainStart: Math.min(best.chainStart, sessionStart(rows, new Date(best.at).getTime(), now)) };
 }
@@ -279,11 +276,11 @@ function nearMatch(rows: readonly BabyRecord[], held: LaborAlert, now: Date, own
   const floor = new Date(held.at).getTime() - sessionGap;
   let best: Found | null = null;
   for (const { who, list } of byAuthor(rows, now, owner)) {
-    for (let index = 0; index < list.length && time(list[index]) >= floor; index++) {
-      if (!list[index].data.end_at) continue;
+    for (let index = 0; index < list.length && start(list[index]) >= floor; index++) {
+      if (!list[index].row.data.end_at) continue;
       const found = windowMet(list, index, held.rule);
       if (found) {
-        if (!best || new Date(found.at).getTime() > new Date(best.at).getTime()) best = { at: found.at, anchorId: found.anchorId, author: who, chainStart: time(found.session[found.session.length - 1]) };
+        if (!best || new Date(found.at).getTime() > new Date(best.at).getTime()) best = { at: found.at, anchorId: found.anchorId, author: who, chainStart: found.session[found.session.length - 1].earliest };
         break;
       }
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyChanges as applied, type ChangesAnswer, type ChangesPage, removedFrom } from "./changes";
+import { applyChanges as applied, type ChangesAnswer, type ChangesPage, removedFrom, sameChanges } from "./changes";
 import { accessKey, spacesLive } from "./spaces";
 import { emptyState, optimisticRecord, type Bootstrap, type Child, type DeviceState } from "./models";
 
@@ -227,5 +227,18 @@ describe("what the app reads off bootstrap", () => {
     expect(accessKey(boot({ spaces: [...own, { ...space, role: "caregiver" }] }))).not.toBe(joined);
     expect(accessKey(boot({ spaces: [...own, { ...space, generation: 2 }] }))).not.toBe(joined);
     expect(accessKey(boot({ spaces: [...own, { ...space, access_version: 9 }] }))).toBe(joined);
+  });
+});
+
+describe("telling whether a pull changed the marks (#979)", () => {
+  it("compares cursor, access, more and resync field by field, whatever order they were written in", () => {
+    const base = { cursor: { a: 1, b: 2 }, access: { a: 1 }, more: true, resync: ["f", "g"] };
+    expect(sameChanges(base, { access: { a: 1 }, resync: ["g", "f"], cursor: { b: 2, a: 1 }, more: true })).toBe(true);
+    expect(sameChanges(base, { ...base, cursor: { a: 1, b: 3 } })).toBe(false);
+    expect(sameChanges(base, { ...base, access: { a: 2 } })).toBe(false);
+    expect(sameChanges(base, { ...base, more: undefined })).toBe(false);
+    expect(sameChanges(base, { ...base, resync: ["f"] })).toBe(false);
+    expect(sameChanges({ cursor: {}, access: {} }, undefined)).toBe(true);
+    expect(sameChanges({ cursor: { a: 1 }, access: {} }, { cursor: {}, access: {} })).toBe(false);
   });
 });

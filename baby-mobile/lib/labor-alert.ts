@@ -54,7 +54,7 @@ export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised
       const kind = decision.kind, was = held ? alertId(held) : undefined;
       // A save that fails is tried again on the next render, with no second buzz.
       void Promise.resolve(b.commit((s) => {
-        const current = s.laborAlerts?.[id], same = !!current && alertId(current) === was;
+        const current = s.laborAlerts?.[id], same = !!current && alertId(current) === was && !!held && sameRule(current.rule, held.rule);
         // A move follows what's stored now: if it was dismissed, undone or withdrawn meanwhile, that stands; one that's gone, or another alert by now, isn't touched.
         const written = kind === "move" ? (same && !current!.retracted ? { ...current!, at: next.at, anchorId: next.anchorId, author: next.author, notice: alertId(current!) } : undefined) : kind === "retract" ? (same ? { ...current!, retracted: true } : undefined) : next;
         return written ? { ...s, laborAlerts: { ...s.laborAlerts, [id]: written } } : s;

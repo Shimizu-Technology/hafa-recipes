@@ -531,3 +531,19 @@ describe("the reset mark (#979 round 4)", () => {
     expect(fencedState({ ...mid, changes: { cursor: {}, access: {} } }, { generation: 5, spaces: [personal, family] }).laborAlerts).toBeUndefined();
   });
 });
+
+describe("the pass marker (#979)", () => {
+  const other = { id: "g", kind: "family", role: "parent", generation: 3, access_version: 1 } as const;
+  const marked = (): DeviceState => ({ ...phone([personal, family, other]), changes: { cursor: { f: 0, g: 0 }, access: { f: 1, g: 1 }, more: true, resync: ["f", "g"] } });
+  it("is kept when a family is left, and through a change of another's generation or the account's, for the families still held", () => {
+    expect(withoutFamily(marked(), "g", () => "id").changes).toEqual({ cursor: { f: 0 }, access: { f: 1 }, more: true, resync: ["f"] });
+    expect(fencedState(marked(), { generation: 1, spaces: [personal, family, { ...other, generation: 9 }] }).changes?.more).toBe(true);
+    expect(fencedState(marked(), { generation: 5, spaces: [personal, family] }).changes?.more).toBe(true);
+  });
+  it("keeps the alert of a legacy baby with no space (the personal one) while a pass has pages to come", () => {
+    const before = phone([personal, family]), legacy = { id: "old", name: "old", revision: 1 } as never;
+    const mid: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild] }, laborAlerts: { old: alert }, changes: { cursor: {}, access: {}, more: true } };
+    expect(sanitizeFamilyAccess(mid, { previous: { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild, legacy] } } }).laborAlerts).toEqual({ old: alert });
+    expect(sanitizeFamilyAccess({ ...mid, changes: { cursor: {}, access: {} } }, { previous: { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild, legacy] } } }).laborAlerts).toEqual({});
+  });
+});

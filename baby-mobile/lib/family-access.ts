@@ -81,7 +81,8 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   const resyncing = new Set((spacesLive(bootstrap) ? state.changes?.resync ?? [] : []).filter((id) => held(id))), more = spacesLive(bootstrap) && !!state.changes?.more, midReset = (id: string) => {
     if ((!resyncing.size && !more) || childIds.has(id)) return false;
     const child = scopedById.get(id);
-    return !child ? true : !!child.space_id && held(child.space_id) && (more || resyncing.has(child.space_id));
+    // A legacy baby with no space is the personal one (held); only a mark on a named space is about it.
+    return !child ? true : held(child.space_id) && (more || (!!child.space_id && resyncing.has(child.space_id)));
   };
   const keepsDraft = (draft: Scoped & { id: string }) => keeps(draft) && (draft.space_id !== undefined || keeps(scopedById.get(draft.id) ?? {}));
   const keepsMutation = (m: Mutation) => {
