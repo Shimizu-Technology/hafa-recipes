@@ -59,3 +59,20 @@ This monorepo holds three Håfa consumer apps that share one account and one API
 - Preserve independent deployability for `api/`, `mobile/`, and `web/`.
 - Run `./scripts/check.sh` for repository-wide changes and the affected runtime
   flows before every PR is considered ready.
+
+## Simulator QA accounts
+
+The Clerk **development** instance behind the Recipes, Baby and Workouts dev
+builds has a hard 100-user cap, so simulator QA must not sign up new users.
+
+- Three reusable logins exist on the dev instance: `qa-parent-a` and
+  `qa-parent-b` (two parents, for family-sharing tests) and `qa-solo` (a single
+  user). All use `+clerk_test` addresses; `qab-kami+clerk_test` also remains.
+- Credentials are only in `~/.local/state/hafa-recipes/qa-accounts.txt` on
+  Leon's Mac. Never copy them into the repo, a PR, chat or a log.
+- Sign in with one of them instead of signing up. If a fresh device asks for an
+  email code, `+clerk_test` addresses accept `424242` in development.
+- If a flow truly needs a new dev user, create it with a `+clerk_test` address
+  and delete it when you finish. Do not leave test users behind.
+- Never sign out or reset another session's simulator, and never delete the
+  accounts above.
