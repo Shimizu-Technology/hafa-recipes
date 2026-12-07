@@ -872,11 +872,11 @@ function GroceryScreenContent() {
             controls keep one even gap (UI-08). It keeps one line when empty and never wraps, so a check-off
             that queues offline doesn't push the list down (UI-07). A blank line when there's nothing to say, so
             the slot scales with text size like the real one. */}
-        {/* With a summary row it tucks into the row's lower tap padding, so it sits right under the summary
-            text; pointerEvents none keeps that padding answering Collapse all. */}
+        {/* It sits below the summary row, never over it: an overlapping line would take Collapse all's
+            lower touches on Android, where Text ignores pointerEvents, and cover the summary at large text. */}
         <Text testID="grocery-sync-status" accessibilityLiveRegion="polite" accessibilityElementsHidden={!syncStatus} importantForAccessibility={syncStatus ? 'auto' : 'no-hide-descendants'}
-          numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} pointerEvents="none"
-          style={[styles.syncText, { color: colors.textSecondary, marginTop: (groceryItems?.length ?? 0) > 0 ? -SUMMARY_TAP_PADDING : spacing.md }]}>
+          numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
+          style={[styles.syncText, { color: colors.textSecondary, marginTop: (groceryItems?.length ?? 0) > 0 ? 0 : spacing.md }]}>
           {syncStatus || '\u00a0'}
         </Text>
           </>
@@ -958,7 +958,7 @@ function GroceryScreenContent() {
   );
 }
 
-// The tap padding above and below the 20pt summary line inside its 44pt row.
+// The tap padding above and below the 20pt summary line, so Collapse all is a 44pt target at default text.
 const SUMMARY_TAP_PADDING = touchInset(20);
 
 const styles = StyleSheet.create({
@@ -997,12 +997,13 @@ const styles = StyleSheet.create({
   toolbarButtonStacked: { justifyContent: 'center', paddingVertical: 6 },
   toolbarLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   // Add field, toolbar and summary sit one spacing.md apart; the list starts a spacing.sm below the sync line.
-  // A full 44pt row, so Collapse all's whole target sits inside its parent and takes touches. The 12pt of tap
-  // padding above the 20pt text lines comes out of the gap, so the toolbar-to-summary text gap stays spacing.md.
-  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, minHeight: MIN_TOUCH, marginTop: spacing.md - SUMMARY_TAP_PADDING, paddingLeft: 4 },
-  summaryText: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '500' },
+  // Collapse all's whole 44pt target sits inside its row, so every point of it takes touches. The text and the
+  // action carry the same fixed tap padding and sit at the row's top, so at any text size or wrap the summary
+  // text stays spacing.md under the toolbar and lines up with the action's label.
+  summaryRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', columnGap: 12, minHeight: MIN_TOUCH, marginTop: spacing.md - SUMMARY_TAP_PADDING, paddingLeft: 4 },
+  summaryText: { flexShrink: 1, paddingVertical: SUMMARY_TAP_PADDING, fontSize: 15, lineHeight: 20, fontWeight: '500' },
   syncText: { fontSize: 13, lineHeight: 18, paddingLeft: 4 },
-  summaryAction: { minHeight: MIN_TOUCH, justifyContent: 'center', paddingHorizontal: 4 },
+  summaryAction: { minHeight: MIN_TOUCH, paddingVertical: SUMMARY_TAP_PADDING, paddingHorizontal: 4 },
   summaryActionText: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   titleRow: {
     flexDirection: 'row',

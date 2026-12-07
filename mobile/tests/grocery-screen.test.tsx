@@ -726,9 +726,11 @@ describe('GroceryScreen shopping views', () => {
       const addRow = renderer.container.queryAll((node) => typeof node.type === 'string' && node.props.children
         && React.Children.toArray(node.props.children).some((child: any) => child?.props?.accessibilityLabel === 'Add an item'))[0];
       expect(flatStyle(addRow.props.style).marginBottom).toBe(16);
-      const summary = flatStyle(summaryRow(renderer).props.style);
-      // The 44pt row's tap padding above its 20pt text line counts toward the gap, so the text still sits 16 under the toolbar.
-      expect((summary.marginTop as number) + ((summary.minHeight as number) - 20) / 2).toBe(16);
+      const row = summaryRow(renderer);
+      const summaryText = row.queryAll((node) => typeof node.type === 'string' && / left$/.test(node.props.children))[0];
+      // The text's fixed tap padding counts toward the gap, so the text sits 16 under the toolbar at any size or wrap.
+      expect(flatStyle(row.props.style).alignItems).toBe('flex-start');
+      expect((flatStyle(row.props.style).marginTop as number) + (flatStyle(summaryText.props.style).paddingVertical as number)).toBe(16);
     } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
   });
 
@@ -775,13 +777,14 @@ describe('GroceryScreen shopping views', () => {
       // No negative margins: the action's layout box is its whole target, not a 20pt sliver of it.
       for (const key of ['margin', 'marginVertical', 'marginTop', 'marginBottom']) expect((actionStyle[key] as number | undefined) ?? 0).toBeGreaterThanOrEqual(0);
       expect(action.props.hitSlop).toBeUndefined();
-      // The row is as tall as the target and centres the text beside it.
+      // The row is at least as tall as the target, and its label sits at the same tap padding as the summary text.
       expect(rowStyle.minHeight).toBe(actionStyle.minHeight);
-      expect(rowStyle.alignItems).toBe('center');
-      // The sync line tucks into the row's lower tap padding without taking those touches.
+      const summaryText = row.queryAll((node) => typeof node.type === 'string' && / left$/.test(node.props.children))[0];
+      expect(actionStyle.paddingVertical).toBe(flatStyle(summaryText.props.style).paddingVertical);
+      // The sync line sits below the row, never over it: Android Text ignores pointerEvents, so an overlap would
+      // take the target's lower touches, and it would cover the summary at large text.
       const sync = renderer.container.queryAll((node) => node.props.testID === 'grocery-sync-status' && typeof node.type === 'string')[0];
-      expect(sync.props.pointerEvents).toBe('none');
-      expect(flatStyle(sync.props.style).marginTop).toBe(-12);
+      expect(flatStyle(sync.props.style).marginTop).toBe(0);
     } finally { await act(async () => renderer.unmount()); mocks.groceryState.freshness = 'checking'; }
   });
 
