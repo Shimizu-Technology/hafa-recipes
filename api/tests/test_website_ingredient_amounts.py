@@ -52,7 +52,7 @@ def test_long_whitespace_line_parses_quickly():
     assert time.perf_counter() - started < 0.1
 
 
-def test_trailing_parenthetical_strip_is_linear_without_the_cap():
+def test_trailing_parenthetical_strip_is_linear_in_whitespace_without_the_cap():
     import time
 
     from app.services.website import _strip_trailing_parenthetical
@@ -70,3 +70,24 @@ def test_ingredient_lines_are_capped_before_parsing():
     parsed = WebsiteService._parse_ingredient_string('2 cups rice ' + 'a' * 5_000)
     assert (parsed['quantity'], parsed['unit']) == ('2', 'cup')
     assert len(parsed['original']) <= MAX_INGREDIENT_LINE_CHARS
+
+
+def test_numbered_step_check_is_linear_on_long_digit_runs():
+    import time
+
+    started = time.perf_counter()
+    result = WebsiteService._convert_jsonld_to_recipe(
+        {"name": "Rice", "recipeIngredient": ["1 cup rice"], "recipeInstructions": ["9" * 100_000]},
+        "https://example.com/rice",
+    )
+    assert time.perf_counter() - started < 1.0
+    assert result is not None
+
+
+def test_numbered_steps_still_split():
+    result = WebsiteService._convert_jsonld_to_recipe(
+        {"name": "Rice", "recipeIngredient": ["1 cup rice"], "recipeInstructions": ["1. Rinse the rice. 2. Cook it."]},
+        "https://example.com/rice",
+    )
+    steps = result.get("steps") or result.get("instructions") or []
+    assert len(steps) == 2, steps

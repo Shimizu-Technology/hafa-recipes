@@ -102,7 +102,7 @@ REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 # trickling host can't hold a worker thread (to_thread can't be cancelled).
 IMPERSONATION_DEADLINE_SECONDS = 45
 # Real ingredient lines are short. A cap keeps every parse step bounded on hostile pages.
-MAX_INGREDIENT_LINE_CHARS = 300
+MAX_INGREDIENT_LINE_CHARS = 1000
 
 
 class FetchDeadlineExceeded(Exception):
@@ -153,7 +153,11 @@ def _impersonated_get(url: str, impersonate: str, deadline: float) -> tuple[int,
 
 
 def _strip_trailing_parenthetical(text: str, pattern: str) -> str:
-    """Remove a final parenthetical without a leading ``\\s*`` that backtracks on long whitespace."""
+    """Remove a final parenthetical without a leading ``\\s*`` that backtracks on long whitespace.
+
+    Linear in whitespace, but still quadratic in repeated ``(``: callers must cap the line first
+    (``MAX_INGREDIENT_LINE_CHARS``), and that cap is load-bearing.
+    """
     return re.sub(pattern + r'$', '', text.rstrip()).rstrip()
 
 
@@ -747,7 +751,8 @@ class WebsiteService:
             split_performed = False
             
             # Pattern 1: Check if text contains numbered steps like "1. Do this 2. Do that"
-            if re.search(r'\d+\.\s+\w', combined_text):
+            # Scan each digit run from its start only, so a long run of digits stays linear.
+            if re.search(r'(?<!\d)\d+\.\s+\w', combined_text):
                 # Split by numbered pattern - handle cases with/without space before number
                 # Pattern matches: start of string, whitespace, or period/punctuation before a number
                 split_steps = re.split(r'(?:^|(?<=\s)|(?<=[.!?]))(\d+)\.\s+', combined_text)
