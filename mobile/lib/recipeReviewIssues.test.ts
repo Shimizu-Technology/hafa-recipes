@@ -93,12 +93,15 @@ it('requires a source-unit decision when correcting an estimate whose unit was n
   expect(unitless.verified_paths).toEqual([path]);
 });
 
-it('does not apply orphaned unit edits or accept injected unit paths', () => {
+it('keeps a unit-only correction unverified and ignores injected unit paths', () => {
   const recipe = recipeWithOneIssue();
   const path = 'components.0.ingredients.1.quantity';
   const edit = buildRecipeIssueEdit(recipe, {}, new Set(), new Set(), { [path]: 'tsp', title: 'Injected' });
   expect(edit.verified_paths).toEqual([]);
-  expect(edit.components?.[0].ingredients[1]).toEqual(recipe.extracted.components[0].ingredients[1]);
+  expect(edit.title).toBe(recipe.extracted.title);
+  expect(edit.components?.[0].ingredients[1]).toEqual({ ...recipe.extracted.components[0].ingredients[1], unit: 'tsp' });
+  const untouched = buildRecipeIssueEdit(recipe, {}, new Set(), new Set(), {});
+  expect(untouched.components?.[0].ingredients[1]).toEqual(recipe.extracted.components[0].ingredients[1]);
 });
 
 it('can dismiss an optional AI estimate to leave the blank amount verified without an estimate', () => {

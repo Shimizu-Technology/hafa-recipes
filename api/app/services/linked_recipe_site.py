@@ -27,6 +27,7 @@ MAX_PAGE_LINE_CHARS = 300
 
 _URL_RE = re.compile(r"https?://[^\s<>\"'\[\]]+", re.I)
 _WWW_RE = re.compile(r"(?<![\w.:/@-])www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s<>\"'\[\]]*)?", re.I)
+_NOTES_SECTION = re.compile(r"(?:\n\n|\A)ADDITIONAL NOTES FROM USER:", re.S)
 _SPOKEN_SECTION = re.compile(r"SPOKEN CONTENT \(.*?(?=\n\nADDITIONAL NOTES FROM USER:|\Z)", re.S)
 
 # Social feeds, link-in-bio pages, shops and tip jars never hold the recipe.
@@ -84,10 +85,15 @@ def _is_non_recipe_url(url: str) -> bool:
 
 
 def recipe_link(post_text: str | None) -> str | None:
-    """Return the first link in the caption that could be a recipe page."""
+    """Return the first link in the caption that could be a recipe page.
+
+    Spoken audio and the user's additional notes never trigger a fetch.
+    """
     if not post_text:
         return None
-    text = _SPOKEN_SECTION.sub("", post_text)
+    # The user's own notes come last, so a link there is theirs, not the post's.
+    notes = _NOTES_SECTION.search(post_text)
+    text = _SPOKEN_SECTION.sub("", post_text[: notes.start()] if notes else post_text)
     found = [(m.start(), m.group(0)) for m in _URL_RE.finditer(text)]
     found += [(m.start(), f"https://{m.group(0)}") for m in _WWW_RE.finditer(text)]
     for _, raw in sorted(found)[:MAX_INSPECTED_URLS]:
@@ -150,9 +156,10 @@ def page_components(html: str, url: str) -> list[dict]:
     """Read ingredient lines from recipe markup only; no AI call reads the page.
 
     CPU-bound on large pages: callers run it off the event loop. Line length is
-    capped, and a page with more lines than the cap offers nothing: truncating
-    could hide a later duplicate that makes a name ambiguous, and no single
-    recipe lists that many ingredients.
+    capped, and a page with more lines than the cap, or any line longer than
+    it, offers nothing: truncating could drop a word like "cooked" or hide a
+    duplicate that makes a name ambiguous, and no single recipe lists that many
+    ingredients or writes one that long.
     """
     groups = WebsiteService._extract_ingredient_groups_from_html(html)
     if groups:
@@ -167,11 +174,13 @@ def page_components(html: str, url: str) -> list[dict]:
     ]
     if sum(len(lines) for _, lines in groups_lines) > MAX_PAGE_INGREDIENT_LINES:
         return []
+    if any(len(line) > MAX_PAGE_LINE_CHARS for _, lines in groups_lines for line in lines):
+        return []
     return [
         {
             "name": str(name)[:MAX_PAGE_LINE_CHARS],
             "ingredients": [
-                WebsiteService._parse_ingredient_string(line[:MAX_PAGE_LINE_CHARS]) for line in lines
+                WebsiteService._parse_ingredient_string(line) for line in lines
             ],
         }
         for name, lines in groups_lines

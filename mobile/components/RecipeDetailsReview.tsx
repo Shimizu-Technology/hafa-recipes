@@ -45,6 +45,7 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
   }, []);
   const issues = getRecipeReviewIssues(snapshot);
   const hasChanges = Object.values(quantities).some(value => value.trim())
+    || Object.keys(units).length > 0
     || accepted.size > 0
     || dismissedEstimates.size > 0
     || resolvedIssues.size > 0;
@@ -72,7 +73,10 @@ export function RecipeDetailsReview({ recipe, onClose, onOpenSource, onEdit }: {
     setSaving(true);
     try {
       const edit = buildRecipeIssueEdit(snapshot, quantities, accepted, resolvedIssues, units, dismissedEstimates);
-      if (!edit.verified_paths?.length && !edit.resolved_issue_ids?.length) { onClose(); return; }
+      const unitCorrected = !!edit.components?.some((component, ci) => component.ingredients.some(
+        (ingredient, ii) => ingredient.unit !== snapshot.extracted.components[ci].ingredients[ii].unit,
+      ));
+      if (!edit.verified_paths?.length && !edit.resolved_issue_ids?.length && !unitCorrected) { onClose(); return; }
       const updated = await editRecipe(snapshot.id, edit);
       if (!mountedRef.current) return;
       assertRecipeScope(creationScope);

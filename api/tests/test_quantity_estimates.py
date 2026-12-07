@@ -1,5 +1,8 @@
 """Optional estimates retain source provenance through review and older clients."""
 
+import random
+import re
+import time
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -8,7 +11,11 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.schemas import RecipeExtracted
-from app.recipe_estimates import QuantityEstimate, normalize_recipe_estimates
+from app.recipe_estimates import (
+    QuantityEstimate,
+    is_diagnostic_note,
+    normalize_recipe_estimates,
+)
 from app.recipe_review import apply_recipe_review, assess_recipe_review, review_response_fields
 from app.routers.recipes import RecipeEdit, _build_edited_extracted
 from app.services.llm_client import ExtractionResult, LLMService
@@ -574,3 +581,69 @@ def test_recipes_3_0_0_whole_recipe_verification_fallback_preserves_honest_amoun
     assert reviewed.evidence["assessment"]["userReviewed"] is True
     assert model.extracted["components"][0]["ingredients"][1]["quantity"] is None
     assert model.extracted["components"][0]["ingredients"][1]["quantityEstimate"] == ESTIMATE
+
+
+# The pre-linear pattern, kept so the split matcher is checked against it.
+_QUADRATIC_DIAGNOSTIC = re.compile(
+    r"\b(?:(?:the )?(?:source|description|caption|transcript|video|image)|extraction|extracted from)\b"
+    r".*\b(?:does not (?:provide|include|contain)|could not|not (?:provided|available|stated)|"
+    r"missing|limited (?:metadata|information)|no (?:clear|full|complete))\b",
+    re.I | re.S,
+)
+REALISTIC_NOTES = [
+    LEGACY_DIAGNOSTIC,
+    "The source does not provide the amount of salt.",
+    "The caption is missing cooking times.",
+    "Extraction could not read the on-screen text.",
+    "Video has limited information about the sauce.",
+    "The transcript does not include oven temperature.",
+    "Extracted from the description; no complete ingredient list.",
+    "Image quality was low; amounts not stated.",
+    "The description is short. The measurements are missing.",
+    "Missing from the source: the baking time.",
+    "Could not hear the video clearly, the caption is fine.",
+    "Serve warm with rice. Keeps 3 days in the fridge.",
+    "Use the source of heat you prefer; a video of this helps.",
+    "Add salt to taste. No clear winner between brands.",
+    "The recipe is complete.",
+    "",
+]
+
+
+@pytest.mark.parametrize("note", REALISTIC_NOTES)
+def test_split_diagnostic_matcher_agrees_on_realistic_notes(note):
+    assert is_diagnostic_note(note) is bool(_QUADRATIC_DIAGNOSTIC.search(note))
+
+
+def test_split_diagnostic_matcher_agrees_on_shuffled_fragments():
+    fragments = [
+        "the source", "source", "Description", "the caption", "transcript", "video", "image",
+        "extraction", "extracted from", "does not provide", "does not include", "could not",
+        "not stated", "not available", "missing", "limited metadata", "no clear", "no full",
+        "sourced", "missingness", "x", "the", "the  source", ",", ".", "\n", "from",
+    ]
+    rng = random.Random(965)
+    for _ in range(4000):
+        text = rng.choice([" ", "", "\n", "-"]).join(rng.choices(fragments, k=rng.randint(0, 7)))
+        assert is_diagnostic_note(text) is bool(_QUADRATIC_DIAGNOSTIC.search(text)), text
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "source " * 40_000,
+        "The source. " * 17_000,
+        "missing " * 25_000,
+        "extracted from video, " * 9_000,
+        "caption " * 20_000 + "x",
+        ", " * 100_000,
+    ],
+)
+def test_diagnostic_matching_is_linear_on_hostile_notes(hostile):
+    started = time.perf_counter()
+    assert is_diagnostic_note(hostile) is False
+    assert time.perf_counter() - started < 0.1
+    # Notes on an imported recipe are normalized on every read.
+    started = time.perf_counter()
+    normalize_recipe_estimates({"notes": hostile, "components": []}, clean_import_notes=True)
+    assert time.perf_counter() - started < 1.0

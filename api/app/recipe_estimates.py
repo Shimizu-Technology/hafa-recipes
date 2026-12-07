@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from copy import deepcopy
 from fractions import Fraction
 
@@ -22,17 +23,33 @@ _VULGAR_FRACTIONS = {
     "⅞": "7/8",
 }
 _FLEXIBLE = ("to taste", "as needed", "as desired", "for garnish", "optional")
-_DIAGNOSTIC = re.compile(
-    r"\b(?:(?:the )?(?:source|description|caption|transcript|video|image)|extraction|extracted from)\b"
-    r".*\b(?:does not (?:provide|include|contain)|could not|not (?:provided|available|stated)|"
+# A diagnostic names the source, then says something is missing. One pattern
+# with ``.*`` between the two is quadratic on repeated subjects ("source " * N),
+# so each half is matched on its own and `is_diagnostic_note` joins them.
+_DIAGNOSTIC_SUBJECT = re.compile(
+    r"\b(?:(?:the )?(?:source|description|caption|transcript|video|image)|extraction|extracted from)\b",
+    re.I,
+)
+_DIAGNOSTIC_GAP = re.compile(
+    r"\b(?:does not (?:provide|include|contain)|could not|not (?:provided|available|stated)|"
     r"missing|limited (?:metadata|information)|no (?:clear|full|complete))\b",
-    re.I | re.S,
+    re.I,
 )
 _INCOMPLETE = re.compile(
     r"\b(?:does not (?:provide|include|contain)|missing|no (?:full|complete)|without)\b"
     r".{0,140}\b(?:ingredient list|ingredients|(?:detailed |cooking )?instructions|cooking method)\b",
     re.I | re.S,
 )
+
+
+def is_diagnostic_note(sentence: str) -> bool:
+    """True when a subject word is followed, later in the text, by a gap phrase.
+
+    The earliest subject leaves the most text for a gap phrase, so one search
+    for each half is enough and the cost stays linear in the sentence length.
+    """
+    subject = _DIAGNOSTIC_SUBJECT.search(sentence)
+    return bool(subject and _DIAGNOSTIC_GAP.search(sentence, subject.end()))
 
 
 # Narrow compatibility rule for diagnostic notes emitted by older extractors.
@@ -159,7 +176,8 @@ def _keep_stored_site_suggestions(old: dict, new: dict) -> None:
     within one component, so a suggestion never follows an ingredient into a
     different part of the recipe. A client may echo a stored suggestion or
     omit it (older clients); it may not add one, alter its amount, unit or
-    site, move it, or carry it to a renamed ingredient. A site amount does not
+    site, move it, or carry it to a renamed ingredient. A name that repeats
+    within a part keeps no suggestion, as at import time. A site amount does not
     depend on servings or steps.
     """
 
@@ -172,12 +190,20 @@ def _keep_stored_site_suggestions(old: dict, new: dict) -> None:
                 if isinstance(item, dict):
                     yield (part, _ingredient_identity(item)), item
 
+    old_rows = list(keyed(old))
+    new_rows = list(keyed(new))
+    old_counts = Counter(key for key, _ in old_rows)
+    new_counts = Counter(key for key, _ in new_rows)
     stored: dict[tuple, dict] = {}
-    for key, item in keyed(old):
-        if suggestion := valid_site_suggestion(item):
+    for key, item in old_rows:
+        if old_counts[key] == 1 and (suggestion := valid_site_suggestion(item)):
             stored[key] = suggestion
-    for key, after in keyed(new):
-        if "siteSuggestion" in after:
+    for key, after in new_rows:
+        # An amount was matched to one unambiguous ingredient. Once the name
+        # repeats in a part, it no longer says which row the amount is for.
+        if new_counts[key] > 1:
+            after.pop("siteSuggestion", None)
+        elif "siteSuggestion" in after:
             if key not in stored or valid_site_suggestion(after) != stored[key]:
                 after.pop("siteSuggestion")
         elif key in stored:
@@ -211,7 +237,7 @@ def normalize_recipe_estimates(
                 notes.strip(),
                 flags=re.I,
             ):
-                if _DIAGNOSTIC.search(sentence):
+                if is_diagnostic_note(sentence):
                     diagnostics.append(sentence)
                     removed = True
                 elif re.fullmatch(
