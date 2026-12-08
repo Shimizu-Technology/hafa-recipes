@@ -35,6 +35,6 @@ export function offersCaregivers(bootstrap: Bootstrap | undefined, draft: Pick<E
  */
 export async function withUploads(record: Pick<RecordWrite, "id" | "data" | "revision">, uploaded: readonly string[], read: (id: string) => Promise<Pick<BabyRecord, "data">>): Promise<RecordData> {
   if (!uploaded.length) return record.data;
-  const base = record.revision && !("attachment_ids" in record.data) ? (await read(record.id)).data.attachment_ids ?? [] : record.data.attachment_ids ?? [];
+  const base = record.revision && record.data.attachment_ids === undefined ? (await read(record.id)).data.attachment_ids ?? [] : record.data.attachment_ids ?? [];
   return { ...record.data, attachment_ids: [...new Set([...base, ...uploaded])] };
 }

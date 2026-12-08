@@ -647,4 +647,9 @@ describe("#988 round 5: a queued save sends the whole list it was made with", ()
     expect((await withUploads({ id: "n", data: {} }, ["C2"], read)).attachment_ids).toEqual(["C2"]);
     expect(await withUploads({ id: "m", revision: 3, data: { milestone_id: "x" } }, [], read)).toEqual({ milestone_id: "x" });
   });
+  it("a list key that holds undefined is no list: the upload still joins the API's list (Neon, #994)", async () => {
+    const { withUploads } = await import("./moments");
+    const read = async () => ({ data: { attachment_ids: ["P", "C1"] } });
+    expect((await withUploads({ id: "m", revision: 4, data: { milestone_id: "x", attachment_ids: undefined } }, ["C3"], read)).attachment_ids).toEqual(["P", "C1", "C3"]);
+  });
 });

@@ -326,7 +326,7 @@ export default function Edit() {
       // Private originals stay until device cleanup; another queued revision may still need this file.
       const file = latest.current!.files.find((held) => held.id === id), uploaded = file && (file.uploaded_id ?? b.state.fileUploads?.[file.id]);
       change({ files: latest.current!.files.filter((held) => held.id !== id),
-        ...(uploaded ? { data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== uploaded) } } : {}) });
+        ...(uploaded && latest.current!.data.attachment_ids ? { data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids.filter((value) => value !== uploaded) } } : {}) });
       await b.saveDraft(slotRef.current, latest.current!);
     });
   }
