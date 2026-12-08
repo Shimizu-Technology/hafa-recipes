@@ -10,8 +10,8 @@ export const concernLabel = "Health concern";
 export const isConcern = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "journal" && row.data.concern === true;
 /** What a concern or a moment goes by where it has no words of its own. Any other journal entry has none. */
 export const entryLabel = (row: Pick<BabyRecord, "kind" | "data">) => (isConcern(row) ? concernLabel : isMoment(row) ? momentLabel : "");
-/** The entries a parent adds photos to: for the doctor, or to keep (lib/moments.ts). Other rows say nothing about their files. */
-export const holdsPhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "diaper" || row.kind === "milestone" || isConcern(row) || isMoment(row);
+/** The entries a parent adds photos to: for the doctor, or to keep (lib/moments.ts), and any journal entry (#989). Other rows say nothing about their files. */
+export const holdsPhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "diaper" || row.kind === "milestone" || row.kind === "journal";
 
 /**
  * This phone's copies of files queued for a record and not yet on the row it has, so one waiting to upload still counts.
@@ -30,6 +30,8 @@ export function waitingFiles(state: Pick<DeviceState, "outbox" | "fileUploads"> 
  */
 const knownTypes = new Map<string, string>();
 export const rememberAttachmentType = (id: string, mimeType: string) => void knownTypes.set(id, mimeType);
+/** Read as a file, not a photo, so a list's thumbnail passes it by. Unknown is a maybe. */
+export const knownNotPhoto = (id: string) => knownTypes.get(id)?.startsWith("image/") === false;
 /**
  * What an entry holds, by type where that's known. A diaper or milestone takes photos only (Edit offers no files for one). A concern's
  * saved items can be either: once their metadata is read they're photos or files, and until then attachments. Waiting copies are known.

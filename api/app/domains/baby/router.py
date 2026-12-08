@@ -732,6 +732,19 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
                 source.data = {**source.data, "status": "cancelled"}
                 source.revision, source.updated_at = source.revision + 1, now()
                 await touch(source, job_access.grant(source) if access.enabled else None)
+    # Just me from now on (#989): a phone's share extension still holding a family credential would keep posting there,
+    # including one that hasn't opened Baby since. Those stop now, and each phone asks again for where she wants shares.
+    if access.enabled and current_profile.new_entries_shared and not profile.new_entries_shared:
+        from app.domains.baby.share_models import BabyShareCredential
+        from app.domains.baby.share_router import share_schema_available
+
+        families = {g.id: g for g in access.member_spaces if g.id != member.personal_space_id}
+        if families and await share_schema_available(db):
+            for credential in await db.scalars(select(BabyShareCredential).where(
+                    BabyShareCredential.app_user_id == access.actor, BabyShareCredential.space_id.in_(families),
+                    BabyShareCredential.revoked_at.is_(None))):
+                credential.revoked_at = now()
+                await touch(credential, families[credential.space_id])
     if access.enabled:
         personal = next(g for g in access.member_spaces if g.id == member.personal_space_id)
         await touch(personal.space, personal)

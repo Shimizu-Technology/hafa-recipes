@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addMutation, deviceVersion, draftsBeforeFamily, fencedState, pendingRecords, retiredSpaces, retryUnavailable, upgradedState, withKnownSpaces } from "./outbox";
-import { babiesFor, caregiverKeeps, fittingChild, familyOpen, babyLabel, stampedDraft, canAddBaby, canChangeBaby, choiceFor, fenceOf, generationOf, holdsFamilyWork, isCaregiver, spaceForNew, unavailableMessage } from "./spaces";
+import { babiesFor, caregiverKeeps, fittingChild, familyOpen, babyLabel, stampedDraft, canAddBaby, canChangeBaby, choiceFor, fenceOf, generationOf, holdsFamilyWork, isCaregiver, spaceForNew, startsShared, unavailableMessage } from "./spaces";
+import { shareDestination } from "./share-scope";
 import { emptyState, optimisticRecord, type BabySpace, type Bootstrap, type DeviceState, type Kind, type Mutation, type RecordData } from "./models";
 
 const personal = "personal-space", family = "family-space";
@@ -284,9 +285,9 @@ describe("Shared or Just me on a new entry", () => {
     expect(choiceFor(boot(), draft("source", { existing: true }))).toBeNull();
     expect(choiceFor(boot(), draft("diaper"))).toBeNull();
   });
-  it("starts a saved post shared, and a journal entry just for her", () => {
+  it("starts a saved post and a journal entry shared (#989)", () => {
     expect(choiceFor(boot(), draft("source"))).toEqual({ shared: true, space_id: family, just_me: false });
-    expect(choiceFor(boot(), draft("journal"))).toEqual({ shared: false, space_id: personal, just_me: false });
+    expect(choiceFor(boot(), draft("journal"))).toEqual({ shared: true, space_id: family, just_me: false });
   });
   it("follows what she chose, marking a post so Create family or a move never publishes it", () => {
     expect(choiceFor(boot(), draft("source", { shared: false }))).toEqual({ shared: false, space_id: personal, just_me: true });
@@ -459,10 +460,10 @@ describe("a new event once there's a family", () => {
 });
 
 describe("a health concern (#977)", () => {
-  it("starts shared with the family, so the other parent sees it, while a journal entry still starts private", () => {
+  it("starts shared with the family, so the other parent sees it, as any journal entry does (#989)", () => {
     expect(choiceFor(boot(), { kind: "journal", existing: false, data: { concern: true } } as never)).toMatchObject({ shared: true, space_id: family });
-    expect(choiceFor(boot(), { kind: "journal", existing: false, data: {} } as never)).toMatchObject({ shared: false, space_id: personal });
-    expect(choiceFor(boot(), { kind: "journal", existing: false } as never)).toMatchObject({ shared: false, space_id: personal });
+    expect(choiceFor(boot(), { kind: "journal", existing: false, data: {} } as never)).toMatchObject({ shared: true, space_id: family });
+    expect(choiceFor(boot(), { kind: "journal", existing: false } as never)).toMatchObject({ shared: true, space_id: family });
   });
   it("can still be Just me, and stays with a baby who's only hers", () => {
     expect(choiceFor(boot(), { kind: "journal", existing: false, shared: false, data: { concern: true } } as never)).toMatchObject({ shared: false, space_id: personal });
@@ -471,5 +472,51 @@ describe("a health concern (#977)", () => {
   });
   it("is never shared by a caregiver, who can't write a family journal", () => {
     expect(choiceFor(boot([own, { ...shared, role: "caregiver" }]), { kind: "journal", existing: false, data: { concern: true } } as never)).toBeNull();
+  });
+});
+
+describe("where new entries start (#989)", () => {
+  const justMe = (spaces = [own, shared], extra: Partial<Bootstrap> = {}) => boot(spaces, { profile: { display_name: "", timezone: "UTC", ai_consent: false, new_entries_shared: false }, ...extra });
+  const fresh = (kind: Kind, extra: object = {}) => ({ kind, existing: false, child_id: null, data: {}, ...extra }) as never;
+  const kinds: [string, Kind, object][] = [["journal entry", "journal", {}], ["health concern", "journal", { data: { concern: true } }], ["moment", "journal", { data: { moment: true } }],
+    ["saved post", "source", {}], ["event", "event", {}], ["doctor question", "question", {}]];
+  it.each(kinds)("starts a new %s Shared with family", (_, kind, extra) => {
+    expect(choiceFor(boot(), fresh(kind, extra))).toMatchObject({ shared: true, space_id: family });
+    expect(stampedDraft(state(), undefined, { ...(fresh(kind, extra) as object), id: "d", title: "", body: "", occurred_at: "", files: [] } as never)).toMatchObject({ shared: true, space_id: family });
+  });
+  it.each(kinds)("starts a new %s Just me when she's set that, and she can still choose Shared", (_, kind, extra) => {
+    expect(choiceFor(justMe(), fresh(kind, extra))).toMatchObject({ shared: false, space_id: personal });
+    expect(choiceFor(justMe(), fresh(kind, { ...extra, shared: true }))).toMatchObject({ shared: true, space_id: family });
+  });
+  it("reads an API that doesn't say, as build 61's does, as Shared", () => {
+    expect(startsShared(boot())).toBe(true);
+    expect(startsShared(justMe())).toBe(false);
+    expect(startsShared(undefined)).toBe(true);
+  });
+  it("leaves saved entries and drafts from before the family as they are", () => {
+    expect(choiceFor(boot(), fresh("journal", { existing: true, space_id: personal }))).toBeNull();
+    expect(choiceFor(justMe(), fresh("journal", { existing: true, space_id: family }))).toBeNull();
+    expect(choiceFor(boot(), fresh("journal", { space_id: personal }))).toMatchObject({ shared: false, space_id: personal });
+  });
+  it("keeps an entry for a baby who's only hers Just me", () => {
+    expect(choiceFor(boot(), fresh("journal", { child_id: "mine" }))).toMatchObject({ shared: false, space_id: personal });
+    expect(choiceFor(boot(), fresh("journal", { child_id: "baby" }))).toMatchObject({ shared: true, space_id: family });
+  });
+  it("never shows anything to caregivers because of it", () => {
+    const moment = fresh("journal", { data: { moment: true } });
+    expect(stampedDraft(state(), undefined, { ...(moment as object), id: "d", title: "", body: "", occurred_at: "", files: [] } as never)!.data).toEqual({ moment: true });
+    expect(choiceFor(boot([own, { ...shared, role: "caregiver" }]), fresh("journal"))).toBeNull();
+  });
+  it("drops a family baby from a new event that starts Just me, and keeps it on a shared one (CodeRabbit on #999)", () => {
+    const event = (extra: object = {}) => fresh("event", { child_id: "baby", ...extra });
+    expect(choiceFor(justMe(), event())).toMatchObject({ shared: false, space_id: personal });
+    expect(fittingChild(justMe(), event())).toBeNull();
+    expect(babiesFor(justMe(), event()).map((child) => child.id)).toEqual(["mine"]);
+    expect(fittingChild(boot(), event())).toBe("baby");
+    expect(fittingChild(justMe(), event({ shared: true }))).toBe("baby");
+  });
+  it("sends posts shared in from another app where her setting says", () => {
+    expect(shareDestination(boot())).toBe(family);
+    expect(shareDestination(justMe())).toBe(personal);
   });
 });

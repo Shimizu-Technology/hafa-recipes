@@ -17,9 +17,9 @@ describe("where writing goes", () => {
     expect(words(undefined, "journal")).toBe("Goes in your Journal. Only you can see it.");
     expect(words("parent", "journal")).toBe("Goes in your Journal.");
   });
-  it("a doctor question names where it is, and only a family's parents hear they can see it", () => {
+  it("a doctor question names where it is, and a family's parent has Shared or Just me on the form to say who sees it (#989)", () => {
     expect(words(undefined, "question")).toBe("Goes in your Journal, under Doctor questions. Only you can see it.");
-    expect(words("parent", "question")).toBe("Goes in your Journal, under Doctor questions. Parents in your family can see it.");
+    expect(words("parent", "question")).toBe("Goes in your Journal, under Doctor questions.");
   });
   it("a caregiver's own line already says who can see it, so this doesn't", () => {
     expect(words("caregiver", "journal")).toBe("Goes in your Journal.");

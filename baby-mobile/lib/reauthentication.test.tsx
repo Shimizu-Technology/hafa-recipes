@@ -84,8 +84,8 @@ vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("expo-router", () => ({ router: { push: mobile.push }, useLocalSearchParams: () => ({}) }));
 vi.mock("@/components/ui", () => import("../components/ui"));
 vi.mock("../components/ui", () => ({
-  Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Loading: "Loading",
-  Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section",
+  Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Loading: "Loading",
+  Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section", sectionHeadingLimit: 2.2,
   useColors: () => ({}), useToast: () => vi.fn(),
 }));
 

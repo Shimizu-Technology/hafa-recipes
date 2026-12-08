@@ -20,7 +20,7 @@ it.each([
   expect(count(text, "CareActions")).toBe(1);
 });
 it("shows it on Care history and a pushed Day only, so Journal and the Tracker tab keep theirs (Write, and the tab header's Help)", () => {
-  expect(source("app/journal.tsx")).toMatch(/\{careHistory && <Stack\.Screen options=\{headerActions\(<CareActions/);
+  expect(source("app/journal.tsx")).toContain("<Stack.Screen options={headerActions(careHistory ? <CareActions action={write} /> : write)} />");
   expect(source("app/(tabs)/tracker/index.tsx")).toMatch(/\.\.\.\(pushed \? headerActions\(<CareActions \/>\) : \{\}\)/);
 });
 it.each(["app/edit.tsx", "app/add.tsx", "app/child.tsx", "app/birth.tsx", "app/profile.tsx", "app/people.tsx"])("leaves Help off the form %s", (file) => {

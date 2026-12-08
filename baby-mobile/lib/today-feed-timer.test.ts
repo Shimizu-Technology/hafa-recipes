@@ -291,7 +291,7 @@ it("leads with the pregnancy and saved tips while pregnant, then switches to car
   account.state.bootstrap!.children = []; await render();
   expect(find("StackScreen", () => true)[0].props.options.title).toBe("Today");
   expect(find("BabySetupCard", () => true)[0].props.child).toBeNull();
-  expect(find("Row", () => true).map((n) => n.props.title)).toEqual(["Lists & routines", "Journal", "Care history"]);
+  expect(find("Row", () => true).map((n) => n.props.title)).toEqual(["Lists & routines", "Journal", "Care logs"]);
 });
 
 it("asks a named baby with no date which stage they're in, keeping care only if some is logged", async () => {
@@ -594,7 +594,7 @@ describe("Today follows the trackers", () => {
     const line = tiles().find((label) => label?.startsWith("Today:"))!;
     expect(line).toContain("feeds");
     expect(line).not.toContain("pee");
-    expect(find("Row", () => true).map((n) => n.props.title)).toContain("Care history");
+    expect(find("Row", () => true).map((n) => n.props.title)).toContain("Care logs");
   });
   it("how she's feeding sets the tiles, and the first left is the big one", async () => {
     baby({ feeding: "bottle" });

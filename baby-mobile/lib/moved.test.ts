@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { keepInPersonal, personalRecovery, addMutation, localFileUris, noticeTitle, notSentMessage, pendingRecords, retargeted, rejoined, retryUnavailable, withoutFamily, type Moved, recoveredNotice, upgradedState, retryMutation, draftsBeforeFamily, promotedInFamily, settledDraft, queuedChain, keepHeldDraft, inheritedFiles, baseOf, waitingForEarlier, heldDraftWarning, deviceVersion, fencedState, holdEditor, sendHeldToFamily } from "./outbox";
 import legacy from "./fixtures/legacy-family-39-40.json";
 import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type EditorDraft, type Mutation, type RecordData } from "./models";
-import { measureLinkMessage, measuresWithoutVisit, shotLinkMessage, visitLinkWords, retryVisitLinks, visitWriteProblem, visitLinkMessage, keepVisitInPersonal, leftFamilyNotice, withoutReturned } from "./outbox";
+import { privateBabyMessage, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, visitLinkWords, retryVisitLinks, visitWriteProblem, visitLinkMessage, keepVisitInPersonal, leftFamilyNotice, withoutReturned } from "./outbox";
 
 const personal = "personal-space", family = "family-space";
 const boot = (): Bootstrap => ({ generation: 2, ai_available: false, profile: { display_name: "", timezone: "UTC", ai_consent: false }, personal_space_id: personal,
@@ -15,6 +15,18 @@ const state = (extra: Partial<DeviceState> = {}): DeviceState => ({ ...emptyStat
 const moved = (over: Partial<Moved> = {}): Moved => ({ space_id: family, generation: 1, revision: 4, record: { ...row("a", 4, family) }, ...over });
 let n = 0; const uuid = () => `new-${++n}`;
 
+describe("#989: private writing whose baby moved to the family", () => {
+  const babyMoved = moved({ record: { id: "baby", name: "Baby", revision: 3, space_id: family } as never });
+  it.each(["event", "question", "source", "journal"])("stops a Just me %s for review in Sync, without the baby, rather than move it to the family", (kind) => {
+    const save = edit("e", undefined, { record: write("e", kind, "baby", {}) });
+    const next = retargeted(state({ outbox: [save] }), save, babyMoved, uuid).outbox[0] as Extract<Mutation, { type: "save" }>;
+    expect(next).toMatchObject({ space_id: personal, error: privateBabyMessage, conflict: false, record: { child_id: null } });
+  });
+  it("still follows a care log's baby into the family", () => {
+    const save = edit("d", undefined, { record: write("d", "diaper", "baby") });
+    expect(retargeted(state({ outbox: [save] }), save, babyMoved, uuid).outbox[0]).toMatchObject({ space_id: family, generation: 1 });
+  });
+});
 describe("a write that finds its row moved", () => {
   it("follows the row, and only the move's own revision, so a plain move never asks for review", () => {
     const next = retargeted(state({ records: [row("a", 3)], outbox: [edit("a", 3)] }), edit("a", 3), moved(), uuid);

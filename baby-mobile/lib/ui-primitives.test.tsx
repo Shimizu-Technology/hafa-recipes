@@ -110,6 +110,21 @@ it("gives a row's words the full width at the largest text, so 'calendar' isn't 
   await act(async () => renderer!.update(<Row title="Add to the calendar" icon="book-outline" onPress={() => {}} />));
   expect(renderer!.root.findByType("AnimatedPressable" as React.ElementType).findAllByType("View" as React.ElementType).find(v => v.props.style?.gap === 2)!.props.style.flex).toBe(1);
 });
+it.each([1, 1.6, 3.1])("puts a row's photo level with its leading tile at text size %s, in place of the chevron (#989, UI-07)", async (scale) => {
+  mock.fontScale = scale;
+  const tile = <TestTile id="lead" />, photo = <TestTile id="photo" />;
+  await mount(<Row title="Park day" detail="1 photo" leading={tile} thumb={photo} onPress={() => {}} />);
+  const holder = (id: string) => renderer!.root.findAll((n) => n.props.testID === id)[0].parent!.parent!;
+  expect(typeof holder("lead").props.style.marginTop).toBe("number");
+  expect(holder("photo").props.style.marginTop).toBe(holder("lead").props.style.marginTop);
+  expect(renderer!.root.findAll((n) => String(n.type) === "Icon" && n.props.name === "chevron-forward")).toHaveLength(0);
+  await act(async () => renderer!.update(<Row title="Park day" detail="1 photo" leading={tile} thumb={null} onPress={() => {}} />));
+  const chevron = renderer!.root.findAll((n) => String(n.type) === "Icon" && n.props.name === "chevron-forward");
+  expect(chevron).toHaveLength(1);
+  // The same width as the photo, so the words wrap the same with or without one.
+  if (scale < 2) expect(renderer!.root.findAll((n) => n.props.style?.width === 44 && n.findAll((m) => m === chevron[0]).length > 0).length).toBeGreaterThan(0);
+  mock.fontScale = 1;
+});
 it("stops a Section heading growing past where a long word would split, and leaves other headings alone", async () => {
   mock.fontScale = 3.1;
   await mount(<Section title="Social/Emotional Milestones"><Copy kind="heading">An entry's own title</Copy></Section>);
@@ -827,3 +842,4 @@ it("takes away an Undo for a held change once leaving the app has sent it, and l
   expect(offered()).toHaveLength(0);
   vi.useRealTimers();
 });
+function TestTile({ id }: { id: string }) { return <View testID={id} style={{ width: 44, height: 44 }} />; }

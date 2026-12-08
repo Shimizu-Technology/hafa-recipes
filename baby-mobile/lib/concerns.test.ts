@@ -17,7 +17,9 @@ describe("photo words (#977)", () => {
     expect(photoWords(row("journal", { concern: true, attachment_ids: ["a"] }), [image("x")])).toBe("1 photo · 1 attachment");
   });
   it("says nothing on any other row, or with nothing attached", () => {
-    expect(photoWords(row("journal", { attachment_ids: ["a"] }))).toBe("");
+    // Any journal entry can hold photos now (#989), so it says so.
+    expect(photoWords(row("journal", { attachment_ids: ["a"] }))).toBe("1 attachment");
+    expect(photoWords(row("journal", {}))).toBe("");
     expect(photoWords(row("source", { attachment_ids: ["a"] }))).toBe("");
     expect(photoWords(row("diaper", { type: "wet" }))).toBe("");
     expect(photoWords(row("diaper", { type: "wet", attachment_ids: [] }))).toBe("");

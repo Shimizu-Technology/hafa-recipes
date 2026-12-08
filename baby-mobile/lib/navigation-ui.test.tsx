@@ -28,6 +28,7 @@ vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePic
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
 vi.mock("expo-router", () => ({
+  Redirect: "Redirect",
   Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? options?.unstable_headerRightItems?.()[0]?.element ?? null },
   useLocalSearchParams: () => mock.params,
   useNavigationContainerRef: () => ({ getRootState: () => ({ routes: mock.stack.map((route) => ({ name: String(route.pathname).replace(/^\//, "") })) }) }),
@@ -92,6 +93,7 @@ vi.mock("@/components/source-recovery", () => import("../components/source-recov
 vi.mock("@/lib/spaces", () => import("./spaces"));
 import Library from "../app/(tabs)/library";
 import Journal, { JournalContent } from "../app/journal";
+import CareHistory from "../app/care-history";
 import RecordDetail from "../app/record/[id]";
 import { Grouped, Screen } from "../components/ui";
 import AskEntry from "../app/ask-entry";
@@ -405,15 +407,31 @@ it("opens Journal as a pushed screen with Back and Write, and old filtered links
   await press("Write");
   expect(mock.stack.at(-1)).toEqual({ pathname: "/edit", params: { kind: "question" } });
 });
-it("keeps care-only history pushed with Back and disclosed care search", async () => {
-  mock.stack = [{ pathname: "/(tabs)" }, { pathname: "/care-history" }];
-  await mount(<JournalContent careHistory />);
+it("opens care logs as Journal, one name for one screen (#989), pushed with Back and its search in sight", async () => {
+  mock.stack = [{ pathname: "/(tabs)" }, { pathname: "/journal", params: { filter: "care" } }];
+  mock.params = { filter: "care" };
+  await mount(<JournalContent />);
+  expect(renderer!.root.findByType(Screen).props.title).toBe("Journal");
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map(n => n.props.record.kind)).toEqual(["feeding"]);
-  expect(renderer!.root.findAllByType("TextInput" as React.ElementType)).toHaveLength(0);
-  await press("Search");
   expect(renderer!.root.findByType("TextInput" as React.ElementType).props.placeholder).toBe("Search care logs");
   await press("Go back");
   expect(mock.stack.at(-1)).toEqual({ pathname: "/(tabs)" });
+});
+it("sends an old Care history link to Journal's care logs", async () => {
+  mock.params = { filter: "diaper" };
+  await mount(<CareHistory />);
+  expect(renderer!.root.findByType("Redirect" as React.ElementType).props.href).toEqual({ pathname: "/journal", params: { filter: "diaper" } });
+});
+it("goes between writing and care logs in one Journal, with care's own choices only under Care logs", async () => {
+  mock.params = { filter: "journal" };
+  await mount(<JournalContent />);
+  expect(renderer!.root.findAllByProps({ accessibilityLabel: "Feeds" })).toHaveLength(0);
+  await press("Care logs");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  expect(renderer!.root.findAllByProps({ accessibilityLabel: "Feeds" }).length).toBeGreaterThan(0);
+  expect(renderer!.root.findByType(Screen).props.title).toBe("Journal");
+  await press("Journal");
+  expect(renderer!.root.findAllByProps({ accessibilityLabel: "Feeds" })).toHaveLength(0);
 });
 
 it("keeps Saved's sync line room tight under search, so organizing never moves the card under it (UI-07)", async () => {
@@ -626,7 +644,7 @@ it("keeps a full saved-source title readable in the entry content", async () => 
 });
 
 it.each([false, true])("refreshes the scoped timeline from page zero after sync, preserving loaded entries (care=%s)", async careHistory => {
-  mock.params = { filter: "question" };
+  mock.params = { filter: careHistory ? "care" : "question" };
   mock.baby.state.selectedChild = "baby";
   const kind = careHistory ? "feeding" : "question";
   const old = { ...row("Old matching entry", kind), child_id: "baby" };
@@ -644,9 +662,8 @@ it.each([false, true])("refreshes the scoped timeline from page zero after sync,
     synced = true;
     mock.baby.state = { ...mock.baby.state, records: [fresh, ...mock.baby.state.records] };
   });
-  await mount(<JournalContent careHistory={careHistory} />);
+  await mount(<JournalContent />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
-  if (careHistory) await press("Search");
   const search = renderer!.root.findByType("TextInput" as React.ElementType);
   await act(async () => search.props.onChangeText("matching"));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)); });
@@ -994,7 +1011,8 @@ it("switches contraction detail to No end time when the 30-minute limit expires 
   }
 });
 
-it("filters Care history by Feeds, Diapers, Sleep and Contractions", async () => {
+it("filters care logs by Feeds, Diapers, Sleep and Contractions", async () => {
+  mock.params = { filter: "care" };
   const diaper = optimisticRecord({ id: "d1", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-10-30T01:00:00Z", data: { type: "wet" } });
   const sleep = optimisticRecord({ id: "s1", kind: "sleep", title: "Sleep", body: "", child_id: null, occurred_at: "2026-10-30T02:00:00Z", data: { end_at: "2026-10-30T03:00:00Z" } });
   const contraction = optimisticRecord({ id: "c1", kind: "contraction", title: "Contraction", body: "", child_id: null, occurred_at: "2026-10-30T04:00:00Z", data: { end_at: "2026-10-30T04:00:50Z" } });
@@ -1002,7 +1020,7 @@ it("filters Care history by Feeds, Diapers, Sleep and Contractions", async () =>
   mock.baby.records = records;
   mock.baby.state = { ...mock.baby.state, records };
   mock.baby.api.records = async ({ kinds }: any) => ({ items: records.filter((r) => kinds.includes(r.kind)), total: records.length, has_more: false });
-  await mount(<JournalContent careHistory />);
+  await mount(<JournalContent />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.kind)).toEqual(["contraction", "sleep", "diaper", "feeding"]);
   await press("Diapers");
@@ -1011,7 +1029,7 @@ it("filters Care history by Feeds, Diapers, Sleep and Contractions", async () =>
   await press("Contractions");
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.kind)).toEqual(["contraction"]);
-  await press("All");
+  await press("All care");
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(4);
   await act(async () => renderer!.unmount());
@@ -1021,7 +1039,7 @@ it("filters Care history by Feeds, Diapers, Sleep and Contractions", async () =>
   mock.baby.records = noContractions;
   mock.baby.state = { ...mock.baby.state, records: noContractions };
   mock.baby.api.records = async ({ kinds }: any) => ({ items: noContractions.filter((r) => kinds.includes(r.kind)), total: noContractions.length, has_more: false });
-  await mount(<JournalContent careHistory />);
+  await mount(<JournalContent />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   await press("Contractions");
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
