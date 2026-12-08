@@ -94,6 +94,33 @@ describe("the birth record (#986)", () => {
     await save();
     expect(m.baby.state.outbox[0].details).toEqual({ hospital: null });
   });
+  it("an untouched save, or one that changes a field, keeps the other parent's newer answers (CodeRabbit on #1000)", async () => {
+    await mount();
+    const newer = { place: "Guam Memorial", apgar_1: 8, blood_type: "O+", vitamin_k: false };
+    m.baby.state.bootstrap.children = [{ ...born, details: { ...born.details, hospital: newer } }];
+    await save();
+    expect(m.baby.state.outbox).toHaveLength(0);
+    await act(async () => { all("HospitalFields")[0].props.onChange({ apgar5: "9" }); });
+    await save();
+    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { ...newer, apgar_5: 9 } });
+  });
+  it("keeps saved \"not given\" answers through a save that changes something else", async () => {
+    setup("parent", { ...born, details: { hospital: { place: "Home", hep_b: false, vitamin_k: false, newborn_screening: false } } } as unknown as Child);
+    await mount();
+    await act(async () => { all("HospitalFields")[0].props.onChange({ apgar1: "7" }); });
+    await save();
+    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { place: "Home", hep_b: false, vitamin_k: false, newborn_screening: false, apgar_1: 7 } });
+  });
+  it("keeps its units while she types, so a bottle in other units meanwhile can't empty her weight (CodeRabbit on #1000)", async () => {
+    await mount();
+    expect(all("HospitalFields")[0].props.unit).toBe("imperial");
+    await act(async () => { all("HospitalFields")[0].props.onChange({ lb: "7", oz: "1", grams: null }); });
+    m.baby.records = [{ id: "bottle", kind: "feeding", child_id: "c", occurred_at: "2026-12-09T00:00:00Z", created_at: "2026-12-09T00:00:00Z", data: { method: "bottle", amount: 60, unit: "ml" } }];
+    await act(async () => { renderer!.update(<BirthRecord />); });
+    expect(all("HospitalFields")[0].props.unit).toBe("imperial");
+    await save();
+    expect(m.baby.state.outbox[0].details.hospital).toMatchObject({ discharge_weight_g: 3203 });
+  });
   it("says what to fix in a toast, so nothing moves, and saves nothing", async () => {
     await mount();
     await act(async () => { all("HospitalFields")[0].props.onChange({ apgar1: "80" }); });

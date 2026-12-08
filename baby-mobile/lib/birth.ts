@@ -166,6 +166,29 @@ export function hospitalRead(form: HospitalForm, unit: BirthMeasures["unit"]): {
   if (form.notes.trim()) h.notes = form.notes.trim().slice(0, 2000);
   return { hospital: Object.keys(h).length ? h : null };
 }
+/**
+ * What a save does to the hospital answers, from the form she opened (`opened`, what this phone had then) to the form
+ * now, onto what the phone has now (`current`), which may hold the other parent's answers since. Untouched is
+ * `undefined`: nothing is sent, so a closed or unchanged section never clears anyone's answers. Only the fields she
+ * changed go, over the current ones, and every other field stays as it is, a saved "not given" (false) included.
+ * Emptying every field she saw is a clear, `null`.
+ */
+export function hospitalEdit(opened: HospitalDetails | null | undefined, form: HospitalForm, unit: BirthMeasures["unit"], current: HospitalDetails | null | undefined):
+  { hospital: HospitalDetails | null | undefined } | { error: string } {
+  const now = hospitalRead(form, unit);
+  if ("error" in now) return now;
+  const before = hospitalRead(hospitalForm(opened, unit), unit) as { hospital: HospitalDetails | null }, was = before.hospital ?? {}, is = now.hospital ?? {};
+  const keys = [...new Set([...Object.keys(was), ...Object.keys(is)])] as (keyof HospitalDetails)[],
+    changed = keys.filter((key) => JSON.stringify(was[key] ?? null) !== JSON.stringify(is[key] ?? null));
+  if (!changed.length) return { hospital: undefined };
+  if (!now.hospital) return { hospital: null };
+  const merged: Record<string, unknown> = { ...(current ?? {}) };
+  for (const key of changed) {
+    if (is[key] === undefined) delete merged[key];
+    else merged[key] = is[key];
+  }
+  return { hospital: Object.keys(merged).length ? merged as HospitalDetails : null };
+}
 export const sameHospital = (a: HospitalDetails | null | undefined, b: HospitalDetails | null | undefined) =>
   JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
 

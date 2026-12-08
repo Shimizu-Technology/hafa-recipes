@@ -233,6 +233,15 @@ describe("on the baby's birth record (#986)", () => {
     expect(b.state.outbox).toHaveLength(1);
     expect(b.state.outbox[0]).toMatchObject({ record: { id: "theirs", revision: 3, data: { attachment_ids: ["their-paper"] } }, files: [{ id: "local-mine.jpg" }] });
   });
+  it("the first paper's record is on the birth date as it is when the picker returns (CodeRabbit on #1000)", async () => {
+    const b = await mountBirth();
+    mock.camera.mockImplementationOnce(async () => {
+      b.state = { ...b.state, bootstrap: { ...boot, children: [{ ...born, birth_date: "2026-12-09" }], profile: { timezone: "Pacific/Guam" } } as any };
+      return { canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "discharge.jpg", mimeType: "image/jpeg" }] };
+    });
+    await choose("Take a photo");
+    expect(b.state.outbox[0].record).toMatchObject({ id: "birth", revision: 0, occurred_at: "2026-12-08T14:00:00.000Z", data: { birth_record: true } });
+  });
   it("the first paper isn't added once the baby is no longer born, or no longer hers to change, and its copy is removed", async () => {
     for (const [change, role] of [[{ birth_date: null }, "parent"], [{}, "caregiver"]] as const) {
       const b = await mountBirth();

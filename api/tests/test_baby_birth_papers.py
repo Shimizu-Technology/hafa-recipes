@@ -129,3 +129,20 @@ async def test_the_birth_record_never_repeats_or_changes_kind(baby_api, family, 
     split = await c.post(f"{API}/events/{series['id']}/split", headers=mine, json={"revision": 1, "from_start": "2026-12-10T00:00:00+10:00", "event": forged})
     assert split.status_code == 422 and split.json()["detail"] == "The birth record doesn't repeat"
     assert (await c.get(f"{API}/records/{body['id']}", headers=mine)).json()["data"]["attachment_ids"] == [paper]
+
+
+async def test_the_birth_record_stays_with_its_baby(baby_api, family, upload):  # noqa: F811
+    """CodeRabbit on #1000: a parent's edit can't detach it (an older build's "Whole family"), so its papers stay the baby's."""
+    c, mine = baby_api.client, records.headers(family)
+    first = (await c.post(f"{API}/children", headers=mine, json={"name": "Mia", "birth_date": "2026-12-08"})).json()["id"]
+    second = (await c.post(f"{API}/children", headers=mine, json={"name": "Noa"})).json()["id"]
+    paper = await upload()
+    body = {**birth_record([paper]), "child_id": first}
+    assert (await c.post(f"{API}/records", headers=mine, json=body)).status_code == 200
+    for child_id in (None, second):
+        moved = await c.patch(f"{API}/records/{body['id']}", headers=mine, json={"revision": 1, "child_id": child_id})
+        assert moved.status_code == 422 and moved.json()["detail"] == "The birth record stays with its baby", child_id
+    kept = await c.patch(f"{API}/records/{body['id']}", headers=mine, json={"revision": 1, "child_id": first, "title": "Mia's birth"})
+    assert kept.status_code == 200 and kept.json()["child_id"] == first
+    omitted = await c.patch(f"{API}/records/{body['id']}", headers=mine, json={"revision": 2, "title": "Birth record"})
+    assert omitted.status_code == 200 and omitted.json()["child_id"] == first and omitted.json()["data"]["attachment_ids"] == [paper]

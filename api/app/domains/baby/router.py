@@ -1329,6 +1329,9 @@ async def patch_record(
     if birth_record and isinstance(body.data, dict) and (body.data.get("recurrence") or body.data.get("category", row.data.get("category")) != row.data.get("category")):
         # A record, not a series or a visit: it never repeats and keeps its kind (#986).
         raise HTTPException(422, "The birth record doesn't repeat or change kind")
+    if birth_record and "child_id" in body.model_fields_set and body.child_id != row.child_id:
+        # It's that baby's birth record: moved to another baby, or to the whole family, its papers leave the baby (#986).
+        raise HTTPException(422, "The birth record stays with its baby")
     if (row.kind == "milestone" or birth_record) and isinstance(body.data, dict) and "attachment_ids" not in body.data and row.data.get("attachment_ids"):
         # An edit that sends no photo list changes no photos, whoever sends it; taking them all off sends []. Not a
         # PATCH_ADDITIONS key, since a milestone always stores the list and an old creation hash must stay the same (#988).

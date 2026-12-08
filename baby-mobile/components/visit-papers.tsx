@@ -9,7 +9,7 @@ import { preserveFile, removeLocal } from "@/lib/files";
 import { messageFor, type BabyRecord, type DeviceState, type LocalFile } from "@/lib/models";
 import { addMutation, pendingRecords } from "@/lib/outbox";
 import { paperChange, paperProblems, paperTooBig, stuckPaper, takeOffWaiting, visitPapers } from "../lib/visit-papers";
-import { birthRecords } from "../lib/birth";
+import { birthRecords, newBirthRecord } from "../lib/birth";
 import { canChangeBaby } from "../lib/spaces";
 import { ActionSheet } from "./detail-chrome";
 import { PrivateAttachment } from "./private-attachment";
@@ -56,7 +56,8 @@ function paperHolder(state: DeviceState, event: BabyRecord, on: PaperHolder) {
   if (saved || on !== "birth" || event.revision) return saved && state.bootstrap?.spaces?.find((one) => one.id === saved.space_id)?.role !== "caregiver" ? saved : undefined;
   const child = state.bootstrap?.children.find((one) => one.id === event.child_id);
   if (!child?.birth_date || !canChangeBaby(state.bootstrap, child)) return undefined;
-  return birthRecords(rows, child.id)[0] ?? event;
+  // Made from the baby as it is now, with the same id: a birth date corrected while the picker was open is the record's day.
+  return birthRecords(rows, child.id)[0] ?? newBirthRecord(child, event.id, state.bootstrap?.profile?.timezone || event.data.timezone || "UTC");
 }
 
 /** Adding and taking off a visit's papers, from its Papers & photos or from Shots for the vaccine card. */

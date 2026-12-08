@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NotBornYet } from "./api";
-import { birthInstant, birthMeasured, birthParts, birthWrite, gramsFrom, hospitalForm, hospitalIn, hospitalLines, hospitalRead, measuresIn, noMeasures, sameHospital, welcome } from "./birth";
+import { birthInstant, birthMeasured, birthParts, birthWrite, gramsFrom, hospitalEdit, hospitalForm, hospitalIn, hospitalLines, hospitalRead, measuresIn, noMeasures, sameHospital, welcome } from "./birth";
 import { defaultRecipients, deliveredWords, newsAvailable, partnersFor, queueNews, readyToSend, recipientWords, sendPending, skippedWords, tellable, type FamilyNow } from "./family-news";
 import { newsAskFor } from "./news-ask";
 import { birthExtrasPending, withPendingBirths } from "./outbox";
@@ -131,6 +131,23 @@ describe("what's on the hospital papers (#986)", () => {
     expect(birthExtrasPending({ name: "Baby", details: { hospital: { apgar_1: 8, place: "Home" } } }, m)).toBe(false);
     expect(birthExtrasPending({ name: "Baby", details: {} }, m)).toBe(true);
     expect(birthExtrasPending({ name: "Baby", details: {} }, { ...m, details: { hospital: null } })).toBe(false);
+  });
+  it("send only what she changed, over what's there now, and nothing when untouched (CodeRabbit on #1000)", () => {
+    const opened = { place: "Home", hep_b: false, vitamin_k: false, newborn_screening: false } as const,
+      partner = { ...opened, apgar_1: 8, blood_type: "O+" } as const, form = hospitalForm(opened, "imperial");
+    // Untouched: nothing goes, whatever the other parent saved since.
+    expect(hospitalEdit(opened, form, "imperial", partner)).toEqual({ hospital: undefined });
+    expect(hospitalEdit(null, hospitalForm(null, "imperial"), "imperial", partner)).toEqual({ hospital: undefined });
+    // One field changed: just that one, over the partner's answers, saved "not given" answers kept.
+    expect(hospitalEdit(opened, { ...form, apgar5: "9" }, "imperial", partner)).toEqual({ hospital: { ...partner, apgar_5: 9 } });
+    // The same field changed on both sides: hers wins; a field she took off goes.
+    expect(hospitalEdit(opened, { ...form, place: "Guam Memorial" }, "imperial", { ...partner, place: "GMH" })).toEqual({ hospital: { ...partner, place: "Guam Memorial" } });
+    expect(hospitalEdit({ ...opened, apgar_1: 8 }, { ...hospitalForm({ ...opened, apgar_1: 8 }, "imperial"), apgar1: "" }, "imperial", partner)).toEqual({ hospital: { ...opened, blood_type: "O+" } });
+    // Emptying everything she saw is a clear.
+    expect(hospitalEdit({ place: "Home" }, { ...hospitalForm({ place: "Home" }, "imperial"), place: "" }, "imperial", partner)).toEqual({ hospital: null });
+    // Ticking one she'd saved as "not given" is a change; the others stay false.
+    expect(hospitalEdit(opened, { ...form, hepB: true }, "imperial", opened)).toEqual({ hospital: { ...opened, hep_b: true } });
+    expect(hospitalEdit(opened, { ...form, apgar1: "12" }, "imperial", partner)).toHaveProperty("error");
   });
   it("read as plain lines, only what she wrote down", () => {
     expect(hospitalLines(null)).toEqual([]);
@@ -679,6 +696,19 @@ describe("the screen", () => {
       previous_details: { hospital: null } });
     await act(async () => { await m.toast.mock.calls[0][1].onPress(); });
     expect(m.baby.state.outbox).toHaveLength(0);
+  });
+  it("a closed section never clears the other parent's answers that arrived while it was open (CodeRabbit on #1000)", async () => {
+    await mount();
+    m.baby.state.bootstrap.children = [{ ...baby, details: { ...baby.details, hospital: { place: "Guam Memorial", apgar_1: 8 } } }];
+    await save();
+    expect(m.baby.state.outbox[0].details).toBeUndefined();
+  });
+  it("what she changes goes over the other parent's answers, which stay (CodeRabbit on #1000)", async () => {
+    await mount();
+    m.baby.state.bootstrap.children = [{ ...baby, details: { ...baby.details, hospital: { place: "Guam Memorial", apgar_1: 8 } } }];
+    await act(async () => { all("HospitalFields")[0].props.onChange({ hepB: true }); });
+    await save();
+    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { place: "Guam Memorial", apgar_1: 8, hep_b: true } });
   });
   it("says when an Apgar can't be read, and saves nothing", async () => {
     await mount();

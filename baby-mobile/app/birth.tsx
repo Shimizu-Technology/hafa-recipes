@@ -6,7 +6,7 @@ import { useBaby } from "@/lib/context";
 import { addMutation, withoutBirth } from "../lib/outbox";
 import { messageFor } from "../lib/models";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
-import { birthInstant, birthMeasured, birthParts, birthWrite, hospitalForm, hospitalIn, hospitalRead, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures, type HospitalForm } from "../lib/birth";
+import { birthInstant, birthMeasured, birthParts, birthWrite, hospitalEdit, hospitalForm, hospitalIn, hospitalRead, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures, type HospitalForm } from "../lib/birth";
 import { careWrite, undoSaved } from "../lib/quick-care";
 import { lengthField, startingUnit, weightFields } from "../lib/child-setup";
 import { defaultRecipients, memberName, newsAvailable, queueNews, recipientWords, tellable, withoutNews } from "../lib/family-news";
@@ -41,6 +41,8 @@ export default function Birth() {
     }),
     // From the hospital papers, all optional and folded away, so the short path stays short.
     [hospital, setHospital] = useState<HospitalForm>(() => hospitalForm(child?.details?.hospital, startingUnit(b.records ?? []))),
+    // What the section held when the screen opened: only what she changes from it is sent (`hospitalEdit`).
+    [opened] = useState(() => child?.details?.hospital ?? null),
     [members, setMembers] = useState<FamilyMember[] | null>(null), [read, setRead] = useState<FamilyMember[] | null>(null), [to, setTo] = useState<string[]>([]),
     [loadError, setLoadError] = useState(false), [tellParents, setTellParents] = useState(true), [error, setError] = useState(""), [saving, setSaving] = useState(false), saved = useRef(false);
   const family = familySpaces(bootstrap).find((space) => space.id === child?.space_id), canTell = !!family && newsAvailable(bootstrap, family.id),
@@ -91,7 +93,7 @@ export default function Birth() {
     if (saved.current || !child) return;
     const measured = birthMeasured(measures);
     if ("error" in measured) return toast(measured.error);
-    const papers = hospitalRead(hospital, measures.unit);
+    const papers = hospitalEdit(opened, hospital, measures.unit, child.details?.hospital);
     if ("error" in papers) return toast(papers.error);
     const today = birthParts(new Date().toISOString(), timezone, true);
     if (time && day === today.birth_date && time > today.birth_time!) return setError("That time hasn’t come yet today. Check the time of birth, or remove it.");
