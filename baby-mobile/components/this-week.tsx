@@ -3,19 +3,20 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import type { Child } from "../lib/models";
 import { findBag, packedLine } from "../lib/hospital-bag";
+import { welcome } from "../lib/birth";
 import { pregnancyProgress } from "../lib/timing";
 import { callIf, dayOfLife, dayPlan, hiddenOnToday, todoDone, typicalNote, weekPlan, withHidden, type Sourced, type TodayCard, type Todo } from "../lib/this-week";
 import { MedicalSource } from "./medical-source";
 import { useExpectingVoice } from "./expecting-voice";
-import { Copy, Grouped, PressTarget, Row, Section, fonts, typeScale, useColors, useToast } from "./ui";
+import { Button, Copy, Grouped, PressTarget, Row, Section, fonts, typeScale, useColors, useToast } from "./ui";
 
-/** "Hide", top right of the section, with Undo. What shows brings it back. */
-function useHide(card: TodayCard, words: string) {
+/** "Hide", top right of the section, with Undo. What shows brings it back, unless `said` names where else it is. */
+function useHide(card: TodayCard, words: string, said = `${words} hidden. What shows brings it back.`) {
   const b = useBaby(), toast = useToast();
   const set = (hide: boolean) => b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, card, hide) }));
   return {
     hidden: hiddenOnToday(b.state.hiddenToday, card),
-    hide: () => void set(true).then(() => toast(`${words} hidden. What shows brings it back.`, { label: "Undo", onPress: () => void set(false) })),
+    hide: () => void set(true).then(() => toast(said, { label: "Undo", onPress: () => void set(false) })),
   };
 }
 function HideLink({ label, onPress }: { label: string; onPress: () => void }) {
@@ -72,5 +73,29 @@ export function DayOfLife({ child, today }: { child: Child; today: Date }) {
       <Copy kind="small">{callIf.text}</Copy>
       <MedicalSource source={callIf.source.name} url={callIf.source.url} />
     </View>
+  </Section>;
+}
+
+/**
+ * For the first two weeks after the birth, to a parent: two optional ways to add photos, each where it already lives.
+ * Photos of the baby are a moment on the birth day, shared with the family as any moment is, and caregivers see them only
+ * if she turns that on. Hospital papers go on the birth record, which only parents see. The birth's own Save never waits for either.
+ */
+export function BirthWelcome({ child, today, family }: { child: Child; today: Date; /** The baby is in a family, so who sees what is said. */ family: boolean }) {
+  const name = child.name.trim(), { hidden, hide } = useHide(`welcome:${child.id}`, "Welcome", `Hidden. ${name ? `${name}’s` : "The"} birth record is on ${name ? "their" : "your baby’s"} profile, with the hospital papers and photos.`),
+    day = child.birth_date ? dayOfLife(child.birth_date, today) : null,
+    // At the largest sizes "Welcome," alone is wider than the room beside Hide, so Hide goes under the rows instead.
+    large = useWindowDimensions().fontScale >= 1.5;
+  if (hidden || !day || day > 14) return null;
+  return <Section title={welcome(name).replace(/\.$/, "")} action={large ? undefined : <HideLink label="Hide Welcome" onPress={hide} />}>
+    <Copy kind="small" tone="muted">Add photos whenever you’re ready. Both are optional.</Copy>
+    <Grouped>
+      <Row wrap wrapDetail title={`Photos of ${name || "your baby"}`} icon="camera-outline"
+        detail={family ? "Of the baby and what’s going on. Shared with your family; caregivers only if you choose." : "Of the baby and what’s going on. Kept as a moment."}
+        onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "1", born: "1", child: child.id } })} />
+      <Row wrap wrapDetail title="Hospital papers" icon="document-text-outline" detail={family ? "Photos and PDFs of the papers. Only parents see them." : "Photos and PDFs of the papers, on the birth record."}
+        onPress={() => router.push({ pathname: "/birth-record", params: { id: child.id } })} />
+    </Grouped>
+    {large && <Button variant="ghost" title="Hide" accessibilityLabel="Hide Welcome" onPress={hide} />}
   </Section>;
 }

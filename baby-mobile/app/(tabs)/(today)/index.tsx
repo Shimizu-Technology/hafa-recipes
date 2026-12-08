@@ -25,7 +25,7 @@ import { CareGlance, useMinuteClock } from "@/components/care-glance";
 import { WhileYouSlept } from "@/components/while-you-slept";
 import { MedicineToday } from "@/components/medicine-today";
 import { BabySetupCard } from "@/components/stage-options";
-import { canAddBaby, canChangeBaby } from "../../../lib/spaces";
+import { canAddBaby, canChangeBaby, familySpaces } from "../../../lib/spaces";
 import { lastChangeLine, loggedWord } from "../../../lib/logged-by";
 import { LegacyTimer } from "@/components/feed-timer";
 import { QuickLog } from "@/components/quick-log";
@@ -38,7 +38,7 @@ import { useVisitDrafts } from "@/components/visit-sections";
 import { dueLine, pregnancyProgress, profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { findBag, isBag, packedLine } from "../../../lib/hospital-bag";
 import { hiddenOnToday, weekPlan } from "../../../lib/this-week";
-import { DayOfLife, ThisWeek } from "../../../components/this-week";
+import { BirthWelcome, DayOfLife, ThisWeek } from "../../../components/this-week";
 import { useTimingTips } from "@/lib/use-timing-tips";
 import { careLogs, journalHome } from "../../../lib/use-open-journal";
 
@@ -201,6 +201,8 @@ export default function Today() {
         <Icon name="chevron-forward" size={16} color={c.muted} />
       </PressTarget>}
       {quickContent}
+      {/* Drawn with the page, under the tiles, so the cards that arrive later go below it. Hiding it only takes it away. */}
+      {!!child && parentHere && stage === "baby" && <BirthWelcome child={child} today={today} family={familySpaces(b.state.bootstrap).some((space) => space.id === child.space_id)} />}
       {/* Cards that arrive after the page has drawn go under the glance and the tiles, so one showing up never moves them. */}
       {child && showCare && <WhileYouSlept childId={child.id} rows={[...latestCare.all, ...medicineCare.all]} answers={[latestCare.answer, medicineCare.answer]} now={now}
         refresh={() => Promise.all([latestCare.refresh({ quiet: true }), medicineCare.refresh({ quiet: true })])} />}

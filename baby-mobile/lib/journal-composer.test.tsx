@@ -767,6 +767,13 @@ describe("#988: good moments and firsts", () => {
     await act(async () => { vi.advanceTimersByTime(500); await scope.account.drain(); });
     return scope.account.state.drafts["new:milestone"];
   }
+  it("a moment opened for its photos raises no keyboard behind the photo picker", async () => {
+    setup([], {}, [kid]);
+    family(scope.account);
+    scope.params = { kind: "journal", moment: "1", photo: "1", child: "baby" };
+    await open();
+    expect(input("What happened").props.autoFocus).toBe(false);
+  });
   it("opens a moment asking what happened, shared with both parents, with caregivers a plain choice on the page", async () => {
     const account = setup([], {}, [kid]);
     family(account);
@@ -798,6 +805,26 @@ describe("#988: good moments and firsts", () => {
     expect(account.state.drafts["new:journal"].body).toBe("Half a diary entry");
     expect(account.state.drafts["new:moment"]).toMatchObject({ title: "First swim", data: { moment: true } });
     expect(account.state.drafts["new:moment"].data.concern).toBeUndefined();
+  });
+  it("keeps photos of the baby from the birth on the birth day, in a draft of their own, shared and caregivers off (Dec 9)", async () => {
+    const account = setup([], { "new:moment": { id: "half", kind: "journal", title: "", body: "Yesterday's smile", child_id: "baby", occurred_at: "2026-12-09T09:52:00.000Z", data: { moment: true }, files: [] } },
+      [{ ...(kid as object), birth_date: "2026-12-08", details: { birth_time: "23:40" } } as never]);
+    family(account);
+    scope.params = { kind: "journal", moment: "1", born: "1", child: "baby" };
+    await open();
+    // Not the everyday moment she left half-written: that one waits where it was.
+    expect(input("What happened").props.value).toBe("");
+    expect(shown()).toBe("Shared");
+    expect(choices("Also show to caregivers")[0].props.selected).toBe(false);
+    await type("What happened", "Hello, Mia");
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    const saved = account.state.outbox.at(-1);
+    // 11:40 PM on Dec 8 in Guam, from the birth time she gave.
+    expect(saved.record).toMatchObject({ kind: "journal", child_id: "baby", occurred_at: "2026-12-08T13:40:00.000Z", data: { moment: true } });
+    expect(saved.record.data.caregivers).toBeFalsy();
+    expect(saved.space_id).toBe("fam");
+    expect(account.state.drafts["new:moment"].body).toBe("Yesterday's smile");
   });
   it("asks nobody about caregivers without a family, and never calls a moment a clinician's instruction", async () => {
     setup([], {}, [{ id: "baby", name: "Mia", revision: 1 }]);

@@ -165,7 +165,7 @@ export function JournalComposer({ draft, change, concern = false, moment = false
         {!!caregivers && <View style={{ paddingBottom: 12 }}>{caregivers}</View>}
         {draft.data.provenance === "clinician_instruction" && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">Clinician instruction · labeled by you</Copy></View>}
         <TextInput key={`t:${fontScale}`} ref={title} accessibilityLabel={concern ? "What you noticed" : moment ? "What happened" : "Title, optional"} value={titleUntouched ? "" : draft.title} placeholder={concern ? "What did you notice?" : moment ? "What happened?" : "Title (optional)"}
-          autoFocus={(concern || moment) && !draft.existing} placeholderTextColor={c.muted} selectionColor={c.accentText}
+          autoFocus={(concern || moment) && !photoFirst && !draft.existing} placeholderTextColor={c.muted} selectionColor={c.accentText}
           // Wraps instead of sliding sideways. Return goes on to the entry, and a pasted line break is only a space.
           multiline scrollEnabled={false} submitBehavior="submit" returnKeyType="next" onSubmitEditing={() => body.current?.focus()}
           onChangeText={(text) => { setTitleUntouched(false); change({ title: text.replace(/\s*\n\s*/g, " ") }); }} autoCapitalize="sentences" maxFontSizeMultiplier={titleTextLimit}

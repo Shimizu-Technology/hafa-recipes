@@ -11,8 +11,9 @@ vi.mock("expo-router", () => ({ router: { back: m.back }, useLocalSearchParams: 
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/components/hospital-fields", () => ({ HospitalFields: "HospitalFields" }));
 vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
+vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 vi.mock("@/lib/use-events", () => ({ keepEvents: m.keep }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Loading: "Loading", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
 import BirthRecord from "../app/birth-record";
 
 const born = { id: "c", name: "Mia", birth_date: "2026-12-08", revision: 4, space_id: "fam",

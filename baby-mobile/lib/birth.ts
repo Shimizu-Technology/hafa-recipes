@@ -1,5 +1,6 @@
 import type { BabyRecord, BirthDetails, Child, HospitalDelta, HospitalDetails, RecordData } from "./models";
-import { zonedInstant } from "./tracker";
+import { isCustomFirst, isMoment } from "./moments";
+import { recordDay, zonedInstant } from "./tracker";
 
 /** The birth date and, when she knows it, the time, on her profile's clock: a baby born at 11:40 PM is born that day. */
 export function birthParts(iso: string, timeZone: string | null | undefined, timeKnown: boolean) {
@@ -224,3 +225,14 @@ export function newBirthRecord(child: Child, id: string, timeZone: string): Baby
     data: { all_day: true, timezone: timeZone, category: "other", attendees: [], attachment_ids: [], birth_record: true },
     revision: 0, created_at: now, updated_at: now, ...(child.space_id ? { space_id: child.space_id } : {}) };
 }
+
+/**
+ * The baby's photos from the birth: moments and firsts she kept for that baby on the birth day. They stay moments, shared
+ * like any other (#988), and the birth record only lists them. A moment she moves to another day leaves the list.
+ */
+export const birthMoments = (records: readonly BabyRecord[], child: Pick<Child, "id" | "birth_date">, timeZone: string | null | undefined) => records
+  .filter((row) => row.child_id === child.id && (isMoment(row) || isCustomFirst(row)) && !!child.birth_date && recordDay(row.occurred_at, timeZone) === child.birth_date)
+  .sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.id.localeCompare(b.id));
+/** Where photos of the baby picked after the birth go: on the birth day, so they stay with it. On the day itself, now. */
+export const birthPhotoInstant = (child: Pick<Child, "birth_date" | "details">, timeZone: string | null | undefined, now = new Date()) =>
+  child.birth_date && child.birth_date < recordDay(now.toISOString(), timeZone) ? birthInstant(child.birth_date, child.details?.birth_time ?? null, timeZone, now) : now;

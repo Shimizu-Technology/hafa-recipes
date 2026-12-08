@@ -89,7 +89,7 @@ vi.mock("@/lib/use-care-summary", () => ({ useCareSummary: () => undefined }));
 vi.mock("@/lib/api", () => ({ sendsCareDetails: false }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
-vi.mock("../components/this-week", () => ({ ThisWeek: "ThisWeek", DayOfLife: "DayOfLife" }));
+vi.mock("../components/this-week", () => ({ ThisWeek: "ThisWeek", DayOfLife: "DayOfLife", BirthWelcome: "BirthWelcome" }));
 vi.mock("@/components/tips", () => ({ BabyAgeCard: "BabyAgeCard", PregnancyHero: "PregnancyHero", TipSection: "TipSection", WeekDetails: "WeekDetails" }));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/components/event-row", () => ({ NextEvent: "NextEvent" }));
