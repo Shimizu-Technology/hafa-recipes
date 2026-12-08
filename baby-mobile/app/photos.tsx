@@ -9,7 +9,7 @@ import { filterItems, galleryItems, galleryKinds, isPaper, mergeRows, sourceWord
 import { allPages } from "../lib/use-events";
 import { useDeleted } from "../lib/use-care-summary";
 import { SavedThumb } from "@/components/saved-thumb";
-import { Button, Chips, Copy, Loading, Notice, PressTarget, Screen, useColors } from "@/components/ui";
+import { Button, Copy, FilterChips, Loading, Notice, PressTarget, Screen, useColors } from "@/components/ui";
 
 /** Enough to fill a small phone's screen a few times over. More load only when she asks, so no tile below is fetched. */
 const pageSize = 24;
@@ -44,9 +44,10 @@ export default function Photos() {
   if (!child) return <Screen title="Photos & papers" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
   return <Screen title="Photos & papers" subtitle={child.name} back>
     <View style={{ gap: 8 }}>
-      <Chips label="Show" value={type} onChange={(value) => { setType(value as GalleryType); setShown(pageSize); }} options={[
+      {/* Capped, so at the largest text the grid still starts on a small phone's first screen. */}
+      <FilterChips wrap maxFontSizeMultiplier={1.5} label="Show" value={type} onChange={(value) => { setType(value as GalleryType); setShown(pageSize); }} options={[
         { label: "All", value: "all" }, { label: "Photos", value: "photos" }, { label: "Papers", value: "papers" }]} />
-      {sources.length > 1 && <Chips scroll label="From" value={source} onChange={(value) => { setSource(value as GallerySource | "all"); setShown(pageSize); }}
+      {sources.length > 1 && <FilterChips maxFontSizeMultiplier={1.5} label="From" value={source} onChange={(value) => { setSource(value as GallerySource | "all"); setShown(pageSize); }}
         options={[{ label: "Everywhere", value: "all" }, ...sources.map((one) => ({ label: sourceWords[one], value: one }))]} />}
     </View>
     {failed && <View style={{ gap: 8 }}>

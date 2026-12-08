@@ -12,7 +12,7 @@ vi.mock("../lib/use-events", () => ({ allPages: async (read: (page: object) => P
 vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => new Set<string>() }));
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Chips: "Chips", Copy: "Copy", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", useColors: () => ({ surface: "#fff" }) }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", useColors: () => ({ surface: "#fff" }) }));
 import Photos from "../app/photos";
 import Photo from "../app/photo";
 
@@ -45,15 +45,15 @@ it("never asks for a caregiver's hidden files, even when a read lists them", asy
   setup("caregiver");
   await mount();
   expect(tiles()).toEqual(["moment-file"]);
-  expect(all("Chips")).toHaveLength(1);
+  expect(all("FilterChips")).toHaveLength(1);
 });
 it("filters Photos, Papers and places, and opens an item with a way to its entry", async () => {
   setup("parent");
   await mount();
-  await act(async () => { all("Chips")[0].props.onChange("papers"); });
+  await act(async () => { all("FilterChips")[0].props.onChange("papers"); });
   expect(tiles()).toEqual(["visit-file", "birth-file"]);
-  await act(async () => { all("Chips")[0].props.onChange("photos"); });
-  await act(async () => { all("Chips")[1].props.onChange("diaper"); });
+  await act(async () => { all("FilterChips")[0].props.onChange("photos"); });
+  await act(async () => { all("FilterChips")[1].props.onChange("diaper"); });
   expect(tiles()).toEqual(["diaper-file"]);
   await act(async () => { all("PressTarget")[0].props.onPress(); });
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/photo", params: { id: "diaper-file", record: "diaper", kind: "diaper", source: "diaper" } });
