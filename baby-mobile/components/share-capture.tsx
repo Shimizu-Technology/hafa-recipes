@@ -7,7 +7,7 @@ import { preserveFile, removeLocal } from "@/lib/files";
 import { addMutation } from "@/lib/outbox";
 import type { LocalFile, Mutation, Profile } from "@/lib/models";
 import { stockShareScope } from "../lib/stock-share-scope";
-import { captureBelongs, captureDestination, captureGeneration, captureStale, shareOwner } from "../lib/share-scope";
+import { captureBelongs, captureDestination, captureGeneration, captureStale, shareDestination, shareOwner } from "../lib/share-scope";
 import { holdsSpace } from "../lib/family-access";
 import { noFamilyAccessMessage, notSentMessage } from "../lib/outbox";
 import { familySpaces, generationOf } from "../lib/spaces";
@@ -132,7 +132,11 @@ export function ShareCapture() {
               // file copies and creation bytes rather than replacing the save.
               if (state.outbox.some(m => m.id === save.id) || state.records.some(r => r.id === id)) return state;
               // Read here, from this write's own state: bootstrap can list the family after this drain began, and a capture made before it must not go there.
-              const place = native ? captureDestination(native.scope, state.bootstrap) : {};
+              // A share from the stock sheet goes where her new entries start (#989): Just me keeps it hers, marked so
+              // Create family and moves leave it there.
+              const stockTo = native ? undefined : shareDestination(state.bootstrap),
+                place = native ? captureDestination(native.scope, state.bootstrap) : stockTo ? { space_id: stockTo } : {},
+                justMe = !!stockTo && stockTo === state.bootstrap?.personal_space_id && familySpaces(state.bootstrap)[0]?.role === "parent";
               const captureGen = native ? captureGeneration(native.scope) : undefined;
               if (place.left_space && !holdsSpace(state.bootstrap, place.left_space, captureGen)) {
                 leftFamily = true;
@@ -141,7 +145,7 @@ export function ShareCapture() {
               copiesRetained = true;
               // Held for a family she's still in without a parent's access. Only she moves it.
               const held = place.left_space && (familySpaces(state.bootstrap).some((space) => space.id === place.left_space) ? noFamilyAccessMessage : notSentMessage);
-              let next = addMutation(state, { ...save, ...place, ...(held ? { error: held } : {}) });
+              let next = addMutation(state, { ...save, ...(justMe ? { record: { ...save.record, data: { ...save.record.data, just_me: true } } } : {}), ...place, ...(held ? { error: held } : {}) });
               if (place.left_space) return next;
               // A share added from the waiting card was never covered by permission for AI, whatever's on now.
               if (!native?.claimed && profile.ai_consent && profile.auto_process_shares &&

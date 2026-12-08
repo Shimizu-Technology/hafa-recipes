@@ -96,16 +96,17 @@ export function JournalContent() {
   const records = historyRows(b.state, view, page?.key === key ? page.ids : null, [...localChanges.current.ids]),
     // With one baby there's nothing else she could be looking at.
     shownBaby = (b.state.bootstrap?.children.length ?? 0) > 1 ? b.state.bootstrap!.children.find((child) => child.id === b.state.selectedChild) : undefined;
+  const write = <HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: { kind: filter === "question" ? "question" : "journal" } })} />;
   return (
     <Screen
       title="Journal"
       onRefresh={refreshHistory}
       back
       // A pushed screen has no tab bar, so Add isn't there to write from.
-      action={<HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: { kind: filter === "question" ? "question" : "journal" } })} />}
+      action={write}
     >
-      {/* Help with the care logs, as on every pushed care page. */}
-      {careHistory && <Stack.Screen options={headerActions(<CareActions />)} />}
+      {/* Help beside Write on the care logs, as on every pushed care page. Set either way, so leaving them takes Help away again. */}
+      <Stack.Screen options={headerActions(careHistory ? <CareActions action={write} /> : write)} />
       <HeaderSearch value={q} onChange={setQ} placeholder={careHistory ? "Search care logs" : "Search notes and questions"} />
       {!careHistory && <Row title="Bring in pregnancy notes" detail="Paste, review, then save" icon="document-text-outline" onPress={() => router.push("/paste-visits")} />}
       <SyncStatus />
@@ -153,7 +154,7 @@ export function JournalContent() {
           return <Row
             key={key}
             title={isConcern(d) ? [concernLabel, baby && babyLabel(baby, b.state.bootstrap)].filter(Boolean).join(" · ") : isMoment(d) ? momentLabel : words || "Continue writing"}
-            detail={isConcern(d) || isMoment(d) ? [words, "Unfinished draft"].filter(Boolean).join(" · ") : "Unfinished private draft"}
+            detail={isConcern(d) || isMoment(d) ? [words, "Unfinished draft"].filter(Boolean).join(" · ") : "Unfinished draft"}
             icon="pencil-outline"
             onPress={() => router.push({ pathname: "/edit", params: { draft: key, kind: d.kind } })}
           />;

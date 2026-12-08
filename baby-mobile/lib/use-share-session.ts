@@ -13,7 +13,7 @@ import {
   serializeShareSession,
   sharesChanged,
 } from "./share-session-state";
-import { sessionReachable, sessionScope, shareDestination, shareOwner } from "./share-scope";
+import { sessionOverruled, sessionReachable, sessionScope, shareDestination, shareOwner } from "./share-scope";
 import { shareCategories } from "./share-categories";
 import { accessKey, generationOf, spaceFence, spacesLive, startsShared } from "./spaces";
 export { revokeShareSession } from "./share-session-state";
@@ -60,7 +60,7 @@ export function useShareSession() {
           if (previous && shareOwner(previous) !== b.owner) await Share.clearSession();
           // Left or removed from its family, or its space cleared: it can't write there any more. It and its category
           // names go now, not after the new one arrives, which might not. Captures it made are kept for the rebind.
-          else if (previous && !sessionReachable(previous, b.owner, b.state.bootstrap)) await Share.suspendSession();
+          else if (previous && (!sessionReachable(previous, b.owner, b.state.bootstrap) || sessionOverruled(previous, b.state.bootstrap))) await Share.suspendSession();
           // Before asking for the credential, which is the part that can fail.
           await Share.noteSignedIn().catch(() => undefined);
         });

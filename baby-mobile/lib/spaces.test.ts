@@ -479,7 +479,7 @@ describe("where new entries start (#989)", () => {
   const justMe = (spaces = [own, shared], extra: Partial<Bootstrap> = {}) => boot(spaces, { profile: { display_name: "", timezone: "UTC", ai_consent: false, new_entries_shared: false }, ...extra });
   const fresh = (kind: Kind, extra: object = {}) => ({ kind, existing: false, child_id: null, data: {}, ...extra }) as never;
   const kinds: [string, Kind, object][] = [["journal entry", "journal", {}], ["health concern", "journal", { data: { concern: true } }], ["moment", "journal", { data: { moment: true } }],
-    ["saved post", "source", {}], ["event", "event", {}]];
+    ["saved post", "source", {}], ["event", "event", {}], ["doctor question", "question", {}]];
   it.each(kinds)("starts a new %s Shared with family", (_, kind, extra) => {
     expect(choiceFor(boot(), fresh(kind, extra))).toMatchObject({ shared: true, space_id: family });
     expect(stampedDraft(state(), undefined, { ...(fresh(kind, extra) as object), id: "d", title: "", body: "", occurred_at: "", files: [] } as never)).toMatchObject({ shared: true, space_id: family });

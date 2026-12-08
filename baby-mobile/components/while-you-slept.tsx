@@ -62,7 +62,7 @@ export function WhileYouSlept({ childId, rows, answers, now, refresh }: { childI
   const sinceWords = awaySince(since, now, timeZone),
     spoken = `While you were away. ${sinceWords}. ${people.map((person) => `${person.name}: ${awayWords(person)}. ${awayLast(person, now, timeZone)}`).join(". ")}.`;
   return <Card style={{ gap: 12, padding: 18 }}>
-    <PressTarget accessibilityRole="button" accessibilityLabel={spoken} accessibilityHint="Opens care history" style={{ gap: 8 }}
+    <PressTarget accessibilityRole="button" accessibilityLabel={spoken} accessibilityHint="Opens care logs in your Journal" style={{ gap: 8 }}
       onPress={() => router.push(careLogs)}>
       <View style={{ gap: 2 }}>
         <Copy kind="heading">While you were away</Copy>

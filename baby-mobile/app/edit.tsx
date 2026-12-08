@@ -94,8 +94,22 @@ export default function Edit() {
     retired = useRef(false),
     restored = useRef(false),
     hideTitle = useRef(false),
+    // She tapped Shared or Just me herself, so changing the baby never changes it for her.
+    sharingChosen = useRef(false),
     working = useRef(false),
     changed = useRef(false);
+  /**
+   * Who can see a new entry, settled once and kept on the draft (#989), so what the page shows is what Save sends, whatever
+   * a later bootstrap says about where her entries start. It's read the way Save reads it: a place the draft was already
+   * kept with (one from before the family stays private) and a choice already stored on it come first.
+   */
+  function settledChoice(d: EditorDraft): EditorDraft {
+    if (d.existing || d.shared !== undefined) return d;
+    const state = b.latest ? b.latest() : b.state, kept = state.drafts[slotRef.current], ours = !!kept && !kept.existing && kept.id === d.id;
+    if (ours && kept.shared !== undefined) return { ...d, shared: kept.shared };
+    const choice = choiceFor(state.bootstrap ?? b.state.bootstrap!, ours && kept.space_id ? { ...d, space_id: kept.space_id, generation: kept.generation } : d);
+    return choice ? { ...d, shared: choice.shared } : d;
+  }
   /** A journal entry opened and left as it was is no unfinished draft. */
   const keeps = (d: EditorDraft) => keepDraft(d, changed.current) && (d.kind !== "journal" || !d.existing || changed.current || restored.current);
   useEffect(() => {
@@ -151,6 +165,7 @@ export default function Edit() {
           hideTitle.current = (!!d.existing && d.title.trim() === noTitle) || repeatsBody(d.title, d.body) || (!!row && d.title === row.title && repeatsBody(row.title, row.body));
         }
         if (active) {
+          d = settledChoice(d);
           latest.current = d;
           setDraft(d);
           loaded.current = true;
@@ -197,6 +212,15 @@ export default function Edit() {
     latest.current = settled;
     setDraft(settled);
   }, [b.state.outbox, b.state.settled]);
+  // A choice that only became possible later (the family listed after the page opened) is settled the moment it shows.
+  useEffect(() => {
+    const open = latest.current;
+    if (!open || retired.current) return;
+    const settled = settledChoice(open);
+    if (settled === open) return;
+    latest.current = settled;
+    setDraft(settled);
+  }, [draft, b.state.bootstrap]);
   function change(value: Partial<EditorDraft>) {
     changed.current = true;
     // What she was told was about what's on the page, and she's just changed it.
@@ -297,6 +321,13 @@ export default function Edit() {
       // Resolved here, not left undefined: an autosaved draft's earlier choice would otherwise win back on save.
       return change({ child_id: id, ...placed, ...(isMoment(d) && shown === defaultBefore
         ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) });
+    }
+    // A plain journal entry follows the new baby's starting choice, as a moment does, unless she chose it herself or it's a
+    // draft she left: one for a baby who's only hers starts Just me. What the page then shows is what Save sends.
+    if (d.kind === "journal" && !isConcern(d)) {
+      const follows = !sharingChosen.current && !restored.current && d.space_id === undefined,
+        next = follows ? choiceFor(boot, { ...d, child_id: id, shared: undefined }) : null;
+      return change({ child_id: id, ...(next ? { shared: next.shared } : {}) });
     }
     const to = `new:concern:${id ?? ""}`;
     if (!isConcern(d) || !from.startsWith("new:concern:") || to === from) return change({ child_id: id });
@@ -673,8 +704,8 @@ export default function Edit() {
   />;
   const sharing = (() => { const choice = choiceFor(b.state.bootstrap, draft);
     return choice && <>
-      <Choice label="Shared with family" detail={sharedDetail(draft.kind)} selected={choice.shared} onPress={() => change({ shared: true })} />
-      <Choice label="Just me" selected={!choice.shared} onPress={() => change({ shared: false })} />
+      <Choice label="Shared with family" detail={sharedDetail(draft.kind)} selected={choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: true }); }} />
+      <Choice label="Just me" selected={!choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: false }); }} />
     </>; })();
   if (draft.kind === "journal") {
     const clinician = <Choice
@@ -687,7 +718,7 @@ export default function Edit() {
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(b.state.bootstrap!, draft, row)) : undefined;
     return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo} caregivers={caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
       sharing={choice && <FilterChips label="Who can see this" wrap value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
-        onChange={(value) => change({ shared: value === "shared" })} />}
+        onChange={(value) => { sharingChosen.current = true; change({ shared: value === "shared" }); }} />}
       status={[forBaby && babyLabel(forBaby, b.state.bootstrap), !choice && visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}

@@ -14,6 +14,7 @@ vi.mock("../components/saved-post-row", () => ({ SavedPostRow: "SavedPostRow" })
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 import { RecordRow } from "../components/record-row";
+import { rememberAttachmentType } from "./concerns";
 
 const row = (kind: BabyRecord["kind"], data: Record<string, unknown>, title: string, body = "", child: string | null = "baby") =>
   ({ id: "x", kind, title, body, child_id: child, occurred_at: "2026-11-04T04:14:00.000Z", data, revision: 1, created_at: "", updated_at: "" }) as BabyRecord;
@@ -172,6 +173,17 @@ describe("#989: a journal entry's photo in the list", () => {
     const { held, shown } = await thumb(entry);
     expect(shown!.findByType("Image" as never).props.source).toEqual({ uri: "file:///f.jpg" });
     expect(held.detail).toContain("1 photo");
+  });
+  it("passes by an item known to be a file for the first photo, and says photo once a thumbnail learns it", async () => {
+    rememberAttachmentType("paper", "application/pdf");
+    const { shown } = await thumb(row("journal", { attachment_ids: ["paper", "pic"] }, "Visit"));
+    expect(shown!.findByType("SavedThumb" as never).props.id).toBe("pic");
+    await act(async () => renderer!.unmount());
+    const { held, shown: fresh } = await thumb(row("journal", { attachment_ids: ["new"] }, "Park day"));
+    expect(held.detail).toContain("1 attachment");
+    rememberAttachmentType("new", "image/webp");
+    await act(async () => fresh!.findByType("SavedThumb" as never).props.onKnown());
+    expect((renderer!.root.findByType("Row" as never).props as { detail: string }).detail).toContain("1 photo");
   });
   it("keeps the chevron for an entry with no photo, a caregiver's copy without them, and anything not in the journal", async () => {
     expect((await thumb(row("journal", {}, "Words only"))).held.thumb).toBeUndefined();

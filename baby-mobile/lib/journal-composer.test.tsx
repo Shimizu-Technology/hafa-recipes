@@ -2,6 +2,7 @@ import React from "react";
 import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type EditorDraft } from "./models";
+import { stampedDraft } from "./spaces";
 const scope = vi.hoisted(() => ({
   account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(),
   sheet: vi.fn(), pickPhotos: vi.fn(), alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[],
@@ -873,5 +874,81 @@ describe("#989: a journal photo from Add", () => {
     expect(files.removeLocal).toHaveBeenCalledWith(scope.account.owner, "file:///kept/big.jpg");
     expect(scope.account.state.drafts["new:photo"]).toBeUndefined();
     expect(renderer!.root.findAll((node) => String(node.type) === "Notice").map((node) => [node.props.children].flat().join("")).join(" ")).toMatch(/over 8 MB/);
+  });
+});
+
+describe("#989 round 2: what the page shows is what Save sends", () => {
+  const spaces = [{ id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }];
+  const place = (account: any, shared?: boolean, listed = spaces) => {
+    // Kept the way the app keeps a draft: placed from what the phone holds when it's written.
+    const store = account.saveDraft.getMockImplementation();
+    if (!account.stamping) account.saveDraft.mockImplementation((key: string, draft: EditorDraft | null) =>
+      store(key, draft && stampedDraft(account.state, account.state.drafts[key], draft)));
+    account.stamping = true;
+    account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, personal_space_id: "me", spaces: listed,
+      profile: { ...account.state.bootstrap.profile, ...(shared === undefined ? {} : { new_entries_shared: shared }) } } };
+  };
+  const autosave = () => act(async () => { vi.advanceTimersByTime(500); await scope.account.drain(); });
+  const saveNow = async () => {
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await scope.account.drain(); });
+    return scope.account.state.outbox.at(-1);
+  };
+  it.each([[true, false, "Shared", "fam"], [false, true, "Just me", "me"]])(
+    "keeps the choice it opened with (cached shared=%s) when a newer bootstrap says shared=%s, and saves that", async (cached, fresh, word, space) => {
+      const account = setup();
+      place(account, cached);
+      await open();
+      expect(shown()).toBe(word);
+      await type("Your entry", "Morning walk");
+      await autosave();
+      expect(account.state.drafts["new:journal"].shared).toBe(cached);
+      place(account, fresh);
+      await act(async () => { renderer!.update(<Edit />); });
+      expect(shown()).toBe(word);
+      expect((await saveNow()).space_id).toBe(space);
+    });
+  it("keeps a draft kept before the family Just me once the family is listed, on the page and when saved", async () => {
+    const account = setup();
+    place(account, undefined, [spaces[0]]);
+    await open();
+    expect(sharingChips()).toBeUndefined();
+    await type("Your entry", "Before the family");
+    await autosave();
+    expect(account.state.drafts["new:journal"].space_id).toBe("me");
+    place(account);
+    await act(async () => { renderer!.update(<Edit />); });
+    expect(shown()).toBe("Just me");
+    expect((await saveNow()).space_id ?? "me").toBe("me");
+  });
+  const babies = [{ id: "a", name: "Ana", revision: 1, space_id: "me" } as never, { id: "b", name: "Bea", revision: 1, space_id: "fam" } as never];
+  const pickBaby = async (id: string) => {
+    await act(async () => control("Details").props.onPress());
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Who is this for?")[0].props.onChange(id));
+  };
+  it("a baby switch after autosave shows the new baby's starting choice and saves it", async () => {
+    const account = setup([], {}, babies);
+    place(account);
+    scope.params = { kind: "journal", child: "a" };
+    await open();
+    expect(shown()).toBe("Just me");
+    await type("Your entry", "Bea rolled over");
+    await autosave();
+    await pickBaby("b");
+    expect(shown()).toBe("Shared");
+    expect(await saveNow()).toMatchObject({ space_id: "fam", record: { child_id: "b" } });
+  });
+  it("a baby switch never changes a choice she made herself", async () => {
+    const account = setup([], {}, babies);
+    place(account);
+    scope.params = { kind: "journal", child: "b" };
+    await open();
+    expect(shown()).toBe("Shared");
+    await share("just_me");
+    await type("Your entry", "Just mine");
+    await autosave();
+    await pickBaby("a");
+    expect(shown()).toBe("Just me");
+    expect((await saveNow()).space_id).toBe("me");
   });
 });

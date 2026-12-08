@@ -439,6 +439,16 @@ it("preserves stock link and text without asking for review", async () => {
   expect(scope.reset).toHaveBeenCalledExactlyOnceWith(); expect(scope.alerts).toEqual([]);
   expect(account.sync).toHaveBeenCalled();
 });
+it.each([[true, "fam", undefined], [false, "me", true]])("#989: a stock share goes where her new entries start (shared=%s)", async (shared, space, justMe) => {
+  const account = setup(); scope.native = false; scope.stock.hasShareIntent = true;
+  account.state = { ...account.state, bootstrap: { ...account.state.bootstrap!, personal_space_id: "me",
+    profile: { ...account.state.bootstrap!.profile, new_entries_shared: shared },
+    spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 4, access_version: 1 }] } };
+  scope.stock.shareIntent = { webUrl: "https://example.test/original", text: "Caption", files: [] };
+  await mount(ShareCapture);
+  expect(account.state.outbox[0]).toMatchObject({ type: "save", space_id: space, generation: shared ? 4 : 1 });
+  expect((account.state.outbox[0] as Extract<Mutation, { type: "save" }>).record.data.just_me).toBe(justMe);
+});
 function chips() {
   return renderer!.root.findAll((node) => String(node.type) === "Chips")[0];
 }
