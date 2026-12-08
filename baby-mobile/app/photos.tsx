@@ -3,9 +3,9 @@ import { View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { friendlyDate } from "@/lib/care-format";
-import type { BabyRecord } from "@/lib/models";
+import type { BabyRecord, DeviceState } from "@/lib/models";
 import { ownUploads } from "../lib/family-access";
-import { readAccessKey, readStillFits } from "../lib/changes";
+import { readAccessKey } from "../lib/changes";
 import { knownNotPhoto } from "../lib/concerns";
 import { recordDay } from "../lib/tracker";
 import { filterItems, galleryItems, galleryKinds, isPaper, mergeRows, sourceWords, type GallerySource, type GalleryType } from "../lib/gallery";
@@ -22,25 +22,30 @@ const pageSize = 24;
  * API, which leaves out what this account can't open, and every id is checked again here before a tile asks for it.
  * The rows stay in memory, so nothing new is kept on the phone.
  */
+/**
+ * What a read depended on: this baby, and each space's role and access version, including ones a /changes pass has seen.
+ * When any of it moves (a parent takes a moment back from caregivers, #988), the rows read before stop counting in that
+ * very render, so no tile mounts for an id that's no longer hers to open.
+ */
+const readKey = (state: Pick<DeviceState, "bootstrap" | "changes">, childId?: string) =>
+  JSON.stringify([childId, readAccessKey(state.bootstrap), Object.entries(state.changes?.access ?? {}).sort()]);
+
 export default function Photos() {
   const b = useBaby(), c = useColors(), { child: childId } = useLocalSearchParams<{ child?: string }>(), deleted = useDeleted(),
     bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
-    // What a read depended on: this baby, and each space's role and access version, including ones a /changes pass has
-    // seen. When any of it moves (a parent takes a moment back from caregivers, #988), the rows read before stop counting
-    // in this very render, so no tile mounts for an id that's no longer hers to open.
-    key = JSON.stringify([childId, readAccessKey(bootstrap), b.state.changes?.access ?? {}]),
+    key = readKey(b.state, childId),
     [read, setRead] = useState<{ key: string; rows: BabyRecord[] }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
     [known, setKnown] = useState(0), rows = read?.key === key ? read.rows : undefined;
   useEffect(() => {
     if (!childId) return;
     let active = true;
-    const lease = b.api.lease(), fresh = b.state.bootstrap, access = readAccessKey(fresh);
+    const lease = b.api.lease();
     setFailed(false);
     void allPages((page) => b.api.records({ files: true, child_id: childId, kinds: galleryKinds, ...page })).then((found) => {
       b.api.assertLease(lease);
-      // A read that lands after what she may see changed is dropped, as refresh() drops one (#994); the next one is read again.
-      if (active && b.current() && fresh && readStillFits(b.latest ? b.latest() : b.state, fresh, access)) setRead({ key, rows: found });
+      // A read that lands after what she may see moved is dropped, and the one started after the move is kept.
+      if (active && b.current() && readKey(b.latest ? b.latest() : b.state, childId) === key) setRead({ key, rows: found });
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [key, b.api, b.owner, bootstrap?.generation, b.changeTick, attempt]);

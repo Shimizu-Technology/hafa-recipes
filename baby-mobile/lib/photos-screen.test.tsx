@@ -76,18 +76,22 @@ it("shows what's on this phone with no signal, and says so", async () => {
   expect(tiles()).toEqual(["diaper-file"]);
   expect(all("Notice")[0].props.children).toContain("Showing what’s on this phone");
 });
-it("drops a moment the moment it's taken back, and never asks for its file again", async () => {
-  const records = setup("caregiver");
+it("drops a moment the moment it's taken back, never asks for its file again, and shows what's left", async () => {
+  // An older milestone that's still shown, read only from the server.
+  const older = row("older", "milestone", { caregivers: true });
+  const records = setup("caregiver", vi.fn(async () => ({ items: [...read, older], total: 8, has_more: false })));
   await mount();
-  expect(tiles()).toEqual(["moment-file"]);
-  records.mockImplementation(async () => ({ items: [], total: 0, has_more: false }));
+  expect(tiles()).toEqual(["moment-file", "older-file"]);
+  records.mockImplementation(async () => ({ items: [older], total: 1, has_more: false }));
+  // The /changes pass is ahead of the bootstrap's access versions, as it is until the next /bootstrap.
   revoke();
   mock.thumbs = [];
   await act(async () => { renderer!.update(<Photos />); });
-  expect(tiles()).toEqual([]);
   expect(mock.thumbs).not.toContain("moment-file");
-  // And it reads again under the new access.
+  // The read started after the move is kept: no Loading left, and the older milestone is back.
   expect(records).toHaveBeenCalledTimes(2);
+  expect(all("Loading")).toHaveLength(0);
+  expect(tiles()).toEqual(["older-file"]);
 });
 it("drops a read that lands after the moment was taken back", async () => {
   let land!: (page: unknown) => void;
