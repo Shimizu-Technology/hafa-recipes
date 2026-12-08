@@ -1,5 +1,5 @@
 import { HealthNote } from "../components/health-note";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Modal, Platform, View, useColorScheme, useWindowDimensions } from "react-native";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { router } from "expo-router";
@@ -101,6 +101,9 @@ export default function Milestones() {
     return rows && item ? { item, rows, day: dayOfRecord(rows[0], timeZone) } : null;
   };
   const opened = shownRow(openId), picking = shownRow(dating);
+  // Taken back (here, by Undo, or on another phone) while its choices are open: they close for good, so checking it
+  // again later doesn't open them by itself.
+  useEffect(() => { if (menu && !opened) { setMenu(false); setOpenId(null); } }, [menu, !opened]);
   const notBorn = !child || todayStage(child, today) !== "baby";
   // CDC's terms want this prominent, so it leads the list, except where its lines at the largest sizes would fill the screen.
   const credit = <View style={{ gap: 4 }}>

@@ -570,7 +570,7 @@ describe("each view has its own things, once", () => {
   });
   it("after the birth, a blank day points at the buttons below", async () => {
     await mount();
-    expect(empties()[0].props.body).toBe("Tap a button below to add one.");
+    expect(empties()[0].props.body).toBe("Tap one of the log buttons to add one.");
   });
 });
 

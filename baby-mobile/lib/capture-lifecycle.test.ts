@@ -492,8 +492,9 @@ it("asks which baby a care log is for when there are several and none is selecte
   await press("Save diaper");
   await act(async () => { await account.drain(); });
   expect(account.state.outbox).toHaveLength(0);
-  const notice = renderer!.root.findAll((node) => String(node.type) === "Notice")[0];
-  expect(notice.props.children).toBe("Choose which baby this is for.");
+  // A toast, so nothing above the form moves (UI-07).
+  expect(renderer!.root.findAll((node) => String(node.type) === "Notice")).toHaveLength(0);
+  expect(scope.toast).toHaveBeenLastCalledWith("Choose which baby this is for.");
   await act(async () => chips().props.onChange("twin-b"));
   await press("Save diaper");
   await act(async () => { await account.drain(); });

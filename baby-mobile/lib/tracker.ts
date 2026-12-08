@@ -13,6 +13,8 @@ export function keyDate(key: string) {
   const [year, month, day] = key.split("-").map(Number);
   return new Date(year, month - 1, day);
 }
+/** A calendar day that exists (no February 31), written as YYYY-MM-DD, and not after `today`. */
+export const realPastDay = (key: string, today: string) => /^\d{4}-\d{2}-\d{2}$/.test(key) && dayKey(keyDate(key)) === key && key <= today;
 export function addDays(key: string, days: number) {
   const date = keyDate(key);
   date.setDate(date.getDate() + days);

@@ -1,7 +1,7 @@
 import { removedWarning, waitingShareCount, useWaitingShareCount } from "@/lib/waiting-shares";
 import { recoverySummary } from "@/lib/outbox";
-import { useEffect, useRef, useState } from "react";
-import { Alert, ScrollView } from "react-native";
+import { useRef, useState } from "react";
+import { Alert } from "react-native";
 import { router } from "expo-router";
 import { revokeShareSession } from "@/lib/share-session-state";
 import { useBaby } from "@/lib/context";
@@ -9,7 +9,7 @@ import { ASK_CONSENT_BODY } from "@/lib/ai-consent";
 import { messageFor } from "@/lib/models";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
 import { exportFile } from "@/lib/files";
-import { Button, Card, Choice, Copy, Notice, Row, Screen, Section, useToast } from "@/components/ui";
+import { Button, Card, Choice, Copy, Row, Screen, Section, useToast } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings-group";
 
 /** The settings that are seldom changed and hard to undo, a tap away from Settings. `/settings?section=ai` lands here, with AI first. */
@@ -18,20 +18,16 @@ export default function PrivacyData() {
     toast = useToast(),
     profile = b.state.bootstrap!.profile,
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
-    working = useRef(false),
-    scroller = useRef<ScrollView>(null);
-  // What went wrong shows at the top, and Export and Delete are far below it.
-  useEffect(() => { if (error) scroller.current?.scrollTo({ y: 0 }); }, [error]);
+    working = useRef(false);
   async function run(action: () => Promise<void>) {
     if (working.current) return;
     working.current = true;
     setBusy(true);
-    setError("");
     try {
       await action();
     } catch (e) {
-      setError(messageFor(e));
+      // A toast, where she is: the button that failed may be far down the page, and nothing above it moves (UI-07).
+      toast(messageFor(e));
     } finally {
       working.current = false;
       setBusy(false);
@@ -47,8 +43,7 @@ export default function PrivacyData() {
     });
   }
   return (
-    <Screen scrollRef={scroller} title="Privacy & data" back>
-      {!!error && <Notice error>{error}</Notice>}
+    <Screen title="Privacy & data" back>
       <Card tone="soft">
         <Copy kind="heading">Optional AI processing</Copy>
         {b.state.bootstrap!.ask_consent_version ? <Copy>{ASK_CONSENT_BODY}</Copy> : <Copy>

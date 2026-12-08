@@ -235,7 +235,7 @@ it("won't set a timed contraction's end at or before its start, or open it again
   await act(async () => field("Ended")!.props.onChange(start));
   expect(words()).toContain("It ends before it starts.");
   await save();
-  expect(words()).toContain("A contraction has to end after it starts.");
+  expect(mock.toast).toHaveBeenLastCalledWith("A contraction has to end after it starts.");
   expect(b.state.outbox).toEqual([]);
   // One reopened by an undone stop has no end to change here.
   const reopened = withSessionAction(timed, { id: "undo-1", action: "undo", target: "stop-1", at: at(90) });
@@ -266,7 +266,7 @@ it("won't save an end at or before the start, and says why", async () => {
   await act(async () => field("Ended")!.props.onChange(start));
   expect(words()).toContain("It ends before it starts.");
   await save();
-  expect(words()).toContain("A contraction has to end after it starts.");
+  expect(mock.toast).toHaveBeenLastCalledWith("A contraction has to end after it starts.");
   expect(b.state.outbox).toEqual([]);
 });
 

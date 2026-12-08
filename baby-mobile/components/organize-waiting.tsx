@@ -43,7 +43,7 @@ const retries = [3_000, 10_000, 30_000];
  * Saved posts that were never organized, and one tap to organize them all. While it runs, the card is the progress;
  * when it's done, the card says what happened until she dismisses it. `scan` changes when Saved is pulled to refresh.
  */
-export function OrganizeWaiting({ scan = 0 }: { scan?: number }) {
+export function OrganizeWaiting({ scan = 0, disabled = false }: { scan?: number; /** Shown, but resting: Saved is in Select. */ disabled?: boolean }) {
   const b = useBaby(), c = useColors(), run = b.state.organizeRun, bootstrap = b.state.bootstrap;
   const [found, setFound] = useState<BabyRecord[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState(""),
     [attempt, setAttempt] = useState(0), [, setClock] = useState(0), starting = useRef(false);
@@ -98,9 +98,9 @@ export function OrganizeWaiting({ scan = 0 }: { scan?: number }) {
       <View style={{ width: `${Math.round((settled / Math.max(1, run!.total)) * 100)}%`, height: 8, borderRadius: 4, backgroundColor: c.progressFill }} />
     </View>}
     {!!error && <Notice error>{error}</Notice>}
-    {!run && !held && <Button title={found.length === 1 ? "Organize it" : `Organize all ${found.length}`} icon="sparkles-outline" busy={busy} onPress={() => void start()} />}
-    {running && run!.stopped !== "cancelled" && <Button variant="ghost" title="Stop after these"
+    {!run && !held && <Button title={found.length === 1 ? "Organize it" : `Organize all ${found.length}`} icon="sparkles-outline" busy={busy} disabled={disabled} onPress={() => void start()} />}
+    {running && run!.stopped !== "cancelled" && <Button variant="ghost" title="Stop after these" disabled={disabled}
       onPress={() => void b.commit(stopOrganize).catch((failure) => setError(messageFor(failure)))} />}
-    {run?.finished_at && <Button secondary title="Done" onPress={() => void b.commit(clearOrganize).catch((failure) => setError(messageFor(failure)))} />}
+    {run?.finished_at && <Button secondary title="Done" disabled={disabled} onPress={() => void b.commit(clearOrganize).catch((failure) => setError(messageFor(failure)))} />}
   </Card>;
 }

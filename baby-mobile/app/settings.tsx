@@ -1,11 +1,11 @@
 import { deviceWorkCount, recoverySummary, widgetTapSummary } from "@/lib/outbox";
-import { useEffect, useRef, useState } from "react";
-import { Alert, ScrollView, View } from "react-native";
+import { useRef, useState } from "react";
+import { Alert, View } from "react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import Constants from "expo-constants";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
-import { Button, Choice, Copy, Grouped, Notice, Row, Screen, sectionHeadingLimit, useColors } from "@/components/ui";
+import { Button, Choice, Copy, Grouped, Row, Screen, sectionHeadingLimit, useColors, useToast } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings-group";
 import { NotificationsRow } from "@/components/notifications-row";
 import { initials } from "@/components/tab-stack";
@@ -30,22 +30,19 @@ export default function Settings() {
     recovery = [!b.state.outbox.length && !b.state.heldDrafts?.length && widgetTaps !== 0 ? "" : recoverySummary(b.state), widgetTapSummary(widgetTaps)]
       .filter(Boolean).join(" · "),
     profile = b.state.bootstrap!.profile,
+    toast = useToast(),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
-    working = useRef(false),
-    scroller = useRef<ScrollView>(null);
+    working = useRef(false);
   const { section } = useLocalSearchParams<{ section?: string }>();
-  // What went wrong shows at the top, and the button that failed may be far below it.
-  useEffect(() => { if (error) scroller.current?.scrollTo({ y: 0 }); }, [error]);
   async function run(action: () => Promise<void>) {
     if (working.current) return;
     working.current = true;
     setBusy(true);
-    setError("");
     try {
       await action();
     } catch (e) {
-      setError(messageFor(e));
+      // A toast, where she is: the button that failed may be far down the page, and nothing above it moves (UI-07).
+      toast(messageFor(e));
     } finally {
       working.current = false;
       setBusy(false);
@@ -57,8 +54,7 @@ export default function Settings() {
     babies = b.state.bootstrap!.children.filter((child) => canChangeBaby(b.state.bootstrap, child)),
     addable = canAddBaby(b.state.bootstrap);
   return (
-    <Screen scrollRef={scroller} title="Settings" back>
-      {!!error && <Notice error>{error}</Notice>}
+    <Screen title="Settings" back>
       <Grouped>
         {name ? <Row title={name} detail="Your details" {...(letters ? { leading: <InitialsTile text={letters} /> } : { icon: "person-outline" as const })} onPress={() => router.push("/profile")} />
           : <Row title="Add your name" detail={familyOpen(b.state.bootstrap) ? "So your family can see who logged what" : "It puts your initials at the top of the app"} icon="person-add-outline" onPress={() => router.push("/profile")} />}
@@ -92,7 +88,7 @@ export default function Settings() {
       <Grouped>
         {familyOpen(b.state.bootstrap) && <Row title="Family" detail={familySpaces(b.state.bootstrap)[0]?.role === "caregiver" ? "You’re helping as a caregiver" : familySpaces(b.state.bootstrap).length ? "Who’s here, and invites" : "Share with another parent or caregiver"} icon="people-outline" onPress={() => router.push("/family")} />}
         {remindersOn(b.state.bootstrap) && <Row title="Reminders" detail="Feed, calendar and timers, and quiet hours" icon="alarm-outline" onPress={() => router.push("/reminders")} />}
-        <NotificationsRow onError={setError} />
+        <NotificationsRow onError={(message) => toast(message)} />
         {/* Waiting changes shouldn't need finding. Otherwise this lives on Privacy & data. */}
         {(b.needsSignIn || deviceWorkCount(b.state) > 0 || widgetTaps !== 0 || waiting > 0) && <Row
           title="Saved changes & recovery"

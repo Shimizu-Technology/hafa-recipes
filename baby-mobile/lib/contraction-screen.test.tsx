@@ -102,9 +102,10 @@ it("offers where she plans to deliver as a call, a quiet line, or nothing, and n
   b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, contacts: {} } };
   await refresh();
   expect(quiet()[0].props.title).toBe("Add where you plan to deliver");
+  // Mid-contraction it rests where it was, so Start never moves what's under it.
   await act(async () => target("Start")!.props.onPress());
   await refresh();
-  expect(quiet()).toHaveLength(0);
+  expect(quiet().map((row) => row.props.disabled)).toEqual([true]);
   b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, contacts: { delivery: { name: "GMH", phone: "671-555-0103" } } } };
   await refresh();
   // Once, on the call sheet, whether or not one's timing.

@@ -312,7 +312,7 @@ describe("editing one of the extra logs", () => {
     await act(async () => field("Temperature").props.onChange("37"));
     await press("Button", "Save changes");
     expect(saved(account)).toBeUndefined();
-    expect(JSON.stringify(renderer!.toJSON())).toContain("Check the number");
+    expect(String(mock.toast.mock.calls.at(-1)?.[0])).toContain("Check the number");
     await act(async () => field("Temperature").props.onChange("100.2"));
     await press("Button", "Save changes");
     expect(saved(account)).toMatchObject({ kind: "temperature", title: "Temperature", child_id: "baby", data: { value: 100.2, unit: "f", method: "armpit" } });
@@ -326,7 +326,7 @@ describe("editing one of the extra logs", () => {
     expect(field("Top number")).toBeUndefined();
     await press("Button", "Save changes");
     expect(saved(account)).toBeUndefined();
-    expect(JSON.stringify(renderer!.toJSON())).toContain("its own place");
+    expect(String(mock.toast.mock.calls.at(-1)?.[0])).toContain("its own place");
     await act(async () => field("What is it?").props.onChange("Shot"));
     expect(field("Title")).toBeUndefined();
   });
@@ -375,7 +375,7 @@ describe("editing one of the extra logs", () => {
     await act(async () => renderer!.root.findAll((n) => String(n.type) === "DateField").find((n) => n.props.label === "Date and time")!.props.onChange(new Date(Date.now() + 5 * 3600_000).toISOString()));
     await press("Button", "Save changes");
     expect(saved(account)).toBeUndefined();
-    expect(JSON.stringify(renderer!.toJSON())).toContain("hasn’t happened yet");
+    expect(String(mock.toast.mock.calls.at(-1)?.[0])).toContain("hasn’t happened yet");
   });
   it("20: an entry of a kind this build doesn't know opens without crashing", async () => {
     setup([log("future_kind" as never, "From a newer build", {})]);
@@ -417,7 +417,7 @@ describe("from the re-check of #543: typed log input outlives the editor", () =>
     expect(top().props.value).toBe("");
     await press("Button", "Save changes");
     expect(account.state.outbox).toEqual([]);
-    expect(JSON.stringify(renderer!.toJSON())).toContain("Enter both numbers");
+    expect(String(mock.toast.mock.calls.at(-1)?.[0])).toContain("Enter both numbers");
   });
   it("never sends the typed form to the API", async () => {
     const account = setup([bp()]);

@@ -408,12 +408,14 @@ export function Screen({
   }, [lowToasts, focused]);
   const leadShown = useRef(leadKey), scrolledTo = useRef(0), toast = useToast(), leadApart = leadKey !== undefined;
   useEffect(() => {
-    if (leadKey === leadShown.current) return;
+    // Every tab stays mounted, so one she isn't on waits to say so until she comes back to it.
+    if (leadKey === leadShown.current || !focused) return;
     leadShown.current = leadKey;
     const y = restingY(restingTop);
     if (!leadKey || y === null || scrolledTo.current <= y + 40) return;
-    toast("New at the top of the page.", { label: "Show", onPress: () => scroller.current?.scrollTo({ y, animated: true }) });
-  }, [leadKey]);
+    toast("New at the top of the page.", { label: "Show", onPress: () => void AccessibilityInfo.isReduceMotionEnabled().catch(() => false)
+      .then((reduced) => scroller.current?.scrollTo({ y, animated: !reduced })) });
+  }, [leadKey, focused]);
   // A floating button steps aside for the keyboard, so it never sits on a field being typed in.
   const watchKeyboard = hasFooter || !!floating;
   useEffect(() => {
@@ -953,9 +955,9 @@ export function Segmented({ options, value, onChange, label }: { options: { labe
   </View>;
 }
 /** A way somewhere that isn't what the page is about: small, with no tile or card. */
-export function QuietRow({ title, detail, onPress }: { title: string; detail?: string; onPress: () => void }) {
+export function QuietRow({ title, detail, disabled, onPress }: { title: string; detail?: string; disabled?: boolean; onPress: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
-  return <PressTarget accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(". ")} onPress={onPress}
+  return <PressTarget accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(". ")} accessibilityState={disabled ? { disabled } : undefined} disabled={disabled} onPress={onPress}
     style={{ minHeight: 44, paddingVertical: 8, flexDirection: "row", alignItems: "center", gap: 8 }}>
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, color: c.text }}>{title}</Text>

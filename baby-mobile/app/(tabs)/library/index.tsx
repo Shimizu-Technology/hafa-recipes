@@ -155,8 +155,9 @@ export default function Library() {
       { label: "Categories", value: "categories", icon: "folder-outline" as const },
     ]} onChange={(value) => value.startsWith("topic:") ? openCategory(value.slice(6)) : chooseView(value)} />
     {!!error && <Notice error>{error}</Notice>}
-    {/* Posts saved while automatic organizing was off, or whose read failed: one tap reads them all. */}
-    {!selecting && !q && !collection && (view === "all" || view === "inbox") && <OrganizeWaiting scan={scan} />}
+    {/* Posts saved while automatic organizing was off, or whose read failed: one tap reads them all. It stays put, only
+      resting, while she selects, so the list under it doesn't jump when Select is tapped. */}
+    {!q && !collection && (view === "all" || view === "inbox") && <OrganizeWaiting scan={scan} disabled={selecting} />}
     {chooseFor.length > 0 && !organizing && <Button secondary title="Choose another category" icon="folder-outline"
       onPress={() => { setSelected(chooseFor); setOrganizing(true); }} />}
     {listingCategories ? <>
@@ -174,7 +175,7 @@ export default function Library() {
         onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: category.id } })} />}
       {!!history.error && <><Notice error>{history.error} Saved posts already on this device remain available.</Notice>
         <Button secondary title="Try loading posts again" onPress={history.refresh} busy={history.loading} /></>}
-      {suggested.length > 0 && !selecting && <Button secondary icon="checkmark-done-outline" busy={deciding === "all"} disabled={!!deciding}
+      {suggested.length > 0 && <Button secondary icon="checkmark-done-outline" busy={deciding === "all"} disabled={!!deciding || selecting}
         title={suggested.length === 1 ? "Accept suggestion" : `Accept all ${suggested.length} suggestions`}
         onPress={() => void accept(suggested, "all")} />}
       {shelves && !!context && <NowShelf title={nowShelfTitle(context, tipsChild, today)} rows={now.rows} count={now.rows.length} pending={pending}

@@ -467,7 +467,10 @@ it("has no next side to show before the first feed, and says so plainly", async 
   expect(texts().join(" ")).not.toContain("Next side");
   act(() => renderer!.unmount());
   await act(async () => { renderer = create(<CareGlance child={child} rows={[]} now={new Date()} />); });
-  expect(texts()).not.toContain("Next side");
+  // Its room is kept, unseen and unread, so the first breastfeed doesn't grow the card.
+  const column = renderer!.root.findAll((n) => String(n.type) === "View" && n.props.importantForAccessibility === "no-hide-descendants")[0];
+  expect(column.props.style.opacity).toBe(0);
+  expect(column.findAll((n) => String(n.type) === "Text").map((n) => n.props.children)).toContain("Next side");
 });
 
 const bottle = (id: string, data: Partial<BabyRecord["data"]>, at = "2026-11-04T15:00:00.000Z") => ({ id, kind: "feeding", title: "Feeding", body: "", child_id: "baby",

@@ -206,9 +206,9 @@ export default function Edit() {
     }, 400);
     return () => clearTimeout(timer);
   }, [draft]);
-  // An error above a long form can be off the top of the screen when she taps Save.
-  // A message above a long form, or above a first's fields, would push them down under her thumb (UI-07): it's a toast.
-  useEffect(() => { if (error && (draft?.kind === "event" || draft?.kind === "milestone")) toast(error); }, [error]);
+  // An error above a long form can be off the top of the screen when she taps Save, and one put there would push the
+  // fields down under her thumb (UI-07): it's a toast. The journal composer shows its own, beside its Save.
+  useEffect(() => { if (error && draft && draft.kind !== "journal") toast(error); }, [error]);
   useEffect(() => {
     const app = AppState.addEventListener("change", (s) => {
       if (s !== "active" && !retired.current && latest.current)
@@ -701,7 +701,6 @@ export default function Edit() {
   if (draft.kind === "event") return (
     <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : "Add to the calendar"} back
       footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
-      {!!error && <Notice error>{error}</Notice>}
       <EventFields draft={draft} change={change} quick={!params.from} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
       {/* Nothing typed yet is nothing to throw away, and back already leaves. */}
@@ -720,6 +719,11 @@ export default function Edit() {
     ]}
     onChange={(id) => chooseBaby(id || null)}
   />;
+  const detailsOnly = ["question", "collection", "source"].includes(draft.kind),
+    whoShown = <>
+      {log?.about !== "her" && b.state.bootstrap!.children.length > 0 && whoFor}
+      {!!babyNotice && <Notice error>{babyNotice}</Notice>}
+    </>;
   const sharing = (() => { const choice = choiceFor(b.state.bootstrap, draft);
     return choice && <>
       <Choice label="Shared with family" detail={sharedDetail(draft.kind)} selected={choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: true }); }} />
@@ -768,9 +772,8 @@ export default function Edit() {
       footer={<Button title={draft.existing ? "Save changes" : draft.kind === "collection" ? "Save category" : draft.kind === "source" ? "Save post" : "Save " + kindWord(draft.kind).toLowerCase()} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}
       subtitle={saved ? "Draft saved privately on this device." : "Your draft stays here while you write."}
     >
-      {!!error && draft.kind !== "milestone" && <Notice error>{error}</Notice>}
-      {log?.about !== "her" && (showDetails || !["question", "collection", "source"].includes(draft.kind)) && b.state.bootstrap!.children.length > 0 && whoFor}
-      {!!babyNotice && <Notice error>{babyNotice}</Notice>}
+      {/* For a question, a post or a category it's an optional detail, so it opens under the toggle that shows it. */}
+      {!detailsOnly && whoShown}
       {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
       {caregiverKeeps(b.state, draft) && <Copy kind="small" tone="muted">Only you can see this. It isn’t shared with the family.</Copy>}
       {draft.kind === "source" && <Field label="Original link" purpose="url" value={draft.data.url ?? ""}
@@ -778,6 +781,7 @@ export default function Edit() {
       {writing && notesField}
       {sharing}
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
+      {detailsOnly && showDetails && whoShown}
       {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title)} onChange={(form) => logForm(form, draft.data)} />}
       {!isLog && draft.kind !== "contraction" && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
         <Field
