@@ -260,6 +260,9 @@ export default function ChildEditor() {
           </View>
           {!!form.due && <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />}
         </Disclosure>}
+        {/* Saved on its own screen, not by this one's Save. */}
+        {here && !!child?.birth_date && <Row title="Birth record" detail="Hospital papers and photos, Apgar, blood type and going home"
+          icon="document-text-outline" onPress={() => router.push({ pathname: "/birth-record", params: { id: child.id } })} />}
         {/* The baby's doctor goes in People to call now. One saved here stays, untouched by a save, for Help, the fever line and older builds. */}
         {!!error && <Notice error>{error}</Notice>}
         <Button title="Save profile" size="lg" busy={busy} onPress={() => void save()} />

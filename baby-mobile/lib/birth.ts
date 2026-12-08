@@ -1,4 +1,4 @@
-import type { Child, ChildDetails, RecordData } from "./models";
+import type { BabyRecord, BirthDetails, Child, HospitalDetails, RecordData } from "./models";
 import { zonedInstant } from "./tracker";
 
 /** The birth date and, when she knows it, the time, on her profile's clock: a baby born at 11:40 PM is born that day. */
@@ -99,14 +99,104 @@ export function birthInstant(day: string, time: string | null, timeZone: string 
   return at.getTime() > now.getTime() ? now : at;
 }
 
-/** What the birth flow sends with the date: only what she gave, so an answer already there isn't cleared. */
-export function birthWrite(child: Child, name: string, birthTime: string | null, grams: number | null, cm: number | null = null) {
-  const details: Pick<ChildDetails, "birth_time" | "weight_at_birth_g" | "length_at_birth_cm"> = {};
+/**
+ * What the birth flow sends with the date: only what she gave, so an answer already there isn't cleared. The hospital's
+ * answers go only when they're different from what's saved, and then whole.
+ */
+export function birthWrite(child: Child, name: string, birthTime: string | null, grams: number | null, cm: number | null = null, hospital?: HospitalDetails | null) {
+  const details: BirthDetails = {};
   if (birthTime) details.birth_time = birthTime;
   if (grams !== null) details.weight_at_birth_g = grams;
   if (cm !== null) details.length_at_birth_cm = cm;
+  if (hospital !== undefined && !sameHospital(hospital, child.details?.hospital)) details.hospital = hospital;
   const trimmed = name.trim();
   return { ...(trimmed && trimmed !== child.name ? { name: trimmed.slice(0, 120) } : {}), ...(Object.keys(details).length ? { details } : {}) };
 }
 
 export const welcome = (name: string) => name.trim() ? `Welcome, ${name.trim()}.` : "Welcome, little one.";
+
+/** The hospital papers' answers as she types them. Ticks are only "done": unticked is "not written down". */
+export interface HospitalForm {
+  place: string; delivery: HospitalDetails["delivery"] | ""; apgar1: string; apgar5: string; blood: HospitalDetails["blood_type"] | "";
+  screening: boolean; hearing: HospitalDetails["hearing"] | ""; vitaminK: boolean; hepB: boolean;
+  lb: string; oz: string; kg: string; /** The exact weight behind the boxes until she types in them. */ grams: number | null;
+  home: string | null; notes: string;
+}
+export function hospitalForm(saved: HospitalDetails | null | undefined, unit: BirthMeasures["unit"]): HospitalForm {
+  const h = saved ?? {}, grams = h.discharge_weight_g ?? null;
+  return { place: h.place ?? "", delivery: h.delivery ?? "", apgar1: h.apgar_1 == null ? "" : String(h.apgar_1), apgar5: h.apgar_5 == null ? "" : String(h.apgar_5),
+    blood: h.blood_type ?? "", screening: !!h.newborn_screening, hearing: h.hearing ?? "", vitaminK: !!h.vitamin_k, hepB: !!h.hep_b,
+    ...weightBoxes(grams, unit), grams, home: h.discharge_date ?? null, notes: h.notes ?? "" };
+}
+function weightBoxes(grams: number | null, unit: BirthMeasures["unit"]) {
+  if (grams === null) return { lb: "", oz: "", kg: "" };
+  if (unit === "metric") return { lb: "", oz: "", kg: String(grams / 1000) };
+  const ounces = Math.round((grams / gramsPerOunce) * 10) / 10, pounds = Math.floor(ounces / 16);
+  return { lb: String(pounds), oz: String(Math.round((ounces - pounds * 16) * 10) / 10), kg: "" };
+}
+/** The going-home weight in the other units, so a switch on the birth screen loses nothing. Only once it reads. */
+export function hospitalIn(form: HospitalForm, from: BirthMeasures["unit"], to: BirthMeasures["unit"]): HospitalForm {
+  const read = hospitalRead(form, from);
+  return from === to || "error" in read ? form : { ...form, ...weightBoxes(read.hospital?.discharge_weight_g ?? null, to), grams: read.hospital?.discharge_weight_g ?? null };
+}
+/** What gets saved: blanks left out, and nothing at all is null. A typo is a problem to show, never a number guessed at. */
+export function hospitalRead(form: HospitalForm, unit: BirthMeasures["unit"]): { hospital: HospitalDetails | null } | { error: string } {
+  const h: HospitalDetails = {}, apgar = (text: string) => text.trim() ? /^\d{1,2}$/.test(text.trim()) && Number(text) <= 10 ? Number(text) : NaN : null;
+  if (form.place.trim()) h.place = form.place.trim().slice(0, 120);
+  if (form.delivery) h.delivery = form.delivery;
+  const one = apgar(form.apgar1), five = apgar(form.apgar5);
+  if (Number.isNaN(one) || Number.isNaN(five)) return { error: "Check the Apgar scores: each is 0 to 10. Or leave them blank." };
+  if (one !== null) h.apgar_1 = one;
+  if (five !== null) h.apgar_5 = five;
+  if (form.blood) h.blood_type = form.blood;
+  if (form.screening) h.newborn_screening = true;
+  if (form.hearing) h.hearing = form.hearing;
+  if (form.vitaminK) h.vitamin_k = true;
+  if (form.hepB) h.hep_b = true;
+  let grams = form.grams;
+  if (grams === null) {
+    const kg = decimal(form.kg), typed = unit === "imperial" ? gramsFrom(form.lb, form.oz) : kg === null ? null : kg >= 0.1 && kg <= 10 ? Math.round(kg * 1000) : "invalid";
+    if (typed === "invalid" || Number.isNaN(kg)) return { error: unit === "imperial" ? "Check the going-home weight: pounds, and ounces under 16. Or leave it blank." : "Check the going-home weight: 0.1 to 10 kg. Or leave it blank." };
+    grams = typed;
+  }
+  if (grams !== null) h.discharge_weight_g = grams;
+  if (form.home) h.discharge_date = form.home;
+  if (form.notes.trim()) h.notes = form.notes.trim().slice(0, 2000);
+  return { hospital: Object.keys(h).length ? h : null };
+}
+export const sameHospital = (a: HospitalDetails | null | undefined, b: HospitalDetails | null | undefined) =>
+  JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
+
+const deliveryWords = { vaginal: "Vaginal birth", c_section: "C-section" } as const;
+/** The hospital's answers as plain lines, for the birth record and the doctor summary. Only what she wrote down. */
+export function hospitalLines(h: HospitalDetails | null | undefined, unit: "lb" | "kg" = "lb") {
+  if (!h) return [];
+  const weight = (grams: number) => unit === "kg" ? `${Math.round(grams) / 1000} kg` : (({ lb, oz }) => `${lb} lb ${oz} oz`)(weightBoxes(grams, "imperial")),
+    done = [h.newborn_screening && "newborn screening", h.vitamin_k && "vitamin K", h.hep_b && "hep B shot"].filter(Boolean) as string[];
+  return [
+    h.place && `Born at ${h.place}`,
+    h.delivery && deliveryWords[h.delivery],
+    (h.apgar_1 != null || h.apgar_5 != null) && `Apgar ${[h.apgar_1 != null && `${h.apgar_1} at 1 minute`, h.apgar_5 != null && `${h.apgar_5} at 5 minutes`].filter(Boolean).join(", ")}`,
+    h.blood_type && `Blood type ${h.blood_type}`,
+    done.length > 0 && `Done in hospital: ${done.join(", ")}`,
+    h.hearing && (h.hearing === "passed" ? "Hearing test passed" : "Hearing test needs a recheck"),
+    (h.discharge_weight_g != null || h.discharge_date) && `Went home${h.discharge_date ? ` ${new Date(`${h.discharge_date}T12:00:00`).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}` : ""}${h.discharge_weight_g != null ? ` at ${weight(h.discharge_weight_g)}` : ""}`,
+    h.notes && `Notes: ${h.notes}`,
+  ].filter(Boolean) as string[];
+}
+
+/**
+ * The baby's birth record: an all-day event on the birth day that holds the hospital papers, so they keep the private
+ * attachment rules a visit's papers have (a caregiver never sees them). Every event stays in this phone's cache. If two
+ * phones each made one with no signal, the first is used and the papers of every one are shown.
+ */
+export const birthRecords = (records: readonly BabyRecord[], childId: string) => records
+  .filter((row) => row.kind === "event" && row.data.birth_record === true && row.child_id === childId)
+  .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+/** One made when the first paper is added, in the baby's own space, so a family's reaches both parents. */
+export function newBirthRecord(child: Child, id: string, timeZone: string): BabyRecord {
+  const now = new Date().toISOString();
+  return { id, kind: "event", title: "Birth record", body: "", child_id: child.id, occurred_at: zonedInstant(child.birth_date!, 0, 0, timeZone).toISOString(),
+    data: { all_day: true, timezone: timeZone, category: "other", attendees: [], attachment_ids: [], birth_record: true },
+    revision: 0, created_at: now, updated_at: now, ...(child.space_id ? { space_id: child.space_id } : {}) };
+}

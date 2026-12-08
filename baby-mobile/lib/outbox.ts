@@ -851,10 +851,15 @@ export function withPendingBirths(state: DeviceState): DeviceState {
       : { ...child, birth_date: m.birth_date, ...(m.name ? { name: m.name } : {}), ...(m.details ? { details: { ...child.details, ...m.details } } : {}) })), state.bootstrap.children);
   return children === state.bootstrap.children ? state : { ...state, bootstrap: { ...state.bootstrap, children } };
 }
+/** One answer, or the hospital's set of them, read the same whatever order its keys came in. Missing is null. */
+const sameAnswer = (a: unknown, b: unknown) => {
+  const plain = (value: unknown) => JSON.stringify(value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => x < y ? -1 : 1)) : value ?? null);
+  return plain(a) === plain(b);
+};
 /** The birth flow's name, time or weight that the API's copy doesn't have yet. */
 export function birthExtrasPending(server: Pick<Child, "name" | "details">, m: Extract<Mutation, { type: "child_birth" }>) {
   return (!!m.name && m.name !== server.name) ||
-    Object.entries(m.details ?? {}).some(([key, value]) => (server.details?.[key as keyof NonNullable<typeof m.details>] ?? null) !== (value ?? null));
+    Object.entries(m.details ?? {}).some(([key, value]) => !sameAnswer(server.details?.[key as keyof NonNullable<typeof m.details>], value));
 }
 /** What a removed birth change leaves behind: what the API said, or else what it saw before. */
 export function withoutBirth(state: DeviceState, m: Extract<Mutation, { type: "child_birth" }>, server?: Child): DeviceState {

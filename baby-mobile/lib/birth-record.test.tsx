@@ -1,0 +1,93 @@
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emptyState, type Child, type DeviceState } from "./models";
+import { withPendingBirths, withoutBirth } from "./outbox";
+
+const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), params: {} as Record<string, string> }));
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}` }));
+vi.mock("expo-router", () => ({ router: { back: m.back }, useLocalSearchParams: () => m.params }));
+vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
+vi.mock("@/components/hospital-fields", () => ({ HospitalFields: "HospitalFields" }));
+vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
+import BirthRecord from "../app/birth-record";
+
+const born = { id: "c", name: "Mia", birth_date: "2026-12-08", revision: 4, space_id: "fam",
+  details: { weight_at_birth_g: 3402, hospital: { place: "Guam Memorial", apgar_1: 8 } } } as unknown as Child;
+
+describe("the birth record (#986)", () => {
+  let renderer: ReactTestRenderer | undefined;
+  const all = (type: string) => renderer!.root.findAll((node) => String(node.type) === type);
+  function setup(role = "parent", child: Child = born) {
+    let state = { ...emptyState(), bootstrap: { generation: 4, profile: { timezone: "Pacific/Guam" }, children: [child],
+      spaces: [{ id: "fam", kind: "family", role, generation: 1 }] } } as unknown as DeviceState;
+    m.baby = { owner: "kami", records: [], get state() { return state; }, sync: vi.fn(),
+      commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { state = change(state); }) };
+  }
+  beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.toast.mockClear(); m.back.mockClear(); m.params = { id: "c" }; setup(); });
+  afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+  const mount = async () => { await act(async () => { renderer = create(<BirthRecord />); }); };
+  const save = () => act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
+
+  it("starts from what's saved, and keeps a change on this phone first, whole, with the date it already has", async () => {
+    await mount();
+    expect(all("HospitalFields")[0].props.form).toMatchObject({ place: "Guam Memorial", apgar1: "8" });
+    expect(all("Copy")[0].props.children).toContain("caregivers don’t");
+    await act(async () => { all("HospitalFields")[0].props.onChange({ apgar5: "9", blood: "A+" }); });
+    await save();
+    const [change] = m.baby.state.outbox;
+    expect(change).toMatchObject({ type: "child_birth", child_id: "c", birth_date: "2026-12-08", previous: "2026-12-08",
+      details: { hospital: { place: "Guam Memorial", apgar_1: 8, apgar_5: 9, blood_type: "A+" } }, previous_details: { hospital: { place: "Guam Memorial", apgar_1: 8 } } });
+    expect(Object.keys(change.details)).toEqual(["hospital"]);
+    // Shown at once, and Undo-style removal puts the old answers back.
+    expect(withPendingBirths(m.baby.state).bootstrap!.children[0].details!.hospital).toMatchObject({ apgar_5: 9 });
+    expect(withoutBirth(m.baby.state, change).bootstrap!.children[0].details!.hospital).toEqual({ place: "Guam Memorial", apgar_1: 8 });
+    expect(m.toast).toHaveBeenCalledWith("Birth record saved.");
+    expect(m.back).toHaveBeenCalled();
+  });
+  it("shows the papers first, on the birth record once there is one, or on a new one with the same id each time", async () => {
+    await mount();
+    const first = all("VisitPapers")[0].props;
+    expect(first).toMatchObject({ on: "birth", event: { kind: "event", revision: 0, child_id: "c", space_id: "fam", data: { birth_record: true, attachment_ids: [] } } });
+    await act(async () => { renderer!.update(<BirthRecord />); });
+    expect(all("VisitPapers")[0].props.event.id).toBe(first.event.id);
+    const saved = { ...first.event, id: "rec", revision: 3, data: { ...first.event.data, attachment_ids: ["paper"] } },
+      other = { ...saved, id: "dup", created_at: "2099-01-01T00:00:00.000Z", data: { ...saved.data, attachment_ids: ["late"] } },
+      unrelated = { ...saved, id: "x", data: { ...saved.data, birth_record: false } };
+    m.baby.records = [other, unrelated, saved];
+    await act(async () => { renderer!.update(<BirthRecord />); });
+    // Two phones each made one with no signal: every paper still shows, the first record leading.
+    expect(all("VisitPapers").map((n) => n.props.event.id)).toEqual(["rec", "dup"]);
+  });
+  it("clears it when everything's taken off, and sends nothing when nothing changed", async () => {
+    await mount();
+    await save();
+    expect(m.baby.state.outbox).toHaveLength(0);
+    expect(m.back).toHaveBeenCalledTimes(1);
+    await act(async () => { all("HospitalFields")[0].props.onChange({ place: "", apgar1: "" }); });
+    await save();
+    expect(m.baby.state.outbox[0].details).toEqual({ hospital: null });
+  });
+  it("says what to fix in a toast, so nothing moves, and saves nothing", async () => {
+    await mount();
+    await act(async () => { all("HospitalFields")[0].props.onChange({ apgar1: "80" }); });
+    await save();
+    expect(m.toast.mock.calls[0][0]).toContain("Apgar");
+    expect(all("Notice")).toHaveLength(0);
+    expect(m.baby.state.outbox).toHaveLength(0);
+  });
+  it("is the parents': a caregiver is told so and sees no fields", async () => {
+    setup("caregiver");
+    await mount();
+    expect(all("HospitalFields")).toHaveLength(0);
+    expect(all("Notice")[0].props.children).toBe("Only a parent can see and change the birth record.");
+  });
+  it("needs the birth first", async () => {
+    setup("parent", { ...born, birth_date: null } as Child);
+    await mount();
+    expect(all("HospitalFields")).toHaveLength(0);
+    expect(all("Notice")[0].props.children).toContain("Add the birth from Today first");
+  });
+});

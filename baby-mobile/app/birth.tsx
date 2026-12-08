@@ -6,7 +6,7 @@ import { useBaby } from "@/lib/context";
 import { addMutation, withoutBirth } from "../lib/outbox";
 import { messageFor } from "../lib/models";
 import { familySpaces } from "../lib/spaces";
-import { birthInstant, birthMeasured, birthParts, birthWrite, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures } from "../lib/birth";
+import { birthInstant, birthMeasured, birthParts, birthWrite, hospitalForm, hospitalIn, hospitalRead, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures, type HospitalForm } from "../lib/birth";
 import { careWrite, undoSaved } from "../lib/quick-care";
 import { lengthField, startingUnit, weightFields } from "../lib/child-setup";
 import { defaultRecipients, memberName, newsAvailable, queueNews, recipientWords, tellable, withoutNews } from "../lib/family-news";
@@ -16,6 +16,8 @@ import { undoShown } from "../lib/running-feed";
 import type { FamilyMember } from "../lib/family";
 import { DateField } from "@/components/date-field";
 import { TimeField } from "@/components/time-field";
+import { Disclosure } from "@/components/disclosure";
+import { HospitalFields } from "@/components/hospital-fields";
 import { Button, Chips, Choice, Copy, Field, Notice, Screen, Section, tap, useToast } from "@/components/ui";
 
 /**
@@ -37,6 +39,8 @@ export default function Birth() {
       return { ...noMeasures(unit), ...weightFields(child?.details?.weight_at_birth_g, unit), length: lengthField(child?.details?.length_at_birth_cm, unit),
         grams: child?.details?.weight_at_birth_g ?? null, cm: child?.details?.length_at_birth_cm ?? null };
     }),
+    // From the hospital papers, all optional and folded away, so the short path stays short.
+    [hospital, setHospital] = useState<HospitalForm>(() => hospitalForm(child?.details?.hospital, startingUnit(b.records ?? []))),
     [members, setMembers] = useState<FamilyMember[] | null>(null), [read, setRead] = useState<FamilyMember[] | null>(null), [to, setTo] = useState<string[]>([]),
     [loadError, setLoadError] = useState(false), [tellParents, setTellParents] = useState(true), [error, setError] = useState(""), [saving, setSaving] = useState(false), saved = useRef(false);
   const family = familySpaces(bootstrap).find((space) => space.id === child?.space_id), canTell = !!family && newsAvailable(bootstrap, family.id),
@@ -77,19 +81,24 @@ export default function Birth() {
   function switchUnit(unit: BirthMeasures["unit"]) {
     const read = birthMeasured(measures);
     if ("error" in read) return toast(read.error);
+    const papers = hospitalRead(hospital, measures.unit);
+    if ("error" in papers) return toast(papers.error);
     setMeasures(measuresIn(measures, unit));
+    setHospital(hospitalIn(hospital, measures.unit, unit));
   }
   async function save() {
     if (saved.current || !child) return;
     const measured = birthMeasured(measures);
     if ("error" in measured) return toast(measured.error);
+    const papers = hospitalRead(hospital, measures.unit);
+    if ("error" in papers) return toast(papers.error);
     const today = birthParts(new Date().toISOString(), timezone, true);
     if (time && day === today.birth_date && time > today.birth_time!) return setError("That time hasn’t come yet today. Check the time of birth, or remove it.");
     saved.current = true; setSaving(true); setError("");
     // Sent only after Undo has gone from the screen, however long that is for her: VoiceOver keeps it up longer.
     // One moment for both, so the news always leaves after Undo has gone.
     const until = Date.now() + undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
-    const birth_date = day, birth_time = time, extras = birthWrite(child, name, birth_time, measured.grams, measured.cm),
+    const birth_date = day, birth_time = time, extras = birthWrite(child, name, birth_time, measured.grams, measured.cm, papers.hospital),
       // Its own entry, in the baby's space like any other, held as long as Undo shows so Undo can take it back unsent.
       growth = measured.growth && careWrite("growth", child.id, measured.growth, birthInstant(birth_date, birth_time, timezone)), growthChange = Crypto.randomUUID(),
       birth = Crypto.randomUUID(), news = Crypto.randomUUID(), previous = child.birth_date ?? null, generation = bootstrap.generation,
@@ -162,5 +171,10 @@ export default function Birth() {
           onPress={() => { touched.current = true; setTo((all) => all.includes(member.app_user_id) ? all.filter((one) => one !== member.app_user_id) : [...all, member.app_user_id]); }} />)}
       <Copy kind="small" tone="muted">Who’s ticked sees it in Håfa Baby, and gets a notification if they’ve turned them on. Nothing is sent outside your family.</Copy>
     </Section>}
+    {/* Last on the screen, so opening it never moves anything she's already filled in. */}
+    <Disclosure title="Add more from the hospital papers" detail="Hospital, Apgar, blood type, checks and going home. All optional.">
+      <Copy kind="small" tone="muted">{`Only what’s on the papers. You can add or change these later from your baby’s profile.${family ? " Caregivers don’t see them." : ""}`}</Copy>
+      <HospitalFields form={hospital} unit={measures.unit} onChange={(change) => setHospital((current) => ({ ...current, ...change }))} />
+    </Disclosure>
   </Screen>;
 }

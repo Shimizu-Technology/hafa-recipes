@@ -26,6 +26,7 @@ vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComp
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/event-row", () => ({ CategoryTile: "CategoryTile", openEvent: vi.fn() }));
 vi.mock("@/components/visit-sections", () => ({ VisitSections: "VisitSections", VisitLinks: "VisitLinks", EventNotes: "EventNotes" }));
+vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => mock.upcoming }));
 vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/phone-calendar", () => ({ phoneCalendarAvailable: () => mock.phone.available, phoneEvent: () => ({ title: "from-helper" }), phoneEventLine: () => "Only the title, time and place are copied.", addToPhoneCalendar: async (event: unknown) => { mock.phone.added.push(event); return mock.phone.result; } }));
@@ -114,6 +115,18 @@ it("takes one date off a visit without dropping a paper still on its way (#987)"
   await menu("Delete event");
   await pick("Just this one");
   expect(b.state.outbox[1]).toMatchObject({ type: "save", files: [paper] });
+});
+it("shows the birth record's papers from the calendar, and says they go if it's deleted (#986)", async () => {
+  setup([event({ recurrence: null, birth_record: true, attachment_ids: ["paper"] })]);
+  mock.params = { id: "class" };
+  await mount(EventDetail);
+  expect(found("VisitPapers", (p) => p.on === "birth").props.event.id).toBe("class");
+  await menu("Delete event");
+  expect(mock.alerts[0][1]).toBe("This removes the birth record and its hospital papers. What’s written on your baby’s profile stays.");
+  await act(async () => { renderer!.unmount(); });
+  setup([event({ recurrence: null })]);
+  await mount(EventDetail);
+  expect(found("VisitPapers", () => true)).toBeUndefined();
 });
 it("deletes the event when all future starts from its first date, and ends it from a later one", async () => {
   const b = setup([event()]);

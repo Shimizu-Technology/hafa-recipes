@@ -57,6 +57,25 @@ export interface ChildDetails {
   expecting_confirmed?: boolean | null;
   /** Her doctor's "when to go": minutes apart, minutes long, hours (5-1-1). None means the app's own 5-1-1 (`lib/labor-rule.ts`). */
   labor_rule?: { apart_min: number; long_min: number; hours: number } | null;
+  /** What she copied from the hospital papers (#986). Replaced whole; parents only, so a caregiver's copy never has it. */
+  hospital?: HospitalDetails | null;
+}
+/** What a birth change carries. The birth record's own Save sends `hospital` alone, with the date it already has. */
+export type BirthDetails = Pick<ChildDetails, "birth_time" | "weight_at_birth_g" | "length_at_birth_cm" | "hospital">;
+export interface HospitalDetails {
+  place?: string;
+  delivery?: "vaginal" | "c_section";
+  apgar_1?: number;
+  apgar_5?: number;
+  blood_type?: "A+" | "A-" | "B+" | "B-" | "AB+" | "AB-" | "O+" | "O-";
+  newborn_screening?: boolean;
+  hearing?: "passed" | "recheck";
+  vitamin_k?: boolean;
+  hep_b?: boolean;
+  discharge_weight_g?: number;
+  /** "YYYY-MM-DD" */
+  discharge_date?: string;
+  notes?: string;
 }
 /**
  * The setup screen's values. `grams` and `cm` are the exact value once there is one, kept through any change of unit;
@@ -292,6 +311,8 @@ export interface EventOccurrence {
 }
 export interface RecordData {
   medical_visit?: boolean;
+  /** This event is the baby's birth record, which holds the hospital papers (#986). Set once, and kept by the API. */
+  birth_record?: boolean;
   provider_default_at?: number | null;
   provider_default?: boolean;
   paste_origin?: { text: string; start: number; end: number; original: boolean } | null;
@@ -629,10 +650,10 @@ export type Mutation = {
       previous: string | null;
       /** From the birth flow: her name for the baby and the birth answers, sent with the date. */
       name?: string;
-      details?: Pick<ChildDetails, "birth_time" | "weight_at_birth_g" | "length_at_birth_cm">;
+      details?: BirthDetails;
       /** What those were before, for Undo: null was nothing. */
       previous_name?: string;
-      previous_details?: Pick<ChildDetails, "birth_time" | "weight_at_birth_g" | "length_at_birth_cm">;
+      previous_details?: BirthDetails;
       hold_until?: string;
       sent?: boolean;
       attempts?: number;

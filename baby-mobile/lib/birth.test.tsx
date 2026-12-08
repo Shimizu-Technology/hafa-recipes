@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NotBornYet } from "./api";
-import { birthInstant, birthMeasured, birthParts, birthWrite, gramsFrom, measuresIn, noMeasures, welcome } from "./birth";
+import { birthInstant, birthMeasured, birthParts, birthWrite, gramsFrom, hospitalForm, hospitalIn, hospitalLines, hospitalRead, measuresIn, noMeasures, sameHospital, welcome } from "./birth";
 import { defaultRecipients, deliveredWords, newsAvailable, partnersFor, queueNews, readyToSend, recipientWords, sendPending, skippedWords, tellable, type FamilyNow } from "./family-news";
 import { newsAskFor } from "./news-ask";
 import { birthExtrasPending, withPendingBirths } from "./outbox";
@@ -17,6 +17,8 @@ vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/time-field", () => ({ TimeField: "TimeField" }));
 vi.mock("@/components/expecting-ask", () => ({ ExpectingAsk: "ExpectingAsk" }));
+vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
+vi.mock("@/components/hospital-fields", () => ({ HospitalFields: "HospitalFields" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Notice: "Notice",
   Screen: "Screen", Section: "Section", tap: vi.fn(), useToast: () => m.toast }));
 import Birth from "../app/birth";
@@ -90,6 +92,50 @@ describe("the birth's own answers", () => {
     // The other phone set the same date first: her name and time still go.
     expect(birthExtrasPending({ ...baby, birth_date: "2026-12-08" } as Child, mutation)).toBe(true);
     expect(birthExtrasPending({ ...baby, name: "Mia", details: { birth_time: "23:40" } } as Child, mutation)).toBe(false);
+  });
+});
+
+describe("what's on the hospital papers (#986)", () => {
+  const papers = { place: "Guam Memorial", delivery: "c_section", apgar_1: 8, apgar_5: 9, blood_type: "O+", newborn_screening: true,
+    hearing: "recheck", vitamin_k: true, hep_b: true, discharge_weight_g: 3200, discharge_date: "2026-12-12", notes: "Jaundice check Friday." } as const;
+  it("reads back exactly what was saved, and nothing typed is nothing saved", () => {
+    expect(hospitalRead(hospitalForm(null, "imperial"), "imperial")).toEqual({ hospital: null });
+    expect(hospitalRead(hospitalForm(papers, "imperial"), "imperial")).toEqual({ hospital: papers });
+    expect(hospitalRead(hospitalForm(papers, "metric"), "metric")).toEqual({ hospital: papers });
+    expect(hospitalForm(papers, "imperial")).toMatchObject({ lb: "7", oz: "0.9", apgar1: "8", blood: "O+", home: "2026-12-12" });
+    expect(hospitalForm(papers, "metric").kg).toBe("3.2");
+    // Unticked is "not written down", never "not given".
+    expect(hospitalRead({ ...hospitalForm(null, "imperial"), place: "  Home ", hepB: false }, "imperial")).toEqual({ hospital: { place: "Home" } });
+  });
+  it("says what to fix rather than guess, and carries the going-home weight across units", () => {
+    expect(hospitalRead({ ...hospitalForm(null, "imperial"), apgar1: "11" }, "imperial")).toEqual({ error: "Check the Apgar scores: each is 0 to 10. Or leave them blank." });
+    expect(hospitalRead({ ...hospitalForm(null, "imperial"), apgar5: "nine" }, "imperial")).toHaveProperty("error");
+    expect(hospitalRead({ ...hospitalForm(null, "imperial"), lb: "7", oz: "17" }, "imperial")).toHaveProperty("error");
+    expect(hospitalRead({ ...hospitalForm(null, "metric"), kg: "32" }, "metric")).toEqual({ error: "Check the going-home weight: 0.1 to 10 kg. Or leave it blank." });
+    const typed = { ...hospitalForm(null, "imperial"), lb: "7", oz: "1" }, metric = hospitalIn(typed, "imperial", "metric");
+    expect(metric).toMatchObject({ kg: "3.203", lb: "", grams: 3203 });
+    expect(hospitalRead(hospitalIn(metric, "metric", "imperial"), "imperial")).toEqual({ hospital: { discharge_weight_g: 3203 } });
+    const typo = { ...hospitalForm(null, "imperial"), oz: "17" };
+    expect(hospitalIn(typo, "imperial", "metric")).toBe(typo);
+  });
+  it("go with the birth only when they're new, whole, and match whatever order the API sends keys in", () => {
+    expect(birthWrite(baby, "Baby", null, null, null, null)).toEqual({});
+    expect(birthWrite(baby, "Baby", null, null, null, { place: "Home" })).toEqual({ details: { hospital: { place: "Home" } } });
+    const had = { ...baby, details: { ...baby.details, hospital: { delivery: "vaginal", place: "Home" } } } as Child;
+    expect(birthWrite(had, "Baby", null, null, null, { place: "Home", delivery: "vaginal" })).toEqual({});
+    expect(birthWrite(had, "Baby", null, null, null, null)).toEqual({ details: { hospital: null } });
+    expect(sameHospital({ place: "Home", delivery: "vaginal" }, { delivery: "vaginal", place: "Home" })).toBe(true);
+    const m = { id: "m", generation: 1, type: "child_birth", child_id: "c", birth_date: "2026-12-08", previous: "2026-12-08", details: { hospital: { place: "Home", apgar_1: 8 } } } as const;
+    expect(birthExtrasPending({ name: "Baby", details: { hospital: { apgar_1: 8, place: "Home" } } }, m)).toBe(false);
+    expect(birthExtrasPending({ name: "Baby", details: {} }, m)).toBe(true);
+    expect(birthExtrasPending({ name: "Baby", details: {} }, { ...m, details: { hospital: null } })).toBe(false);
+  });
+  it("read as plain lines, only what she wrote down", () => {
+    expect(hospitalLines(null)).toEqual([]);
+    expect(hospitalLines(papers)).toEqual(["Born at Guam Memorial", "C-section", "Apgar 8 at 1 minute, 9 at 5 minutes", "Blood type O+",
+      "Done in hospital: newborn screening, vitamin K, hep B shot", "Hearing test needs a recheck", "Went home December 12, 2026 at 7 lb 0.9 oz",
+      "Notes: Jaundice check Friday."]);
+    expect(hospitalLines({ apgar_5: 9, discharge_weight_g: 3200 }, "kg")).toEqual(["Apgar 9 at 5 minutes", "Went home at 3.2 kg"]);
   });
 });
 
@@ -602,6 +648,36 @@ describe("the screen", () => {
     await save();
     expect(all("Notice")[0].props.children).toBe("Restore your private device data before saving.");
     expect(m.back).not.toHaveBeenCalled();
+  });
+  it("keeps the hospital papers folded away last, and sends them only when she fills them in", async () => {
+    await mount();
+    const section = all("Disclosure")[0];
+    expect(section.props).toMatchObject({ title: "Add more from the hospital papers" });
+    expect(section.props.startOpen).toBeFalsy();
+    // Nothing comes after it, so opening it never moves what she's filled in (UI-07).
+    const screen = all("Screen")[0].props.children.flat(Infinity).filter(Boolean);
+    expect(screen[screen.length - 1].props.title).toBe("Add more from the hospital papers");
+    await save();
+    expect(m.baby.state.outbox[0].details).toBeUndefined();
+  });
+  it("saves the hospital's answers with the birth, in its units, and Undo takes them back", async () => {
+    await mount();
+    await act(async () => { all("HospitalFields")[0].props.onChange({ place: "Guam Memorial", apgar1: "8", apgar5: "9", hepB: true, lb: "7", oz: "1" }); });
+    // A units switch carries the going-home weight too.
+    await act(async () => { all("Chips")[0].props.onChange("metric"); });
+    expect(all("HospitalFields")[0].props).toMatchObject({ unit: "metric", form: { kg: "3.203" } });
+    await save();
+    expect(m.baby.state.outbox[0]).toMatchObject({ type: "child_birth", details: { hospital: { place: "Guam Memorial", apgar_1: 8, apgar_5: 9, hep_b: true, discharge_weight_g: 3203 } },
+      previous_details: { hospital: null } });
+    await act(async () => { await m.toast.mock.calls[0][1].onPress(); });
+    expect(m.baby.state.outbox).toHaveLength(0);
+  });
+  it("says when an Apgar can't be read, and saves nothing", async () => {
+    await mount();
+    await act(async () => { all("HospitalFields")[0].props.onChange({ apgar1: "12" }); });
+    await save();
+    expect(m.toast.mock.calls[0][0]).toBe("Check the Apgar scores: each is 0 to 10. Or leave them blank.");
+    expect(m.baby.state.outbox).toHaveLength(0);
   });
   it("says when the weight can't be read, and saves nothing", async () => {
     await mount();

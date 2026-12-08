@@ -255,6 +255,42 @@ class LaborRule(BaseModel):
     hours: int = Field(strict=True, ge=1, le=4)
 
 
+BloodType = Literal["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+Apgar = Annotated[int, Field(strict=True, ge=0, le=10)]
+
+
+class HospitalDetails(BaseModel):
+    """What she copies from the hospital papers, all optional (#986). Replaced whole when sent, and null clears it."""
+
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+    place: str | None = Field(default=None, max_length=120)
+    delivery: Literal["vaginal", "c_section"] | None = None
+    apgar_1: Apgar | None = None
+    apgar_5: Apgar | None = None
+    blood_type: BloodType | None = None
+    newborn_screening: StrictBool | None = None
+    hearing: Literal["passed", "recheck"] | None = None
+    vitamin_k: StrictBool | None = None
+    hep_b: StrictBool | None = None
+    discharge_weight_g: int | None = Field(default=None, strict=True, ge=100, le=10000)
+    discharge_date: date | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("place", "notes")
+    @classmethod
+    def plain_text(cls, value, info):
+        if value is None:
+            return None
+        value = value.strip()
+        if info.field_name == "place":
+            no_control_characters(value)
+        return value or None
+
+    @model_serializer(mode="wrap")
+    def only_answers(self, handler: SerializerFunctionWrapHandler):
+        return {key: value for key, value in handler(self).items() if value is not None}
+
+
 class ChildDetails(BaseModel):
     """Optional setup answers. Unknown keys are ignored, so a newer client can't fail an older API."""
 
@@ -275,6 +311,8 @@ class ChildDetails(BaseModel):
     expecting_confirmed: StrictBool | None = None
     # Her doctor's rule for when to go in, replaced whole when sent and cleared by null (back to the app's 5-1-1).
     labor_rule: LaborRule | None = None
+    # From the hospital papers. Parents only: a caregiver's copy of the baby leaves it out (`child_response`).
+    hospital: HospitalDetails | None = None
 
     @field_validator("length_at_birth_cm")
     @classmethod
@@ -748,6 +786,9 @@ class EventData(DomainModel):
 
     just_me: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     medical_visit: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    # The baby's birth record, which holds the hospital papers (#986). Set when a parent adds the first paper; omitted
+    # when false, so an older event keeps its creation hash.
+    birth_record: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     provider_default_at: int | None = Field(default=None, ge=0, le=9999999999999, exclude_if=lambda value: value is None)
     provider_default: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     paste_origin: PasteOrigin | None = Field(default=None, exclude_if=lambda value: value is None)

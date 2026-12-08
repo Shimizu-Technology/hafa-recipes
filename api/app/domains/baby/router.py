@@ -135,11 +135,23 @@ def child_response(row, access=None):
         "details": row.details or {},
         "revision": row.revision,
     }
+    if "hospital" in result["details"] and parent_only_hidden(row, access):
+        # What's copied from the hospital papers stays the parents', as the papers do. A caregiver never edits a profile.
+        result["details"] = {key: value for key, value in result["details"].items() if key != "hospital"}
     if getattr(access, "enabled", False) and access.client == "3":
         # Who added it, which for a pregnancy is the person expecting: news of her labor is never offered back to her.
         # Kept when the baby moves into a family. Members already see each other's names, so this adds nothing new.
         result.update(space_id=str(row.space_id), generation=row.generation, created_by=row.app_user_id)
     return result
+
+
+def parent_only_hidden(row, access):
+    if not getattr(access, "enabled", False):
+        return False
+    try:
+        return access.grant(row, kinds=False).role == "caregiver"
+    except HTTPException:
+        return True
 
 
 CHILD_DETAIL_ERRORS = {
@@ -154,6 +166,7 @@ CHILD_DETAIL_ERRORS = {
     "expecting_member": "Choose a parent in this baby's family",
     "expecting_confirmed": "Say whether who's expecting is confirmed",
     "labor_rule": "Choose contractions 2 to 15 minutes apart, lasting 1 to 3 minutes, for 1 to 4 hours",
+    "hospital": "Check what you copied from the hospital papers. Apgar is 0 to 10, and a weight 100 g to 10 kg",
 }
 
 
@@ -167,7 +180,7 @@ def child_details(stored, sent):
     for key, value in given.items():
         if key == "doctor":
             value = contact_fields(value)
-        if value is None:
+        if value is None or (key == "hospital" and not value):
             result.pop(key, None)
         else:
             result[key] = {**result.get(key, {}), **value} if key == "tracking" else value
@@ -1232,6 +1245,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
         raise HTTPException(403, "A caregiver can add only their own photos")
     if caregiving and body.data.get("caregivers"):
         raise HTTPException(403, "Only a parent can choose what caregivers see")
+    if caregiving and body.kind == "event" and body.data.get("birth_record"):
+        raise HTTPException(403, "Only a parent can add the birth record")
     if access.enabled and access.target.space.kind == "personal":
         # Nobody else is in a personal space, so there are no caregivers to show it to. Dropped, not refused, so a save
         # a phone queued for the family before the entry moved still lands (#988).
@@ -1306,7 +1321,8 @@ async def patch_record(
         values["data"] = source_patch_data(row.data, body.data)
     elif row.kind in PATCH_ADDITIONS and isinstance(body.data, dict):
         values["data"] = kept_additions(row.data, body.data, PATCH_ADDITIONS[row.kind])
-    if row.kind == "milestone" and isinstance(body.data, dict) and "attachment_ids" not in body.data and row.data.get("attachment_ids"):
+    birth_record = row.kind == "event" and row.data.get("birth_record") is True
+    if (row.kind == "milestone" or birth_record) and isinstance(body.data, dict) and "attachment_ids" not in body.data and row.data.get("attachment_ids"):
         # An edit that sends no photo list changes no photos, whoever sends it; taking them all off sends []. Not a
         # PATCH_ADDITIONS key, since a milestone always stores the list and an old creation hash must stay the same (#988).
         values["data"] = {**values["data"], "attachment_ids": deepcopy(row.data["attachment_ids"])}
@@ -1357,6 +1373,11 @@ async def patch_record(
             values["data"]["attachment_ids"] = deepcopy(kept) + own
         if row.data.get("caregivers"):
             values["data"]["caregivers"] = True
+    if row.kind == "event" and isinstance(values["data"], dict):
+        # Once a birth record, always: no edit makes it an ordinary event, or another event the birth record (#986).
+        values["data"] = {key: value for key, value in values["data"].items() if key != "birth_record"}
+        if birth_record:
+            values["data"]["birth_record"] = True
     if row.kind == "event":
         stamp_provider_default(values["data"], row.data)
         from app.domains.baby.access import medical_visit
@@ -1570,6 +1591,8 @@ async def delete_record(
             }
             collection.revision, collection.updated_at = collection.revision + 1, now()
             await touch(collection, access.grant(collection) if access.enabled else None)
+    if row.kind == "event" and row.data.get("birth_record") and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can remove the birth record")
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation)
     removed_attachments = row.data.get("attachment_ids", [])

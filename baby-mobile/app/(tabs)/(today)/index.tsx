@@ -97,7 +97,8 @@ export default function Today() {
     ];
   const titleText = child?.name.trim() || "Today";
   const dateLine = <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>;
-  const addBirth = () => child && router.push({ pathname: "/child", params: { id: child.id, stage: "here" } });
+  // One birth path: the same short screen as "Baby's here?".
+  const addBirth = () => child && router.push({ pathname: "/birth", params: { id: child.id } });
   const [, setContractionExpiry] = useState(0);
   const contractionNow = new Date(Math.max(now.getTime(), Date.now()));
   const activeContractions = child ? runningContractions(b.records, child.id, contractionNow) : [];
