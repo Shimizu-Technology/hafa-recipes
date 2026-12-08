@@ -767,6 +767,13 @@ describe("#988: good moments and firsts", () => {
     await act(async () => { vi.advanceTimersByTime(500); await scope.account.drain(); });
     return scope.account.state.drafts["new:milestone"];
   }
+  it("a moment opened for its photos raises no keyboard behind the photo picker", async () => {
+    setup([], {}, [kid]);
+    family(scope.account);
+    scope.params = { kind: "journal", moment: "1", photo: "1", child: "baby" };
+    await open();
+    expect(input("What happened").props.autoFocus).toBe(false);
+  });
   it("opens a moment asking what happened, shared with both parents, with caregivers a plain choice on the page", async () => {
     const account = setup([], {}, [kid]);
     family(account);
