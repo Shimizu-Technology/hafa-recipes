@@ -5,6 +5,7 @@ import { emptyState, type BabyRecord, type DeviceState, type EditorDraft } from 
 import { stampedDraft } from "./spaces";
 const scope = vi.hoisted(() => ({
   account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(),
+  arrive: null as null | (() => void), holdArrival: false,
   sheet: vi.fn(), pickPhotos: vi.fn(), alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[],
 }));
 vi.mock("react-native", () => ({
@@ -19,7 +20,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView", useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
-vi.mock("expo-router", () => ({ useLocalSearchParams: () => scope.params, Stack: { Screen: () => null }, router: { push: vi.fn(), dismissTo: scope.dismiss, back: vi.fn() } }));
+vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { scope.arrive = arrive; if (!scope.holdArrival) queueMicrotask(arrive); return () => {}; } }), useLocalSearchParams: () => scope.params, Stack: { Screen: () => null }, router: { push: vi.fn(), dismissTo: scope.dismiss, back: vi.fn() } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `fixture-${++id}` }; });
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: (...args: unknown[]) => scope.pickPhotos(...args) }));
@@ -89,7 +90,7 @@ async function save(account: any) {
   return account.state.outbox.at(-1)?.record;
 }
 beforeEach(() => {
-  vi.clearAllMocks(); vi.useFakeTimers(); scope.params = { kind: "journal" }; scope.fontScale = 1; scope.alerts = [];
+  vi.clearAllMocks(); vi.useFakeTimers(); scope.holdArrival = false; scope.params = { kind: "journal" }; scope.fontScale = 1; scope.alerts = [];
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); });
@@ -846,6 +847,28 @@ describe("#989: a journal photo from Add", () => {
     await act(async () => control("Save journal entry").props.onPress());
     await act(async () => { await account.drain(); });
     expect(account.state.outbox.at(-1)).toMatchObject({ space_id: "fam", files: [kept], record: { kind: "journal" } });
+  });
+  it("opens her photos only once the page has arrived, since iOS drops a picker over a page still sliding in", async () => {
+    setup();
+    scope.holdArrival = true;
+    scope.params = { kind: "journal", photo: "1" };
+    scope.pickPhotos.mockResolvedValue({ canceled: true, assets: [] });
+    await open();
+    await act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+    expect(scope.pickPhotos).not.toHaveBeenCalled();
+    await act(async () => { scope.arrive!(); for (let i = 0; i < 5; i++) await Promise.resolve(); });
+    expect(scope.pickPhotos).toHaveBeenCalledTimes(1);
+  });
+  it("still opens them if the page never says it arrived", async () => {
+    setup();
+    scope.holdArrival = true;
+    scope.params = { kind: "journal", photo: "1" };
+    scope.pickPhotos.mockResolvedValue({ canceled: true, assets: [] });
+    await open();
+    await settle();
+    expect(scope.pickPhotos).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(1200); for (let i = 0; i < 5; i++) await Promise.resolve(); });
+    expect(scope.pickPhotos).toHaveBeenCalledTimes(1);
   });
   it("leaves a blank page to write on if she closes her photos", async () => {
     setup();

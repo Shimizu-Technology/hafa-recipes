@@ -1,7 +1,7 @@
 import { snapshotVisit, pregnancyForVisit } from "../lib/prenatal";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, AppState, Image, View } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
@@ -110,6 +110,19 @@ export default function Edit() {
     const choice = choiceFor(state.bootstrap ?? b.state.bootstrap!, ours && kept.space_id ? { ...d, space_id: kept.space_id, generation: kept.generation } : d);
     return choice ? { ...d, shared: choice.shared } : d;
   }
+  // Photos can't open over a page still sliding in: iOS drops the picker and it never answers, so Save would spin for good
+  // (#989). Add's Photo waits for this page to arrive, or a moment more if the transition doesn't say.
+  const navigation = useNavigation(), arrived = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    if (!params.photo) return;
+    let stop = () => {};
+    arrived.current = new Promise((done) => {
+      const timer = setTimeout(done, 1200);
+      const off = navigation.addListener("transitionEnd" as never, () => { clearTimeout(timer); done(); });
+      stop = () => { clearTimeout(timer); off(); };
+    });
+    return stop;
+  }, []);
   /** A journal entry opened and left as it was is no unfinished draft. */
   const keeps = (d: EditorDraft) => keepDraft(d, changed.current) && (d.kind !== "journal" || !d.existing || changed.current || restored.current);
   useEffect(() => {
@@ -170,7 +183,7 @@ export default function Edit() {
           setDraft(d);
           loaded.current = true;
           // Add's Photo goes straight to her photos (#989). A draft she left is opened as it was, without asking again.
-          if (params.photo && !restored.current && !d.existing) void choose("photo", true);
+          if (params.photo && !restored.current && !d.existing) void (arrived.current ?? Promise.resolve()).then(() => { if (active && !retired.current) void choose("photo", true); });
         }
       } catch (e) {
         if (active) setError(messageFor(e));
@@ -717,7 +730,7 @@ export default function Edit() {
     const choice = choiceFor(b.state.bootstrap, draft), row = b.records.find((r) => r.id === draft.id), babies = b.state.bootstrap!.children,
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(b.state.bootstrap!, draft, row)) : undefined;
     return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo} caregivers={caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
-      sharing={choice && <FilterChips label="Who can see this" wrap value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
+      sharing={choice && <FilterChips label="Who can see this" wrap maxFontSizeMultiplier={1.6} value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
         onChange={(value) => { sharingChosen.current = true; change({ shared: value === "shared" }); }} />}
       status={[forBaby && babyLabel(forBaby, b.state.bootstrap), !choice && visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}

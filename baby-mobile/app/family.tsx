@@ -152,7 +152,7 @@ function Invite({ onBack }: { onBack: () => void }) {
         {movable.map((row) => <Choice key={row.id} label={row.kind === "source" ? sourceTitle(row) : row.title} selected={!justMe.includes(row.id)} onPress={() => setJustMe((now) => now.includes(row.id) ? now.filter((id) => id !== row.id) : [...now, row.id])} />)}
       </Section>}
       <Section title="What stays private">
-        <Copy>Your journal{movable.some(isMoment) ? " (apart from the moments above)" : ""}, your Ask chats{(rows ?? []).some(herLog) ? ", and your own logs like blood pressure" : ""}. Only you can see these, and only your Ask can use them.</Copy>
+        <Copy>Your journal so far{movable.some(isMoment) ? " (apart from the moments above)" : ""}, your Ask chats{(rows ?? []).some(herLog) ? ", and your own logs like blood pressure" : ""}. Only you can see these, and only your Ask can use them.</Copy>
       </Section>
     </>}
     {!readiness?.ready
@@ -324,7 +324,7 @@ export default function Family() {
     {step !== "start" && <YourName />}
     {step === "invite" ? <Invite onBack={() => setStep("start")} /> : step === "join" ? <Join link={link} onBack={() => setStep("start")} /> : <>
       <Section title="Share with your family">
-        <Copy>Log feeds and appointments together, and each keep your own journal.</Copy>
+        <Copy>Log feeds and appointments together, and each choose what you share from your journal.</Copy>
         <Button title="Invite someone" icon="person-add-outline" size="lg" onPress={() => setStep("invite")} />
         <Button secondary title="I have a code" icon="key-outline" size="lg" onPress={() => setStep("join")} />
       </Section>

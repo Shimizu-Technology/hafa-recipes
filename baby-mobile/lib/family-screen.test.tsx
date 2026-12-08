@@ -72,7 +72,7 @@ describe("before there's a family", () => {
     setup();
     await open();
     expect(text()).toMatch(/Share with your family/);
-    expect(text()).toMatch(/Log feeds and appointments together, and each keep your own journal\./);
+    expect(text()).toMatch(/Log feeds and appointments together, and each choose what you share from your journal\./);
     expect(text()).not.toMatch(/no longer/);
   });
   it("mentions leaving only once it's true", async () => {
