@@ -789,6 +789,13 @@ it("passes a moved date to what's on a recategorized repeating visit, so its sho
   expect(renderer!.root.findAll((n) => String(n.type) === "VisitLinks")[0].props.visit).toMatchObject({ id: "visit", occurred_at: "2026-11-09T00:00:00.000Z" });
 });
 
+it("passes an occurrence all-day override to what's on a recategorized visit, as to visit capture", async () => {
+  const original = "2026-11-09T00:00:00.000Z";
+  setup([event({ category: "family", all_day: false, exceptions: [{ original_start: original, overrides: { all_day: true } }] })]);
+  mock.params = { id: "class", at: original }; await mount(EventDetail);
+  expect(renderer!.root.findAll((n) => String(n.type) === "VisitLinks")[0].props.visit.data.all_day).toBe(true);
+});
+
 it("passes an occurrence all-day override to visit capture", async () => {
   const original = "2026-11-09T00:00:00.000Z";
   setup([event({ category: "appointment", all_day: false, exceptions: [{ original_start: original, overrides: { all_day: true } }] })]);

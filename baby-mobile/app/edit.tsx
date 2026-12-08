@@ -32,7 +32,7 @@ import { trackerFor, type Tracker } from "../lib/trackers";
 import { isConcern } from "../lib/concerns";
 import { caregiverChoice, isMoment, offersCaregivers } from "../lib/moments";
 import { acceptableDay, milestoneInstant } from "../lib/milestones";
-import { paperTooBig, withoutWaitingPaper } from "../lib/visit-papers";
+import { paperTooBig, withoutTakenOff } from "../lib/visit-papers";
 import { LogFields } from "../components/log-fields";
 import { ComposerOpening, JournalComposer } from "../components/journal-composer";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
@@ -330,10 +330,10 @@ export default function Edit() {
         return change({ child_id: id, ...placed, files: [] });
       }
       // An untouched moment follows the new baby's default, as a concern does: a family baby's starts Shared. One she
-      // chose herself stays as she chose it, even when it matches the baby she's leaving (#1001).
+      // chose herself, or kept in a draft she left, stays as it was, even when it matches the baby she's leaving (#1001).
       const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared;
       // Resolved here, not left undefined: an autosaved draft's earlier choice would otherwise win back on save.
-      return change({ child_id: id, ...placed, ...(isMoment(d) && !sharingChosen.current && shown === defaultBefore
+      return change({ child_id: id, ...placed, ...(isMoment(d) && !sharingChosen.current && !restored.current && shown === defaultBefore
         ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) });
     }
     // A plain journal entry follows the new baby's starting choice, as a moment does, unless she chose it herself or it's a
@@ -353,7 +353,7 @@ export default function Edit() {
     // A draft from before the family shows Just me without having chosen it, and pending private words are never
     // published because a family appeared, so what's shown is what's compared, not what's stored.
     const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared,
-      fresh: EditorDraft = { ...d, child_id: id, space_id: undefined, generation: undefined, shared: shown === undefined || !sharingChosen.current && shown === defaultBefore ? undefined : shown },
+      fresh: EditorDraft = { ...d, child_id: id, space_id: undefined, generation: undefined, shared: shown === undefined || !sharingChosen.current && !restored.current && shown === defaultBefore ? undefined : shown },
       next = stampedDraft(state, undefined, fresh);
     if (!next) return setBabyNotice("You’re no longer in this family, so this concern can’t be for that baby.");
     slotRef.current = to;
@@ -375,10 +375,8 @@ export default function Edit() {
       const file = latest.current!.files.find((held) => held.id === id), uploaded = file && (file.uploaded_id ?? b.state.fileUploads?.[file.id]);
       change({ files: latest.current!.files.filter((held) => held.id !== id),
         ...(uploaded && latest.current!.data.attachment_ids ? { data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids.filter((value) => value !== uploaded) } } : {}) });
+      // Only on this page until Save: an edit that keeps no list takes it out of earlier saves then (`withoutTakenOff`).
       await b.saveDraft(slotRef.current, latest.current!);
-      // An edit that keeps no list can't say a photo is off, so it comes out of the earlier saves still to deliver it (#996).
-      const d = latest.current!;
-      if (d.existing && !d.data.attachment_ids) await b.commit((s) => withoutWaitingPaper(s, d.id, id));
     });
   }
   function validate(d: EditorDraft) {
@@ -551,7 +549,9 @@ export default function Edit() {
             return queueRemovedUploads(s, { ...s, drafts });
           }
           ended = saved.outbox.some((m) => m.id === endId);
-          return queueRemovedUploads(s, { ...(importMutation ? addMutation(saved, importMutation) : saved), drafts });
+          // What she took off goes from the earlier saves this edit was built on, now that it's saved (#996).
+          const kept = d.existing && targetMutation.type === "save" ? withoutTakenOff(saved, targetMutation) : saved;
+          return queueRemovedUploads(s, { ...(importMutation ? addMutation(kept, importMutation) : kept), drafts });
         });
       } catch (failure) {
         retired.current = false;

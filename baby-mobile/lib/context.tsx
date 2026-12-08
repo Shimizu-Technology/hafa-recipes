@@ -788,7 +788,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
               // One taken off while an earlier file uploaded isn't sent, so it can't fail the save that holds the others (#996).
               const holds = (s: DeviceState) => s.outbox.some((m) => m.id === next.id && "files" in m && m.files.some((f) => f.id === file.id));
               if (!holds(ref.current)) continue;
-              const uploaded = await uploadFile(api, file, fenceOf(next));
+              let uploaded: Awaited<ReturnType<typeof uploadFile>>;
+              try {
+                uploaded = await uploadFile(api, file, fenceOf(next));
+              } catch (failure) {
+                // Taken off while it failed: its failure isn't the save's, which goes on with the others.
+                if (!holds(ref.current)) continue;
+                throw failure;
+              }
               // Its type is known now, so a concern's new photo still reads as a photo once it's saved.
               rememberAttachmentType(uploaded.id, file.mime_type);
               files = files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f));

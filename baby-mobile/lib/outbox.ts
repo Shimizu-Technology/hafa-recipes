@@ -287,10 +287,11 @@ export function retryUnavailable(state: DeviceState): DeviceState {
   const gone = new Set([unavailableMessage, goneBabyMessage, stuckTapMessage]);
   return state.outbox.some((m) => m.error && gone.has(m.error)) ? { ...state, outbox: state.outbox.map((m) => (m.error && gone.has(m.error) && !m.localOnly ? retryMutation(m) : m)) } : state;
 }
-export const privateBabyMessage = "This baby is no longer available. Keep your note privately in Journal without the baby link.";
+const privateBabyPrefix = "This baby is no longer available.";
+export const privateBabyMessage = `${privateBabyPrefix} Keep your note privately in Journal without the baby link.`;
 /** A post, event or question has no Journal copy to offer: Retry keeps it for her alone, without the baby (#1001). */
 const privateBabyWords = (kind: Kind) => kind === "journal" ? privateBabyMessage
-  : `This baby is no longer available. Tap Retry to keep this ${kind === "source" ? "saved post" : kind === "event" ? "event" : "question"} just for you, without the baby link.`;
+  : `${privateBabyPrefix} Tap Retry to keep this ${kind === "source" ? "saved post" : kind === "event" ? "event" : "question"} just for you, without the baby link.`;
 export const visitLinkMessage = "This note can’t be attached across personal and family spaces. Save it privately in Journal, without the visit link, or discard it.";
 export const measureLinkMessage = "These measurements can’t be attached to a visit in another space. Keep them in Growth without the visit link, or discard them.";
 export const shotLinkMessage = "This shot can’t be attached to a visit in another space. Keep it in Well visits & shots without the visit link, or discard it.";
@@ -298,6 +299,8 @@ export const shotLinkMessage = "This shot can’t be attached to a visit in anot
 export const visitLinked = ["journal", "question", "growth", "custom"];
 export const visitLinkWords = (kind: string) => (kind === "growth" ? measureLinkMessage : kind === "custom" ? shotLinkMessage : visitLinkMessage);
 const visitLinkStop = (error?: string) => error === visitLinkMessage || error === measureLinkMessage || error === shotLinkMessage;
+/** A stop Sync asks her to review: a baby or visit link that can't follow. Retrying alone never clears it. */
+export const reviewStop = (error?: string) => visitLinkStop(error) || !!error?.startsWith(privateBabyPrefix);
 /** Measurements or a shot stopped by their visit link go on without it, and every queued change to them with them. */
 export function measuresWithoutVisit(state: DeviceState, change: Mutation): DeviceState {
   // Only while it's still stopped by its link: a link that resolved, or a family she left, is decided elsewhere.

@@ -1,5 +1,5 @@
 import type { BabyRecord, DeviceState, LocalFile, Mutation, RecordWrite } from "./models";
-import { addMutation, inheritedFiles, pendingRecords, queueRemovedUploads, retryMutation } from "./outbox";
+import { addMutation, inheritedFiles, pendingRecords, queueRemovedUploads, retryMutation, reviewStop } from "./outbox";
 import { generationOf } from "./spaces";
 
 /** A visit holds up to 20 papers and photos, as the API allows. */
@@ -29,6 +29,19 @@ export function withoutWaitingPaper(state: DeviceState, eventId: string, fileId:
   const saves = new Set(unsentSaves(state, eventId).filter((m) => m.files.some((file) => file.id === fileId)).map((m) => m.id));
   return queueRemovedUploads(state, { ...state, outbox: state.outbox.map((m) => !saves.has(m.id) || m.type !== "save" ? m
     : { ...(m.error && !m.conflict && !m.left_space && !m.gone && !m.localOnly ? retryMutation(m) : m), files: m.files.filter((file) => file.id !== fileId) }) });
+}
+/**
+ * What an edit that keeps no photo list took off, out of the earlier saves it was built on, so none of them still delivers
+ * it (#996). Run in the same write as the edit's save, so a draft she discards or leaves takes nothing off. A save stopped
+ * for her review in Sync stays stopped; another stopped save goes again without the file. Uploads nothing holds are released.
+ */
+export function withoutTakenOff(state: DeviceState, saved: Extract<Mutation, { type: "save" }>): DeviceState {
+  const built = new Set(saved.base?.after ?? []), kept = new Set(saved.files.map((file) => file.id));
+  const strips = (m: Mutation): m is Extract<Mutation, { type: "save" }> =>
+    m.type === "save" && built.has(m.id) && m.record.id === saved.record.id && !m.sent && m.files.some((file) => !kept.has(file.id));
+  if (saved.record.data.attachment_ids || !state.outbox.some(strips)) return state;
+  return queueRemovedUploads(state, { ...state, outbox: state.outbox.map((m) => !strips(m) ? m
+    : { ...(m.error && !m.conflict && !m.left_space && !m.gone && !m.localOnly && !reviewStop(m.error) ? retryMutation(m) : m), files: m.files.filter((file) => kept.has(file.id)) }) });
 }
 /**
  * A waiting paper taken off, as things are when she confirms: still waiting, it comes out of the queued saves; saved on

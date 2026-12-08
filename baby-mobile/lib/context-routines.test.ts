@@ -176,6 +176,18 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     expect(mock.api.releaseAttachment.mock.calls.map(([id]: any[]) => id)).toEqual(["server-a"]);
     expect(baby.state.fileReleases ?? []).toEqual([]);
   });
+  it("doesn't fail the save for a paper taken off while its own upload failed (#996)", async () => {
+    vi.mocked(uploadFile).mockImplementation(async (_: unknown, f: { id: string }) => {
+      if (f.id !== "b") return { id: `server-${f.id}` } as never;
+      await takeOff("b");
+      throw Error("Choose a file smaller than 25 MB.");
+    });
+    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [change] } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(sent()).toEqual([["kept", "server-a"]]);
+    expect(baby.state.outbox).toEqual([]);
+  });
   it("doesn't upload one taken off while an earlier one uploaded, so it can't fail the save (#996)", async () => {
     vi.mocked(uploadFile).mockImplementationOnce(async () => { await takeOff("b"); return { id: "server-a" } as never; });
     mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [change] } as unknown as DeviceState;
