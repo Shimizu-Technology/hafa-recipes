@@ -98,6 +98,7 @@ import { AppState } from "react-native";
 import { careWrite, deleteAnyway, logCare, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete, withNewEnd } from "./quick-care";
 import { withTimerEnd } from "./contractions";
 import { addMutation, changedEndNotice, refusedEndNotice } from "./outbox";
+import { withoutWaitingPaper } from "./visit-papers";
 import { endSetKnows, withSessionAction } from "./session-actions";
 import type { SessionAction } from "./models";
 import { reminderNotificationData } from "./notification-route";
@@ -154,6 +155,35 @@ async function mount() {
     await settle();
   });
 }
+describe("a visit paper taken off while it's on its way (#995)", () => {
+  const visit = { ...optimisticRecord({ id: "visit", kind: "event", title: "Checkup", body: "", child_id: null, occurred_at: "2026-12-01T00:00:00.000Z", data: { category: "appointment", attachment_ids: ["kept"] } }), revision: 2 },
+    file = (id: string) => ({ id, uri: `file:///${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg" }),
+    change = { id: "m1", generation: 1, type: "save" as const, record: visit, files: [file("a"), file("b")] },
+    takeOff = (id: string) => baby.commit((s) => withoutWaitingPaper(s, "visit", id)),
+    sent = () => mock.api.save.mock.calls.map(([r]: any[]) => r.data.attachment_ids);
+  beforeEach(() => {
+    mock.api = { bootstrap: vi.fn(async () => bootstrap), identity: vi.fn(async () => ({ id: "owner" })), records: vi.fn(async () => page([])), lease: () => mock.lease, assertLease: () => undefined,
+      save: vi.fn(async (r: BabyRecord) => ({ ...r, revision: (r.revision ?? 0) + 1 })) };
+    vi.mocked(uploadFile).mockReset().mockImplementation(async (_: unknown, f: { id: string }) => ({ id: `server-${f.id}` }) as never);
+  });
+  it("stays off when taken off while it uploads", async () => {
+    vi.mocked(uploadFile).mockImplementationOnce(async () => { await takeOff("a"); return { id: "server-a" } as never; });
+    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [change] } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(sent()).toEqual([["kept", "server-b"]]);
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("comes off again when taken off while the visit's save is on its way", async () => {
+    mock.api.save.mockImplementationOnce(async (r: BabyRecord) => { await takeOff("a"); return { ...r, revision: 3 }; });
+    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [change] } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); await baby.sync(); await settle(); });
+    expect(sent()).toEqual([["kept", "server-a", "server-b"], ["kept", "server-b"]]);
+    expect(mock.api.save.mock.calls[1][0]).toMatchObject({ revision: 3 });
+    expect(baby.state.outbox).toEqual([]);
+  });
+});
 describe("changing every later date of a repeat", () => {
   const series = { ...optimisticRecord({ id: "class", kind: "event", title: "Class", body: "", child_id: null, occurred_at: "2026-11-02T00:00:00.000Z", data: { timezone: "Pacific/Guam", recurrence: { frequency: "weekly" } } }), revision: 4 },
     ended = { ...series, data: { ...series.data, recurrence: { frequency: "weekly", until: "2026-11-15" } } },

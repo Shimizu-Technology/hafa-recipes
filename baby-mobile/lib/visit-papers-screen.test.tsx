@@ -1,6 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type DeviceState, type Mutation } from "./models";
 
 const mock = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), alert: vi.fn(), ids: 0, camera: vi.fn(), library: vi.fn(), documents: vi.fn(), permission: vi.fn(), removeLocal: vi.fn(async () => undefined) }));
@@ -140,5 +140,60 @@ it("shows nothing to a caregiver, even on an appointment", async () => {
   setup();
   mock.baby.state = { ...mock.baby.state, bootstrap: { ...boot, spaces: [boot.spaces[0], { ...boot.spaces[1], role: "caregiver" }] } };
   await act(async () => { renderer = create(<VisitPapers event={visit(["one"])} />); });
+  expect(renderer!.toJSON()).toBeNull();
+});
+
+describe("a paper that doesn't go on the visit (#995)", () => {
+  const photo = { canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "summary.jpg", mimeType: "image/jpeg" }] };
+  it("isn't added to a visit deleted while the picker was open, and its copy is removed", async () => {
+    const b = await mount();
+    mock.camera.mockImplementationOnce(async () => { b.state = { ...b.state, records: [] }; return photo; });
+    await choose("Take a photo");
+    expect(b.state.outbox).toHaveLength(0);
+    expect(mock.removeLocal).toHaveBeenCalledWith("owner", "file:///shot.jpg");
+    expect(all("Notice")[0].props.children).toBe("This visit can’t be changed from this account right now.");
+  });
+  it("isn't added once she's a caregiver in the visit's family", async () => {
+    const b = await mount();
+    mock.camera.mockImplementationOnce(async () => { b.state = { ...b.state, bootstrap: { ...boot, spaces: [boot.spaces[0], { ...boot.spaces[1], role: "caregiver" }] } }; return photo; });
+    await choose("Take a photo");
+    expect(b.state.outbox).toHaveLength(0);
+    expect(mock.removeLocal).toHaveBeenCalledWith("owner", "file:///shot.jpg");
+  });
+  it("leaves no copy when the visit is full, or the save can't be written", async () => {
+    const b = await mount(Array.from({ length: 20 }, (_, i) => `p${i}`));
+    mock.camera.mockResolvedValue(photo);
+    await choose("Take a photo");
+    expect(mock.removeLocal).toHaveBeenCalledWith("owner", "file:///shot.jpg");
+    expect(all("Notice")[0].props.children).toContain("A visit holds up to 20 papers and photos");
+    mock.removeLocal.mockClear();
+    b.state = { ...b.state, records: [visit()] };
+    b.commit.mockRejectedValueOnce(Error("Disk full"));
+    await choose("Take a photo");
+    expect(mock.removeLocal).toHaveBeenCalledWith("owner", "file:///shot.jpg");
+    expect(all("Notice")[0].props.children).toBe("Disk full");
+  });
+});
+it("takes off a paper that finished saving while Remove was being confirmed (#995)", async () => {
+  const b = await mount();
+  b.state = { ...b.state, outbox: [{ id: "m1", generation: 7, space_id: "fam", type: "save", record: visit(), files: [{ id: "a", uri: "file:///a.jpg", name: "a.jpg", mime_type: "image/jpeg" }] } as Mutation] };
+  await act(async () => { renderer!.update(<VisitPapers event={visit()} />); });
+  await act(async () => { button("Remove from this visit").props.onPress(); });
+  // It saves while the question is open.
+  b.state = { ...b.state, outbox: [], fileUploads: { a: "server-a" }, records: [{ ...visit(["server-a"]), revision: 3 }] };
+  await act(async () => { await mock.alert.mock.calls[0][2][1].onPress(); });
+  expect(b.state.outbox).toEqual([expect.objectContaining({ record: expect.objectContaining({ revision: 3, data: expect.objectContaining({ attachment_ids: [] }) }) })]);
+  expect(mock.toast).toHaveBeenCalledWith("Removed from this visit.");
+});
+it("on an event that's no longer an appointment, shows its papers to take off, with no way to add more (#995)", async () => {
+  const b = setup(["one"]);
+  await act(async () => { renderer = create(<VisitPapers event={visit(["one"])} adding={false} />); });
+  expect(all("PrivateAttachment").map((n) => n.props.id)).toEqual(["one"]);
+  expect(button("Add a paper or photo")).toBeUndefined();
+  await act(async () => { button("Remove from this visit").props.onPress(); });
+  await act(async () => { await mock.alert.mock.calls[0][2][1].onPress(); });
+  expect(b.state.outbox[0]).toMatchObject({ record: { data: { attachment_ids: [] } } });
+  // With none, nothing shows.
+  await act(async () => { renderer!.update(<VisitPapers event={visit()} adding={false} />); });
   expect(renderer!.toJSON()).toBeNull();
 });

@@ -29,6 +29,7 @@ import {
   type DeviceState,
   type EditorDraft,
   type Child,
+  type LocalFile,
   type Mutation,
 } from "./models";
 import {
@@ -91,6 +92,7 @@ import {
   rereadHeld,
   withEndReread,
 } from "./outbox";
+import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
 import { clearPendingShares } from "../modules/hafa-baby-share/src";
 import { clearFiles, removeLocal, uploadFile } from "./files";
@@ -616,7 +618,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
         const beforeWrite = ref.current.bootstrap?.spaces;
         try {
-          let result: BabyRecord | undefined, reread: BabySpace[] | undefined, didReread = false;
+          let result: BabyRecord | undefined, reread: BabySpace[] | undefined, didReread = false, sentFiles: LocalFile[] = [];
           if (next.type === "event_split") {
             let done: Awaited<ReturnType<typeof api.splitEvent>>;
             try {
@@ -784,12 +786,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
               // Its type is known now, so a concern's new photo still reads as a photo once it's saved.
               rememberAttachmentType(uploaded.id, file.mime_type);
               files = files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f));
+              // Onto the files the change holds now, so one taken off while it uploaded stays off.
               await commit((s) => ({
                 ...s,
                 fileUploads: { ...s.fileUploads, [file.id]: uploaded.id },
-                outbox: s.outbox.map((m) => (m.id === next.id && m.type !== "delete" ? { ...m, files } : m)),
+                outbox: s.outbox.map((m) => (m.id === next.id && "files" in m ? { ...m, files: m.files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f)) } : m)),
               }));
             }
+            const holding = ref.current.outbox.find((m) => m.id === next.id);
+            if (holding && "files" in holding) files = files.filter((f) => holding.files.some((one) => one.id === f.id));
+            sentFiles = files;
             const attachment_ids = [
               ...(next.type === "import" ? (next.attachment_ids ?? []) : []),
               ...files.map((f) => f.uploaded_id!).filter(Boolean),
@@ -860,7 +866,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
             }
           }
           // A diaper's 409 was settled by reading the row, fenced like any reread (`rereadHeld`).
-          await commit((s) => didReread && !rereadHeld(s, next.id, result, reread) ? s : ({
+          // A paper taken off while this save was on its way comes off again (`keepTakenOff`).
+          const takenOff = Crypto.randomUUID();
+          await commit((before) => { const s = result && next.type === "save" ? keepTakenOff(before, next, sentFiles, result, takenOff) : before; return didReread && !rereadHeld(s, next.id, result, reread) ? s : ({
             ...(next.type === "feed_action" && result && switchTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
             ...(result ? { settled: withSettled(s, next.id, { made: producedRevision(next, result) }).settled } : {}),
             records: result
@@ -869,7 +877,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 ? s.records.filter((r) => r.id !== next.record.id)
                 : s.records,
             outbox: s.outbox.filter((m) => m.id !== next.id).map((m) => (result ? advancePending(m, next, result) : m)),
-          }));
+          }); });
           // Uploaded originals stay in this private device container until explicit device cleanup.
           // A reopened offline draft may still reference them while its ancestor is syncing.
         } catch (e) {

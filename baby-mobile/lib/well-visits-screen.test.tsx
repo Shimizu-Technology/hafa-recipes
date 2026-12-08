@@ -3,11 +3,11 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const m = vi.hoisted(() => ({ careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; data: { label: string } }[], toast: vi.fn() }));
+const m = vi.hoisted(() => ({ careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { children: [m.child], profile: { timezone: "Pacific/Guam" } }, selectedChild: null } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, state: { bootstrap: { children: [m.child], profile: { timezone: "Pacific/Guam" } }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({
@@ -15,6 +15,7 @@ vi.mock("@/lib/quick-care", () => ({
   logCare: async (_: unknown, record: never) => { m.logged.push(record); return async () => undefined; },
 }));
 vi.mock("@/lib/outbox", () => ({ pendingRecords: () => m.rows }));
+vi.mock("@/lib/visit-titles", () => import("./visit-titles"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { m.careOptions = options; return { all: m.rows, error: "" }; } }));
 vi.mock("@/lib/tracker", () => import("./tracker"));
@@ -130,4 +131,12 @@ it("names the visit a shot was given at, beside its day", async () => {
   await mount();
   const details = renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props.detail);
   expect(details).toEqual(["March 1, 2027 · 2 month checkup", "January 21, 2027"]);
+});
+
+it("names a visit this phone no longer holds, read once by its id", async () => {
+  m.read.mockResolvedValue({ id: "old", kind: "event", title: "4 month checkup", data: {} });
+  m.rows = [{ id: "s1", kind: "custom", title: "DTaP", body: "", child_id: "kid", occurred_at: "2027-03-01T02:00:00Z", data: { label: "Shot", event_id: "old" } }];
+  await mount();
+  expect(m.read).toHaveBeenCalledWith("old");
+  expect(renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props.detail)).toEqual(["March 1, 2027 · 4 month checkup"]);
 });

@@ -1,5 +1,5 @@
-import type { BabyRecord, DeviceState, LocalFile, Mutation } from "./models";
-import { inheritedFiles, queueRemovedUploads, retryMutation } from "./outbox";
+import type { BabyRecord, DeviceState, LocalFile, Mutation, RecordWrite } from "./models";
+import { addMutation, inheritedFiles, pendingRecords, queueRemovedUploads, retryMutation } from "./outbox";
 import { generationOf } from "./spaces";
 
 /** A visit holds up to 20 papers and photos, as the API allows. */
@@ -22,13 +22,36 @@ export function paperProblems(state: Pick<DeviceState, "outbox">, eventId: strin
 export const stuckPaper = (state: Pick<DeviceState, "outbox">, eventId: string) => unsentSaves(state, eventId).some((m) => !!m.error && m.files.length > 0);
 /**
  * A waiting paper taken off before it's on the visit: out of every queued save of the visit, so no earlier save still
- * delivers it. A save it stopped goes again without it, unless that save is a conflict, which Sync resolves. An upload
- * nothing holds now is released.
+ * delivers it. A save it stopped only because of the paper goes again without it; a conflict, a family she left or a
+ * visit that's gone is Sync's to resolve. An upload nothing holds now is released.
  */
 export function withoutWaitingPaper(state: DeviceState, eventId: string, fileId: string): DeviceState {
   const saves = new Set(unsentSaves(state, eventId).filter((m) => m.files.some((file) => file.id === fileId)).map((m) => m.id));
   return queueRemovedUploads(state, { ...state, outbox: state.outbox.map((m) => !saves.has(m.id) || m.type !== "save" ? m
-    : { ...(m.error && !m.conflict ? retryMutation(m) : m), files: m.files.filter((file) => file.id !== fileId) }) });
+    : { ...(m.error && !m.conflict && !m.left_space && !m.gone && !m.localOnly ? retryMutation(m) : m), files: m.files.filter((file) => file.id !== fileId) }) });
+}
+/**
+ * A waiting paper taken off, as things are when she confirms: still waiting, it comes out of the queued saves; saved on
+ * the visit while she was deciding, the visit is saved again without it.
+ */
+export function takeOffWaiting(state: DeviceState, eventId: string, fileId: string, id: string): DeviceState {
+  if (unsentSaves(state, eventId).some((m) => m.files.some((file) => file.id === fileId))) return withoutWaitingPaper(state, eventId, fileId);
+  const uploaded = state.fileUploads?.[fileId], visit = pendingRecords(state).find((row) => row.id === eventId);
+  return uploaded && visit?.data.attachment_ids?.includes(uploaded) ? addMutation(state, paperChange(state, visit, id, { remove: uploaded })) : state;
+}
+/**
+ * Papers taken off while the save carrying them was on its way: the API has put them on the visit, so they come off
+ * again. A later queued save of the visit leaves them out; with none, a new one is queued.
+ */
+export function keepTakenOff(state: DeviceState, sent: Extract<Mutation, { type: "save" }>, files: readonly LocalFile[], result: BabyRecord, id: string): DeviceState {
+  const held = state.outbox.find((m) => m.id === sent.id);
+  if (result.kind !== "event" || held?.type !== "save") return state;
+  const off = new Set(files.filter((file) => file.uploaded_id && !held.files.some((one) => one.id === file.id)).map((file) => file.uploaded_id!));
+  if (!off.size) return state;
+  const without = (record: RecordWrite) => ({ ...record, data: { ...record.data, attachment_ids: (record.data.attachment_ids ?? result.data.attachment_ids ?? []).filter((value) => !off.has(value)) } });
+  const later = new Set(unsentSaves(state, result.id).filter((m) => m.id !== sent.id).map((m) => m.id));
+  if (later.size) return { ...state, outbox: state.outbox.map((m) => later.has(m.id) && m.type === "save" ? { ...m, record: without(m.record) } : m) };
+  return addMutation(state, { id, generation: sent.generation, ...(sent.space_id ? { space_id: sent.space_id } : {}), type: "save", record: without(result), files: [] });
 }
 
 /**
