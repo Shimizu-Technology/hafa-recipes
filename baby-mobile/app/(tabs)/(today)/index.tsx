@@ -142,10 +142,11 @@ export default function Today() {
         {dateLine}
         <SyncStatus reserve />
       </View>}
+      {/* The baby switch goes above the photos, so switching babies never moves it. */}
+      {children.length > 1 && <ChildFilter />}
       {photoStrip}
       <DeleteQuestions />
       <DueReminders />
-      {children.length > 1 && <ChildFilter />}
       <LegacyTimer />
       {!timerFirst && timingRow}
       {pregnant ? <PregnancyHero child={child} now={today} /> : <Card tone="hero" style={{ gap: 12 }}>
@@ -191,10 +192,11 @@ export default function Today() {
         {dateLine}
         <SyncStatus reserve />
       </View>
+      {/* The baby switch goes above the photos, so switching babies never moves it. */}
+      {children.length > 1 && <ChildFilter />}
       {photoStrip}
       <DeleteQuestions />
       <DueReminders />
-      {children.length > 1 && <ChildFilter />}
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}
       {timer ? <LegacyTimer />
         : child && showCare ? (!feedsShow && !running ? null : <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}

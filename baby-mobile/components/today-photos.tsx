@@ -35,13 +35,15 @@ function Strip({ childId, chosen }: { childId: string; chosen: string[] }) {
     [width, setWidth] = useState(0),
     showing = stripItems(items, chosen).filter((item) => !broken.includes(item.id)),
     current = showing[turn % Math.max(showing.length, 1)], height = stripHeight(fontScale);
-  // The files need a signed-in request. A fresh token comes with each turn, so a photo shown later still opens.
-  useEffect(() => {
-    let active = true;
-    void b.getToken().then((value) => { if (active) setToken(value); }).catch(() => undefined);
-    return () => { active = false; };
-  }, [b.owner]);
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
+  // The files need a signed-in request. A fresh token comes each time Today is back on screen or back online, and with
+  // each turn, so a photo shown later still opens; when a refresh fails, the last one stays.
+  useEffect(() => {
+    if (!focused) return;
+    let active = true;
+    void b.getToken().then((value) => { if (active && value) setToken(value); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [b.owner, focused, b.online]);
   // Only while Today is on screen, and never under Reduce Motion: then she swipes through them herself.
   useEffect(() => {
     if (reduced !== false || !focused || showing.length < 2) return;
@@ -53,7 +55,8 @@ function Strip({ childId, chosen }: { childId: string; chosen: string[] }) {
     }), turnMs);
     return () => { active = false; clearTimeout(timer); };
   }, [reduced, focused, showing.length, turn]);
-  const photo = (item: GalleryItem, fade: boolean) => <Image accessibilityIgnoresInvertColors cachePolicy="memory" contentFit="cover"
+  // Never cached, like every private file in Baby, so a photo taken back can't keep showing from memory.
+  const photo = (item: GalleryItem, fade: boolean) => <Image accessibilityIgnoresInvertColors cachePolicy="none" contentFit="cover"
     source={{ uri: b.api.attachmentUrl(item.id), headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } }}
     transition={fade ? { duration: 800, effect: "cross-dissolve" } : 0} style={{ flex: 1 }}
     onError={() => setBroken((now) => now.includes(item.id) ? now : [...now, item.id])} />;
@@ -61,7 +64,8 @@ function Strip({ childId, chosen }: { childId: string; chosen: string[] }) {
     `Your photo from ${sourceWords[item.source]}${showing.length > 1 ? `, ${at + 1} of ${showing.length}` : ""}`;
   return <View testID="today-photos" onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
     style={{ height, borderRadius: radii.tile, overflow: "hidden", backgroundColor: c.soft }}>
-    {!token ? null : reduced ? <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
+    {/* Nothing until Reduce Motion is known, so a reduced phone never sees a fade first. */}
+    {!token || reduced === null ? null : reduced ? <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
       {showing.map((item, at) => <PressTarget key={item.id} accessibilityRole="button" accessibilityLabel={label(item, at)} accessibilityHint="Opens the photo"
         onPress={() => open(item)} style={{ width, height }}>{photo(item, false)}</PressTarget>)}
     </ScrollView> : current ? <PressTarget accessibilityRole="button" accessibilityLabel={label(current, turn % showing.length)} accessibilityHint="Opens the photo"

@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useBaby } from "@/lib/context";
 import type { BabyRecord, DeviceState } from "./models";
 import { ownUploads } from "./family-access";
-import { readAccessKey } from "./changes";
+import { readAccessKey, removedFrom } from "./changes";
 import { galleryItems, galleryKinds, mergeRows } from "./gallery";
+import { spaceOf } from "./spaces";
 import { allPages } from "./use-events";
 import { useDeleted } from "./use-care-summary";
 
@@ -15,6 +16,33 @@ import { useDeleted } from "./use-care-summary";
 const readKey = (state: Pick<DeviceState, "bootstrap" | "changes">, childId?: string) =>
   JSON.stringify([childId, readAccessKey(state.bootstrap), Object.entries(state.changes?.access ?? {}).sort()]);
 
+type State = Pick<DeviceState, "bootstrap" | "changes" | "removed" | "records">;
+/** What /changes had said was removed when a read started: only a removal after it can make one of its rows stale. */
+const removedAt = (state: Pick<DeviceState, "removed">) => new Set(state.removed ?? []);
+
+/**
+ * A read's rows, less any the API has since said left their space (a partner moving a shared entry to Just me says so
+ * without a new access version). A row removed before the read started and read again is back, so it stays.
+ */
+export function stillThere(rows: readonly BabyRecord[], seen: ReadonlySet<string>, state: State) {
+  const personal = state.bootstrap?.personal_space_id;
+  return rows.filter((row) => {
+    const space = spaceOf(row, personal);
+    return !removedFrom(state, space, row.id) || !!space && seen.has(`${space}:${row.id}`);
+  });
+}
+
+/**
+ * This phone's own copies that can be trusted for what she may see: none from a space whose access moved past what the
+ * last /changes pass applied, or that's being sent again, since a copy from before could still list a photo taken back.
+ */
+export function settledRecords(state: State) {
+  const personal = state.bootstrap?.personal_space_id, resync = new Set(state.changes?.resync ?? []),
+    behind = new Set((state.bootstrap?.spaces ?? []).filter((space) => resync.has(space.id)
+      || (state.changes?.access?.[space.id] ?? space.access_version) < space.access_version).map((space) => space.id));
+  return behind.size ? state.records.filter((row) => !behind.has(spaceOf(row, personal) ?? "")) : state.records;
+}
+
 /**
  * One baby's photos and papers (#990), as Photos & papers and Today's strip show them. The list is read from the API, which
  * leaves out what this account can't open, and every id is checked again in `galleryItems` before a tile asks for it.
@@ -22,22 +50,23 @@ const readKey = (state: Pick<DeviceState, "bootstrap" | "changes">, childId?: st
  */
 export function useGallery(childId?: string, unassigned = false) {
   const b = useBaby(), deleted = useDeleted(), bootstrap = b.state.bootstrap, key = readKey(b.state, childId),
-    [found, setFound] = useState<{ key: string; rows: BabyRecord[] }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
-    rows = found?.key === key ? found.rows : undefined;
+    [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string> }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
+    state = { ...b.state, records: b.records },
+    rows = useMemo(() => found?.key === key ? stillThere(found.rows, found.seen, state) : undefined, [found, key, b.state.removed, bootstrap]);
   useEffect(() => {
     if (!childId) return;
     let active = true;
-    const lease = b.api.lease();
+    const lease = b.api.lease(), seen = removedAt(b.latest ? b.latest() : b.state);
     setFailed(false);
-    void allPages((page) => b.api.records({ files: true, ...(unassigned ? {} : { child_id: childId }), kinds: galleryKinds, ...page })).then((rows) => {
+    void allPages((page) => b.api.records({ files: true, child_id: childId, ...(unassigned ? { include_general: true } : {}), kinds: galleryKinds, ...page })).then((rows) => {
       b.api.assertLease(lease);
       // A read that lands after what she may see moved is dropped, and the one started after the move is kept.
-      if (active && b.current() && readKey(b.latest ? b.latest() : b.state, childId) === key) setFound({ key, rows });
+      if (active && b.current() && readKey(b.latest ? b.latest() : b.state, childId) === key) setFound({ key, rows, seen });
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [key, unassigned, b.api, b.owner, bootstrap?.generation, b.changeTick, attempt]);
   // With no signal, what's on this phone shows.
-  const items = useMemo(() => galleryItems(mergeRows(rows ?? [], b.records, deleted), bootstrap, childId ?? "", ownUploads(b.state, rows), unassigned),
+  const items = useMemo(() => galleryItems(mergeRows(rows ?? [], settledRecords(state), deleted), bootstrap, childId ?? "", ownUploads(b.state, rows), unassigned),
     [rows, b.records, b.state, deleted, bootstrap, childId, unassigned]);
   return { rows, failed, items, retry: () => setAttempt((n) => n + 1) };
 }

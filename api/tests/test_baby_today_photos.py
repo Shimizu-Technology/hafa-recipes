@@ -44,3 +44,15 @@ async def test_each_account_keeps_its_own(baby_api):
     response = await baby_api.client.patch(PROFILE, headers=other, json={"today_photos": CHOSEN[:1]})
     assert response.status_code == 200, response.text
     assert (await baby_api.client.post("/api/v1/baby/bootstrap")).json()["profile"]["today_photos"] == CHOSEN
+
+
+async def test_it_and_the_sharing_default_leave_each_other_alone(baby_api):
+    c = baby_api.client
+    assert (await c.patch(PROFILE, headers=shared.GEN, json={"new_entries_shared": False})).status_code == 200
+    response = await c.patch(PROFILE, headers=shared.GEN, json={"today_photos": CHOSEN})
+    assert response.json()["new_entries_shared"] is False
+    response = await c.patch(PROFILE, headers=shared.GEN, json={"new_entries_shared": True})
+    assert response.json()["today_photos"] == CHOSEN
+    async with baby_api.sessions() as db:
+        profile = (await db.get(BabyMembership, "owner")).profile
+        assert profile["today_photos"] == CHOSEN and profile["new_entries_shared"] is True

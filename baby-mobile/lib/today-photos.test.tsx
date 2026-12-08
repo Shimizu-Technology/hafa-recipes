@@ -15,7 +15,7 @@ vi.mock("expo-router", async () => {
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
-vi.mock("./use-events", () => ({ allPages: async () => (mock.read ? await mock.read() : []) }));
+vi.mock("./use-events", () => ({ allPages: async (read: (page: object) => unknown) => { read({}); return mock.read ? await mock.read() : []; } }));
 vi.mock("./use-care-summary", () => ({ useDeleted: () => new Set<string>() }));
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => mock.reduced }));
@@ -26,6 +26,8 @@ vi.mock("../components/ui", () => ui);
 import { TodayPhotoStrip, turnMs } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
 import { maxTodayPhotos, withChosen } from "./today-photos";
+import { stillThere } from "./use-gallery";
+const stillThereForTest = (read: BabyRecord[], state: any) => stillThere(read, new Set(), state);
 
 let renderer: ReactTestRenderer | undefined;
 const row = (id: string, kind: BabyRecord["kind"], data: RecordData): BabyRecord => ({ id, kind, title: id, body: "", child_id: "mia",
@@ -136,7 +138,7 @@ it("lets her choose and unchoose photos she can see, only photos, and saves them
 it("drops a choice that's gone once the list is read, and keeps the other babies' choices", async () => {
   const account = setup("parent", [{ id: "other-file", child: "leo" }, ...pick("gone", "milestone")]);
   await mount(<ChooseTodayPhotos />);
-  expect(all("Copy")[0].props.children).toContain("1 chosen");
+  expect(all("Copy")[1].props.children).toBe("1 of 11 chosen");
   await act(async () => { all("PressTarget")[0].props.onPress(); });
   await act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
   expect(account.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "other-file", child: "leo" }, ...pick("milestone", "moment")] }, 1);
@@ -145,10 +147,15 @@ it("stops at the most Today shows, across every baby", async () => {
   const others = Array.from({ length: maxTodayPhotos - 1 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
   setup("parent", others);
   await mount(<ChooseTodayPhotos />);
-  await act(async () => { all("PressTarget")[0].props.onPress(); });
-  await act(async () => { all("PressTarget")[1].props.onPress(); });
+  const words = all("Copy")[0].props.children;
+  // Reaching the limit changes only the number on the counter's one line: nothing above the photos moves (UI-07).
+  await expectNothingAboveMoves(renderer!, (root) => root.findAll((n) => String(n.type) === "PressTarget")[0],
+    () => all("PressTarget")[0].props.onPress(), { ignore: ["Icon"] });
+  // Two quick taps can't pass it either: the second counts the first.
+  await act(async () => { all("PressTarget")[1].props.onPress(); all("PressTarget")[2].props.onPress(); });
   expect(all("PressTarget").map((n) => n.props.accessibilityState.checked)).toEqual([true, false, false]);
-  expect(all("Copy")[0].props.children).toContain("That’s the most");
+  expect(all("Copy")[0].props.children).toBe(words);
+  expect(all("Copy")[1].props).toMatchObject({ children: "1 of 1 chosen", fit: true });
   expect(withChosen(mock.baby.state.bootstrap, "mia", ["a", "b", "c"])).toHaveLength(maxTodayPhotos);
 });
 it("tells her when saving fails, and stays", async () => {
@@ -158,4 +165,78 @@ it("tells her when saving fails, and stays", async () => {
   await act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
   expect(mock.toast).toHaveBeenCalled();
   expect(mock.back).not.toHaveBeenCalled();
+});
+
+it("asks only for this baby's entries and ones on no baby, and never keeps a photo in memory", async () => {
+  setup("parent", pick("moment"));
+  await mount(<Today />);
+  expect(mock.baby.api.records).toHaveBeenCalledWith(expect.objectContaining({ child_id: "mia", include_general: true }));
+  expect(all("Image")[0].props.cachePolicy).toBe("none");
+});
+it("draws no photo until Reduce Motion is known", async () => {
+  mock.reduced = null;
+  setup("parent", pick("moment", "milestone"));
+  await mount(<Today />);
+  expect(all("Image")).toHaveLength(0);
+  expect(renderer!.root.find((n) => n.props.testID === "today-photos").props.style.height).toBe(128);
+});
+it("drops a photo taken back from caregivers at once, even while this phone's copy still shows it, and never asks for it", async () => {
+  // The read already leaves the moment out. This phone's copy still says caregivers may see it, and the bootstrap is a
+  // version ahead of what the last /changes pass applied, so that copy can't be trusted yet.
+  const account = setup("caregiver", pick("moment"), []);
+  account.records = [rows[0]];
+  account.state.bootstrap.spaces[1].access_version = 2;
+  account.state.changes = { cursor: {}, access: { fam: 1 } };
+  await mount(<Today />);
+  expect(shown()).toEqual([]);
+  // Once the pass catches up the copy counts again (here it's still shown to caregivers), so a settled phone works offline.
+  account.state = { ...account.state, changes: { cursor: {}, access: { fam: 2 } } };
+  await act(async () => { renderer!.update(<Today />); });
+  expect(shown()).toEqual(["moment-file"]);
+});
+it("drops a photo a partner moved to Just me, including from a read that was on its way", async () => {
+  const account = setup("parent", pick("journal", "milestone"));
+  await mount(<Today />);
+  expect(shown()).toEqual(["journal-file"]);
+  // A read starts (another change came in), and before it lands /changes says the entry left the family, with no new
+  // access version. That read still lists it when it lands.
+  let land!: (value: BabyRecord[]) => void;
+  mock.read = () => new Promise((resolve) => { land = resolve; });
+  account.changeTick = 1;
+  await act(async () => { renderer!.update(<Today />); });
+  const stale = land;
+  // The read after the removal fails (no signal), so only what was read before is left to show.
+  mock.read = async () => { throw Error("offline"); };
+  account.state = { ...account.state, removed: ["fam:journal"] };
+  account.changeTick = 2;
+  await act(async () => { renderer!.update(<Today />); });
+  expect(shown()).toEqual(["milestone-file"]);
+  await act(async () => { stale(rows); });
+  expect(shown()).toEqual(["milestone-file"]);
+  // Even a read that lands still listing it after the removal doesn't bring it back.
+  expect(stillThereForTest(rows, account.state)).not.toContainEqual(expect.objectContaining({ id: "journal" }));
+  // Shared again: a read started after that removal brings it back.
+  mock.read = async () => rows;
+  account.changeTick = 3;
+  await act(async () => { renderer!.update(<Today />); });
+  expect(shown()).toEqual(["journal-file"]);
+});
+it("won't let her choose a photo whose file won't open, and leaves its tile where it is", async () => {
+  setup("parent", []);
+  await mount(<ChooseTodayPhotos />);
+  await act(async () => { all("SavedThumb")[0].props.onError(); });
+  await act(async () => { all("PressTarget")[0].props.onPress(); });
+  expect(all("PressTarget")[0].props.accessibilityState).toMatchObject({ checked: false, disabled: true });
+  expect(all("PressTarget")).toHaveLength(3);
+});
+it("shows 24 at a time, and keeps a choice further down when she saves", async () => {
+  const many = Array.from({ length: 30 }, (_, n) => row(`p${String(n).padStart(2, "0")}`, "milestone", {}));
+  const account = setup("parent", pick("p29"), many);
+  await mount(<ChooseTodayPhotos />);
+  expect(all("PressTarget")).toHaveLength(24);
+  expect(all("Copy")[1].props.children).toBe("1 of 12 chosen");
+  await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+  expect(account.api.profile).toHaveBeenCalledWith({ today_photos: pick("p29") }, 1);
+  await act(async () => { all("Button").find((n) => n.props.title === "Show more")!.props.onPress(); });
+  expect(all("PressTarget")).toHaveLength(30);
 });
