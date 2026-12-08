@@ -3,6 +3,7 @@ import { Stack, router, useLocalSearchParams } from "expo-router";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { askV2Active } from "@/lib/ask-sources";
+import { careLogs } from "../../../lib/use-open-journal";
 import { careLogsStarted, profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
 import { dayKey, dayRange, summaryLine, keyDate, addDays, onDay, timelineKinds, weekOf } from "@/lib/tracker";
@@ -165,7 +166,7 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
         {/* Ask goes by the selected baby, so it can't be offered about a different one on screen. */}
         {!future && askV2Active(b.state.bootstrap) && (!pushed || scope === b.state.selectedChild) && <QuietRow title="Ask about this day" onPress={() => router.push({ pathname: "/ask-entry", params: { date: day } })} />}
         {elsewhere && <QuietRow title={`Switch to ${child!.name} for timers and more`} onPress={() => void b.commit((s) => ({ ...s, selectedChild: scope }))} />}
-        <QuietRow title="Care history" onPress={() => router.push("/care-history")} />
+        <QuietRow title="Care logs" onPress={() => router.push(careLogs)} />
         {!!child && canChangeBaby(b.state.bootstrap, child) && <QuietRow title="What shows" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
       </View>
       </>}

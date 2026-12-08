@@ -71,11 +71,11 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
-    openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.moment ? "moment" : params.kind ?? "journal"));
+    openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.moment ? "moment" : params.photo ? "photo" : params.kind ?? "journal"));
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
     // Said where she chose the baby, which can be the details sheet over the page.
@@ -154,6 +154,8 @@ export default function Edit() {
           latest.current = d;
           setDraft(d);
           loaded.current = true;
+          // Add's Photo goes straight to her photos (#989). A draft she left is opened as it was, without asking again.
+          if (params.photo && !restored.current && !d.existing) void choose("photo", true);
         }
       } catch (e) {
         if (active) setError(messageFor(e));
@@ -223,7 +225,8 @@ export default function Edit() {
       setBusy(false);
     }
   }
-  async function choose(type: "photo" | "camera" | "document") {
+  /** `one` is a single photo, which the picker hands back on the first tap, so a journal photo is a tap from Save. */
+  async function choose(type: "photo" | "camera" | "document", one = false) {
     await run(async () => {
       const files: EditorDraft["files"] = [];
       if (type === "document") {
@@ -245,10 +248,10 @@ export default function Edit() {
             ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
             : await ImagePicker.launchImageLibraryAsync({
                 // A diaper or milestone takes photos only; anything else keeps videos too.
-                mediaTypes: latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
-                allowsMultipleSelection: true,
+                mediaTypes: one || latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
+                allowsMultipleSelection: !one,
                 quality: 0.8,
-                selectionLimit: 4,
+                selectionLimit: one ? 1 : 4,
               });
         if (result.canceled) return;
         for (const asset of result.assets)
@@ -262,7 +265,7 @@ export default function Edit() {
           );
       }
       // A photo the API would refuse is refused here, before it waits to sync and holds up this entry (#988, as #987).
-      const tooBig = (latest.current?.kind === "milestone" || (latest.current && isMoment(latest.current))) && files.map(paperTooBig).find(Boolean);
+      const tooBig = (latest.current?.kind === "milestone" || latest.current?.kind === "journal") && files.map(paperTooBig).find(Boolean);
       if (tooBig) {
         await Promise.all(files.map((file) => removeLocal(b.owner, file.uri)));
         throw Error(tooBig);
@@ -682,7 +685,7 @@ export default function Edit() {
     />;
     const choice = choiceFor(b.state.bootstrap, draft), row = b.records.find((r) => r.id === draft.id), babies = b.state.bootstrap!.children,
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(b.state.bootstrap!, draft, row)) : undefined;
-    return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} moment={isMoment(draft)} caregivers={caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
+    return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo} caregivers={caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
       sharing={choice && <FilterChips label="Who can see this" wrap value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
         onChange={(value) => change({ shared: value === "shared" })} />}
       status={[forBaby && babyLabel(forBaby, b.state.bootstrap), !choice && visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}

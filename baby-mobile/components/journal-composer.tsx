@@ -8,9 +8,10 @@ import { friendlyTime } from "@/lib/care-format";
 import { useBaby } from "@/lib/context";
 import type { EditorDraft } from "@/lib/models";
 import { tooLong } from "../lib/text-limits";
-import { concernLabel, rememberAttachmentType } from "../lib/concerns";
+import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
 import { DateField } from "./date-field";
+import { SavedThumb } from "./saved-thumb";
 import { Button, Copy, Icon, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, typeScale, useColors, type IconName } from "./ui";
 
 export type AttachKind = "photo" | "camera" | "document";
@@ -24,21 +25,6 @@ const dateWordsFit = 1.35;
 export function ComposerOpening() {
   const c = useColors();
   return <View style={{ flex: 1, backgroundColor: c.background }}><Stack.Screen options={{ headerShown: false }} /></View>;
-}
-/** A photo saved earlier, which only a signed-in request can read. */
-function SavedThumb({ id }: { id: string }) {
-  const b = useBaby(), c = useColors(), [source, setSource] = useState<{ uri: string; headers: Record<string, string> } | null>(null);
-  useEffect(() => {
-    let active = true;
-    void b.api.attachment(id).then(async (item) => {
-      rememberAttachmentType(id, item.mime_type);
-      const token = item.mime_type.startsWith("image/") ? await b.getToken() : null;
-      if (active && token) setSource({ uri: b.api.attachmentUrl(id), headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } });
-    }).catch(() => undefined);
-    return () => { active = false; };
-  }, [id]);
-  return source ? <Image source={source} cachePolicy="none" contentFit="cover" style={{ flex: 1 }} onError={() => setSource(null)} />
-    : <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><Icon name="document-outline" color={c.muted} /></View>;
 }
 function Tile({ label, onRemove, children }: { label: string; onRemove: () => void; children: React.ReactNode }) {
   const c = useColors();
@@ -67,13 +53,15 @@ function DockButton({ icon, label, badge, onPress }: { icon: IconName; label: st
  * can have waits in the dock, which rides on the keyboard with Save, or behind it in the details sheet. `details` is what
  * the sheet holds, and it's what every other kind has on its form, so the rules for each stay in one place.
  */
-export function JournalComposer({ draft, change, concern = false, moment = false, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
+export function JournalComposer({ draft, change, concern = false, moment = false, photoFirst = false, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
   draft: EditorDraft;
   change: (value: Partial<EditorDraft>) => void;
   /** A health concern (lib/concerns.ts): the same page, asking what she noticed. */
   concern?: boolean;
   /** A good moment (lib/moments.ts): the same page, asking what happened, with its photo a tap away. */
   moment?: boolean;
+  /** Opened by Add's Photo, with her photos on top: no keyboard comes up behind them, so Save is in sight when she's picked one. */
+  photoFirst?: boolean;
   /** Shared with family or Just me, on the page above the writing, so who'll read it is never behind a menu (#989). */
   sharing?: React.ReactNode;
   /** Whether caregivers see it too, on the page under its name, so the choice is never behind a menu. */
@@ -183,7 +171,7 @@ export function JournalComposer({ draft, change, concern = false, moment = false
           onChangeText={(text) => { setTitleUntouched(false); change({ title: text.replace(/\s*\n\s*/g, " ") }); }} autoCapitalize="sentences" maxFontSizeMultiplier={titleTextLimit}
           style={{ ...typeScale.title1, padding: 0, color: c.text, textAlignVertical: "top" }} />
         <TextInput key={`b:${fontScale}`} ref={body} accessibilityLabel="Your entry" value={draft.body} placeholder={concern ? fontScale >= 2 ? "Where, and since when?" : "Where, since when, and anything else for the doctor" : moment ? "Anything to add (optional)" : fontScale >= 2 ? "How are you doing?" : "How are you doing? What would you like to remember?"} placeholderTextColor={c.muted} selectionColor={c.accentText}
-          multiline scrollEnabled={false} autoFocus={!concern && !moment && !draft.existing}
+          multiline scrollEnabled={false} autoFocus={!concern && !moment && !photoFirst && !draft.existing}
           onChangeText={(text) => { page.current.text = text; change({ body: text }); }}
           onSelectionChange={(event) => { page.current.caret = event.nativeEvent.selection.end; }}
           onLayout={(event) => { page.current.bodyTop = event.nativeEvent.layout.y; }} onContentSizeChange={(event) => followWriting(event.nativeEvent.contentSize.height)} autoCapitalize="sentences" maxFontSizeMultiplier={0}

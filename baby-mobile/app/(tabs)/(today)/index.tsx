@@ -40,7 +40,7 @@ import { findBag, isBag, packedLine } from "../../../lib/hospital-bag";
 import { hiddenOnToday, weekPlan } from "../../../lib/this-week";
 import { DayOfLife, ThisWeek } from "../../../components/this-week";
 import { useTimingTips } from "@/lib/use-timing-tips";
-import { journalHome } from "../../../lib/use-open-journal";
+import { careLogs, journalHome } from "../../../lib/use-open-journal";
 
 /** Medicine has its own read, so a few days of feeds and diapers can't push the last dose of Vitamin D out of the care page. */
 const medicineKind = ["medicine" as const];
@@ -213,17 +213,17 @@ export default function Today() {
       {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} />}
       <Grouped>
         {showCare && showing("sleep") && <Row title={sleepTitle} detail={sleepDetail} numericDetail icon={kindIcon.sleep}
-          onPress={() => router.push(sleepEntry ? { pathname: "/record/[id]", params: { id: sleepEntry.id } } : "/care-history")} />}
+          onPress={() => router.push(sleepEntry ? { pathname: "/record/[id]", params: { id: sleepEntry.id } } : careLogs)} />}
         {showCare && showing("diaper") && <Row title={`${glance.diapers.total} diaper${glance.diapers.total === 1 ? "" : "s"} today`} numericTitle numericDetail
           detail={[`${glance.diapers.wet} pee · ${glance.diapers.dirty} poo`, lastChange].filter(Boolean).join("\n")} detailLines={lastChange ? 2 : undefined} icon={kindIcon.diaper}
-          onPress={() => router.push("/care-history")} />}
+          onPress={() => router.push(careLogs)} />}
         {/* Where Milestones was before it got a tile of its own, so the rows under it stay put. */}
         {showCare && parentHere && <Row title="Keep a moment" detail="A photo and a line, shared with family" icon="sparkles-outline"
           onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", moment: "1", child: child!.id } })} />}
         {showCare && !showing("milestone") && <Row title="Milestones" detail="CDC’s list, and your keepsakes" icon={kindIcon.milestone} onPress={() => router.push("/milestones")} />}
         {showCare && !showing("shot") && <Row title="Well visits & shots" detail="Suggested visits, and the shots you record" icon={kindIcon.custom} onPress={() => router.push("/well-visits")} />}
         {keptRows}
-        <Row title="Care history" numericDetail detail={showCare && feedsShow ? `${glance.feeds} feed${glance.feeds === 1 ? "" : "s"} today · All care logs` : showCare ? "All care logs" : "Feeding, sleep and diaper logs"} icon="time-outline" onPress={() => router.push("/care-history")} />
+        <Row title="Care logs" numericDetail detail={showCare && feedsShow ? `${glance.feeds} feed${glance.feeds === 1 ? "" : "s"} today · All care logs` : showCare ? "All care logs" : "Feeding, sleep and diaper logs"} icon="time-outline" onPress={() => router.push(careLogs)} />
       </Grouped>
     </Screen>
   );

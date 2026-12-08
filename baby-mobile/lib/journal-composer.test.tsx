@@ -822,3 +822,56 @@ describe("#988: good moments and firsts", () => {
   });
 });
 
+
+describe("#989: a journal photo from Add", () => {
+  const family = (account: any) => { account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+    { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] }; };
+  const settle = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); vi.advanceTimersByTime(500); await scope.account.drain(); });
+  const kept = { id: "p1", uri: "file:///kept/p1.jpg", name: "p1.jpg", mime_type: "image/jpeg", size: 1024 };
+  it("opens her photos for one photo straight away, with no keyboard behind them, and Save keeps it Shared with family", async () => {
+    const account = setup();
+    family(account);
+    scope.params = { kind: "journal", photo: "1" };
+    scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///p1.jpg", fileName: "p1.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
+    files.preserveFile.mockResolvedValue(kept);
+    await open();
+    await settle();
+    // One tap on a photo hands it back: no multiple selection, and photos only.
+    expect(scope.pickPhotos).toHaveBeenCalledTimes(1);
+    expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], allowsMultipleSelection: false, selectionLimit: 1 });
+    expect(input("Your entry").props.autoFocus).toBe(false);
+    expect(shown()).toBe("Shared");
+    expect(account.state.drafts["new:photo"].files).toEqual([kept]);
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    expect(account.state.outbox.at(-1)).toMatchObject({ space_id: "fam", files: [kept], record: { kind: "journal" } });
+  });
+  it("leaves a blank page to write on if she closes her photos", async () => {
+    setup();
+    scope.params = { kind: "journal", photo: "1" };
+    scope.pickPhotos.mockResolvedValue({ canceled: true, assets: [] });
+    await open();
+    await settle();
+    expect(scope.pickPhotos).toHaveBeenCalledTimes(1);
+    expect(scope.account.state.drafts["new:photo"]).toBeUndefined();
+    expect(control("Save journal entry")).toBeDefined();
+  });
+  it("opens a photo draft she left as it was, without asking for another", async () => {
+    setup([], { "new:photo": { id: "left", kind: "journal", title: "", body: "", child_id: null, occurred_at: "2026-11-04T09:52:00.000Z", data: {}, files: [kept] } });
+    scope.params = { kind: "journal", photo: "1" };
+    await open();
+    await settle();
+    expect(scope.pickPhotos).not.toHaveBeenCalled();
+  });
+  it("refuses a journal photo too big to save before it waits on this phone, and lets the copy go", async () => {
+    setup();
+    scope.params = { kind: "journal", photo: "1" };
+    scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///big.jpg", fileName: "big.jpg", mimeType: "image/jpeg", fileSize: 9 * 1024 * 1024 }] });
+    files.preserveFile.mockResolvedValue({ ...kept, id: "big", uri: "file:///kept/big.jpg", size: 9 * 1024 * 1024 });
+    await open();
+    await settle();
+    expect(files.removeLocal).toHaveBeenCalledWith(scope.account.owner, "file:///kept/big.jpg");
+    expect(scope.account.state.drafts["new:photo"]).toBeUndefined();
+    expect(renderer!.root.findAll((node) => String(node.type) === "Notice").map((node) => [node.props.children].flat().join("")).join(" ")).toMatch(/over 8 MB/);
+  });
+});

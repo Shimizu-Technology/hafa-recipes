@@ -10,8 +10,8 @@ export const concernLabel = "Health concern";
 export const isConcern = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "journal" && row.data.concern === true;
 /** What a concern or a moment goes by where it has no words of its own. Any other journal entry has none. */
 export const entryLabel = (row: Pick<BabyRecord, "kind" | "data">) => (isConcern(row) ? concernLabel : isMoment(row) ? momentLabel : "");
-/** The entries a parent adds photos to: for the doctor, or to keep (lib/moments.ts). Other rows say nothing about their files. */
-export const holdsPhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "diaper" || row.kind === "milestone" || isConcern(row) || isMoment(row);
+/** The entries a parent adds photos to: for the doctor, or to keep (lib/moments.ts), and any journal entry (#989). Other rows say nothing about their files. */
+export const holdsPhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "diaper" || row.kind === "milestone" || row.kind === "journal";
 
 /**
  * This phone's copies of files queued for a record and not yet on the row it has, so one waiting to upload still counts.

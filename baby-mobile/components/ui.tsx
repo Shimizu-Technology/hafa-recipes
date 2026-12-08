@@ -1024,6 +1024,7 @@ export function Row({
   numericTitle = false,
   numericDetail = false,
   leading,
+  thumb,
   wrap = false,
   wrapDetail = false,
   detailLines,
@@ -1039,6 +1040,8 @@ export function Row({
   icon?: IconName;
   /** Replaces the icon tile, for example a journal entry's date block. */
   leading?: React.ReactNode;
+  /** A 44-point picture in place of the chevron, level with the leading tile, so a row with one is as tall as one without (UI-07). */
+  thumb?: React.ReactNode;
   onPress: () => void;
   trailing?: React.ReactNode;
   hint?: string;
@@ -1051,9 +1054,10 @@ export function Row({
   const stacked = fontScale >= 2,
     firstLineTop = !stacked && (icon || leading) ? Math.max(0, (44 - firstLineHeight) / 2) : 0,
     iconTop = stacked ? 0 : Math.max(0, (firstLineHeight - 44) / 2),
-    chevron = <View style={{ marginLeft: stacked ? "auto" : 0, paddingTop: stacked ? 13 : firstLineTop + Math.max(0, (firstLineHeight - 17) / 2) }}>
-      {trailing ?? <Icon name="chevron-forward" size={17} color={c.muted} />}
-    </View>;
+    chevron = thumb ? <View style={{ marginLeft: stacked ? "auto" : 0, marginTop: iconTop }}>{thumb}</View>
+      : <View style={{ marginLeft: stacked ? "auto" : 0, paddingTop: stacked ? 13 : firstLineTop + Math.max(0, (firstLineHeight - 17) / 2) }}>
+        {trailing ?? <Icon name="chevron-forward" size={17} color={c.muted} />}
+      </View>;
   return (
     <PressTarget
       accessibilityRole="button"

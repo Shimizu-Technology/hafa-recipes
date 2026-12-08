@@ -4,6 +4,7 @@ import { router, useFocusEffect } from "expo-router";
 import { useBaby } from "@/lib/context";
 import type { BabyRecord } from "@/lib/models";
 import { awayLast, awaySince, awaySummary, awayWindow, awayWords } from "@/lib/while-you-slept";
+import { careLogs } from "../lib/use-open-journal";
 import { Button, Card, Copy, PressTarget } from "./ui";
 
 /** One read's latest answer, as `useTodayCare` gives it. */
@@ -62,7 +63,7 @@ export function WhileYouSlept({ childId, rows, answers, now, refresh }: { childI
     spoken = `While you were away. ${sinceWords}. ${people.map((person) => `${person.name}: ${awayWords(person)}. ${awayLast(person, now, timeZone)}`).join(". ")}.`;
   return <Card style={{ gap: 12, padding: 18 }}>
     <PressTarget accessibilityRole="button" accessibilityLabel={spoken} accessibilityHint="Opens care history" style={{ gap: 8 }}
-      onPress={() => router.push("/care-history")}>
+      onPress={() => router.push(careLogs)}>
       <View style={{ gap: 2 }}>
         <Copy kind="heading">While you were away</Copy>
         <Copy numeric kind="small" tone="muted">{sinceWords}</Copy>

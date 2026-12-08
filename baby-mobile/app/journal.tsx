@@ -16,25 +16,21 @@ import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
 import { LinkQuestions } from "@/components/visit-sections";
 import { CareActions, headerActions } from "@/components/tab-stack";
-export function JournalContent({ careHistory = false }: { careHistory?: boolean }) {
+/** Care logs are a filter of Journal, under one name (#989): Care history was this screen by another name. */
+const careFilters = ["care", "feeding", "diaper", "sleep", "contraction"];
+export function JournalContent() {
   const params = useLocalSearchParams<{ filter?: string; at?: string }>();
   const b = useBaby(),
-    [filter, setFilter] = useState(careHistory ? "care" : "journal"),
+    [filter, setFilter] = useState(params.filter && careFilters.includes(params.filter) ? params.filter : "journal"),
     [q, setQ] = useState(""),
-    [searching, setSearching] = useState(false),
     [loading, setLoading] = useState(false),
     [historyError, setHistoryError] = useState(""),
     [page, setPage] = useState<{ key: string; ticket: number; ids: string[] | null; more: boolean } | null>(null);
   useEffect(() => {
-    if (careHistory) {
-      if (params.filter && ["care", "feeding", "diaper", "sleep", "contraction"].includes(params.filter))
-        setFilter(params.filter);
-      return;
-    }
-    if (params.filter === "care") router.replace("/care-history");
-    else if (params.filter && ["all", "journal", "question", "timeline"].includes(params.filter))
+    if (params.filter && [...careFilters, "all", "journal", "question", "timeline"].includes(params.filter))
       setFilter(params.filter === "all" ? "writing" : params.filter);
-  }, [params.filter, params.at, careHistory]);
+  }, [params.filter, params.at]);
+  const careHistory = careFilters.includes(filter);
   const latest = useRef(b);
   latest.current = b;
   const view = { filter, childId: b.state.selectedChild, query: q },
@@ -102,38 +98,44 @@ export function JournalContent({ careHistory = false }: { careHistory?: boolean 
     shownBaby = (b.state.bootstrap?.children.length ?? 0) > 1 ? b.state.bootstrap!.children.find((child) => child.id === b.state.selectedChild) : undefined;
   return (
     <Screen
-      title={careHistory ? "Care history" : "Journal"}
+      title="Journal"
       onRefresh={refreshHistory}
       back
       // A pushed screen has no tab bar, so Add isn't there to write from.
-      action={careHistory ? undefined : <HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: { kind: filter === "question" ? "question" : "journal" } })} />}
+      action={<HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: { kind: filter === "question" ? "question" : "journal" } })} />}
     >
-      {careHistory && <Stack.Screen options={headerActions(<CareActions action={<HeaderAction title={searching ? "Close search" : "Search"}
-        onPress={() => { setSearching(!searching); if (searching) setQ(""); }} />} />)} />}
-      {!careHistory && <HeaderSearch value={q} onChange={setQ} placeholder="Search notes and questions" />}
+      {/* Help with the care logs, as on every pushed care page. */}
+      {careHistory && <Stack.Screen options={headerActions(<CareActions />)} />}
+      <HeaderSearch value={q} onChange={setQ} placeholder={careHistory ? "Search care logs" : "Search notes and questions"} />
       {!careHistory && <Row title="Bring in pregnancy notes" detail="Paste, review, then save" icon="document-text-outline" onPress={() => router.push("/paste-visits")} />}
       <SyncStatus />
       <ChildFilter scroll />
       <FilterChips
-        value={filter}
+        value={careHistory ? "care" : filter}
         label="Show"
-        options={careHistory ? [
-          { label: "All", value: "care" },
-          { label: "Feeds", value: "feeding" },
-          { label: "Diapers", value: "diaper" },
-          { label: "Sleep", value: "sleep" },
-          { label: "Contractions", value: "contraction" },
-        ] : [
+        options={[
           { label: "Timeline", value: "timeline" },
           { label: "All writing", value: "writing" },
           { label: "Journal", value: "journal" },
           { label: "Doctor questions", value: "question" },
+          { label: "Care logs", value: "care" },
         ]}
         onChange={setFilter}
       />
+      {careHistory && <FilterChips
+        value={filter}
+        label="Care logs"
+        options={[
+          { label: "All care", value: "care" },
+          { label: "Feeds", value: "feeding" },
+          { label: "Diapers", value: "diaper" },
+          { label: "Sleep", value: "sleep" },
+          { label: "Contractions", value: "contraction" },
+        ]}
+        onChange={setFilter}
+      />}
       {/* A baby's page here still holds what she wrote for no baby in particular, and that's easy to miss. */}
       {!careHistory && !!shownBaby && <Copy kind="small" tone="muted">{`${shownBaby.name.trim() || "This baby"}’s entries, and those for no baby in particular.`}</Copy>}
-      {searching && <HeaderSearch value={q} onChange={setQ} placeholder={careHistory ? "Search care logs" : "Search notes and questions"} />}
       {filter === "question" && <Row title="Doctor summary" detail="One page with your questions, notes and daily totals"
         icon="document-text-outline" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: b.state.selectedChild ?? undefined } })} />}
       {filter === "question" && <LinkQuestions rows={records} />}
@@ -156,7 +158,7 @@ export function JournalContent({ careHistory = false }: { careHistory?: boolean 
             onPress={() => router.push({ pathname: "/edit", params: { draft: key, kind: d.kind } })}
           />;
         })}
-      {loading && !records.length ? <Loading label={careHistory ? "Loading care history…" : "Loading your journal…"} /> : records.length ? (
+      {loading && !records.length ? <Loading label={careHistory ? "Loading care logs…" : "Loading your journal…"} /> : records.length ? (
         <Grouped separatorInset={72}>
           {records.map((r) => (
             <RecordRow
@@ -176,7 +178,7 @@ export function JournalContent({ careHistory = false }: { careHistory?: boolean 
               : filter === "contraction" ? "No contractions logged yet"
               : "No care logged yet"
             : filter === "question" ? "No doctor questions yet." : "A place for your own words."}
-          body={q.trim() ? "Try a different phrase or clear your search." : careHistory ? "Log a feed, sleep or diaper from Today. Your care history will be here." : filter === "question" ? "Write down what you want to ask, and bring it to your next visit." : "Write a thought, save a photo, or record something you want to ask about. It doesn’t have to be polished."}
+          body={q.trim() ? "Try a different phrase or clear your search." : careHistory ? "Log a feed, sleep or diaper from Today. Your care logs will be here." : filter === "question" ? "Write down what you want to ask, and bring it to your next visit." : "Write a thought, save a photo, or record something you want to ask about. It doesn’t have to be polished."}
           action={q.trim() ? <Button secondary title="Clear search" onPress={() => setQ("")} />
             : careHistory && filter !== "care" ? <Button secondary title="Show all care" onPress={() => setFilter("care")} /> : undefined}
         />

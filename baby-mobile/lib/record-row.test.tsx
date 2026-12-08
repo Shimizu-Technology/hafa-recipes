@@ -11,6 +11,8 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("../components/ui", () => ({ Row: "Row", fonts: {}, useColors: () => ({}) }));
 vi.mock("../components/saved-post-row", () => ({ SavedPostRow: "SavedPostRow" }));
+vi.mock("expo-image", () => ({ Image: "Image" }));
+vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 import { RecordRow } from "../components/record-row";
 
 const row = (kind: BabyRecord["kind"], data: Record<string, unknown>, title: string, body = "", child: string | null = "baby") =>
@@ -148,4 +150,32 @@ it("#977: counts a photo still waiting to upload, and names a photo-only concern
   // Said once: the title already says what it is.
   expect(photoOnly.detail).not.toContain("Health concern");
   expect(photoOnly.detail).toContain("1 attachment");
+});
+
+describe("#989: a journal entry's photo in the list", () => {
+  const thumb = async (record: BabyRecord) => {
+    await act(async () => { renderer = create(<RecordRow record={record} now={now} />); });
+    const held = renderer!.root.findByType("Row" as never).props as { thumb?: React.ReactElement; detail: string };
+    if (!held.thumb) return { held, shown: null };
+    let inner: ReactTestRenderer;
+    await act(async () => { inner = create(held.thumb!); });
+    return { held, shown: inner!.root };
+  };
+  it("shows the first saved photo at the end of the row, and says it has one", async () => {
+    const { held, shown } = await thumb(row("journal", { attachment_ids: ["a", "b"] }, "Park day"));
+    expect(shown!.findByType("SavedThumb" as never).props.id).toBe("a");
+    expect(held.detail).toContain("2 attachments");
+  });
+  it("shows one still waiting on this phone", async () => {
+    const entry = row("journal", {}, "Park day");
+    m.outbox = [{ id: "m", generation: 1, type: "save", record: entry, files: [{ id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg" }] }];
+    const { held, shown } = await thumb(entry);
+    expect(shown!.findByType("Image" as never).props.source).toEqual({ uri: "file:///f.jpg" });
+    expect(held.detail).toContain("1 photo");
+  });
+  it("keeps the chevron for an entry with no photo, a caregiver's copy without them, and anything not in the journal", async () => {
+    expect((await thumb(row("journal", {}, "Words only"))).held.thumb).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    expect((await thumb(row("diaper", { type: "dirty", attachment_ids: ["a"] }, "Diaper"))).held.thumb).toBeUndefined();
+  });
 });
