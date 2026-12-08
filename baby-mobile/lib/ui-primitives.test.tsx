@@ -118,8 +118,11 @@ it.each([1, 1.6, 3.1])("puts a row's photo level with its leading tile at text s
   expect(typeof holder("lead").props.style.marginTop).toBe("number");
   expect(holder("photo").props.style.marginTop).toBe(holder("lead").props.style.marginTop);
   expect(renderer!.root.findAll((n) => String(n.type) === "Icon" && n.props.name === "chevron-forward")).toHaveLength(0);
-  await act(async () => renderer!.update(<Row title="Park day" detail="1 photo" leading={tile} onPress={() => {}} />));
-  expect(renderer!.root.findAll((n) => String(n.type) === "Icon" && n.props.name === "chevron-forward")).toHaveLength(1);
+  await act(async () => renderer!.update(<Row title="Park day" detail="1 photo" leading={tile} thumb={null} onPress={() => {}} />));
+  const chevron = renderer!.root.findAll((n) => String(n.type) === "Icon" && n.props.name === "chevron-forward");
+  expect(chevron).toHaveLength(1);
+  // The same width as the photo, so the words wrap the same with or without one.
+  if (scale < 2) expect(renderer!.root.findAll((n) => n.props.style?.width === 44 && n.findAll((m) => m === chevron[0]).length > 0).length).toBeGreaterThan(0);
   mock.fontScale = 1;
 });
 it("stops a Section heading growing past where a long word would split, and leaves other headings alone", async () => {

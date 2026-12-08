@@ -1040,8 +1040,11 @@ export function Row({
   icon?: IconName;
   /** Replaces the icon tile, for example a journal entry's date block. */
   leading?: React.ReactNode;
-  /** A 44-point picture in place of the chevron, level with the leading tile, so a row with one is as tall as one without (UI-07). */
-  thumb?: React.ReactNode;
+  /**
+   * A 44-point picture in place of the chevron, level with the leading tile, so a row with one is as tall as one without
+   * (UI-07). `null` keeps the chevron in a slot that wide, for rows that may have one, so a photo arriving never rewraps the words.
+   */
+  thumb?: React.ReactNode | null;
   onPress: () => void;
   trailing?: React.ReactNode;
   hint?: string;
@@ -1055,7 +1058,8 @@ export function Row({
     firstLineTop = !stacked && (icon || leading) ? Math.max(0, (44 - firstLineHeight) / 2) : 0,
     iconTop = stacked ? 0 : Math.max(0, (firstLineHeight - 44) / 2),
     chevron = thumb ? <View style={{ marginLeft: stacked ? "auto" : 0, marginTop: iconTop }}>{thumb}</View>
-      : <View style={{ marginLeft: stacked ? "auto" : 0, paddingTop: stacked ? 13 : firstLineTop + Math.max(0, (firstLineHeight - 17) / 2) }}>
+      : <View style={{ marginLeft: stacked ? "auto" : 0, paddingTop: stacked ? 13 : firstLineTop + Math.max(0, (firstLineHeight - 17) / 2),
+        ...(thumb === null ? { width: 44, alignItems: "flex-end" } : {}) }}>
         {trailing ?? <Icon name="chevron-forward" size={17} color={c.muted} />}
       </View>;
   return (

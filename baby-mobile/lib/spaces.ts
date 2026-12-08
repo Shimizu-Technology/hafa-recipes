@@ -142,8 +142,10 @@ export function babiesFor(bootstrap: ChoosingBaby, draft: ChoosingDraft, saved?:
     const space = saved?.space_id ?? draft.space_id ?? personal;
     return draft.kind === "journal" && space === personal ? children : children.filter((child) => child.space_id === space);
   }
+  // A new event's babies are its chosen space's, as its form shows: a Just me event drops a family baby rather than be
+  // moved to the family with it (#989).
   const choice = choiceFor(bootstrap as Bootstrap, draft);
-  if (!choice || draft.kind === "event" || (draft.kind === "journal" && !choice.shared)) return children;
+  if (!choice || (draft.kind === "journal" && !choice.shared)) return children;
   return children.filter((child) => child.space_id === choice.space_id);
 }
 /**

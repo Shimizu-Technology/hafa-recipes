@@ -114,7 +114,8 @@ export function RecordRow({ record, pending = false, now }: { record: BabyRecord
       numericDetail
       icon={recordIcon(record)}
       leading={record.kind === "journal" || record.kind === "question" ? <DateBlock iso={record.occurred_at} /> : undefined}
-      thumb={savedPhoto || waitingPhoto ? <JournalThumb saved={savedPhoto} waiting={waitingPhoto} onKnown={() => learned((n) => n + 1)} /> : undefined}
+      // Every journal row keeps the photo's width, with or without one (UI-07).
+      thumb={savedPhoto || waitingPhoto ? <JournalThumb saved={savedPhoto} waiting={waitingPhoto} onKnown={() => learned((n) => n + 1)} /> : record.kind === "journal" ? null : undefined}
       onPress={() => router.push({ pathname: record.kind === "event" ? "/event/[id]" : "/record/[id]", params: { id: record.id } })}
     />
   );

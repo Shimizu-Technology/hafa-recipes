@@ -186,7 +186,8 @@ describe("#989: a journal entry's photo in the list", () => {
     expect((renderer!.root.findByType("Row" as never).props as { detail: string }).detail).toContain("1 photo");
   });
   it("keeps the chevron for an entry with no photo, a caregiver's copy without them, and anything not in the journal", async () => {
-    expect((await thumb(row("journal", {}, "Words only"))).held.thumb).toBeUndefined();
+    // A journal row with no photo keeps the photo's width for its chevron, so one arriving can't rewrap the words.
+    expect((await thumb(row("journal", {}, "Words only"))).held.thumb).toBeNull();
     await act(async () => renderer!.unmount());
     expect((await thumb(row("diaper", { type: "dirty", attachment_ids: ["a"] }, "Diaper"))).held.thumb).toBeUndefined();
   });

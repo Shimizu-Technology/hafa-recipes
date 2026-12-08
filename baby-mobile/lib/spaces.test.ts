@@ -507,6 +507,14 @@ describe("where new entries start (#989)", () => {
     expect(stampedDraft(state(), undefined, { ...(moment as object), id: "d", title: "", body: "", occurred_at: "", files: [] } as never)!.data).toEqual({ moment: true });
     expect(choiceFor(boot([own, { ...shared, role: "caregiver" }]), fresh("journal"))).toBeNull();
   });
+  it("drops a family baby from a new event that starts Just me, and keeps it on a shared one (CodeRabbit on #999)", () => {
+    const event = (extra: object = {}) => fresh("event", { child_id: "baby", ...extra });
+    expect(choiceFor(justMe(), event())).toMatchObject({ shared: false, space_id: personal });
+    expect(fittingChild(justMe(), event())).toBeNull();
+    expect(babiesFor(justMe(), event()).map((child) => child.id)).toEqual(["mine"]);
+    expect(fittingChild(boot(), event())).toBe("baby");
+    expect(fittingChild(justMe(), event({ shared: true }))).toBe("baby");
+  });
   it("sends posts shared in from another app where her setting says", () => {
     expect(shareDestination(boot())).toBe(family);
     expect(shareDestination(justMe())).toBe(personal);

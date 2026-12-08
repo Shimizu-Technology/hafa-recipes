@@ -366,7 +366,11 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     from = seen && moved.revision && onlyMoved(seen, moved.record, moved.revision) ? seen.revision : undefined,
     follow = <T extends { revision?: number }>(row: T): T => (from !== undefined && moved.revision && row.revision === from ? { ...row, revision: moved.revision } : row),
     fileUploads = { ...state.fileUploads };
-  if (!isRow && change.type === "save" && (change.record.kind === "journal" && change.space_id === state.bootstrap?.personal_space_id || visitLinked.includes(change.record.kind) && change.record.data.event_id))
+  // Private writing whose baby moved to a family stops for her to review in Sync, without the baby, rather than follow it
+  // there: a journal entry, or a post, event or question she kept Just me while in a family (#989).
+  const keptPrivate = change.type === "save" && change.space_id === state.bootstrap?.personal_space_id &&
+    (change.record.kind === "journal" || (["source", "event", "question"].includes(change.record.kind) && familySpaces(state.bootstrap)[0]?.role === "parent"));
+  if (!isRow && change.type === "save" && (keptPrivate || visitLinked.includes(change.record.kind) && change.record.data.event_id))
     return { ...state, outbox: state.outbox.map((m): Mutation => {
       if (!chain.has(m.id)) return m;
       const stopped = { ...m, error: change.record.data.event_id ? visitLinkWords(change.record.kind) : privateBabyMessage, conflict: false };
