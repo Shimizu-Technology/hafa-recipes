@@ -96,6 +96,7 @@ from app.domains.baby.schemas import (
     CollectionData,
     EventData,
     FeedActionRequest,
+    HospitalDetails,
     Kind,
     Profile,
     ProfilePatch,
@@ -135,11 +136,23 @@ def child_response(row, access=None):
         "details": row.details or {},
         "revision": row.revision,
     }
+    if "hospital" in result["details"] and parent_only_hidden(row, access):
+        # What's copied from the hospital papers stays the parents', as the papers do. A caregiver never edits a profile.
+        result["details"] = {key: value for key, value in result["details"].items() if key != "hospital"}
     if getattr(access, "enabled", False) and access.client == "3":
         # Who added it, which for a pregnancy is the person expecting: news of her labor is never offered back to her.
         # Kept when the baby moves into a family. Members already see each other's names, so this adds nothing new.
         result.update(space_id=str(row.space_id), generation=row.generation, created_by=row.app_user_id)
     return result
+
+
+def parent_only_hidden(row, access):
+    if not getattr(access, "enabled", False):
+        return False
+    try:
+        return access.grant(row, kinds=False).role == "caregiver"
+    except HTTPException:
+        return True
 
 
 CHILD_DETAIL_ERRORS = {
@@ -154,6 +167,7 @@ CHILD_DETAIL_ERRORS = {
     "expecting_member": "Choose a parent in this baby's family",
     "expecting_confirmed": "Say whether who's expecting is confirmed",
     "labor_rule": "Choose contractions 2 to 15 minutes apart, lasting 1 to 3 minutes, for 1 to 4 hours",
+    "hospital": "Check what you copied from the hospital papers. Apgar is 0 to 10, and a weight 100 g to 10 kg",
 }
 
 
@@ -169,6 +183,17 @@ def child_details(stored, sent):
             value = contact_fields(value)
         if value is None:
             result.pop(key, None)
+        elif key == "hospital":
+            # Field by field, like tracking, so a phone that hasn't got the other parent's answers yet changes only what
+            # it sent: a value sets a field, null (or a blank) takes that one field off, and only `hospital: null` clears it all.
+            hospital = {**result.get(key, {}), **value}
+            for field in sent["hospital"]:
+                if field in HospitalDetails.model_fields and field not in value:
+                    hospital.pop(field, None)
+            if hospital:
+                result[key] = hospital
+            else:
+                result.pop(key, None)
         else:
             result[key] = {**result.get(key, {}), **value} if key == "tracking" else value
     if len(result.get("tracking", {})) > MAX_TRACKERS:
@@ -1245,6 +1270,10 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
         raise HTTPException(403, "A caregiver can add only their own photos")
     if caregiving and body.data.get("caregivers"):
         raise HTTPException(403, "Only a parent can choose what caregivers see")
+    if caregiving and body.kind == "event" and body.data.get("birth_record"):
+        raise HTTPException(403, "Only a parent can add the birth record")
+    if body.kind == "event" and body.data.get("birth_record") and body.data.get("recurrence"):
+        raise HTTPException(422, "The birth record doesn't repeat")
     if access.enabled and access.target.space.kind == "personal":
         # Nobody else is in a personal space, so there are no caregivers to show it to. Dropped, not refused, so a save
         # a phone queued for the family before the entry moved still lands (#988).
@@ -1319,7 +1348,16 @@ async def patch_record(
         values["data"] = source_patch_data(row.data, body.data)
     elif row.kind in PATCH_ADDITIONS and isinstance(body.data, dict):
         values["data"] = kept_additions(row.data, body.data, PATCH_ADDITIONS[row.kind])
-    if row.kind == "milestone" and isinstance(body.data, dict) and "attachment_ids" not in body.data and row.data.get("attachment_ids"):
+    birth_record = row.kind == "event" and row.data.get("birth_record") is True
+    if birth_record and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can change the birth record")
+    if birth_record and isinstance(body.data, dict) and (body.data.get("recurrence") or body.data.get("category", row.data.get("category")) != row.data.get("category")):
+        # A record, not a series or a visit: it never repeats and keeps its kind (#986).
+        raise HTTPException(422, "The birth record doesn't repeat or change kind")
+    if birth_record and "child_id" in body.model_fields_set and body.child_id != row.child_id:
+        # It's that baby's birth record: moved to another baby, or to the whole family, its papers leave the baby (#986).
+        raise HTTPException(422, "The birth record stays with its baby")
+    if (row.kind == "milestone" or birth_record) and isinstance(body.data, dict) and "attachment_ids" not in body.data and row.data.get("attachment_ids"):
         # An edit that sends no photo list changes no photos, whoever sends it; taking them all off sends []. Not a
         # PATCH_ADDITIONS key, since a milestone always stores the list and an old creation hash must stay the same (#988).
         values["data"] = {**values["data"], "attachment_ids": deepcopy(row.data["attachment_ids"])}
@@ -1370,6 +1408,11 @@ async def patch_record(
             values["data"]["attachment_ids"] = deepcopy(kept) + own
         if row.data.get("caregivers"):
             values["data"]["caregivers"] = True
+    if row.kind == "event" and isinstance(values["data"], dict):
+        # Once a birth record, always: no edit makes it an ordinary event, or another event the birth record (#986).
+        values["data"] = {key: value for key, value in values["data"].items() if key != "birth_record"}
+        if birth_record:
+            values["data"]["birth_record"] = True
     if row.kind == "event":
         stamp_provider_default(values["data"], row.data)
         from app.domains.baby.access import medical_visit
@@ -1583,6 +1626,8 @@ async def delete_record(
             }
             collection.revision, collection.updated_at = collection.revision + 1, now()
             await touch(collection, access.grant(collection) if access.enabled else None)
+    if row.kind == "event" and row.data.get("birth_record") and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can remove the birth record")
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation)
     removed_attachments = row.data.get("attachment_ids", [])

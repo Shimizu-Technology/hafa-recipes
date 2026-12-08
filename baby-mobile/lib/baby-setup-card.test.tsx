@@ -28,7 +28,10 @@ it("opens a named baby's own profile", async () => {
   await act(async () => { view = create(<BabySetupCard child={{ id: "kid", name: "Mia", revision: 1 }} />); });
   expect(texts()[0]).toBe("Is Mia here yet?");
   await act(async () => target("Baby’s here").props.onPress());
-  expect(f.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { stage: "here", id: "kid" } });
+  // One birth path (#986): a named baby's birth is the same short screen as Today's "Baby's here?".
+  expect(f.push).toHaveBeenLastCalledWith({ pathname: "/birth", params: { id: "kid" } });
+  await act(async () => target("I’m expecting").props.onPress());
+  expect(f.push).toHaveBeenLastCalledWith({ pathname: "/child", params: { stage: "expecting", id: "kid" } });
 });
 
 it("puts the choices ahead of the explanation at the largest text", async () => {

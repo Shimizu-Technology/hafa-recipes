@@ -165,6 +165,10 @@ describe("saving an edit", () => {
     expect(ended).toMatchObject({ title: "Class", occurred_at: series.occurred_at, data: { reminder_minutes: [60], recurrence: { frequency: "weekly", until: "2026-11-15" }, exceptions: [] } });
     expect(next).toMatchObject({ id: "next", title: "New class", occurred_at: "2026-11-16T00:00:00.000Z", data: { reminder_minutes: [60], category: "family", recurrence: { frequency: "weekly" }, exceptions: [skipped] } });
   });
+  it("never carries the birth record's mark into a split (#986)", () => {
+    const draft = draftOn("2026-11-16T00:00:00Z", "future");
+    expect(splitEvent({ ...draft, data: { ...draft.data, birth_record: true } }, "next")!.data).not.toHaveProperty("birth_record");
+  });
   it("drops a change whose date the next series no longer has", () => {
     const draft = draftOn("2026-11-16T00:00:00Z", "future"), later = { ...draft, ...startingAt(draft, "2026-11-16T02:00:00.000Z") };
     expect(splitEvent(later, "next")!.data.exceptions).toEqual([]);

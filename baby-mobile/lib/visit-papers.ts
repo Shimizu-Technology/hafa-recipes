@@ -69,12 +69,12 @@ export function visitPapers(state: Pick<DeviceState, "outbox" | "fileUploads">, 
  * The visit saved again with a paper added or taken off. The papers live on the visit itself, in its space, so a family
  * visit's papers reach both parents. The latest save carries the files earlier ones haven't delivered yet.
  */
-export function paperChange(state: DeviceState, event: BabyRecord, id: string, change: { add?: LocalFile[]; remove?: string }): Mutation {
+export function paperChange(state: DeviceState, event: BabyRecord, id: string, change: { add?: LocalFile[]; remove?: string }, holder = "A visit"): Mutation {
   const kept = (value?: string) => !change.remove || value !== change.remove,
     files = [...inheritedFiles(state, event.id).filter((file) => kept(file.id) && kept(file.uploaded_id)), ...(change.add ?? [])],
     attachment_ids = (event.data.attachment_ids ?? []).filter((value) => kept(value));
   if (attachment_ids.length + files.filter((file) => !file.uploaded_id || !attachment_ids.includes(file.uploaded_id)).length > paperLimit)
-    throw Error(`A visit holds up to ${paperLimit} papers and photos. Remove one to add another.`);
+    throw Error(`${holder} holds up to ${paperLimit} papers and photos. Remove one to add another.`);
   return {
     id, generation: generationOf(state.bootstrap, event.space_id) ?? state.bootstrap!.generation, ...(event.space_id ? { space_id: event.space_id } : {}),
     type: "save", record: { ...event, data: { ...event.data, attachment_ids } }, files,

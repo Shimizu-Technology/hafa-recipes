@@ -606,3 +606,14 @@ it("holds the birth boxes back until Growth has answered, so they don't show and
   await act(async () => view.update(<ChildEditor />));
   expect(field("Weight, lb").props.value).toBe("7");
 });
+it("opens the birth record from a born baby's profile, and only once there's a birth (#986)", async () => {
+  f.children = [saved({ birth_date: "2026-11-01" })]; f.params = { id: "kid" };
+  await open();
+  const row = view.root.find((n) => String(n.type) === "Row" && n.props.title === "Birth record");
+  await act(async () => row.props.onPress());
+  expect(f.push).toHaveBeenCalledWith({ pathname: "/birth-record", params: { id: "kid" } });
+  await act(async () => view.unmount());
+  f.children = [saved({ due_date: "2026-12-10" })];
+  await open();
+  expect(view.root.findAll((n) => String(n.type) === "Row" && n.props.title === "Birth record")).toHaveLength(0);
+});

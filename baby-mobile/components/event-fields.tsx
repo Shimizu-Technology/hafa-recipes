@@ -31,7 +31,7 @@ function AllDay({ on, onPress }: { on: boolean; onPress: () => void }) {
  */
 export function EventFields({ draft, change, today, quick = true }: { draft: EditorDraft; change: (value: Partial<EditorDraft>) => void; today: string; quick?: boolean }) {
   const b = useBaby(), c = useColors(), { data } = draft, zone = data.timezone, children = b.state.bootstrap!.children, scope = draft.event_edit?.scope, one = scope === "one",
-    key = recordDay(draft.occurred_at, zone), rule = data.recurrence, set = (value: Partial<EditorDraft["data"]>) => change({ data: { ...data, ...value } }),
+    key = recordDay(draft.occurred_at, zone), rule = data.recurrence, record = data.birth_record === true, set = (value: Partial<EditorDraft["data"]>) => change({ data: { ...data, ...value } }),
     // A repeat every two weeks stays as it is until she picks something else.
     repeats = frequencies.map((frequency) => ({ label: repeatName(rule?.frequency === frequency ? rule : { frequency }), value: frequency })),
     used = useMemo(() => (quick && !draft.existing ? usedEventNames(pendingRecords(b.state)) : []), [quick, draft.existing]),
@@ -92,18 +92,19 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
     </>}
     {/* Book next carries over what the last visit had, and is still one tap from saving. */}
     <Disclosure title="More details" detail={[detailsLine(draft, remindersOn), baby && babyLabel(baby, bootstrap), place].filter(Boolean).join(" · ")} startOpen={(draft.existing || quick) && detailsSet(draft, remindersOn)}>
-      {!one && <Copy kind="small">Repeat</Copy>}
-      {!one && <FilterChips label="Repeat" value={rule?.frequency ?? ""} options={[{ label: "Doesn’t repeat", value: "" }, ...repeats]}
+      {/* The birth record is a record, not a series: it never repeats, keeps its kind and stays with its baby (#986). */}
+      {!one && !record && <Copy kind="small">Repeat</Copy>}
+      {!one && !record && <FilterChips label="Repeat" value={rule?.frequency ?? ""} options={[{ label: "Doesn’t repeat", value: "" }, ...repeats]}
         onChange={(frequency) => set({ recurrence: frequency ? { ...rule, interval: rule?.frequency === frequency ? rule.interval : 1, frequency: frequency as EventRecurrence["frequency"] } : null })} />}
-      {!one && rule && <DateField label="Repeat until (optional)" dateOnly optional value={rule.until} onChange={(until) => set({ recurrence: { ...rule, until: until || null } })} />}
-      <Copy kind="small">Category</Copy>
-      <FilterChips wrap label="Category" value={naming ? "new" : categoryValue(data)} options={[...categoryChoices(labels, c.categories), { label: "New…", value: "new", dot: undefined, icon: "add" as const }]}
-        onChange={(value) => { setNaming(value === "new"); if (value !== "new") set(chooseCategory(data, value)); else set({ category: "other", category_label: null }); }} />
+      {!one && !record && rule && <DateField label="Repeat until (optional)" dateOnly optional value={rule.until} onChange={(until) => set({ recurrence: { ...rule, until: until || null } })} />}
+      {!record && <Copy kind="small">Category</Copy>}
+      {!record && <FilterChips wrap label="Category" value={naming ? "new" : categoryValue(data)} options={[...categoryChoices(labels, c.categories), { label: "New…", value: "new", dot: undefined, icon: "add" as const }]}
+        onChange={(value) => { setNaming(value === "new"); if (value !== "new") set(chooseCategory(data, value)); else set({ category: "other", category_label: null }); }} />}
       {naming && <Field label="Your category" autoFocus value={data.category_label ?? ""} maxLength={60} onChange={(label) => set({ category: "other", category_label: label })} placeholder="Car, work, church…" />}
       <Field label="Location (optional)" value={data.location ?? ""} maxLength={240} onChange={(location) => set({ location })} placeholder="Clinic, church, grandma’s house…" />
       <Field label="Who’s coming (optional)" capitalize="words" value={people} onChange={(typed) => { setPeople(typed); set({ attendees: attendeesFrom(typed) }); }} placeholder="Grandma, Auntie Rose" />
-      {!one && babies.length > 0 && <Copy kind="small">Who is it for?</Copy>}
-      {!one && babies.length > 0 && <FilterChips label="Who is it for?" value={fittingChild(bootstrap, draft, b.records.find((row) => row.id === draft.id)) ?? ""}
+      {!one && !record && babies.length > 0 && <Copy kind="small">Who is it for?</Copy>}
+      {!one && !record && babies.length > 0 && <FilterChips label="Who is it for?" value={fittingChild(bootstrap, draft, b.records.find((row) => row.id === draft.id)) ?? ""}
         options={[{ label: choice && !choice.shared ? "Just me" : "Whole family", value: "" }, ...babies.map((child) => ({ label: babyLabel(child, b.state.bootstrap), value: child.id }))]} onChange={(id) => change({ child_id: id || null })} />}
       {/* Only once reminders are on: a choice that does nothing yet would be a promise. One she already has is kept. */}
       {!one && remindersOn && <Copy kind="small">Reminder</Copy>}

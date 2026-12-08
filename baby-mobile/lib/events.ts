@@ -369,7 +369,8 @@ export function startsBeforeSplit(draft: EditorDraft) {
 export function splitEvent(draft: EditorDraft, id: string): RecordWrite | undefined {
   const edit = draft.event_edit;
   if (edit?.scope !== "future" || fromFirst(edit)) return undefined;
-  const original = ms(edit.original_start), data = continuedRule(cleaned(draft.data), draft.occurred_at, original, edit.series);
+  // The birth record's mark never goes with a split (#986): the API refuses one that carries it.
+  const { birth_record: _mark, ...kept } = cleaned(draft.data), original = ms(edit.original_start), data = continuedRule(kept, draft.occurred_at, original, edit.series);
   return { id, kind: "event", title: draft.title.trim(), body: draft.body, child_id: draft.child_id, occurred_at: draft.occurred_at,
     data: { ...data, exceptions: data.recurrence ? (edit.series.data.exceptions ?? []).filter((item) => ms(item.original_start) >= original && isStart(draft.occurred_at, data, ms(item.original_start))) : [] } };
 }

@@ -167,7 +167,8 @@ export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<
     </View>}
     <VisitMeasurements visit={{ ...visit, child_id: visit.child_id ?? null }} at={at} adding={false} />
     <VisitShots visit={{ ...visit, child_id: visit.child_id ?? null, occurred_at: at }} at={at} adding={false} />
-    {b.records.find((row) => row.id === visit.id && row.kind === "event") && <VisitPapers event={b.records.find((row) => row.id === visit.id)!} adding={false} />}
+    {/* A birth record's papers show once, from the event screen, in its own words. */}
+    {b.records.find((row) => row.id === visit.id && row.kind === "event" && row.data.birth_record !== true) && <VisitPapers event={b.records.find((row) => row.id === visit.id)!} adding={false} />}
   </>;
 }
 function linked(b: ReturnType<typeof useBaby>, row: BabyRecord, eventId: string | null) {

@@ -33,7 +33,8 @@ export function BabySetupCard({ child }: { child?: Child | null }) {
     {/* At the largest text the choices can't wait below a screenful of words. */}
     {!large && why}
     <StageOptions labels={{ expecting: "I’m expecting", here: "Baby’s here" }}
-      onChoose={(stage) => router.push({ pathname: "/child", params: { stage, ...(child ? { id: child.id } : {}) } })} />
+      // A named baby's birth goes through the one birth screen, as Today's "Baby's here?" does.
+      onChoose={(stage) => router.push(child && stage === "here" ? { pathname: "/birth", params: { id: child.id } } : { pathname: "/child", params: { stage, ...(child ? { id: child.id } : {}) } })} />
     {large && why}
     {/* F7b's "join your family" line goes under these. */}
   </Card>;

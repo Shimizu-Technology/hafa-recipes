@@ -29,6 +29,7 @@ import {
   type DeviceState,
   type EditorDraft,
   type Child,
+  type ChildDetails,
   type LocalFile,
   type Mutation,
 } from "./models";
@@ -677,7 +678,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
             if (step === "send" || birthExtrasPending(server!, next)) {
               try {
                 saved = await api.child({ id: server!.id, birth_date: next.birth_date, revision: server!.revision,
-                  ...(next.name ? { name: next.name } : {}), ...(next.details ? { details: next.details } : {}) }, rowFence(server!, next.generation));
+                  ...(next.name ? { name: next.name } : {}),
+                  // The hospital's answers go as only the fields that changed; the API merges them field by field (#986).
+                  ...(next.details ? { details: next.details as ChildDetails } : {}) }, rowFence(server!, next.generation));
               } catch (failure) {
                 if (!(failure instanceof ApiError && !failure.local && failure.status === 409) || !current()) throw failure;
                 // Something else on this child moved. The next pass reads it again and sends the date at its new revision.

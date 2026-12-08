@@ -5,7 +5,8 @@ import type { BabyApi } from "./api";
 import { basedOn, type CareStats, type StatsDay } from "./care-stats";
 import { colorWords, diaperTexture, duration, textureOptions, weightText } from "./care-format";
 import { secondsWords } from "./contractions";
-import { kindWord, type BabyRecord, type Child, type DeviceState, type Kind, type LocalFile } from "./models";
+import { kindWord, type BabyRecord, type Child, type DeviceState, type HospitalDetails, type Kind, type LocalFile } from "./models";
+import { hospitalLines } from "./birth";
 import { mutationRecordId, pendingRecords } from "./outbox";
 import { addDays, clockIn, dayRange, keyDate, recordDay } from "./tracker";
 import { moreKinds, trackerFor } from "./trackers";
@@ -288,9 +289,14 @@ function logSections(logs: BabyRecord[], timezone: string, limit: { notes: numbe
     listSection("Other logs", others, limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [d.label, row.title !== d.label && row.title, typeof d.value === "number" && `${d.value}${d.unit ? ` ${d.unit}` : ""}`].filter((part) => part !== false && part !== undefined && part !== "").join(": ")); }),
   ].join("");
 }
+/** What she copied from the hospital papers, as text: the papers themselves never go on the page. */
+function birthSection(hospital: HospitalDetails | null | undefined, logs: BabyRecord[], letters: number) {
+  const unit = logs.some((row) => row.kind === "growth" && (row.data as LogData).weight_unit === "kg") ? "kg" : "lb";
+  return listSection("Birth", hospitalLines(hospital, unit), 12, (line) => `<li>${escape(clipped(line, letters))}</li>`);
+}
 /** Whether a full page will open its Growth section with the birth measurement, for the same line. */
 export const atBirthWords = (child: Pick<Child, "birth_date" | "details"> | null | undefined, logs: BabyRecord[], timezone?: string | null, birth: readonly BabyRecord[] = []) =>
-  (child && birthWords(child, logs, timezone, birth).length ? "measurements at birth" : "");
+  [child && birthWords(child, logs, timezone, birth).length && "measurements at birth", child?.birth_date && hospitalLines(child.details?.hospital).length && "birth record"].filter(Boolean).join(" · ");
 /** What else a full page will carry, in a line for the screen. */
 export function logCounts(logs: BabyRecord[]) {
   const shot = (row: BabyRecord) => trackerFor(row)?.id === "shot", many = (rows: BabyRecord[], one: string, more = `${one}s`) => (rows.length ? `${rows.length} ${rows.length === 1 ? one : more}` : "");
@@ -342,6 +348,7 @@ td{text-align:right;border-bottom:.5pt solid #777;padding:${tight ? ".5pt" : "1p
 <p>${visitTitle ? `For ${escape(visitTitle)}. ` : ""}${first ? `${escape(longDay(first))} to ${escape(longDay(last!))}. ` : ""}Prepared ${escape(prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" }))}. Times are ${escape(timezone)}.</p></div>
 ${stats ? `<h2>Totals</h2>${totals(stats) || "<p>Nothing logged in these days.</p>"}${newbornReferenceShown(child, stats) ? newbornReference() : ""}
 <h2>Day by day</h2>${dayTable(stats.days)}` : `<p class="small">Care totals aren’t on this page.</p>`}
+${atBirth && child?.birth_date ? birthSection(child.details?.hospital, logs, limit.letters) : ""}
 ${logSections(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth) : [])}
 ${listSection(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters))}
 ${listSection("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`)}

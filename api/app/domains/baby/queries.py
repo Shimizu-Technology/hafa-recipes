@@ -99,6 +99,7 @@ def records_query(
             # Search only the content this reader may see, including totals and pagination.
             medical = or_(BabyRecord.data["category"].as_string() == "appointment",
                 BabyRecord.data["medical_visit"].as_boolean().is_(True),
+                BabyRecord.data["birth_record"].as_boolean().is_(True),
                 *(BabyRecord.data[key].as_string().is_not(None) for key in VISIT_SIGNAL_FIELDS)).is_(True)
             private = and_(BabyRecord.kind == "event", BabyRecord.space_id.in_(caregivers), medical)
             # Photo ids on rows whose photos stay the parents' aren't searched either, so no search confirms one (#988).

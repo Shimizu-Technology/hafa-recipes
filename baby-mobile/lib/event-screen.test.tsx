@@ -26,6 +26,7 @@ vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComp
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/event-row", () => ({ CategoryTile: "CategoryTile", openEvent: vi.fn() }));
 vi.mock("@/components/visit-sections", () => ({ VisitSections: "VisitSections", VisitLinks: "VisitLinks", EventNotes: "EventNotes" }));
+vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => mock.upcoming }));
 vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/phone-calendar", () => ({ phoneCalendarAvailable: () => mock.phone.available, phoneEvent: () => ({ title: "from-helper" }), phoneEventLine: () => "Only the title, time and place are copied.", addToPhoneCalendar: async (event: unknown) => { mock.phone.added.push(event); return mock.phone.result; } }));
@@ -114,6 +115,36 @@ it("takes one date off a visit without dropping a paper still on its way (#987)"
   await menu("Delete event");
   await pick("Just this one");
   expect(b.state.outbox[1]).toMatchObject({ type: "save", files: [paper] });
+});
+it("shows the birth record's papers from the calendar, and says they go if it's deleted (#986)", async () => {
+  setup([event({ recurrence: null, birth_record: true, attachment_ids: ["paper"] })]);
+  mock.params = { id: "class" };
+  await mount(EventDetail);
+  expect(found("VisitPapers", (p) => p.on === "birth").props.event.id).toBe("class");
+  await menu("Delete event");
+  expect(mock.alerts[0][1]).toBe("This removes the birth record and its hospital papers. What’s written on your baby’s profile stays.");
+  await act(async () => { renderer!.unmount(); });
+  setup([event({ recurrence: null })]);
+  await mount(EventDetail);
+  expect(found("VisitPapers", () => true)).toBeUndefined();
+});
+it("warns that the papers go on every delete of a birth record, even one an older build made repeat (#986 review)", async () => {
+  setup([event({ birth_record: true, attachment_ids: ["paper"] })]);
+  mock.params = { id: "class", at: "2026-11-02T00:00:00.000Z" };
+  await mount(EventDetail);
+  await menu("Delete event");
+  expect(mock.alerts[0][1]).toBe("This removes the birth record and its hospital papers. What’s written on your baby’s profile stays.");
+  // Nothing goes until she confirms.
+  expect(mock.baby.state.outbox).toHaveLength(0);
+});
+it("shows a caregiver the birth record on the calendar but not Edit or Delete (#986 review)", async () => {
+  const b = setup([{ ...event({ recurrence: null, birth_record: true }), space_id: "fam" }]);
+  b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "mine", spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] };
+  mock.params = { id: "class" };
+  await mount(EventDetail);
+  await act(async () => { await sheetItem("More actions").props.onPress(); });
+  expect(sheetItem("Edit event")).toBeUndefined();
+  expect(sheetItem("Delete event")).toBeUndefined();
 });
 it("deletes the event when all future starts from its first date, and ends it from a later one", async () => {
   const b = setup([event()]);
@@ -414,6 +445,15 @@ describe("the form opens on a name, a date and Save", () => {
     expect(more()).toBeDefined();
     await act(async () => more().props.onPress());
     expect(renderer!.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toEqual(expect.arrayContaining(["Name", "Location (optional)", "Who’s coming (optional)", "Note (optional)"]));
+  });
+  it("editing the birth record offers no repeat, kind or other baby (#986 review)", async () => {
+    setup([{ ...event({ recurrence: null, birth_record: true, all_day: true, category: "other" }), title: "Birth record", child_id: "baby" }]);
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    await act(async () => more().props.onPress());
+    const chips = renderer!.root.findAll((n) => String(n.type) === "FilterChips").map((n) => n.props.label);
+    for (const hidden of ["Repeat", "Category", "Who is it for?"]) expect(chips).not.toContain(hidden);
+    expect(renderer!.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toContain("Location (optional)");
   });
   it("a car appointment saves with just a typed name, no kind asked for", async () => {
     await openNew();

@@ -313,6 +313,27 @@ describe("the extra logs on the page", () => {
   });
 });
 
+describe("the birth record on the page (#986)", () => {
+  const hospital = { place: "Guam <Memorial>", delivery: "vaginal", apgar_1: 8, apgar_5: 9, blood_type: "O+", discharge_weight_g: 3200, notes: "x".repeat(600) } as const,
+    baby = { name: "Noa", birth_date: "2026-11-01", details: { hospital } };
+  it("is text only, escaped, and clipped like any note", () => {
+    const html = summaryHtml(page({ child: baby, atBirth: true }));
+    expect(html).toContain("<h2>Birth</h2><ul><li>Born at Guam &lt;Memorial&gt;</li><li>Vaginal birth</li><li>Apgar 8 at 1 minute, 9 at 5 minutes</li><li>Blood type O+</li><li>Went home at 7 lb 0.9 oz</li>");
+    expect(html).not.toContain("<img");
+    expect(html).toContain(`Notes: ${"x".repeat(393)}…`);
+    expect(summaryHtml(page({ child: baby, atBirth: true }), lastSummaryLevel)).toContain(`Notes: ${"x".repeat(43)}…`);
+  });
+  it("is left off a questions-only page, before the birth, and with nothing written down", () => {
+    expect(summaryHtml(page({ child: baby }))).not.toContain("<h2>Birth</h2>");
+    expect(summaryHtml(page({ child: { ...baby, birth_date: null }, atBirth: true }))).not.toContain("<h2>Birth</h2>");
+    expect(summaryHtml(page({ child: { name: "Noa", birth_date: "2026-11-01" }, atBirth: true }))).not.toContain("<h2>Birth</h2>");
+  });
+  it("is named on the screen before she shares it", () => {
+    expect(atBirthWords(baby, [])).toBe("birth record");
+    expect(atBirthWords({ ...baby, details: { ...baby.details, weight_at_birth_g: 3345 } }, [])).toBe("measurements at birth · birth record");
+  });
+});
+
 describe("the measurement at birth on the page", () => {
   const baby = { name: "Noa", birth_date: "2026-11-01", details: { weight_at_birth_g: 3345, length_at_birth_cm: 50.8 } },
     logged = (data: Record<string, unknown>, at = "2026-11-01T03:00:00.000Z") => ({ id: at, kind: "growth", title: "Growth", body: "", child_id: "baby", occurred_at: at, data, revision: 1, created_at: at, updated_at: at }) as any;

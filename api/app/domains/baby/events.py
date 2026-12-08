@@ -378,6 +378,9 @@ async def series_for_edit(db, access, generation, identifier, client):
     row = await owned(db, BabyRecord, access, generation, identifier)
     if row.kind != "event":
         raise HTTPException(404, "Item unavailable")
+    if row.data.get("birth_record") is True:
+        # The birth record is a record, not a series: it never repeats, so it has no dates to change (#986).
+        raise HTTPException(422, "The birth record doesn't repeat")
     return row
 
 
@@ -535,6 +538,9 @@ async def split_series(
         new.data.update({key: value for key, value in row.data.items() if key in VISIT_PRIVATE_FIELDS})
     if access.enabled and access.target.role == "caregiver" and new.data.get("attachment_ids"):
         raise HTTPException(403, "Only a parent can add papers to a visit")
+    # A split never makes a birth record, and never carries one's mark (#986).
+    if "birth_record" in new.data:
+        raise HTTPException(422, "The birth record doesn't repeat")
     if row.data.get("paste_origin") and new.data.get("paste_origin") != row.data["paste_origin"] and row.app_user_id != access.actor:
         raise HTTPException(403, "Only the person who added the original words can remove or change them")
     if medical_visit(row.data):

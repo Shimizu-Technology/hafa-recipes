@@ -317,6 +317,12 @@ describe("on an event that isn't an appointment any more", () => {
     expect(all("VisitPapers")[0].props).toMatchObject({ event: { id: "was" }, adding: false });
     expect(all("VisitShots")[0].props).toMatchObject({ visit: { id: "was" }, adding: false });
   });
+  it("leaves a birth record's papers to the event screen, so they show once (#986)", async () => {
+    const birth = record("was", "event", { category: "other", birth_record: true, attachment_ids: ["paper"] });
+    setup([birth]);
+    await mount(<VisitLinks visit={birth} />);
+    expect(all("VisitPapers")).toHaveLength(0);
+  });
   it("shows nothing when nothing's linked, and leaves another visit's alone", async () => {
     await show([record("other", "question", { event_id: "elsewhere" })]);
     expect(all("Copy")).toHaveLength(0);

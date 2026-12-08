@@ -255,3 +255,117 @@ async def test_labor_rule_is_kept_replaced_whole_checked_and_cleared(baby_api):
         assert refused.json()["detail"] == "Choose contractions 2 to 15 minutes apart, lasting 1 to 3 minutes, for 1 to 4 hours"
     cleared = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 3, "details": {"labor_rule": None}})
     assert cleared.status_code == 200 and "labor_rule" not in cleared.json()["details"]
+
+
+HOSPITAL = {"place": "Guam Memorial", "delivery": "c_section", "apgar_1": 8, "apgar_5": 9, "blood_type": "O+",
+            "newborn_screening": True, "hearing": "passed", "vitamin_k": True, "hep_b": False,
+            "discharge_weight_g": 3200, "discharge_date": "2026-12-12", "notes": "Jaundice check at 3 days.\nAll fine."}
+
+
+async def test_hospital_details_are_kept_replaced_whole_checked_and_cleared(baby_api):
+    """#986: what she copies from the hospital papers. An older build never sends it, so it can't lose it."""
+    c, h = baby_api.client, shared.GEN
+    identifier = await born_with_details(baby_api, h, {**FULL, "hospital": HOSPITAL})
+    assert (await c.get(CHILDREN, headers=h)).json()["items"][0]["details"]["hospital"] == HOSPITAL
+    # Build 61's profile edit and birth flow send only the keys they know.
+    for revision, body in ((1, {"birth_date": "2026-12-10", "details": {"birth_time": "04:10", "weight_at_birth_g": 3300}}),
+                           (2, {"name": "Renamed", "details": {"sex": "boy", "feeding": "nursing"}})):
+        kept = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": revision, **body})
+        assert kept.status_code == 200 and kept.json()["details"]["hospital"] == HOSPITAL
+    # Merged field by field: a value sets one, null or a blank takes that one off, and the rest stay.
+    changed = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 3, "details": {"hospital": {"place": "  Home  ", "apgar_1": None, "notes": " "}}})
+    assert changed.status_code == 200
+    assert changed.json()["details"]["hospital"] == {key: value for key, value in HOSPITAL.items() if key not in ("apgar_1", "notes")} | {"place": "Home"}
+    for bad in ({"apgar_1": 11}, {"apgar_5": -1}, {"apgar_1": "8"}, {"apgar_1": True}, {"blood_type": "C+"}, {"delivery": "other"},
+                {"hearing": "failed"}, {"vitamin_k": "yes"}, {"discharge_weight_g": 50}, {"discharge_weight_g": 3200.5},
+                {"discharge_date": "12/12/2026"}, {"place": "x" * 121}, {"place": "a\nb"}, {"notes": "x" * 2001}, "Guam Memorial"):
+        refused = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 4, "details": {"hospital": bad}})
+        assert refused.status_code == 422, bad
+        assert refused.json()["detail"].startswith("Check what you copied from the hospital papers")
+    # An empty object changes nothing; only `hospital: null` clears it all.
+    same = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 4, "details": {"hospital": {}}})
+    assert same.status_code == 200 and same.json()["details"]["hospital"]["place"] == "Home"
+    await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 5, "details": {"hospital": {"place": "Home"}}})
+    cleared = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 6, "details": {"hospital": None}})
+    assert cleared.status_code == 200 and "hospital" not in cleared.json()["details"]
+
+
+async def test_hospital_details_leave_old_creation_hashes_alone(baby_api):
+    """A build-61 retry of a create (no hospital key) still matches its row, and a create with one is its own save."""
+    h, c = shared.GEN, baby_api.client
+    identifier = await born_with_details(baby_api, h)
+    replay = await c.post(CHILDREN, headers=h, json={"id": identifier, "name": "Synthetic", "details": FULL})
+    assert replay.status_code == 200 and replay.json()["revision"] == 1
+    other = await c.post(CHILDREN, headers=h, json={"id": identifier, "name": "Synthetic", "details": {**FULL, "hospital": {"place": "Home"}}})
+    assert other.status_code == 409
+
+
+async def test_caregiver_never_reads_the_hospital_details(baby_api, family, monkeypatch):
+    baby_api.client._transport.app.include_router(import_module("app.domains.baby.changes").router, prefix="/api/v1/baby")
+    monkeypatch.setattr("app.domains.baby.changes.family_enabled", lambda: True, raising=False)
+    c = baby_api.client
+    identifier = await born_with_details(baby_api, records.headers(family), {**FULL, "hospital": HOSPITAL})
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).role = "caregiver"
+        await db.commit()
+    parent, carer = records.headers(family), records.headers(family, "other")
+
+    async def seen(headers):
+        listed = (await c.get(CHILDREN, headers=headers)).json()["items"][0]["details"]
+        booted = next(row for row in (await c.post("/api/v1/baby/bootstrap", headers=headers)).json()["children"] if row["id"] == identifier)["details"]
+        page = (await c.get("/api/v1/baby/changes", headers=headers)).json()
+        changed = next(item for space in page["spaces"] for item in space["items"] if item["id"] == identifier)["details"]
+        return listed, booted, changed
+
+    assert all(details == {**FULL, "hospital": HOSPITAL} for details in await seen(parent))
+    assert all(details == FULL for details in await seen(carer))
+    # Still parent-only to change, and a parent's later edit keeps it.
+    assert (await c.patch(f"{CHILDREN}/{identifier}", headers=carer, json={"revision": 1, "details": {"hospital": None}})).status_code == 403
+    edited = await c.patch(f"{CHILDREN}/{identifier}", headers=parent, json={"revision": 1, "details": {"sex": "boy"}})
+    assert edited.status_code == 200 and edited.json()["details"]["hospital"] == HOSPITAL
+
+
+async def test_a_moved_answer_never_shows_a_caregiver_the_hospital_details(baby_api, family):
+    """#986 review: the 409 "moved" answer carries the row, so it must be the reader's view of it."""
+    c = baby_api.client
+    identifier = await born_with_details(baby_api, records.headers(family), {**FULL, "hospital": HOSPITAL})
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).role = "caregiver"
+        personal = (await db.get(BabyMembership, "other")).personal_space_id
+        await db.commit()
+    mine = records.headers(personal, "other", generation=1)
+    answers = [
+        await c.patch(f"{CHILDREN}/{identifier}", headers=mine, json={"revision": 1, "name": "x"}),
+        await c.delete(f"{CHILDREN}/{identifier}?revision=1", headers=mine),
+        await c.post("/api/v1/baby/records", headers=mine, json=shared.payload("diaper", title="Diaper", body="", child_id=identifier, data={"type": "wet"})),
+    ]
+    for answer in answers:
+        assert answer.status_code == 409 and answer.json()["code"] == "moved", answer.text
+        assert "hospital" not in answer.json()["record"]["details"] and answer.json()["record"]["details"]["sex"] == "girl"
+    # A parent's own moved answer still has it.
+    async with baby_api.sessions() as db:
+        own = (await db.get(BabyMembership, "owner")).personal_space_id
+    parent = await c.patch(f"{CHILDREN}/{identifier}", headers=records.headers(own, generation=1), json={"revision": 1, "name": "x"})
+    assert parent.status_code == 409 and parent.json()["record"]["details"]["hospital"] == HOSPITAL
+
+
+async def test_a_stale_phone_changes_only_the_hospital_fields_it_sent(baby_api):
+    """#986 round 4: merged on the server, so a phone without the other parent's answers can't wipe them."""
+    c, h = baby_api.client, shared.GEN
+    identifier = await born_with_details(baby_api, h, {"sex": "girl"})
+    partner = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 1, "details": {"hospital": {"place": "GMH", "apgar_1": 8, "hep_b": False}}})
+    assert partner.status_code == 200
+    # Her phone never saw those: its change of one other field leaves them all.
+    stale = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 2, "details": {"hospital": {"blood_type": "O+"}}})
+    assert stale.json()["details"]["hospital"] == {"place": "GMH", "apgar_1": 8, "hep_b": False, "blood_type": "O+"}
+    # A null takes off only that one field; a false stays a saved answer.
+    one = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 3, "details": {"hospital": {"apgar_1": None}}})
+    assert one.json()["details"]["hospital"] == {"place": "GMH", "hep_b": False, "blood_type": "O+"}
+    # Details sent without hospital leave it as it is.
+    other = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 4, "details": {"sex": "boy"}})
+    assert other.json()["details"]["hospital"] == {"place": "GMH", "hep_b": False, "blood_type": "O+"}
+    # Taking off the last field leaves no empty object behind.
+    for revision, field in ((5, "place"), (6, "hep_b")):
+        await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": revision, "details": {"hospital": {field: None}}})
+    last = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 7, "details": {"hospital": {"blood_type": None}}})
+    assert "hospital" not in last.json()["details"]

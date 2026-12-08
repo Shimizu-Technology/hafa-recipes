@@ -97,7 +97,8 @@ export default function Today() {
     ];
   const titleText = child?.name.trim() || "Today";
   const dateLine = <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>;
-  const addBirth = () => child && router.push({ pathname: "/child", params: { id: child.id, stage: "here" } });
+  // One birth path: the same short screen as "Baby's here?".
+  const addBirth = () => child && router.push({ pathname: "/birth", params: { id: child.id } });
   const [, setContractionExpiry] = useState(0);
   const contractionNow = new Date(Math.max(now.getTime(), Date.now()));
   const activeContractions = child ? runningContractions(b.records, child.id, contractionNow) : [];
@@ -150,7 +151,8 @@ export default function Today() {
       {pregnant ? <PregnancyHero child={child} now={today} /> : <Card tone="hero" style={{ gap: 12 }}>
         <Copy kind="label">Add the birth date</Copy>
         <Copy numeric kind="small" tone="muted">{`${dueLine(child.due_date!, today)}. Add the birth date to start feeding, sleep and diaper logs and see tips for this age.`}</Copy>
-        <Button title="Add the birth date" onPress={addBirth} />
+        {/* A parent's to say, as "Baby's here?" is: a caregiver sees the date once it's added. */}
+        {parentHere && <Button title="Add the birth date" onPress={addBirth} />}
       </Card>}
       {tiles.length ? <MoreLogs child={child} now={now} shown={gridTiles} title="" big onOpen={(open, y) => { if (open) scroller.current?.scrollTo({ y, animated: true }); }} /> : whatShows}
       {/* Right under the tiles, so in labour she needn't scroll for it. */}

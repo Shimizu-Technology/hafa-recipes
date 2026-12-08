@@ -17,6 +17,7 @@ vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("../components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", tap: vi.fn(), useToast: () => mock.toast }));
 import { VisitPapers } from "../components/visit-papers";
+import { newBirthRecord } from "./birth";
 
 let renderer: ReactTestRenderer | undefined;
 const boot = { generation: 1, active: true, personal_space_id: "mine", spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 7 }] };
@@ -196,4 +197,79 @@ it("on an event that's no longer an appointment, shows its papers to take off, w
   // With none, nothing shows.
   await act(async () => { renderer!.update(<VisitPapers event={visit()} adding={false} />); });
   expect(renderer!.toJSON()).toBeNull();
+});
+describe("on the baby's birth record (#986)", () => {
+  const born = { id: "mia", name: "Mia", birth_date: "2026-12-08", revision: 2, space_id: "fam" };
+  const record = () => newBirthRecord({ id: "mia", name: "Mia", birth_date: "2026-12-08", revision: 2, space_id: "fam" }, "birth", "Pacific/Guam");
+  async function mountBirth() {
+    const b = setup();
+    b.state = { ...b.state, records: [], bootstrap: { ...boot, children: [born] } as any };
+    await act(async () => { renderer = create(<VisitPapers event={record()} on="birth" />); });
+    return b;
+  }
+  it("makes the birth record with the first paper, in the baby's family space, and says where it went", async () => {
+    mock.camera.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "discharge.jpg", mimeType: "image/jpeg" }] });
+    const b = await mountBirth();
+    expect(all("Copy").map((n) => n.props.children)).toContain("Discharge papers, the birth certificate worksheet and test results. Both parents see them.");
+    await choose("Take a photo");
+    expect(b.state.outbox[0]).toMatchObject({ type: "save", space_id: "fam", generation: 7, files: [{ id: "local-discharge.jpg" }],
+      record: { id: "birth", kind: "event", revision: 0, child_id: "mia", occurred_at: "2026-12-07T14:00:00.000Z",
+        data: { birth_record: true, all_day: true, timezone: "Pacific/Guam", attachment_ids: [] } } });
+    expect(mock.toast).toHaveBeenCalledWith("Added to the birth record. It will sync when a connection is available.");
+    // A second paper before any signal goes on the same record, carrying the first.
+    mock.camera.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///two.jpg", fileName: "apgar.jpg", mimeType: "image/jpeg" }] });
+    await choose("Take a photo");
+    expect(b.state.outbox[1]).toMatchObject({ record: { id: "birth", revision: 0 } });
+    expect(b.state.outbox[1].files.map((f: { id: string }) => f.id)).toEqual(["local-discharge.jpg", "local-apgar.jpg"]);
+  });
+  it("the first paper goes on a birth record that arrived while the picker was open, never a second one", async () => {
+    const b = await mountBirth();
+    const theirs = { ...record(), id: "theirs", revision: 3, created_at: "2026-12-08T01:00:00.000Z", data: { ...record().data, attachment_ids: ["their-paper"] } };
+    mock.camera.mockImplementationOnce(async () => {
+      b.state = { ...b.state, records: [theirs] };
+      return { canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "mine.jpg", mimeType: "image/jpeg" }] };
+    });
+    await choose("Take a photo");
+    expect(b.state.outbox).toHaveLength(1);
+    expect(b.state.outbox[0]).toMatchObject({ record: { id: "theirs", revision: 3, data: { attachment_ids: ["their-paper"] } }, files: [{ id: "local-mine.jpg" }] });
+  });
+  it("the first paper's record is on the birth date as it is when the picker returns (CodeRabbit on #1000)", async () => {
+    const b = await mountBirth();
+    mock.camera.mockImplementationOnce(async () => {
+      b.state = { ...b.state, bootstrap: { ...boot, children: [{ ...born, birth_date: "2026-12-09" }], profile: { timezone: "Pacific/Guam" } } as any };
+      return { canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "discharge.jpg", mimeType: "image/jpeg" }] };
+    });
+    await choose("Take a photo");
+    expect(b.state.outbox[0].record).toMatchObject({ id: "birth", revision: 0, occurred_at: "2026-12-08T14:00:00.000Z", data: { birth_record: true } });
+  });
+  it("the first paper isn't added once the baby is no longer born, or no longer hers to change, and its copy is removed", async () => {
+    for (const [change, role] of [[{ birth_date: null }, "parent"], [{}, "caregiver"]] as const) {
+      const b = await mountBirth();
+      mock.camera.mockImplementationOnce(async () => {
+        b.state = { ...b.state, bootstrap: { ...boot, children: [{ ...born, ...change }], spaces: boot.spaces.map((one) => one.id === "fam" ? { ...one, role } : one) } as any };
+        return { canceled: false, assets: [{ uri: "file:///late.jpg", fileName: "late.jpg", mimeType: "image/jpeg" }] };
+      });
+      await choose("Take a photo");
+      expect(b.state.outbox).toHaveLength(0);
+      expect(mock.removeLocal).toHaveBeenCalledWith("owner", "file:///late.jpg");
+      // A caregiver's screen no longer shows the papers at all; her own says why.
+      if (role === "parent") expect(all("Notice").map((n) => n.props.children)).toContain("The birth record can’t be changed from this account right now.");
+      await act(async () => renderer?.unmount());
+      mock.removeLocal.mockClear();
+    }
+  });
+  it("refuses a file that's too big before it waits, and a refused one shows why with its Remove", async () => {
+    mock.documents.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///big.pdf", name: "big.pdf", mimeType: "application/pdf", size: 3 * 1024 * 1024 }] });
+    const b = await mountBirth();
+    await choose("Choose a file");
+    expect(b.state.outbox).toHaveLength(0);
+    expect(all("Notice")[0].props.children).toBe("This PDF is over 2 MB, too big to save. Take a photo of the paper instead.");
+    const refused = { id: "m1", generation: 7, space_id: "fam", type: "save", record: record(), error: "Choose a PDF up to 2 MiB",
+      files: [{ id: "bad", uri: "file:///bad.pdf", name: "bad.pdf", mime_type: "application/pdf" }] } as Mutation;
+    b.state = { ...b.state, outbox: [refused] };
+    await act(async () => { renderer!.update(<VisitPapers event={record()} on="birth" />); });
+    expect(all("Notice").map((n) => n.props.children)).toContain("Couldn’t save this paper. Choose a PDF up to 2 MiB");
+    await act(async () => { await button("Remove from the birth record").props.onPress(); });
+    expect(b.state.outbox[0]).toMatchObject({ id: "m1", files: [], error: undefined });
+  });
 });

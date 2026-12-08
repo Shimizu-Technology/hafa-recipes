@@ -21,7 +21,7 @@ export async function allPages(read: (page: { limit: number; offset?: number }) 
   return [...rows.values()];
 }
 /** Keeps every event on the phone, however old, so the calendar and the next event still work with no signal after a relaunch. */
-async function keepEvents(b: ReturnType<typeof useBaby>) {
+export async function keepEvents(b: ReturnType<typeof useBaby>) {
   const lease = b.api.lease(), generation = b.state.bootstrap?.generation,
     rows = await allPages((page) => b.api.records({ kinds: ["event"], ...page }));
   if (!b.current()) return;

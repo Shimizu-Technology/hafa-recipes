@@ -8,7 +8,8 @@ import { deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
 import { purgeFamilyContacts } from "./contacts";
-import type { BabyRecord, BabySpace, Bootstrap, Child, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
+import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
+import { withHospital } from "./birth";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
     b.occurred_at.localeCompare(a.occurred_at)
@@ -852,13 +853,26 @@ export function withPendingBirths(state: DeviceState): DeviceState {
   if (!state.bootstrap || !state.outbox.some((m) => m.type === "child_birth")) return state;
   const children = state.outbox.reduce<Child[]>((rows, m) => m.type !== "child_birth" ? rows
     : rows.map((child) => (child.id !== m.child_id || ((child.birth_date ?? null) === m.birth_date && !birthExtrasPending(child, m)) ? child
-      : { ...child, birth_date: m.birth_date, ...(m.name ? { name: m.name } : {}), ...(m.details ? { details: { ...child.details, ...m.details } } : {}) })), state.bootstrap.children);
+      : { ...child, birth_date: m.birth_date, ...(m.name ? { name: m.name } : {}), ...(m.details ? { details: withBirthDetails(child.details, m.details) } : {}) })), state.bootstrap.children);
   return children === state.bootstrap.children ? state : { ...state, bootstrap: { ...state.bootstrap, children } };
 }
+/** A birth change's answers on a baby's, as the API puts them: the hospital's field by field (#986), the others whole. */
+export function withBirthDetails(details: ChildDetails | null | undefined, change: BirthDetails): ChildDetails {
+  const { hospital, ...rest } = change, next: ChildDetails = { ...details, ...rest };
+  return hospital === undefined ? next : { ...next, hospital: withHospital(details?.hospital, hospital) };
+}
+/** One answer, or the hospital's set of them, read the same whatever order its keys came in. Missing is null. */
+const sameAnswer = (a: unknown, b: unknown) => {
+  const plain = (value: unknown) => JSON.stringify(value && typeof value === "object" ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => x < y ? -1 : 1)) : value ?? null);
+  return plain(a) === plain(b);
+};
 /** The birth flow's name, time or weight that the API's copy doesn't have yet. */
 export function birthExtrasPending(server: Pick<Child, "name" | "details">, m: Extract<Mutation, { type: "child_birth" }>) {
   return (!!m.name && m.name !== server.name) ||
-    Object.entries(m.details ?? {}).some(([key, value]) => (server.details?.[key as keyof NonNullable<typeof m.details>] ?? null) !== (value ?? null));
+    Object.entries(m.details ?? {}).some(([key, value]) => key === "hospital"
+      // Only the hospital fields it changes: the API's copy may hold others it doesn't know about, which aren't its to wait for.
+      ? value === null ? !!server.details?.hospital : Object.entries(value as HospitalDelta).some(([field, answer]) => !sameAnswer(server.details?.hospital?.[field as keyof HospitalDetails], answer))
+      : !sameAnswer(server.details?.[key as keyof NonNullable<typeof m.details>], value));
 }
 /** What a removed birth change leaves behind: what the API said, or else what it saw before. */
 export function withoutBirth(state: DeviceState, m: Extract<Mutation, { type: "child_birth" }>, server?: Child): DeviceState {
@@ -867,7 +881,7 @@ export function withoutBirth(state: DeviceState, m: Extract<Mutation, { type: "c
     children: state.bootstrap.children.map((child) => (child.id !== m.child_id ? child : server ?? { ...child, birth_date: m.previous,
       // The birth flow's name and answers go back with it, as they were before.
       ...(m.name && m.previous_name !== undefined ? { name: m.previous_name } : {}),
-      ...(m.previous_details ? { details: Object.fromEntries(Object.entries({ ...child.details, ...m.previous_details }).filter(([, value]) => value !== null)) } : {}) })) } };
+      ...(m.previous_details ? { details: Object.fromEntries(Object.entries(withBirthDetails(child.details, m.previous_details)).filter(([, value]) => value !== null)) } : {}) })) } };
 }
 /**
  * What to do with a birth change, from the API's copy. Its revision is only how a write gets in: the question is the

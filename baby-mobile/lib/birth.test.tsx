@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NotBornYet } from "./api";
-import { birthInstant, birthMeasured, birthParts, birthWrite, gramsFrom, measuresIn, noMeasures, welcome } from "./birth";
+import { birthInstant, birthMeasured, birthParts, birthWrite, gramsFrom, hospitalEdit, hospitalForm, hospitalReverse, withHospital, hospitalIn, hospitalLines, hospitalRead, measuresIn, noMeasures, sameHospital, welcome } from "./birth";
 import { defaultRecipients, deliveredWords, newsAvailable, partnersFor, queueNews, readyToSend, recipientWords, sendPending, skippedWords, tellable, type FamilyNow } from "./family-news";
 import { newsAskFor } from "./news-ask";
 import { birthExtrasPending, withPendingBirths } from "./outbox";
@@ -17,6 +17,8 @@ vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/time-field", () => ({ TimeField: "TimeField" }));
 vi.mock("@/components/expecting-ask", () => ({ ExpectingAsk: "ExpectingAsk" }));
+vi.mock("@/components/disclosure", () => ({ Disclosure: "Disclosure" }));
+vi.mock("@/components/hospital-fields", () => ({ HospitalFields: "HospitalFields" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Notice: "Notice",
   Screen: "Screen", Section: "Section", tap: vi.fn(), useToast: () => m.toast }));
 import Birth from "../app/birth";
@@ -90,6 +92,74 @@ describe("the birth's own answers", () => {
     // The other phone set the same date first: her name and time still go.
     expect(birthExtrasPending({ ...baby, birth_date: "2026-12-08" } as Child, mutation)).toBe(true);
     expect(birthExtrasPending({ ...baby, name: "Mia", details: { birth_time: "23:40" } } as Child, mutation)).toBe(false);
+  });
+});
+
+describe("what's on the hospital papers (#986)", () => {
+  const papers = { place: "Guam Memorial", delivery: "c_section", apgar_1: 8, apgar_5: 9, blood_type: "O+", newborn_screening: true,
+    hearing: "recheck", vitamin_k: true, hep_b: true, discharge_weight_g: 3200, discharge_date: "2026-12-12", notes: "Jaundice check Friday." } as const;
+  it("reads back exactly what was saved, and nothing typed is nothing saved", () => {
+    expect(hospitalRead(hospitalForm(null, "imperial"), "imperial")).toEqual({ hospital: null });
+    expect(hospitalRead(hospitalForm(papers, "imperial"), "imperial")).toEqual({ hospital: papers });
+    expect(hospitalRead(hospitalForm(papers, "metric"), "metric")).toEqual({ hospital: papers });
+    expect(hospitalForm(papers, "imperial")).toMatchObject({ lb: "7", oz: "0.9", apgar1: "8", blood: "O+", home: "2026-12-12" });
+    expect(hospitalForm(papers, "metric").kg).toBe("3.2");
+    // Pasted with a line break or a control character, it's still one line the API takes (#986 review).
+    expect(hospitalRead({ ...hospitalForm(null, "imperial"), place: " Guam\nMemorial\u0007 Hospital\u2028 " }, "imperial")).toEqual({ hospital: { place: "Guam Memorial Hospital" } });
+    // Unticked is "not written down", never "not given".
+    expect(hospitalRead({ ...hospitalForm(null, "imperial"), place: "  Home ", hepB: false }, "imperial")).toEqual({ hospital: { place: "Home" } });
+  });
+  it("says what to fix rather than guess, and carries the going-home weight across units", () => {
+    expect(hospitalRead({ ...hospitalForm(null, "imperial"), apgar1: "11" }, "imperial")).toEqual({ error: "Check the Apgar scores: each is 0 to 10. Or leave them blank." });
+    expect(hospitalRead({ ...hospitalForm(null, "imperial"), apgar5: "nine" }, "imperial")).toHaveProperty("error");
+    expect(hospitalRead({ ...hospitalForm(null, "imperial"), lb: "7", oz: "17" }, "imperial")).toHaveProperty("error");
+    expect(hospitalRead({ ...hospitalForm(null, "metric"), kg: "32" }, "metric")).toEqual({ error: "Check the going-home weight: 0.1 to 10 kg. Or leave it blank." });
+    const typed = { ...hospitalForm(null, "imperial"), lb: "7", oz: "1" }, metric = hospitalIn(typed, "imperial", "metric");
+    expect(metric).toMatchObject({ kg: "3.203", lb: "", grams: 3203 });
+    expect(hospitalRead(hospitalIn(metric, "metric", "imperial"), "imperial")).toEqual({ hospital: { discharge_weight_g: 3203 } });
+    const typo = { ...hospitalForm(null, "imperial"), oz: "17" };
+    expect(hospitalIn(typo, "imperial", "metric")).toBe(typo);
+  });
+  it("go with the birth only when they change something, as just the fields that changed", () => {
+    expect(birthWrite(baby, "Baby", null, null, null, undefined)).toEqual({});
+    expect(birthWrite(baby, "Baby", null, null, null, { place: "Home" })).toEqual({ details: { hospital: { place: "Home" } } });
+    const had = { ...baby, details: { ...baby.details, hospital: { delivery: "vaginal", place: "Home" } } } as Child;
+    expect(birthWrite(had, "Baby", null, null, null, { place: "Home" })).toEqual({});
+    expect(birthWrite(had, "Baby", null, null, null, { place: null })).toEqual({ details: { hospital: { place: null } } });
+    expect(sameHospital({ place: "Home", delivery: "vaginal" }, { delivery: "vaginal", place: "Home" })).toBe(true);
+    // Waiting only on the fields it changes: others on the API's copy aren't its to wait for.
+    const m = { id: "m", generation: 1, type: "child_birth", child_id: "c", birth_date: "2026-12-08", previous: "2026-12-08", details: { hospital: { place: "Home", apgar_1: null } } } as const;
+    expect(birthExtrasPending({ name: "Baby", details: { hospital: { place: "Home", blood_type: "O+" } } }, m)).toBe(false);
+    expect(birthExtrasPending({ name: "Baby", details: { hospital: { place: "Home", apgar_1: 8 } } }, m)).toBe(true);
+    expect(birthExtrasPending({ name: "Baby", details: {} }, m)).toBe(true);
+  });
+  it("send only the fields she changed, null for one she emptied, and nothing when untouched (#986 round 4)", () => {
+    const opened = { place: "Home", apgar_1: 8, hep_b: false, vitamin_k: false, newborn_screening: false } as const, form = hospitalForm(opened, "imperial");
+    expect(hospitalEdit(opened, form, "imperial")).toEqual({ hospital: undefined });
+    expect(hospitalEdit(null, hospitalForm(null, "imperial"), "imperial")).toEqual({ hospital: undefined });
+    expect(hospitalEdit(opened, { ...form, apgar5: "9" }, "imperial")).toEqual({ hospital: { apgar_5: 9 } });
+    // Emptying the fields she sees sends null for just those: never a whole clear, and the false answers aren't in it.
+    expect(hospitalEdit(opened, { ...form, place: "", apgar1: "" }, "imperial")).toEqual({ hospital: { place: null, apgar_1: null } });
+    expect(hospitalEdit(opened, { ...form, hepB: true }, "imperial")).toEqual({ hospital: { hep_b: true } });
+    expect(hospitalEdit(opened, { ...form, apgar1: "12" }, "imperial")).toHaveProperty("error");
+  });
+  it("apply field by field, as the API does, and undo only what they changed", () => {
+    const partner = { place: "GMH", apgar_1: 8, hep_b: false } as const;
+    // Neon's first case: her phone never saw the partner's answers; her change to one field leaves them.
+    expect(withHospital(partner, { blood_type: "O+" })).toEqual({ ...partner, blood_type: "O+" });
+    // Neon's second: clearing the one field she sees leaves the partner's fields and a saved false.
+    expect(withHospital(partner, { place: null })).toEqual({ apgar_1: 8, hep_b: false });
+    expect(withHospital({ place: "GMH" }, { place: null })).toBeNull();
+    expect(withHospital(partner, null)).toBeNull();
+    // Undo puts back only the fields the change touched.
+    expect(hospitalReverse({ place: "Home", blood_type: "O+" }, partner)).toEqual({ place: "GMH", blood_type: null });
+  });
+  it("read as plain lines, only what she wrote down", () => {
+    expect(hospitalLines(null)).toEqual([]);
+    expect(hospitalLines(papers)).toEqual(["Born at Guam Memorial", "C-section", "Apgar 8 at 1 minute, 9 at 5 minutes", "Blood type O+",
+      "Done in hospital: newborn screening, vitamin K, hep B shot", "Hearing test needs a recheck", "Went home December 12, 2026 at 7 lb 0.9 oz",
+      "Notes: Jaundice check Friday."]);
+    expect(hospitalLines({ apgar_5: 9, discharge_weight_g: 3200 }, "kg")).toEqual(["Apgar 9 at 5 minutes", "Went home at 3.2 kg"]);
   });
 });
 
@@ -418,6 +488,12 @@ describe("the screen", () => {
     await mount();
     expect(all("Choice").map((c) => [c.props.label, c.props.selected])).toEqual([["Kami", false], ["Grandma", false]]);
   });
+  it("is a parent's to save: a caregiver is told so and has no Save (#986 review)", async () => {
+    m.baby.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "caregiver", generation: 1 }];
+    await mount();
+    expect(all("Notice")[0].props.children).toBe("Only a parent can add the birth. You can log for the baby once it’s added.");
+    expect(all("Screen")[0].props.footer).toBeUndefined();
+  });
   it("opened for a baby who's no longer on this phone, it says so and records nothing on another baby", async () => {
     const other = { ...baby, id: "other", name: "Leo" } as Child;
     m.baby.state.bootstrap.children = [other];
@@ -602,6 +678,51 @@ describe("the screen", () => {
     await save();
     expect(all("Notice")[0].props.children).toBe("Restore your private device data before saving.");
     expect(m.back).not.toHaveBeenCalled();
+  });
+  it("keeps the hospital papers folded away last, and sends them only when she fills them in", async () => {
+    await mount();
+    const section = all("Disclosure")[0];
+    expect(section.props).toMatchObject({ title: "Add more from the hospital papers" });
+    expect(section.props.startOpen).toBeFalsy();
+    // Nothing comes after it, so opening it never moves what she's filled in (UI-07).
+    const screen = all("Screen")[0].props.children.flat(Infinity).filter(Boolean);
+    expect(screen[screen.length - 1].props.title).toBe("Add more from the hospital papers");
+    await save();
+    expect(m.baby.state.outbox[0].details).toBeUndefined();
+  });
+  it("saves the hospital's answers with the birth, in its units, and Undo takes them back", async () => {
+    await mount();
+    await act(async () => { all("HospitalFields")[0].props.onChange({ place: "Guam Memorial", apgar1: "8", apgar5: "9", hepB: true, lb: "7", oz: "1" }); });
+    // A units switch carries the going-home weight too.
+    await act(async () => { all("Chips")[0].props.onChange("metric"); });
+    expect(all("HospitalFields")[0].props).toMatchObject({ unit: "metric", form: { kg: "3.203" } });
+    await save();
+    expect(m.baby.state.outbox[0]).toMatchObject({ type: "child_birth", details: { hospital: { place: "Guam Memorial", apgar_1: 8, apgar_5: 9, hep_b: true, discharge_weight_g: 3203 } },
+      previous_details: { hospital: { place: null, apgar_1: null, apgar_5: null, hep_b: null, discharge_weight_g: null } } });
+    await act(async () => { await m.toast.mock.calls[0][1].onPress(); });
+    expect(m.baby.state.outbox).toHaveLength(0);
+  });
+  it("a closed section never clears the other parent's answers that arrived while it was open (CodeRabbit on #1000)", async () => {
+    await mount();
+    m.baby.state.bootstrap.children = [{ ...baby, details: { ...baby.details, hospital: { place: "Guam Memorial", apgar_1: 8 } } }];
+    await save();
+    expect(m.baby.state.outbox[0].details).toBeUndefined();
+  });
+  it("what she changes goes over the other parent's answers, which stay (CodeRabbit on #1000)", async () => {
+    await mount();
+    m.baby.state.bootstrap.children = [{ ...baby, details: { ...baby.details, hospital: { place: "Guam Memorial", apgar_1: 8 } } }];
+    await act(async () => { all("HospitalFields")[0].props.onChange({ hepB: true }); });
+    await save();
+    // Only her change goes; the API, and this phone meanwhile, put it over the other parent's answers.
+    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { hep_b: true } });
+    expect(withPendingBirths(m.baby.state).bootstrap!.children[0].details!.hospital).toEqual({ place: "Guam Memorial", apgar_1: 8, hep_b: true });
+  });
+  it("says when an Apgar can't be read, and saves nothing", async () => {
+    await mount();
+    await act(async () => { all("HospitalFields")[0].props.onChange({ apgar1: "12" }); });
+    await save();
+    expect(m.toast.mock.calls[0][0]).toBe("Check the Apgar scores: each is 0 to 10. Or leave them blank.");
+    expect(m.baby.state.outbox).toHaveLength(0);
   });
   it("says when the weight can't be read, and saves nothing", async () => {
     await mount();
