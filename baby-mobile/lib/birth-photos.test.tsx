@@ -6,8 +6,8 @@ import { galleryItems } from "./gallery";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import { emptyState, type BabyRecord, type Bootstrap, type Child, type DeviceState } from "./models";
 
-const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), back: vi.fn(), toast: vi.fn(), params: {} as Record<string, string> }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions: () => ({ fontScale: 1 }) }));
+const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), back: vi.fn(), toast: vi.fn(), params: {} as Record<string, string>, fontScale: 1 }));
+vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}` }));
 vi.mock("expo-router", () => ({ router: { push: m.push, back: m.back }, useLocalSearchParams: () => m.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
@@ -70,7 +70,7 @@ describe("Today's welcome after the birth", () => {
     let state = { ...emptyState(), hiddenToday } as DeviceState;
     m.baby = { get state() { return state; }, records: [], commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { state = change(state); }) };
   }
-  beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.push.mockClear(); m.toast.mockClear(); setup(); });
+  beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.push.mockClear(); m.toast.mockClear(); m.fontScale = 1; setup(); });
   afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
   const mount = async (child = mia, today = new Date(2026, 11, 10), family = true) => {
     await act(async () => { renderer = create(<BirthWelcome child={child} today={today} family={family} />); });
@@ -92,6 +92,15 @@ describe("Today's welcome after the birth", () => {
     expect(all("Section")[0].props.title).toBe("Welcome, little one");
     expect(all("Row").map((one) => one.props.title)).toEqual(["Photos of your baby", "Hospital papers"]);
     expect(JSON.stringify(all("Row").map((one) => one.props.detail))).not.toMatch(/family|caregiver/);
+  });
+  it("at the largest text, leaves the title the whole width and puts Hide under the rows", async () => {
+    m.fontScale = 3.1;
+    await mount();
+    expect(all("Section")[0].props.action).toBeUndefined();
+    const hide = all("Button").find((one) => one.props.accessibilityLabel === "Hide Welcome")!;
+    expect(hide.props.title).toBe("Hide");
+    await act(async () => { hide.props.onPress(); });
+    expect(m.baby.state.hiddenToday).toEqual(["welcome:c"]);
   });
   it("is there for the first two weeks only", async () => {
     await mount(mia, new Date(2026, 11, 23));

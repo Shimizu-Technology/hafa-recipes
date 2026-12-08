@@ -8,7 +8,7 @@ import { pregnancyProgress } from "../lib/timing";
 import { callIf, dayOfLife, dayPlan, hiddenOnToday, todoDone, typicalNote, weekPlan, withHidden, type Sourced, type TodayCard, type Todo } from "../lib/this-week";
 import { MedicalSource } from "./medical-source";
 import { useExpectingVoice } from "./expecting-voice";
-import { Copy, Grouped, PressTarget, Row, Section, fonts, typeScale, useColors, useToast } from "./ui";
+import { Button, Copy, Grouped, PressTarget, Row, Section, fonts, typeScale, useColors, useToast } from "./ui";
 
 /** "Hide", top right of the section, with Undo. What shows brings it back, unless `said` names where else it is. */
 function useHide(card: TodayCard, words: string, said = `${words} hidden. What shows brings it back.`) {
@@ -83,9 +83,11 @@ export function DayOfLife({ child, today }: { child: Child; today: Date }) {
  */
 export function BirthWelcome({ child, today, family }: { child: Child; today: Date; /** The baby is in a family, so who sees what is said. */ family: boolean }) {
   const name = child.name.trim(), { hidden, hide } = useHide(`welcome:${child.id}`, "Welcome", `Hidden. ${name ? `${name}’s` : "The"} birth record is on ${name ? "their" : "your baby’s"} profile, with the hospital papers and photos.`),
-    day = child.birth_date ? dayOfLife(child.birth_date, today) : null;
+    day = child.birth_date ? dayOfLife(child.birth_date, today) : null,
+    // At the largest sizes "Welcome," alone is wider than the room beside Hide, so Hide goes under the rows instead.
+    large = useWindowDimensions().fontScale >= 1.5;
   if (hidden || !day || day > 14) return null;
-  return <Section title={welcome(name).replace(/\.$/, "")} action={<HideLink label="Hide Welcome" onPress={hide} />}>
+  return <Section title={welcome(name).replace(/\.$/, "")} action={large ? undefined : <HideLink label="Hide Welcome" onPress={hide} />}>
     <Copy kind="small" tone="muted">Add photos whenever you’re ready. Both are optional.</Copy>
     <Grouped>
       <Row wrap wrapDetail title={`Photos of ${name || "your baby"}`} icon="camera-outline"
@@ -94,5 +96,6 @@ export function BirthWelcome({ child, today, family }: { child: Child; today: Da
       <Row wrap wrapDetail title="Hospital papers" icon="document-text-outline" detail={family ? "Photos and PDFs of the papers. Only parents see them." : "Photos and PDFs of the papers, on the birth record."}
         onPress={() => router.push({ pathname: "/birth-record", params: { id: child.id } })} />
     </Grouped>
+    {large && <Button variant="ghost" title="Hide" accessibilityLabel="Hide Welcome" onPress={hide} />}
   </Section>;
 }
