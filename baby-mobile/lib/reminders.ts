@@ -6,8 +6,13 @@ import { reminderClock } from "./reminder-clock";
 import type { MedicineReminder } from "./medicine-checks";
 async function clearOwnedReminders(owner: string) {
   if (Platform.OS === "web") return;
+  // A "your contractions match your plan" notice already on the Lock Screen goes with the account too.
+  // Each on its own: one that won't go mustn't leave the others on the Lock Screen.
+  try {
+    await Promise.allSettled((await Notifications.getPresentedNotificationsAsync()).filter((n) => n.request.content.data?.laborOwner === owner).map((n) => Notifications.dismissNotificationAsync(n.request.identifier)));
+  } catch { /* nothing delivered, or not readable: the scheduled ones below still go */ }
   for (const n of await Notifications.getAllScheduledNotificationsAsync())
-    if (n.content.data?.babyOwner === owner || n.content.data?.copyOwner === owner || n.content.data?.medicineOwner === owner) await Notifications.cancelScheduledNotificationAsync(n.identifier);
+    if (n.content.data?.babyOwner === owner || n.content.data?.copyOwner === owner || n.content.data?.medicineOwner === owner || n.content.data?.laborOwner === owner) await Notifications.cancelScheduledNotificationAsync(n.identifier);
 }
 export interface ReminderScope {
   authoritative: boolean;
@@ -167,7 +172,8 @@ async function reconcileOwnedMedicine(owner: string, wanted: MedicineReminder[])
 }
 
 const pending = new Map<string, Promise<unknown>>();
-function ordered<T>(owner: string, work: () => Promise<T>) {
+/** One at a time per key: whatever touches the phone's notifications under the same owner waits for the one before it. */
+export function ordered<T>(owner: string, work: () => Promise<T>) {
   const next = (pending.get(owner) ?? Promise.resolve()).catch(() => undefined).then(work);
   pending.set(owner, next);
   return next;

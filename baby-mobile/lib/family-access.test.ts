@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { accessFence, backupState, sanitizeFamilyAccess } from "./family-access";
 import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type ImportJob, type Mutation } from "./models";
-import { retargeted } from "./outbox";
+import { fencedState, retargeted, withoutFamily } from "./outbox";
 
 const personal = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 } as const;
 const family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 } as const;
@@ -22,6 +22,7 @@ const childDraft = { creation_id: "edit", generation: 1 } as NonNullable<DeviceS
 const to = { kind: "family" as const, space_id: "f", space_generation: 2, revision: 1, epoch: null };
 const care = { space_id: "f", space_generation: 2, revision: 1, shared: true };
 const job = { id: "job", status: "queued", space_id: "p", generation: 1 };
+const alert = { at: "2026-11-04T01:00:00Z", anchorId: "c", rule: { apart_min: 5, long_min: 1, hours: 1 } };
 const phone = (spaces: Bootstrap["spaces"]): DeviceState => ({
   ...emptyState(),
   bootstrap: { generation: 1, personal_space_id: "p", spaces, active: true, ai_available: false,
@@ -37,6 +38,7 @@ const phone = (spaces: Bootstrap["spaces"]): DeviceState => ({
   medicineChecks: [check("mine"), check("family-child")],
   pendingNews: [pending("mine"), pending("family-child")],
   feedTimer: { child_id: "family-child", generation: 2, started_at: "2026-11-04", segments: [] },
+  laborAlerts: { mine: alert, "family-child": alert },
   contactDraft: { generation: 1, to, edits: { doctor: { name: "Family doctor" } } },
   peopleDraft: { generation: 1, to, base: { call_sheet: [], entries: [] }, people: { call_sheet: [], entries: [] } },
 });
@@ -61,6 +63,7 @@ it.each([
     expect(result.medicineChecks).toEqual([check("mine")]);
     expect(result.pendingNews).toEqual([pending("mine")]);
     expect(result.feedTimer).toBeUndefined();
+    expect(result.laborAlerts).toEqual({ mine: alert });
     expect(result.contactDraft).toBeUndefined();
     expect(result.peopleDraft).toBeUndefined();
     expect(sanitizeFamilyAccess(result)).toEqual(result);
@@ -82,6 +85,7 @@ it("keeps everything on offline cold start with cached spaces", () => {
   expect(result.medicineChecks).toEqual(cached.medicineChecks);
   expect(result.pendingNews).toEqual(cached.pendingNews);
   expect(result.feedTimer).toEqual(cached.feedTimer);
+  expect(result.laborAlerts).toEqual(cached.laborAlerts);
   expect(result.contactDraft).toEqual(cached.contactDraft);
   expect(result.peopleDraft).toEqual(cached.peopleDraft);
 });
@@ -460,5 +464,103 @@ describe("the export access fence", () => {
     const latest = { ...shown, bootstrap: { ...shown.bootstrap!, spaces: [personal, { ...family, role: "caregiver" as const }] } };
     expect(() => accessFence(() => latest, shown)()).toThrow("Access changed");
     expect(() => accessFence(() => latest)()).not.toThrow();
+  });
+});
+
+describe("a baby's \"rule met\" alert goes with the baby or its family (#979)", () => {
+  it("leaves with a family this phone left, and is kept for her own baby", () => {
+    const left = withoutFamily(phone([personal, family]), "f", () => "id");
+    expect(left.laborAlerts).toEqual({ mine: alert });
+  });
+  it("is dropped with a family erased and begun again under the same id, or when its access is lost", () => {
+    const before = phone([personal, family]);
+    const again = fencedState(before, { generation: 1, spaces: [personal, { ...family, generation: 9 }] });
+    expect(again.laborAlerts).toEqual({ mine: alert });
+    expect(sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal] } }, { previous: before }).laborAlerts).toEqual({ mine: alert });
+  });
+  it("is kept across a fence for a baby that's only absent while a pass of changes still has pages (changes.more), and dropped once it hasn't", () => {
+    const before = phone([personal, family]), mid: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild] }, changes: { cursor: {}, access: {}, more: true } };
+    expect(fencedState(mid, { generation: 5, spaces: [personal, family] }).laborAlerts).toHaveProperty("family-child");
+    expect(fencedState({ ...mid, changes: { cursor: {}, access: {} } }, { generation: 5, spaces: [personal, family] }).laborAlerts ?? {}).not.toHaveProperty("family-child");
+  });
+  it("is dropped, apart from a family baby's, when the account's generation changes", () => {
+    const before = phone([personal, family]);
+    expect(fencedState(before, { generation: 5, spaces: [personal, family] }).laborAlerts).toEqual({ "family-child": alert });
+    expect("laborAlerts" in fencedState(before, 5)).toBe(false);
+  });
+});
+
+describe("an alert stays while its family's snapshot is being sent again (#979)", () => {
+  it("is kept for a baby that's only absent mid-reset, and dropped once the reset is over and the baby is really not there", () => {
+    const before = phone([personal, family]), mid: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild] }, changes: { cursor: {}, access: {}, resync: ["f"] } };
+    expect(sanitizeFamilyAccess(mid, { previous: before }).laborAlerts).toEqual({ mine: alert, "family-child": alert });
+    const over: DeviceState = { ...mid, changes: { cursor: {}, access: {} } };
+    expect(sanitizeFamilyAccess(over, { previous: before }).laborAlerts).toEqual({ mine: alert });
+  });
+  it("is still dropped mid-reset when the family itself is no longer held", () => {
+    const before = phone([personal, family]), gone: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, spaces: [personal], children: [ownChild] }, changes: { cursor: {}, access: {}, resync: ["f"] } };
+    expect(sanitizeFamilyAccess(gone, { previous: before }).laborAlerts).toEqual({ mine: alert });
+  });
+});
+
+describe("the pages-to-come marks (#979 round 15)", () => {
+  it("keeps only the families that are held, and keeps an empty list a list, so naming none isn't the older mark for every family", () => {
+    const state: DeviceState = { ...phone([personal, family]), changes: { cursor: { f: 0 }, access: { f: 1 }, more: true, moreSpaces: ["f", "retired"] } };
+    expect(sanitizeFamilyAccess(state).changes?.moreSpaces).toEqual(["f"]);
+    expect(sanitizeFamilyAccess({ ...state, changes: { ...state.changes!, moreSpaces: ["retired"] } }).changes?.moreSpaces).toEqual([]);
+    // The older mark, with no families named, stays that.
+    const older = sanitizeFamilyAccess({ ...state, changes: { cursor: { f: 0 }, access: { f: 1 }, more: true } });
+    expect(older.changes?.moreSpaces).toBeUndefined();
+    expect(older.changes?.more).toBe(true);
+  });
+});
+
+describe("the reset mark (#979 round 4)", () => {
+  const other = { id: "g", kind: "family", role: "parent", generation: 3, access_version: 1 } as const;
+  const marked = (): DeviceState => ({ ...phone([personal, family, other]), changes: { cursor: { f: 0, g: 0 }, access: { f: 1, g: 1 }, resync: ["f", "g"] } });
+  it("is carried through another family's change, and through the account's, for the families still held", () => {
+    const state = marked();
+    const retired = fencedState(state, { generation: 1, spaces: [personal, family, { ...other, generation: 9 }] });
+    expect(retired.changes?.resync).toEqual(["f"]);
+    const regenerated = fencedState(state, { generation: 5, spaces: [personal, family] });
+    expect(regenerated.changes?.resync).toEqual(["f"]);
+  });
+  it("is dropped with no spaces listed, so it can never stick", () => {
+    const state: DeviceState = { ...marked(), bootstrap: { ...marked().bootstrap!, spaces: undefined } };
+    expect(sanitizeFamilyAccess(state).changes?.resync).toBeUndefined();
+  });
+  it("only counts for a family that's held when it guards an alert", () => {
+    const before = marked(), mid: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild], spaces: [personal, family] }, changes: { cursor: {}, access: {}, resync: ["g"] } };
+    // "g" isn't held any more, so its mark protects nothing: the baby, absent, is dropped.
+    expect(sanitizeFamilyAccess(mid, { previous: { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild, { ...familyChild, space_id: "g", generation: 3 }] } } }).laborAlerts).toEqual({ mine: alert });
+  });
+  it("hands back only the marks of families that are held, so one that isn't can't pause anything", () => {
+    const before = marked(), mid: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, family] }, changes: { cursor: {}, access: {}, resync: ["f", "g"] } };
+    expect(sanitizeFamilyAccess(mid, { previous: before }).changes?.resync).toEqual(["f"]);
+    const none: DeviceState = { ...mid, changes: { cursor: {}, access: {}, resync: ["g"] } };
+    expect(sanitizeFamilyAccess(none, { previous: before }).changes).toEqual({ cursor: {}, access: {} });
+  });
+  it("keeps a surviving family's alerts through a change of the account's generation, while that family's snapshot is coming back, but not its own born-away babies'", () => {
+    const state = marked(), mid: DeviceState = { ...state, bootstrap: { ...state.bootstrap!, children: [ownChild] }, changes: { ...state.changes!, resync: ["f"] } };
+    const kept = fencedState(mid, { generation: 5, spaces: [personal, family] });
+    expect(kept.laborAlerts).toEqual({ "family-child": alert });
+    // Without a reset mark, a baby that isn't here is gone.
+    expect(fencedState({ ...mid, changes: { cursor: {}, access: {} } }, { generation: 5, spaces: [personal, family] }).laborAlerts).toBeUndefined();
+  });
+});
+
+describe("the pass marker (#979)", () => {
+  const other = { id: "g", kind: "family", role: "parent", generation: 3, access_version: 1 } as const;
+  const marked = (): DeviceState => ({ ...phone([personal, family, other]), changes: { cursor: { f: 0, g: 0 }, access: { f: 1, g: 1 }, more: true, resync: ["f", "g"] } });
+  it("is kept when a family is left, and through a change of another's generation or the account's, for the families still held", () => {
+    expect(withoutFamily(marked(), "g", () => "id").changes).toEqual({ cursor: { f: 0 }, access: { f: 1 }, more: true, resync: ["f"] });
+    expect(fencedState(marked(), { generation: 1, spaces: [personal, family, { ...other, generation: 9 }] }).changes?.more).toBe(true);
+    expect(fencedState(marked(), { generation: 5, spaces: [personal, family] }).changes?.more).toBe(true);
+  });
+  it("keeps the alert of a legacy baby with no space (the personal one) while a pass has pages to come", () => {
+    const before = phone([personal, family]), legacy = { id: "old", name: "old", revision: 1 } as never;
+    const mid: DeviceState = { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild] }, laborAlerts: { old: alert }, changes: { cursor: {}, access: {}, more: true } };
+    expect(sanitizeFamilyAccess(mid, { previous: { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild, legacy] } } }).laborAlerts).toEqual({ old: alert });
+    expect(sanitizeFamilyAccess({ ...mid, changes: { cursor: {}, access: {} } }, { previous: { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild, legacy] } } }).laborAlerts).toEqual({});
   });
 });

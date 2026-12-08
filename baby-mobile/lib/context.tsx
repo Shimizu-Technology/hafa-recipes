@@ -97,7 +97,7 @@ import { clearFiles, removeLocal, uploadFile } from "./files";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, changePagesPerPass, removedFrom } from "./changes";
+import { applyChanges, changePagesPerPass, removedFrom, sameChanges, unlistedSpaces } from "./changes";
 import { forgetInvite } from "./family";
 import { nativePushDevice } from "./push-native";
 import { createCareWidget } from "./care-widget";
@@ -225,6 +225,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     reportAgain = useRef(false),
     lastReport = useRef(""),
     rerun = useRef(false),
+    // Passes begun, and the answers held back for naming an unlisted family, by the pass they were held in (`pullChanges`).
+    passes = useRef(0), heldAnswers = useRef({ pass: -1, count: 0 }),
     /** A pass asked for while leaving the app found one running: its rerun runs in the background too, once. */
     rerunLeaving = useRef(false),
     onlineRef = useRef(true),
@@ -479,22 +481,41 @@ export function BabyProvider({ children }: PropsWithChildren) {
   }
   /** What other phones did. A failure is quiet: everything here stays as it is and the next pass asks from the same place. */
   async function pullChanges() {
-    const lease = api.lease();
+    let lease = api.lease();
+    // Whether the bootstrap was read again in this pull because an answer named a family it doesn't list.
+    let askedBootstrap = false;
     try {
       for (let page = 0; page < changePagesPerPass; page++) {
         // A long first snapshot doesn't carry on once she's left, or under another account.
         if (!current() || closing.current || deleting.current || AppState.currentState === "background") return;
         const held = ref.current.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
+        // An answer that names a family this phone's bootstrap doesn't list (one just made or joined, mid-pass) is held back whole (`applyChanges`): nothing of it is taken in, and
+        // nothing is committed. Read the bootstrap again, once, and ask again from the same place. If it still doesn't list it, this pull ends, never taking in half an answer, and the
+        // next timed pass tries again (no rerun: that would spin). /bootstrap and /changes read the same membership, so a family that stays unlisted is a server fault: after three
+        // timed passes in a row the ordinary sync error shows, while it keeps being held.
+        if (unlistedSpaces(ref.current, answer).length) {
+          if (askedBootstrap) {
+            if (heldAnswers.current.pass !== passes.current) heldAnswers.current = { pass: passes.current, count: heldAnswers.current.count + 1 };
+            if (heldAnswers.current.count >= 3 && current()) setError("Couldn’t sync — retrying");
+            return;
+          }
+          askedBootstrap = true;
+          if (!(await mergeBootstrap(await api.bootstrap()))) return;
+          lease = api.lease();
+          continue;
+        }
+        heldAnswers.current = { pass: -1, count: 0 };
         let result: ReturnType<typeof applyChanges> | undefined;
         await commit((s) => {
           result = applyChanges(s, answer, Crypto.randomUUID);
           // A bootstrap sent before this removal can't bring the family back.
-          if (answer.removed_space_ids.length) api.fenceBootstraps?.();
+          if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
           return result.state;
         }, lease);
         if (result?.changed && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
-        if (!result?.more || JSON.stringify(result.state.changes) === JSON.stringify(held)) return;
+        // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.
+        if (!result?.more || sameChanges(ref.current.changes, held)) return;
       }
       rerun.current = true;
     } catch { /* The next pass carries on from the saved cursor. */ }
@@ -548,6 +569,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     }
     if (ref.current.bootstrap.active === false && !needsSignIn) return;
     busy.current = true;
+    passes.current += 1;
     setSyncing(true);
     let restoreAfterSync = false;
     // Set once this pass's bootstrap answered and merged: only then do the widgets learn anything from it.
@@ -1158,6 +1180,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     pushRegistered.current = false;
     lastReport.current = "";
     forgetInvite();
+    heldAnswers.current = { pass: -1, count: 0 };
     await revokeShareSession();
     clearPendingShares();
     // After her decision about unsent work, which counts widget taps too (careTapCount).

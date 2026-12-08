@@ -4,7 +4,7 @@ import { mutationRecordIds } from "./mutation-chain";
 import type { OrganizeRun } from "./organize-waiting";
 import { medicalVisit } from "./prenatal";
 import { stillHers } from "./reminder-due";
-import { accessConfirmed, caregiverCanWrite, familySpaces } from "./spaces";
+import { accessConfirmed, caregiverCanWrite, familySpaces, spacesLive } from "./spaces";
 
 type Scoped = { space_id?: string | null; generation?: number };
 
@@ -53,7 +53,9 @@ export function accessFence(readState: () => DeviceState, shown: DeviceState = r
 }
 /** Filter the proposed state before any caller can publish or persist it. */
 export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptions): DeviceState {
-  const { bootstrap, feedTimer, organizeRun, ...rest } = state;
+  // A reset mark means something only with spaces listed: without them (the feature off) nothing is coming back, so it goes.
+  if ((state.changes?.resync || state.changes?.more) && !spacesLive(state.bootstrap)) { const { resync: _, more: __, moreSpaces: ___, ...changes } = state.changes; state = { ...state, changes }; }
+  const { bootstrap, feedTimer, organizeRun, laborAlerts, ...rest } = state;
   if (!options?.strict && !accessConfirmed(bootstrap)) return state;
   const previous = options?.previous?.bootstrap;
   const previousRecords = options?.previous?.records ?? [];
@@ -72,6 +74,15 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     const child = scopedById.get(id);
     const oldGeneration = child?.space_id ? previouslyHeld.get(child.space_id)?.generation : undefined;
     return childIds.has(id) && held(child?.space_id, generation ?? oldGeneration);
+  };
+  // A family whose snapshot is being sent again has none of its babies here for a moment: its alerts stay, as they stay for a baby that is only absent
+  // (a family that's really gone is pruned by `withoutFamily`/`fencedState`). One whose baby isn't known anywhere is kept only while a reset is on.
+  // The same while pages of a pass are still to come (`changes.more`): a baby moving between spaces is out of one before it's in the other, and each page is committed on its own.
+  const resyncing = new Set((spacesLive(bootstrap) ? state.changes?.resync ?? [] : []).filter((id) => held(id))), more = spacesLive(bootstrap) && !!state.changes?.more, midReset = (id: string) => {
+    if ((!resyncing.size && !more) || childIds.has(id)) return false;
+    const child = scopedById.get(id);
+    // A legacy baby with no space is the personal one (held); only a mark on a named space is about it.
+    return !child ? true : held(child.space_id) && (more || (!!child.space_id && resyncing.has(child.space_id)));
   };
   const keepsDraft = (draft: Scoped & { id: string }) => keeps(draft) && (draft.space_id !== undefined || keeps(scopedById.get(draft.id) ?? {}));
   const keepsMutation = (m: Mutation) => {
@@ -150,6 +161,12 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(state.medicineChecks ? { medicineChecks: state.medicineChecks.filter((row) => keepsChild(row.child_id)) } : {}),
     ...(state.pendingNews ? { pendingNews: state.pendingNews.filter((row) => keepsChild(row.child_id)) } : {}),
     ...(feedTimer && keepsChild(feedTimer.child_id) ? { feedTimer } : {}),
+    // Her baby's "rule met" alerts go with the baby, or the family it's in.
+    ...(laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => keepsChild(id) || midReset(id))) } : {}),
+    // Only for a family still held: a mark for one that isn't would pause reconciling for nothing.
+    ...(state.changes?.resync || state.changes?.moreSpaces ? { changes: (({ resync: _, moreSpaces: __, ...others }) => ({ ...others,
+      // The same for the families whose pages are still to come; an empty list stays a list (none), not the older mark that means every family. In the order `applyChanges` writes them.
+      ...(state.changes!.moreSpaces ? { moreSpaces: state.changes!.moreSpaces.filter((id) => held(id)) } : {}), ...(resyncing.size ? { resync: [...resyncing] } : {}) }))(state.changes) } : {}),
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter(keepsReminder) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter(keepsReminder) } : {}),
   }));

@@ -6,8 +6,9 @@ export interface Sourced { text: string; source: { name: string; url: string } }
 
 /**
  * "When to call", under the contraction timer. Each line is a source's own guidance, named, checked 2026-11-15.
- * It's a pattern to know, never a reading of her timer: the app doesn't say she's reached it. Her provider's
- * instructions, in "What my doctor told me", come first, and the week's guidance notice above still stands.
+ * It's a pattern to know, and these lines never read her timer. Her own rule is checked separately, and only ever to say
+ * it's met (`lib/labor-rule.ts`, #979). Her provider's instructions, in "What my doctor told me", come first, and the
+ * week's guidance notice above still stands.
  */
 const lines: Sourced[] = [
   { text: "Your provider’s instructions come first. If you think you’re in labor and aren’t sure, call them or the hospital.",

@@ -3,21 +3,22 @@ import { TextInput, View, useWindowDimensions } from "react-native";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { doctorNote, doctorNoteTitle } from "@/lib/contractions";
-import { messageFor, type Mutation } from "@/lib/models";
+import { messageFor, type Child, type Mutation } from "@/lib/models";
 import { Card, Copy, fonts, radii, useColors, useToast } from "./ui";
 import { doctorNoteWhere } from "../lib/writing-places";
 import type { Voice } from "../lib/labor";
 import { doctorNoteLabel } from "../lib/voice-words";
+import { WhenToGo } from "./labor-rule";
 
 /**
  * Her own words from her own doctor, at the top of the timer. It's one private journal entry labelled as a clinician
  * instruction, so it syncs and stays findable. We show no examples, so nothing here reads as advice.
  */
-export function DoctorNote({ childId, voice = "mine" }: { childId: string | null; voice?: Voice }) {
+export function DoctorNote({ childId, voice = "mine", child, week }: { childId: string | null; voice?: Voice; child?: Child | null; week?: number }) {
   // Each baby has their own. Changing baby saves what's typed to the one it was typed for, and starts from the other's.
-  return <ChildNote key={childId} childId={childId} voice={voice} />;
+  return <ChildNote key={childId} childId={childId} voice={voice} child={child ?? null} week={week} />;
 }
-function ChildNote({ childId, voice }: { childId: string | null; voice: Voice }) {
+function ChildNote({ childId, voice, child, week }: { childId: string | null; voice: Voice; child: Child | null; week?: number }) {
   const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), saved = doctorNote(b.records, childId), label = doctorNoteLabel(voice),
     [text, setText] = useState(saved?.body ?? ""), editing = useRef(false), latest = useRef({ text, saved, b });
   latest.current = { text, saved, b };
@@ -50,5 +51,7 @@ function ChildNote({ childId, voice }: { childId: string | null; voice: Voice })
         style={{ minHeight: 64, padding: 12, borderRadius: radii.field, backgroundColor: c.surface, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 22, textAlignVertical: "top" }} />
       <Copy kind="small" tone="muted">{doctorNoteWhere(b.state.bootstrap, saved)}</Copy>
     </View>
+    {/* Her doctor's other instruction: when to go. The timer checks it. */}
+    {!!child && !child.birth_date && <WhenToGo child={child} week={week} voice={voice} />}
   </Card>;
 }

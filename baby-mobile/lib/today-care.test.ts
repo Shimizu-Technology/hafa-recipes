@@ -433,3 +433,51 @@ it("has no answer before the API has spoken for this view", async () => {
   await mount();
   expect(result.answer).toBeNull();
 });
+
+describe("a contraction another phone deleted (no change-fetching, #979)", () => {
+  const contraction = (id: string, updated_at = "2026-12-08T00:00:00Z") => ({ ...optimisticRecord({ id, kind: "contraction", child_id: "baby", occurred_at: "2026-12-08T00:00:00Z", title: "Contraction", body: "", data: {} }), revision: 1, updated_at });
+  function Contractions() { result = useTodayCare({ kinds: ["contraction"], child: "baby" }); return null; }
+  const answer = (rows: ReturnType<typeof contraction>[], extra: object = {}) => Response.json({ items: rows, total: rows.length, has_more: false, server_now: "2026-12-08T01:00:00Z", ...extra });
+  async function read(response: Response, mutate?: (account: ReturnType<typeof setup>) => void) {
+    const account = setup(async () => response);
+    account.state.records = [contraction("kept"), contraction("deleted-elsewhere"), contraction("newer", "2026-12-08T01:00:01Z"), contraction("queued")];
+    account.state.outbox = [{ id: "m", generation: 1, type: "save", record: contraction("queued"), files: [] } as never];
+    mutate?.(account);
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Contractions)); });
+    return account;
+  }
+  it("is dropped from this phone once a complete answer doesn't have it, unless it's queued here or newer than the answer", async () => {
+    const account = await read(answer([contraction("kept")]));
+    expect(account.state.records.map((r) => r.id).sort()).toEqual(["kept", "newer", "queued"]);
+  });
+  it("is left alone by an answer that isn't complete (it is still taken in), or when the API fetches changes itself", async () => {
+    // One full page was read (100 distinct rows) and the API says there are more: the read stops there, the answer is merged, and what it doesn't list isn't concluded gone.
+    let requests = 0;
+    const full = Array.from({ length: 100 }, (_, k) => contraction(`r${k}`)), account = setup(async () => { requests += 1; return Response.json({ items: full, total: 150, has_more: true, server_now: "2026-12-08T01:00:00Z" }); });
+    account.state.records = [contraction("kept"), contraction("deleted-elsewhere")];
+    await act(async () => { renderer = TestRenderer.create(React.createElement(function One() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 1 }); return null; })); });
+    expect(requests).toBe(1);
+    expect(account.state.records).toHaveLength(102);
+    expect(account.state.records.map((r) => r.id)).toContain("deleted-elsewhere");
+    await act(async () => renderer?.unmount()); renderer = undefined;
+    const live = await read(answer([contraction("kept")]), (account) => { account.state.bootstrap = { ...account.state.bootstrap!, spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }] as never, personal_space_id: "p" }; });
+    expect(live.state.records.map((r) => r.id)).toContain("deleted-elsewhere");
+  });
+  it("is left alone when more than one page answered the read, even when the totals agree: pages read one after another can shift as another phone writes", async () => {
+    // Two pages, each reporting a total of 2: the two distinct rows add up to it, and it still isn't one snapshot.
+    let calls = 0;
+    const account = setup(async () => { calls += 1; return calls === 1 ? Response.json({ items: [contraction("kept")], total: 2, has_more: true, server_now: "2026-12-08T01:00:00Z" })
+      : Response.json({ items: [contraction("second")], total: 2, has_more: false, server_now: "2026-12-08T01:00:00Z" }); });
+    account.state.records = [contraction("kept"), contraction("deleted-elsewhere")];
+    await act(async () => { renderer = TestRenderer.create(React.createElement(function Many() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 2, limit: 1 }); return null; })); });
+    expect(calls).toBe(2);
+    expect(account.state.records.map((r) => r.id).sort()).toEqual(["deleted-elsewhere", "kept", "second"]);
+  });
+  it("compares its window as instants: a bound written with an offset is the same moment as one written in Z", async () => {
+    // 10:00+10:00 is 00:00Z. A string comparison would call a row at 00:30Z earlier than the bound and leave it.
+    const account = setup(async () => answer([contraction("kept")]));
+    account.state.records = [{ ...contraction("kept"), occurred_at: "2026-12-08T00:30:00Z" }, { ...contraction("deleted-elsewhere"), occurred_at: "2026-12-08T00:30:00Z" }];
+    await act(async () => { renderer = TestRenderer.create(React.createElement(function Windowed() { result = useTodayCare({ kinds: ["contraction"], child: "baby", occurred_from: "2026-12-08T10:00:00+10:00", occurred_to: "2026-12-08T11:00:00+00:00" }); return null; })); });
+    expect(account.state.records.map((r) => r.id)).toEqual(["kept"]);
+  });
+});

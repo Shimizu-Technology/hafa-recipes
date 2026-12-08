@@ -4,6 +4,8 @@ const native = vi.hoisted(() => ({
   getPermissionsAsync: vi.fn(),
   getAllScheduledNotificationsAsync: vi.fn(),
   cancelScheduledNotificationAsync: vi.fn(),
+  getPresentedNotificationsAsync: vi.fn(),
+  dismissNotificationAsync: vi.fn(),
   scheduleNotificationAsync: vi.fn(),
   SchedulableTriggerInputTypes: { CALENDAR: "calendar", DATE: "date" },
 }));
@@ -158,5 +160,33 @@ describe("medicine daily checks", () => {
     expect(native.cancelScheduledNotificationAsync).not.toHaveBeenCalled();
     await clearReminders("owner");
     expect(native.cancelScheduledNotificationAsync.mock.calls).toEqual([[wanted[0].identity]]);
+  });
+});
+
+describe("the \"your contractions match your plan\" notice (#979)", () => {
+  beforeEach(() => { native.getPresentedNotificationsAsync.mockReset(); native.dismissNotificationAsync.mockReset(); native.getAllScheduledNotificationsAsync.mockResolvedValue([]); });
+  it("goes at sign-out, waiting or already on the Lock Screen, for that account only", async () => {
+    native.getAllScheduledNotificationsAsync.mockResolvedValue([
+      { identifier: "labor-rule:baby", content: { data: { laborOwner: "owner" } } }, { identifier: "labor-rule:other", content: { data: { laborOwner: "someone" } } }]);
+    native.getPresentedNotificationsAsync.mockResolvedValue([
+      { request: { identifier: "labor-rule:baby", content: { data: { laborOwner: "owner" } } } }, { request: { identifier: "labor-rule:other", content: { data: { laborOwner: "someone" } } } }]);
+    await clearReminders("owner");
+    expect(native.cancelScheduledNotificationAsync.mock.calls).toEqual([["labor-rule:baby"]]);
+    expect(native.dismissNotificationAsync.mock.calls).toEqual([["labor-rule:baby"]]);
+  });
+  it("still cancels the waiting ones when the delivered ones can't be read", async () => {
+    native.getPresentedNotificationsAsync.mockRejectedValue(Error("native"));
+    native.getAllScheduledNotificationsAsync.mockResolvedValue([{ identifier: "labor-rule:baby", content: { data: { laborOwner: "owner" } } }]);
+    await clearReminders("owner");
+    expect(native.cancelScheduledNotificationAsync.mock.calls).toEqual([["labor-rule:baby"]]);
+  });
+  it("dismisses each delivered notice on its own at sign-out: one that won't go leaves the others no worse off", async () => {
+    const shown = (id: string, owner = "owner") => ({ request: { identifier: id, content: { data: { laborOwner: owner } } } });
+    native.getPresentedNotificationsAsync.mockResolvedValue([shown("labor-rule:a:1"), shown("labor-rule:b:1"), shown("labor-rule:c:1"), shown("labor-rule:theirs:1", "someone")]);
+    native.dismissNotificationAsync.mockImplementation(async (id: string) => { if (id === "labor-rule:a:1") throw Error("won't go"); });
+    native.getAllScheduledNotificationsAsync.mockResolvedValue([{ identifier: "labor-rule:d:1", content: { data: { laborOwner: "owner" } } }]);
+    await clearReminders("owner");
+    expect(native.dismissNotificationAsync.mock.calls.map(([id]) => id).sort()).toEqual(["labor-rule:a:1", "labor-rule:b:1", "labor-rule:c:1"]);
+    expect(native.cancelScheduledNotificationAsync.mock.calls).toEqual([["labor-rule:d:1"]]);
   });
 });
