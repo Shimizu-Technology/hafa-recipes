@@ -190,8 +190,8 @@ describe("Add", () => {
     expect(b.records.filter((row: BabyRecord) => row.kind === "feeding")).toHaveLength(0);
     expect(scope.toast.mock.calls.at(-1)![0]).toBe("Undone.");
   });
-  it("closes the same way after a diaper, a bottle, a sleep and a form", async () => {
-    for (const [first, second, kind] of [["Diaper", "Pee", "diaper"], ["Bottle", "Formula", "feeding"], ["Sleep", "Start", "sleep"], ["Pumping", "Both", "pumping"]]) {
+  it("closes the same way after a diaper, a bottle and a sleep", async () => {
+    for (const [first, second, kind] of [["Diaper", "Pee", "diaper"], ["Bottle", "Formula", "feeding"], ["Sleep", "Start", "sleep"]]) {
       setup([newborn]);
       scope.back.mockClear();
       await mount();
@@ -203,57 +203,6 @@ describe("Add", () => {
     }
     renderer = undefined;
   });
-  it("stays open after a fever for a baby under 12 weeks, with the call line and Undo, and closes after any other reading", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-06T02:00:00Z"));
-    try {
-      const temperature = async (value: string) => {
-        await press("Temperature");
-        await act(async () => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === "Temperature")!.props.onChange(value));
-        await act(async () => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.accessibilityLabel === "Save temperature")!.props.onPress());
-      };
-      setup([newborn]); await mount();
-      await temperature("100.2");
-      expect(scope.back).toHaveBeenCalledOnce();
-      expect(texts()).not.toContain("Call your pediatrician now");
-      scope.back.mockClear();
-      await temperature("100.4");
-      expect(saves().map((m) => m.record.data)).toEqual([{ value: 100.2, unit: "f" }, { value: 100.4, unit: "f" }]);
-      expect(scope.back).not.toHaveBeenCalled();
-      expect(texts()).toContain("Call your pediatrician now");
-      expect(tile("Undo 100.4 °F")).toBeDefined();
-    } finally { vi.useRealTimers(); }
-  });
-  describe("a fever that finishes saving after something changed", () => {
-    beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-06T02:00:00Z")); });
-    afterEach(() => { vi.useRealTimers(); });
-    const type = async (value: string) => {
-      await act(async () => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === "Temperature")!.props.onChange(value));
-      await act(async () => { renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.accessibilityLabel === "Save temperature")!.props.onPress(); await Promise.resolve(); });
-    };
-    it("goes by the birth date when the save finishes, not when she tapped Save", async () => {
-      // August 1 makes Mia 18 weeks old on December 6; corrected to November 1 while the save is pending, she's 5 weeks.
-      const b = setup([{ ...newborn, birth_date: "2026-08-01" }]);
-      let release!: () => void; const wait = new Promise<void>((resolve) => { release = resolve; });
-      b.queue = vi.fn(async (m: Mutation) => { await wait; b.state = { ...b.state, outbox: [...b.state.outbox, m] }; });
-      await mount(); await press("Temperature");
-      await type("100.4");
-      b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [newborn] } };
-      await act(async () => renderer!.update(<Add />));
-      await act(async () => { release(); await wait; });
-      expect(saves().map((m) => m.record.data)).toEqual([{ value: 100.4, unit: "f" }]);
-      expect(scope.back).not.toHaveBeenCalled();
-      expect(texts()).toContain("Call your pediatrician now");
-    });
-    it("clears the line when she switches to the other baby", async () => {
-      const b = setup([newborn, { ...newborn, id: "two", name: "Kai" }], "baby");
-      await mount(); await press("Temperature");
-      await type("100.4");
-      expect(texts()).toContain("Call your pediatrician now");
-      b.state = { ...b.state, selectedChild: "two" };
-      await act(async () => renderer!.update(<Add />));
-      expect(texts()).not.toContain("Call your pediatrician now");
-    });
-  });
   it("stays open and says why if a save fails", async () => {
     const b = setup([newborn]);
     b.commit = vi.fn(async () => { throw Error("This phone can't keep that."); });
@@ -264,29 +213,64 @@ describe("Add", () => {
     expect(scope.back).not.toHaveBeenCalled();
     expect(scope.toast.mock.calls.at(-1)![0]).toBe("This phone can't keep that.");
   });
-  it("opens one panel at a time, a quick one or a form", async () => {
+  it("opens one quick panel at a time, and a form in its own sheet in Add's place", async () => {
     setup([newborn]);
     await mount();
     await press("Breastfeed");
     expect(tile("Left")).toBeDefined();
-    await press("Temperature");
-    expect(tile("Left")).toBeUndefined();
-    expect(renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.accessibilityLabel)).toContain("Save temperature");
     await press("Diaper");
-    expect(renderer!.root.findAll((n) => String(n.type) === "Button")).toHaveLength(0);
+    expect(tile("Left")).toBeUndefined();
     expect(tile("Pee")).toBeDefined();
+    await press("Temperature");
+    expect(tile("Pee")).toBeUndefined();
+    expect(renderer!.root.findAll((n) => String(n.type) === "Field")).toHaveLength(0);
+    expect(scope.replace).toHaveBeenCalledWith({ pathname: "/log/[tracker]", params: { tracker: "temperature", child: "baby" } });
+    // A second tap while that sheet comes up doesn't stack another.
+    await press("Temperature");
+    expect(scope.replace).toHaveBeenCalledOnce();
   });
-  it.each([[[newborn]], [[newborn, expected]]])("starts Track at the sheet's own header gap, and brings an open panel back to the resting top (UI-08, %#)", async (children) => {
+  it.each([[[newborn]], [[newborn, expected]]])("starts Track at the sheet's own header gap (UI-08, %#)", async (children) => {
     setup(children);
     await mount();
     // No extra room of its own: Screen's 16pt gap is the whole gap, with one baby or the filter above it.
     const heading = renderer!.root.findAll((n) => String(n.type) === "Copy" && String(n.props.children).startsWith("Track"))[0];
     expect(heading.parent!.props.style).not.toHaveProperty("paddingTop");
-    const screen = renderer!.root.findByType("Screen" as React.ElementType), toTop = vi.fn();
-    screen.props.scrollToRest.current = toTop;
-    // A form for her, offered whichever baby the sheet opens on.
-    await press("How I’m feeling");
-    expect(toTop).toHaveBeenCalledOnce();
+  });
+  describe("nothing above the tapped tile moves (UI-07)", () => {
+    const page = () => JSON.stringify(renderer!.toJSON());
+    /** The sheet down to a tile, which is everything that could move it. */
+    const above = (label: string) => page().slice(0, page().indexOf(`"accessibilityLabel":"${label}"`));
+    const labels = () => tiles().map((n) => n.props.accessibilityLabel as string);
+    const row = ["Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones"];
+
+    it("opens a feed, diaper or sleep under its own row, switches and closes there, and never scrolls", async () => {
+      setup([newborn]);
+      await mount();
+      expect(renderer!.root.findByType("Screen" as React.ElementType).props).not.toHaveProperty("scrollRef");
+      const before = page(), upTo = above("Breastfeed"), shown = labels(), below = shown.slice(row.length);
+      expect(shown.slice(0, row.length)).toEqual(row);
+      for (const [open, choice] of [["Diaper", "Pee"], ["Sleep", "Start"], ["Breastfeed", "Left"]]) {
+        await press(open);
+        expect(above("Breastfeed")).toBe(upTo);
+        // The row is where it was, the panel right under it, and everything after it the same, one panel further down.
+        expect(labels().slice(0, row.length)).toEqual(row);
+        expect(labels().indexOf(choice)).toBeGreaterThan(row.length - 1);
+        expect(labels().slice(-below.length)).toEqual(below);
+      }
+      await press("Breastfeed");
+      expect(page()).toBe(before);
+    });
+
+    it("opens one switched off under its own group, with everything above that group where it was", async () => {
+      setup([{ ...newborn, details: { tracking: { bottle: false } } }]);
+      await mount();
+      const upTo = above("Bottle"), at = labels().indexOf("Bottle");
+      await press("Bottle");
+      expect(above("Bottle")).toBe(upTo);
+      expect(labels().slice(0, at + 1)).toEqual(labels().slice(0, at).concat("Bottle"));
+      expect(texts()).toContain("For Mia");
+      expect(labels().indexOf("Formula")).toBeGreaterThan(at);
+    });
   });
   it("sends the timers, shots and milestones to their own screens", async () => {
     for (const [child, label, to] of [[expected, "Kick counter", "/kicks"], [expected, "Contraction timer", "/contractions"], [newborn, "Shots", "/well-visits"], [newborn, "Milestones", "/milestones"]] as const) {
@@ -440,10 +424,10 @@ describe("Add", () => {
       await press("Sleeping"); await press("End");
       expect(saves().at(-1)!.record).toMatchObject({ id: "s", data: { end_at: expect.any(String) } });
     });
-    it("maternal logs never attach to either baby", async () => {
+    it("a form for her opens in its sheet for the baby on screen, which logs it on neither", async () => {
       setup([expected, newborn], "due");
-      await mount(); await press("How I’m feeling"); await press("Good");
-      expect(saves()[0].record.child_id).toBeNull();
+      await mount(); await press("How I’m feeling");
+      expect(scope.replace).toHaveBeenCalledWith({ pathname: "/log/[tracker]", params: { tracker: "feeling", child: "due" } });
     });
     it("a late-arriving sleep from another phone isn't stranded: both show as running, and End both clears them", async () => {
       const b = setup([newborn]); b.online = false;
@@ -510,13 +494,13 @@ it("an old pending save does not close the second baby's new panel, and still sa
   await act(async () => { tile("Pee")!.props.onPress(); await Promise.resolve(); });
   b.state = { ...b.state, selectedChild: "two" };
   await act(async () => renderer!.update(<Add />));
-  await press("Temperature");
-  expect(renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.accessibilityLabel)).toContain("Save temperature");
+  await press("Breastfeed");
+  expect(tile("Left")).toBeDefined();
   await act(async () => { release(); await wait; });
   expect(saves()[0].record.child_id).toBe("baby");
   expect(scope.back).not.toHaveBeenCalled();
   // The panel she opened for Kai is still open, and what saved for Mia still offers Undo.
-  expect(renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.accessibilityLabel)).toContain("Save temperature");
+  expect(tile("Left")).toBeDefined();
   expect(scope.toast.mock.calls.at(-1)![0]).toBe("Saved: Pee, for Mia");
 });
 it("doesn't navigate after the sheet has already gone", async () => {

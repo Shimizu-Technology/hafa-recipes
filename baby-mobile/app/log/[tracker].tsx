@@ -50,11 +50,13 @@ function useArrived() {
 }
 
 /**
- * One tracker's form in a sheet over the page (`/log/vitamins?child=…`). The page underneath never moves: Save closes the
- * sheet and a toast offers Undo. A baby's fever reading keeps it open, so the line to call the doctor is in front of her.
+ * One tracker's form in a sheet over the page (`/log/vitamins?child=…`, and `&day=2026-12-01` for another day). The page
+ * underneath never moves: Save closes the sheet and a toast offers Undo. A baby's fever reading keeps it open, so the line
+ * to call the doctor is in front of her.
  */
 export default function LogSheet() {
-  const params = useLocalSearchParams<{ tracker?: string | string[]; child?: string | string[] }>(), id = one(params.tracker), childId = one(params.child),
+  const params = useLocalSearchParams<{ tracker?: string | string[]; child?: string | string[]; day?: string | string[] }>(), id = one(params.tracker), childId = one(params.child),
+    day = /^\d{4}-\d{2}-\d{2}$/.test(one(params.day) ?? "") ? one(params.day) : undefined,
     b = useBaby(), c = useColors(), toast = useToast(), now = useMinuteClock(), arrived = useArrived(), insets = useSafeAreaInsets(), navigation = useNavigation(),
     // What the account holds now, for a save that finishes after it changed.
     latest = useRef(b),
@@ -70,6 +72,8 @@ export default function LogSheet() {
     // While it's on its way out, a swipe can't take it first.
     [holding, setHolding] = useState(false),
     timezone = b.state.bootstrap!.profile.timezone,
+    // Tracker's other days log there, asking when, as the panel did on the page.
+    pastDay = day ? { key: day, timezone } : undefined,
     child = childId ? b.state.bootstrap!.children.find((known) => known.id === childId) : timingChild(b.state, profileToday(now, timezone)),
     tracker = trackerById(id ?? ""),
     // Only what this baby's stage offers: a link can't open a newborn's form for a baby who's due.
@@ -96,7 +100,7 @@ export default function LogSheet() {
         try { await saved.undo?.(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
       } });
     },
-    flow = useLogFlow<string>(undefined, afterSave),
+    flow = useLogFlow<string>(pastDay, afterSave),
     // A save on its way out does nothing: the first one is already saved, and its Undo is the one in the toast.
     sheetFlow: typeof flow = { ...flow, save: (...args) => (closing.current ? Promise.resolve() : flow.save(...args)) },
     sheet = { arrived, typed: useCallback((some: boolean) => setTyped(some), []) };
@@ -110,10 +114,10 @@ export default function LogSheet() {
   // Registered after the line above, so it sees whether that kept the sheet. Anything that wasn't kept is the sheet going.
   useEffect(() => navigation.addListener("beforeRemove", (event) => { if (!event.defaultPrevented) removed.current = true; }), [navigation]);
   useEffect(() => () => { removed.current = true; }, []);
-  const shown = useRef(`${id}:${childId}`);
+  const shown = useRef(`${id}:${childId}:${day}`);
   useEffect(() => {
-    if (shown.current === `${id}:${childId}`) return;
-    shown.current = `${id}:${childId}`;
+    if (shown.current === `${id}:${childId}:${day}`) return;
+    shown.current = `${id}:${childId}:${day}`;
     opened.current++;
     closing.current = false;
     setHolding(false);
@@ -121,7 +125,7 @@ export default function LogSheet() {
     flow.close();
     flow.setSaved(null);
     flow.setNotice(null);
-  }, [id, childId]);
+  }, [id, childId, day]);
   return <View collapsable={false} style={{ flex: 1, backgroundColor: c.background }}>
     {/* Clear of the grabber at every text size. */}
     <View style={{ paddingTop: space.md }}><TopBar back={false} close onClose={() => leave()} /></View>
@@ -130,8 +134,8 @@ export default function LogSheet() {
       {!child || !form ? <Notice>{childId && !child ? "That baby’s profile isn’t on this account now, so nothing can be logged for them here. Nothing has changed." : "This can’t be logged here. Nothing has changed."}</Notice>
         : !offered ? <Notice>{`${form.label} isn’t offered for ${child.name.trim() || "this baby"} right now. Nothing has changed.`}</Notice>
         // Once a fever reading is saved, its row and the call line take the form's place until she's done.
-        : flow.saved ? <SavedLog flow={flow} now={now} timeZone={timezone} />
-        : <InSheet.Provider value={sheet}><TrackerPanel tracker={form} child={child} now={now} flow={sheetFlow} /></InSheet.Provider>}
+        : flow.saved ? <SavedLog flow={flow} now={now} day={pastDay} timeZone={timezone} />
+        : <InSheet.Provider value={sheet}><TrackerPanel tracker={form} child={child} now={now} pastDay={pastDay} flow={sheetFlow} /></InSheet.Provider>}
       {!offered && <Button secondary title="Close" onPress={() => leave()} />}
     </ScrollView>
   </View>;

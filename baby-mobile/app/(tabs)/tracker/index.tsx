@@ -42,7 +42,6 @@ export default function Tracker() { return <TrackerContent />; }
 
 /** `pushed` is Tracker on top of another page, from a link that names its baby, which stays its own and isn't the one selected everywhere else. */
 export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
-  const [moreOpen, setMoreOpen] = useState(false);
   const b = useBaby(), c = useColors(), now = useMinuteClock(), params = useLocalSearchParams<{ day?: string; at?: string; child?: string }>(),
     timezone = b.state.bootstrap!.profile.timezone,
     today = dayKey(profileToday(now, timezone)),
@@ -105,11 +104,11 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
       if (future) return { title: "Nothing planned yet", body: "This day is still ahead. The calendar is where to add to it.", action: <HeaderPill title="Open the calendar" onPress={() => setView("month")} /> };
       const title = day === today ? "Nothing logged today" : "Nothing logged this day";
       if (logging) return { title: "Nothing logged this day", body: onNow.length || moreShown.length ? "Tap a button below to add one." : "Nothing is switched on to log. What shows has the list." };
-      if (expecting) return { title, body: moreShown.length ? `You can log ${loggableWords(moreShown)}. Tap one below.` : "Nothing is switched on to log. What shows has the list." };
+      if (expecting) return { title, body: moreShown.length ? `You can log ${loggableWords(moreShown)}. Tap one above.` : "Nothing is switched on to log. What shows has the list." };
       if (child) return { title, body: "Add a due date or a birth date, and what you can log will show here.", action: <Button secondary title="Add a date" onPress={() => router.push({ pathname: "/child", params: { id: child.id } })} /> };
       return { title, body: "Set up your baby, and what you can log will show here.", action: <Button secondary title="Set up your baby" onPress={() => router.push("/child")} /> };
     })(),
-    quickLog = logging && !future ? <QuickLog key={day} child={child!} rows={recent.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tilesAside={moreOpen} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} /> : null;
+    quickLog = logging && !future ? <QuickLog key={day} child={child!} rows={recent.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} /> : null;
   return (
     <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
       <Stack.Screen options={{ title: "Tracker", ...(pushed ? headerActions(<CareActions />) : {}) }} />
@@ -149,6 +148,8 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
       {day === today && <LegacyTimer />}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {fontScale >= dockBelow && quickLog}
+      {/* Above the day's list, so what she logs joins the list under the tiles rather than pushing them down (UI-07). */}
+      {(logging || expecting) && !future && <MoreLogs key={`more:${day}`} child={child!} shown={moreShown} title={logging ? undefined : day === today ? "Log now" : "Add to this day"} pastDay={day === today ? undefined : { key: day, timezone }} />}
       {timeline.length ? <View style={{ gap: 4 }}>
         {/* Wraps as a whole at the largest text, rather than breaking mid-word beside the toggle. */}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
@@ -160,7 +161,6 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
           : logRow(entry)
         )}</Grouped>
       </View> : <Empty icon="calendar-outline" {...blank} />}
-      {(logging || expecting) && !future && <MoreLogs key={`more:${day}`} child={child!} now={now} shown={moreShown} title={logging ? undefined : day === today ? "Log now" : "Add to this day"} pastDay={day === today ? undefined : { key: day, timezone }} onOpen={(open, y) => { setMoreOpen(open); if (open) scroller.current?.scrollTo({ y, animated: true }); }} />}
       {/* The logs, searched across every day. Today has it too. */}
       <View>
         {/* Ask goes by the selected baby, so it can't be offered about a different one on screen. */}

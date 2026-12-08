@@ -627,21 +627,6 @@ it("starts every screen's content the same gap below its header, tab root or pus
   expect(space.header).toBe(space.gutter);
 });
 
-it("brings a page that asks for it back to its resting top, header inset included, not under the header", async () => {
-  const scrollTo = vi.fn(), toTop = { current: null as null | (() => void) };
-  await act(async () => { renderer = create(<NativeHeaderContext.Provider value={true}><Screen title="Add" close scrollToRest={toTop}><Copy>Track</Copy></Screen></NativeHeaderContext.Provider>,
-    { createNodeMock: () => ({ scrollTo }) }); });
-  const scroller = renderer!.root.findByType("ScrollView" as React.ElementType);
-  expect(scroller.props.scrollToOverflowEnabled).toBe(true);
-  // Never dragged on iOS, so it's still resting at the top: nothing to do.
-  act(() => toTop.current!());
-  expect(scrollTo).not.toHaveBeenCalled();
-  act(() => scroller.props.onScrollBeginDrag({ nativeEvent: { contentOffset: { x: 0, y: -116 } } }));
-  act(() => scroller.props.onScrollBeginDrag({ nativeEvent: { contentOffset: { x: 0, y: 300 } } }));
-  act(() => toTop.current!());
-  expect(scrollTo).toHaveBeenLastCalledWith({ y: -116, animated: true });
-});
-
 it.each(["back", "close"])("keeps a cold-linked native %s screen escapable without navigation history", async action => {
   await mount(<NativeHeaderContext.Provider value={true}><Screen title="Entry" back={action === "back"} close={action === "close"}><Copy>Saved content</Copy></Screen></NativeHeaderContext.Provider>);
   const control = mock.options.at(-1).headerLeft();

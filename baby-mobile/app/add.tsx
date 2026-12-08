@@ -1,13 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import { Copy, QuietRow, Row, Screen, tap, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { useMinuteClock } from "@/components/care-glance";
 import { LegacyTimer } from "@/components/feed-timer";
-import { QuickPanels, quickFace, useLogFlow, useQuickLog, type Saved } from "@/components/quick-log";
-import { LogTile, TrackerTile } from "@/components/more-logs";
-import { SavedLog, TrackerPanel } from "@/components/tracker-panel";
+import { QuickPanels, quickFace, useQuickLog, type Saved } from "@/components/quick-log";
+import { LogTile, TrackerTile, useOpenOnce } from "@/components/more-logs";
 import { kindIcon } from "@/components/record-row";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
@@ -15,9 +14,8 @@ import { journalHome } from "../lib/use-open-journal";
 import { canAddBaby, canChangeBaby, isCaregiver } from "../lib/spaces";
 import { profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { messageFor, type Child } from "@/lib/models";
-import { keepItems, otherStage, trackerById, trackerOn, trackersFor, type Tracker } from "../lib/trackers";
+import { keepItems, otherStage, trackerById, trackerOn, trackerRoute, trackersFor, type Tracker } from "../lib/trackers";
 import { babyLabel } from "../lib/spaces";
-import { readingFever } from "../lib/fever-call";
 import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
 
@@ -26,11 +24,13 @@ const tileRow = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 /** Close the sheet. She lands back where she was, with Undo in the toast that outlives it. */
 const close = () => (router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)"));
 
-/** This baby's main trackers, then what to keep, then the rest of what fits this stage. They open the same panels as Today, right here, so a feed is Breast, then side. */
-function Track({ child, now, stage, toTop, opening }: { opening?: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage>; toTop: React.RefObject<(() => void) | null> }) {
-  const b = useBaby(), toast = useToast(),
-    // What the account holds now, for a save that finishes after it changed.
-    latest = useRef(b),
+/**
+ * This baby's main trackers, then what to keep, then the rest of what fits this stage. A feed, diaper or sleep opens its
+ * panel under the row it was tapped in, so a feed is Breast, then side, and nothing above it moves. A form takes this
+ * sheet's place with its own, the same one Today and Tracker open.
+ */
+function Track({ child, now, stage, opening }: { opening?: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage> }) {
+  const b = useBaby(), toast = useToast(), go = useOpenOnce(),
     // With two babies she can log for either from here, so it says which.
     who = b.state.bootstrap!.children.length > 1 ? babyLabel(child, b.state.bootstrap) : undefined,
     care = useTodayCare({ child: child.id }),
@@ -43,21 +43,13 @@ function Track({ child, now, stage, toTop, opening }: { opening?: string; child:
       if (current) close();
     },
     quick = useQuickLog({ child, rows: care.all, now, who, afterSave }),
-    // A fever under 12 weeks keeps the sheet open, so the line to call the doctor is in front of her rather than in a toast.
-    // Decided when the save finishes, from the baby as they are then, the same way the saved row decides it.
-    more = useLogFlow<string>(undefined, (saved, current) => (current && readingFever(saved, latest.current.state) ? more.setSaved(saved) : afterSave(saved, current))),
     listed = trackersFor(stage),
-    form = more.panel ? trackerById(more.panel) : undefined,
-    panel = quick.flow.panel ?? more.panel,
-    closeAll = () => { quick.flow.close(); more.close(); more.setNotice(null); };
-  latest.current = b;
-  // A tap on the other baby's name closes what's open: its time and whatever's typed were for this one.
-  useEffect(() => closeAll, [child.id]);
-  // The panel sits at the top of the page, whichever tile opened it, so she's brought back up to it: to the resting top, clear of the header.
-  useEffect(() => { if (panel) toTop.current?.(); }, [panel]);
+    panel = quick.flow.panel;
   function open(tracker: Tracker) {
-    if (tracker.opens === "quick-log") { more.close(); return quick.toggle(tracker.id as Parameters<typeof quick.toggle>[0]); }
-    if (tracker.opens === "panel") { quick.flow.close(); return more.toggle(tracker.id); }
+    if (tracker.opens === "quick-log") return quick.toggle(tracker.id as Parameters<typeof quick.toggle>[0]);
+    quick.flow.close();
+    // Saved or closed, she lands back where she was before Add, as she does from its other tiles.
+    if (tracker.opens === "panel") return go(trackerRoute(tracker, { child: child.id }), true);
     tap();
     router.replace(tracker.opens);
   }
@@ -66,19 +58,22 @@ function Track({ child, now, stage, toTop, opening }: { opening?: string; child:
   const on = listed.filter((tracker) => trackerOn(tracker, stage, child.details)),
     rest = listed.filter((tracker) => !on.includes(tracker) && (!otherStage(tracker, stage) || (tracker.id === "sleep" && !!quick.openSleep))),
     tile = (tracker: Tracker, big: boolean) => <TrackerTile key={tracker.id} tracker={tracker} big={big} {...(tracker.opens === "quick-log" ? quickFace(quick, tracker) : {})}
-      open={tracker.opens === "quick-log" || tracker.opens === "panel" ? panel === tracker.id : undefined} onPress={() => open(tracker)} />,
+      open={tracker.opens === "quick-log" ? panel === tracker.id : undefined} onPress={() => open(tracker)} />,
+    // The open panel goes under the row of the tile that opened it: what's above stays put, and only what's below makes room.
+    below = (trackers: Tracker[]) => trackers.some((tracker) => tracker.id === panel) && <View onTouchStart={quick.flow.track}><QuickPanels quick={quick} section="panel" /></View>,
     group = (title: string, trackers: Tracker[]) => !!trackers.length && <View style={{ gap: 8 }}>
       <Copy kind="label">{title}</Copy>
       <View style={tileRow}>{trackers.map((tracker) => tile(tracker, false))}</View>
+      {below(trackers)}
     </View>;
   return <>
-    <View onTouchStart={(event) => { quick.flow.track(event); more.track(event); }} style={{ gap: 8 }}>
+    <View style={{ gap: 8 }}>
       <Copy kind="heading">{who ? `Track for ${who}` : "Track"}</Copy>
       <LegacyTimer />
-      <QuickPanels quick={quick} />
-      {form && <TrackerPanel tracker={form} child={child} now={now} flow={more} />}
-      <SavedLog flow={more} now={now} timeZone={b.state.bootstrap!.profile.timezone} />
+      {/* What's under way and what just saved were there before she tapped, so they don't move the tiles. */}
+      {(quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}><QuickPanels quick={quick} section="status" /></View>}
       <View style={tileRow}>{on.map((tracker) => tile(tracker, true))}</View>
+      {below(on)}
     </View>
     {/* A caregiver can't share a journal entry with the family, so a concern would only be hers. */}
     <Keep concernFor={stage === "born" && !isCaregiver(b.state.bootstrap) ? child : undefined} child={child} />
@@ -112,16 +107,16 @@ function Keep({ concernFor, child }: { concernFor?: Child; child?: Child }) {
 }
 
 export default function Add() {
-  const b = useBaby(), now = useMinuteClock(), toTop = useRef<(() => void) | null>(null), { open } = useLocalSearchParams<{ open?: string }>(),
+  const b = useBaby(), now = useMinuteClock(), { open } = useLocalSearchParams<{ open?: string }>(),
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
     child = timingChild(b.state, today);
   return (
-    <Screen title="Add" close scrollToRest={toTop}>
+    <Screen title="Add" close>
       {child ? <>
         {b.state.bootstrap!.children.length > 1 && <ChildFilter only={child.id} />}
         {todayStage(child, today) === "none" && canChangeBaby(b.state.bootstrap, child) && <Row title={`Is ${child.name.trim()} here yet?`} detail="Add a due date or birth date and Today fills in." icon="person-add-outline"
           onPress={() => router.replace({ pathname: "/child", params: { id: child.id } })} />}
-        <Track child={child} now={now} stage={trackerStage(child, today)} toTop={toTop} opening={open} />
+        <Track child={child} now={now} stage={trackerStage(child, today)} opening={open} />
       </> : <>
         {canAddBaby(b.state.bootstrap) && <Row title="Set up your baby" detail="Tracking starts here, whether you’re expecting or your baby’s here" icon="person-add-outline" onPress={() => router.replace("/child")} />}
         <Keep />

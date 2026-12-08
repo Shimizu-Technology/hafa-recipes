@@ -18,6 +18,7 @@ import { useSecondClock } from "./feed-timer";
 import { TimeChip, TimeChoices, type PastDay } from "./quick-time";
 import { zonedInstant } from "@/lib/tracker";
 import { trackerRoute, trackers, type Tracker } from "../lib/trackers";
+import { useOpenOnce } from "./more-logs";
 
 export { sleepsChanged };
 
@@ -766,9 +767,7 @@ const tilesInline = 1.5;
 export function statusArrived(before: readonly string[], after: readonly string[]) {
   return after.some((id) => !before.includes(id));
 }
-export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props }: QuickProps & {
-  /** Another log on the page is open, and may need the keyboard: the tiles step out of its way. A running feed or sleep stays. */
-  tilesAside?: boolean;
+export function QuickLog({ tiles = quickTiles, renderDock, ...props }: QuickProps & {
   /** What this baby has on. A tile with no quick panel goes where it goes. */
   tiles?: readonly Tracker[];
   /**
@@ -777,7 +776,7 @@ export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props 
    */
   renderDock?: (footer?: ReactNode, status?: ReactNode, otherTiles?: ReactNode, arrivals?: number) => ReactNode;
 }) {
-  const quick = useQuickLog(props), { fontScale, height } = useWindowDimensions(),
+  const quick = useQuickLog(props), { fontScale, height } = useWindowDimensions(), open = useOpenOnce(),
     { saved } = quick.flow,
     // Every running sleep counts, not just the newest: another phone ending one shows nothing new.
     showing = [...(saved && !saved.faded ? [`saved:${saved.key}`] : []), ...(quick.running ? [`feed:${quick.running.record.id}`] : []),
@@ -788,11 +787,11 @@ export function QuickLog({ tilesAside, tiles = quickTiles, renderDock, ...props 
     setArrivals({ showing, count: arrivals.count + (statusArrived(arrivals.showing, showing) ? 1 : 0) });
   usePlaceBackOnLeaving(quick.flow.setSaved);
   function tileGrid(items: readonly Tracker[], twoColumns = false) {
-    if (tilesAside || !items.length) return null;
+    if (!items.length) return null;
     return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {items.map((tracker, at) => tracker.opens === "quick-log"
         ? <Tile key={tracker.id} primary={at === 0} many={items.length > 4} twoColumns={twoColumns} {...quickFace(quick, tracker)} open={quick.flow.panel === tracker.id} onPress={() => quick.toggle(tracker.id as QuickPanelName)} />
-        : <Tile key={tracker.id} many={items.length > 4} icon={tracker.icon} label={tracker.label} hint={tracker.detail} onPress={() => { tap(); router.push(trackerRoute(tracker)); }} />)}
+        : <Tile key={tracker.id} many={items.length > 4} icon={tracker.icon} label={tracker.label} hint={tracker.detail} onPress={() => { const to = trackerRoute(tracker, { child: quick.child.id, day: quick.pastDay?.key }); if (tracker.opens === "panel") open(to); else { tap(); router.push(to); } }} />)}
     </View>;
   }
   const largeText = fontScale >= tilesInline;

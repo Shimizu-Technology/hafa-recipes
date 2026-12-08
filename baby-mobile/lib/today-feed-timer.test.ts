@@ -611,12 +611,12 @@ describe("Today follows the trackers", () => {
     await render();
     expect(find("CareGlance", () => true)).toHaveLength(1);
   });
-  it("adds a pinned tracker to the dock, and opens it in Add, where the keyboard has room", async () => {
+  it("adds a pinned tracker to the dock, and opens its form in a sheet over Today", async () => {
     baby({ tracking: { pumping: true, milestone: true } });
     await render();
     expect(tiles()).toEqual(expect.arrayContaining(["Breastfeed", "Pumping", "Milestones"]));
     (find("Pressable", (p) => p.accessibilityLabel === "Pumping")[0].props.onPress as () => void)();
-    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/add", params: { open: "pumping" } });
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/log/[tracker]", params: { tracker: "pumping", child: "baby" } });
     (find("Pressable", (p) => p.accessibilityLabel === "Milestones")[0].props.onPress as () => void)();
     expect(scope.push).toHaveBeenLastCalledWith("/milestones");
     // Its tile says it already, so the row steps back.

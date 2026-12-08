@@ -1,11 +1,10 @@
 import { HealthNote } from "../components/health-note";
-import { useEffect, useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { useState } from "react";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { dayKey } from "../lib/tracker";
 import { chartFromChild, chartUnit, growthNotes, measureWords, measuredOn, percentileWords, visibleGrowthNotes, type ChartSex, type GrowthPoint, type Measure } from "../lib/growth-chart";
-import { trackerById } from "@/lib/trackers";
+import { trackerById, trackerRoute } from "@/lib/trackers";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
 import { keyDate } from "../lib/tracker";
@@ -13,8 +12,7 @@ import { Button, Chips, Copy, Empty, FilterChips, Grouped, Notice, Row, Screen, 
 import { ChildFilter } from "@/components/child-filter";
 import { useMinuteClock } from "@/components/care-glance";
 import { MedicalSource } from "@/components/medical-source";
-import { useLogFlow } from "@/components/quick-log";
-import { SavedLog, TrackerPanel } from "@/components/tracker-panel";
+import { useOpenOnce } from "../components/more-logs";
 import { GrowthChart } from "../components/growth-chart";
 import { useVisitTitles } from "../lib/visit-titles";
 
@@ -32,7 +30,7 @@ export default function Growth() {
     // The profile says, once it has an answer. Until then she picks one here, for this baby only, and nothing is stored about them.
     [picked, setPicked] = useState<{ childId: string | null; sex: ChartSex } | null>(null),
     sex = (picked?.childId === childId ? picked.sex : null) ?? (child ? chartFromChild(child) : null),
-    flow = useLogFlow<string>(), scroller = useRef<ScrollView>(null), panelTop = useRef(0),
+    open = useOpenOnce(),
     tracker = trackerById("growth")!,
     points = child ? measuredOn(care.all, child, sex, measure, timeZone, dayKey(today)) : [],
     unit = chartUnit(points, measure),
@@ -45,26 +43,21 @@ export default function Growth() {
       const id = visitOf(point);
       return id ? titleOf(id) ?? "At a visit" : "";
     };
-  // The panel opens below the chart, so bring it up, clear of the top bar.
-  useEffect(() => { if (flow.panel) scroller.current?.scrollTo({ y: Math.max(0, panelTop.current - 112), animated: true }); }, [flow.panel]);
   const summary = latest ? `${measureWords[measure]} chart. ${points.length} measurement${points.length === 1 ? "" : "s"}. The latest is ${latest.text}${latest.percentile === null ? "" : `, ${percentileWords(latest.percentile)}`}.` : `${measureWords[measure]} chart, with no measurements yet.`;
   const chooser = <Section title="Which chart">
     <Copy kind="small" tone="muted">CDC’s charts are separate for boys and girls.</Copy>
     <Chips label="Which chart" value={sex ?? ""} onChange={(next) => setPicked({ childId, sex: next as ChartSex })}
       options={[{ value: "girls", label: "Girls" }, { value: "boys", label: "Boys" }]} />
   </Section>;
-  return <Screen scrollRef={scroller} title="Growth" subtitle={child?.name} back>
+  return <Screen title="Growth" subtitle={child?.name} back>
     <ChildFilter only={childId ?? undefined} />
     {!child || todayStage(child, today) !== "baby" ? <Empty icon="trending-up-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       <FilterChips label="Measurement" value={measure} onChange={(next) => setMeasure(next as Measure)} options={(["weight", "length", "head"] as const).map((one) => ({ value: one, label: measureWords[one] }))} />
       {!sex && chooser}
       {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {sex && <GrowthChart sex={sex} measure={measure} unit={unit} points={points} label={summary} />}
-      <View onLayout={(event) => { panelTop.current = event.nativeEvent.layout.y; }} onTouchStart={flow.track} style={{ gap: 8 }}>
-        <SavedLog flow={flow} now={now} timeZone={timeZone} />
-        {flow.panel === tracker.id ? <TrackerPanel tracker={tracker} child={child} now={now} flow={flow} />
-          : <Button secondary size="lg" icon="add" title="Add a measurement" onPress={() => flow.toggle(tracker.id)} />}
-      </View>
+      {/* In its own sheet, so the chart and list stay where they are; the new dot is there when it closes, with Undo in the toast. */}
+      <Button secondary size="lg" icon="add" title="Add a measurement" onPress={() => open(trackerRoute(tracker, { child: child.id }))} />
       {points.length ? <Grouped>
         {[...points].reverse().map((point) => <Row key={point.record?.id ?? "birth"} numericTitle numericDetail title={point.text}
           detail={[point.atBirth && "At birth", keyDate(point.day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }), point.months >= 0 && !point.atBirth ? ageWords(point.months) : "", visitTitle(point), point.percentile !== null ? percentileWords(point.percentile) : point.onChart ? "" : "Outside this chart"].filter(Boolean).join(" · ")}

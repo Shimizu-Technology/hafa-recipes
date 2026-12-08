@@ -151,7 +151,7 @@ export default function Today() {
         {parentHere && <Button title="Add the birth date" onPress={addBirth} />}
       </Card>}
       {/* Each form opens in a sheet over the page, so the tiles and everything above them stay where they are. */}
-      {tiles.length ? <MoreLogs child={child} now={now} shown={gridTiles} title="" big sheet /> : whatShows}
+      {tiles.length ? <MoreLogs child={child} shown={gridTiles} title="" big /> : whatShows}
       {/* Right under the tiles, so in labour she needn't scroll for it. */}
       {pregnant && parentHere && <Row title="Baby’s here?" wrapDetail detail="Add the day and time, tell your family, and start the care logs" icon="heart-outline"
         hint="Opens one short screen" onPress={() => router.push({ pathname: "/birth", params: { id: child.id } })} />}
