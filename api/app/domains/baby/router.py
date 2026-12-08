@@ -96,6 +96,7 @@ from app.domains.baby.schemas import (
     CollectionData,
     EventData,
     FeedActionRequest,
+    HospitalDetails,
     Kind,
     Profile,
     ProfilePatch,
@@ -180,8 +181,19 @@ def child_details(stored, sent):
     for key, value in given.items():
         if key == "doctor":
             value = contact_fields(value)
-        if value is None or (key == "hospital" and not value):
+        if value is None:
             result.pop(key, None)
+        elif key == "hospital":
+            # Field by field, like tracking, so a phone that hasn't got the other parent's answers yet changes only what
+            # it sent: a value sets a field, null (or a blank) takes that one field off, and only `hospital: null` clears it all.
+            hospital = {**result.get(key, {}), **value}
+            for field in sent["hospital"]:
+                if field in HospitalDetails.model_fields and field not in value:
+                    hospital.pop(field, None)
+            if hospital:
+                result[key] = hospital
+            else:
+                result.pop(key, None)
         else:
             result[key] = {**result.get(key, {}), **value} if key == "tracking" else value
     if len(result.get("tracking", {})) > MAX_TRACKERS:

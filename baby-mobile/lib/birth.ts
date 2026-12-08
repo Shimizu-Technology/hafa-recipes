@@ -1,4 +1,4 @@
-import type { BabyRecord, BirthDetails, Child, HospitalDetails, RecordData } from "./models";
+import type { BabyRecord, BirthDetails, Child, HospitalDelta, HospitalDetails, RecordData } from "./models";
 import { zonedInstant } from "./tracker";
 
 /** The birth date and, when she knows it, the time, on her profile's clock: a baby born at 11:40 PM is born that day. */
@@ -101,14 +101,14 @@ export function birthInstant(day: string, time: string | null, timeZone: string 
 
 /**
  * What the birth flow sends with the date: only what she gave, so an answer already there isn't cleared. The hospital's
- * answers go only when they're different from what's saved, and then whole.
+ * answers go only when they change something, and only the fields she changed.
  */
-export function birthWrite(child: Child, name: string, birthTime: string | null, grams: number | null, cm: number | null = null, hospital?: HospitalDetails | null) {
+export function birthWrite(child: Child, name: string, birthTime: string | null, grams: number | null, cm: number | null = null, hospital?: HospitalDelta) {
   const details: BirthDetails = {};
   if (birthTime) details.birth_time = birthTime;
   if (grams !== null) details.weight_at_birth_g = grams;
   if (cm !== null) details.length_at_birth_cm = cm;
-  if (hospital !== undefined && !sameHospital(hospital, child.details?.hospital)) details.hospital = hospital;
+  if (hospital && !sameHospital(withHospital(child.details?.hospital, hospital), child.details?.hospital)) details.hospital = hospital;
   const trimmed = name.trim();
   return { ...(trimmed && trimmed !== child.name ? { name: trimmed.slice(0, 120) } : {}), ...(Object.keys(details).length ? { details } : {}) };
 }
@@ -167,27 +167,26 @@ export function hospitalRead(form: HospitalForm, unit: BirthMeasures["unit"]): {
   return { hospital: Object.keys(h).length ? h : null };
 }
 /**
- * What a save does to the hospital answers, from the form she opened (`opened`, what this phone had then) to the form
- * now, onto what the phone has now (`current`), which may hold the other parent's answers since. Untouched is
- * `undefined`: nothing is sent, so a closed or unchanged section never clears anyone's answers. Only the fields she
- * changed go, over the current ones, and every other field stays as it is, a saved "not given" (false) included.
- * Emptying every field she saw is a clear, `null`.
+ * What a save changes in the hospital answers: only the fields she changed from the form she opened, with null for one
+ * she emptied. The API merges them field by field onto what it has (#986), so a phone that hasn't got the other parent's
+ * answers yet can't take them off, and a saved "not given" (false) she didn't touch stays. Untouched is `undefined`.
  */
-export function hospitalEdit(opened: HospitalDetails | null | undefined, form: HospitalForm, unit: BirthMeasures["unit"], current: HospitalDetails | null | undefined):
-  { hospital: HospitalDetails | null | undefined } | { error: string } {
+export function hospitalEdit(opened: HospitalDetails | null | undefined, form: HospitalForm, unit: BirthMeasures["unit"]): { hospital: HospitalDelta | undefined } | { error: string } {
   const now = hospitalRead(form, unit);
   if ("error" in now) return now;
   const before = hospitalRead(hospitalForm(opened, unit), unit) as { hospital: HospitalDetails | null }, was = before.hospital ?? {}, is = now.hospital ?? {};
   const keys = [...new Set([...Object.keys(was), ...Object.keys(is)])] as (keyof HospitalDetails)[],
     changed = keys.filter((key) => JSON.stringify(was[key] ?? null) !== JSON.stringify(is[key] ?? null));
-  if (!changed.length) return { hospital: undefined };
-  if (!now.hospital) return { hospital: null };
-  const merged: Record<string, unknown> = { ...(current ?? {}) };
-  for (const key of changed) {
-    if (is[key] === undefined) delete merged[key];
-    else merged[key] = is[key];
-  }
-  return { hospital: Object.keys(merged).length ? merged as HospitalDetails : null };
+  return { hospital: changed.length ? Object.fromEntries(changed.map((key) => [key, is[key] ?? null])) as HospitalDelta : undefined };
+}
+/** What puts those fields back as they were, for Undo: only the fields the change touched, so Undo can't take off anyone else's. */
+export const hospitalReverse = (change: HospitalDelta, current: HospitalDetails | null | undefined): HospitalDelta =>
+  Object.fromEntries(Object.keys(change).map((key) => [key, current?.[key as keyof HospitalDetails] ?? null])) as HospitalDelta;
+/** A change applied to the answers this phone has, as the API applies it: field by field, and `null` alone clears them all. */
+export function withHospital(current: HospitalDetails | null | undefined, change: HospitalDelta | null): HospitalDetails | null {
+  if (change === null) return null;
+  const merged = Object.fromEntries(Object.entries({ ...current, ...change }).filter(([, value]) => value !== null && value !== undefined));
+  return Object.keys(merged).length ? merged as HospitalDetails : null;
 }
 export const sameHospital = (a: HospitalDetails | null | undefined, b: HospitalDetails | null | undefined) =>
   JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());

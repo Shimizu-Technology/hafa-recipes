@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, NotBornYet } from "./api";
-import { birthInstant, birthMeasured, birthParts, birthWrite, gramsFrom, hospitalEdit, hospitalForm, hospitalIn, hospitalLines, hospitalRead, measuresIn, noMeasures, sameHospital, welcome } from "./birth";
+import { birthInstant, birthMeasured, birthParts, birthWrite, gramsFrom, hospitalEdit, hospitalForm, hospitalReverse, withHospital, hospitalIn, hospitalLines, hospitalRead, measuresIn, noMeasures, sameHospital, welcome } from "./birth";
 import { defaultRecipients, deliveredWords, newsAvailable, partnersFor, queueNews, readyToSend, recipientWords, sendPending, skippedWords, tellable, type FamilyNow } from "./family-news";
 import { newsAskFor } from "./news-ask";
 import { birthExtrasPending, withPendingBirths } from "./outbox";
@@ -120,34 +120,39 @@ describe("what's on the hospital papers (#986)", () => {
     const typo = { ...hospitalForm(null, "imperial"), oz: "17" };
     expect(hospitalIn(typo, "imperial", "metric")).toBe(typo);
   });
-  it("go with the birth only when they're new, whole, and match whatever order the API sends keys in", () => {
-    expect(birthWrite(baby, "Baby", null, null, null, null)).toEqual({});
+  it("go with the birth only when they change something, as just the fields that changed", () => {
+    expect(birthWrite(baby, "Baby", null, null, null, undefined)).toEqual({});
     expect(birthWrite(baby, "Baby", null, null, null, { place: "Home" })).toEqual({ details: { hospital: { place: "Home" } } });
     const had = { ...baby, details: { ...baby.details, hospital: { delivery: "vaginal", place: "Home" } } } as Child;
-    expect(birthWrite(had, "Baby", null, null, null, { place: "Home", delivery: "vaginal" })).toEqual({});
-    expect(birthWrite(had, "Baby", null, null, null, null)).toEqual({ details: { hospital: null } });
+    expect(birthWrite(had, "Baby", null, null, null, { place: "Home" })).toEqual({});
+    expect(birthWrite(had, "Baby", null, null, null, { place: null })).toEqual({ details: { hospital: { place: null } } });
     expect(sameHospital({ place: "Home", delivery: "vaginal" }, { delivery: "vaginal", place: "Home" })).toBe(true);
-    const m = { id: "m", generation: 1, type: "child_birth", child_id: "c", birth_date: "2026-12-08", previous: "2026-12-08", details: { hospital: { place: "Home", apgar_1: 8 } } } as const;
-    expect(birthExtrasPending({ name: "Baby", details: { hospital: { apgar_1: 8, place: "Home" } } }, m)).toBe(false);
+    // Waiting only on the fields it changes: others on the API's copy aren't its to wait for.
+    const m = { id: "m", generation: 1, type: "child_birth", child_id: "c", birth_date: "2026-12-08", previous: "2026-12-08", details: { hospital: { place: "Home", apgar_1: null } } } as const;
+    expect(birthExtrasPending({ name: "Baby", details: { hospital: { place: "Home", blood_type: "O+" } } }, m)).toBe(false);
+    expect(birthExtrasPending({ name: "Baby", details: { hospital: { place: "Home", apgar_1: 8 } } }, m)).toBe(true);
     expect(birthExtrasPending({ name: "Baby", details: {} }, m)).toBe(true);
-    expect(birthExtrasPending({ name: "Baby", details: {} }, { ...m, details: { hospital: null } })).toBe(false);
   });
-  it("send only what she changed, over what's there now, and nothing when untouched (CodeRabbit on #1000)", () => {
-    const opened = { place: "Home", hep_b: false, vitamin_k: false, newborn_screening: false } as const,
-      partner = { ...opened, apgar_1: 8, blood_type: "O+" } as const, form = hospitalForm(opened, "imperial");
-    // Untouched: nothing goes, whatever the other parent saved since.
-    expect(hospitalEdit(opened, form, "imperial", partner)).toEqual({ hospital: undefined });
-    expect(hospitalEdit(null, hospitalForm(null, "imperial"), "imperial", partner)).toEqual({ hospital: undefined });
-    // One field changed: just that one, over the partner's answers, saved "not given" answers kept.
-    expect(hospitalEdit(opened, { ...form, apgar5: "9" }, "imperial", partner)).toEqual({ hospital: { ...partner, apgar_5: 9 } });
-    // The same field changed on both sides: hers wins; a field she took off goes.
-    expect(hospitalEdit(opened, { ...form, place: "Guam Memorial" }, "imperial", { ...partner, place: "GMH" })).toEqual({ hospital: { ...partner, place: "Guam Memorial" } });
-    expect(hospitalEdit({ ...opened, apgar_1: 8 }, { ...hospitalForm({ ...opened, apgar_1: 8 }, "imperial"), apgar1: "" }, "imperial", partner)).toEqual({ hospital: { ...opened, blood_type: "O+" } });
-    // Emptying everything she saw is a clear.
-    expect(hospitalEdit({ place: "Home" }, { ...hospitalForm({ place: "Home" }, "imperial"), place: "" }, "imperial", partner)).toEqual({ hospital: null });
-    // Ticking one she'd saved as "not given" is a change; the others stay false.
-    expect(hospitalEdit(opened, { ...form, hepB: true }, "imperial", opened)).toEqual({ hospital: { ...opened, hep_b: true } });
-    expect(hospitalEdit(opened, { ...form, apgar1: "12" }, "imperial", partner)).toHaveProperty("error");
+  it("send only the fields she changed, null for one she emptied, and nothing when untouched (#986 round 4)", () => {
+    const opened = { place: "Home", apgar_1: 8, hep_b: false, vitamin_k: false, newborn_screening: false } as const, form = hospitalForm(opened, "imperial");
+    expect(hospitalEdit(opened, form, "imperial")).toEqual({ hospital: undefined });
+    expect(hospitalEdit(null, hospitalForm(null, "imperial"), "imperial")).toEqual({ hospital: undefined });
+    expect(hospitalEdit(opened, { ...form, apgar5: "9" }, "imperial")).toEqual({ hospital: { apgar_5: 9 } });
+    // Emptying the fields she sees sends null for just those: never a whole clear, and the false answers aren't in it.
+    expect(hospitalEdit(opened, { ...form, place: "", apgar1: "" }, "imperial")).toEqual({ hospital: { place: null, apgar_1: null } });
+    expect(hospitalEdit(opened, { ...form, hepB: true }, "imperial")).toEqual({ hospital: { hep_b: true } });
+    expect(hospitalEdit(opened, { ...form, apgar1: "12" }, "imperial")).toHaveProperty("error");
+  });
+  it("apply field by field, as the API does, and undo only what they changed", () => {
+    const partner = { place: "GMH", apgar_1: 8, hep_b: false } as const;
+    // Neon's first case: her phone never saw the partner's answers; her change to one field leaves them.
+    expect(withHospital(partner, { blood_type: "O+" })).toEqual({ ...partner, blood_type: "O+" });
+    // Neon's second: clearing the one field she sees leaves the partner's fields and a saved false.
+    expect(withHospital(partner, { place: null })).toEqual({ apgar_1: 8, hep_b: false });
+    expect(withHospital({ place: "GMH" }, { place: null })).toBeNull();
+    expect(withHospital(partner, null)).toBeNull();
+    // Undo puts back only the fields the change touched.
+    expect(hospitalReverse({ place: "Home", blood_type: "O+" }, partner)).toEqual({ place: "GMH", blood_type: null });
   });
   it("read as plain lines, only what she wrote down", () => {
     expect(hospitalLines(null)).toEqual([]);
@@ -693,7 +698,7 @@ describe("the screen", () => {
     expect(all("HospitalFields")[0].props).toMatchObject({ unit: "metric", form: { kg: "3.203" } });
     await save();
     expect(m.baby.state.outbox[0]).toMatchObject({ type: "child_birth", details: { hospital: { place: "Guam Memorial", apgar_1: 8, apgar_5: 9, hep_b: true, discharge_weight_g: 3203 } },
-      previous_details: { hospital: null } });
+      previous_details: { hospital: { place: null, apgar_1: null, apgar_5: null, hep_b: null, discharge_weight_g: null } } });
     await act(async () => { await m.toast.mock.calls[0][1].onPress(); });
     expect(m.baby.state.outbox).toHaveLength(0);
   });
@@ -708,7 +713,9 @@ describe("the screen", () => {
     m.baby.state.bootstrap.children = [{ ...baby, details: { ...baby.details, hospital: { place: "Guam Memorial", apgar_1: 8 } } }];
     await act(async () => { all("HospitalFields")[0].props.onChange({ hepB: true }); });
     await save();
-    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { place: "Guam Memorial", apgar_1: 8, hep_b: true } });
+    // Only her change goes; the API, and this phone meanwhile, put it over the other parent's answers.
+    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { hep_b: true } });
+    expect(withPendingBirths(m.baby.state).bootstrap!.children[0].details!.hospital).toEqual({ place: "Guam Memorial", apgar_1: 8, hep_b: true });
   });
   it("says when an Apgar can't be read, and saves nothing", async () => {
     await mount();

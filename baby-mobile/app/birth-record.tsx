@@ -6,7 +6,7 @@ import { addMutation } from "../lib/outbox";
 import { messageFor } from "../lib/models";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
 import { startingUnit } from "../lib/child-setup";
-import { birthRecords, hospitalEdit, hospitalForm, newBirthRecord, type HospitalForm } from "../lib/birth";
+import { birthRecords, hospitalEdit, hospitalForm, hospitalReverse, newBirthRecord, type HospitalForm } from "../lib/birth";
 import { HospitalFields } from "@/components/hospital-fields";
 import { VisitPapers } from "@/components/visit-papers";
 import { keepEvents } from "@/lib/use-events";
@@ -22,7 +22,7 @@ export default function BirthRecord() {
     // Fixed for this visit to the screen, so a bottle logged in other units meanwhile can't empty the weight she typed.
     [unit] = useState(() => startingUnit(b.records ?? [])),
     [form, setForm] = useState<HospitalForm>(() => hospitalForm(child?.details?.hospital, unit)),
-    // What she opened: only what she changes from it is saved, over whatever the other parent saved since.
+    // What she opened: only the fields she changes from it are saved, and the API merges them over the other parent's.
     [opened] = useState(() => child?.details?.hospital ?? null),
     [error, setError] = useState(""), [saving, setSaving] = useState(false), saved = useRef(false),
     family = !!child && familySpaces(bootstrap).some((space) => space.id === child.space_id),
@@ -43,16 +43,16 @@ export default function BirthRecord() {
   if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth record" back><Notice>Only a parent can see and change the birth record.</Notice></Screen>;
   async function save() {
     if (saved.current || !child?.birth_date) return;
-    const read = hospitalEdit(opened, form, unit, child.details?.hospital);
+    const read = hospitalEdit(opened, form, unit);
     // Said in a toast, so nothing on the screen moves under her thumb for it.
     if ("error" in read) return toast(read.error);
-    const before = child.details?.hospital ?? null;
-    if (read.hospital === undefined) return router.back();
+    const change = read.hospital;
+    if (!change) return router.back();
     saved.current = true; setSaving(true); setError("");
     try {
-      // A birth change with the date it already has: only the hospital's answers go, whole, at whatever revision the baby is on.
+      // A birth change with the date it already has: only the hospital fields she changed go, merged on the API (#986).
       await b.commit((s) => addMutation(s, { id: Crypto.randomUUID(), generation: bootstrap.generation, type: "child_birth", child_id: child.id,
-        birth_date: child.birth_date!, previous: child.birth_date!, details: { hospital: read.hospital }, previous_details: { hospital: before } }));
+        birth_date: child.birth_date!, previous: child.birth_date!, details: { hospital: change }, previous_details: { hospital: hospitalReverse(change, child.details?.hospital) } }));
       void b.sync();
       tap("success");
       toast("Birth record saved.");

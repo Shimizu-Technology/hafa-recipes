@@ -6,7 +6,7 @@ import { useBaby } from "@/lib/context";
 import { addMutation, withoutBirth } from "../lib/outbox";
 import { messageFor } from "../lib/models";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
-import { birthInstant, birthMeasured, birthParts, birthWrite, hospitalEdit, hospitalForm, hospitalIn, hospitalRead, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures, type HospitalForm } from "../lib/birth";
+import { birthInstant, birthMeasured, birthParts, birthWrite, hospitalEdit, hospitalForm, hospitalIn, hospitalRead, hospitalReverse, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures, type HospitalForm } from "../lib/birth";
 import { careWrite, undoSaved } from "../lib/quick-care";
 import { lengthField, startingUnit, weightFields } from "../lib/child-setup";
 import { defaultRecipients, memberName, newsAvailable, queueNews, recipientWords, tellable, withoutNews } from "../lib/family-news";
@@ -93,7 +93,7 @@ export default function Birth() {
     if (saved.current || !child) return;
     const measured = birthMeasured(measures);
     if ("error" in measured) return toast(measured.error);
-    const papers = hospitalEdit(opened, hospital, measures.unit, child.details?.hospital);
+    const papers = hospitalEdit(opened, hospital, measures.unit);
     if ("error" in papers) return toast(papers.error);
     const today = birthParts(new Date().toISOString(), timezone, true);
     if (time && day === today.birth_date && time > today.birth_time!) return setError("That time hasn’t come yet today. Check the time of birth, or remove it.");
@@ -105,7 +105,9 @@ export default function Birth() {
       // Its own entry, in the baby's space like any other, held as long as Undo shows so Undo can take it back unsent.
       growth = measured.growth && careWrite("growth", child.id, measured.growth, birthInstant(birth_date, birth_time, timezone)), growthChange = Crypto.randomUUID(),
       birth = Crypto.randomUUID(), news = Crypto.randomUUID(), previous = child.birth_date ?? null, generation = bootstrap.generation,
-      before = Object.fromEntries(Object.keys(extras.details ?? {}).map((key) => [key, child.details?.[key as "birth_time"] ?? null])),
+      // For Undo: each answer as it was, and of the hospital's only the fields this changed, so Undo takes off no one else's.
+      before = Object.fromEntries(Object.keys(extras.details ?? {}).map((key) => [key, key === "hospital" ? hospitalReverse(extras.details!.hospital!, child.details?.hospital)
+        : child.details?.[key as "birth_time"] ?? null])),
       undoFields = { ...(extras.name ? { previous_name: child.name } : {}), ...(extras.details ? { previous_details: before } : {}) };
     try {
       await b.commit((s) => {

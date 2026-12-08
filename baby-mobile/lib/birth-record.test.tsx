@@ -40,7 +40,7 @@ describe("the birth record (#986)", () => {
     await save();
     const [change] = m.baby.state.outbox;
     expect(change).toMatchObject({ type: "child_birth", child_id: "c", birth_date: "2026-12-08", previous: "2026-12-08",
-      details: { hospital: { place: "Guam Memorial", apgar_1: 8, apgar_5: 9, blood_type: "A+" } }, previous_details: { hospital: { place: "Guam Memorial", apgar_1: 8 } } });
+      details: { hospital: { apgar_5: 9, blood_type: "A+" } }, previous_details: { hospital: { apgar_5: null, blood_type: null } } });
     expect(Object.keys(change.details)).toEqual(["hospital"]);
     // Shown at once, and Undo-style removal puts the old answers back.
     expect(withPendingBirths(m.baby.state).bootstrap!.children[0].details!.hospital).toMatchObject({ apgar_5: 9 });
@@ -85,14 +85,16 @@ describe("the birth record (#986)", () => {
     await mount();
     expect(m.keep).not.toHaveBeenCalled();
   });
-  it("clears it when everything's taken off, and sends nothing when nothing changed", async () => {
+  it("takes off just the fields she empties, and sends nothing when nothing changed", async () => {
     await mount();
     await save();
     expect(m.baby.state.outbox).toHaveLength(0);
     expect(m.back).toHaveBeenCalledTimes(1);
     await act(async () => { all("HospitalFields")[0].props.onChange({ place: "", apgar1: "" }); });
     await save();
-    expect(m.baby.state.outbox[0].details).toEqual({ hospital: null });
+    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { place: null, apgar_1: null } });
+    // Shown at once as cleared here, with nothing left.
+    expect(withPendingBirths(m.baby.state).bootstrap!.children[0].details!.hospital).toBeNull();
   });
   it("an untouched save, or one that changes a field, keeps the other parent's newer answers (CodeRabbit on #1000)", async () => {
     await mount();
@@ -102,14 +104,17 @@ describe("the birth record (#986)", () => {
     expect(m.baby.state.outbox).toHaveLength(0);
     await act(async () => { all("HospitalFields")[0].props.onChange({ apgar5: "9" }); });
     await save();
-    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { ...newer, apgar_5: 9 } });
+    // Just her change: the API puts it over the other parent's answers, and the phone shows them together meanwhile.
+    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { apgar_5: 9 } });
+    expect(withPendingBirths(m.baby.state).bootstrap!.children[0].details!.hospital).toEqual({ ...newer, apgar_5: 9 });
   });
   it("keeps saved \"not given\" answers through a save that changes something else", async () => {
     setup("parent", { ...born, details: { hospital: { place: "Home", hep_b: false, vitamin_k: false, newborn_screening: false } } } as unknown as Child);
     await mount();
     await act(async () => { all("HospitalFields")[0].props.onChange({ apgar1: "7" }); });
     await save();
-    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { place: "Home", hep_b: false, vitamin_k: false, newborn_screening: false, apgar_1: 7 } });
+    expect(m.baby.state.outbox[0].details).toEqual({ hospital: { apgar_1: 7 } });
+    expect(withPendingBirths(m.baby.state).bootstrap!.children[0].details!.hospital).toEqual({ place: "Home", hep_b: false, vitamin_k: false, newborn_screening: false, apgar_1: 7 });
   });
   it("keeps its units while she types, so a bottle in other units meanwhile can't empty her weight (CodeRabbit on #1000)", async () => {
     await mount();
@@ -120,6 +125,17 @@ describe("the birth record (#986)", () => {
     expect(all("HospitalFields")[0].props.unit).toBe("imperial");
     await save();
     expect(m.baby.state.outbox[0].details.hospital).toMatchObject({ discharge_weight_g: 3203 });
+  });
+  it("a false answer stays when she clears another field, and Undo after the partner's change takes off only hers (#986 round 4)", async () => {
+    setup("parent", { ...born, details: { hospital: { place: "Home", hep_b: false } } } as unknown as Child);
+    await mount();
+    await act(async () => { all("HospitalFields")[0].props.onChange({ place: "", apgar1: "8" }); });
+    await save();
+    const [change] = m.baby.state.outbox;
+    expect(change.details).toEqual({ hospital: { place: null, apgar_1: 8 } });
+    // The partner's answer lands meanwhile; taking hers back leaves it, and the false.
+    m.baby.state.bootstrap.children = [{ ...born, details: { hospital: { apgar_1: 8, hep_b: false, blood_type: "O+" } } }];
+    expect(withoutBirth(m.baby.state, change).bootstrap!.children[0].details!.hospital).toEqual({ place: "Home", hep_b: false, blood_type: "O+" });
   });
   it("says what to fix in a toast, so nothing moves, and saves nothing", async () => {
     await mount();

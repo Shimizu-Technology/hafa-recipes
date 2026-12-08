@@ -61,7 +61,12 @@ export interface ChildDetails {
   hospital?: HospitalDetails | null;
 }
 /** What a birth change carries. The birth record's own Save sends `hospital` alone, with the date it already has. */
-export type BirthDetails = Pick<ChildDetails, "birth_time" | "weight_at_birth_g" | "length_at_birth_cm" | "hospital">;
+export type BirthDetails = Pick<ChildDetails, "birth_time" | "weight_at_birth_g" | "length_at_birth_cm"> & {
+  /** Only the fields she changed, null for one she cleared: the API merges them field by field (#986). */
+  hospital?: HospitalDelta | null;
+};
+/** A change to the hospital answers: a value sets a field, null takes that one off, and a field left out stays. */
+export type HospitalDelta = { [K in keyof HospitalDetails]?: HospitalDetails[K] | null };
 export interface HospitalDetails {
   place?: string;
   delivery?: "vaginal" | "c_section";

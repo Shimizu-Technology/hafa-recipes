@@ -272,17 +272,19 @@ async def test_hospital_details_are_kept_replaced_whole_checked_and_cleared(baby
                            (2, {"name": "Renamed", "details": {"sex": "boy", "feeding": "nursing"}})):
         kept = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": revision, **body})
         assert kept.status_code == 200 and kept.json()["details"]["hospital"] == HOSPITAL
-    # Sent again it's replaced whole; blanks are left out, and nothing at all clears it like null does.
+    # Merged field by field: a value sets one, null or a blank takes that one off, and the rest stay.
     changed = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 3, "details": {"hospital": {"place": "  Home  ", "apgar_1": None, "notes": " "}}})
-    assert changed.status_code == 200 and changed.json()["details"]["hospital"] == {"place": "Home"}
+    assert changed.status_code == 200
+    assert changed.json()["details"]["hospital"] == {key: value for key, value in HOSPITAL.items() if key not in ("apgar_1", "notes")} | {"place": "Home"}
     for bad in ({"apgar_1": 11}, {"apgar_5": -1}, {"apgar_1": "8"}, {"apgar_1": True}, {"blood_type": "C+"}, {"delivery": "other"},
                 {"hearing": "failed"}, {"vitamin_k": "yes"}, {"discharge_weight_g": 50}, {"discharge_weight_g": 3200.5},
                 {"discharge_date": "12/12/2026"}, {"place": "x" * 121}, {"place": "a\nb"}, {"notes": "x" * 2001}, "Guam Memorial"):
         refused = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 4, "details": {"hospital": bad}})
         assert refused.status_code == 422, bad
         assert refused.json()["detail"].startswith("Check what you copied from the hospital papers")
-    cleared = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 4, "details": {"hospital": {}}})
-    assert cleared.status_code == 200 and "hospital" not in cleared.json()["details"]
+    # An empty object changes nothing; only `hospital: null` clears it all.
+    same = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 4, "details": {"hospital": {}}})
+    assert same.status_code == 200 and same.json()["details"]["hospital"]["place"] == "Home"
     await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 5, "details": {"hospital": {"place": "Home"}}})
     cleared = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 6, "details": {"hospital": None}})
     assert cleared.status_code == 200 and "hospital" not in cleared.json()["details"]
@@ -345,3 +347,25 @@ async def test_a_moved_answer_never_shows_a_caregiver_the_hospital_details(baby_
         own = (await db.get(BabyMembership, "owner")).personal_space_id
     parent = await c.patch(f"{CHILDREN}/{identifier}", headers=records.headers(own, generation=1), json={"revision": 1, "name": "x"})
     assert parent.status_code == 409 and parent.json()["record"]["details"]["hospital"] == HOSPITAL
+
+
+async def test_a_stale_phone_changes_only_the_hospital_fields_it_sent(baby_api):
+    """#986 round 4: merged on the server, so a phone without the other parent's answers can't wipe them."""
+    c, h = baby_api.client, shared.GEN
+    identifier = await born_with_details(baby_api, h, {"sex": "girl"})
+    partner = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 1, "details": {"hospital": {"place": "GMH", "apgar_1": 8, "hep_b": False}}})
+    assert partner.status_code == 200
+    # Her phone never saw those: its change of one other field leaves them all.
+    stale = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 2, "details": {"hospital": {"blood_type": "O+"}}})
+    assert stale.json()["details"]["hospital"] == {"place": "GMH", "apgar_1": 8, "hep_b": False, "blood_type": "O+"}
+    # A null takes off only that one field; a false stays a saved answer.
+    one = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 3, "details": {"hospital": {"apgar_1": None}}})
+    assert one.json()["details"]["hospital"] == {"place": "GMH", "hep_b": False, "blood_type": "O+"}
+    # Details sent without hospital leave it as it is.
+    other = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 4, "details": {"sex": "boy"}})
+    assert other.json()["details"]["hospital"] == {"place": "GMH", "hep_b": False, "blood_type": "O+"}
+    # Taking off the last field leaves no empty object behind.
+    for revision, field in ((5, "place"), (6, "hep_b")):
+        await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": revision, "details": {"hospital": {field: None}}})
+    last = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 7, "details": {"hospital": {"blood_type": None}}})
+    assert "hospital" not in last.json()["details"]
