@@ -3,14 +3,14 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type RecordData } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), params: { child: "mia" } as Record<string, string> }));
+const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), params: { child: "mia" } as Record<string, string>, thumbs: [] as string[] }));
 vi.mock("react-native", () => ({ View: "View" }));
 vi.mock("expo-router", () => ({ router: { push: mock.push }, useLocalSearchParams: () => mock.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
 vi.mock("../lib/use-events", () => ({ allPages: async (read: (page: object) => Promise<{ items: unknown[] }>) => (await read({ limit: 100 })).items }));
 vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => new Set<string>() }));
-vi.mock("@/components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
+vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", useColors: () => ({ surface: "#fff" }) }));
 import Photos from "../app/photos";
@@ -23,16 +23,22 @@ const row = (id: string, kind: BabyRecord["kind"], data: RecordData): BabyRecord
 const read = [row("diaper", "diaper", { type: "dirty" }), row("concern", "journal", { concern: true }), row("journal", "journal", {}),
   row("moment", "journal", { moment: true, caregivers: true }), row("milestone", "milestone", {}), row("visit", "event", { category: "appointment" }),
   row("birth", "event", { birth_record: true })];
-function setup(role: "parent" | "caregiver", records = vi.fn(async () => ({ items: read, total: read.length, has_more: false }))) {
-  const state = { ...emptyState(), bootstrap: { generation: 1, children: [{ id: "mia", name: "Mia" }],
-    spaces: [{ id: "mine", kind: "personal", role: "parent" }, { id: "fam", kind: "family", role }] } } as any;
-  mock.baby = { owner: "owner", state, records: [], current: () => true, api: { records, lease: () => 1, assertLease: () => undefined } };
+function setup(role: "parent" | "caregiver", records: any = vi.fn(async () => ({ items: read, total: read.length, has_more: false }))) {
+  const state = { ...emptyState(), bootstrap: { generation: 1, profile: { timezone: "Pacific/Guam" }, children: [{ id: "mia", name: "Mia" }],
+    spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role, generation: 1, access_version: 1 }] } } as any;
+  const account: any = { owner: "owner", state, records: [], current: () => true, latest: () => account.state, api: { records, lease: () => 1, assertLease: () => undefined } };
+  mock.baby = account;
   return records;
+}
+/** A parent takes the moment back from caregivers: the next /changes pass is at a later access version and drops it. */
+function revoke() {
+  mock.baby.state = { ...mock.baby.state, changes: { access: { fam: 2 } } };
+  mock.baby.records = [];
 }
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
 const tiles = () => all("SavedThumb").map((n) => n.props.id);
 async function mount() { await act(async () => { renderer = create(<Photos />); }); }
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.params = { child: "mia" }; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.params = { child: "mia" }; mock.thumbs = []; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("asks only for this baby's entries with files, and shows a parent every one", async () => {
@@ -69,4 +75,50 @@ it("shows what's on this phone with no signal, and says so", async () => {
   await mount();
   expect(tiles()).toEqual(["diaper-file"]);
   expect(all("Notice")[0].props.children).toContain("Showing what’s on this phone");
+});
+it("drops a moment the moment it's taken back, and never asks for its file again", async () => {
+  const records = setup("caregiver");
+  await mount();
+  expect(tiles()).toEqual(["moment-file"]);
+  records.mockImplementation(async () => ({ items: [], total: 0, has_more: false }));
+  revoke();
+  mock.thumbs = [];
+  await act(async () => { renderer!.update(<Photos />); });
+  expect(tiles()).toEqual([]);
+  expect(mock.thumbs).not.toContain("moment-file");
+  // And it reads again under the new access.
+  expect(records).toHaveBeenCalledTimes(2);
+});
+it("drops a read that lands after the moment was taken back", async () => {
+  let land!: (page: unknown) => void;
+  const records = setup("caregiver", vi.fn(() => new Promise((resolve) => { land = resolve; })));
+  await mount();
+  expect(records).toHaveBeenCalledTimes(1);
+  // The /changes pass has moved on before this screen draws again.
+  revoke();
+  await act(async () => { land({ items: read, total: read.length, has_more: false }); });
+  expect(tiles()).toEqual([]);
+  expect(mock.thumbs).not.toContain("moment-file");
+});
+it("goes back to Everywhere when the chosen place has nothing left", async () => {
+  setup("parent");
+  await mount();
+  await act(async () => { all("FilterChips")[1].props.onChange("birth"); });
+  expect(tiles()).toEqual(["birth-file"]);
+  mock.baby.api.records.mockImplementation(async () => ({ items: read.filter((one) => one.id !== "birth"), total: 6, has_more: false }));
+  mock.baby.changeTick = 1;
+  await act(async () => { renderer!.update(<Photos />); });
+  expect(all("FilterChips")[1].props.value).toBe("all");
+  expect(tiles()).toHaveLength(6);
+});
+it("says each item's day on the family's clock", async () => {
+  setup("parent", vi.fn(async () => ({ items: [{ ...read[0], occurred_at: "2026-12-01T20:00:00Z" }], total: 1, has_more: false })));
+  await mount();
+  expect(all("PressTarget")[0].props.accessibilityLabel).toBe("Photo from Diapers, 2026-12-02");
+});
+it("shows a caregiver their own photo on an older milestone this phone never uploaded", async () => {
+  const first = { ...row("first", "milestone", {}), own_attachment_ids: ["first-file"] };
+  setup("caregiver", vi.fn(async () => ({ items: [first], total: 1, has_more: false })));
+  await mount();
+  expect(tiles()).toEqual(["first-file"]);
 });

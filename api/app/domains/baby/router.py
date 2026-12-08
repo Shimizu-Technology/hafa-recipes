@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import AwareDatetime, Field, ValidationError
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import array
 
 from app.domains.baby.access import (
@@ -417,11 +417,12 @@ def occurred_between(occurred_from, occurred_to):
 
 def with_files(access):
     """Records holding a file this reader may open (#990): the same rule as opening one, so a caregiver's list never
-    says a diaper, a visit or an unshown milestone has the parents' photos. Their own uploads count wherever they are."""
+    says a diaper, a visit or an unshown milestone has the parents' photos. Their own uploads count on a milestone, the
+    only place a caregiver adds any and the only one `visit_response` leaves them on."""
     ids = BabyRecord.data["attachment_ids"]
     readable = access.condition(BabyRecord, photos=True)
     if access.enabled and access.own_assets:
-        readable = or_(readable, ids.has_any(array(sorted(access.own_assets))))
+        readable = or_(readable, and_(BabyRecord.kind == "milestone", ids.has_any(array(sorted(access.own_assets)))))
     return [ids[0].isnot(None), readable]
 
 

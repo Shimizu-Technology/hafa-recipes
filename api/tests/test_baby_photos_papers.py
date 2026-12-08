@@ -71,6 +71,9 @@ async def test_a_caregiver_lists_only_what_they_may_open(baby_api, family, uploa
     edited = await c.patch(f"{API}/records/{first['id']}", headers=theirs,
                            json={"revision": first["revision"], "data": {"milestone_id": None, "attachment_ids": [own]}})
     assert edited.status_code == 200, edited.text
+    # Their own upload put on a parent's diaper stays off their list, as the diaper's answer leaves it off (visit_response).
+    diaper = await save(c, records.headers(family), "diaper", "With theirs", {"type": "wet", "attachment_ids": [own]})
+    assert "attachment_ids" not in (await c.get(f"{API}/records/{diaper['id']}", headers=theirs)).json()["data"]
     found = await listed(c, theirs)
     assert found == {made["moment"][0]: [made["moment"][1]], made["milestone"][0]: [made["milestone"][1]],
                      mine["id"]: [own], first["id"]: [own]}
