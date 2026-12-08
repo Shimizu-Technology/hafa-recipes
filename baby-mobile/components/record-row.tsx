@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { eventKindName } from "../lib/events";
 import { router } from "expo-router";
 import type { BabyRecord, Kind } from "@/lib/models";
@@ -13,9 +14,11 @@ import { journalName, journalPreview } from "../lib/journal-title";
 import { keyDate, recordDay } from "../lib/tracker";
 import { useBaby } from "@/lib/context";
 import { Text, View } from "react-native";
+import { Image } from "expo-image";
 import { Row, fonts, useColors, type IconName } from "./ui";
+import { SavedThumb } from "./saved-thumb";
 import { SavedPostRow } from "./saved-post-row";
-import { entryLabel, isConcern, photoWords, waitingFiles } from "../lib/concerns";
+import { entryLabel, isConcern, knownNotPhoto, photoWords, waitingFiles } from "../lib/concerns";
 import { isMoment } from "../lib/moments";
 export const kindIcon: Record<Kind, IconName> = {
   source: "bookmark-outline",
@@ -50,8 +53,20 @@ export function DateBlock({ iso }: { iso: string }) {
     <Text allowFontScaling={false} style={{ fontFamily: fonts.display, fontSize: 20, lineHeight: 24, color: c.text, fontVariant: ["tabular-nums"] }}>{date.getDate()}</Text>
   </View>;
 }
+/**
+ * A journal entry's first photo, at the end of its row (#989): a saved one, or else one still waiting on this phone. A
+ * caregiver's copy of a row has no photos they can't see, so none shows. Decorative: the row says "1 photo".
+ */
+function JournalThumb({ saved, waiting, onKnown }: { saved?: string; waiting?: string; onKnown: () => void }) {
+  const c = useColors();
+  return <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ width: 44, height: 44, borderRadius: 14, overflow: "hidden", backgroundColor: c.placeholder }}>
+    {saved ? <SavedThumb id={saved} onKnown={onKnown} /> : <Image source={{ uri: waiting }} cachePolicy="none" contentFit="cover" style={{ flex: 1 }} />}
+  </View>;
+}
 /** `now` lets a screen share one clock between rows and its summary so durations agree. */
 export function RecordRow({ record, pending = false, now }: { record: BabyRecord; pending?: boolean; now?: Date }) {
+  // Bumped once a thumbnail learns an item's type, so "1 attachment" becomes "1 photo" and a file is passed by.
+  const [, learned] = useState(0);
   const baby = useBaby(), bootstrap = baby.state.bootstrap, children = bootstrap?.children ?? [],
     tracker = trackerFor(record), dated = datedOnly(record),
     // Logs read on the family's clock, as they do in Tracker. Everything else keeps the phone's.
@@ -64,7 +79,10 @@ export function RecordRow({ record, pending = false, now }: { record: BabyRecord
     // A concern or moment with only a photo has no words of its own, and goes by what it is.
     title = dated ? record.title : summary || record.data.label || (record.kind === "journal" ? journalName(record) || named : label) || kindWord(record.kind),
     child = children.length > 1 ? children.find((c) => c.id === record.child_id)?.name : undefined,
-    preview = record.kind === "journal" ? journalPreview(record) : "";
+    preview = record.kind === "journal" ? journalPreview(record) : "",
+    waiting = waitingFiles(baby.state, record),
+    savedPhoto = record.kind === "journal" ? record.data.attachment_ids?.find((id) => !knownNotPhoto(id)) : undefined,
+    waitingPhoto = record.kind === "journal" ? waiting.find((file) => file.mime_type.startsWith("image/"))?.uri : undefined;
   if (record.kind === "event") return <Row title={record.title} icon="calendar-outline" numericDetail
     detail={[eventKindName(record.data), keyDate(recordDay(record.occurred_at, record.data.timezone)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }), record.data.all_day ? "All day" : friendlyTime(record.occurred_at, now, record.data.timezone), pending ? "Saved on this device" : ""].filter(Boolean).join(" · ")}
     onPress={() => router.push({ pathname: "/event/[id]", params: { id: record.id } })} />;
@@ -76,7 +94,7 @@ export function RecordRow({ record, pending = false, now }: { record: BabyRecord
       : record.data.provenance === "clinician_instruction" ? "Clinician instruction" : preview ? "" : kindWord(record.kind),
     // Before the words she wrote, so a long entry can't push who wrote it, or how many photos it has, past the two lines.
     familyLine(record, baby.records ?? [], bootstrap, baby.owner),
-    photoWords(record, waitingFiles(baby.state, record)),
+    photoWords(record, waiting),
     preview,
     !tracker || quick ? "" : record.kind === "contraction" ? contractionDetail(record, now) : record.kind === "kick_session" ? kickDetail(record, now) : record.body.trim().split("\n")[0],
     dated ? keyDate(recordDay(record.occurred_at, bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }) : record.kind === "journal" || record.kind === "question" ? timeBesideDate(record.occurred_at, now, clock) : friendlyTime(record.occurred_at, now, clock),
@@ -96,6 +114,8 @@ export function RecordRow({ record, pending = false, now }: { record: BabyRecord
       numericDetail
       icon={recordIcon(record)}
       leading={record.kind === "journal" || record.kind === "question" ? <DateBlock iso={record.occurred_at} /> : undefined}
+      // Every journal row keeps the photo's width, with or without one (UI-07).
+      thumb={savedPhoto || waitingPhoto ? <JournalThumb saved={savedPhoto} waiting={waitingPhoto} onKnown={() => learned((n) => n + 1)} /> : record.kind === "journal" ? null : undefined}
       onPress={() => router.push({ pathname: record.kind === "event" ? "/event/[id]" : "/record/[id]", params: { id: record.id } })}
     />
   );

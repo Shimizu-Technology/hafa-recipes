@@ -90,7 +90,7 @@ function Track({ child, now, stage, toTop, opening }: { opening?: string; child:
 
 /**
  * What to keep. A baby who's here also gets a health concern: what she noticed, with photos, shared with the family. Then
- * a moment, a photo and a line the family shares. Each comes after the tiles she knows, so none of them moves.
+ * a moment, a photo and a line the family shares, and a journal photo. Each comes after the tiles she knows, so none of them moves.
  */
 function Keep({ concernFor, child }: { concernFor?: Child; child?: Child }) {
   const b = useBaby();
@@ -102,7 +102,10 @@ function Keep({ concernFor, child }: { concernFor?: Child; child?: Child }) {
         onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", concern: "1", child: concernFor.id } })} />}
       {/* A caregiver's journal is only theirs, so a moment, which is for the family, isn't offered. */}
       {!isCaregiver(b.state.bootstrap) && <LogTile icon="sparkles-outline" label={momentLabel} hint="A photo and a line, shared with family"
-        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", moment: "1", ...(child ? { child: child.id } : {}) } })} />}</View>
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", moment: "1", ...(child ? { child: child.id } : {}) } })} />}
+      {/* Last, so nothing above moves: her photos open straight away, then one tap on a photo and Save (#989). */}
+      <LogTile icon="image-outline" label="Journal photo" hint="Opens your photos. Pick one, then Save."
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", photo: "1" } })} /></View>
     {/* Quiet, under the tiles: writing stays one tap, and what she's already written is right beside it. */}
     <QuietRow title="Your journal" detail="Past entries and doctor questions" onPress={() => router.replace(journalHome())} />
   </View>;

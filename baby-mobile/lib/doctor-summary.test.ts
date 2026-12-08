@@ -474,9 +474,11 @@ describe("health concerns and photos (#977)", () => {
     expect(html).toContain("Diaper.</b> Photos in the app.</li>");
     expect(html).toContain("Small red dots on her cheek. Attachments in the app.</li>");
   });
-  it("names photos only for a diaper or a concern, as the screen does", () => {
+  it("names photos for a diaper or any journal entry, as the screen does (#989), and not for a saved post", () => {
     const pictured = row("jp", "journal", "2026-11-03T06:00:00.000Z", "Park day", { data: { attachment_ids: [photo] } });
-    expect(summaryHtml(page({ notes: [pictured] }))).not.toMatch(/(Photos|Attachments) in the app/);
+    expect(summaryHtml(page({ notes: [pictured] }))).toMatch(/Attachments in the app/);
+    const post = row("sp", "source", "2026-11-03T06:00:00.000Z", "A post", { data: { attachment_ids: [photo] } });
+    expect(summaryHtml(page({ notes: [post] }))).not.toMatch(/(Photos|Attachments) in the app/);
   });
   it("says Photos only for what's known to be images, and Attachments when a concern's items could be anything (#977)", () => {
     // A diaper takes photos only. A concern's saved items could be a PDF, which isn't a photo, so the page doesn't say so.

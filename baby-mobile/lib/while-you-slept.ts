@@ -3,7 +3,7 @@ import { duration, friendlyTime } from "./care-format";
 import { instant, newestFirst } from "./feed-reducer";
 import { loggedByName } from "./logged-by";
 
-/** What the parent who was away asks about first. Everything else stays in Care history and Tracker. */
+/** What the parent who was away asks about first. Everything else stays in Journal’s Care logs and Tracker. */
 export const awayKinds: readonly Kind[] = ["feeding", "diaper", "sleep", "medicine"];
 
 export interface AwayPerson {

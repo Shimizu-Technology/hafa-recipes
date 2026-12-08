@@ -13,9 +13,9 @@ import {
   serializeShareSession,
   sharesChanged,
 } from "./share-session-state";
-import { sessionReachable, sessionScope, shareDestination, shareOwner } from "./share-scope";
+import { sessionOverruled, sessionReachable, sessionScope, shareDestination, shareOwner } from "./share-scope";
 import { shareCategories } from "./share-categories";
-import { accessKey, generationOf, spaceFence, spacesLive } from "./spaces";
+import { accessKey, generationOf, spaceFence, spacesLive, startsShared } from "./spaces";
 export { revokeShareSession } from "./share-session-state";
 
 export function ShareSessionGuard() {
@@ -43,8 +43,9 @@ export function useShareSession() {
   const automaticEpoch = b.state.bootstrap?.profile.auto_process_epoch ?? 0;
   const active = b.state.bootstrap?.active !== false;
   // Create family, joining and leaving each revoke the credential, so they each get a new one, for where captures now go.
-  // The flag turning on is the same: this phone is ready for a family once it's asked as client 3.
-  const access = `${spacesLive(b.state.bootstrap)}:${accessKey(b.state.bootstrap)}`;
+  // The flag turning on is the same: this phone is ready for a family once it's asked as client 3. So is where her new
+  // entries start: Just me in Settings sends the next post she shares to her own space.
+  const access = `${spacesLive(b.state.bootstrap)}:${accessKey(b.state.bootstrap)}:${startsShared(b.state.bootstrap)}`;
   useEffect(() => {
     if (Platform.OS !== "ios" || !Share.nativeSharingAvailable || !b.owner || !generation || !active) return;
     let alive = true, running: Promise<void> | null = null;
@@ -59,7 +60,7 @@ export function useShareSession() {
           if (previous && shareOwner(previous) !== b.owner) await Share.clearSession();
           // Left or removed from its family, or its space cleared: it can't write there any more. It and its category
           // names go now, not after the new one arrives, which might not. Captures it made are kept for the rebind.
-          else if (previous && !sessionReachable(previous, b.owner, b.state.bootstrap)) await Share.suspendSession();
+          else if (previous && (!sessionReachable(previous, b.owner, b.state.bootstrap) || sessionOverruled(previous, b.state.bootstrap))) await Share.suspendSession();
           // Before asking for the credential, which is the part that can fail.
           await Share.noteSignedIn().catch(() => undefined);
         });

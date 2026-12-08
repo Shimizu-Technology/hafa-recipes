@@ -200,6 +200,32 @@ describe("the share credential", () => {
     expect(baby.api.request).toHaveBeenCalledTimes(2);
     expect(mock.suspendSession.mock.invocationCallOrder[0]).toBeLessThan(baby.api.request.mock.invocationCallOrder[1]);
   });
+  it("#989: Just me retires the family credential before asking for her own, so a failed request can't leave shares going to the family", async () => {
+    mock.previous = `owner:1:${family}`;
+    const baby = account({ personal_space_id: personal, spaces: [own, shared], profile: { new_entries_shared: false } }, { space_id: personal });
+    baby.api.request.mockRejectedValue(Error("offline"));
+    await mount(baby);
+    expect(mock.suspendSession).toHaveBeenCalledTimes(1);
+    expect(mock.suspendSession.mock.invocationCallOrder[0]).toBeLessThan(baby.api.request.mock.invocationCallOrder[0]);
+    expect(baby.api.request.mock.calls[0][3]).toEqual({ generation: 1, space_id: personal });
+    expect(mock.clearSession).not.toHaveBeenCalled();
+  });
+  it("#989: choosing Just me while open asks again, retiring the family credential first; her own space's stays", async () => {
+    mock.previous = `owner:1:${family}`;
+    const baby = account({ personal_space_id: personal, spaces: [own, shared] }, { space_id: family });
+    await mount(baby);
+    expect(mock.suspendSession).not.toHaveBeenCalled();
+    mock.baby = { ...baby, state: { bootstrap: { ...baby.state.bootstrap, profile: { new_entries_shared: false } } } };
+    await act(async () => { renderer!.update(<Probe />); });
+    expect(mock.suspendSession).toHaveBeenCalledTimes(1);
+    expect(baby.api.request.mock.calls[1][3]).toEqual({ generation: 1, space_id: personal });
+    expect(mock.suspendSession.mock.invocationCallOrder[0]).toBeLessThan(baby.api.request.mock.invocationCallOrder[1]);
+    await act(async () => renderer?.unmount());
+    vi.clearAllMocks();
+    mock.previous = "owner:1:personal";
+    await mount(account({ personal_space_id: personal, spaces: [own, shared], profile: { new_entries_shared: false } }, { space_id: personal }));
+    expect(mock.suspendSession).not.toHaveBeenCalled();
+  });
   it("still clears another account's", async () => {
     mock.previous = "someone-else:1";
     await mount(account({}));

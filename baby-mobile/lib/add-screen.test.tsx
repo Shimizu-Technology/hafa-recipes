@@ -96,7 +96,7 @@ describe("Add", () => {
     setup([newborn]);
     await mount();
     expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones",
-      "Keep", ...keepItems.map((item) => item.label), "Health concern", "Moment",
+      "Keep", ...keepItems.map((item) => item.label), "Health concern", "Moment", "Journal photo",
       "For Mia", "Pumping", "Medicine", "Temperature", "Note", "Custom", "Shots",
       "For you", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "What shows"]);
   });
@@ -167,7 +167,7 @@ describe("Add", () => {
     setup([expected]);
     await mount();
     expect(shown()).toEqual(["Track", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine",
-      "Keep", ...keepItems.map((item) => item.label), "Moment", "What shows"]);
+      "Keep", ...keepItems.map((item) => item.label), "Moment", "Journal photo", "What shows"]);
   });
   it("brings in a tracker from another stage only when it's on, and What shows still has it", async () => {
     setup([{ ...expected, details: { tracking: { expecting_diaper: true } } }]);
@@ -327,7 +327,7 @@ describe("Add", () => {
     expect(seen[0]).toBe("Set up your baby");
     expect(seen).not.toContain("Track");
     expect(seen).not.toContain("Breastfeed");
-    expect(shown().slice(1)).toEqual(["Keep", ...keepItems.map((item) => item.label), "Moment"]);
+    expect(shown().slice(1)).toEqual(["Keep", ...keepItems.map((item) => item.label), "Moment", "Journal photo"]);
     await act(async () => rows()[0].props.onPress());
     expect(scope.replace).toHaveBeenCalledWith("/child");
   });

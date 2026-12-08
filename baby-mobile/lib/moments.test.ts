@@ -23,8 +23,8 @@ describe("a moment (#988)", () => {
   it("starts shared with both parents, as a concern does, and Just me stays a choice", () => {
     expect(choiceFor(boot("parent"), draft({ data: { moment: true } }))).toMatchObject({ shared: true, space_id: "fam" });
     expect(choiceFor(boot("parent"), draft({ data: { moment: true }, shared: false }))).toMatchObject({ shared: false, space_id: "me" });
-    // Any other new journal entry still starts private.
-    expect(choiceFor(boot("parent"), draft({}))).toMatchObject({ shared: false, space_id: "me" });
+    // Any other new journal entry starts shared too (#989).
+    expect(choiceFor(boot("parent"), draft({}))).toMatchObject({ shared: true, space_id: "fam" });
   });
   it("asks about caregivers only a family's parent, for an entry going to the family", () => {
     const moment = draft({ data: { moment: true } });

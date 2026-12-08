@@ -212,6 +212,9 @@ class Profile(DomainModel):
     auto_process_epoch: Annotated[int, Field(strict=True, ge=0)] = 0
     # Which disclosure this person acknowledged. Only the acknowledgment below raises it.
     ai_consent_version: Annotated[int, Field(strict=True, ge=0)] = 0
+    # Where her new entries start: shared with the family (the default) or Just me. Only the starting choice on the write
+    # screen, so nothing saved moves when it changes, and caregivers are never shown anything because of it.
+    new_entries_shared: StrictBool = True
 
     @field_validator("timezone")
     @classmethod
@@ -236,6 +239,7 @@ class ProfilePatch(DomainModel):
     timezone: str | None = Field(default=None, max_length=80)
     ai_consent: StrictBool | None = None
     auto_process_shares: StrictBool | None = None
+    new_entries_shared: StrictBool | None = None
     # Apps send their whole cached profile back, so this field never changes anything.
     ai_consent_version: Annotated[int, Field(strict=True, ge=0)] | None = None
     acknowledge_ai_consent_version: Annotated[int, Field(strict=True, ge=1)] | None = None

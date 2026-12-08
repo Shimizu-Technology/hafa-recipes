@@ -1,7 +1,7 @@
 import { snapshotVisit, pregnancyForVisit } from "../lib/prenatal";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, AppState, Image, View } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
@@ -10,7 +10,7 @@ import { kindWord, messageFor, type DeviceState, type EditorDraft, type Kind, ty
 import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { preserveFile, removeLocal } from "@/lib/files";
 import { requestReminders } from "@/lib/reminders";
-import { Button, Card, Chips, Choice, Copy, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
+import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
 import { eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
@@ -71,11 +71,11 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
-    openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.moment ? "moment" : params.kind ?? "journal"));
+    openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.moment ? "moment" : params.photo ? "photo" : params.kind ?? "journal"));
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
     // Said where she chose the baby, which can be the details sheet over the page.
@@ -94,8 +94,35 @@ export default function Edit() {
     retired = useRef(false),
     restored = useRef(false),
     hideTitle = useRef(false),
+    // She tapped Shared or Just me herself, so changing the baby never changes it for her.
+    sharingChosen = useRef(false),
     working = useRef(false),
     changed = useRef(false);
+  /**
+   * Who can see a new entry, settled once and kept on the draft (#989), so what the page shows is what Save sends, whatever
+   * a later bootstrap says about where her entries start. It's read the way Save reads it: a place the draft was already
+   * kept with (one from before the family stays private) and a choice already stored on it come first.
+   */
+  function settledChoice(d: EditorDraft): EditorDraft {
+    if (d.existing || d.shared !== undefined) return d;
+    const state = b.latest ? b.latest() : b.state, kept = state.drafts[slotRef.current], ours = !!kept && !kept.existing && kept.id === d.id;
+    if (ours && kept.shared !== undefined) return { ...d, shared: kept.shared };
+    const choice = choiceFor(state.bootstrap ?? b.state.bootstrap!, ours && kept.space_id ? { ...d, space_id: kept.space_id, generation: kept.generation } : d);
+    return choice ? { ...d, shared: choice.shared } : d;
+  }
+  // Photos can't open over a page still sliding in: iOS drops the picker and it never answers, so Save would spin for good
+  // (#989). Add's Photo waits for this page to arrive, or a moment more if the transition doesn't say.
+  const navigation = useNavigation(), arrived = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    if (!params.photo) return;
+    let stop = () => {};
+    arrived.current = new Promise((done) => {
+      const timer = setTimeout(done, 1200);
+      const off = navigation.addListener("transitionEnd" as never, () => { clearTimeout(timer); done(); });
+      stop = () => { clearTimeout(timer); off(); };
+    });
+    return stop;
+  }, []);
   /** A journal entry opened and left as it was is no unfinished draft. */
   const keeps = (d: EditorDraft) => keepDraft(d, changed.current) && (d.kind !== "journal" || !d.existing || changed.current || restored.current);
   useEffect(() => {
@@ -151,9 +178,12 @@ export default function Edit() {
           hideTitle.current = (!!d.existing && d.title.trim() === noTitle) || repeatsBody(d.title, d.body) || (!!row && d.title === row.title && repeatsBody(row.title, row.body));
         }
         if (active) {
+          d = settledChoice(d);
           latest.current = d;
           setDraft(d);
           loaded.current = true;
+          // Add's Photo goes straight to her photos (#989). A draft she left is opened as it was, without asking again.
+          if (params.photo && !restored.current && !d.existing) void (arrived.current ?? Promise.resolve()).then(() => { if (active && !retired.current) void choose("photo", true); });
         }
       } catch (e) {
         if (active) setError(messageFor(e));
@@ -195,6 +225,15 @@ export default function Edit() {
     latest.current = settled;
     setDraft(settled);
   }, [b.state.outbox, b.state.settled]);
+  // A choice that only became possible later (the family listed after the page opened) is settled the moment it shows.
+  useEffect(() => {
+    const open = latest.current;
+    if (!open || retired.current) return;
+    const settled = settledChoice(open);
+    if (settled === open) return;
+    latest.current = settled;
+    setDraft(settled);
+  }, [draft, b.state.bootstrap]);
   function change(value: Partial<EditorDraft>) {
     changed.current = true;
     // What she was told was about what's on the page, and she's just changed it.
@@ -223,7 +262,8 @@ export default function Edit() {
       setBusy(false);
     }
   }
-  async function choose(type: "photo" | "camera" | "document") {
+  /** `one` is a single photo, which the picker hands back on the first tap, so a journal photo is a tap from Save. */
+  async function choose(type: "photo" | "camera" | "document", one = false) {
     await run(async () => {
       const files: EditorDraft["files"] = [];
       if (type === "document") {
@@ -245,10 +285,10 @@ export default function Edit() {
             ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
             : await ImagePicker.launchImageLibraryAsync({
                 // A diaper or milestone takes photos only; anything else keeps videos too.
-                mediaTypes: latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
-                allowsMultipleSelection: true,
+                mediaTypes: one || latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
+                allowsMultipleSelection: !one,
                 quality: 0.8,
-                selectionLimit: 4,
+                selectionLimit: one ? 1 : 4,
               });
         if (result.canceled) return;
         for (const asset of result.assets)
@@ -262,7 +302,7 @@ export default function Edit() {
           );
       }
       // A photo the API would refuse is refused here, before it waits to sync and holds up this entry (#988, as #987).
-      const tooBig = (latest.current?.kind === "milestone" || (latest.current && isMoment(latest.current))) && files.map(paperTooBig).find(Boolean);
+      const tooBig = (latest.current?.kind === "milestone" || latest.current?.kind === "journal") && files.map(paperTooBig).find(Boolean);
       if (tooBig) {
         await Promise.all(files.map((file) => removeLocal(b.owner, file.uri)));
         throw Error(tooBig);
@@ -294,6 +334,13 @@ export default function Edit() {
       // Resolved here, not left undefined: an autosaved draft's earlier choice would otherwise win back on save.
       return change({ child_id: id, ...placed, ...(isMoment(d) && shown === defaultBefore
         ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) });
+    }
+    // A plain journal entry follows the new baby's starting choice, as a moment does, unless she chose it herself or it's a
+    // draft she left: one for a baby who's only hers starts Just me. What the page then shows is what Save sends.
+    if (d.kind === "journal" && !isConcern(d)) {
+      const follows = !sharingChosen.current && !restored.current && d.space_id === undefined,
+        next = follows ? choiceFor(boot, { ...d, child_id: id, shared: undefined }) : null;
+      return change({ child_id: id, ...(next ? { shared: next.shared } : {}) });
     }
     const to = `new:concern:${id ?? ""}`;
     if (!isConcern(d) || !from.startsWith("new:concern:") || to === from) return change({ child_id: id });
@@ -670,8 +717,8 @@ export default function Edit() {
   />;
   const sharing = (() => { const choice = choiceFor(b.state.bootstrap, draft);
     return choice && <>
-      <Choice label="Shared with family" detail={sharedDetail(draft.kind)} selected={choice.shared} onPress={() => change({ shared: true })} />
-      <Choice label="Just me" selected={!choice.shared} onPress={() => change({ shared: false })} />
+      <Choice label="Shared with family" detail={sharedDetail(draft.kind)} selected={choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: true }); }} />
+      <Choice label="Just me" selected={!choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: false }); }} />
     </>; })();
   if (draft.kind === "journal") {
     const clinician = <Choice
@@ -682,8 +729,10 @@ export default function Edit() {
     />;
     const choice = choiceFor(b.state.bootstrap, draft), row = b.records.find((r) => r.id === draft.id), babies = b.state.bootstrap!.children,
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(b.state.bootstrap!, draft, row)) : undefined;
-    return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} moment={isMoment(draft)} caregivers={caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
-      status={[forBaby && babyLabel(forBaby, b.state.bootstrap), choice ? (choice.shared ? "Shared" : "Just me") : visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
+    return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo} caregivers={caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
+      sharing={choice && <FilterChips label="Who can see this" wrap maxFontSizeMultiplier={1.6} value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
+        onChange={(value) => { sharingChosen.current = true; change({ shared: value === "shared" }); }} />}
+      status={[forBaby && babyLabel(forBaby, b.state.bootstrap), !choice && visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
       onRemoveFile={removeFile}
@@ -692,7 +741,6 @@ export default function Edit() {
       details={<>
         {babies.length > 0 && <View style={{ gap: 8 }}><Copy kind="small">Who is this for?</Copy>{whoFor}</View>}
         {!!babyNotice && <Notice error>{babyNotice}</Notice>}
-        {choice && <View><Copy kind="small">Who can see this?</Copy>{sharing}</View>}
         {caregiverKeeps(b.state, draft) && <Copy kind="small" tone="muted">Only you can see this. It isn’t shared with the family.</Copy>}
         {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
         {/* A good moment isn't something a clinician said. */}

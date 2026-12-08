@@ -12,7 +12,7 @@ vi.mock("@/lib/files", () => ({ exportFile: f.exportFile }));
 vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS", ASK_UPDATE_TITLE: "", acknowledgeAsk: vi.fn(), needsAskAcknowledgment: () => false }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, owner: "me", latest: f.latest, api: { profile: f.save, export: f.exported }, commit: async () => undefined, state: { outbox: f.outbox, heldDrafts: f.held, bootstrap: { generation: 1, ask_consent_version: f.ask, profile: { display_name: f.name, timezone: "Pacific/Guam", ai_consent: f.consent, auto_process_shares: f.auto }, children: [], reminders: f.reminders, ...f.bootstrap } } }) }));
 vi.mock("@/components/ui", () => ({
-  Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", useColors: () => ({}), useToast: () => () => {},
+  Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", sectionHeadingLimit: 2.2, useColors: () => ({}), useToast: () => () => {},
 }));
 vi.mock("@/components/settings-group", () => ({ SettingsGroup: "SettingsGroup" }));
 vi.mock("@/components/notifications-row", () => ({ NotificationsRow: () => React.createElement("Row", { title: "Notifications", onPress() {} }) }));
@@ -136,6 +136,35 @@ it.each([
   f.bootstrap = { spaces, children };
   await open();
   expect(view.root.findAll((n) => String(n.type) === "SettingsGroup" && n.props.title === "Your little ones").length).toBe(shown ? 1 : 0);
+});
+describe("Sharing: where her new entries start (#989)", () => {
+  const parent = { spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "parent" }] };
+  const radios = () => view.root.findAll((n) => String(n.type) === "Choice" && n.props.radio);
+  it.each([
+    ["a parent in a family", parent, true],
+    ["a caregiver", { spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }] }, false],
+    ["someone with no family", { spaces: [{ id: "p", kind: "personal" }] }, false],
+  ])("is offered to %s", async (_, bootstrap, offered) => {
+    f.bootstrap = bootstrap;
+    await open();
+    expect(radios().map((n) => n.props.label)).toEqual(offered ? ["Shared with family", "Just me"] : []);
+  });
+  it("starts Shared with family, from an API that doesn't say too, and sends only her change", async () => {
+    f.bootstrap = parent;
+    await open();
+    expect(radios().map((n) => n.props.selected)).toEqual([true, false]);
+    await act(async () => radios()[1].props.onPress());
+    expect(f.save).toHaveBeenCalledWith({ new_entries_shared: false }, 1);
+  });
+  it("shows Just me once she's chosen it, and sends nothing for the one already chosen", async () => {
+    f.bootstrap = { ...parent, profile: { display_name: "Parent", timezone: "Pacific/Guam", ai_consent: false, new_entries_shared: false } };
+    await open();
+    expect(radios().map((n) => n.props.selected)).toEqual([false, true]);
+    await act(async () => radios()[1].props.onPress());
+    expect(f.save).not.toHaveBeenCalled();
+    await act(async () => radios()[0].props.onPress());
+    expect(f.save).toHaveBeenCalledWith({ new_entries_shared: true }, 1);
+  });
 });
 it.each([[null, false], [1, true]])("with the new Ask at version %s, Privacy & data shows its disclosure: %s", async (version, shown) => {
   f.ask = version;

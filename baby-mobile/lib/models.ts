@@ -8,6 +8,8 @@ export interface Profile {
   auto_process_epoch?: number;
   /** Which AI disclosure this person acknowledged; the server only raises it on acknowledgment. */
   ai_consent_version?: number;
+  /** Where her new entries start: shared with the family unless false (Just me). Only the starting choice; an older API sends none. */
+  new_entries_shared?: boolean;
 }
 /** A name and a number as she typed them. Either may be missing. */
 export interface CareContact {

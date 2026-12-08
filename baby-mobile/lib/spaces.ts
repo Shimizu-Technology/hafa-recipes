@@ -79,11 +79,16 @@ export function holdsFamilyWork(state: Pick<DeviceState, "bootstrap" | "records"
 }
 /** What can be saved to a family if she says so. Care goes with its baby. */
 const choosable = new Set<Kind>(["source", "journal", "question", "routine", "event", "collection"]);
+/** What a parent writes and chooses for as she writes it: a post, an event, a journal entry or a doctor question (#989). */
+const startsWithChoice = new Set<Kind>(["source", "journal", "event", "question"]);
+/** Where her new entries start (#989): shared with the family, unless she's set Just me in Settings. An older API says nothing, and that's shared. */
+export const startsShared = (bootstrap?: Pick<Bootstrap, "profile"> | null) => bootstrap?.profile?.new_entries_shared !== false;
 /**
- * Shared with family, or Just me, as a new entry is written. A new post, event, health concern or moment starts shared
- * and any other new journal entry private. An event or concern goes with a baby who's only hers, since the API keeps it in its baby's space. A draft from before
- * the family starts private, whatever its kind, since pending work is never published on its own, and she can still
- * choose Shared. Only a parent in a family has anything to choose.
+ * Shared with family, or Just me, as a new entry is written. A new post, event, doctor question or journal entry (a
+ * concern and a moment too) starts where her setting says, shared unless she chose Just me. An event, question or journal entry goes with a baby
+ * who's only hers, since the API keeps it in its baby's space. A draft from before the family starts private, whatever its
+ * kind, since pending work is never published on its own, and she can still choose Shared. Only a parent in a family has
+ * anything to choose.
  */
 const spaceHeld = (bootstrap: Bootstrap | undefined, space?: string | null, generation?: number) => {
   if (!space || space === bootstrap?.personal_space_id) return true;
@@ -97,10 +102,10 @@ export function choiceFor(bootstrap: Bootstrap | undefined, draft: Pick<EditorDr
     ? families.find((space) => space.id === draft.space_id && (draft.generation === undefined || space.generation === draft.generation))
     : families[0];
   if (draft.existing || family?.role !== "parent") return null;
-  const concern = draft.kind === "journal" && !!(draft.data?.concern || draft.data?.moment), held = !!draft.space_id,
-    personalBaby = (draft.kind === "event" || concern) && bootstrap!.children.some((child) => child.id === draft.child_id && child.space_id === bootstrap!.personal_space_id);
-  if (held ? !choosable.has(draft.kind) : draft.kind !== "source" && draft.kind !== "journal" && draft.kind !== "event") return null;
-  const shared = draft.shared ?? (!held && (draft.kind === "source" || ((draft.kind === "event" || concern) && !personalBaby)));
+  const held = !!draft.space_id,
+    personalBaby = (draft.kind === "event" || draft.kind === "journal" || draft.kind === "question") && bootstrap!.children.some((child) => child.id === draft.child_id && child.space_id === bootstrap!.personal_space_id);
+  if (held ? !choosable.has(draft.kind) : !startsWithChoice.has(draft.kind)) return null;
+  const shared = draft.shared ?? (!held && startsShared(bootstrap) && (draft.kind === "source" || !personalBaby));
   return { shared, space_id: shared ? family.id : bootstrap!.personal_space_id!, just_me: !shared && draft.kind === "source" };
 }
 /**
@@ -137,8 +142,10 @@ export function babiesFor(bootstrap: ChoosingBaby, draft: ChoosingDraft, saved?:
     const space = saved?.space_id ?? draft.space_id ?? personal;
     return draft.kind === "journal" && space === personal ? children : children.filter((child) => child.space_id === space);
   }
+  // A new event's babies are its chosen space's, as its form shows: a Just me event drops a family baby rather than be
+  // moved to the family with it (#989).
   const choice = choiceFor(bootstrap as Bootstrap, draft);
-  if (!choice || draft.kind === "event" || (draft.kind === "journal" && !choice.shared)) return children;
+  if (!choice || (draft.kind === "journal" && !choice.shared)) return children;
   return children.filter((child) => child.space_id === choice.space_id);
 }
 /**
