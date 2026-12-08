@@ -4,14 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type Child, type DeviceState } from "./models";
 import { withPendingBirths, withoutBirth } from "./outbox";
 
-const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), params: {} as Record<string, string> }));
+const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), params: {} as Record<string, string>, keep: vi.fn(async (): Promise<void> => undefined) }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}` }));
 vi.mock("expo-router", () => ({ router: { back: m.back }, useLocalSearchParams: () => m.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/components/hospital-fields", () => ({ HospitalFields: "HospitalFields" }));
 vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
+vi.mock("@/lib/use-events", () => ({ keepEvents: m.keep }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Loading: "Loading", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
 import BirthRecord from "../app/birth-record";
 
 const born = { id: "c", name: "Mia", birth_date: "2026-12-08", revision: 4, space_id: "fam",
@@ -26,7 +27,7 @@ describe("the birth record (#986)", () => {
     m.baby = { owner: "kami", records: [], get state() { return state; }, sync: vi.fn(),
       commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { state = change(state); }) };
   }
-  beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.toast.mockClear(); m.back.mockClear(); m.params = { id: "c" }; setup(); });
+  beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.keep.mockReset(); m.keep.mockResolvedValue(undefined); m.toast.mockClear(); m.back.mockClear(); m.params = { id: "c" }; setup(); });
   afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
   const mount = async () => { await act(async () => { renderer = create(<BirthRecord />); }); };
   const save = () => act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
@@ -60,6 +61,29 @@ describe("the birth record (#986)", () => {
     await act(async () => { renderer!.update(<BirthRecord />); });
     // Two phones each made one with no signal: every paper still shows, the first record leading.
     expect(all("VisitPapers").map((n) => n.props.event.id)).toEqual(["rec", "dup"]);
+  });
+  it("reads every event before making a new birth record, so the other phone's isn't made twice (#986 review)", async () => {
+    let finish!: () => void;
+    m.keep.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    await act(async () => { renderer = create(<BirthRecord />); });
+    expect(m.keep).toHaveBeenCalledTimes(1);
+    expect(all("VisitPapers")).toHaveLength(0);
+    expect(all("Loading")).toHaveLength(1);
+    // The read brought the other phone's birth record: that's the one papers go on.
+    const theirs = { id: "theirs", kind: "event", child_id: "c", created_at: "2026-12-08T00:00:00Z", data: { birth_record: true } };
+    m.baby.records = [theirs];
+    await act(async () => { finish(); });
+    expect(all("VisitPapers").map((n) => n.props.event.id)).toEqual(["theirs"]);
+  });
+  it("with no signal, still lets her add the first paper", async () => {
+    m.keep.mockRejectedValue(Error("offline"));
+    await mount();
+    expect(all("VisitPapers")[0].props.event).toMatchObject({ revision: 0, data: { birth_record: true } });
+  });
+  it("doesn't read again when a birth record is already on this phone", async () => {
+    m.baby.records = [{ id: "rec", kind: "event", child_id: "c", created_at: "2026-12-08T00:00:00Z", data: { birth_record: true } }];
+    await mount();
+    expect(m.keep).not.toHaveBeenCalled();
   });
   it("clears it when everything's taken off, and sends nothing when nothing changed", async () => {
     await mount();

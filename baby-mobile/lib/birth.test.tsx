@@ -104,6 +104,8 @@ describe("what's on the hospital papers (#986)", () => {
     expect(hospitalRead(hospitalForm(papers, "metric"), "metric")).toEqual({ hospital: papers });
     expect(hospitalForm(papers, "imperial")).toMatchObject({ lb: "7", oz: "0.9", apgar1: "8", blood: "O+", home: "2026-12-12" });
     expect(hospitalForm(papers, "metric").kg).toBe("3.2");
+    // Pasted with a line break or a control character, it's still one line the API takes (#986 review).
+    expect(hospitalRead({ ...hospitalForm(null, "imperial"), place: " Guam\nMemorial\u0007 Hospital\u2028 " }, "imperial")).toEqual({ hospital: { place: "Guam Memorial Hospital" } });
     // Unticked is "not written down", never "not given".
     expect(hospitalRead({ ...hospitalForm(null, "imperial"), place: "  Home ", hepB: false }, "imperial")).toEqual({ hospital: { place: "Home" } });
   });
@@ -463,6 +465,12 @@ describe("the screen", () => {
     m.baby.state.bootstrap.children = [baby];
     await mount();
     expect(all("Choice").map((c) => [c.props.label, c.props.selected])).toEqual([["Kami", false], ["Grandma", false]]);
+  });
+  it("is a parent's to save: a caregiver is told so and has no Save (#986 review)", async () => {
+    m.baby.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "caregiver", generation: 1 }];
+    await mount();
+    expect(all("Notice")[0].props.children).toBe("Only a parent can add the birth. You can log for the baby once it’s added.");
+    expect(all("Screen")[0].props.footer).toBeUndefined();
   });
   it("opened for a baby who's no longer on this phone, it says so and records nothing on another baby", async () => {
     const other = { ...baby, id: "other", name: "Leo" } as Child;

@@ -44,7 +44,7 @@ async def test_an_edit_that_leaves_the_papers_out_keeps_them_and_the_mark_stays(
     body, paper = await family_record(baby_api, family, upload)
     # An older build's editor, or any client that leaves the list or the mark out, changes neither.
     edited = await c.patch(f"{API}/records/{body['id']}", headers=mine, json={"revision": 1, "title": "Mia's birth",
-        "data": {"all_day": True, "category": "celebration", "timezone": "Pacific/Guam"}})
+        "data": {"all_day": True, "category": "other", "timezone": "Pacific/Guam"}})
     assert edited.status_code == 200, edited.text
     assert edited.json()["data"]["attachment_ids"] == [paper] and edited.json()["data"]["birth_record"] is True
     unmarked = await c.patch(f"{API}/records/{body['id']}", headers=mine, json={"revision": 2, "data": {**edited.json()["data"], "birth_record": False}})
@@ -83,12 +83,49 @@ async def test_a_caregiver_never_sees_adds_or_removes_the_birth_papers(baby_api,
     assert made.status_code == 403 and made.json()["detail"] == "Only a parent can add the birth record"
     added = await c.post(f"{API}/records", headers=theirs, json=birth_record([await upload()]))
     assert added.status_code == 403
-    # Their copy has no list: an edit from it keeps the parents' papers, and can't put theirs on.
-    edited = await c.patch(f"{API}/records/{body['id']}", headers=theirs, json={"revision": 1, "data": read.json()["data"]})
-    assert edited.status_code == 200, edited.text
-    emptied = await c.patch(f"{API}/records/{body['id']}", headers=theirs, json={"revision": 2, "data": {**read.json()["data"], "attachment_ids": []}})
-    assert emptied.status_code == 200
+    # Not theirs to change at all: not its papers, its baby, its notes or its dates (#986 review).
+    for change in ({"data": read.json()["data"]}, {"data": {**read.json()["data"], "attachment_ids": []}}, {"child_id": None}, {"body": "x"}):
+        refused = await c.patch(f"{API}/records/{body['id']}", headers=theirs, json={"revision": 1, **change})
+        assert refused.status_code == 403 and refused.json()["detail"] == "Only a parent can change the birth record"
     assert (await c.get(f"{API}/records/{body['id']}", headers=records.headers(family))).json()["data"]["attachment_ids"] == [paper]
-    gone = await c.delete(f"{API}/records/{body['id']}?revision=3", headers=theirs)
+    gone = await c.delete(f"{API}/records/{body['id']}?revision=1", headers=theirs)
     assert gone.status_code == 403 and gone.json()["detail"] == "Only a parent can remove the birth record"
     assert (await c.get(f"{API}/attachments/{paper}", headers=records.headers(family))).status_code == 200
+
+
+async def test_a_caregiver_never_reads_the_birth_records_notes(baby_api, family, upload):  # noqa: F811
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    body, _ = await family_record(baby_api, family, upload)
+    noted = await c.patch(f"{API}/records/{body['id']}", headers=mine, json={"revision": 1, "body": "Cord clamp off Friday"})
+    assert noted.status_code == 200, noted.text
+    await make_caregiver(baby_api, family)
+    read = await c.get(f"{API}/records/{body['id']}", headers=theirs)
+    assert read.status_code == 200 and read.json()["body"] == ""
+    listed = (await c.get(f"{API}/records", headers=theirs, params={"q": "Cord clamp"})).json()["items"]
+    assert all(row["id"] != body["id"] for row in listed)
+    assert (await c.get(f"{API}/records/{body['id']}", headers=mine)).json()["body"] == "Cord clamp off Friday"
+
+
+async def test_the_birth_record_never_repeats_or_changes_kind(baby_api, family, upload):  # noqa: F811
+    c, mine = baby_api.client, records.headers(family)
+    yearly = {"frequency": "yearly", "interval": 1}
+    made = await c.post(f"{API}/records", headers=mine, json=birth_record([], recurrence=yearly))
+    assert made.status_code == 422 and made.json()["detail"] == "The birth record doesn't repeat"
+    body, paper = await family_record(baby_api, family, upload)
+    held = (await c.get(f"{API}/records/{body['id']}", headers=mine)).json()
+    for change in ({"recurrence": yearly}, {"category": "appointment"}, {"category": None}):
+        refused = await c.patch(f"{API}/records/{body['id']}", headers=mine, json={"revision": 1, "data": {**held["data"], **change}})
+        assert refused.status_code == 422 and refused.json()["detail"] == "The birth record doesn't repeat or change kind", change
+    # No series route reaches it.
+    start = held["occurred_at"]
+    assert (await c.put(f"{API}/events/{body['id']}/occurrences", headers=mine, json={"revision": 1, "original_start": start, "cancelled": True})).status_code == 422
+    assert (await c.post(f"{API}/events/{body['id']}/end-series", headers=mine, json={"revision": 1, "last_date": "2026-12-09"})).status_code in (422,)
+    # A split never forges the mark onto an ordinary repeating event, or carries it.
+    series = shared.payload("event", title="Bath", body="", occurred_at="2026-12-08T00:00:00+10:00", data={
+        "all_day": True, "category": "family", "timezone": "Pacific/Guam", "recurrence": {"frequency": "daily", "interval": 1}})
+    assert (await c.post(f"{API}/records", headers=mine, json=series)).status_code == 200
+    forged = shared.payload("event", title="Bath", body="", occurred_at="2026-12-10T00:00:00+10:00", data={
+        "all_day": True, "category": "family", "timezone": "Pacific/Guam", "birth_record": True})
+    split = await c.post(f"{API}/events/{series['id']}/split", headers=mine, json={"revision": 1, "from_start": "2026-12-10T00:00:00+10:00", "event": forged})
+    assert split.status_code == 422 and split.json()["detail"] == "The birth record doesn't repeat"
+    assert (await c.get(f"{API}/records/{body['id']}", headers=mine)).json()["data"]["attachment_ids"] == [paper]

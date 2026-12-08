@@ -426,6 +426,16 @@ it("asks for the birth date instead of a late pregnancy week once the due date i
   // One birth path (#986): the same screen as "Baby's here?".
   expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/birth", params: { id: "baby" } });
 });
+it("gives a caregiver no \"Add the birth date\" button: it's a parent's to say (#986 review)", async () => {
+  const account = setup();
+  account.state.bootstrap!.children[0].due_date = "2026-09-01";
+  account.state.bootstrap!.personal_space_id = "p";
+  account.state.bootstrap!.spaces = [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 2, access_version: 1 }] as never;
+  Object.assign(account.state.bootstrap!.children[0], { space_id: "f" });
+  await render();
+  expect(find("Copy", p => String(p.children).startsWith("Due Sep 1"))).toHaveLength(1);
+  expect(find("Button", p => p.title === "Add the birth date")).toHaveLength(0);
+});
 it("keeps the pregnancy layout with a sibling's running feed timer on top", async () => {
   const account = setup(), state = account.state;
   state.bootstrap!.children = [{ id: "ana", name: "Ana", birth_date: "2025-01-05", revision: 1 }, { id: "baby", name: "Mia", due_date: "2026-11-20", revision: 1 }];

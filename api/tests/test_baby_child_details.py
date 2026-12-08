@@ -321,3 +321,27 @@ async def test_caregiver_never_reads_the_hospital_details(baby_api, family, monk
     assert (await c.patch(f"{CHILDREN}/{identifier}", headers=carer, json={"revision": 1, "details": {"hospital": None}})).status_code == 403
     edited = await c.patch(f"{CHILDREN}/{identifier}", headers=parent, json={"revision": 1, "details": {"sex": "boy"}})
     assert edited.status_code == 200 and edited.json()["details"]["hospital"] == HOSPITAL
+
+
+async def test_a_moved_answer_never_shows_a_caregiver_the_hospital_details(baby_api, family):
+    """#986 review: the 409 "moved" answer carries the row, so it must be the reader's view of it."""
+    c = baby_api.client
+    identifier = await born_with_details(baby_api, records.headers(family), {**FULL, "hospital": HOSPITAL})
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).role = "caregiver"
+        personal = (await db.get(BabyMembership, "other")).personal_space_id
+        await db.commit()
+    mine = records.headers(personal, "other", generation=1)
+    answers = [
+        await c.patch(f"{CHILDREN}/{identifier}", headers=mine, json={"revision": 1, "name": "x"}),
+        await c.delete(f"{CHILDREN}/{identifier}?revision=1", headers=mine),
+        await c.post("/api/v1/baby/records", headers=mine, json=shared.payload("diaper", title="Diaper", body="", child_id=identifier, data={"type": "wet"})),
+    ]
+    for answer in answers:
+        assert answer.status_code == 409 and answer.json()["code"] == "moved", answer.text
+        assert "hospital" not in answer.json()["record"]["details"] and answer.json()["record"]["details"]["sex"] == "girl"
+    # A parent's own moved answer still has it.
+    async with baby_api.sessions() as db:
+        own = (await db.get(BabyMembership, "owner")).personal_space_id
+    parent = await c.patch(f"{CHILDREN}/{identifier}", headers=records.headers(own, generation=1), json={"revision": 1, "name": "x"})
+    assert parent.status_code == 409 and parent.json()["record"]["details"]["hospital"] == HOSPITAL

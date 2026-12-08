@@ -1247,6 +1247,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
         raise HTTPException(403, "Only a parent can choose what caregivers see")
     if caregiving and body.kind == "event" and body.data.get("birth_record"):
         raise HTTPException(403, "Only a parent can add the birth record")
+    if body.kind == "event" and body.data.get("birth_record") and body.data.get("recurrence"):
+        raise HTTPException(422, "The birth record doesn't repeat")
     if access.enabled and access.target.space.kind == "personal":
         # Nobody else is in a personal space, so there are no caregivers to show it to. Dropped, not refused, so a save
         # a phone queued for the family before the entry moved still lands (#988).
@@ -1322,6 +1324,11 @@ async def patch_record(
     elif row.kind in PATCH_ADDITIONS and isinstance(body.data, dict):
         values["data"] = kept_additions(row.data, body.data, PATCH_ADDITIONS[row.kind])
     birth_record = row.kind == "event" and row.data.get("birth_record") is True
+    if birth_record and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can change the birth record")
+    if birth_record and isinstance(body.data, dict) and (body.data.get("recurrence") or body.data.get("category", row.data.get("category")) != row.data.get("category")):
+        # A record, not a series or a visit: it never repeats and keeps its kind (#986).
+        raise HTTPException(422, "The birth record doesn't repeat or change kind")
     if (row.kind == "milestone" or birth_record) and isinstance(body.data, dict) and "attachment_ids" not in body.data and row.data.get("attachment_ids"):
         # An edit that sends no photo list changes no photos, whoever sends it; taking them all off sends []. Not a
         # PATCH_ADDITIONS key, since a milestone always stores the list and an old creation hash must stay the same (#988).

@@ -142,7 +142,9 @@ export function hospitalIn(form: HospitalForm, from: BirthMeasures["unit"], to: 
 /** What gets saved: blanks left out, and nothing at all is null. A typo is a problem to show, never a number guessed at. */
 export function hospitalRead(form: HospitalForm, unit: BirthMeasures["unit"]): { hospital: HospitalDetails | null } | { error: string } {
   const h: HospitalDetails = {}, apgar = (text: string) => text.trim() ? /^\d{1,2}$/.test(text.trim()) && Number(text) <= 10 ? Number(text) : NaN : null;
-  if (form.place.trim()) h.place = form.place.trim().slice(0, 120);
+  // One line, as the API keeps it: a name pasted with a line break or a control character in it can't stop the birth syncing.
+  const place = form.place.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  if (place) h.place = place.slice(0, 120);
   if (form.delivery) h.delivery = form.delivery;
   const one = apgar(form.apgar1), five = apgar(form.apgar5);
   if (Number.isNaN(one) || Number.isNaN(five)) return { error: "Check the Apgar scores: each is 0 to 10. Or leave them blank." };

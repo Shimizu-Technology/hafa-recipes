@@ -71,7 +71,9 @@ export default function EventDetail() {
         void remove(() => ended ? save(ended) : deleteAll(), ended ? `Removed ${inSentence} and later dates.` : "Event removed.");
       } },
   ];
-  const removeEvent = () => repeating ? setAsking("delete") : Alert.alert("Delete this event?", row.data.birth_record ? "This removes the birth record and its hospital papers. What’s written on your baby’s profile stays." : appointment || visitQuestions(b.records, row.id).length + visitNotes(b.records, row.id).length > 0 ? "This removes it from your calendar. Its questions and notes stay in your Journal." : "This removes it from your calendar.", [
+  // The birth record never repeats, and deleting it always says its papers go with it (#986).
+  const birthRecord = row.data.birth_record === true, parentsOnly = birthRecord && familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver";
+  const removeEvent = () => repeating && !birthRecord ? setAsking("delete") : Alert.alert("Delete this event?", row.data.birth_record ? "This removes the birth record and its hospital papers. What’s written on your baby’s profile stays." : appointment || visitQuestions(b.records, row.id).length + visitNotes(b.records, row.id).length > 0 ? "This removes it from your calendar. Its questions and notes stay in your Journal." : "This removes it from your calendar.", [
     { text: "Keep it", style: "cancel" },
     { text: "Delete event", style: "destructive", onPress: () => void remove(deleteAll, "Event removed.") },
   ]);
@@ -92,10 +94,11 @@ export default function EventDetail() {
   }
   // Everything that used to wait at the bottom of the page, in the ⋯ menu at the top right. Book next stays on the page.
   const actions: MenuAction[] = [
-    { title: "Edit event", icon: "pencil-outline", onPress: () => repeating ? setAsking("edit") : edit() },
+    // A caregiver sees the birth record on the calendar, but it's the parents' to change.
+    ...(parentsOnly ? [] : [{ title: "Edit event", icon: "pencil-outline" as const, onPress: () => repeating && !birthRecord ? setAsking("edit") : edit() }]),
     ...(phoneCalendarAvailable() ? [{ title: "Add to my phone’s calendar", icon: "phone-portrait-outline" as const, detail: phoneEventLine(row, shown, today), onPress: () => void addToPhone() }] : []),
     ...(medical && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => setError(messageFor(e))) }] : []),
-    { title: "Delete event", icon: "trash-outline", destructive: true, onPress: removeEvent },
+    ...(parentsOnly ? [] : [{ title: "Delete event", icon: "trash-outline" as const, destructive: true, onPress: removeEvent }]),
   ];
   const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
   return <Screen title={eventKindName(shown) || "Event"} back

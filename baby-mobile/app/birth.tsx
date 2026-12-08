@@ -5,7 +5,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { addMutation, withoutBirth } from "../lib/outbox";
 import { messageFor } from "../lib/models";
-import { familySpaces } from "../lib/spaces";
+import { canChangeBaby, familySpaces } from "../lib/spaces";
 import { birthInstant, birthMeasured, birthParts, birthWrite, hospitalForm, hospitalIn, hospitalRead, measuresIn, noMeasures, typedMeasure, welcome, type BirthMeasures, type HospitalForm } from "../lib/birth";
 import { careWrite, undoSaved } from "../lib/quick-care";
 import { lengthField, startingUnit, weightFields } from "../lib/child-setup";
@@ -74,6 +74,7 @@ export default function Birth() {
     <Button secondary title="Back to Today" onPress={() => router.back()} />
   </Screen>;
   if (!child) return <Screen title="Baby is here" back><Notice>Add your baby’s profile first, in Settings.</Notice></Screen>;
+  if (!canChangeBaby(bootstrap, child)) return <Screen title="Baby is here" back><Notice>Only a parent can add the birth. You can log for the baby once it’s added.</Notice></Screen>;
   // Side by side until the text is large, then one under the other, as in Settings.
   const pair = { flexDirection: fontScale >= 1.3 ? "column" as const : "row" as const, gap: 12 }, half = { flex: 1, flexBasis: "auto" as const },
     measure = (change: Parameters<typeof typedMeasure>[1]) => setMeasures((current) => typedMeasure(current, change));

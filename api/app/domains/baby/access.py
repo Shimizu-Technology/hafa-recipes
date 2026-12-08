@@ -47,8 +47,8 @@ VISIT_SIGNAL_FIELDS = ("results", "result_status", "follow_up", "clinician_age",
 
 
 def medical_visit(data):
-    """Category edits cannot declassify prior medical visit content."""
-    return data.get("category") == "appointment" or data.get("medical_visit") is True or any(
+    """Category edits cannot declassify prior medical visit content. The birth record is the parents' too (#986)."""
+    return data.get("category") == "appointment" or data.get("medical_visit") is True or data.get("birth_record") is True or any(
         data.get(key) is not None for key in VISIT_SIGNAL_FIELDS
     )
 
@@ -185,6 +185,14 @@ class BabyAccess:
             details["record"] = jsonable_encoder({key: getattr(row, key) for key in (
                 "id", "kind", "title", "body", "child_id", "occurred_at", "data", "revision",
                 "created_at", "updated_at", "space_id", "generation", "name", "birth_date", "due_date", "details") if hasattr(row, key)})
+            if isinstance(details["record"].get("details"), dict) and "hospital" in details["record"]["details"]:
+                # A baby's hospital papers stay the parents', in this answer as in every other (#986).
+                try:
+                    caregiving = self.grant(row, kinds=False).role == "caregiver"
+                except HTTPException:
+                    caregiving = True
+                if caregiving:
+                    details["record"]["details"] = {key: value for key, value in details["record"]["details"].items() if key != "hospital"}
             if getattr(row, "kind", None) == "event" or getattr(row, "kind", None) in HIDDEN_PHOTO_KINDS:
                 # The same reader's view as any other answer: a caregiver's visit without its private fields, and a
                 # caregiver's diaper or unshown milestone without its photos.

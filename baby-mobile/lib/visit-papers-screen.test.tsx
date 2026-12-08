@@ -222,6 +222,33 @@ describe("on the baby's birth record (#986)", () => {
     expect(b.state.outbox[1]).toMatchObject({ record: { id: "birth", revision: 0 } });
     expect(b.state.outbox[1].files.map((f: { id: string }) => f.id)).toEqual(["local-discharge.jpg", "local-apgar.jpg"]);
   });
+  it("the first paper goes on a birth record that arrived while the picker was open, never a second one", async () => {
+    const b = await mountBirth();
+    const theirs = { ...record(), id: "theirs", revision: 3, created_at: "2026-12-08T01:00:00.000Z", data: { ...record().data, attachment_ids: ["their-paper"] } };
+    mock.camera.mockImplementationOnce(async () => {
+      b.state = { ...b.state, records: [theirs] };
+      return { canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "mine.jpg", mimeType: "image/jpeg" }] };
+    });
+    await choose("Take a photo");
+    expect(b.state.outbox).toHaveLength(1);
+    expect(b.state.outbox[0]).toMatchObject({ record: { id: "theirs", revision: 3, data: { attachment_ids: ["their-paper"] } }, files: [{ id: "local-mine.jpg" }] });
+  });
+  it("the first paper isn't added once the baby is no longer born, or no longer hers to change, and its copy is removed", async () => {
+    for (const [change, role] of [[{ birth_date: null }, "parent"], [{}, "caregiver"]] as const) {
+      const b = await mountBirth();
+      mock.camera.mockImplementationOnce(async () => {
+        b.state = { ...b.state, bootstrap: { ...boot, children: [{ ...born, ...change }], spaces: boot.spaces.map((one) => one.id === "fam" ? { ...one, role } : one) } as any };
+        return { canceled: false, assets: [{ uri: "file:///late.jpg", fileName: "late.jpg", mimeType: "image/jpeg" }] };
+      });
+      await choose("Take a photo");
+      expect(b.state.outbox).toHaveLength(0);
+      expect(mock.removeLocal).toHaveBeenCalledWith("owner", "file:///late.jpg");
+      // A caregiver's screen no longer shows the papers at all; her own says why.
+      if (role === "parent") expect(all("Notice").map((n) => n.props.children)).toContain("The birth record can’t be changed from this account right now.");
+      await act(async () => renderer?.unmount());
+      mock.removeLocal.mockClear();
+    }
+  });
   it("refuses a file that's too big before it waits, and a refused one shows why with its Remove", async () => {
     mock.documents.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///big.pdf", name: "big.pdf", mimeType: "application/pdf", size: 3 * 1024 * 1024 }] });
     const b = await mountBirth();
