@@ -262,7 +262,7 @@ HOSPITAL = {"place": "Guam Memorial", "delivery": "c_section", "apgar_1": 8, "ap
             "discharge_weight_g": 3200, "discharge_date": "2026-12-12", "notes": "Jaundice check at 3 days.\nAll fine."}
 
 
-async def test_hospital_details_are_kept_replaced_whole_checked_and_cleared(baby_api):
+async def test_hospital_details_are_kept_merged_field_by_field_checked_and_cleared(baby_api):
     """#986: what she copies from the hospital papers. An older build never sends it, so it can't lose it."""
     c, h = baby_api.client, shared.GEN
     identifier = await born_with_details(baby_api, h, {**FULL, "hospital": HOSPITAL})

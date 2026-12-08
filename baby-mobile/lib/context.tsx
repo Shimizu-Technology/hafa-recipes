@@ -785,16 +785,21 @@ export function BabyProvider({ children }: PropsWithChildren) {
             }));
             for (const file of files) {
               if (file.uploaded_id) continue;
+              // One taken off while an earlier file uploaded isn't sent, so it can't fail the save that holds the others (#996).
+              const holds = (s: DeviceState) => s.outbox.some((m) => m.id === next.id && "files" in m && m.files.some((f) => f.id === file.id));
+              if (!holds(ref.current)) continue;
               const uploaded = await uploadFile(api, file, fenceOf(next));
               // Its type is known now, so a concern's new photo still reads as a photo once it's saved.
               rememberAttachmentType(uploaded.id, file.mime_type);
               files = files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f));
-              // Onto the files the change holds now, so one taken off while it uploaded stays off.
-              await commit((s) => ({
-                ...s,
-                fileUploads: { ...s.fileUploads, [file.id]: uploaded.id },
-                outbox: s.outbox.map((m) => (m.id === next.id && "files" in m ? { ...m, files: m.files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f)) } : m)),
-              }));
+              // Onto the files the change holds now, so one taken off while it uploaded stays off, and its copy on the
+              // server is let go once nothing else on this phone holds it.
+              await commit((s) => {
+                const after = { ...s, fileUploads: { ...s.fileUploads, [file.id]: uploaded.id },
+                  outbox: s.outbox.map((m) => (m.id === next.id && "files" in m ? { ...m, files: m.files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f)) } : m)) };
+                return holds(s) || uploadedReferences(after).has(uploaded.id) ? after
+                  : { ...after, fileReleases: [...new Set([...(after.fileReleases ?? []), uploaded.id])] };
+              });
             }
             const holding = ref.current.outbox.find((m) => m.id === next.id);
             if (holding && "files" in holding) files = files.filter((f) => holding.files.some((one) => one.id === f.id));

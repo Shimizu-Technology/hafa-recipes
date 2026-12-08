@@ -782,6 +782,13 @@ it("passes the shown occurrence date to visit capture, including a moved date", 
   expect(renderer!.root.findAll((n) => String(n.type) === "VisitSections")[0].props.visit.occurred_at).toBe("2026-11-09T00:00:00.000Z");
 });
 
+it("passes a moved date to what's on a recategorized repeating visit, so its shots show there (#996)", async () => {
+  const event = { ...optimisticRecord({ id: "visit", kind: "event", title: "Visit", body: "", child_id: "baby", occurred_at: "2026-11-01T00:00:00Z", data: { category: "family", timezone: "UTC", recurrence: { frequency: "weekly" }, exceptions: [{ original_start: "2026-11-08T00:00:00Z", overrides: { start: "2026-11-09T00:00:00Z" } }] } }), revision: 1 };
+  setup([event]); mock.params = { id: event.id, at: "2026-11-08T00:00:00Z" };
+  await mount(EventDetail);
+  expect(renderer!.root.findAll((n) => String(n.type) === "VisitLinks")[0].props.visit).toMatchObject({ id: "visit", occurred_at: "2026-11-09T00:00:00.000Z" });
+});
+
 it("passes an occurrence all-day override to visit capture", async () => {
   const original = "2026-11-09T00:00:00.000Z";
   setup([event({ category: "appointment", all_day: false, exceptions: [{ original_start: original, overrides: { all_day: true } }] })]);
@@ -1015,8 +1022,8 @@ describe("editing a diaper", () => {
       expect(note()).toBeUndefined();
       if (type === "wet") expect(chips("Texture")).toBeUndefined();
       await press("Button", "Save changes");
-      // An edit always says which photos it keeps, even none (#977).
-      expect(b.state.outbox[0].record.data).toEqual({ type, texture, attachment_ids: [] });
+      // A copy that held no photo list sends none, which keeps whatever the API holds (#996).
+      expect(b.state.outbox[0].record.data).toEqual({ type, texture });
       expect(b.state.outbox[0].record.data).not.toHaveProperty("texture_note");
     },
   );
@@ -1025,6 +1032,6 @@ describe("editing a diaper", () => {
     const b = await openDiaper({ type: "both", texture: "other", texture_note: "stringy" });
     await act(async () => note().props.onChange(" "));
     await press("Button", "Save changes");
-    expect(b.state.outbox[0].record.data).toEqual({ type: "both", texture: "other", texture_note: null, attachment_ids: [] });
+    expect(b.state.outbox[0].record.data).toEqual({ type: "both", texture: "other", texture_note: null });
   });
 });

@@ -59,7 +59,7 @@ export interface ChildDetails {
   expecting_confirmed?: boolean | null;
   /** Her doctor's "when to go": minutes apart, minutes long, hours (5-1-1). None means the app's own 5-1-1 (`lib/labor-rule.ts`). */
   labor_rule?: { apart_min: number; long_min: number; hours: number } | null;
-  /** What she copied from the hospital papers (#986). Replaced whole; parents only, so a caregiver's copy never has it. */
+  /** What she copied from the hospital papers (#986). Merged field by field (`BirthDetails`); parents only, so a caregiver's copy never has it. */
   hospital?: HospitalDetails | null;
 }
 /** What a birth change carries. The birth record's own Save sends `hospital` alone, with the date it already has. */

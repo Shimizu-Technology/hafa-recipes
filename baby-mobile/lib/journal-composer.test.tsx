@@ -3,6 +3,7 @@ import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type EditorDraft } from "./models";
 import { stampedDraft } from "./spaces";
+import { pendingRecords } from "./outbox";
 const scope = vi.hoisted(() => ({
   account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(),
   arrive: null as null | (() => void), holdArrival: false,
@@ -517,6 +518,28 @@ it("#977: taking off a diaper photo that already uploaded takes its upload off w
   expect(saved.files).toEqual([]);
   expect(saved.record.data.attachment_ids).toEqual(["kept"]);
 });
+it("#996: a photo taken off a milestone edit that kept no list comes out of the earlier save still to deliver it", async () => {
+  const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+  const first = entry({ id: "m", kind: "milestone", title: "First bath", body: "", child_id: "baby", data: {} });
+  const photo = { id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg", uploaded_id: "up" };
+  const account = setup([first], {}, [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-01" } as never]);
+  // An earlier edit added the photo; its sync failed after the upload, so it waits to go again.
+  account.state = { ...account.state, outbox: [{ id: "m1", generation: 1, type: "save", record: first, files: [photo], error: "Couldn’t save this change." }] };
+  account.records = pendingRecords(account.state);
+  scope.params = { id: "m", kind: "milestone" };
+  await open();
+  await act(async () => button("Remove attachment").props.onPress());
+  await act(async () => { await account.drain(); });
+  const footer = renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer;
+  await act(async () => footer.props.onPress());
+  await act(async () => { await account.drain(); });
+  const [earlier, later] = account.state.outbox;
+  // Neither save delivers it now, the earlier one goes again, and its copy on the server is let go.
+  expect([earlier.files, later.files]).toEqual([[], []]);
+  expect(earlier.error).toBeUndefined();
+  expect(later.record.data.attachment_ids).toBeUndefined();
+  expect(account.state.fileReleases).toEqual(["up"]);
+});
 describe("#977 round 1: a concern's draft follows its baby", () => {
   const twins = [{ id: "a", name: "Ana", revision: 1 }, { id: "b", name: "Bea", revision: 1 }];
   async function choose(id: string) {
@@ -652,6 +675,11 @@ it("#977 round 1: offers a caregiver no diaper photo controls, in a family's dia
   await open();
   expect(photos()).toHaveLength(0);
   expect(renderer!.root.findAll((node) => String(node.type) === "Button" && ["Photos", "Camera", "Files"].includes(node.props.title))).toHaveLength(0);
+  // Her copy holds no photo list, so her edit sends none: if she's a parent by the time it syncs, the parents' photo stays (#996).
+  const footer = renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer;
+  await act(async () => footer.props.onPress());
+  await act(async () => { await scope.account.drain(); });
+  expect(scope.account.state.outbox.at(-1).record.data).not.toHaveProperty("attachment_ids");
 });
 it("#977 round 2: a photo added, saved, taken off and saved again offline stays off when Edit opens again", async () => {
   const diaper = entry({ id: "d", kind: "diaper", title: "Diaper", body: "", child_id: "baby", data: { type: "dirty" } });
@@ -661,6 +689,8 @@ it("#977 round 2: a photo added, saved, taken off and saved again offline stays 
     { id: "m1", generation: 1, type: "save", record: { ...diaper, data: { type: "dirty", attachment_ids: [] } }, files: [photo] },
     { id: "m2", generation: 1, type: "save", record: { ...diaper, data: { type: "dirty", attachment_ids: [] } }, files: [] },
   ] };
+  // What the app shows, as it opens Edit from: the queued saves over the stored row.
+  account.records = pendingRecords(account.state);
   scope.params = { id: "d", kind: "diaper" };
   await open();
   expect(renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Remove attachment")).toHaveLength(0);
@@ -960,6 +990,20 @@ describe("#989 round 2: what the page shows is what Save sends", () => {
     await pickBaby("b");
     expect(shown()).toBe("Shared");
     expect(await saveNow()).toMatchObject({ space_id: "fam", record: { child_id: "b" } });
+  });
+  it.each([["moment", { moment: "1" }], ["concern", { concern: "1" }]])("#1001: a %s she made Just me stays Just me after switching babies and back", async (_, kind) => {
+    const account = setup([], {}, babies);
+    place(account);
+    scope.params = { kind: "journal", child: "b", ...kind };
+    await open();
+    expect(shown()).toBe("Shared");
+    await share("just_me");
+    for (const id of ["a", "b"]) {
+      await act(async () => renderer!.root.findAll((node) => String(node.type) === "Pressable" && String(node.props.accessibilityLabel).endsWith("Details"))[0].props.onPress());
+      await act(async () => renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Who is this for?")[0].props.onChange(id));
+      expect(shown()).toBe("Just me");
+    }
+    await act(async () => { await account.drain(); });
   });
   it("a baby switch never changes a choice she made herself", async () => {
     const account = setup([], {}, babies);

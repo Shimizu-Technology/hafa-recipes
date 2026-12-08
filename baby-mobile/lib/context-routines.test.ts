@@ -163,15 +163,26 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     sent = () => mock.api.save.mock.calls.map(([r]: any[]) => r.data.attachment_ids);
   beforeEach(() => {
     mock.api = { bootstrap: vi.fn(async () => bootstrap), identity: vi.fn(async () => ({ id: "owner" })), records: vi.fn(async () => page([])), lease: () => mock.lease, assertLease: () => undefined,
-      save: vi.fn(async (r: BabyRecord) => ({ ...r, revision: (r.revision ?? 0) + 1 })) };
+      save: vi.fn(async (r: BabyRecord) => ({ ...r, revision: (r.revision ?? 0) + 1 })), releaseAttachment: vi.fn(async () => undefined) };
     vi.mocked(uploadFile).mockReset().mockImplementation(async (_: unknown, f: { id: string }) => ({ id: `server-${f.id}` }) as never);
   });
-  it("stays off when taken off while it uploads", async () => {
+  it("stays off when taken off while it uploads, and its copy on the server is let go (#996)", async () => {
     vi.mocked(uploadFile).mockImplementationOnce(async () => { await takeOff("a"); return { id: "server-a" } as never; });
     mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [change] } as unknown as DeviceState;
     await mount();
     await act(async () => { await baby.sync(); await settle(); });
     expect(sent()).toEqual([["kept", "server-b"]]);
+    expect(baby.state.outbox).toEqual([]);
+    expect(mock.api.releaseAttachment.mock.calls.map(([id]: any[]) => id)).toEqual(["server-a"]);
+    expect(baby.state.fileReleases ?? []).toEqual([]);
+  });
+  it("doesn't upload one taken off while an earlier one uploaded, so it can't fail the save (#996)", async () => {
+    vi.mocked(uploadFile).mockImplementationOnce(async () => { await takeOff("b"); return { id: "server-a" } as never; });
+    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [change] } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(vi.mocked(uploadFile).mock.calls.map(([, f]: any[]) => f.id)).toEqual(["a"]);
+    expect(sent()).toEqual([["kept", "server-a"]]);
     expect(baby.state.outbox).toEqual([]);
   });
   it("comes off again when taken off while the visit's save is on its way", async () => {

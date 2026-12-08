@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { accessFence, backupState, sanitizeFamilyAccess } from "./family-access";
 import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type ImportJob, type Mutation } from "./models";
-import { fencedState, retargeted, withoutFamily } from "./outbox";
+import { fencedState, pendingRecords, retargeted, withoutFamily } from "./outbox";
 
 const personal = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 } as const;
 const family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 } as const;
@@ -584,7 +584,8 @@ describe("#988: moments and photos a caregiver holds", () => {
     const state = { ...phone(caregiving), fileUploads: { local: "hers" }, records: [diaper, milestone, shown],
       drafts: { m: { ...milestone, files: [] } }, heldDrafts: [{ id: "h", draft: { ...milestone, files: [] } }], outbox: [mutation("d", diaper)] };
     const result = sanitizeFamilyAccess(state);
-    expect(result.records.map((item) => item.data.attachment_ids)).toEqual([undefined, undefined, ["parents-3"]]);
+    // A mixed milestone keeps her own in view, as the API answers her, rather than none until it says which are hers (#996).
+    expect(result.records.map((item) => item.data.attachment_ids)).toEqual([undefined, ["hers"], ["parents-3"]]);
     // A save sends its whole list, so no photo comes off by mistake; an id alone opens nothing for her.
     expect(result.drafts.m.data.attachment_ids).toEqual(["parents-2", "hers"]);
     expect(result.heldDrafts![0].draft.data.attachment_ids).toEqual(["parents-2", "hers"]);
@@ -600,6 +601,19 @@ describe("#988: moments and photos a caregiver holds", () => {
     const result = sanitizeFamilyAccess({ ...phone(caregiving), fileUploads: {}, outbox: [], records: [milestone, stale], drafts: { m: { ...milestone, files: [] } } });
     expect(result.records.map((item) => item.data.attachment_ids)).toEqual([["hers"], undefined]);
     expect(result.drafts.m.data.attachment_ids).toEqual(["hers"]);
+  });
+  it("#996: shows a save queued before she stopped being a parent with only the photos she can open, and sends it as made", () => {
+    const diaper = row("d", "diaper", { type: "wet" }), milestone = row("m", "milestone", {}), mine = row("mine", "milestone", {});
+    const state = sanitizeFamilyAccess({ ...phone(caregiving), fileUploads: { local: "hers" }, records: [diaper, milestone, mine], outbox: [
+      mutation("q1", { ...diaper, data: { type: "dirty", attachment_ids: ["parents-1"] } }),
+      mutation("q2", { ...milestone, data: { attachment_ids: ["parents-2", "hers"] } }),
+      mutation("q3", { ...mine, data: { attachment_ids: ["hers"] } })] });
+    const shown = pendingRecords(state);
+    expect(["d", "m", "mine"].map((id) => shown.find((item) => item.id === id)!.data.attachment_ids)).toEqual([undefined, ["hers"], ["hers"]]);
+    expect(shown.find((item) => item.id === "d")!.data.type).toBe("dirty");
+    expect(state.outbox.map((m) => m.type === "save" && m.record.data.attachment_ids)).toEqual([["parents-1"], ["parents-2", "hers"], ["hers"]]);
+    // A parent sees every photo a queued save holds.
+    expect(pendingRecords({ ...state, bootstrap: { ...state.bootstrap!, spaces: [personal, family] } }).find((item) => item.id === "d")!.data.attachment_ids).toEqual(["parents-1"]);
   });
 });
 

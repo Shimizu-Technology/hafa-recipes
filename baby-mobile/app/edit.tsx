@@ -32,7 +32,7 @@ import { trackerFor, type Tracker } from "../lib/trackers";
 import { isConcern } from "../lib/concerns";
 import { caregiverChoice, isMoment, offersCaregivers } from "../lib/moments";
 import { acceptableDay, milestoneInstant } from "../lib/milestones";
-import { paperTooBig } from "../lib/visit-papers";
+import { paperTooBig, withoutWaitingPaper } from "../lib/visit-papers";
 import { LogFields } from "../components/log-fields";
 import { ComposerOpening, JournalComposer } from "../components/journal-composer";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
@@ -329,10 +329,11 @@ export default function Edit() {
         setBabyNotice(`Photos aren’t added to ${baby?.name.trim() || "this baby"}’s ${d.kind === "diaper" ? "diapers" : "milestones"} from this account, so the ones you picked were taken off.`);
         return change({ child_id: id, ...placed, files: [] });
       }
-      // An untouched moment follows the new baby's default, as a concern does: a family baby's starts Shared.
+      // An untouched moment follows the new baby's default, as a concern does: a family baby's starts Shared. One she
+      // chose herself stays as she chose it, even when it matches the baby she's leaving (#1001).
       const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared;
       // Resolved here, not left undefined: an autosaved draft's earlier choice would otherwise win back on save.
-      return change({ child_id: id, ...placed, ...(isMoment(d) && shown === defaultBefore
+      return change({ child_id: id, ...placed, ...(isMoment(d) && !sharingChosen.current && shown === defaultBefore
         ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) });
     }
     // A plain journal entry follows the new baby's starting choice, as a moment does, unless she chose it herself or it's a
@@ -352,7 +353,7 @@ export default function Edit() {
     // A draft from before the family shows Just me without having chosen it, and pending private words are never
     // published because a family appeared, so what's shown is what's compared, not what's stored.
     const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared,
-      fresh: EditorDraft = { ...d, child_id: id, space_id: undefined, generation: undefined, shared: shown === undefined || shown === defaultBefore ? undefined : shown },
+      fresh: EditorDraft = { ...d, child_id: id, space_id: undefined, generation: undefined, shared: shown === undefined || !sharingChosen.current && shown === defaultBefore ? undefined : shown },
       next = stampedDraft(state, undefined, fresh);
     if (!next) return setBabyNotice("You’re no longer in this family, so this concern can’t be for that baby.");
     slotRef.current = to;
@@ -375,6 +376,9 @@ export default function Edit() {
       change({ files: latest.current!.files.filter((held) => held.id !== id),
         ...(uploaded && latest.current!.data.attachment_ids ? { data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids.filter((value) => value !== uploaded) } } : {}) });
       await b.saveDraft(slotRef.current, latest.current!);
+      // An edit that keeps no list can't say a photo is off, so it comes out of the earlier saves still to deliver it (#996).
+      const d = latest.current!;
+      if (d.existing && !d.data.attachment_ids) await b.commit((s) => withoutWaitingPaper(s, d.id, id));
     });
   }
   function validate(d: EditorDraft) {
@@ -470,10 +474,11 @@ export default function Edit() {
           // Only an entry going to the family can be shown to caregivers. Just me, or a baby who's only hers, sends none (#988).
           data = chosen.caregivers && !offersCaregivers(boot, from, records.find((row) => row.id === from.id)) ? { ...chosen, caregivers: false } : chosen;
         // A timed contraction's end goes by its own action, so what's saved keeps the end this phone has now.
-        // An edit of a diaper always says which photos it keeps, even none, so taking the last one off is said out loud.
-        // A new one leaves an empty list out, so what it sends hashes as it did before photos.
+        // An edit of a diaper says which photos it keeps, even none, so taking the last one off is said out loud. A copy
+        // that held no list (a caregiver's, with the parents' photos kept from her) sends none, which keeps them all, even
+        // if she's a parent by the time it syncs. A new one leaves an empty list out, so it hashes as it did before photos.
         const diaperData = from.kind === "diaper"
-          ? { ...withDiaperTexture(data, data.texture, data.texture_note), ...(from.existing ? { attachment_ids: data.attachment_ids ?? [] } : {}) }
+          ? { ...withDiaperTexture(data, data.texture, data.texture_note), ...(from.existing && data.attachment_ids ? { attachment_ids: data.attachment_ids } : {}) }
           : from.kind === "contraction" ? withTimerEnd(data, records.find((row) => row.id === from.id)) : data;
         return {
           id, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
