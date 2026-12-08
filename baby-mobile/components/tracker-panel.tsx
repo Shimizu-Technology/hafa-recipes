@@ -4,7 +4,7 @@ import { MedicalSource } from "./medical-source";
 import { FeverCall } from "./fever-call";
 import { readingFever } from "../lib/fever-call";
 import { bodyLimit, overBy } from "../lib/text-limits";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { pendingRecords } from "../lib/outbox";
@@ -23,6 +23,12 @@ import { feelingWhere, noteWhere } from "../lib/writing-places";
 
 type Flow = ReturnType<typeof useLogFlow<string>>;
 type PanelProps = Omit<React.ComponentProps<typeof Panel>, "title" | "detail" | "children">;
+
+/**
+ * Whether the panel has finished arriving. A sheet says false while it slides up, so no field takes focus (and raises the
+ * keyboard) under a sheet that's still moving; it focuses once the sheet is still. Everywhere else it's already there.
+ */
+export const PanelArrived = createContext(true);
 
 /** A time ahead of the clock can't have happened, so it means now. */
 const notAhead = (iso: string | null) => (iso && new Date(iso).getTime() > Date.now() ? null : iso);
@@ -55,14 +61,14 @@ function FormPanel({ id, title, detail, start, panelProps, autoFocus, children, 
   hint?: (form: LogForm) => string | undefined;
   panelProps: PanelProps; saveAs: (form: LogForm) => void }) {
   // Follows `start` until she changes something, since what she last used can arrive after the panel opens.
-  const c = useColors(), { fontScale } = useWindowDimensions(), [typed, setTyped] = useState<LogForm | null>(null), [problem, setProblem] = useState(""), [fills, setFills] = useState(0), form = typed ?? start,
+  const c = useColors(), { fontScale } = useWindowDimensions(), arrived = useContext(PanelArrived), [typed, setTyped] = useState<LogForm | null>(null), [problem, setProblem] = useState(""), [fills, setFills] = useState(0), form = typed ?? start,
     label = `Save ${title.toLowerCase()}`, onSave = () => { try { saveAs(form); } catch (e) { setProblem(messageFor(e)); } },
     // A new key, since the fields hold what she has typed and this replaces it.
     fill = (change: Partial<LogForm>) => { tap(); setTyped({ ...form, ...change }); setProblem(""); setFills(fills + 1); };
   return <Panel title={title} detail={detail} {...panelProps}>
     {children}
     {offers?.(form, fill)}
-    <OnSurface><KeyboardSave.Provider value={{ label, onPress: onSave }}><LogFields key={fills} id={id} start={form} autoFocus={autoFocus} onChange={(next) => { setTyped(next); setProblem(""); }} /></KeyboardSave.Provider></OnSurface>
+    <OnSurface><KeyboardSave.Provider value={{ label, onPress: onSave }}><LogFields key={`${fills}:${arrived}`} id={id} start={form} autoFocus={autoFocus && arrived} onChange={(next) => { setTyped(next); setProblem(""); }} /></KeyboardSave.Provider></OnSurface>
     {!!hint?.(form) && <Text key={`h:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted }}>{hint(form)}</Text>}
     {!!problem && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>{problem}</Text>}
     <Button size="lg" icon="checkmark" title="Save" accessibilityLabel={label} onPress={onSave} />
@@ -93,11 +99,11 @@ function WhereItGoes({ children }: { children: string }) {
 }
 
 function NotePanel({ detail, where, panelProps, onSave }: { detail?: string; where: string; panelProps: PanelProps; onSave: (text: string) => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), [note, setNote] = useState(""), [empty, setEmpty] = useState(false),
+  const c = useColors(), { fontScale } = useWindowDimensions(), arrived = useContext(PanelArrived), [note, setNote] = useState(""), [empty, setEmpty] = useState(false),
     // The field says so when it's over the limit, and the words stay until she's shortened them.
     onPress = () => { const text = note.trim(); setEmpty(!text); if (text && !overBy(text, bodyLimit)) onSave(text); };
   return <Panel title="Note" detail={detail} {...panelProps}>
-    <OnSurface><KeyboardSave.Provider value={{ label: "Save note", onPress }}><Field multiline label="What to remember" value={note} autoFocus onChange={(text) => { setNote(text); setEmpty(false); }} /></KeyboardSave.Provider></OnSurface>
+    <OnSurface><KeyboardSave.Provider value={{ label: "Save note", onPress }}><Field key={String(arrived)} multiline label="What to remember" value={note} autoFocus={arrived} onChange={(text) => { setNote(text); setEmpty(false); }} /></KeyboardSave.Provider></OnSurface>
     <WhereItGoes>{where}</WhereItGoes>
     {empty && <Text accessibilityLiveRegion="polite" key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText }}>Write the note first.</Text>}
     <Button size="lg" icon="checkmark" title="Save" accessibilityLabel="Save note" onPress={onPress} />
@@ -115,7 +121,7 @@ const Choices = ({ children }: { children: React.ReactNode }) => <View style={{ 
 type TrackerPanelProps = { tracker: Tracker; child: Child; now: Date; pastDay?: PastDay; flow: Flow };
 /**
  * One tracker's quick panel, as quick as a diaper: the time defaults to now, nothing goes back anywhere, and it works
- * offline. It only needs a `useLogFlow`, so it opens the same from Today, Tracker or Add. Show `SavedLog` beside it for Undo.
+ * offline. It only needs a `useLogFlow`, so it opens the same from Today's sheet, Tracker or Add. Show `SavedLog` beside it for Undo.
  *
  * What's typed belongs to the baby it was typed for. `MoreLogs` closes the panel when the baby changes; this starts it again
  * wherever it stays open, so a dose can't land on the other baby. A log about her isn't either baby's, so it carries on.

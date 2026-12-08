@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Stack, router } from "expo-router";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { sleepGlanceDetail, babyAge, careGlance } from "@/lib/care-glance";
@@ -46,7 +46,6 @@ import { careLogs, journalHome } from "../../../lib/use-open-journal";
 const medicineKind = ["medicine" as const];
 
 export default function Today() {
-  const scroller = useRef<ScrollView>(null);
   const b = useBaby(), c = useColors(),
     now = useMinuteClock(),
     // Here, because a baby who's due and one who's born each get their own layout, and a half-typed question outlasts both.
@@ -126,7 +125,7 @@ export default function Today() {
     timerFirst = pregnant && !!timerTile && (pregnancyProgress(child!.due_date!, today)?.week ?? 0) >= 37,
     gridTiles = timerFirst ? tiles.filter((tracker) => tracker !== timerTile) : tiles;
   if (expecting && child) return (
-    <Screen scrollRef={scroller} title={titleText}>
+    <Screen title={titleText}>
       <Stack.Screen options={{ title: titleText }} />
       {/* The sync line's room is kept, tight under the date or the timer that leads from 37 weeks, so a log's "syncing" never moves the tiles below. */}
       {timerFirst ? <>
@@ -154,7 +153,8 @@ export default function Today() {
         {/* A parent's to say, as "Baby's here?" is: a caregiver sees the date once it's added. */}
         {parentHere && <Button title="Add the birth date" onPress={addBirth} />}
       </Card>}
-      {tiles.length ? <MoreLogs child={child} now={now} shown={gridTiles} title="" big onOpen={(open, y) => { if (open) scroller.current?.scrollTo({ y, animated: true }); }} /> : whatShows}
+      {/* Each form opens in a sheet over the page, so the tiles and everything above them stay where they are. */}
+      {tiles.length ? <MoreLogs child={child} now={now} shown={gridTiles} title="" big sheet /> : whatShows}
       {/* Right under the tiles, so in labour she needn't scroll for it. */}
       {pregnant && parentHere && <Row title="Baby’s here?" wrapDetail detail="Add the day and time, tell your family, and start the care logs" icon="heart-outline"
         hint="Opens one short screen" onPress={() => router.push({ pathname: "/birth", params: { id: child.id } })} />}

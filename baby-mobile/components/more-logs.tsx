@@ -25,8 +25,10 @@ export function LogTile({ icon, label, hint, big, open, onPress }: { icon: IconN
 export const TrackerTile = ({ tracker, label = tracker.label, icon = tracker.icon, hint = tracker.detail, ...rest }: { tracker: Tracker; label?: string; icon?: IconName; hint?: string; big?: boolean; open?: boolean; onPress: () => void }) =>
   <LogTile icon={icon} label={label} hint={hint} {...rest} />;
 
-/** Trackers as tiles. One with a `TrackerPanel` opens it here; any other goes where it goes. */
-export function MoreLogs({ child, now, pastDay, shown, title = "More to log", big, onOpen }: { child: Child; now: Date; pastDay?: PastDay; shown: readonly Tracker[]; title?: string; big?: boolean;
+/** Trackers as tiles. One with a `TrackerPanel` opens it here, or in its own sheet with `sheet`; any other goes where it goes. */
+export function MoreLogs({ child, now, pastDay, shown, title = "More to log", big, sheet, onOpen }: { child: Child; now: Date; pastDay?: PastDay; shown: readonly Tracker[]; title?: string; big?: boolean;
+  /** Each form opens in a sheet over the page (`/log/[tracker]`), so nothing on the page moves when it opens, saves or closes. */
+  sheet?: boolean;
   /** A panel opened or closed, with where this sits on the page, so the page can bring it into view. */
   onOpen?: (open: boolean, y: number) => void }) {
   const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(),
@@ -47,7 +49,9 @@ export function MoreLogs({ child, now, pastDay, shown, title = "More to log", bi
     <SavedLog flow={flow} now={now} day={pastDay} timeZone={b.state.bootstrap!.profile.timezone} />
     {open && <TrackerPanel tracker={open} child={child} now={now} pastDay={pastDay} flow={flow} />}
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {shown.map((tracker) => tracker.opens === "panel"
+      {shown.map((tracker) => tracker.opens === "panel" && sheet
+        ? <TrackerTile key={tracker.id} tracker={tracker} big={big} hint="Opens a short form" onPress={() => { tap(); router.push({ pathname: "/log/[tracker]", params: { tracker: tracker.id, child: child.id } }); }} />
+        : tracker.opens === "panel"
         ? <TrackerTile key={tracker.id} tracker={tracker} big={big} hint="" open={open === tracker} onPress={() => flow.toggle(tracker.id)} />
         : <TrackerTile key={tracker.id} tracker={tracker} big={big} onPress={() => { tap(); router.push(trackerRoute(tracker)); }} />)}
     </View>
