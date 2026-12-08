@@ -49,7 +49,7 @@ export type Fence = number | { generation: number; space_id?: string | null };
  * Only what a screen is changing, never the whole cached profile. A phone may have read it a while ago, so sending all of
  * it could undo another phone's newer change, withdrawn AI permission included. The two keys below make a spread not compile.
  */
-export type ProfileChange = Partial<Pick<Profile, "display_name" | "timezone" | "ai_consent" | "auto_process_shares" | "new_entries_shared">> & {
+export type ProfileChange = Partial<Pick<Profile, "display_name" | "timezone" | "ai_consent" | "auto_process_shares" | "new_entries_shared" | "today_photos">> & {
   acknowledge_ai_consent_version?: number;
   auto_process_epoch?: never;
   ai_consent_version?: never;

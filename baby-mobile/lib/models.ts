@@ -10,7 +10,11 @@ export interface Profile {
   ai_consent_version?: number;
   /** Where her new entries start: shared with the family unless false (Just me). Only the starting choice; an older API sends none. */
   new_entries_shared?: boolean;
+  /** The photos she chose for Today's strip, in her order, each with its baby. Hers alone; an older API sends none. */
+  today_photos?: TodayPhoto[];
 }
+/** A saved photo's id on Today's strip, and the baby it's for. Only an id: what she may see is checked each time it shows. */
+export interface TodayPhoto { id: string; child: string }
 /** A name and a number as she typed them. Either may be missing. */
 export interface CareContact {
   name?: string | null;
