@@ -1,5 +1,5 @@
 import type { Bootstrap } from "./models";
-import { familySpaces, spacesLive } from "./spaces";
+import { familySpaces, spacesLive, startsShared } from "./spaces";
 
 const destinations = /^(personal|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 /** A capture's tag, `owner:generation[:destination]`. One from a build before spaces has no destination, and all it had was personal. */
@@ -37,11 +37,11 @@ export function sessionReachable(scope: string, owner: string, bootstrap?: Boots
   const family = spacesLive(bootstrap) ? familySpaces(bootstrap).find((space) => space.id === tag.destination) : undefined;
   return family?.role === "parent" && tag.generation === family.generation;
 }
-/** Where new captures go: the family for its parents, and otherwise this account's own space. */
+/** Where new captures go: the family for its parents, unless she's set new entries to start Just me, and otherwise this account's own space. */
 export function shareDestination(bootstrap?: Bootstrap) {
   if (!spacesLive(bootstrap)) return undefined;
   const family = familySpaces(bootstrap)[0];
-  return family?.role === "parent" ? family.id : bootstrap!.personal_space_id;
+  return family?.role === "parent" && startsShared(bootstrap) ? family.id : bootstrap!.personal_space_id;
 }
 /** How the credential's destination is written in the native tag. */
 export const sessionScope = (bootstrap: Bootstrap | undefined, session: { space_id?: string; generation: number }) =>

@@ -10,7 +10,7 @@ import { kindWord, messageFor, type DeviceState, type EditorDraft, type Kind, ty
 import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { preserveFile, removeLocal } from "@/lib/files";
 import { requestReminders } from "@/lib/reminders";
-import { Button, Card, Chips, Choice, Copy, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
+import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
 import { eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
@@ -683,7 +683,9 @@ export default function Edit() {
     const choice = choiceFor(b.state.bootstrap, draft), row = b.records.find((r) => r.id === draft.id), babies = b.state.bootstrap!.children,
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(b.state.bootstrap!, draft, row)) : undefined;
     return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} moment={isMoment(draft)} caregivers={caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
-      status={[forBaby && babyLabel(forBaby, b.state.bootstrap), choice ? (choice.shared ? "Shared" : "Just me") : visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
+      sharing={choice && <FilterChips label="Who can see this" wrap value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
+        onChange={(value) => change({ shared: value === "shared" })} />}
+      status={[forBaby && babyLabel(forBaby, b.state.bootstrap), !choice && visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
       onRemoveFile={removeFile}
@@ -692,7 +694,6 @@ export default function Edit() {
       details={<>
         {babies.length > 0 && <View style={{ gap: 8 }}><Copy kind="small">Who is this for?</Copy>{whoFor}</View>}
         {!!babyNotice && <Notice error>{babyNotice}</Notice>}
-        {choice && <View><Copy kind="small">Who can see this?</Copy>{sharing}</View>}
         {caregiverKeeps(b.state, draft) && <Copy kind="small" tone="muted">Only you can see this. It isn’t shared with the family.</Copy>}
         {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
         {/* A good moment isn't something a clinician said. */}

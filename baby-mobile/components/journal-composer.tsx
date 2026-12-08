@@ -67,13 +67,15 @@ function DockButton({ icon, label, badge, onPress }: { icon: IconName; label: st
  * can have waits in the dock, which rides on the keyboard with Save, or behind it in the details sheet. `details` is what
  * the sheet holds, and it's what every other kind has on its form, so the rules for each stay in one place.
  */
-export function JournalComposer({ draft, change, concern = false, moment = false, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
+export function JournalComposer({ draft, change, concern = false, moment = false, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
   draft: EditorDraft;
   change: (value: Partial<EditorDraft>) => void;
   /** A health concern (lib/concerns.ts): the same page, asking what she noticed. */
   concern?: boolean;
   /** A good moment (lib/moments.ts): the same page, asking what happened, with its photo a tap away. */
   moment?: boolean;
+  /** Shared with family or Just me, on the page above the writing, so who'll read it is never behind a menu (#989). */
+  sharing?: React.ReactNode;
   /** Whether caregivers see it too, on the page under its name, so the choice is never behind a menu. */
   caregivers?: React.ReactNode;
   /** Its stored title would only say the first line again, so the box starts blank. The title itself stays as it is until she types one. */
@@ -171,6 +173,7 @@ export function JournalComposer({ draft, change, concern = false, moment = false
         contentInsetAdjustmentBehavior="never" contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 22, paddingTop: space.header }}>
         {(concern || moment) && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">{concern ? concernLabel : momentLabel}</Copy></View>}
         {/* Above the writing, so a line that wraps or a photo that arrives never moves it. */}
+        {!!sharing && <View style={{ paddingBottom: 8 }}>{sharing}</View>}
         {!!caregivers && <View style={{ paddingBottom: 12 }}>{caregivers}</View>}
         {draft.data.provenance === "clinician_instruction" && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">Clinician instruction · labeled by you</Copy></View>}
         <TextInput key={`t:${fontScale}`} ref={title} accessibilityLabel={concern ? "What you noticed" : moment ? "What happened" : "Title, optional"} value={titleUntouched ? "" : draft.title} placeholder={concern ? "What did you notice?" : moment ? "What happened?" : "Title (optional)"}

@@ -5,7 +5,7 @@ import { Redirect, router, useLocalSearchParams } from "expo-router";
 import Constants from "expo-constants";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
-import { Button, Copy, Grouped, Notice, Row, Screen, useColors } from "@/components/ui";
+import { Button, Choice, Copy, Grouped, Notice, Row, Screen, sectionHeadingLimit, useColors } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings-group";
 import { NotificationsRow } from "@/components/notifications-row";
 import { initials } from "@/components/tab-stack";
@@ -13,7 +13,7 @@ import { removedWarning, waitingShareCount, useWaitingShareCount } from "@/lib/w
 import { peopleEditable } from "../lib/contacts";
 import { babyDetailLine } from "@/lib/child-setup";
 import { careTapCount } from "@/lib/care-widget";
-import { babyLabel, canAddBaby, canChangeBaby, familyOpen, familySpaces, remindersOn } from "../lib/spaces";
+import { babyLabel, canAddBaby, canChangeBaby, familyOpen, familySpaces, remindersOn, startsShared } from "../lib/spaces";
 
 /** Her initials, in the same blush tile as the icons on the rows under it. */
 function InitialsTile({ text }: { text: string }) {
@@ -78,6 +78,17 @@ export default function Settings() {
         ))}
         {addable && <Row title="Add a baby profile" icon="add" onPress={() => router.push("/child")} />}
       </SettingsGroup>}
+      {/* Hers alone: the other parent sets their own (#989). Only where the write screen starts, so nothing saved moves. */}
+      {familySpaces(b.state.bootstrap)[0]?.role === "parent" && <View accessibilityRole="radiogroup" style={{ gap: 10 }}>
+        <Copy kind="heading" limit={sectionHeadingLimit}>Sharing</Copy>
+        <Copy kind="small">New entries start as</Copy>
+        {[true, false].map((shared) => <Choice key={String(shared)} radio label={shared ? "Shared with family" : "Just me"} detail={shared ? "The parents in your family can read them." : "Only you can read them."}
+          selected={startsShared(b.state.bootstrap) === shared} disabled={busy} onPress={() => startsShared(b.state.bootstrap) !== shared && void run(async () => {
+            const result = await b.api.profile({ new_entries_shared: shared }, b.state.bootstrap!.generation);
+            await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
+          })} />)}
+        <Copy kind="small" tone="muted">You can still choose on each entry. Entries you’ve already saved stay as they are, and caregivers only see what you show them.</Copy>
+      </View>}
       <Grouped>
         {familyOpen(b.state.bootstrap) && <Row title="Family" detail={familySpaces(b.state.bootstrap)[0]?.role === "caregiver" ? "You’re helping as a caregiver" : familySpaces(b.state.bootstrap).length ? "Who’s here, and invites" : "Share with another parent or caregiver"} icon="people-outline" onPress={() => router.push("/family")} />}
         {remindersOn(b.state.bootstrap) && <Row title="Reminders" detail="Feed, calendar and timers, and quiet hours" icon="alarm-outline" onPress={() => router.push("/reminders")} />}
