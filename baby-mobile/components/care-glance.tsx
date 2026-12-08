@@ -29,6 +29,8 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
     feed = careGlance(rows, child.id, now, timeZone).lastFeed,
     // Only with nothing running: "Feeding now Right, Next side Right" reads like a contradiction.
     next = running || !sides ? undefined : nextSide(rows, child.id),
+    // While a feed runs its room is kept, empty, so starting or ending one never changes the card's height.
+    held = !!running && sides,
     elapsed = feed ? Math.max(0, Math.floor((now.getTime() - new Date(feed.occurred_at).getTime()) / 60_000)) : 0,
     value = elapsed < 60 ? `${elapsed}m` : elapsed < 2880 ? `${Math.floor(elapsed / 60)}h ${elapsed % 60}m` : `${Math.floor(elapsed / 1440)}d`,
     side = running?.segments[running.segments.length - 1]?.side,
@@ -55,11 +57,11 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
       <Copy numeric kind="small" tone="muted">{side ? `Started ${friendlyTime(running!.started_at, now, timeZone)}${overdue ? ` · ${runningFor} ago` : ""}` : detail}</Copy>
     </View>
     {/* At most half the row, so its caption never squeezes "Last fed" out of sight. */}
-    {!!next && <View style={{ gap: 2, alignItems: stacked ? "flex-start" : "flex-end", paddingLeft: stacked ? 0 : 14, flexShrink: 1, maxWidth: stacked ? undefined : "50%",
+    {(!!next || held) && <View accessibilityElementsHidden={!next} importantForAccessibility={next ? "auto" : "no-hide-descendants"} style={{ opacity: next ? 1 : 0, gap: 2, alignItems: stacked ? "flex-start" : "flex-end", paddingLeft: stacked ? 0 : 14, flexShrink: 1, maxWidth: stacked ? undefined : "50%",
       borderLeftWidth: stacked ? 0 : 1, borderLeftColor: c.border }}>
       {eyebrow("Next side")}
       <Copy kind="small" tone="muted">Last record only. Follow your care team’s feeding plan.</Copy>
-      <Text key={`next:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.display, fontSize: 40, lineHeight: 46, color: c.text }}>{sideWord[next]}</Text>
+      <Text key={`next:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.display, fontSize: 40, lineHeight: 46, color: c.text }}>{sideWord[next ?? "left"]}</Text>
       <View style={{ flexDirection: "row", gap: 6 }}>
         {(["left", "right"] as const).map((s) => <View key={s} style={{ width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center",
           borderWidth: 1.5, borderColor: s === next ? c.addFill : c.outline, backgroundColor: s === next ? c.addFill : "transparent" }}>

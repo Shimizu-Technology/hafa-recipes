@@ -1,6 +1,7 @@
 import { HealthNote } from "../components/health-note";
 import { useState } from "react";
-import { View, useWindowDimensions } from "react-native";
+import { Modal, Platform, View, useColorScheme, useWindowDimensions } from "react-native";
+import DateTimePicker from "@react-native-community/datetimepicker";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { acceptableDay, checkedMilestones, customFirsts, dayOfRecord, keepsakes, milestoneInstant, milestones, openingAge, type Milestone } from "@/lib/milestones";
@@ -13,7 +14,7 @@ import { useTodayCare } from "@/lib/today-care";
 import { dayKey, keyDate } from "@/lib/tracker";
 import { Button, Card, Copy, Empty, FilterChips, Grouped, Icon, Notice, PressTarget, Row, Screen, Section, radii, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
-import { DateField } from "@/components/date-field";
+import { ActionSheet } from "@/components/detail-chrome";
 import { deleteWithUndo } from "@/components/record-menu";
 import { Disclosure } from "@/components/disclosure";
 import { MedicalSource } from "@/components/medical-source";
@@ -21,30 +22,46 @@ import { useMinuteClock } from "@/components/care-glance";
 
 const longDay = (key: string) => keyDate(key).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
 
-/** One of CDC's lines: a big target to check it, and once checked, its date, which she can change or take back. */
-function MilestoneRow({ item, rows, day, open, onToggle, onOpen, onDay, onRemove }: {
-  item: Milestone; rows?: BabyRecord[]; day?: string; open: boolean; onToggle: () => void; onOpen: () => void;
-  onDay: (key: string) => void; onRemove: () => void;
-}) {
+/**
+ * One of CDC's lines: a big target to check it, and once checked, its date. The date's line is kept while unchecked, so a
+ * check never makes the row taller and pushes the next one from under her thumb.
+ */
+function MilestoneRow({ item, rows, day, onToggle, onOpen }: { item: Milestone; rows?: BabyRecord[]; day?: string; onToggle: () => void; onOpen: () => void }) {
   const b = useBaby(), c = useColors(), checked = !!rows?.length, photos = rows ? photoWords(rows[0], waitingFiles(b.state, rows[0])) : "";
-  return <View style={{ backgroundColor: c.surface, paddingHorizontal: 16, gap: 8, paddingBottom: open ? 12 : 0 }}>
+  return <View style={{ backgroundColor: c.surface, paddingHorizontal: 16 }}>
     <PressTarget accessibilityRole="checkbox" accessibilityState={{ checked }} accessibilityLabel={item.text}
-      accessibilityValue={day ? { text: longDay(day) } : undefined} accessibilityHint={checked ? "Shows its date" : "Saves this with today’s date"}
+      accessibilityValue={day ? { text: longDay(day) } : undefined} accessibilityHint={checked ? "Change its date, add a photo or take it back" : "Saves this with today’s date"}
       onPress={checked ? onOpen : onToggle} style={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 }}>
       <Icon name={checked ? "checkmark-circle" : "ellipse-outline"} size={28} color={checked ? c.accentText : c.muted} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Copy>{item.text}</Copy>
-        {!!day && <Copy numeric kind="small" tone="muted">{[longDay(day), photos].filter(Boolean).join(" · ")}</Copy>}
+        <Copy numeric kind="small" tone="muted">{day ? [longDay(day), photos].filter(Boolean).join(" · ") : " "}</Copy>
       </View>
     </PressTarget>
-    {open && !!day && <View style={{ gap: 8 }}>
-      <DateField dateOnly label="Date" value={day} onChange={onDay} />
-      {/* A parent's to add, as on a diaper. Between the date and Take this back, which stays where it was. */}
-      {!!rows && addsDiaperPhotos(b.state.bootstrap, rows[0].space_id) && <Button secondary icon="camera-outline" title={photos ? "Add or remove photos" : "Add a photo"}
-        onPress={() => router.push({ pathname: "/edit", params: { id: rows[0].id, kind: "milestone" } })} />}
-      <Button secondary title="Take this back" onPress={onRemove} />
-    </View>}
   </View>;
+}
+
+/** The calendar for a checked line's day, over the page. Android draws its own dialog. */
+function DayPicker({ day, earliest, latest, onPick, onClose }: { day: string; earliest?: string | null; latest: string; onPick: (key: string) => void; onClose: () => void }) {
+  const c = useColors(), scheme = useColorScheme(), [draft, setDraft] = useState(() => keyDate(day));
+  const picker = <DateTimePicker value={draft} mode="date" minimumDate={earliest ? keyDate(earliest) : undefined} maximumDate={keyDate(latest)}
+    display={Platform.OS === "android" ? "default" : "spinner"} themeVariant={scheme === "dark" ? "dark" : "light"}
+    onChange={(event, date) => {
+      if (Platform.OS !== "android") return date && setDraft(date);
+      onClose();
+      if (event.type === "set" && date) onPick(dayKey(date));
+    }} />;
+  if (Platform.OS === "android") return picker;
+  return <Modal transparent animationType="fade" onRequestClose={onClose}>
+    <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: "flex-end", padding: 18, paddingBottom: 36 }}>
+      <Card>
+        <Copy kind="heading">Date</Copy>
+        {picker}
+        <Button title="Use this date" onPress={() => { onClose(); onPick(dayKey(draft)); }} />
+        <Button secondary title="Cancel" onPress={onClose} />
+      </Card>
+    </View>
+  </Modal>;
 }
 
 /**
@@ -57,17 +74,17 @@ export default function Milestones() {
     child = timingChild(b.state, today), childId = child?.id ?? null,
     care = useTodayCare({ kinds: ["milestone"], limit: 500, pages: 2, poll: false, child: childId }),
     checked = checkedMilestones(care.all, childId), kept = keepsakes(checked, customFirsts(care.all, childId)),
-    [view, setView] = useState("age"), [ageId, setAgeId] = useState<string | null>(null), [openId, setOpenId] = useState<string | null>(null),
+    [view, setView] = useState("age"), [ageId, setAgeId] = useState<string | null>(null), [openId, setOpenId] = useState<string | null>(null), [menu, setMenu] = useState(false), [dating, setDating] = useState<string | null>(null),
     age = milestones.ages.find((one) => one.id === ageId) ?? openingAge(child?.birth_date, today);
   async function check(item: Milestone) {
     if (!childId) return;
     tap("success");
     const record = { ...careWrite("milestone", childId, { milestone_id: item.id }, milestoneInstant(todayKey, timeZone)), title: item.text };
     try {
+      // Quietly, in place: the row only fills its check and date line. Changing them is a second, deliberate tap.
       const undo = await logCare(b, record);
-      setOpenId(item.id);
       toast("Saved with today’s date.", { label: "Undo", onPress: async () => {
-        try { await undo(); setOpenId(null); } catch (e) { toast(messageFor(e)); }
+        try { await undo(); } catch (e) { toast(messageFor(e)); }
       } });
     } catch (e) { toast(messageFor(e)); }
   }
@@ -77,9 +94,13 @@ export default function Milestones() {
   }
   /** Taken back like any log deleted: at once, with Undo. */
   function remove(rows: BabyRecord[]) {
-    setOpenId(null);
     void deleteWithUndo(b, toast, rows, "Milestone").catch((e) => toast(messageFor(e)));
   }
+  const shownRow = (id: string | null) => {
+    const rows = id ? checked.get(id) : undefined, item = rows && milestones.ages.flatMap((one) => one.domains.flatMap((domain) => domain.items)).find((one) => one.id === id);
+    return rows && item ? { item, rows, day: dayOfRecord(rows[0], timeZone) } : null;
+  };
+  const opened = shownRow(openId), picking = shownRow(dating);
   const notBorn = !child || todayStage(child, today) !== "baby";
   // CDC's terms want this prominent, so it leads the list, except where its lines at the largest sizes would fill the screen.
   const credit = <View style={{ gap: 4 }}>
@@ -94,7 +115,7 @@ export default function Milestones() {
       {/* In both views, in the same place, so changing view never moves it. */}
       <Button secondary icon="add" title="Add a first" onPress={() => router.push({ pathname: "/edit", params: { kind: "milestone", child: childId! } })} />
       {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
-      {view === "age" && <FilterChips label="Age" value={age.id} onChange={(id) => { setAgeId(id); setOpenId(null); }} options={milestones.ages.map((one) => ({ label: one.label, value: one.id }))} />}
+      {view === "age" && <FilterChips label="Age" value={age.id} onChange={setAgeId} options={milestones.ages.map((one) => ({ label: one.label, value: one.id }))} />}
       {!largeText && credit}
       {view === "age" ? <>
         <Copy kind="heading">{age.heading}</Copy>
@@ -102,9 +123,8 @@ export default function Milestones() {
           <Grouped separatorInset={56}>
             {domain.items.map((item) => {
               const rows = checked.get(item.id);
-              return <MilestoneRow key={item.id} item={item} rows={rows} day={rows && dayOfRecord(rows[0], timeZone)} open={openId === item.id}
-                onToggle={() => void check(item)} onOpen={() => setOpenId(openId === item.id ? null : item.id)}
-                onDay={(day) => rows && changeDay(rows, day)} onRemove={() => rows && remove(rows)} />;
+              return <MilestoneRow key={item.id} item={item} rows={rows} day={rows && dayOfRecord(rows[0], timeZone)}
+                onToggle={() => void check(item)} onOpen={() => { setOpenId(item.id); setMenu(true); }} />;
             })}
           </Grouped>
         </Section>)}
@@ -127,5 +147,15 @@ export default function Milestones() {
     <Copy kind="small">These lists count age from birth. For a baby born early, ask your doctor about adjusted age when following development.</Copy>
     <MedicalSource source="AAP, adjusted age" url="https://www.healthychildren.org/English/ages-stages/baby/preemie/Pages/Preemie-Milestones.aspx" />
     <HealthNote />
+    {/* A checked line's choices open over the page, so nothing under it moves. */}
+    <ActionSheet visible={menu && !!opened} title={opened?.item.text} message={opened ? longDay(opened.day) : undefined} onClose={() => setMenu(false)}
+      actions={opened ? [
+        { title: "Change the date", icon: "calendar-outline", onPress: () => setDating(opened.item.id) },
+        // A parent's to add, as on a diaper.
+        ...(addsDiaperPhotos(b.state.bootstrap, opened.rows[0].space_id) ? [{ title: photoWords(opened.rows[0], waitingFiles(b.state, opened.rows[0])) ? "Add or remove photos" : "Add a photo", icon: "camera-outline" as const,
+          onPress: () => router.push({ pathname: "/edit", params: { id: opened.rows[0].id, kind: "milestone" } }) }] : []),
+        { title: "Take this back", icon: "trash-outline", destructive: true, onPress: () => remove(opened.rows) },
+      ] : []} />
+    {!!picking && <DayPicker day={picking.day} earliest={child?.birth_date} latest={todayKey} onClose={() => setDating(null)} onPick={(day) => changeDay(picking.rows, day)} />}
   </Screen>;
 }

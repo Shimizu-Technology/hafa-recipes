@@ -69,7 +69,20 @@ it("keeps what she typed when it can't be saved, and says why", async () => {
   await mount(<VisitQuestions visit={{ id: "visit", child_id: null }} />);
   await add("Add a question for the doctor", "Add question", "Keep me");
   expect(all("Field")[0].props.value).toBe("Keep me");
-  expect(all("Notice")[0].props.children).toBe("Storage is full.");
+  // In a toast, so nothing lands above the box she's typing in (UI-07).
+  expect(mock.toast).toHaveBeenCalledWith("Storage is full.");
+  expect(all("Notice")).toHaveLength(0);
+});
+it("keeps the box where it is when a question is added: it leads, and the new row goes under it (UI-07)", async () => {
+  setup([]);
+  const visit = { id: "visit", child_id: "baby" };
+  await mount(<VisitQuestions visit={visit} />);
+  const before = () => { const nodes = renderer!.root.findAll((n) => typeof n.type === "string"), field = nodes.findIndex((n) => String(n.type) === "Field"); return JSON.stringify(nodes.slice(0, field).map((n) => [n.type, n.props.title ?? n.props.label ?? (typeof n.props.children === "string" ? n.props.children : null)])); };
+  const shown = before();
+  await add("Add a question for the doctor", "Add question", "When do we start tummy time?");
+  await act(async () => { renderer!.update(<VisitQuestions visit={visit} />); });
+  expect(row("When do we start tummy time?")).toBeDefined();
+  expect(before()).toBe(shown);
 });
 it("opens this baby's doctor summary from the appointment", async () => {
   await mount(<VisitSections visit={{ id: "visit", child_id: "mia" }} />);
@@ -234,11 +247,12 @@ describe("a half-typed question when the baby changes", () => {
     await mount(today([forA]));
     await type("Keep me");
     await act(async () => { await all("Button")[0].props.onPress(); });
-    expect(all("Notice")).toHaveLength(1);
-    await show([forB]);
+    expect(mock.toast).toHaveBeenCalledWith("Storage is full.");
     expect(all("Notice")).toHaveLength(0);
+    // Her words stay with the appointment they were typed for.
+    await show([forB]);
     await show([forA]);
-    expect(all("Notice")).toHaveLength(1);
+    expect(value()).toBe("Keep me");
   });
   it("keeps it while the other baby has no appointment at all", async () => {
     prepared();

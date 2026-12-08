@@ -701,6 +701,19 @@ it("reads this baby's medicine on its own, so days of feeds and diapers can't pu
   expect(away.props.answers).toEqual([null, null]);
 });
 
+it("puts cards that arrive after Today draws under the glance and the tiles, so one showing up never moves them (UI-07)", async () => {
+  const account = setup();
+  account.state.bootstrap!.children[0].birth_date = "2026-10-01";
+  await render();
+  const order = renderer!.root.findAll((n) => ["DueReminders", "CareGlance", "Tile", "WhileYouSlept", "NotifyPrompt", "WaitingShares"].includes(String(n.type))
+    || (typeof n.type === "string" && /^Today: /.test(String(n.props.accessibilityLabel)))).map((n) => typeof n.props.accessibilityLabel === "string" && /^Today: /.test(n.props.accessibilityLabel) ? "Today line" : String(n.type));
+  const late = ["WhileYouSlept", "NotifyPrompt", "WaitingShares"];
+  expect(order.filter((one) => late.includes(one))).toEqual(late);
+  const first = order.findIndex((one) => late.includes(one));
+  expect(order.slice(first).filter((one) => !late.includes(one))).toEqual([]);
+  expect(order.slice(0, first)).toEqual(expect.arrayContaining(["DueReminders", "CareGlance"]));
+});
+
 it("Try loading care again asks for the medicine too, and a medicine read that failed says so", async () => {
   const account = setup();
   account.state.bootstrap!.children[0].birth_date = "2026-10-01";
@@ -728,7 +741,8 @@ describe("the contraction timer leads Today from 37 weeks (#912)", () => {
   const order = () => renderer!.root.findAll((n) => ["SyncStatus", "DueReminders", "NewsAsk", "NotifyPrompt", "WaitingShares", "PregnancyHero"].includes(String(n.type))
     || (String(n.type) === "Row" && /^Contraction/.test(String(n.props.title))) || (String(n.type) === "Pressable" && n.props.accessibilityLabel === "Contraction timer"))
     .map((n) => n.props.title ?? n.props.accessibilityLabel ?? String(n.type));
-  const cards = ["SyncStatus", "DueReminders", "NewsAsk", "NotifyPrompt", "WaitingShares", "PregnancyHero"];
+  // Cards that arrive after the page draws sit under the week and the tiles, so one showing up never moves them (UI-07).
+  const cards = ["SyncStatus", "DueReminders", "PregnancyHero", "NewsAsk", "NotifyPrompt", "WaitingShares"];
 
   it("counts the boundary as the timer screen shows it, 36w 6d and 37w 0d", async () => {
     const { pregnancyProgress, profileToday } = await import("./timing"), { weeksDays } = await import("./contractions"), today = profileToday(start, "Pacific/Guam");
@@ -737,7 +751,7 @@ describe("the contraction timer leads Today from 37 weeks (#912)", () => {
   it("at 36w6d, leaves Today as it was: the timer is a tile under the week", async () => {
     expecting("2026-11-11");
     await render();
-    expect(order()).toEqual([...cards, "Contraction timer"]);
+    expect(order()).toEqual([...cards.slice(0, 3), "Contraction timer", ...cards.slice(3)]);
     // The sync line's room, tight under the date (UI-07).
     const status = find("SyncStatus", () => true);
     expect(status.map((n) => n.props.reserve)).toEqual([true]);
@@ -779,7 +793,7 @@ describe("the contraction timer leads Today from 37 weeks (#912)", () => {
     const account = expecting("2026-11-10", { tracking: { expecting_contractions: false } });
     account.records = [optimisticRecord({ id: "c-live", kind: "contraction", child_id: "baby", title: "Contraction", body: "", occurred_at: start.toISOString(), data: {} })];
     await render();
-    expect(order()).toEqual([...cards.slice(0, -1), "Contraction timing now", "PregnancyHero"]);
+    expect(order()).toEqual([...cards.slice(0, 2), "Contraction timing now", ...cards.slice(2)]);
   });
   it("once the baby's here, Today has no timer row", async () => {
     const account = setup();

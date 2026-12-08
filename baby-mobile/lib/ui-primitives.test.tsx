@@ -1,5 +1,5 @@
 import React from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
   back: vi.fn(), replace: vi.fn(), canGoBack: false,
@@ -492,38 +492,44 @@ it("returns a tab root to its resting top, large title included, when its tab is
   expect(mock.scrollToTop).toEqual([]);
   expect(renderer!.root.findByType("ScrollView" as React.ElementType).props.scrollToOverflowEnabled).toBe(false);
 });
-it("puts a screen's lead above its title, and brings it back into view only when something new arrives", async () => {
+it("puts a screen's lead above its title, and never scrolls the page when something new arrives in it (UI-07)", async () => {
   const scrollTo = vi.fn();
-  const tab = (leadKey: number) => <NativeHeaderContext.Provider value={true}><TabScreenContext.Provider value={true}>
-    <Screen title="Mia" subtitle="Born today" lead={<Copy>Sleeping</Copy>} leadKey={leadKey}><Copy>Sunday, December 6</Copy></Screen>
-  </TabScreenContext.Provider></NativeHeaderContext.Provider>;
+  const tab = (leadKey: number, lead = true) => <ToastProvider><NativeHeaderContext.Provider value={true}><TabScreenContext.Provider value={true}>
+    <Screen title="Mia" subtitle="Born today" lead={lead && <Copy>Sleeping</Copy>} leadKey={leadKey}><Copy>Sunday, December 6</Copy></Screen>
+  </TabScreenContext.Provider></NativeHeaderContext.Provider></ToastProvider>;
   await act(async () => { renderer = create(tab(1), { createNodeMock: () => ({ scrollTo }) }); });
-  const words = renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children));
+  const words = () => renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children));
   // Under the largest text the age and date fill a small phone's first screen: what's running comes before them.
-  expect(words.indexOf("Sleeping")).toBeGreaterThanOrEqual(0);
-  expect(words.indexOf("Sleeping")).toBeLessThan(words.indexOf("Born today"));
-  expect(words.indexOf("Born today")).toBeLessThan(words.indexOf("Sunday, December 6"));
-  // Already showing when the page opened: nothing moves.
-  expect(scrollTo).not.toHaveBeenCalled();
+  expect(words().indexOf("Sleeping")).toBeGreaterThanOrEqual(0);
+  expect(words().indexOf("Sleeping")).toBeLessThan(words().indexOf("Born today"));
+  expect(words().indexOf("Born today")).toBeLessThan(words().indexOf("Sunday, December 6"));
   const scroller = renderer!.root.findByType("ScrollView" as React.ElementType);
+  // The lead is the scroll view's own first child, so iOS and Android hold what's under it in place as it grows.
+  expect(scroller.props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 0 });
+  const [leadBox, content] = scroller.children as unknown as ReactTestInstance[];
+  expect(leadBox.findAllByType("Text" as React.ElementType).map(t => t.props.children)).toEqual(["Sleeping"]);
+  expect(content.findAllByType("Text" as React.ElementType).map(t => t.props.children)).not.toContain("Sleeping");
+  const scrolled = (y: number) => act(() => scroller.props.onScroll({ nativeEvent: { contentOffset: { x: 0, y } } }));
+  const show = () => renderer!.root.findAll(n => n.props.accessibilityLabel === "Show" && typeof n.props.onPress === "function")[0];
   act(() => scroller.props.onScrollBeginDrag({ nativeEvent: { contentOffset: { x: 0, y: -152 } } }));
-  act(() => scroller.props.onScrollBeginDrag({ nativeEvent: { contentOffset: { x: 0, y: 480 } } }));
+  // At the top she sees it arrive: no toast, and the page doesn't move.
+  scrolled(-152);
   await act(async () => renderer!.update(tab(2)));
-  expect(scrollTo).toHaveBeenLastCalledWith({ y: -152, animated: true });
-  scrollTo.mockClear();
-  // The same arrival on a later render, or the status going away, leaves the page where she put it.
-  await act(async () => renderer!.update(tab(2)));
-  await act(async () => renderer!.update(tab(0)));
-  expect(scrollTo).not.toHaveBeenCalled();
-  mock.reduced = true;
+  expect(words()).not.toContain("New at the top of the page.");
+  // Scrolled down, a toast says so instead of yanking her up; Show is the only thing that scrolls, and only when she taps it.
+  scrolled(480);
   await act(async () => renderer!.update(tab(3)));
-  expect(scrollTo).toHaveBeenLastCalledWith({ y: -152, animated: false });
-  // Something new arriving while she's typing leaves the page where it is.
-  scrollTo.mockClear();
+  expect(words()).toContain("New at the top of the page.");
   mock.keyboard = true;
   await act(async () => renderer!.update(tab(4)));
-  expect(scrollTo).not.toHaveBeenCalled();
   mock.keyboard = false;
+  await act(async () => renderer!.update(tab(4, false)));
+  expect(scrollTo).not.toHaveBeenCalled();
+  // Past the moment a toast ignores taps for, so a tap meant for the page can't land on it.
+  const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5000);
+  await act(async () => show().props.onPress());
+  later.mockRestore();
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: -152, animated: true });
 });
 it("keeps toasts at the bottom edge while a screen asks for it, and above it again once that screen goes", async () => {
   function Trigger() {

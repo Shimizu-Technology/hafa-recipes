@@ -108,8 +108,7 @@ export function JournalContent() {
       {/* Help beside Write on the care logs, as on every pushed care page. Set either way, so leaving them takes Help away again. */}
       <Stack.Screen options={headerActions(careHistory ? <CareActions action={write} /> : write)} />
       <HeaderSearch value={q} onChange={setQ} placeholder={careHistory ? "Search care logs" : "Search notes and questions"} />
-      {!careHistory && <Row title="Bring in pregnancy notes" detail="Paste, review, then save" icon="document-text-outline" onPress={() => router.push("/paste-visits")} />}
-      <SyncStatus />
+      <SyncStatus reserve />
       <ChildFilter scroll />
       <FilterChips
         value={careHistory ? "care" : filter}
@@ -135,6 +134,8 @@ export function JournalContent() {
         ]}
         onChange={setFilter}
       />}
+      {/* Under the chips, so switching to Care logs, which hides it, never moves them. */}
+      {!careHistory && <Row title="Bring in pregnancy notes" detail="Paste, review, then save" icon="document-text-outline" onPress={() => router.push("/paste-visits")} />}
       {/* A baby's page here still holds what she wrote for no baby in particular, and that's easy to miss. */}
       {!careHistory && !!shownBaby && <Copy kind="small" tone="muted">{`${shownBaby.name.trim() || "This baby"}’s entries, and those for no baby in particular.`}</Copy>}
       {filter === "question" && <Row title="Doctor summary" detail="One page with your questions, notes and daily totals"

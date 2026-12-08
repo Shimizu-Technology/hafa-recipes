@@ -349,7 +349,10 @@ export function Screen({
   onContentReady?: () => void;
   /** Above the title, for what can't wait below the fold: at the largest text sizes, a running sleep or what just saved. */
   lead?: React.ReactNode;
-  /** A new value brings `lead` back into view from wherever the page was scrolled. */
+  /**
+   * A new value means something new is in `lead`. The page never scrolls for it: what she's looking at stays where it
+   * is, and if she's scrolled away from the top a toast says so, with Show to go back up.
+   */
   leadKey?: number;
   /** Toasts sit at the bottom edge, below what this screen keeps on its first screen (the contraction timer's numbers). */
   lowToasts?: boolean;
@@ -406,16 +409,13 @@ export function Screen({
     reportLowOverlay(owner, lowToasts && focused);
     return () => reportLowOverlay(owner, false);
   }, [lowToasts, focused]);
-  const leadShown = useRef(leadKey);
+  const leadShown = useRef(leadKey), scrolledTo = useRef(0), toast = useToast(), leadApart = leadKey !== undefined;
   useEffect(() => {
     if (leadKey === leadShown.current) return;
     leadShown.current = leadKey;
     const y = restingY(restingTop);
-    // Never while she's typing: a partner's sleep arriving mid-note leaves the page where it is.
-    if (!leadKey || y === null || Keyboard.isVisible()) return;
-    let active = true;
-    AccessibilityInfo.isReduceMotionEnabled().then((still) => { if (active) scroller.current?.scrollTo({ y, animated: !still }); }).catch(() => undefined);
-    return () => { active = false; };
+    if (!leadKey || y === null || scrolledTo.current <= y + 40) return;
+    toast("New at the top of the page.", { label: "Show", onPress: () => scroller.current?.scrollTo({ y, animated: true }) });
   }, [leadKey]);
   // A floating button steps aside for the keyboard, so it never sits on a field being typed in.
   const watchKeyboard = hasFooter || !!floating;
@@ -453,7 +453,7 @@ export function Screen({
       }}
     >
       {brand && <BrandMark size={64} />}
-      {lead}
+      {!leadApart && lead}
       {(!nativeHeader || !!subtitle || (action && !grouped) || titleKind === "heading" || wrapTitle) && (!!title || !!subtitle || !!action) && <View style={{ flexDirection: fontScale >= 1.5 ? "column" : "row", alignItems: fontScale >= 1.5 ? "stretch" : "flex-start", gap: 12 }}>
         <View style={{ flex: fontScale >= 1.5 ? undefined : 1, gap: 4 }}>
           {(!nativeHeader || titleKind === "heading" || wrapTitle) && !!title && <Copy kind={titleKind}>{title}</Copy>}
@@ -490,6 +490,10 @@ export function Screen({
               if (restingTop.current === null && y <= 0) restingTop.current = y;
             } : undefined}
             scrollToOverflowEnabled={tracksRest}
+            onScroll={leadApart ? (event) => { scrolledTo.current = event.nativeEvent.contentOffset.y; } : undefined}
+            scrollEventThrottle={leadApart ? 100 : undefined}
+            // Something new in the lead goes in above what she's reading without moving it. At the top, the lead itself holds still.
+            maintainVisibleContentPosition={leadApart ? { minIndexForVisible: 0 } : undefined}
             refreshControl={
               onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={() => void pull()} tintColor={c.muted} /> : undefined
             }
@@ -500,6 +504,9 @@ export function Screen({
             // On iOS the automatic content inset already covers the home indicator that the docked footer pads (tab roots have none).
             contentContainerStyle={{ flexGrow: 1, paddingBottom: footer ? Math.max(0, footerHeight - (keyboardVisible || Platform.OS !== "ios" ? 0 : insets.bottom)) : 0 }}
           >
+            {/* Its own child of the scroll view, so the content under it is what iOS and Android hold in place when it grows. */}
+            {leadApart && <View style={{ paddingHorizontal: space.gutter, paddingTop: lead ? space.header : 0, paddingBottom: lead ? space.section - space.header : 0,
+              width: "100%", maxWidth: 720, alignSelf: "center" }}>{lead}</View>}
             {content}
           </ScrollView>
         ) : (

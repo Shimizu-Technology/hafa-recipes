@@ -141,9 +141,6 @@ export default function Today() {
       </View>}
       <DeleteQuestions />
       <DueReminders />
-      <NewsAsk />
-      <NotifyPrompt />
-      <WaitingShares />
       {children.length > 1 && <ChildFilter />}
       <LegacyTimer />
       {!timerFirst && timingRow}
@@ -158,6 +155,10 @@ export default function Today() {
       {/* Right under the tiles, so in labour she needn't scroll for it. */}
       {pregnant && parentHere && <Row title="Baby’s here?" wrapDetail detail="Add the day and time, tell your family, and start the care logs" icon="heart-outline"
         hint="Opens one short screen" onPress={() => router.push({ pathname: "/birth", params: { id: child.id } })} />}
+      {/* Cards that arrive after the page has drawn go under the week and the tiles, so one showing up never moves them. */}
+      <NewsAsk />
+      <NotifyPrompt />
+      <WaitingShares />
       {pregnant && <WeekDetails child={child} now={today} tips={tipsNow.rows} />}
       {pregnant && <ThisWeek child={child} today={today} />}
       <NextEvent childId={child.id} today={todayKey} now={now} drafts={visitDrafts} />
@@ -188,12 +189,8 @@ export default function Today() {
       </View>
       <DeleteQuestions />
       <DueReminders />
-      <NotifyPrompt />
-      <WaitingShares />
       {children.length > 1 && <ChildFilter />}
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}
-      {child && showCare && <WhileYouSlept childId={child.id} rows={[...latestCare.all, ...medicineCare.all]} answers={[latestCare.answer, medicineCare.answer]} now={now}
-        refresh={() => Promise.all([latestCare.refresh({ quiet: true }), medicineCare.refresh({ quiet: true })])} />}
       {timer ? <LegacyTimer />
         : child && showCare ? (!feedsShow && !running ? null : <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}
           whoLogged={(row) => loggedWord(row, b.state.bootstrap, b.owner)} />) : null}
@@ -204,6 +201,11 @@ export default function Today() {
         <Icon name="chevron-forward" size={16} color={c.muted} />
       </PressTarget>}
       {quickContent}
+      {/* Cards that arrive after the page has drawn go under the glance and the tiles, so one showing up never moves them. */}
+      {child && showCare && <WhileYouSlept childId={child.id} rows={[...latestCare.all, ...medicineCare.all]} answers={[latestCare.answer, medicineCare.answer]} now={now}
+        refresh={() => Promise.all([latestCare.refresh({ quiet: true }), medicineCare.refresh({ quiet: true })])} />}
+      <NotifyPrompt />
+      <WaitingShares />
       {child && showCare && <MedicineToday child={child} rows={medicineCare.all} now={now} />}
       {stage === "none" && !showCare && <Copy kind="small" tone="muted">In the meantime</Copy>}
       {showCare && !tiles.length && whatShows}

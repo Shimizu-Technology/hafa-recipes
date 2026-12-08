@@ -10,7 +10,7 @@ import { useVisitEvent, useVisitRecords } from "@/lib/use-visit";
 import { fitsVisit, heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, questionWords, visitNotes, visitQuestions, visitCapture, visitIsSeries, visitReturn } from "@/lib/visits";
 import { dayKey } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
-import { Button, Choice, Copy, Field, Grouped, Notice, Row, tap, useToast } from "./ui";
+import { Button, Choice, Copy, Field, Grouped, Row, tap, useToast } from "./ui";
 import { kindIcon } from "./record-row";
 import { VisitMeasurements } from "./visit-measurements";
 import { VisitPapers } from "./visit-papers";
@@ -40,15 +40,14 @@ const draftTarget = ({ id, child_id }: Visit) => `${id}:${child_id ?? ""}`;
  * when the baby changes the box is another one, and what's saved goes where it was typed, wherever the screen has moved on to.
  */
 function QuickAdd({ target, drafts, label, action, placeholder, multiline, save }: { target: string; drafts: ReturnType<typeof useVisitDrafts>; label: string; action: string; placeholder: string; multiline?: boolean; save: (text: string) => Promise<void> }) {
-  const { typed, write } = drafts, text = typed[target] ?? "", [errors, setErrors] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false), error = errors[target];
+  const { typed, write } = drafts, text = typed[target] ?? "", toast = useToast(), [busy, setBusy] = useState(false);
   async function add() {
     if (!text.trim() || busy) return;
     setBusy(true);
-    setErrors((held) => ({ ...held, [target]: "" }));
-    try { await save(text); tap("success"); write(target, ""); } catch (e) { setErrors((held) => ({ ...held, [target]: messageFor(e) })); } finally { setBusy(false); }
+    // A problem goes in a toast, so nothing lands above the box she's typing in. Her words stay in it to try again.
+    try { await save(text); tap("success"); write(target, ""); } catch (e) { toast(messageFor(e)); } finally { setBusy(false); }
   }
   return <View style={{ gap: 8 }}>
-    {!!error && <Notice error>{error}</Notice>}
     <Field key={target} label={label} value={text} onChange={(words) => write(target, words)} placeholder={placeholder} multiline={multiline} maxLength={multiline ? 4000 : 1000} onSubmit={multiline ? undefined : () => void add()} returnKeyType={multiline ? undefined : "done"} />
     <Button secondary size="lg" icon="add" title={action} disabled={!text.trim()} busy={busy} onPress={() => void add()} />
   </View>;
@@ -83,8 +82,15 @@ function VisitCapture({ visit, kind, drafts }: { visit: Visit; kind: "question" 
         <Choice label="Keep to myself" selected={!shared} onPress={() => setShared(false)} />
         <Choice label={series ? "Share with the family in this series" : "Share with the family on this visit"} selected={shared} onPress={() => setShared(true)} />
       </>}
-      {shared && <Copy kind="small" tone="muted">{series ? "Shared with family in this series." : "Shared with family on this visit."}</Copy>}
-      {!shared && <Copy kind="small" tone="muted">{`This will stay in your Journal, on the visit’s day. It won’t be attached to the shared ${series ? "series" : "visit"}.`}</Copy>}
+      {/* The longer line keeps its room either way, so choosing never moves the box below. */}
+      <View>
+        <View accessibilityElementsHidden={shared} importantForAccessibility={shared ? "no-hide-descendants" : "auto"} style={{ opacity: shared ? 0 : 1 }}>
+          <Copy kind="small" tone="muted">{`This will stay in your Journal, on the visit’s day. It won’t be attached to the shared ${series ? "series" : "visit"}.`}</Copy>
+        </View>
+        {shared && <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
+          <Copy kind="small" tone="muted">{series ? "Shared with family in this series." : "Shared with family on this visit."}</Copy>
+        </View>}
+      </View>
     </>}
     <QuickAdd target={draftTarget(visit)} drafts={words} multiline={kind === "journal"}
       label={kind === "journal" ? "In your words" : "Add a question for the doctor"}
@@ -115,10 +121,11 @@ function useWhose(visit: Visit) {
 /** Her questions for one visit, and a way to add another without leaving where she is. */
 export function VisitQuestions({ visit, limit, drafts }: { visit: Visit; limit?: number; drafts?: ReturnType<typeof useVisitDrafts> }) {
   const b = useBaby(), rows = visitQuestions(b.records, visit.id), shown = limit ? rows.slice(0, limit) : rows, whose = useWhose(visit), at = useVisitAt(visit), series = visitIsSeries(visit, b.records);
+  // The box leads, so a question she adds goes in under it and never pushes the box down.
   return <View style={{ gap: 10 }}>
+    <VisitCapture visit={visit} kind="question" drafts={drafts} />
     {shown.length > 0 && <Grouped>{shown.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series && "Appointment series"].filter(Boolean).join(" · ") || undefined} icon={kindIcon.question} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}
     {rows.length > shown.length && <Copy kind="small" tone="muted">{`And ${rows.length - shown.length} more`}</Copy>}
-    <VisitCapture visit={visit} kind="question" drafts={drafts} />
   </View>;
 }
 /** Everything about the visit itself, on the appointment's own screen. */
@@ -143,8 +150,8 @@ export function VisitSections({ visit }: { visit: Visit }) {
     <VisitShots visit={visit} event={b.records.find((row) => row.id === visit.id && row.kind === "event")} at={at} />
     <View style={{ gap: 10 }}>
       <Copy kind="heading">What the doctor said</Copy>
-      {notes.length > 0 && <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}
       <VisitCapture visit={visit} kind="journal" drafts={noteDrafts} />
+      {notes.length > 0 && <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}
     </View>
     {b.records.find((row) => row.id === visit.id && row.kind === "event") && <VisitPapers event={b.records.find((row) => row.id === visit.id)!} />}
     {b.records.find((row) => row.id === visit.id && row.kind === "event") && <EventNotes event={b.records.find((row) => row.id === visit.id)!} visit />}
