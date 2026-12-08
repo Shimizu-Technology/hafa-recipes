@@ -23,8 +23,17 @@ from app.domains.baby.schemas import DomainModel
 from app.domains.baby.share_models import BabyShareCredential
 
 logger = logging.getLogger(__name__)
-DISCLOSURE_VERSION = 2
-DISCLOSURE = "Shared family entries are available to every parent and to each parent’s Ask when AI is enabled. Your own journal and anything marked Just me stay private."
+DISCLOSURE_VERSION = 3
+# Version 3 is for #989, where a parent's new entries start shared. A build that doesn't ask for 3 keeps version 2's words.
+DISCLOSURES = {
+    2: "Shared family entries are available to every parent and to each parent’s Ask when AI is enabled. Your own journal and anything marked Just me stay private.",
+    3: "Shared family entries are available to every parent and to each parent’s Ask when AI is enabled. A parent’s new entries start shared with the family. Each parent can change that for themselves in Settings → Sharing → “New entries start as”, and any entry can be marked Just me when it’s written. Anything marked Just me stays private.",
+}
+
+
+def shown(version):
+    """The words a build sending this version shows. 1 is a build from before version 2, which shows the API's words."""
+    return DISCLOSURE_VERSION if version >= DISCLOSURE_VERSION else 2
 
 
 class InviteRoute(security.BabyRoute):
@@ -56,8 +65,8 @@ LISTED_ONLY = [Depends(invites_open)]
 class InviteCreate(DomainModel):
     role: Literal["parent", "caregiver"] = "parent"
     publish_shared: bool = False
-    # 1 is a build from before version 2. It shows the words the API sends, so it's still answering the current ones.
-    disclosure_version: Literal[1, 2] = DISCLOSURE_VERSION
+    # A build that doesn't say gets version 2's words, the newest from before 3.
+    disclosure_version: Literal[1, 2, 3] = 2
 
 
 class InviteCode(DomainModel):
@@ -65,7 +74,7 @@ class InviteCode(DomainModel):
 
 
 class InviteAccept(InviteCode):
-    disclosure_version: Literal[1, 2]
+    disclosure_version: Literal[1, 2, 3]
 
 
 def token_hash(code):
@@ -89,8 +98,8 @@ def parent_space(access, space_id):
     return grant
 
 
-async def record_disclosure(db, access, invite, *, action):
-    entry = {"invite_id": str(invite.id), "space_id": str(invite.space_id), "version": DISCLOSURE_VERSION,
+async def record_disclosure(db, access, invite, version, *, action):
+    entry = {"invite_id": str(invite.id), "space_id": str(invite.space_id), "version": shown(version),
              "accepted_at": now().isoformat(), "role": invite.role, "action": action}
     access.member.profile = {**access.member.profile,
         "family_disclosures": [*access.member.profile.get("family_disclosures", []), entry]}
@@ -197,11 +206,12 @@ async def create_invite(body: InviteCreate, user: User, db: Database, generation
         token_hash=token_hash(code), role=body.role, expires_at=now() + timedelta(days=7))
     db.add(row)
     if not existing:
-        await record_disclosure(db, access, row, action="create")
+        await record_disclosure(db, access, row, body.disclosure_version, action="create")
     await touch(space, SpaceAccess(space, "parent", 1, db, db.get_transaction()))
     await db.commit()
+    version = shown(body.disclosure_version)
     return {**summary(row), "space_id": space.id, "generation": space.generation, "code": code,
-            "disclosure_version": DISCLOSURE_VERSION, "disclosure": DISCLOSURE}
+            "disclosure_version": version, "disclosure": DISCLOSURES[version]}
 
 
 @router.get("/family/readiness")
@@ -235,7 +245,8 @@ async def confirm_phones(body: PhonesConfirmed, user: User, db: Database, access
 
 
 @router.post("/family/invites/preview", dependencies=LISTED_ONLY)
-async def preview_invite(body: InviteCode, user: User, db: Database):
+async def preview_invite(body: InviteCode, user: User, db: Database, disclosure_version: int = 1):
+    """A build asks for the words it shows in the query, which an API from before version 3 ignores."""
     row = await db.scalar(select(BabySpaceInvite).where(BabySpaceInvite.token_hash == token_hash(body.code)))
     available(row)
     name = await db.scalar(select(BabyMembership.profile["display_name"].as_string())
@@ -243,7 +254,7 @@ async def preview_invite(body: InviteCode, user: User, db: Database):
     name = (name or "").strip()
     return {"role": row.role, "expires_at": row.expires_at,
             "invitation": f"{name} invited you to their family." if name else "You’ve been invited to a family.",
-            "disclosure_version": DISCLOSURE_VERSION, "disclosure": DISCLOSURE}
+            "disclosure_version": shown(disclosure_version), "disclosure": DISCLOSURES[shown(disclosure_version)]}
 
 
 @router.post("/family/invites/accept", dependencies=LISTED_ONLY)
@@ -275,7 +286,7 @@ async def accept_invite(body: InviteAccept, request: Request, user: User, db: Da
     else:
         link.role, link.status, link.access_version = row.role, "active", link.access_version + 1
     row.used_at = now()
-    await record_disclosure(db, access, row, action="accept")
+    await record_disclosure(db, access, row, body.disclosure_version, action="accept")
     await rotate_credentials(db, access)
     await touch(family.space, family)
     await db.commit()

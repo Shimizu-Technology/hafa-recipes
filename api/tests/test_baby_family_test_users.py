@@ -116,8 +116,32 @@ async def test_the_preview_names_who_invited_them(baby_api, invites):
     h = client("other")
     preview = (await baby_api.client.post("/api/v1/baby/family/invites/preview", headers=h, json={"code": invitation["code"]})).json()
     assert preview["invitation"] == "Kami invited you to their family."
+    assert "before creating a family" not in preview["disclosure"]
+
+
+@pytest.mark.parametrize("asked", [None, 1, 2])
+async def test_an_older_build_keeps_the_words_it_was_built_for(baby_api, invites, asked):
+    """Builds before #989 don't start new entries shared, so they still say the journal stays private."""
+    invitation = await create(baby_api, invites)
+    params = {} if asked is None else {"disclosure_version": asked}
+    preview = (await baby_api.client.post("/api/v1/baby/family/invites/preview", headers=client("other"),
+                                          params=params, json={"code": invitation["code"]})).json()
+    assert preview["disclosure_version"] == 2
     assert preview["disclosure"].endswith("Your own journal and anything marked Just me stay private.")
-    assert "before creating a family" not in preview["disclosure"] and preview["disclosure_version"] == 2
+
+
+@pytest.mark.parametrize("asked", [3, 4])
+async def test_the_preview_says_new_entries_start_shared(baby_api, invites, asked):
+    invitation = await create(baby_api, invites)
+    preview = (await baby_api.client.post("/api/v1/baby/family/invites/preview", headers=client("other"),
+        params={"disclosure_version": asked}, json={"code": invitation["code"]})).json()
+    assert preview["disclosure_version"] == 3
+    words = preview["disclosure"]
+    assert words.startswith("Shared family entries are available to every parent and to each parent’s Ask when AI is enabled.")
+    assert "A parent’s new entries start shared with the family." in words
+    assert "Settings → Sharing → “New entries start as”" in words
+    assert "marked Just me when it’s written" in words and words.endswith("Anything marked Just me stays private.")
+    assert "journal" not in words
 
 
 @pytest.mark.parametrize("name", ["", "   "])
@@ -137,22 +161,51 @@ async def test_the_preview_when_the_inviter_is_gone(baby_api, invites):
     assert preview.json()["invitation"] == "You’ve been invited to a family."
 
 
-@pytest.mark.parametrize("sent", [1, 2])
-async def test_acceptance_records_the_words_it_was_shown(baby_api, invites, sent):
-    """A build that still sends 1 shows the API's words, so what it agreed to is the current version."""
+@pytest.mark.parametrize(("sent", "recorded"), [(1, 2), (2, 2), (3, 3)])
+async def test_acceptance_records_the_words_it_was_shown(baby_api, invites, sent, recorded):
+    """A build that still sends 1 shows the API's words, which it's sent as version 2's."""
     invitation = await create(baby_api, invites)
     result = await baby_api.client.post("/api/v1/baby/family/invites/accept",
         headers=records.headers(await personal(baby_api, "other"), "other", 1),
         json={"code": invitation["code"], "disclosure_version": sent})
     assert result.status_code == 200, result.text
     async with baby_api.sessions() as db:
-        assert (await db.get(BabyMembership, "other")).profile["family_disclosures"][-1]["version"] == 2
+        assert (await db.get(BabyMembership, "other")).profile["family_disclosures"][-1]["version"] == recorded
+
+
+@pytest.mark.parametrize(("sent", "recorded"), [(None, 2), (2, 2), (3, 3)])
+async def test_creating_records_the_words_it_was_shown(baby_api, invites, sent, recorded):
+    body = {"publish_shared": True} if sent is None else {"publish_shared": True, "disclosure_version": sent}
+    result = await baby_api.client.post("/api/v1/baby/family/invites", headers=records.headers(invites, generation=1), json=body)
+    assert result.status_code == 201, result.text
+    assert result.json()["disclosure_version"] == recorded
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyMembership, "owner")).profile["family_disclosures"][-1]["version"] == recorded
+
+
+async def test_who_accepted_version_2_stays_in(baby_api, invites):
+    """Acceptance is a record of what each person was shown, never a gate, so version 3 asks nobody again."""
+    invitation = await create(baby_api, invites)
+    family = invitation["space_id"]
+    h = records.headers(await personal(baby_api, "other"), "other", 1)
+    joined = await baby_api.client.post("/api/v1/baby/family/invites/accept", headers=h,
+                                        json={"code": invitation["code"], "disclosure_version": 2})
+    assert joined.status_code == 200, joined.text
+    h = records.headers(family, "other", 1)
+    assert any(space["id"] == family for space in (await bootstrap(baby_api, "other"))["spaces"])
+    assert (await baby_api.client.get(f"/api/v1/baby/family/{family}/members", headers=h)).status_code == 200
+    saved = await baby_api.client.post("/api/v1/baby/records", headers=h, json=shared.payload("diaper", data={"type": "wet"}))
+    assert saved.status_code == 200, saved.text
+    # The parent who made the family on version 2 still invites from it.
+    again = await baby_api.client.post("/api/v1/baby/family/invites", headers=records.headers(family, generation=1),
+                                       json={"disclosure_version": 3})
+    assert again.status_code == 201, again.text
 
 
 async def test_an_unknown_version_is_refused(baby_api, invites):
     h = records.headers(invites, generation=1)
     result = await baby_api.client.post("/api/v1/baby/family/invites", headers=h,
-                                        json={"publish_shared": True, "disclosure_version": 3})
+                                        json={"publish_shared": True, "disclosure_version": 4})
     assert result.status_code == 422
     assert "personal_space_id" in await bootstrap(baby_api)
     assert all(space["kind"] == "personal" for space in (await bootstrap(baby_api))["spaces"])

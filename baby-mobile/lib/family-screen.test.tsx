@@ -28,7 +28,7 @@ const source = (id: string, data = {}) => ({ ...optimisticRecord({ id, kind: "so
 function setup(spaces: object[] | null = [own], api: object = {}) {
   f.baby = { owner: "me", online: true, latest: () => f.baby.state, state: { ...emptyState(), bootstrap: { generation: 1, children: [{ id: "c", name: "Mia", revision: 1, space_id: personal }], profile: { display_name: "Me", timezone: "UTC", ai_consent: false }, ai_available: false, personal_space_id: spaces ? personal : undefined, spaces: spaces ?? undefined } }, records: [], refresh: vi.fn(async () => {}), sync: vi.fn(async () => {}), current: () => true, commit: vi.fn(),
     api: { readiness: vi.fn(async () => ready), records: vi.fn(async () => ({ items: [], total: 0, has_more: false })), createInvite: vi.fn(async () => ({ id: "i", code, role: "parent", expires_at: "2026-11-12T00:00:00Z", space_id: family, generation: 1 })),
-      save: vi.fn(async (row: object) => row), previewInvite: vi.fn(async () => ({ role: "parent", expires_at: "2026-11-12T00:00:00Z", disclosure: "Shared family entries are available to every parent and to each parent's Ask when AI is enabled.", disclosure_version: 1 })),
+      save: vi.fn(async (row: object) => row), previewInvite: vi.fn(async () => ({ role: "parent", expires_at: "2026-11-12T00:00:00Z", disclosure: "Shared family entries are available to every parent and to each parent's Ask when AI is enabled.", disclosure_version: 3 })),
       acceptInvite: vi.fn(async () => ({ space_id: family, generation: 1, role: "parent", access_version: 1 })), familyMembers: vi.fn(async () => ({ items: [{ app_user_id: "me", role: "parent", status: "active", access_version: 1, display_name: "Me" }, { app_user_id: "them", role: "parent", status: "active", access_version: 1, display_name: "Them" }] })),
       familyInvites: vi.fn(async () => ({ items: [] })), confirmPhones: vi.fn(async () => ({ confirmed: true })), leaveFamily: vi.fn(async () => ({ left: true })), deleteFamily: vi.fn(async () => ({ deleted: true })), removeMember: vi.fn(async () => ({ removed: true })), revokeInvite: vi.fn(async () => ({ revoked: true })), export: vi.fn(async () => ({})), ...api } };
   return f.baby;
@@ -317,8 +317,8 @@ describe("a personal baby in a family", () => {
 
 describe("joining with a code", () => {
   it("says who invited them, above what joining shares, and answers with the current version", async () => {
-    const preview = { role: "parent", expires_at: "2026-11-12T00:00:00Z", disclosure_version: 2, invitation: "Kami invited you to their family.", disclosure: "Your own journal and anything marked Just me stay private." };
-    setup([own], { previewInvite: vi.fn(async () => preview) });
+    const preview = { role: "parent", expires_at: "2026-11-12T00:00:00Z", disclosure_version: 3, invitation: "Kami invited you to their family.", disclosure: "A parent’s new entries start shared with the family. Each parent can change that for themselves in Settings → Sharing → “New entries start as”." };
+    const b = setup([own], { previewInvite: vi.fn(async () => preview) });
     await open();
     await press("I have a code");
     await act(async () => all("Field")[0].props.onChange(code));
@@ -326,7 +326,20 @@ describe("joining with a code", () => {
     const said = all("Copy").map((n) => n.props.children);
     expect(said.indexOf(preview.invitation)).toBeGreaterThanOrEqual(0);
     expect(said.indexOf(preview.invitation)).toBeLessThan(said.indexOf(preview.disclosure));
-    expect(disclosureVersion).toBe(2);
+    expect(disclosureVersion).toBe(3);
+    await press("Join this family");
+    expect(b.api.acceptInvite).toHaveBeenCalledWith(code, 3, 1);
+  });
+  it("answers an older API with the version it showed, so the join isn't refused", async () => {
+    const preview = { role: "parent", expires_at: "2026-11-12T00:00:00Z", disclosure_version: 2, disclosure: "Your own journal and anything marked Just me stay private." };
+    const b = setup([own], { previewInvite: vi.fn(async () => preview) });
+    await open();
+    await press("I have a code");
+    await act(async () => all("Field")[0].props.onChange(code));
+    await press("Check the code");
+    expect(text()).toContain(preview.disclosure);
+    await press("Join this family");
+    expect(b.api.acceptInvite).toHaveBeenCalledWith(code, 2, 1);
   });
   it("takes a pasted message, shows what it means, and joins only on the second tap", async () => {
     const b = setup();
@@ -338,7 +351,7 @@ describe("joining with a code", () => {
     expect(b.api.previewInvite).toHaveBeenCalledWith(code);
     expect(text()).toMatch(/every parent/);
     await press("Join this family");
-    expect(b.api.acceptInvite).toHaveBeenCalledWith(code, 1);
+    expect(b.api.acceptInvite).toHaveBeenCalledWith(code, 3, 1);
     expect(b.refresh).toHaveBeenCalled();
     // Family news isn't on at this API, so nothing asks for notifications.
     expect(f.notify).not.toHaveBeenCalled();
@@ -403,7 +416,7 @@ describe("opened from a family link", () => {
     expect(text()).toContain(preview.invitation);
     expect(b.api.acceptInvite).not.toHaveBeenCalled();
     await press("Join this family");
-    expect(b.api.acceptInvite).toHaveBeenCalledWith(code, 1);
+    expect(b.api.acceptInvite).toHaveBeenCalledWith(code, 2, 1);
   });
   it("uses the code once, so a later visit to Family is ordinary", async () => {
     setup([own], { previewInvite: vi.fn(async () => preview) });

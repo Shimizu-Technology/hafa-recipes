@@ -184,7 +184,7 @@ function Join({ link, onBack }: { link: string | null; onBack: () => void }) {
   async function join() {
     setBusy(true); setError("");
     try {
-      await b.api.acceptInvite(codeFrom(code), b.state.bootstrap!.generation);
+      await b.api.acceptInvite(codeFrom(code), preview!.disclosure_version, b.state.bootstrap!.generation);
       await b.refresh();
       void b.sync();
       // A new parent is who "it's time" is for: asked here, once, with the reason. Reminders has it later.

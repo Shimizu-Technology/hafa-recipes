@@ -5,7 +5,7 @@ import { isMoment } from "./moments";
 import { trackedKinds } from "./trackers";
 import { codeShape } from "./join-link";
 
-export const disclosureVersion = 2 as const;
+export const disclosureVersion = 3 as const;
 export interface FamilyPhone {
   id: string;
   state: "ready" | "outdated" | "unknown";
