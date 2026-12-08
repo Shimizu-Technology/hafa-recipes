@@ -221,6 +221,12 @@ function redactCaregiverDraft(draft: EditorDraft, caregiverSpaces: ReadonlySet<s
   return redacted;
 }
 
+/** A caregiver's own uploads: ones this phone made, and ones the API says are hers, which is how her other phone knows them. */
+export function ownUploads(state: Pick<DeviceState, "fileUploads" | "outbox" | "records">, previousRecords: DeviceState["records"] = []) {
+  return new Set([...Object.values(state.fileUploads ?? {}), ...state.outbox.flatMap((m) => ("files" in m ? m.files : []).map((file) => file.uploaded_id).filter((id): id is string => !!id)),
+    ...[...previousRecords, ...state.records].flatMap((row) => row.own_attachment_ids ?? [])]);
+}
+
 /**
  * A caregiver's view of each family she's a caregiver in: care kinds only, visits without their private fields, and none of
  * a parent's visit defaults, news, baby drafts or reminders. Only a listed role decides it, so an unknown one keeps everything.
@@ -234,10 +240,8 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
   const recordSpaces = new Map([...previousRecords, ...state.records].map((row) => [row.id, row.space_id]));
   const inCaregiverSpace = (space?: string | null) => !!space && caregiverSpaces.has(space);
   const caregiverKeepsKind = (kind: Kind, space?: string | null) => !inCaregiverSpace(space) || caregiverCanWrite(kind);
-  // Her own uploads stay with her whatever their record is: ones this phone made, and ones the API says are hers, which
-  // is how her other phone knows them.
-  const own = new Set([...Object.values(state.fileUploads ?? {}), ...state.outbox.flatMap((m) => ("files" in m ? m.files : []).map((file) => file.uploaded_id).filter((id): id is string => !!id)),
-    ...[...previousRecords, ...state.records].flatMap((row) => row.own_attachment_ids ?? [])]);
+  // Her own uploads stay with her whatever their record is.
+  const own = ownUploads(state, previousRecords);
   const hide = <T extends { kind: Kind; body: string; data: RecordData; space_id?: string }>(row: T, space?: string | null) =>
     redactCaregiverPhotos(redactCaregiverVisit(row, caregiverSpaces, space), caregiverSpaces, own, space);
   const caregiverKeepsImport = (job: ImportJob) =>

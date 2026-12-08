@@ -271,7 +271,7 @@ it("leads with the pregnancy and saved tips while pregnant, then switches to car
   for (const label of ["Save a link", "Doctor question"]) expect(find("Pressable", p => p.accessibilityLabel === label)).toHaveLength(0);
   // Under the tiles, above everything else, so she needn't scroll for it in labour.
   // This week leads with the bag, so the bag's own row is only for when that card is hidden.
-  expect(find("Row", () => true).map((n) => n.props.title)).toEqual(["Baby’s here?", "Lists & routines", "Journal"]);
+  expect(find("Row", () => true).map((n) => n.props.title)).toEqual(["Baby’s here?", "Lists & routines", "Journal", "Photos & papers"]);
   expect(find("ThisWeek", () => true)).toHaveLength(1);
   scope.push.mockClear();
   await act(async () => (find("Row", p => p.title === "Journal")[0].props.onPress as () => void)());

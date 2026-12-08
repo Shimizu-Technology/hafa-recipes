@@ -89,6 +89,8 @@ export interface RecordFilters {
   occurred_to?: string;
   /** Questions and notes linked to this event. */
   event_id?: string;
+  /** Only records holding a file this account may open (#990). */
+  files?: boolean;
 }
 export class ApiError extends Error {
   constructor(
