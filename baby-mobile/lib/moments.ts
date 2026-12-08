@@ -1,4 +1,4 @@
-import type { BabyRecord, Bootstrap, EditorDraft } from "./models";
+import type { BabyRecord, Bootstrap, EditorDraft, RecordData, RecordWrite } from "./models";
 import { choiceFor, familySpaces } from "./spaces";
 
 /**
@@ -26,4 +26,15 @@ export function offersCaregivers(bootstrap: Bootstrap | undefined, draft: Pick<E
   if (family?.role !== "parent" || (draft.kind !== "milestone" && !isMoment(draft))) return false;
   const space = draft.existing ? saved?.space_id ?? draft.space_id : choiceFor(bootstrap, draft)?.space_id ?? draft.space_id ?? bootstrap?.children.find((child) => child.id === draft.child_id)?.space_id;
   return space === family.id;
+}
+
+/**
+ * A queued save's data once its new photos are uploaded: they join the list the save kept. A save that kept no list (an
+ * edit made from a copy that didn't hold the whole list) adds them to the entry's list as the API has it now, never in
+ * place of it, since a list is the whole set of photos the API keeps (#988).
+ */
+export async function withUploads(record: Pick<RecordWrite, "id" | "data" | "revision">, uploaded: readonly string[], read: (id: string) => Promise<Pick<BabyRecord, "data">>): Promise<RecordData> {
+  if (!uploaded.length) return record.data;
+  const base = record.revision && !("attachment_ids" in record.data) ? (await read(record.id)).data.attachment_ids ?? [] : record.data.attachment_ids ?? [];
+  return { ...record.data, attachment_ids: [...new Set([...base, ...uploaded])] };
 }

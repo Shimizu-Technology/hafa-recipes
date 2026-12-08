@@ -34,7 +34,7 @@ import { ApiError } from "../../lib/api";
 import { useOpenJournal } from "../../lib/use-open-journal";
 import { DeleteQuestions, RecordMenu } from "../../components/record-menu";
 import { AskButton } from "../../components/detail-chrome";
-import { concernLabel, isConcern, photoCount } from "../../lib/concerns";
+import { concernLabel, isConcern, photoCount, waitingFiles } from "../../lib/concerns";
 import { isMoment, momentLabel } from "../../lib/moments";
 import { paperProblems, visitPapers, withoutWaitingPaper } from "../../lib/visit-papers";
 export default function RecordDetail() {
@@ -176,8 +176,11 @@ export default function RecordDetail() {
     dateOnly = datedOnly(record),
     summary = moreKinds.includes(record.kind) ? careSummary(record.kind, data, record.occurred_at) : "",
     // From the latest queued save, so a photo added and then taken off again offline isn't shown or counted.
-    // Every unsent save's photos, not just the latest's, so one a refused save still holds shows with its Remove.
-    localFiles = visitPapers(b.state, record).waiting, stuck = paperProblems(b.state, record.id),
+    stuck = paperProblems(b.state, record.id),
+    // The latest save's waiting photos, and any a refused save still holds, with its Remove. One a later save took off
+    // isn't shown again.
+    localFiles = [...waitingFiles(b.state, record), ...visitPapers(b.state, record).waiting.filter((file) => !!stuck[file.id])]
+      .filter((file, index, all) => all.findIndex((other) => other.id === file.id) === index),
     heading = data.label ?? (isConcern(record) ? concernLabel : isMoment(record) ? momentLabel : kindName[record.kind]);
   return (
     <Screen

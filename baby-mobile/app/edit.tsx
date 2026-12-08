@@ -291,7 +291,9 @@ export default function Edit() {
       }
       // An untouched moment follows the new baby's default, as a concern does: a family baby's starts Shared.
       const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared;
-      return change({ child_id: id, ...placed, ...(isMoment(d) && shown === defaultBefore ? { shared: undefined } : {}) });
+      // Resolved here, not left undefined: an autosaved draft's earlier choice would otherwise win back on save.
+      return change({ child_id: id, ...placed, ...(isMoment(d) && shown === defaultBefore
+        ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) });
     }
     const to = `new:concern:${id ?? ""}`;
     if (!isConcern(d) || !from.startsWith("new:concern:") || to === from) return change({ child_id: id });

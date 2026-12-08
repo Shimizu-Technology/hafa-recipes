@@ -1232,8 +1232,10 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
         raise HTTPException(403, "A caregiver can add only their own photos")
     if caregiving and body.data.get("caregivers"):
         raise HTTPException(403, "Only a parent can choose what caregivers see")
-    if access.enabled and access.target.space.kind == "personal" and body.data.get("caregivers"):
-        raise HTTPException(422, "Only an entry shared with the family can be shown to caregivers")
+    if access.enabled and access.target.space.kind == "personal":
+        # Nobody else is in a personal space, so there are no caregivers to show it to. Dropped, not refused, so a save
+        # a phone queued for the family before the entry moved still lands (#988).
+        body.data.pop("caregivers", None)
     member = access.member
     if body.kind == "source" and body.data.get("relevance") is not None:
         body.data["relevance"] = user_timing(body.data["relevance"])
@@ -1304,6 +1306,10 @@ async def patch_record(
         values["data"] = source_patch_data(row.data, body.data)
     elif row.kind in PATCH_ADDITIONS and isinstance(body.data, dict):
         values["data"] = kept_additions(row.data, body.data, PATCH_ADDITIONS[row.kind])
+    if row.kind == "milestone" and isinstance(body.data, dict) and "attachment_ids" not in body.data and row.data.get("attachment_ids"):
+        # An edit that sends no photo list changes no photos, whoever sends it; taking them all off sends []. Not a
+        # PATCH_ADDITIONS key, since a milestone always stores the list and an old creation hash must stay the same (#988).
+        values["data"] = {**values["data"], "attachment_ids": deepcopy(row.data["attachment_ids"])}
     elif row.kind == "feeding" and isinstance(body.data, dict):
         values["data"] = feed_patch_data(row.data, body.data)
     elif row.kind in SESSION_KINDS and isinstance(body.data, dict):

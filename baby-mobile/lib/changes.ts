@@ -34,6 +34,23 @@ export function sameChanges(a: DeviceState["changes"], b: DeviceState["changes"]
 }
 
 /**
+ * What a read of records depended on: each space, its role, generation and access version. Unlike `accessKey`, which
+ * leaves the version out so an editor doesn't remount when a file comes off a record, this one moves when what she may
+ * see changes, such as a moment taken back from caregivers (#988).
+ */
+export const readAccessKey = (bootstrap?: Pick<Bootstrap, "spaces"> | null) =>
+  (bootstrap?.spaces ?? []).map((space) => `${space.id}:${space.role}:${space.generation}:${space.access_version}`).sort().join("|");
+/**
+ * Whether records read against `fresh` may still go in: the phone's spaces are as they were then, and no `/changes`
+ * pass since has seen a later access version for any of them. Otherwise the read could put back what she may no
+ * longer see, and the next pass, already at the later version, would never reset it away.
+ */
+export function readStillFits(state: Pick<DeviceState, "bootstrap" | "changes">, fresh: Pick<Bootstrap, "spaces">, key: string) {
+  return readAccessKey(state.bootstrap) === key
+    && (fresh.spaces ?? []).every((space) => (state.changes?.access?.[space.id] ?? 0) <= space.access_version);
+}
+
+/**
  * Records read before the first `/changes` were what each space allowed at the bootstrap's access version, so that's the
  * version the first pass asks from. If a parent changed what she may see in between (a moment taken back from
  * caregivers, #988), the API answers with a reset and those rows go, rather than staying from the earlier read.

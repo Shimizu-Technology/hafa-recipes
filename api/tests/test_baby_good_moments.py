@@ -335,8 +335,9 @@ async def test_a_personal_entry_is_never_shown_to_caregivers(baby_api, family):
     async with baby_api.sessions() as db:
         personal = (await db.get(BabyMembership, "owner")).personal_space_id
     own = records.headers(personal, generation=1)
-    refused = await c.post(f"{API}/records", headers=own, json=shared.payload("journal", title="Kicked", data={"moment": True, "caregivers": True}))
-    assert refused.status_code == 422 and "shared with the family" in refused.text, refused.text
+    # A save queued for the family that lands in her own space ("Keep my version as a new entry") goes in, without it.
+    kept = await c.post(f"{API}/records", headers=own, json=shared.payload("journal", title="Kicked", data={"moment": True, "caregivers": True}))
+    assert kept.status_code == 200 and "caregivers" not in kept.json()["data"], kept.text
     moment = await save(c, own, "journal", "Kicked", {"moment": True})
     edited = await c.patch(f"{API}/records/{moment['id']}", headers=own, json={"revision": 1, "data": {"moment": True, "caregivers": True}})
     assert edited.status_code == 200 and "caregivers" not in edited.json()["data"], edited.text
@@ -349,3 +350,38 @@ async def test_a_personal_entry_is_never_shown_to_caregivers(baby_api, family):
     moved = await c.post(f"{API}/records/{moment['id']}/move", headers=own, json={"space_id": str(family), "revision": 2})
     assert moved.status_code == 200, moved.text
     assert "caregivers" not in moved.json()["data"]
+
+
+async def test_a_parent_edit_without_a_photo_list_keeps_a_milestones_photos(baby_api, family, upload):  # noqa: F811
+    c, mine = baby_api.client, records.headers(family)
+    photo = await upload()
+    milestone = await save(c, mine, "milestone", "Sits up", {"milestone_id": "6m-1", "attachment_ids": [photo]})
+    # From a copy that didn't hold the list: no photo changes, whoever sends it.
+    edited = await c.patch(f"{API}/records/{milestone['id']}", headers=mine, json={"revision": 1, "title": "Sits up alone", "data": {"milestone_id": "6m-1"}})
+    assert edited.status_code == 200 and edited.json()["data"]["attachment_ids"] == [photo], edited.text
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyAttachment, photo)).state == "ready"
+    # Taking them off sends an empty list.
+    removed = await c.patch(f"{API}/records/{milestone['id']}", headers=mine, json={"revision": 2, "data": {"milestone_id": "6m-1", "attachment_ids": []}})
+    assert removed.status_code == 200 and removed.json()["data"]["attachment_ids"] == [], removed.text
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyAttachment, photo)).state == "deleted"
+
+
+async def test_a_caregivers_queued_save_with_the_whole_list_and_a_new_photo_keeps_every_photo(baby_api, family, upload):  # noqa: F811
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    parents = await upload()
+    milestone = await save(c, mine, "milestone", "Waves", {"milestone_id": "9m-2", "attachment_ids": [parents]})
+    await make_caregiver(baby_api, family)
+    generation = records.headers(family)["X-Baby-Generation"]
+    first, second = await recheck.upload(baby_api, family, "other", generation), await recheck.upload(baby_api, family, "other", generation)
+    added = await c.patch(f"{API}/records/{milestone['id']}", headers=theirs, json={"revision": 1, "data": {"milestone_id": "9m-2", "attachment_ids": [first]}})
+    assert added.status_code == 200, added.text
+    # The phone queued [P, C1] before she was made a caregiver, then a new photo C2 joined it on upload.
+    edited = await c.patch(f"{API}/records/{milestone['id']}", headers=theirs,
+                           json={"revision": 2, "data": {"milestone_id": "9m-2", "attachment_ids": [parents, first, second]}})
+    assert edited.status_code == 200, edited.text
+    assert (await c.get(f"{API}/records/{milestone['id']}", headers=mine)).json()["data"]["attachment_ids"] == [parents, first, second]
+    async with baby_api.sessions() as db:
+        assert {(await db.get(BabyAttachment, value)).state for value in (parents, first, second)} == {"ready"}
+

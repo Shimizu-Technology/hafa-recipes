@@ -577,19 +577,18 @@ describe("#988: moments and photos a caregiver holds", () => {
     expect(Object.keys(result.drafts)).toEqual([]);
     expect(result.outbox).toEqual([]);
   });
-  it("takes the parents' photos off a diaper and an unshown milestone, everywhere, by leaving the list out", () => {
+  it("takes the parents' photos off what she's shown, and leaves her drafts and queued saves as she made them", () => {
     const diaper = row("d", "diaper", { type: "wet", attachment_ids: ["parents-1"] }),
       milestone = row("m", "milestone", { attachment_ids: ["parents-2", "hers"] }),
       shown = row("s", "milestone", { attachment_ids: ["parents-3"], caregivers: true });
     const state = { ...phone(caregiving), fileUploads: { local: "hers" }, records: [diaper, milestone, shown],
       drafts: { m: { ...milestone, files: [] } }, heldDrafts: [{ id: "h", draft: { ...milestone, files: [] } }], outbox: [mutation("d", diaper)] };
     const result = sanitizeFamilyAccess(state);
-    // A shorter list would tell the API to take her own photos off; no list changes none.
     expect(result.records.map((item) => item.data.attachment_ids)).toEqual([undefined, undefined, ["parents-3"]]);
-    expect("attachment_ids" in result.drafts.m.data).toBe(false);
-    expect("attachment_ids" in result.heldDrafts![0].draft.data).toBe(false);
-    expect(result.outbox.map((m) => m.type === "save" && "attachment_ids" in m.record.data)).toEqual([false]);
-    expect(JSON.stringify(backupState(state))).not.toMatch(/parents-[12]/);
+    // A save sends its whole list, so no photo comes off by mistake; an id alone opens nothing for her.
+    expect(result.drafts.m.data.attachment_ids).toEqual(["parents-2", "hers"]);
+    expect(result.heldDrafts![0].draft.data.attachment_ids).toEqual(["parents-2", "hers"]);
+    expect(result.outbox.map((m) => m.type === "save" && m.record.data.attachment_ids)).toEqual([["parents-1"]]);
   });
   it("leaves a parent's photos alone", () => {
     const milestone = row("m", "milestone", { attachment_ids: ["parents-2"] });
@@ -604,7 +603,7 @@ describe("#988: moments and photos a caregiver holds", () => {
   });
 });
 
-describe("#988 round 4: a queued edit never takes her own photos off", () => {
+describe("#988 round 5: a queued save sends the whole list it was made with", () => {
   const caregiving = [personal, { ...family, role: "caregiver" as const }];
   const milestone = (data: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
     ({ ...record("m", "f", 2), kind: "milestone", revision: 3, data, ...extra }) as ReturnType<typeof record>;
@@ -618,26 +617,34 @@ describe("#988 round 4: a queued edit never takes her own photos off", () => {
     await api.save({ ...save.record, revision: 3 }, { generation: 2, space_id: "f" });
     return JSON.parse(sent[0]);
   }
-  it("1: a parent made a caregiver with an offline edit queued on her other phone sends no photo list", async () => {
+  it("1: made a caregiver with an offline edit queued on her other phone, the edit still sends the list it had", async () => {
     const before = { ...phone([personal, family]), records: [milestone({ attachment_ids: ["P"] })], outbox: [mutation("edit", milestone({ attachment_ids: ["P"] }, { title: "Rolls over!" }))] };
     const after = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: caregiving } }, { previous: before });
-    const body = await patchBody(after);
-    expect(body.title).toBe("Rolls over!");
-    expect("attachment_ids" in body.data).toBe(false);
+    expect((await patchBody(after)).data.attachment_ids).toEqual(["P"]);
   });
-  it("2: a reset that clears records first, so nothing yet says the photo is hers, still sends no list", async () => {
+  it("2: a reset that clears records first leaves a queued edit's list alone", async () => {
     const state = { ...phone(caregiving), fileUploads: {}, records: [], drafts: { m: { ...milestone({ attachment_ids: ["C1"] }), files: [] } },
       outbox: [mutation("edit", milestone({ attachment_ids: ["C1"] }, { title: "Edited" }))] };
     const result = sanitizeFamilyAccess(state);
-    expect("attachment_ids" in result.drafts.m.data).toBe(false);
-    expect("attachment_ids" in (await patchBody(result)).data).toBe(false);
+    expect(result.drafts.m.data.attachment_ids).toEqual(["C1"]);
+    expect((await patchBody(result)).data.attachment_ids).toEqual(["C1"]);
   });
-  it("3: a phone upgraded from build 60, with no marker on its cached milestone, sends no list, whole or partial", async () => {
-    for (const ids of [["C1"], ["C1", "C2"]]) {
-      const state = { ...phone(caregiving), fileUploads: { local: "C1" }, records: [milestone({ attachment_ids: ids })],
-        outbox: [mutation("edit", milestone({ attachment_ids: [...ids, "P"] }, { title: "Edited" }))] };
-      expect("attachment_ids" in (await patchBody(sanitizeFamilyAccess(state))).data).toBe(false);
-    }
+  it("3: a phone upgraded from build 60, with no marker, sends its queued list whole", async () => {
+    const state = { ...phone(caregiving), fileUploads: { local: "C1" }, records: [milestone({ attachment_ids: ["C1", "C2"] })],
+      outbox: [mutation("edit", milestone({ attachment_ids: ["C1", "C2", "P"] }, { title: "Edited" }))] };
+    expect((await patchBody(sanitizeFamilyAccess(state))).data.attachment_ids).toEqual(["C1", "C2", "P"]);
+  });
+  it("a new photo joins the list the save kept: [P, C1] plus F2 sends [P, C1, C2]", async () => {
+    const { withUploads } = await import("./moments");
+    const read = async () => { throw Error("not read"); };
+    expect((await withUploads({ id: "m", revision: 3, data: { attachment_ids: ["P", "C1"] } }, ["C2"], read)).attachment_ids).toEqual(["P", "C1", "C2"]);
+  });
+  it("an edit that kept no list adds new photos to the entry's list as the API has it, never in place of it", async () => {
+    const { withUploads } = await import("./moments");
+    const read = async () => ({ data: { attachment_ids: ["C1"] } });
+    expect((await withUploads({ id: "m", revision: 3, data: { milestone_id: "x" } }, ["C2"], read)).attachment_ids).toEqual(["C1", "C2"]);
+    // A new entry has nothing to read; nothing uploaded leaves the data as it was.
+    expect((await withUploads({ id: "n", data: {} }, ["C2"], read)).attachment_ids).toEqual(["C2"]);
+    expect(await withUploads({ id: "m", revision: 3, data: { milestone_id: "x" } }, [], read)).toEqual({ milestone_id: "x" });
   });
 });
-

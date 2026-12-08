@@ -389,7 +389,9 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     });
     // An import's files are the moved source's now. An id from the old space is one the new space would refuse.
     if (next.type === "import") return { ...next, files, ...(m.space_id !== moved.space_id ? { attachment_ids: isRow ? (moved.record.data?.attachment_ids ?? []) : [] } : {}) };
-    return { ...next, record: restamp(follow(next.record)), files };
+    // A personal space has no caregivers: what was shown to the family's isn't sent there (#988).
+    const record = restamp(follow(next.record)), personal = moved.space_id === state.bootstrap?.personal_space_id;
+    return { ...next, record: personal && record.data.caregivers ? { ...record, data: { ...record.data, caregivers: false } } : record, files };
   });
   return { ...state, outbox, fileUploads: outbox.some((m) => chain.has(m.id) && (m.type === "save" || m.type === "import") && m.files.length) ? fileUploads : state.fileUploads,
     drafts: from === undefined ? state.drafts : Object.fromEntries(Object.entries(state.drafts).map(([slot, draft]) => [slot, draft.id === id ? follow(draft) : draft])),

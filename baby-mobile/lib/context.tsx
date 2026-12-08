@@ -97,7 +97,8 @@ import { clearFiles, removeLocal, uploadFile } from "./files";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, changePagesPerPass, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { applyChanges, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { withUploads } from "./moments";
 import { forgetInvite } from "./family";
 import { nativePushDevice } from "./push-native";
 import { createCareWidget } from "./care-widget";
@@ -106,7 +107,7 @@ import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
 import { rememberAttachmentType } from "./concerns";
-import { accessKey, remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, rowFence, spacesLive, stuckTapMessage } from "./spaces";
+import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
 const webMemory = new Map<string, string>();
 const secret: SecretStorage =
@@ -425,12 +426,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
             () => current() && !closing.current && !deleting.current, new Date());
         return;
       }
-      const lease = api.lease(), access = accessKey(fresh);
+      const lease = api.lease(), access = readAccessKey(fresh);
       const page = await api.records({ limit: 100 });
       const recent = page.items.filter((r) => r.kind !== "routine");
       await commit(
-        // A read from before she lost access can't put rows back.
-        (s) => (accessKey(s.bootstrap) !== access ? s : {
+        // A read from before she lost access can't put rows back, nor one from before what she may see changed (#988).
+        (s) => (!readStillFits(s, fresh, access) ? s : {
           ...s,
           records: [...recent, ...s.records.filter((r) => !recent.some((f) => f.id === r.id))],
           changes: seededAccess(s.changes, fresh),
@@ -794,15 +795,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...files.map((f) => f.uploaded_id!).filter(Boolean),
             ];
             if (next.type === "save") {
-              const value = {
-                ...next.record,
-                data: {
-                  ...next.record.data,
-                  ...(attachment_ids.length
-                    ? { attachment_ids: [...new Set([...(next.record.data.attachment_ids ?? []), ...attachment_ids])] }
-                    : {}),
-                },
-              };
+              const value = { ...next.record, data: await withUploads(next.record, attachment_ids, (id) => api.record(id)) };
               if (next.sleep_end || next.held_create) {
                 // As for a delete: once the request begins the API may have it, and Undo sees this before it can take it back.
                 let taken = false;
