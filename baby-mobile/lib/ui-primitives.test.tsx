@@ -531,6 +531,30 @@ it("puts a screen's lead above its title, and never scrolls the page when someth
   later.mockRestore();
   expect(scrollTo).toHaveBeenLastCalledWith({ y: -152, animated: true });
 });
+it("says nothing new is at the top while its tab is hidden, says it once she's back, and Show honours Reduce Motion (#1009)", async () => {
+  const scrollTo = vi.fn(), listeners: Record<string, () => void> = {}, nav = { focused: false };
+  const navigation = { isFocused: () => nav.focused, addListener: (name: string, run: () => void) => { listeners[name] = run; return () => undefined; } };
+  const { NavigationContext } = await import("expo-router/react-navigation");
+  const tab = (leadKey: number) => <ToastProvider><NavigationContext.Provider value={navigation as never}><NativeHeaderContext.Provider value={true}><TabScreenContext.Provider value={true}>
+    <Screen title="Mia" lead={<Copy>Sleeping</Copy>} leadKey={leadKey}><Copy>Sunday, December 6</Copy></Screen>
+  </TabScreenContext.Provider></NativeHeaderContext.Provider></NavigationContext.Provider></ToastProvider>;
+  await act(async () => { renderer = create(tab(1), { createNodeMock: () => ({ scrollTo }) }); });
+  const words = () => renderer!.root.findAllByType("Text" as React.ElementType).map(t => String(t.props.children));
+  const scroller = renderer!.root.findByType("ScrollView" as React.ElementType);
+  act(() => scroller.props.onScrollBeginDrag({ nativeEvent: { contentOffset: { x: 0, y: -152 } } }));
+  act(() => scroller.props.onScroll({ nativeEvent: { contentOffset: { x: 0, y: 480 } } }));
+  // A partner's feed arrives while she's on another tab: every tab stays mounted, but this one keeps quiet.
+  await act(async () => renderer!.update(tab(2)));
+  expect(words()).not.toContain("New at the top of the page.");
+  nav.focused = true;
+  await act(async () => listeners.focus());
+  expect(words()).toContain("New at the top of the page.");
+  mock.reduced = true;
+  const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5000);
+  await act(async () => { renderer!.root.findAll(n => n.props.accessibilityLabel === "Show" && typeof n.props.onPress === "function")[0].props.onPress(); });
+  later.mockRestore();
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: -152, animated: false });
+});
 it("keeps toasts at the bottom edge while a screen asks for it, and above it again once that screen goes", async () => {
   function Trigger() {
     const toast = useToast();

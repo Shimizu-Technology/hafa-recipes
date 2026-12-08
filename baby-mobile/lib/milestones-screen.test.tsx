@@ -132,6 +132,22 @@ describe("checking one off", () => {
     expect(m.undone).toBe(0);
     expect(m.deleted).toEqual([{ rows: [expect.objectContaining({ id: saved().id })], label: "Milestone" }]);
   });
+  it("closes a line's choices for good when it's taken back while they're open, so checking it again opens nothing (#1009)", async () => {
+    m.rows = [saved()];
+    await mount();
+    await act(async () => row(first.text).props.onPress());
+    expect(sheet().props.visible).toBe(true);
+    // Undone on another phone, say, while the sheet is up.
+    m.rows = [];
+    await act(async () => renderer!.update(<Milestones />));
+    expect(sheet().props.visible).toBe(false);
+    // She checks it again: it saves quietly, and the old sheet doesn't come back.
+    await act(async () => row(first.text).props.onPress());
+    m.rows = [saved()];
+    await act(async () => renderer!.update(<Milestones />));
+    expect(m.logged).toHaveLength(1);
+    expect(sheet().props.visible).toBe(false);
+  });
   it("lists kept moments in Keepsakes with their dates, opening the record", async () => {
     m.rows = [saved()];
     await mount();

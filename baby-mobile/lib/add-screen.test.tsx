@@ -280,6 +280,19 @@ describe("Add", () => {
       opensUnder(shown, "Bottle", "Bottle", "Change time, Now");
     });
 
+    it("keeps a bottle's amount when a text size change moves the open panel to another row (#1009)", async () => {
+      setup([newborn]);
+      await mount();
+      await press("Bottle");
+      await press("More");
+      expect(texts()).toContain("3.5");
+      // Bigger text: Bottle is now a row of its own, under Breastfeed, and its panel follows it there as it was.
+      scope.fontScale = 2;
+      await act(async () => renderer!.update(<Add />));
+      expect(texts()).toContain("3.5");
+      const labels = tiles().map((n) => n.props.accessibilityLabel as string);
+      expect(labels.indexOf("Change time, Now")).toBe(labels.indexOf("Bottle") + 1);
+    });
     it("opens one switched off under its own group, with everything above that group where it was", async () => {
       setup([{ ...newborn, details: { tracking: { bottle: false } } }]);
       await mount();

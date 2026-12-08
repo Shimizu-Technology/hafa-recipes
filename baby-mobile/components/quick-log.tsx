@@ -476,7 +476,7 @@ export function AmountStepper({ amount, onChange, note, keep, steps, typing }: {
       {!!(shown || keep) && <View>
         {/* The longest line it can show holds the room, unseen; what it shows now sits over it. */}
         <Text key={`k:${fontScale}`} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" maxFontSizeMultiplier={0} style={{ ...typeScale.caption, textAlign: "center", opacity: 0 }}>{room}</Text>
-        {!!shown && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted, textAlign: "center", position: "absolute", top: 0, left: 0, right: 0 }}>{shown}</Text>}
+        <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted, textAlign: "center", position: "absolute", top: 0, left: 0, right: 0 }}>{shown}</Text>
       </View>}
       {typing && <KeyboardDone id={amountDone} />}
     </View>

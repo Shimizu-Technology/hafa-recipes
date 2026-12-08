@@ -62,5 +62,5 @@ fi
 
 (
   cd "$repository_root/baby-mobile"
-  npx -y -p node@22.22.2 -c 'npm test && npm run typecheck && npm run doctor && npm run audit:runtime && npm run export:all && npm run check:native-bundles'
+  npx -y -p node@22.22.2 -c 'npm run check:ui07 && npm test && npm run typecheck && npm run doctor && npm run audit:runtime && npm run export:all && npm run check:native-bundles'
 )
