@@ -8,11 +8,11 @@ import { exportFile } from "@/lib/files";
 import { installationId, nativeSharingAvailable } from "@/modules/hafa-baby-share/src";
 import { Button, Card, Choice, Copy, Field, Grouped, Loading, Notice, Row, Screen, Section, useToast } from "@/components/ui";
 import { ApiError, PhonesNotReady } from "../lib/api";
-import { looksLikeCode } from "../lib/family";
+import { familyNotice, looksLikeCode } from "../lib/family";
 import { isMoment } from "../lib/moments";
 import { takeJoinLink } from "../lib/join-link";
 import { codeFrom, forgetInvite, heldInvite, holdInvite, inviteLink, inviteMessage, whatBecomesShared, type FamilyInvite, type FamilyMember, type FamilyReadiness, type InvitePreview } from "../lib/family";
-import { babyLabel, familyOpen, familySpaces, herLog, rowFence } from "../lib/spaces";
+import { babyLabel, familyOpen, familySpaces, herLog, rowFence, startsShared } from "../lib/spaces";
 import { leftFamilyNotice } from "../lib/outbox";
 import { askForShareSession } from "@/lib/share-session-state";
 import { askToNotify } from "@/lib/reminder-permission";
@@ -41,6 +41,9 @@ function codeProblem(failure: unknown) {
 }
 /** Leaving, removing and deleting can find the family or this account isn't what the screen showed. The API doesn't say which. */
 const changedUnderneath = (failure: unknown) => failure instanceof ApiError && !failure.local && (failure.status === 404 || failure.status === 409);
+/** Making an invite sends no code, so a 422 there isn't the code's fault. */
+const inviteProblem = (failure: unknown) => failure instanceof ApiError && !failure.local && failure.status === 422
+  ? "We couldn’t make the invite. Update Håfa Baby, then try again." : codeProblem(failure);
 const familyActionProblem = (failure: unknown) => changedUnderneath(failure) ? "Something here just changed. Check the list and try again." : codeProblem(failure);
 type Role = "parent" | "caregiver";
 /** Nothing is picked for her: which access someone gets is a decision, so the invite waits until she makes it. */
@@ -129,7 +132,7 @@ function Invite({ onBack }: { onBack: () => void }) {
       void b.sync();
     } catch (failure) {
       if (failure instanceof PhonesNotReady) setReadiness(failure.readiness);
-      else setError(codeProblem(failure));
+      else setError(inviteProblem(failure));
     } finally { setBusy(false); }
   }
   if (invite) return <ShownCode invite={invite} onDone={() => { forgetInvite(); onBack(); }} />;
@@ -153,8 +156,14 @@ function Invite({ onBack }: { onBack: () => void }) {
       </Section>}
       <Section title="What stays private">
         <Copy>Your journal so far{movable.some(isMoment) ? " (apart from the moments above)" : ""}, your Ask chats{(rows ?? []).some(herLog) ? ", and your own logs like blood pressure" : ""}. Only you can see these, and only your Ask can use them.</Copy>
+        {/* A setting kept from an earlier family still holds, so this says where hers start (#1001). */}
+        <Copy kind="small" tone="muted">{`What you write after this starts ${startsShared(bootstrap) ? "shared with the family" : "as Just me"}.`}</Copy>
       </Section>
     </>}
+    {/* What she agrees to, the words a joiner is shown, and the version Create records. Always here, so nothing moves when it loads. */}
+    <Section title="Sharing in a family">
+      <Copy>{familyNotice}</Copy>
+    </Section>
     {!readiness?.ready
       ? <PhoneGate readiness={readiness} failed={failed} busy={busy || checking} onCheck={() => void check()} onConfirm={confirmPhones} />
       : !unread && <Button title="Share and get a code" size="lg" icon="people-outline" busy={busy || checking} disabled={!rows || !role} onPress={() => void create()} />}
@@ -184,7 +193,7 @@ function Join({ link, onBack }: { link: string | null; onBack: () => void }) {
   async function join() {
     setBusy(true); setError("");
     try {
-      await b.api.acceptInvite(codeFrom(code), b.state.bootstrap!.generation);
+      await b.api.acceptInvite(codeFrom(code), preview!.disclosure_version, b.state.bootstrap!.generation);
       await b.refresh();
       void b.sync();
       // A new parent is who "it's time" is for: asked here, once, with the reason. Reminders has it later.
@@ -298,7 +307,7 @@ function InFamily() {
       <Button title="Invite someone" icon="person-add-outline" busy={busy} disabled={!role} onPress={() => void run(async () => {
         if (!role) return;
         const made = await b.api.createInvite(role, false, fence); holdInvite(made, b.owner); setInvite(made); setRole(null);
-      })} />
+      }, inviteProblem)} />
       {invites.map((row) => <Button key={row.id} variant="ghost" title={`Cancel the code sent ${friendlyDay(row.expires_at, -7)}`} disabled={busy} onPress={() => void run(() => b.api.revokeInvite(family.id, row.id, fence))} />)}
     </Section>}
     {last ? <Section title="Delete this family">

@@ -42,6 +42,22 @@ describe("Baby wire boundaries", () => {
     await api.events("2026-12-01", "2026-12-31", null);
     expect(transport.mock.calls.map(([url]) => String(url).split("/baby")[1])).toEqual(["/events?from=2026-12-01&to=2026-12-31&child_id=baby", "/events?from=2026-12-01&to=2026-12-31"]);
   });
+  it("asks for this build's join notice and accepts the version the preview showed", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({})),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await api.previewInvite("hfbi_v1.code");
+    await api.acceptInvite("hfbi_v1.code", 2, 1);
+    expect(transport.mock.calls.map(([url]) => String(url).split("/baby")[1])).toEqual(["/family/invites/preview?disclosure_version=3", "/family/invites/accept"]);
+    expect(JSON.parse(String(transport.mock.calls[0][1]?.body))).toEqual({ code: "hfbi_v1.code" });
+    expect(JSON.parse(String(transport.mock.calls[1][1]?.body))).toEqual({ code: "hfbi_v1.code", disclosure_version: 2 });
+  });
+  it("says the version it shows in the query when creating, so an API from before 3 still takes the body", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({})),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await api.createInvite("parent", true, 1);
+    expect(String(transport.mock.calls[0][0]).split("/baby")[1]).toBe("/family/invites?disclosure_version=3");
+    expect(JSON.parse(String(transport.mock.calls[0][1]?.body))).toEqual({ role: "parent", publish_shared: true });
+  });
   it("sends a split as one request, with only what the new event is", async () => {
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ series: null, event: {} })),
       api = createBabyApi("https://service.example", async () => "token", () => true, transport);
