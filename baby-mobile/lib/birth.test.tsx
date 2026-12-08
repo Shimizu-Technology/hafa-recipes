@@ -5,7 +5,7 @@ import { ApiError, NotBornYet } from "./api";
 import { birthInstant, birthMeasured, birthParts, birthWrite, gramsFrom, hospitalEdit, hospitalForm, hospitalReverse, withHospital, hospitalIn, hospitalLines, hospitalRead, measuresIn, noMeasures, sameHospital, welcome } from "./birth";
 import { defaultRecipients, deliveredWords, newsAvailable, partnersFor, queueNews, readyToSend, recipientWords, sendPending, skippedWords, tellable, type FamilyNow } from "./family-news";
 import { newsAskFor } from "./news-ask";
-import { birthExtrasPending, withPendingBirths } from "./outbox";
+import { addMutation, birthExtrasPending, withPendingBirths } from "./outbox";
 import { emptyState, type Child, type DeviceState } from "./models";
 import type { FamilyMember } from "./family";
 
@@ -617,6 +617,27 @@ describe("the screen", () => {
     await save();
     expect(m.baby.state.pendingNews).toMatchObject([{ news: "birth", to: [], parents: true }]);
     expect(m.toast.mock.calls[0][0]).toBe("Welcome, Baby. Telling your partner.");
+  });
+  it("saves the birth alone: no photos ride with it, and photos of the baby added offline stay when the birth is undone (Dec 9)", async () => {
+    m.baby.api.familyMembers = vi.fn(async () => { throw new ApiError("offline", 0, true); });
+    await mount();
+    // The screen is as it was: nothing on it picks photos, and Save is still the only thing that saves.
+    expect(all("Button")).toHaveLength(0);
+    expect(all("Screen")[0].props.footer.props.title).toBe("Save");
+    await act(async () => { all("Field")[0].props.onChange("Mia"); });
+    await save();
+    expect(m.baby.state.outbox.map((change: any) => change.type)).toEqual(["child_birth"]);
+    m.baby.state.bootstrap.children = withPendingBirths(m.baby.state).bootstrap!.children;
+    // From Today's welcome, with no signal: a moment with a photo waits on this phone, like any other.
+    const photo = { id: "f1", uri: "file:///mia.jpg", name: "mia.jpg", mime_type: "image/jpeg" },
+      moment = { id: "moment", kind: "journal", title: "Journal", body: "", child_id: "c", occurred_at: "2026-12-10T02:00:00.000Z", data: { moment: true } };
+    await act(async () => { await m.baby.commit((s: DeviceState) => addMutation(s, { id: "m1", generation: 4, type: "save", record: moment, files: [photo] } as never)); });
+    await act(async () => { await m.toast.mock.calls[0][1].onPress(); });
+    // Undo takes back the birth and its news only. Her photos are kept, on a moment for the baby, still waiting to upload.
+    expect(m.baby.state.bootstrap.children[0]).toMatchObject({ name: "Baby", birth_date: null });
+    expect(m.baby.state.outbox.map((change: any) => [change.type, change.record?.id])).toEqual([["save", "moment"]]);
+    expect(m.baby.state.outbox[0].files).toEqual([photo]);
+    expect(m.baby.state.pendingNews).toHaveLength(0);
   });
   it("undoes before it's sent, leaving the profile as it was", async () => {
     await mount();
