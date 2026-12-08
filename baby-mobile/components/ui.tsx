@@ -473,7 +473,8 @@ export function Screen({
             onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)")} /> : undefined,
       }} />}
       <TopBar back={!nativeHeader && back && !close} close={!nativeHeader && close} />
-      <KeyboardAvoidingView collapsable={false} behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+      {/* Only the screen she's on makes room for the keyboard, so a page under a sheet stays put while she types in the sheet. */}
+      <KeyboardAvoidingView collapsable={false} enabled={focused} behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
         <View collapsable={false} style={{ flex: 1 }}>
         {scroll && inTabBar && <ScrollToTopOnTabPress scroller={scroller} top={restingTop} />}
         {scroll ? (
