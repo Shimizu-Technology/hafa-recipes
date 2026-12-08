@@ -4,7 +4,7 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.domains.baby.access import SpaceAccess, touch
@@ -68,7 +68,8 @@ async def prepare_move_files(db, actor, access, record_id=None):
     if record_id is not None:
         query = query.where(BabyRecord.id == record_id)
     else:
-        query = query.where(BabyRecord.space_id == access.personal_space_id, BabyRecord.kind != "journal",
+        query = query.where(BabyRecord.space_id == access.personal_space_id,
+                            or_(BabyRecord.kind != "journal", BabyRecord.data.contains({"moment": True})),
                             BabyRecord.data["just_me"].as_boolean().is_distinct_from(True),
                             ~BabyRecord.data.has_key("paste_origin"))
     rows = list(await db.scalars(query))
@@ -228,6 +229,15 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
             data["just_me"] = True
         else:
             data.pop("just_me", None)
+    if data.get("caregivers"):
+        # Shown to one space's caregivers isn't shown to another's: a personal space has none, and sharing it with a
+        # family is a new choice, not this one (#988).
+        data.pop("caregivers")
+    if row.data.get("caregivers") and source.space.kind == "family":
+        # Caregivers saw it, and its photos: their phones read the family again and drop both.
+        await db.execute(update(BabySpaceMember).where(
+            BabySpaceMember.space_id == source.id, BabySpaceMember.status == "active"
+        ).values(access_version=BabySpaceMember.access_version + 1))
     await moved_out(db, row.id, source)
     row.space_id, row.generation, row.data, row.child_id = destination.id, destination.generation, data, child_id
     row.revision, row.updated_at = row.revision + 1, now()
@@ -266,7 +276,9 @@ async def create_family(db, access):
     rows = list(await db.scalars(select(BabyRecord).where(
         BabyRecord.space_id == personal.id, BabyRecord.generation == personal.generation,
         BabyRecord.deleted_at.is_(None)).order_by(BabyRecord.id)))
-    moving = [row for row in rows if row.kind != "journal" and not stays_personal(row.data) and not her_log(row)]
+    # A moment is shared by default, so one saved before there was a family goes to it, unless she kept it to herself (#988).
+    moving = [row for row in rows if (row.kind != "journal" or row.data.get("moment") is True)
+              and not stays_personal(row.data) and not her_log(row)]
     children = list(await db.scalars(select(BabyChild).where(
         BabyChild.space_id == personal.id, BabyChild.generation == personal.generation,
         BabyChild.deleted_at.is_(None)).order_by(BabyChild.id)))

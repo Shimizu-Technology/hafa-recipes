@@ -128,7 +128,7 @@ content in telemetry. UUID IDs, ISO timestamps with offsets, bounded payloads.
   method?:armpit|rectal|oral|ear|forehead|other}`; growth `{weight?,weight_unit?:kg|lb,
   length?,length_unit?:cm|in,head?,head_unit?:cm|in,event_id?}` with at least one
   measurement, and `event_id` linking it to the well visit it was taken at (#978);
-  milestone `{milestone_id?,attachment_ids?:[]}`; custom `{label?,value?,unit?}`.
+  milestone `{milestone_id?,attachment_ids?:[],caregivers?}` (no `milestone_id` is a first the family names, such as "First bath", going by its title; #988); custom `{label?,value?,unit?}`.
   PATCH keeps the feeding and diaper additions when a client omits them; only an explicit
   null clears one, and `actions` only change through `feed-action`, `session_actions` only
   through `session-action`. Changing `side` or
@@ -138,7 +138,9 @@ content in telemetry. UUID IDs, ISO timestamps with offsets, bounded payloads.
   routine `{routine_type:checklist|schedule,
   items:[{id,label,done}],reminder_at?,timezone?,repeat?:none|daily|weekly,
   enabled?:boolean}`; journal/question `{attachment_ids?:[],
-  provenance?:caregiver_observation|clinician_instruction}`; collection
+  provenance?:caregiver_observation|clinician_instruction}`; journal also `{concern?,moment?,caregivers?}` (a
+  `moment` is a good moment, a photo and a line, and is never also a `concern`; `caregivers` is set only on a moment;
+  a question takes neither `moment` nor `caregivers`; #988); collection
   `{record_ids:[]}`. Plain body is always editable and never silently discarded.
 - Sources may carry `relevance` `{stage?:pregnancy|postpartum|baby,
   pregnancy_week_min?,pregnancy_week_max?,baby_age_min_weeks?,
@@ -216,6 +218,7 @@ Optional visit metadata is defined by `EventData` in `api/app/domains/baby/schem
 Everyone has one **personal space**. A **family space** is separate and is created the first time someone invites another person. **Private means "stored in your personal space."** There's no visibility flag to filter on.
 
 - Access has one rule: you can read a row if its `space_id` is a space you're an active member of (caregivers also get a kind filter).
+- **Moments and milestone photos (#988):** a moment (journal `moment`) starts shared with the parents, like a health concern. One saved before a family exists goes to the family when it's created, listed with saved posts and categories so she can untick it. A caregiver never sees a diaper's photos, and sees a milestone's photos, or a moment at all, only when a parent ticks "Also show to caregivers" on that entry (`data.caregivers`, off unless set). A caregiver can't change or delete a moment shown to them, and can add only their own photos to a milestone, never sees the parents' there unless shown, and can't change that choice. Changing it bumps the family's `access_version`, so a caregiver's phone reads the family again and drops what it no longer sees.
 - **Shared by default, stored in the family space when one exists:** baby profiles, care logs, contractions, kicks, events, milestones, doctor questions, lists, saved posts and categories.
 - **Personal by default:** journal entries and reviewed pregnancy-note imports (including the original note); sharing each imported item is explicit. **Always personal:** Ask chats.
 - Caregivers can see visit calendar details, but not visit notes, results, follow-up, clinic pregnancy weeks or original pasted words; the API and Ask context enforce this.
@@ -312,7 +315,7 @@ A running feed stores its actions, and everything else is derived by one pure re
 
 | Action | Effect |
 |---|---|
-| Create family (first invite) | One transaction: family space created; shared kinds and their children move from personal with `move_record()`; journals, and any row with `data.just_me`, stay. Before a first family exists the toggle isn't shown, so all saved posts and categories move unless the person unticks them on the Invite screen, which sets `data.just_me`. Credential rotates |
+| Create family (first invite) | One transaction: family space created; shared kinds and their children move from personal with `move_record()`; journals other than moments, and any row with `data.just_me`, stay. Before a first family exists the toggle isn't shown, so all saved posts, categories and moments move unless the person unticks them on the Invite screen, which sets `data.just_me`. Credential rotates |
 | Leave, or removed by a parent | Membership ends. Personal space untouched. Shared records stay, shown as logged by them. Their chats with that family in `context_space_ids` are deleted. The last parent can't leave; they choose Delete family, with export offered |
 | Delete account from any Håfa app | Personal space and chats erased. Family rows stay as "former member," via SET NULL. Last parent: family erased. Only files actually deleted are queued for cleanup |
 | Baby `DELETE /data` | Erases the caller's personal space and chats. For family data: leave, or Delete family if last parent |

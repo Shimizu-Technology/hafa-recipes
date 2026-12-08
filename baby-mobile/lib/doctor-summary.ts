@@ -12,6 +12,7 @@ import { moreKinds, trackerFor } from "./trackers";
 import { noTitle } from "./journal-title";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
 import { concernLabel, holdsPhotos, inAppWords, isConcern, photoCount, waitingFiles } from "./concerns";
+import { isMoment } from "./moments";
 
 /** A page holds a month of daily rows and still has room for the rest. */
 export const summaryMaxDays = 31;
@@ -46,7 +47,8 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "diaper" && photoCount(row, waitingFiles(queue, row)) > 0))).sort(newest),
     // What she noticed about this baby, each a line of text, found the way her journal is: by the visit, or these dates.
     concerns: all.filter((row) => isConcern(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
-    journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
+    // A good moment is the family's keepsake, never something for the doctor (#988).
+    journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && !isMoment(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
     logs: all.filter((row) => !!childId && row.child_id === childId && moreKinds.includes(row.kind) && !isNote(row) && inRange(row)).sort(newest),
     her: all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),

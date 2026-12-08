@@ -15,7 +15,8 @@ import { useBaby } from "@/lib/context";
 import { Text, View } from "react-native";
 import { Row, fonts, useColors, type IconName } from "./ui";
 import { SavedPostRow } from "./saved-post-row";
-import { concernLabel, isConcern, photoWords, waitingFiles } from "../lib/concerns";
+import { entryLabel, isConcern, photoWords, waitingFiles } from "../lib/concerns";
+import { isMoment } from "../lib/moments";
 export const kindIcon: Record<Kind, IconName> = {
   source: "bookmark-outline",
   journal: "book-outline",
@@ -36,7 +37,7 @@ export const kindIcon: Record<Kind, IconName> = {
   event: "calendar-outline",
 };
 /** Its tracker's icon. A shot has none, and keeps the medical cross. */
-export const recordIcon = (record: Pick<BabyRecord, "kind" | "data">): IconName => (record.kind === "custom" && trackerFor(record)?.icon) || (isConcern(record) ? "medical-outline" : kindIcon[record.kind]);
+export const recordIcon = (record: Pick<BabyRecord, "kind" | "data">): IconName => (record.kind === "custom" && trackerFor(record)?.icon) || (isConcern(record) ? "medical-outline" : isMoment(record) ? "sparkles-outline" : kindIcon[record.kind]);
 /** Journal entries and doctor questions lead with their date, not the same glyph on every row. Decorative: the row says the time. */
 export function DateBlock({ iso }: { iso: string }) {
   const c = useColors(), date = new Date(iso);
@@ -59,9 +60,9 @@ export function RecordRow({ record, pending = false, now }: { record: BabyRecord
     quick = tracker?.opens === "quick-log",
     label = record.title && record.title !== kindName[record.kind] ? record.title : "",
     // A shot or milestone goes by its own name, and its noon is only how the date is stored.
-    concern = isConcern(record),
-    // A concern with only a photo has no words of its own, and goes by what it is.
-    title = dated ? record.title : summary || record.data.label || (record.kind === "journal" ? journalName(record) || (concern ? concernLabel : "") : label) || kindWord(record.kind),
+    named = entryLabel(record),
+    // A concern or moment with only a photo has no words of its own, and goes by what it is.
+    title = dated ? record.title : summary || record.data.label || (record.kind === "journal" ? journalName(record) || named : label) || kindWord(record.kind),
     child = children.length > 1 ? children.find((c) => c.id === record.child_id)?.name : undefined,
     preview = record.kind === "journal" ? journalPreview(record) : "";
   if (record.kind === "event") return <Row title={record.title} icon="calendar-outline" numericDetail
@@ -71,7 +72,7 @@ export function RecordRow({ record, pending = false, now }: { record: BabyRecord
     dated ? record.data.label ?? kindWord(record.kind)
       : quick ? label
       : tracker ? (summaryHoldsTitle(record.kind, record.title, summary) || record.title === title ? "" : record.title)
-      : concern ? (title === concernLabel ? "" : concernLabel)
+      : named ? (title === named ? "" : named)
       : record.data.provenance === "clinician_instruction" ? "Clinician instruction" : preview ? "" : kindWord(record.kind),
     // Before the words she wrote, so a long entry can't push who wrote it, or how many photos it has, past the two lines.
     familyLine(record, baby.records ?? [], bootstrap, baby.owner),

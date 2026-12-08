@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type EditorDraft } from "./models";
 const scope = vi.hoisted(() => ({
   account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(),
-  sheet: vi.fn(), alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[],
+  sheet: vi.fn(), pickPhotos: vi.fn(), alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[],
 }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput", Modal: "Modal",
@@ -21,7 +21,7 @@ vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
 vi.mock("expo-router", () => ({ useLocalSearchParams: () => scope.params, Stack: { Screen: () => null }, router: { push: vi.fn(), dismissTo: scope.dismiss, back: vi.fn() } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `fixture-${++id}` }; });
 vi.mock("expo-document-picker", () => ({}));
-vi.mock("expo-image-picker", () => ({}));
+vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: (...args: unknown[]) => scope.pickPhotos(...args) }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
@@ -32,7 +32,8 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
-vi.mock("@/lib/files", () => ({ preserveFile: vi.fn(), removeLocal: vi.fn() }));
+const files = vi.hoisted(() => ({ preserveFile: vi.fn(), removeLocal: vi.fn() }));
+vi.mock("@/lib/files", () => files);
 vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
@@ -648,3 +649,155 @@ it("#977 round 2: a photo added, saved, taken off and saved again offline stays 
   // The first save still holds the photo it was given, to deliver in order.
   expect(account.state.outbox.find((m: { id: string }) => m.id === "m1").files).toEqual([photo]);
 });
+
+describe("#988: good moments and firsts", () => {
+  const family = (account: any, role = "parent") => { account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+    { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role, generation: 1 }] }; };
+  const kid = { id: "baby", name: "Mia", revision: 1, space_id: "fam" } as never;
+  const choices = (label: string) => renderer!.root.findAll((node) => String(node.type) === "Choice" && node.props.label === label);
+  const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+  const name = (text: string) => act(async () => renderer!.root.findAll((node) => String(node.type) === "Field" && node.props.label === "What was it?")[0].props.onChange(text));
+  async function stored() {
+    await act(async () => { vi.advanceTimersByTime(500); await scope.account.drain(); });
+    return scope.account.state.drafts["new:milestone"];
+  }
+  it("opens a moment asking what happened, shared with both parents, with caregivers a plain choice on the page", async () => {
+    const account = setup([], {}, [kid]);
+    family(account);
+    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    await open();
+    expect(input("What happened").props.placeholder).toBe("What happened?");
+    expect(input("What happened").props.autoFocus).toBe(true);
+    expect(texts().flat()).toContain("Shared");
+    // On the page itself, before any sheet opens, and off to start with.
+    expect(choices("Also show to caregivers")).toHaveLength(1);
+    expect(choices("Also show to caregivers")[0].props.selected).toBe(false);
+    await type("What happened", "Laughed at the dog");
+    await act(async () => choices("Also show to caregivers")[0].props.onPress());
+    expect(choices("Also show to caregivers")[0].props.selected).toBe(true);
+    await act(async () => choices("Also show to caregivers")[0].props.onPress());
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    const saved = account.state.outbox.at(-1);
+    // Taken back out loud, so an edit can't leave an earlier yes in place.
+    expect(saved.record).toMatchObject({ kind: "journal", title: "Laughed at the dog", child_id: "baby", data: { moment: true, caregivers: false } });
+    expect(saved.space_id).toBe("fam");
+  });
+  it("keeps a moment in its own draft, apart from a half-written journal entry and a concern", async () => {
+    const account = setup([], { "new:journal": { id: "half", kind: "journal", title: "", body: "Half a diary entry", child_id: null, occurred_at: "2026-11-04T09:52:00.000Z", data: {}, files: [] } }, [kid]);
+    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    await open();
+    await type("What happened", "First swim");
+    await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
+    expect(account.state.drafts["new:journal"].body).toBe("Half a diary entry");
+    expect(account.state.drafts["new:moment"]).toMatchObject({ title: "First swim", data: { moment: true } });
+    expect(account.state.drafts["new:moment"].data.concern).toBeUndefined();
+  });
+  it("asks nobody about caregivers without a family, and never calls a moment a clinician's instruction", async () => {
+    setup([], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
+    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    await open();
+    expect(choices("Also show to caregivers")).toHaveLength(0);
+    await act(async () => control("Details").props.onPress());
+    expect(choices("My clinician told me this")).toHaveLength(0);
+  });
+  it("adds a first with a name, a day and photos, and asks about caregivers beside the photos", async () => {
+    const account = setup([], {}, [kid]);
+    family(account);
+    scope.params = { kind: "milestone", child: "baby" };
+    await open();
+    const screen = renderer!.root.findAll((node) => String(node.type) === "Screen")[0];
+    expect(screen.props.title).toBe("Add a first");
+    const photos = renderer!.root.findAll((node) => String(node.type) === "Section" && node.props.title === "Photos");
+    expect(photos).toHaveLength(1);
+    expect(photos[0].findAll((node) => node.props.title === "Files")).toHaveLength(0);
+    expect(photos[0].findAll((node) => String(node.type) === "Choice" && node.props.label === "Also show to caregivers")).toHaveLength(1);
+    const day = renderer!.root.findAll((node) => String(node.type) === "DateField")[0];
+    expect(day.props.dateOnly).toBe(true);
+    await act(async () => screen.props.footer.props.onPress());
+    expect(account.state.outbox).toHaveLength(0);
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Field" && node.props.label === "What was it?")[0].props.onChange("First bath"));
+    await act(async () => day.props.onChange("2026-11-02"));
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer.props.onPress());
+    await act(async () => { await account.drain(); });
+    const saved = account.state.outbox.at(-1);
+    expect(saved.record).toMatchObject({ kind: "milestone", title: "First bath", child_id: "baby" });
+    expect(saved.record.data.milestone_id).toBeUndefined();
+    // Noon on the family's clock, so it stays on that day.
+    expect(saved.record.occurred_at).toBe("2026-11-02T02:00:00.000Z");
+    expect(saved.space_id).toBe("fam");
+  });
+  it("offers a caregiver no milestone photos and no caregiver choice", async () => {
+    const milestone = entry({ id: "m", kind: "milestone", title: "First tooth", body: "", child_id: "baby", space_id: "fam", data: {} } as Partial<BabyRecord>);
+    family(setup([milestone], {}, [kid]), "caregiver");
+    scope.params = { id: "m", kind: "milestone" };
+    await open();
+    expect(renderer!.root.findAll((node) => String(node.type) === "Section" && node.props.title === "Photos")).toHaveLength(0);
+    expect(choices("Also show to caregivers")).toHaveLength(0);
+    expect(button("Photos")).toBeUndefined();
+  });
+  it("round 2: Just me takes the caregiver choice off, since only the family's entries have caregivers", async () => {
+    const account = setup([], {}, [kid]);
+    family(account);
+    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    await open();
+    await type("What happened", "First swim");
+    await act(async () => choices("Also show to caregivers")[0].props.onPress());
+    await act(async () => control("Shared. Details").props.onPress());
+    await act(async () => choices("Just me")[0].props.onPress());
+    expect(choices("Also show to caregivers")).toHaveLength(0);
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    const saved = account.state.outbox.at(-1);
+    expect(saved.space_id).toBe("me");
+    expect(saved.record.data.caregivers).toBe(false);
+  });
+  it("round 2: a first moved to a baby who's only hers starts unshown again", async () => {
+    const account = setup([], {}, [kid, { id: "solo", name: "Ana", revision: 1, space_id: "me" } as never]);
+    family(account);
+    scope.params = { kind: "milestone", child: "baby" };
+    await open();
+    await name("First bath");
+    await act(async () => choices("Also show to caregivers")[0].props.onPress());
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Who is this for?")[0].props.onChange("solo"));
+    expect(choices("Also show to caregivers")).toHaveLength(0);
+    expect((await stored()).data.caregivers).toBe(false);
+  });
+  it("round 2: a first starts at noon today, refuses a day ahead, and says so without moving the fields (UI-07)", async () => {
+    const account = setup([], {}, [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-01-01" } as never]);
+    scope.params = { kind: "milestone", child: "baby" };
+    await open();
+    const day = renderer!.root.findAll((node) => String(node.type) === "DateField")[0];
+    await name("First tooth");
+    expect((await stored()).occurred_at).toMatch(/T02:00:00\.000Z$/);
+    await act(async () => day.props.onChange("2099-01-01"));
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer.props.onPress());
+    expect(account.state.outbox).toHaveLength(0);
+    expect(scope.toast).toHaveBeenCalledWith("Choose a day from the birth to today.");
+    expect(renderer!.root.findAll((node) => String(node.type) === "Notice")).toHaveLength(0);
+  });
+  it("round 2: refuses a photo too big to save before it waits on this phone, and lets the copy go", async () => {
+    setup([], {}, [kid]);
+    scope.params = { kind: "milestone", child: "baby" };
+    scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///big.jpg", fileName: "big.jpg", mimeType: "image/jpeg", fileSize: 9 * 1024 * 1024 }] });
+    files.preserveFile.mockResolvedValue({ id: "big", uri: "file:///kept/big.jpg", name: "big.jpg", mime_type: "image/jpeg", size: 9 * 1024 * 1024 });
+    await open();
+    await act(async () => button("Photos").props.onPress());
+    expect(files.removeLocal).toHaveBeenCalledWith(scope.account.owner, "file:///kept/big.jpg");
+    expect(renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Remove attachment")).toHaveLength(0);
+    expect(scope.toast).toHaveBeenCalledWith(expect.stringContaining("over 8 MB"));
+  });
+  it("round 3: a moment begun for a baby who's only hers goes Shared when moved to the family's baby", async () => {
+    const account = setup([], {}, [{ id: "solo", name: "Ana", revision: 1, space_id: "me" } as never, kid]);
+    family(account);
+    scope.params = { kind: "journal", moment: "1", child: "solo" };
+    await open();
+    const status = () => texts().flat().find((text) => typeof text === "string" && /Shared|Just me/.test(text));
+    expect(status()).toMatch(/Just me$/);
+    const details = renderer!.root.findAll((node) => String(node.type) === "Pressable" && String(node.props.accessibilityLabel).endsWith("Details"))[0];
+    await act(async () => details.props.onPress());
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Chips" && node.props.label === "Who is this for?")[0].props.onChange("baby"));
+    expect(status()).toMatch(/Shared$/);
+  });
+});
+

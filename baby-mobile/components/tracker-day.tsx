@@ -11,7 +11,7 @@ import { kickDetail } from "@/lib/kicks";
 import { datedOnly } from "../lib/well-visits";
 import { whoseLog } from "../lib/trackers";
 import { recordIcon } from "./record-row";
-import { concernLabel, holdsPhotos, isConcern, photoWords } from "../lib/concerns";
+import { entryLabel, holdsPhotos, photoWords } from "../lib/concerns";
 
 const letters = ["S", "M", "T", "W", "T", "F", "S"];
 /** Weeks either side of the one on screen, one swipe apart. */
@@ -72,10 +72,10 @@ export function TimelineRow({ record, rows, day, timeZone, pending, now, logged,
   waiting?: readonly Pick<LocalFile, "mime_type">[] }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), when = datedOnly(record) ? "" : timeOf(record.occurred_at, timeZone), stacked = fontScale >= 1.5,
     summary = careSummary(record.kind, record.data, record.occurred_at, now, timeZone),
-    concern = isConcern(record),
-    title = summary || (record.data.label ?? (concern ? concernLabel : kindName[record.kind])),
+    named = entryLabel(record),
+    title = summary || (record.data.label ?? (named || kindName[record.kind])),
     // What she typed and any note on it, both, so a note never hides a reading.
-    typed = summaryHoldsTitle(record.kind, record.title, summary) || record.title === title || (concern && record.title === kindName.journal) ? "" : record.title,
+    typed = summaryHoldsTitle(record.kind, record.title, summary) || record.title === title || (!!named && record.title === kindName.journal) ? "" : record.title,
     said = timelineDetail(record, { rows, day, timeZone, now }),
     photos = photoWords(record, waiting),
     // A note or question with one line has that line as its title too, and says it once. Who logged it leads, and how
@@ -93,7 +93,7 @@ export function TimelineRow({ record, rows, day, timeZone, pending, now, logged,
         <Text key={`t:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: c.text, fontVariant: ["tabular-nums"] }}>{title}</Text>
         {!!detail && <Text key={`d:${fontScale}`} numberOfLines={2} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, fontSize: 13, lineHeight: 17, color: c.muted, fontVariant: ["tabular-nums"] }}>{detail}</Text>}
       </View>
-      {/* A diaper or concern keeps this slot whether or not it has a photo, so adding one can't change how the row wraps. */}
+      {/* A diaper, concern, moment or milestone keeps this slot whether or not it has a photo, so adding one can't change how the row wraps. */}
       {holdsPhotos(record) && <View style={{ width: 16, alignItems: "center" }}>{!!photos && <Icon name="camera-outline" size={16} color={c.muted} />}</View>}
       <Icon name="chevron-forward" size={18} color={c.muted} />
     </View>

@@ -164,6 +164,12 @@ describe("gathering it with no network", () => {
     expect(found.questions.map((item) => item.id)).toEqual(["new", "old-q"]);
     expect(found.journal.map((item) => item.id)).toEqual(["in"]);
   });
+  it("#988: leaves a good moment off, in or out of the visit's dates", () => {
+    const moment = row("moment", "journal", "2026-11-03T04:00:00.000Z", "Laughed at the dog", { data: { moment: true, attachment_ids: ["p1"] } });
+    const found = localEntries({ ...emptyState(), records: [...held, moment], outbox }, "baby", "2026-11-01", "2026-11-05", "Pacific/Guam");
+    expect(found.journal.map((item) => item.id)).toEqual(["in"]);
+    expect(found.concerns).toEqual([]);
+  });
 });
 
 describe("gathering what can go on it", () => {

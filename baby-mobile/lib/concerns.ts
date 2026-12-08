@@ -1,5 +1,6 @@
 import type { BabyRecord, DeviceState, LocalFile } from "./models";
 import { inheritedFiles } from "./outbox";
+import { isMoment, momentLabel } from "./moments";
 
 /**
  * A health concern is a journal entry marked `concern` (#977): what she noticed about the baby, with photos for the doctor.
@@ -7,8 +8,10 @@ import { inheritedFiles } from "./outbox";
  */
 export const concernLabel = "Health concern";
 export const isConcern = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "journal" && row.data.concern === true;
-/** The entries a parent adds photos to for the doctor. Other rows say nothing about their files. */
-export const holdsPhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "diaper" || isConcern(row);
+/** What a concern or a moment goes by where it has no words of its own. Any other journal entry has none. */
+export const entryLabel = (row: Pick<BabyRecord, "kind" | "data">) => (isConcern(row) ? concernLabel : isMoment(row) ? momentLabel : "");
+/** The entries a parent adds photos to: for the doctor, or to keep (lib/moments.ts). Other rows say nothing about their files. */
+export const holdsPhotos = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "diaper" || row.kind === "milestone" || isConcern(row) || isMoment(row);
 
 /**
  * This phone's copies of files queued for a record and not yet on the row it has, so one waiting to upload still counts.
@@ -28,13 +31,18 @@ export function waitingFiles(state: Pick<DeviceState, "outbox" | "fileUploads"> 
 const knownTypes = new Map<string, string>();
 export const rememberAttachmentType = (id: string, mimeType: string) => void knownTypes.set(id, mimeType);
 /**
- * What an entry holds, by type where that's known. A diaper takes photos only (Edit offers no files for one). A concern's
+ * What an entry holds, by type where that's known. A diaper or milestone takes photos only (Edit offers no files for one). A concern's
  * saved items can be either: once their metadata is read they're photos or files, and until then attachments. Waiting copies are known.
  */
 export function attachmentTally(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   const ids = row.data.attachment_ids ?? [], localPhotos = waiting.filter((file) => file.mime_type.startsWith("image/")).length,
     localFiles = waiting.length - localPhotos;
   if (row.kind === "diaper") return { photos: ids.length + localPhotos, files: localFiles, attachments: 0 };
+  if (row.kind === "milestone") {
+    // The app adds only photos to a milestone, but the API takes any file, so a PDF read as one is counted as a file.
+    const files = ids.filter((id) => knownTypes.get(id)?.startsWith("image/") === false).length;
+    return { photos: ids.length - files + localPhotos, files: files + localFiles, attachments: 0 };
+  }
   const types = ids.map((id) => knownTypes.get(id)), photos = types.filter((type) => type?.startsWith("image/")).length,
     unknown = types.filter((type) => !type).length;
   return { photos: localPhotos + photos, files: localFiles + ids.length - photos - unknown, attachments: unknown };
@@ -45,7 +53,7 @@ export const photoCount = (row: Pick<BabyRecord, "kind" | "data">, waiting: read
   return photos + files + attachments;
 };
 const counted = (count: number, one: string) => (count ? `${count} ${one}${count === 1 ? "" : "s"}` : "");
-/** A diaper or concern row's quiet mark: "1 photo", "1 file", "2 photos · 1 file", or nothing. Other rows stay as they were. */
+/** A diaper, concern, moment or milestone row's quiet mark: "1 photo", "1 file", "2 photos · 1 file", or nothing. Other rows stay as they were. */
 export function photoWords(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   if (!holdsPhotos(row)) return "";
   const { photos, files, attachments } = attachmentTally(row, waiting);

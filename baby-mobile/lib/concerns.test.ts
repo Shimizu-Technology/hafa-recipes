@@ -80,3 +80,11 @@ describe("a photo's type, from the upload that just returned (#977)", () => {
     expect(photoWords(row("journal", { concern: true, attachment_ids: ["fresh-upload"] }))).toBe("1 photo");
   });
 });
+
+describe("#988: a milestone's attachments", () => {
+  it("counts a PDF the API put on it as a file once its type is known, and the rest as photos", () => {
+    rememberAttachmentType("milestone-pdf", "application/pdf");
+    rememberAttachmentType("milestone-photo", "image/jpeg");
+    expect(photoWords(row("milestone", { attachment_ids: ["milestone-pdf", "milestone-photo", "unread"] }))).toBe("2 photos · 1 file");
+  });
+});

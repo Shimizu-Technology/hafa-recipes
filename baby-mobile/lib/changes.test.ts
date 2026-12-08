@@ -365,3 +365,33 @@ describe("making a family while a pass is in flight: an answer naming an unliste
     expect(next.more).toBe(false);
   });
 });
+
+describe("#988: the first pass asks from what the first read saw", () => {
+  it("seeds each space's access version once, and keeps what a pass already recorded", async () => {
+    const { seededAccess } = await import("./changes");
+    const boot = { spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 2, access_version: 4 }] } as Pick<Bootstrap, "spaces">;
+    expect(seededAccess(undefined, boot)).toEqual({ cursor: {}, access: { p: 1, f: 4 } });
+    expect(seededAccess({ cursor: { f: 9 }, access: { f: 3 } }, boot)).toEqual({ cursor: { f: 9 }, access: { f: 3, p: 1 } });
+  });
+  it("lets a reset take back what that read held once the family's access moved on", () => {
+    const shown = { ...optimisticRecord({ id: "moment", kind: "journal", title: "Swim", body: "", child_id: null, occurred_at: "2026-11-04T00:00:00Z", data: { moment: true, caregivers: true } }), space_id: "f", generation: 2 };
+    const state = { ...emptyState(), bootstrap: { generation: 1, personal_space_id: "p", spaces: [] } as unknown as Bootstrap, records: [shown], changes: { cursor: {}, access: { f: 4 } } } as DeviceState;
+    const page = { id: "f", generation: 2, access_version: 5, cursor: 0, items: [], has_more: false, reset: true } as ChangesPage;
+    expect(applied(state, { spaces: [page], cursor: { f: 0 }, has_more: false, removed_space_ids: [] } as ChangesAnswer, () => "x").state.records).toEqual([]);
+  });
+});
+
+describe("#988 round 5: a records read lands only while what she may see is as it was", () => {
+  it("merges a normal refresh, and skips one read before an access change", async () => {
+    const { readAccessKey, readStillFits } = await import("./changes");
+    const spaces = (version: number) => [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 2, access_version: version }] as Bootstrap["spaces"];
+    const fresh = { spaces: spaces(4) }, key = readAccessKey(fresh);
+    const now = (version: number, seen?: number) => ({ bootstrap: { spaces: spaces(version) } as Bootstrap, changes: seen === undefined ? undefined : { cursor: {}, access: { f: seen } } });
+    expect(readStillFits(now(4), fresh, key)).toBe(true);
+    expect(readStillFits(now(4, 4), fresh, key)).toBe(true);
+    // A later bootstrap moved the version on while the read was out.
+    expect(readStillFits(now(5), fresh, key)).toBe(false);
+    // Or a /changes pass already saw the later version and reset the family: the late read would put the moment back.
+    expect(readStillFits(now(4, 5), fresh, key)).toBe(false);
+  });
+});

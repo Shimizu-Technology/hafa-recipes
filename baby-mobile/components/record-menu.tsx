@@ -13,6 +13,7 @@ import { CategoryPicker } from "@/components/category-picker";
 import { Button, Card, Copy, useToast } from "@/components/ui";
 import { CareActions, headerActions } from "@/components/tab-stack";
 import { ActionSheet, MenuButton, type MenuAction } from "./detail-chrome";
+import { caregiverCanWrite, familySpaces } from "../lib/spaces";
 
 /** A saved post's own link, when it's one that can be shared. */
 export function shareableLink(record: BabyRecord) {
@@ -31,7 +32,9 @@ export function recordMenuTitle(record: BabyRecord, label: string) {
 }
 
 /** What an entry's ⋯ menu offers, in order. Organizing comes first on a saved post, since that's what Saved is for. */
-export function recordMenuKeys(record: BabyRecord): ("category" | "edit" | "share" | "delete")[] {
+export function recordMenuKeys(record: BabyRecord, readOnly = false): ("category" | "edit" | "share" | "delete")[] {
+  // A moment a parent shows a caregiver is theirs to see, not to change (#988).
+  if (readOnly) return [];
   return [
     ...(record.kind === "source" && !record.cache_partial ? ["category" as const] : []),
     "edit" as const,
@@ -157,7 +160,8 @@ export function RecordMenu({ record, title, onError }: { record: BabyRecord; tit
       toast(added.length ? `Added to ${category.title}.` : `Already in ${category.title}.`);
     } catch (failure) { onError(messageFor(failure)); }
   }
-  const link = shareableLink(record);
+  const link = shareableLink(record),
+    keys = recordMenuKeys(record, familySpaces(b.state.bootstrap).some((space) => space.id === record.space_id && space.role === "caregiver") && !caregiverCanWrite(record.kind));
   const all: Record<ReturnType<typeof recordMenuKeys>[number], MenuAction> = {
     category: { title: "Add to a category", icon: "folder-outline", onPress: () => setOrganizing(true) },
     edit: { title: "Edit", icon: "pencil-outline", onPress: () => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } }) },
@@ -167,8 +171,8 @@ export function RecordMenu({ record, title, onError }: { record: BabyRecord; tit
     delete: { title: "Delete", icon: "trash-outline", destructive: true, onPress: remove },
   };
   return <>
-    <Stack.Screen options={headerActions(<CareActions action={<MenuButton label="More actions" onPress={() => setOpen(true)} />} />)} />
-    <ActionSheet visible={open} title={recordMenuTitle(record, title)} actions={recordMenuKeys(record).map((key) => all[key])} onClose={() => setOpen(false)} />
+    <Stack.Screen options={headerActions(<CareActions action={keys.length ? <MenuButton label="More actions" onPress={() => setOpen(true)} /> : undefined} />)} />
+    <ActionSheet visible={open} title={recordMenuTitle(record, title)} actions={keys.map((key) => all[key])} onClose={() => setOpen(false)} />
     {organizing && <CategoryPicker sourceIds={[record.id]} onClose={() => setOrganizing(false)} onSaved={(category, added) => void categorized(category, added)} />}
   </>;
 }

@@ -377,7 +377,7 @@ describe("what kind of event it is", () => {
     expect(herCategories(rows)).toEqual(["Work", "Car"]);
   });
   it("lists the core ones, then hers, with no Other", () => {
-    expect(categoryChoices(["Car"], {}).map((item) => item.label)).toEqual(["Doctor’s appointment", "Family", "Celebration", "Milestone", "Reminder", "Car"]);
+    expect(categoryChoices(["Car"], {}).map((item) => item.label)).toEqual(["Doctor’s appointment", "Family", "Celebration", "Big day", "Reminder", "Car"]);
   });
   it("is one choice: a core category or her own, and either can be taken back", () => {
     const family = { ...blank().data, ...chooseCategory(blank().data, "family") };

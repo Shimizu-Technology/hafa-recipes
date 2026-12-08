@@ -550,7 +550,7 @@ describe("each view has its own things, once", () => {
     expect(mock.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "baby" } });
   });
   it("after the birth, with everything off, a blank day doesn't point at buttons that aren't there", async () => {
-    const off = Object.fromEntries(["breast", "bottle", "diaper", "sleep", "growth"].map((id) => [id, false]));
+    const off = Object.fromEntries(["breast", "bottle", "diaper", "sleep", "growth", "milestone"].map((id) => [id, false]));
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-25", details: { tracking: off } }];
     await mount();
     expect(empties()[0].props.body).toContain("What shows");
@@ -587,11 +587,11 @@ it("goes straight to the day and the log once she's born, with nothing else to c
 describe("Tracker follows the trackers", () => {
   const baby = (details: object) => { mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-01", details }]; };
   const ids = (list: { id: string }[]) => list.map((tracker) => tracker.id);
-  it("by default, has the four quick logs and Growth, which is on from the birth, since the rest are in Add", async () => {
+  it("by default, has the four quick logs, Growth and Milestones, which are on from the birth, since the rest are in Add", async () => {
     baby({});
     await mount();
     expect(ids(screen().props.footer.props.tiles)).toEqual(["breast", "bottle", "diaper", "sleep"]);
-    expect(ids(mock.more.at(-1).shown)).toEqual(["growth"]);
+    expect(ids(mock.more.at(-1).shown)).toEqual(["growth", "milestone"]);
   });
   it("turning diapers off takes the button away and leaves the day's diapers on it", async () => {
     baby({ tracking: { diaper: false } });
@@ -601,7 +601,7 @@ describe("Tracker follows the trackers", () => {
     expect(titles().join(" ")).toContain("Diaper");
   });
   it("has what's pinned, whatever it is", async () => {
-    baby({ tracking: { temperature: true, kicks: true, growth: false } });
+    baby({ tracking: { temperature: true, kicks: true, growth: false, milestone: false } });
     await mount();
     expect(ids(mock.more.at(-1).shown)).toEqual(["kicks", "temperature"]);
   });

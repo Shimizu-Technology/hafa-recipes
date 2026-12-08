@@ -1,4 +1,4 @@
-import type { BabyRecord, Child, DeviceState } from "./models";
+import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { askingAgain, withoutFamily, retryVisitLinks } from "./outbox";
 import { spaceOf, spacesLive } from "./spaces";
 
@@ -31,6 +31,34 @@ export function sameChanges(a: DeviceState["changes"], b: DeviceState["changes"]
   const same = (x: Record<string, number> | undefined, y: Record<string, number> | undefined) => { const xs = Object.keys(x ?? {}), ys = Object.keys(y ?? {}); return xs.length === ys.length && xs.every((key) => x![key] === y?.[key]); };
   const list = (x: string[] | undefined) => [...(x ?? [])].sort().join("\0");
   return same(a?.cursor, b?.cursor) && same(a?.access, b?.access) && !!a?.more === !!b?.more && list(a?.moreSpaces) === list(b?.moreSpaces) && (a?.moreSpaces === undefined) === (b?.moreSpaces === undefined) && list(a?.resync) === list(b?.resync);
+}
+
+/**
+ * What a read of records depended on: each space, its role, generation and access version. Unlike `accessKey`, which
+ * leaves the version out so an editor doesn't remount when a file comes off a record, this one moves when what she may
+ * see changes, such as a moment taken back from caregivers (#988).
+ */
+export const readAccessKey = (bootstrap?: Pick<Bootstrap, "spaces"> | null) =>
+  (bootstrap?.spaces ?? []).map((space) => `${space.id}:${space.role}:${space.generation}:${space.access_version}`).sort().join("|");
+/**
+ * Whether records read against `fresh` may still go in: the phone's spaces are as they were then, and no `/changes`
+ * pass since has seen a later access version for any of them. Otherwise the read could put back what she may no
+ * longer see, and the next pass, already at the later version, would never reset it away.
+ */
+export function readStillFits(state: Pick<DeviceState, "bootstrap" | "changes">, fresh: Pick<Bootstrap, "spaces">, key: string) {
+  return readAccessKey(state.bootstrap) === key
+    && (fresh.spaces ?? []).every((space) => (state.changes?.access?.[space.id] ?? 0) <= space.access_version);
+}
+
+/**
+ * Records read before the first `/changes` were what each space allowed at the bootstrap's access version, so that's the
+ * version the first pass asks from. If a parent changed what she may see in between (a moment taken back from
+ * caregivers, #988), the API answers with a reset and those rows go, rather than staying from the earlier read.
+ */
+export function seededAccess(changes: DeviceState["changes"], bootstrap: Pick<Bootstrap, "spaces"> | undefined): DeviceState["changes"] {
+  const access = { ...changes?.access };
+  for (const space of bootstrap?.spaces ?? []) if (access[space.id] === undefined) access[space.id] = space.access_version;
+  return { ...changes, cursor: { ...changes?.cursor }, access };
 }
 const removedKept = 300;
 const removalKey = (space: string, id: string) => `${space}:${id}`;

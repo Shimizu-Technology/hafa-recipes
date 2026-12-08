@@ -604,10 +604,22 @@ class JournalData(DomainModel):
     just_me: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     # A health concern she noticed about the baby. Listed on its own in the doctor summary, as text.
     concern: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    # A good moment: a photo and a line, shared with the family. Never a concern, so worries and good moments don't mix.
+    moment: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    # A moment a parent also shows to the family's caregivers (#988). Off unless set, one entry at a time.
+    caregivers: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=20)
     provenance: Literal["caregiver_observation", "clinician_instruction"] = "caregiver_observation"
     # A question for a visit, or a note after it. Checked against the owner's events on save.
     event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def moment_apart(self):
+        if self.moment and self.concern:
+            raise ValueError("A moment can't also be a health concern")
+        if self.caregivers and not self.moment:
+            raise ValueError("Only a moment can be shown to caregivers")
+        return self
 
 
 class CollectionData(DomainModel):
@@ -979,8 +991,11 @@ class GrowthData(DomainModel):
 
 
 class MilestoneData(DomainModel):
+    # CDC's id, or none for a first the family names itself ("First bath"), which goes by its title.
     milestone_id: str | None = Field(default=None, min_length=1, max_length=80)
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    # Its photos are for the parents unless one of them also shows them to caregivers (#988).
+    caregivers: StrictBool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class CustomData(DomainModel):
@@ -1030,6 +1045,8 @@ class RecordCreate(DomainModel):
     @model_validator(mode="after")
     def validate_content(self):
         self.data = DATA_MODELS[self.kind].model_validate(self.data).model_dump(mode="json")
+        if self.kind == "question" and (self.data.get("moment") or self.data.get("caregivers")):
+            raise ValueError("A doctor question can't be a moment")
         if not self.title.strip():
             raise ValueError("Enter a title")
         if self.kind == "feeding" and self.data.get("actions"):

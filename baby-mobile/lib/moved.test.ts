@@ -590,3 +590,14 @@ describe("a moved row's waiting photo (#977)", () => {
     expect(next.outbox.every((m) => m.type !== "save" || m.files.every((file) => !file.uploaded_id))).toBe(true);
   });
 });
+
+describe("#988: an entry moved to her own space", () => {
+  it("takes the caregiver choice off a queued save sent there, and leaves it on one sent to the family", () => {
+    const milestone = (space: string) => ({ ...edit("a", 3, { space_id: family }), record: { ...write("a", "milestone", null, { caregivers: true, attachment_ids: ["P"] }), revision: 3 } }) as Mutation;
+    const toPersonal = retargeted(state({ outbox: [milestone(family)] }), milestone(family), moved({ space_id: personal, generation: 2, record: { ...row("a", 4, personal) } }), uuid);
+    const sent = toPersonal.outbox[0];
+    expect(sent.type === "save" && sent.record.data).toEqual({ caregivers: false, attachment_ids: ["P"] });
+    const toFamily = retargeted(state({ outbox: [milestone(personal)] }), milestone(personal), moved(), uuid);
+    expect(toFamily.outbox[0].type === "save" && toFamily.outbox[0].record.data.caregivers).toBe(true);
+  });
+});

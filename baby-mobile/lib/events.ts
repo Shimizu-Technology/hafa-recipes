@@ -5,7 +5,7 @@ import { addDays, clockIn, keyDate, recordDay, zonedInstant, zoneParts } from ".
 
 export const eventCategories: { value: EventCategory; label: string }[] = [
   { value: "appointment", label: "Doctor’s appointment" }, { value: "family", label: "Family" }, { value: "celebration", label: "Celebration" },
-  { value: "milestone", label: "Milestone" }, { value: "reminder", label: "Reminder" }, { value: "other", label: "Other" },
+  { value: "milestone", label: "Big day" }, { value: "reminder", label: "Reminder" }, { value: "other", label: "Other" },
 ];
 export const categoryName = (category?: EventCategory | null) => eventCategories.find((item) => item.value === category)?.label ?? "Other";
 /** What it is, in her words or ours, or nothing: most things on a calendar don't need a type. An older build that changes the category changes what shows. */

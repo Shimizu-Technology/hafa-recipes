@@ -9,6 +9,7 @@ import { Button, Copy, HeaderAction, FilterChips, Grouped, Empty, Loading, Notic
 import { HeaderSearch } from "@/components/header-search";
 import { firstWords, writtenTitle } from "../lib/journal-title";
 import { concernLabel, isConcern } from "../lib/concerns";
+import { isMoment, momentLabel } from "../lib/moments";
 import { babyLabel } from "../lib/spaces";
 import { RecordRow } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
@@ -149,8 +150,8 @@ export function JournalContent({ careHistory = false }: { careHistory?: boolean 
             words = writtenTitle(d) || firstWords(d.body);
           return <Row
             key={key}
-            title={isConcern(d) ? [concernLabel, baby && babyLabel(baby, b.state.bootstrap)].filter(Boolean).join(" · ") : words || "Continue writing"}
-            detail={isConcern(d) ? [words, "Unfinished draft"].filter(Boolean).join(" · ") : "Unfinished private draft"}
+            title={isConcern(d) ? [concernLabel, baby && babyLabel(baby, b.state.bootstrap)].filter(Boolean).join(" · ") : isMoment(d) ? momentLabel : words || "Continue writing"}
+            detail={isConcern(d) || isMoment(d) ? [words, "Unfinished draft"].filter(Boolean).join(" · ") : "Unfinished private draft"}
             icon="pencil-outline"
             onPress={() => router.push({ pathname: "/edit", params: { draft: key, kind: d.kind } })}
           />;

@@ -8,7 +8,13 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select, update
 
 from app.domains.baby.lifecycle import membership_for
-from app.domains.baby.models import BabyImport, BabyMembership, BabySpace, BabySpaceMember
+from app.domains.baby.models import (
+    BabyAttachment,
+    BabyImport,
+    BabyMembership,
+    BabySpace,
+    BabySpaceMember,
+)
 from app.domains.baby.security import get_settings
 from app.domains.baby.share_models import BabyShareCapture
 from app.models.identity import AppUser
@@ -18,8 +24,21 @@ CAREGIVER_KINDS = frozenset({
     "pumping", "medicine", "temperature", "growth", "milestone", "custom",
 })
 # A caregiver reads a diaper's log but never its photos, which can be intimate or clinical (#977), nor an event's
-# papers and photos, which are checkup summaries and vaccine cards (#987).
-CAREGIVER_PHOTO_KINDS = CAREGIVER_KINDS - {"diaper", "event"}
+# papers and photos, which are checkup summaries and vaccine cards (#987). A milestone's photos and a moment are the
+# family's, and reach a caregiver only on the entries a parent also shows them (#988).
+CAREGIVER_PHOTO_KINDS = CAREGIVER_KINDS - {"diaper", "event", "milestone"}
+HIDDEN_PHOTO_KINDS = CAREGIVER_KINDS - CAREGIVER_PHOTO_KINDS
+
+
+def shown_to_caregivers(row):
+    data = getattr(row, "data", None) or {}
+    return data.get("caregivers") is True and (row.kind == "milestone" or (row.kind == "journal" and data.get("moment") is True))
+
+
+def shown_condition(model):
+    """`shown_to_caregivers` in SQL, for the rows a caregiver may read beyond their kinds, or open the photos of."""
+    return or_(and_(model.kind == "milestone", model.data.contains({"caregivers": True})),
+               and_(model.kind == "journal", model.data.contains({"moment": True, "caregivers": True})))
 
 
 VISIT_PRIVATE_FIELDS = frozenset({"results", "result_status", "follow_up", "paste_origin", "clinician_age", "due_date_snapshot", "doctor", "provider_default", "provider_default_at"})
@@ -40,16 +59,27 @@ def caregiver_visit(row, access):
 
 
 def caregiver_hidden_photos(row, access):
-    """A caregiver's row whose photos stay the parents': a diaper, or an event's papers."""
-    return (getattr(access, "enabled", False) and getattr(row, "kind", None) in CAREGIVER_KINDS - CAREGIVER_PHOTO_KINDS
-            and access.grant(row).role == "caregiver")
+    """A caregiver's row whose photos stay the parents': a diaper, an event's papers, or a milestone not shown to them."""
+    return (getattr(access, "enabled", False) and getattr(row, "kind", None) in HIDDEN_PHOTO_KINDS
+            and not shown_to_caregivers(row) and access.grant(row).role == "caregiver")
 
 
 def visit_response(row, result, access):
     if caregiver_visit(row, access):
         result = {**result, "body": "", "data": {key: value for key, value in result["data"].items() if key not in VISIT_PRIVATE_FIELDS}}
     if caregiver_hidden_photos(row, access) and isinstance(result.get("data"), dict):
-        result = {**result, "data": {key: value for key, value in result["data"].items() if key != "attachment_ids"}}
+        # A caregiver still sees the photos they added themselves; the parents' stay theirs until shown.
+        data = {key: value for key, value in result["data"].items() if key != "attachment_ids"}
+        # Only on a milestone does a caregiver add photos, so only there are any of them hers to see.
+        own = [value for value in result["data"].get("attachment_ids") or []
+               if row.kind == "milestone" and str(value) in access.own_assets]
+        result = {**result, "data": {**data, "attachment_ids": own} if own else data}
+    if (getattr(access, "enabled", False) and getattr(row, "kind", None) in HIDDEN_PHOTO_KINDS
+            and isinstance(result.get("data"), dict) and access.grant(row).role == "caregiver"):
+        # Which of these photos are the caregiver's own uploads, so a phone that didn't upload them (her second one)
+        # knows to keep them rather than take them for parents' photos it was left holding (#988).
+        result = {**result, "own_attachment_ids": [value for value in result["data"].get("attachment_ids") or []
+                                                   if str(value) in access.own_assets]}
     return result
 
 
@@ -102,6 +132,8 @@ class BabyAccess:
     client: str | None
     member_spaces: tuple[SpaceAccess, ...] = ()
     locked_spaces: tuple[SpaceAccess, ...] = ()
+    # A caregiver's own uploads in the families they help in, which they always see on a record (#988).
+    own_assets: frozenset[str] = frozenset()
 
     @property
     def personal_space_id(self):
@@ -120,7 +152,7 @@ class BabyAccess:
         for grant in self.spaces:
             condition = and_(model.space_id == grant.id, model.generation == grant.generation)
             if grant.role == "caregiver" and hasattr(model, "kind"):
-                condition = and_(condition, model.kind.in_(CAREGIVER_PHOTO_KINDS if photos else CAREGIVER_KINDS))
+                condition = and_(condition, or_(model.kind.in_(CAREGIVER_PHOTO_KINDS if photos else CAREGIVER_KINDS), shown_condition(model)))
             if grant.role == "caregiver" and model in (BabyImport, BabyShareCapture):
                 condition = and_(condition, model.app_user_id == self.actor)
             conditions.append(condition)
@@ -131,7 +163,7 @@ class BabyAccess:
             if row.space_id == grant.id and row.generation == grant.generation:
                 if grant.role == "caregiver" and isinstance(row, (BabyImport, BabyShareCapture)) and row.app_user_id != self.actor:
                     continue
-                if not kinds or grant.role != "caregiver" or not hasattr(row, "kind") or row.kind in CAREGIVER_KINDS:
+                if not kinds or grant.role != "caregiver" or not hasattr(row, "kind") or row.kind in CAREGIVER_KINDS or shown_to_caregivers(row):
                     return grant
         raise HTTPException(404, "Item unavailable")
 
@@ -142,6 +174,9 @@ class BabyAccess:
         row = await db.scalar(query.execution_options(populate_existing=True))
         if row is None or getattr(row, "deleted_at", None) is not None:
             raise HTTPException(404, "Item unavailable")
+        if write and self.enabled and hasattr(row, "kind") and row.kind not in CAREGIVER_KINDS and self.grant(row).role == "caregiver":
+            # A moment a parent shows a caregiver is theirs to see, not to change.
+            raise HTTPException(403, "Only a parent can change this")
         if write and self.enabled and row.space_id != self.target.id:
             from fastapi.encoders import jsonable_encoder
 
@@ -150,9 +185,9 @@ class BabyAccess:
             details["record"] = jsonable_encoder({key: getattr(row, key) for key in (
                 "id", "kind", "title", "body", "child_id", "occurred_at", "data", "revision",
                 "created_at", "updated_at", "space_id", "generation", "name", "birth_date", "due_date", "details") if hasattr(row, key)})
-            if getattr(row, "kind", None) in ("event", "diaper"):
+            if getattr(row, "kind", None) == "event" or getattr(row, "kind", None) in HIDDEN_PHOTO_KINDS:
                 # The same reader's view as any other answer: a caregiver's visit without its private fields, and a
-                # caregiver's diaper without its photos.
+                # caregiver's diaper or unshown milestone without its photos.
                 details["record"] = visit_response(row, details["record"], self)
             if getattr(row, "kind", None) == "journal" and row.child_id:
                 from app.domains.baby.models import BabyChild
@@ -272,7 +307,11 @@ async def access_for(db, actor, *, client=None, space_id=None, stored_space_id=N
             raise HTTPException(409, "Baby data changed; refresh before saving")
     if write:
         db.info["baby_family_write"] = True
-    return BabyAccess(actor, member, grants, target, True, client, member_spaces, tuple(locked))
+    helping = [grant.id for grant in grants if grant.role == "caregiver"]
+    own_assets = frozenset(str(value) for value in await db.scalars(select(BabyAttachment.id).where(
+        BabyAttachment.app_user_id == actor, BabyAttachment.space_id.in_(helping),
+        BabyAttachment.state == "ready"))) if helping else frozenset()
+    return BabyAccess(actor, member, grants, target, True, client, member_spaces, tuple(locked), own_assets)
 
 
 async def touch(row, space):
