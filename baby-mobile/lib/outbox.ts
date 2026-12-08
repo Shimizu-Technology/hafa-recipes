@@ -289,9 +289,16 @@ export function retryUnavailable(state: DeviceState): DeviceState {
 }
 const privateBabyPrefix = "This baby is no longer available.";
 export const privateBabyMessage = `${privateBabyPrefix} Keep your note privately in Journal without the baby link.`;
-/** A post, event or question has no Journal copy to offer: Retry keeps it for her alone, without the baby (#1001). */
-const privateBabyWords = (kind: Kind) => kind === "journal" ? privateBabyMessage
-  : `${privateBabyPrefix} Tap Retry to keep this ${kind === "source" ? "saved post" : kind === "event" ? "event" : "question"} just for you, without the baby link.`;
+/**
+ * What each change stopped with its entry says (#1001). Only a journal entry's save has a Journal copy to offer; a post's,
+ * event's or question's save goes on by Retry, for her alone, without the baby. A delete queued after it finishes by Retry.
+ */
+const privateBabyWords = (kind: Kind, type: Mutation["type"]) => {
+  const what = kind === "source" ? "saved post" : kind === "event" ? "event" : kind === "journal" ? "entry" : "question";
+  if (type === "delete") return `${privateBabyPrefix} Tap Retry to finish deleting this ${what}.`;
+  if (type !== "save") return `${privateBabyPrefix} Tap Retry to send this change without the baby link.`;
+  return kind === "journal" ? privateBabyMessage : `${privateBabyPrefix} Tap Retry to keep this ${what} just for you, without the baby link.`;
+};
 export const visitLinkMessage = "This note can’t be attached across personal and family spaces. Save it privately in Journal, without the visit link, or discard it.";
 export const measureLinkMessage = "These measurements can’t be attached to a visit in another space. Keep them in Growth without the visit link, or discard them.";
 export const shotLinkMessage = "This shot can’t be attached to a visit in another space. Keep it in Well visits & shots without the visit link, or discard it.";
@@ -381,7 +388,7 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
   if (!isRow && change.type === "save" && (keptPrivate || visitLinked.includes(change.record.kind) && change.record.data.event_id))
     return { ...state, outbox: state.outbox.map((m): Mutation => {
       if (!chain.has(m.id)) return m;
-      const stopped = { ...m, error: change.record.data.event_id ? visitLinkWords(change.record.kind) : privateBabyWords(change.record.kind), conflict: false };
+      const stopped = { ...m, error: change.record.data.event_id ? visitLinkWords(change.record.kind) : privateBabyWords(change.record.kind, m.type), conflict: false };
       return stopped.type === "save" && !change.record.data.event_id && stopped.record.child_id === moved.record.id
         ? { ...stopped, record: { ...stopped.record, child_id: null } } : stopped;
     }) };

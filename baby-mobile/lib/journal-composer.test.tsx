@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type EditorDraft } from "./models";
 import { stampedDraft } from "./spaces";
 import { pendingRecords, privateBabyMessage } from "./outbox";
+import { sanitizeFamilyAccess } from "./family-access";
 const scope = vi.hoisted(() => ({
   account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(),
   arrive: null as null | (() => void), holdArrival: false,
@@ -572,6 +573,24 @@ describe("#996: a photo taken off a milestone edit that kept no list", () => {
     await saveNow(account);
     expect(account.state.outbox[0]).toMatchObject({ files: [], error: privateBabyMessage });
   });
+});
+it("#996: a caregiver's text-only edit of a milestone with photos from her other phone sends no photo list", async () => {
+  const caregiving = { personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] };
+  // The parents' P, her A from this phone, and her B from her other phone, which this phone doesn't know is hers yet.
+  const first = entry({ id: "m", kind: "milestone", title: "First bath", body: "", child_id: "baby", space_id: "fam", data: { attachment_ids: ["P", "A", "B"] } } as Partial<BabyRecord>);
+  const account = setup([first], {}, [{ id: "baby", name: "Mia", revision: 1, space_id: "fam", birth_date: "2026-10-01" } as never]);
+  account.state = { ...account.state, fileUploads: { local: "A" }, bootstrap: { ...account.state.bootstrap, ...caregiving } };
+  account.records = sanitizeFamilyAccess(account.state).records;
+  expect(account.records[0].data.attachment_ids).toBeUndefined();
+  scope.params = { id: "m", kind: "milestone" };
+  await open();
+  await act(async () => renderer!.root.findAll((node) => String(node.type) === "Field" && node.props.label === "What was it?")[0].props.onChange("First real bath"));
+  const footer = renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer;
+  await act(async () => footer.props.onPress());
+  await act(async () => { await account.drain(); });
+  const saved = account.state.outbox.at(-1).record;
+  expect(saved.title).toBe("First real bath");
+  expect(saved.data).not.toHaveProperty("attachment_ids");
 });
 describe("#977 round 1: a concern's draft follows its baby", () => {
   const twins = [{ id: "a", name: "Ana", revision: 1 }, { id: "b", name: "Bea", revision: 1 }];

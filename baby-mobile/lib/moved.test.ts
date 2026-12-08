@@ -25,6 +25,13 @@ describe("#989: private writing whose baby moved to the family", () => {
       const next = retargeted(state({ outbox: [save] }), save, babyMoved, uuid).outbox[0] as Extract<Mutation, { type: "save" }>;
       expect(next).toMatchObject({ space_id: personal, error: words, conflict: false, record: { child_id: null } });
     });
+  it("tells a delete queued after the stopped save that Retry finishes deleting it, not that it keeps it", () => {
+    const save = edit("e", undefined, { record: write("e", "event", "baby", {}) }),
+      remove: Mutation = { id: "gone", generation: 2, space_id: personal, type: "delete", record: { id: "e", kind: "event", revision: 1 } as never };
+    const [stopped, deleting] = retargeted(state({ outbox: [save, remove] }), save, babyMoved, uuid).outbox;
+    expect(stopped.error).toBe(retryWords("event"));
+    expect(deleting.error).toBe("This baby is no longer available. Tap Retry to finish deleting this event.");
+  });
   it("still follows a care log's baby into the family", () => {
     const save = edit("d", undefined, { record: write("d", "diaper", "baby") });
     expect(retargeted(state({ outbox: [save] }), save, babyMoved, uuid).outbox[0]).toMatchObject({ space_id: family, generation: 1 });
