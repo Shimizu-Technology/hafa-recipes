@@ -7,11 +7,11 @@ import { replaceRecord } from "./outbox";
 import { withVisitRows } from "./visits";
 
 /**
- * What a visit's screen has to hold: this visit's own questions, notes and measurements, asked for by its id so private
+ * What a visit's screen has to hold: this visit's own questions, notes, measurements and shots, asked for by its id so private
  * journal entries aren't read to find them, and with `loose`, every question, for the ones she can add.
  */
 export function visitReads(id: string, loose: boolean) {
-  const kinds: Kind[] = loose ? ["question", "journal", "growth"] : ["question"];
+  const kinds: Kind[] = loose ? ["question", "journal", "growth", "custom"] : ["question"];
   return [
     { filters: { kinds, event_id: id }, belongs: (row: BabyRecord) => row.data.event_id === id && kinds.includes(row.kind) },
     ...(loose ? [{ filters: { kind: "question" as const }, belongs: (row: BabyRecord) => row.kind === "question" }] : []),

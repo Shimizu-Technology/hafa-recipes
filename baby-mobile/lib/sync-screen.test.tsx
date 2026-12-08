@@ -471,3 +471,18 @@ describe("the all-clear", () => {
     expect(empties()).toEqual([]);
   });
 });
+
+it("keeps a shot stopped by its visit link, without the link, in one tap (#987)", async () => {
+  const { shotLinkMessage } = await import("./outbox");
+  const shot = save("shot-change", "shot", { error: shotLinkMessage });
+  (shot as any).record = { ...(shot as any).record, kind: "custom", title: "DTaP", data: { label: "Shot", event_id: "visit" } };
+  const b = setup([shot]);
+  b.commit = vi.fn(async (change: (s: DeviceState) => DeviceState) => { b.state = change(b.state); });
+  await act(async () => { renderer = create(<Sync />); });
+  expect(notices()).toContain(shotLinkMessage);
+  await act(async () => { await renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Keep without the visit link")[0].props.onPress(); });
+  expect(b.state.outbox[0]).toMatchObject({ record: { kind: "custom", data: { label: "Shot", event_id: null } } });
+  expect(b.state.outbox[0].error).toBeUndefined();
+  expect(scope.toast).toHaveBeenCalledWith("Kept in Well visits & shots, without the visit link.");
+  expect(b.sync).toHaveBeenCalled();
+});

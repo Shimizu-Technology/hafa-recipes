@@ -12,7 +12,7 @@ it("asks for one visit's records by its id, and never lists private journal entr
   const pages: Record<string, unknown>[] = [],
     read = vi.fn(async (filters: Record<string, unknown>) => { pages.push(filters); return { items: [], total: 0, has_more: false }; });
   for (const { filters } of visitReads("visit", true)) await read({ ...filters });
-  expect(pages).toEqual([{ kinds: ["question", "journal", "growth"], event_id: "visit" }, { kind: "question" }]);
+  expect(pages).toEqual([{ kinds: ["question", "journal", "growth", "custom"], event_id: "visit" }, { kind: "question" }]);
   expect(visitReads("visit", false).map((item) => item.filters)).toEqual([{ kinds: ["question"], event_id: "visit" }]);
   expect(pages.some((filters) => filters.kind === "journal" && !filters.event_id)).toBe(false);
 });
