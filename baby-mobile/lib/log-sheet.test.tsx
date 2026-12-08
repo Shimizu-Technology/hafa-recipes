@@ -7,9 +7,10 @@ import { pendingRecords } from "./outbox";
 
 const scope = vi.hoisted(() => ({ params: {} as Record<string, string | string[]>, account: null as any, toast: vi.fn(), push: vi.fn(), back: vi.fn(), replace: vi.fn(), scrollTo: vi.fn(),
   arrive: [] as (() => void)[], focus: new Set<() => void>(), keyboard: false, hidden: [] as (() => void)[], dismiss: vi.fn(), focused: null as unknown,
-  alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[], prevent: false, onPrevent: null as null | ((options: { data: { action: unknown } }) => void), dispatch: vi.fn() }));
+  alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[], prevent: false, platform: { OS: "ios" },
+  removals: [] as ((event: { defaultPrevented: boolean }) => void)[], navigation: null as any, onPrevent: null as null | ((options: { data: { action: unknown } }) => void), dispatch: vi.fn() }));
 vi.mock("react-native", () => ({
-  View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", Platform: { OS: "ios" }, Linking: { openURL: async () => undefined },
+  View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", Platform: scope.platform, Linking: { openURL: async () => undefined },
   TextInput: Object.assign(() => null, { State: { currentlyFocusedInput: () => scope.focused } }),
   Keyboard: { isVisible: () => scope.keyboard, dismiss: scope.dismiss,
     addListener: (event: string, listener: () => void) => { if (event === "keyboardDidHide") scope.hidden.push(listener); return { remove() { scope.hidden = scope.hidden.filter((one) => one !== listener); } }; } },
@@ -23,7 +24,13 @@ vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: s
   useLocalSearchParams: () => scope.params,
   // The page's focus callbacks, run when a sheet over it closes.
   useFocusEffect: (effect: () => void) => { scope.focus.add(effect); },
-  useNavigation: () => ({ dispatch: scope.dispatch, addListener: (event: string, listener: () => void) => { if (event === "transitionEnd") scope.arrive.push(listener); return () => undefined; } }) }));
+  useNavigation: () => scope.navigation }));
+// One navigation object for the sheet's route, as the real one is.
+scope.navigation = { dispatch: scope.dispatch, goBack: scope.back, canGoBack: () => true, addListener: (event: string, listener: any) => {
+  const list = event === "transitionEnd" ? scope.arrive : event === "beforeRemove" ? scope.removals : [];
+  list.push(listener);
+  return () => { const at = list.indexOf(listener); if (at >= 0) list.splice(at, 1); };
+} };
 vi.mock("expo-router/react-navigation", () => ({ usePreventRemove: (prevent: boolean, callback: typeof scope.onPrevent) => { scope.prevent = prevent; scope.onPrevent = callback; } }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
@@ -125,7 +132,7 @@ async function open(label: string) {
 beforeEach(() => {
   vi.useFakeTimers({ now });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.params = {}; scope.arrive = []; scope.focus.clear(); scope.keyboard = false; scope.hidden = []; scope.focused = null; scope.alerts = []; scope.prevent = false; scope.onPrevent = null;
+  scope.params = {}; scope.focus.clear(); scope.keyboard = false; scope.hidden = []; scope.focused = null; scope.alerts = []; scope.prevent = false; scope.onPrevent = null; scope.platform.OS = "ios"; scope.removals.length = 0; scope.arrive.length = 0;
   for (const spy of [scope.toast, scope.push, scope.back, scope.replace, scope.scrollTo, scope.dismiss, scope.dispatch]) spy.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -339,6 +346,88 @@ describe("the log sheet", () => {
       await save("Save my vitamins & medicine");
       await swipe();
       expect(scope.alerts).toHaveLength(0);
+      expect(scope.dispatch).toHaveBeenCalledWith({ type: "POP" });
+    });
+  });
+
+  describe("only ever leaving once, and only for itself", () => {
+    /** A swipe or a back from elsewhere: kept when the sheet is holding on, or else the sheet goes. */
+    const removal = async () => { await act(async () => {
+      if (scope.prevent) return scope.onPrevent!({ data: { action: { type: "POP" } } });
+      scope.removals.forEach((listener) => listener({ defaultPrevented: false }));
+    }); };
+    const closeTapped = async () => { await act(async () => all("TopBar")[0].props.onClose()); };
+
+    it("doesn't navigate for a save that finishes after she swiped it away, and still offers Undo", async () => {
+      const b = setup([expecting]);
+      let release = () => {};
+      b.queue = vi.fn((m: Mutation) => new Promise<void>((done) => { release = () => { b.state = { ...b.state, outbox: [...b.state.outbox, m] }; done(); }; }));
+      await sheet("feeling", expecting);
+      await press("Good");
+      await removal();
+      await act(async () => release());
+      expect(scope.back).not.toHaveBeenCalled();
+      expect(scope.replace).not.toHaveBeenCalled();
+      const [message, action] = scope.toast.mock.calls[0];
+      expect(message).toBe("Saved: Good");
+      await act(async () => action.onPress());
+      expect(pendingRecords(b.state)).toHaveLength(0);
+    });
+
+    it("keeps one removal while the keyboard goes: another back waits, and nothing navigates twice", async () => {
+      setup([expecting]);
+      await sheet("feeling", expecting);
+      scope.keyboard = true;
+      await closeTapped();
+      expect(scope.prevent).toBe(true);
+      await removal();
+      expect(scope.dispatch).not.toHaveBeenCalled();
+      expect(scope.back).not.toHaveBeenCalled();
+      await act(async () => { scope.keyboard = false; scope.hidden.forEach((hidden) => hidden()); });
+      expect(scope.back).toHaveBeenCalledOnce();
+      expect(scope.dispatch).not.toHaveBeenCalled();
+    });
+
+    it("doesn't navigate later for a close it began if she's already left another way", async () => {
+      setup([expecting]);
+      await sheet("feeling", expecting);
+      scope.keyboard = true;
+      await closeTapped();
+      // The system took it anyway, as a parent navigator can.
+      await act(async () => scope.removals.forEach((listener) => listener({ defaultPrevented: false })));
+      await act(async () => { scope.keyboard = false; scope.hidden.forEach((hidden) => hidden()); });
+      expect(scope.back).not.toHaveBeenCalled();
+    });
+
+    it("starts over when the same sheet is opened for another form: a close begun for the last one is dropped", async () => {
+      const b = setup([expecting]);
+      await sheet("vitamins", expecting);
+      scope.keyboard = true;
+      await closeTapped();
+      scope.params = { tracker: "my_weight", child: expecting.id };
+      await act(async () => renderer!.update(<LogSheet />));
+      await act(async () => { scope.keyboard = false; scope.hidden.forEach((hidden) => hidden()); });
+      expect(scope.back).not.toHaveBeenCalled();
+      expect(scope.prevent).toBe(false);
+      await type("Weight", "152");
+      await save("Save my weight");
+      expect(b.state.outbox.filter((m: Mutation) => m.type === "save")).toHaveLength(1);
+      expect(scope.back).toHaveBeenCalledOnce();
+    });
+
+    it("asks with the browser's confirm on the web, where an alert can't answer", async () => {
+      setup([expecting]);
+      scope.platform.OS = "web";
+      const confirm = vi.fn(() => false);
+      vi.stubGlobal("confirm", confirm);
+      await sheet("vitamins", expecting);
+      await type("What you took", "Iron");
+      await removal();
+      expect(confirm).toHaveBeenCalledWith("Discard this? What you typed here isn’t saved.");
+      expect(scope.alerts).toHaveLength(0);
+      expect(scope.dispatch).not.toHaveBeenCalled();
+      confirm.mockReturnValue(true);
+      await removal();
       expect(scope.dispatch).toHaveBeenCalledWith({ type: "POP" });
     });
   });
