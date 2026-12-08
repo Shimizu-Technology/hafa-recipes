@@ -239,9 +239,11 @@ export function Copy({
   );
 }
 /** Fixed bar above scrolling content so Back and Close never scroll away. */
-export function TopBar({ back, close, trailing }: { back: boolean; close: boolean; trailing?: React.ReactNode }) {
+export function TopBar({ back, close, trailing, onClose }: { back: boolean; close: boolean; trailing?: React.ReactNode;
+  /** In place of going back, for a sheet that has something to finish first. */
+  onClose?: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
-    leave = () => (router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)"));
+    leave = onClose ?? (() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)")));
   if (!back && !close) return null;
   return (
     <View
@@ -473,7 +475,8 @@ export function Screen({
             onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)")} /> : undefined,
       }} />}
       <TopBar back={!nativeHeader && back && !close} close={!nativeHeader && close} />
-      <KeyboardAvoidingView collapsable={false} behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+      {/* Only the screen she's on makes room for the keyboard, so a page under a sheet stays put while she types in the sheet. */}
+      <KeyboardAvoidingView collapsable={false} enabled={focused} behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
         <View collapsable={false} style={{ flex: 1 }}>
         {scroll && inTabBar && <ScrollToTopOnTabPress scroller={scroller} top={restingTop} />}
         {scroll ? (

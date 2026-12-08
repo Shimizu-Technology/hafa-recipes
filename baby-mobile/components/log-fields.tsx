@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { View, useWindowDimensions } from "react-native";
+import { useState, type RefObject } from "react";
+import { View, useWindowDimensions, type TextInput } from "react-native";
 import { methodWords } from "../lib/care-format";
 import { changeWeightUnit, type LogForm } from "../lib/more-logs";
 import { Chips, Field } from "@/components/ui";
@@ -7,7 +7,9 @@ import { Chips, Field } from "@/components/ui";
 export const sideWords = { left: "Left", right: "Right", both: "Both" } as const;
 
 /** The fields for one kind of log. It holds what she has typed; the panel and the editor each decide what to do with it. */
-export function LogFields({ id, start, autoFocus, onChange }: { id: string; start: LogForm; autoFocus?: boolean; onChange?: (form: LogForm) => void }) {
+export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: string; start: LogForm; autoFocus?: boolean;
+  /** The field that `autoFocus` would focus, for focusing it later. */
+  focusRef?: RefObject<TextInput | null>; onChange?: (form: LogForm) => void }) {
   // Follows `start` until she changes something.
   const [typed, setTyped] = useState<LogForm | null>(null), form = typed ?? start, { fontScale } = useWindowDimensions(),
     // Side by side until the text is large, then one under the other, as on the birth screen and in Settings.
@@ -22,23 +24,23 @@ export function LogFields({ id, start, autoFocus, onChange }: { id: string; star
     <Field numeric label="Minutes (optional)" value={form.minutes} onChange={(minutes) => set({ minutes })} />
   </>;
   if (id === "medicine") return <>
-    <Field label="Name" value={form.name} maxLength={120} autoFocus={autoFocus} onChange={(name) => set({ name })} />
+    <Field label="Name" value={form.name} maxLength={120} autoFocus={autoFocus} inputRef={focusRef} onChange={(name) => set({ name })} />
     <Field label="Dose (optional)" value={form.dose} maxLength={80} onChange={(dose) => set({ dose })} />
   </>;
   if (id === "temperature") return <>
-    <Field numeric label="Temperature" value={form.value} autoFocus={autoFocus} onChange={(value) => set({ value })} />
+    <Field numeric label="Temperature" value={form.value} autoFocus={autoFocus} inputRef={focusRef} onChange={(value) => set({ value })} />
     {unit(form.unit, [["f", "°F"], ["c", "°C"]], (next) => set({ unit: next as LogForm["unit"] }), "Scale")}
     {unit(form.method, [["", "Not set"], ...Object.entries(methodWords)], (method) => set({ method: method as LogForm["method"] }), "How it was taken")}
   </>;
-  if (id === "custom") return <Field label="What is it?" value={form.label} maxLength={80} autoFocus={autoFocus} onChange={(label) => set({ label })} />;
-  if (id === "feeling") return <Field label="How you’re feeling" value={form.name} maxLength={240} autoFocus={autoFocus} onChange={(name) => set({ name })} />;
-  if (id === "vitamins") return <Field label="What you took" value={form.name} maxLength={240} autoFocus={autoFocus} onChange={(name) => set({ name })} />;
+  if (id === "custom") return <Field label="What is it?" value={form.label} maxLength={80} autoFocus={autoFocus} inputRef={focusRef} onChange={(label) => set({ label })} />;
+  if (id === "feeling") return <Field label="How you’re feeling" value={form.name} maxLength={240} autoFocus={autoFocus} inputRef={focusRef} onChange={(name) => set({ name })} />;
+  if (id === "vitamins") return <Field label="What you took" value={form.name} maxLength={240} autoFocus={autoFocus} inputRef={focusRef} onChange={(name) => set({ name })} />;
   if (id === "my_weight") return <>
-    <Field numeric label="Weight" value={form.myWeight} autoFocus={autoFocus} onChange={(myWeight) => set({ myWeight })} />
+    <Field numeric label="Weight" value={form.myWeight} autoFocus={autoFocus} inputRef={focusRef} onChange={(myWeight) => set({ myWeight })} />
     {unit(form.myWeightUnit, [["lb", "lb"], ["kg", "kg"]], (next) => set({ myWeightUnit: next as LogForm["myWeightUnit"] }), "Weight unit")}
   </>;
   if (id === "blood_pressure") return <View style={{ flexDirection: "row", gap: 8 }}>
-    <View style={{ flex: 1 }}><Field numeric label="Top number" value={form.top} autoFocus={autoFocus} onChange={(top) => set({ top })} /></View>
+    <View style={{ flex: 1 }}><Field numeric label="Top number" value={form.top} autoFocus={autoFocus} inputRef={focusRef} onChange={(top) => set({ top })} /></View>
     <View style={{ flex: 1 }}><Field numeric label="Bottom number" value={form.bottom} onChange={(bottom) => set({ bottom })} /></View>
   </View>;
   return <>
