@@ -55,7 +55,9 @@ export function BabyTabBar({ state, navigation, insets }: BottomTabBarProps) {
     const stiffness = (2 * Math.PI / 0.3) ** 2;
     Animated.spring(x, { toValue: target, stiffness, damping: 2 * Math.sqrt(stiffness), mass: 1, useNativeDriver: Platform.OS !== "web" }).start();
   }, [target, slot, reduced, selectedIndex, x]);
-  if (keyboard) return null;
+  // Only for a keyboard on a tab. One in a sheet over the tabs leaves the bar alone: taking it away there resized the
+  // page under the sheet, which came back a point off once the sheet closed (#1009).
+  if (keyboard && navigation.isFocused()) return null;
   const item = (tab: TabSpec) => {
     const route = state.routes.find((r) => r.name === tab.route);
     if (!route) return null;

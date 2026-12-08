@@ -26,13 +26,14 @@ import { BabyTabBar } from "../components/tab-bar";
 
 let renderer: ReactTestRenderer | undefined;
 const routes = ["(today)", "tracker", "library", "ask"].map((name) => ({ key: `${name}-key`, name, params: undefined }));
-const navigation = { emit: vi.fn(() => ({ defaultPrevented: false })), navigate: vi.fn() };
+const tabsInFront = { value: true };
+const navigation = { emit: vi.fn(() => ({ defaultPrevented: false })), navigate: vi.fn(), isFocused: () => tabsInFront.value };
 async function mount(index = 0) {
   await act(async () => { renderer = create(<BabyTabBar state={{ index, routes } as any} navigation={navigation as any}
     insets={{ top: 0, bottom: 34, left: 0, right: 0 }} descriptors={{} as any} />); });
 }
 const targets = () => renderer!.root.findAllByType("PressTarget" as React.ElementType);
-beforeEach(() => { mock.push.mockClear(); navigation.emit.mockClear(); navigation.navigate.mockClear(); mock.reduced = false; mock.springs = []; mock.spaces = undefined; });
+beforeEach(() => { tabsInFront.value = true; mock.push.mockClear(); navigation.emit.mockClear(); navigation.navigate.mockClear(); mock.reduced = false; mock.springs = []; mock.spaces = undefined; });
 /** Lay the 5-slot row out at 400pt, so each slot is 80pt wide. */
 const layOut = () => act(() => renderer!.root.findAll((node) => String(node.type) === "View" && node.props.style?.height === 56 && !!node.props.onLayout)[0]
   .props.onLayout({ nativeEvent: { layout: { width: 400 } } }));
@@ -129,6 +130,15 @@ it("reports its height for toasts and hides while the keyboard is up", async () 
   expect(bar.props.style.paddingBottom).toBe(34);
   await act(async () => mock.keyboard.keyboardWillShow());
   expect(renderer!.toJSON()).toBeNull();
+  await act(async () => mock.keyboard.keyboardWillHide());
+  expect(targets()).toHaveLength(5);
+});
+
+it("stays for a keyboard in a sheet over the tabs, so the page under the sheet keeps its size (#1009)", async () => {
+  await mount();
+  tabsInFront.value = false;
+  await act(async () => mock.keyboard.keyboardWillShow());
+  expect(targets()).toHaveLength(5);
   await act(async () => mock.keyboard.keyboardWillHide());
   expect(targets()).toHaveLength(5);
 });

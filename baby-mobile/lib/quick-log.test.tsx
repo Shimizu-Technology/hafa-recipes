@@ -1887,4 +1887,14 @@ describe("a panel's times and notes never move what she's reaching for (UI-07, #
     await expectNothingAboveMoves(renderer!, () => target("Formula"), () => press("More", rows));
     expect(note()).toEqual([""]);
   });
+  it("in large text the unit sits under the number, so a step to a wider number can't wrap it there", async () => {
+    scope.fontScale = 2;
+    setup();
+    await mount();
+    await press("Bottle");
+    const row = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.flexWrap === "wrap" && n.findAll((m) => m.props.accessibilityLabel === "Unit").length > 0).at(-1)!;
+    expect(row().props.style.flexDirection).toBe("column");
+    await expectNothingAboveMoves(renderer!, () => target("Formula"), () => press("More"));
+    scope.fontScale = 1;
+  });
 });

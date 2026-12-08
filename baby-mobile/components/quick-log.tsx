@@ -463,7 +463,8 @@ export function AmountStepper({ amount, onChange, note, keep, steps, typing }: {
   return <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 20, backgroundColor: c.tile }}>
     {step(-1, "Less")}
     <View style={{ flex: 1, minHeight: quickTarget, alignItems: "center", justifyContent: "center", paddingVertical: 4, gap: 2 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 8 }}>
+      {/* In large text the unit goes under the number whatever its width, so a step from 3 to 3.5 can't wrap it there and push the milks down. */}
+      <View style={{ flexDirection: fontScale >= 1.5 ? "column" : "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 8 }}>
         {typing ? <TextInput key={fontScale} accessibilityLabel={`Amount in ${unitWord}`} value={text ?? String(amount.amount)} keyboardType="decimal-pad" selectTextOnFocus selectionColor={c.accentText} maxLength={8} inputAccessoryViewID={amountDone} maxFontSizeMultiplier={0}
           onChangeText={(typed) => { const number = Number(typed); setText(typed); onChange({ unit: amount.unit, amount: typed && number > 0 ? number : 0 }); }}
           style={{ minWidth: 48, minHeight: 44, textAlign: "right", fontFamily: fonts.semibold, fontSize: 20, lineHeight: 25, color: c.text, fontVariant: ["tabular-nums"] }} />
