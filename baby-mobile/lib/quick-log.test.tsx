@@ -411,7 +411,7 @@ it("lower-cases yesterday mid-sentence on an overdue feed", async () => {
   await refresh();
   expect(texts().some((t) => /^Left · started yesterday /.test(t))).toBe(true);
 });
-it("shows the running side on the hero while feeding, and no next side until nothing is running", async () => {
+it("shows the running side on the hero while feeding, and keeps the next side's room hidden until nothing is running", async () => {
   const b = setup();
   await mount();
   await press("Breastfeed");
@@ -419,9 +419,12 @@ it("shows the running side on the hero while feeding, and no next side until not
   const running = runningFeed(pendingRecords(b.state), "baby", new Date())!;
   await act(async () => renderer!.update(<CareGlance child={child} rows={pendingRecords(b.state)} now={new Date()} running={running} />));
   expect(texts()).toEqual(expect.arrayContaining(["Feeding now", "Left"]));
-  expect(texts()).not.toContain("Next side");
+  // Its room is kept, unseen and unread, so starting or ending a feed never changes the card's height (UI-07).
+  const column = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.borderLeftWidth === 1)[0];
+  expect(column().props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants", style: expect.objectContaining({ opacity: 0 }) });
   await act(async () => renderer!.update(<CareGlance child={child} rows={pendingRecords(b.state)} now={new Date()} />));
   expect(texts()).toEqual(expect.arrayContaining(["Next side", "Right"]));
+  expect(column().props).toMatchObject({ accessibilityElementsHidden: false, style: expect.objectContaining({ opacity: 1 }) });
 });
 it("opens the breastfeed the card names when a newer bottle top-up came after it", async () => {
   setup();

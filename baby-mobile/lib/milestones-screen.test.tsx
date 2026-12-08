@@ -5,7 +5,9 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import type { BabyRecord, Child } from "./models";
 
 const m = vi.hoisted(() => ({ rows: [] as unknown[], child: {} as unknown, logged: [] as { record: { kind: string; title: string; child_id: string; data: { milestone_id: string } } }[], undone: 0, amended: 0, deleted: [] as { rows: { id: string }[]; label: string }[], toast: vi.fn(), push: vi.fn(), spaces: undefined as unknown }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
+vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Modal: "Modal", Platform: { OS: "ios" }, Linking: { openURL: vi.fn(async () => undefined) }, useColorScheme: () => "light", useWindowDimensions: () => ({ fontScale: 1 }) }));
+vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
+vi.mock("@/components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { children: [m.child], profile: { timezone: "Pacific/Guam" }, spaces: m.spaces }, selectedChild: null } }) }));
@@ -25,7 +27,6 @@ vi.mock("@/components/ui", () => ({
   radii: {}, tap: () => undefined, useColors: () => ({}), useToast: () => m.toast,
 }));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
-vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: ({ children, title }: { children: React.ReactNode; title: string }) => React.createElement("Disclosure", { title }, children) }));
 vi.mock("@/components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date("2027-03-10T02:00:00Z") }));
@@ -38,6 +39,11 @@ let renderer: ReactTestRenderer | undefined;
 const mount = () => act(async () => { renderer = create(<Milestones />); });
 const words = () => JSON.stringify(renderer!.toJSON());
 const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === title)!;
+const sheet = () => renderer!.root.findAll((n) => String(n.type) === "ActionSheet")[0];
+const action = (title: string) => sheet().props.actions.find((one: { title: string }) => one.title === title);
+/** Everything drawn, in order, with what it says: to show nothing before a tapped row changed. */
+const drawn = () => renderer!.root.findAll((n) => typeof n.type === "string" && !["ActionSheet", "DateTimePicker", "Modal"].includes(String(n.type)))
+  .map((n) => [n.type, n.props.accessibilityLabel ?? n.props.title, typeof n.props.children === "string" ? n.props.children : undefined]);
 const row = (label: string) => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => n.props.accessibilityLabel === label)!;
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.child = born; m.logged = []; m.undone = 0; m.amended = 0; m.deleted = []; m.toast.mockClear(); m.push.mockClear(); m.spaces = undefined; });
@@ -81,23 +87,48 @@ describe("checking one off", () => {
     await act(async () => action.onPress());
     expect(m.undone).toBe(1);
   });
-  it("reads as checked to VoiceOver with its date, and tapping shows the date to change or take back", async () => {
+  it("saves quietly in place: the date line was kept, nothing above or below the row moves, and nothing opens (UI-07)", async () => {
+    await mount();
+    const second = milestones.ages[0].domains[0].items[1], before = drawn(), at = before.findIndex((one) => one[1] === first.text);
+    // Unchecked, the row already holds an empty date line.
+    expect(row(first.text).findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toEqual([first.text, " "]);
+    await act(async () => row(first.text).props.onPress());
+    m.rows = [saved()];
+    await act(async () => renderer!.update(<Milestones />));
+    const after = drawn();
+    // Everything before the tapped row is as it was, and so is the number of things after it: the next row is where it was.
+    expect(after.slice(0, at)).toEqual(before.slice(0, at));
+    expect(after).toHaveLength(before.length);
+    expect(after.findIndex((one) => one[1] === second.text)).toBe(before.findIndex((one) => one[1] === second.text));
+    expect(row(first.text).findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toEqual([first.text, "February 20, 2027"]);
+    expect(sheet().props.visible).toBe(false);
+    expect(renderer!.root.findAll((n) => ["DateTimePicker", "Modal", "Button"].includes(String(n.type)) && n.props.title !== "Add a first")).toEqual([]);
+  });
+  it("reads as checked to VoiceOver with its date, and a second tap opens its choices over the page", async () => {
     m.rows = [saved()];
     await mount();
-    const target = row(first.text);
+    const target = row(first.text), before = drawn();
     expect(target.props.accessibilityRole).toBe("checkbox");
     expect(target.props.accessibilityState).toEqual({ checked: true });
     expect(target.props.accessibilityValue.text).toContain("2027");
     await act(async () => target.props.onPress());
     expect(m.logged).toHaveLength(0);
-    const field = renderer!.root.findAll((n) => String(n.type) === "DateField")[0];
-    await act(async () => field.props.onChange("2027-02-25"));
+    // In a sheet: the page under it is drawn exactly as before.
+    expect(drawn()).toEqual(before);
+    expect(sheet().props).toMatchObject({ visible: true, title: first.text, message: "February 20, 2027" });
+    expect(sheet().props.actions.map((one: { title: string }) => one.title)).toEqual(["Change the date", "Add a photo", "Take this back"]);
+    await act(async () => action("Change the date").onPress());
+    const picker = () => renderer!.root.findAll((n) => String(n.type) === "DateTimePicker")[0];
+    expect(picker().props.minimumDate).toEqual(new Date(2027, 0, 20));
+    await act(async () => picker().props.onChange({ type: "set" }, new Date(2027, 1, 25)));
+    const use = renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Use this date")!;
+    await act(async () => use.props.onPress());
     expect(m.amended).toBe(1);
-    await act(async () => field.props.onChange("2027-01-01"));
-    expect(m.amended).toBe(1);
-    expect(m.toast).toHaveBeenCalled();
-    await act(async () => button("Take this back").props.onPress());
+    expect(renderer!.root.findAll((n) => String(n.type) === "DateTimePicker")).toEqual([]);
+    expect(drawn()).toEqual(before);
+    await act(async () => action("Take this back").onPress());
     // Taken back like any deleted log: held, with Undo, rather than gone at once.
+    expect(action("Take this back").destructive).toBe(true);
     expect(m.undone).toBe(0);
     expect(m.deleted).toEqual([{ rows: [expect.objectContaining({ id: saved().id })], label: "Milestone" }]);
   });
@@ -124,14 +155,13 @@ describe("photos and firsts (#988)", () => {
     await act(async () => views.props.onChange("kept"));
     expect(button("Add a first")).toBeTruthy();
   });
-  it("offers a photo on a checked line, between its date and Take this back, and counts what it holds", async () => {
+  it("offers a photo in a checked line's choices, between its date and Take this back, and counts what it holds", async () => {
     m.rows = [{ ...saved(), data: { milestone_id: first.id, attachment_ids: ["p1"] } }];
     await mount();
     expect(words()).toContain("1 photo");
     await act(async () => row(first.text).props.onPress());
-    const titles = renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title);
-    expect(titles.slice(titles.indexOf("Add or remove photos"))).toEqual(["Add or remove photos", "Take this back"]);
-    await act(async () => button("Add or remove photos").props.onPress());
+    expect(sheet().props.actions.map((one: { title: string }) => one.title)).toEqual(["Change the date", "Add or remove photos", "Take this back"]);
+    await act(async () => action("Add or remove photos").onPress());
     expect(m.push).toHaveBeenCalledWith({ pathname: "/edit", params: { id: "m1", kind: "milestone" } });
   });
   it("offers a caregiver no photo, as the API would refuse one", async () => {
@@ -139,7 +169,7 @@ describe("photos and firsts (#988)", () => {
     m.spaces = [{ id: "fam", kind: "family", role: "caregiver", generation: 1 }];
     await mount();
     await act(async () => row(first.text).props.onPress());
-    expect(renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).not.toContain("Add a photo");
+    expect(sheet().props.actions.map((one: { title: string }) => one.title)).not.toContain("Add a photo");
   });
   it("keeps her own firsts with the checked ones, newest first, with their photos", async () => {
     m.rows = [saved(), custom()];

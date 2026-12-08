@@ -77,12 +77,15 @@ it("adds a visit to the calendar in one tap, and then says it's there", async ()
   await act(async () => renderer?.unmount());
   await mount();
   expect(devButton()).toBeUndefined();
-  expect(words()).toContain("On your calendar");
+  // In the button's own place, at its height, so adding one never pulls the visits under it up (UI-07).
+  expect(button("On your calendar").props).toMatchObject({ disabled: true, secondary: true });
 });
 
 it("records a shot as a custom entry labelled Shot, with its name, date and note", async () => {
   await mount();
   await act(async () => button("Record a shot").props.onPress());
+  // Opening the form doesn't raise the keyboard on the same tap.
+  expect(field("Which shot").props.autoFocus).toBeUndefined();
   await act(async () => button("Save shot").props.onPress());
   expect(m.logged).toHaveLength(0);
   expect(m.toast).toHaveBeenCalledWith("Add the shot’s name.");

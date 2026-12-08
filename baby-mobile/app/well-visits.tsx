@@ -71,7 +71,8 @@ export default function WellVisits() {
     <Copy kind="label">{visit.title}</Copy>
     <Copy numeric kind="small" tone="muted">{visit.id === "3-5-days" ? "3 to 5 days after birth. Ask your baby’s doctor for the date." : `Around ${dayName(visitDay)}`}</Copy>
     {visit.id === "3-5-days" ? <Copy kind="small">Add the appointment your doctor gives you in Calendar.</Copy> : visitOnCalendar(pendingRecords(b.state), visit, childId)
-      ? <Copy kind="small" tone="muted">On your calendar</Copy>
+      // A button's height either way, so adding one never pulls the visits under it up.
+      ? <Button secondary disabled icon="checkmark" title="On your calendar" onPress={() => undefined} />
       : <Button secondary title="Add to calendar" onPress={() => void addVisit(visit, visitDay)} />}
   </View>;
   return <Screen title="Well visits & shots" subtitle={child?.name} back>
@@ -94,7 +95,7 @@ export default function WellVisits() {
       <Section title="Shots">
         {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
         {adding ? <Card style={{ gap: 12 }}>
-          <Field label="Which shot" value={name} onChange={setName} maxLength={120} autoFocus />
+          <Field label="Which shot" value={name} onChange={setName} maxLength={120} />
           <DateField dateOnly label="Date" value={day} onChange={setDay} />
           <Field label="Note (optional)" value={note} onChange={setNote} multiline />
           <Button title="Save shot" onPress={() => void saveShot()} />
