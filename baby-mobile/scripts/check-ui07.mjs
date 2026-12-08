@@ -38,7 +38,7 @@ function focusing(text) {
   }).length;
 }
 const checks = [
-  { kind: "scroll", count: matches(/\.\s*scrollTo(?:End)?\s*\(/g), where: () => true,
+  { kind: "scroll", count: matches(/\.\s*scrollTo(?:End)?\s*(?:\?\.\s*)?\(/g), where: () => true,
     fix: "Don't move the page for her: open it in a sheet, below what she tapped, or show a toast." },
   { kind: "autoFocus", count: focusing, where: (path) => path.startsWith("components/"),
     fix: "A field inside a component mustn't raise the keyboard by itself; focus it in a sheet or its own route." },

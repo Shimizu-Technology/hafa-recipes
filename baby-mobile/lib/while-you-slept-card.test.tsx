@@ -206,6 +206,10 @@ describe("only a look she has seen is saved (#1009)", () => {
     await show([...rows, log("b", "them", at("11:00"))], [answer(2, at("12:00")), answer(2, at("12:00"))]);
     expect(lines()).toEqual(["Kami: 2 feeds"]);
     expect(b.state.todaySeen.baby).toBe(since);
+    // Scrolled past, with its heading under the top bar: still not seen.
+    scope.top = -80;
+    await act(async () => { vi.advanceTimersByTime(700); });
+    expect(b.state.todaySeen.baby).toBe(since);
     scope.top = 420;
     await act(async () => { vi.advanceTimersByTime(700); });
     expect(b.state.todaySeen.baby).toBe(end(at("12:00")));

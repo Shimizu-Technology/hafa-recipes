@@ -13,6 +13,9 @@ describe("the UI-07 guard", () => {
     expect(check([{ path: "app/new.tsx", text: "useEffect(() => { scroller.current?.scrollTo({ y: 0 }); }, [error]);" }])).toEqual([
       expect.stringContaining("app/new.tsx: 1 scroll where 0 are allowed")]);
     expect(check([{ path: "components/list.tsx", text: "onContentSizeChange={() => list.current?.scrollToEnd()}" }])).toHaveLength(1);
+    // An optional call is still a call.
+    expect(check([{ path: "app/new.tsx", text: "ref.current?.scrollTo?.({ y: 0 }); list.current?.scrollToEnd?.();" }])).toEqual([
+      expect.stringContaining("app/new.tsx: 2 scroll where 0 are allowed")]);
     expect(check([{ path: "app/child.tsx", text: "a.scrollToEnd(); b.scrollTo({ y: 0 });" }], allowed)).toEqual([
       expect.stringContaining("app/child.tsx: 2 scroll where 1 is allowed")]);
   });

@@ -72,8 +72,8 @@ function useOnScreen(view: RefObject<View | null>, waiting: object | null, onSee
     if (!waiting) return;
     let done = false;
     const check = () => view.current?.measureInWindow((_x, y, _width, height) => {
-      // Clear of the bars at the top and bottom of the screen by about a line.
-      if (done || !(height > 0 && y + Math.min(height, 72) <= Dimensions.get("window").height - 100 && y + height >= 100)) return;
+      // Its heading is clear of the bars at the top and bottom of the screen by about a line.
+      if (done || !(height > 0 && y >= 100 && y + Math.min(height, 72) <= Dimensions.get("window").height - 100)) return;
       done = true;
       clearInterval(timer);
       report.current();
