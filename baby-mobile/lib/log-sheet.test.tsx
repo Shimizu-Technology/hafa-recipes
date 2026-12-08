@@ -392,6 +392,15 @@ describe("the log sheet", () => {
     expect(field("Weight")).toBe(weight);
   });
 
+  it("slides up to full height in one motion, so focus after it arrives has nothing left to raise (Leon, Dec 9)", async () => {
+    const { readFileSync } = await import("node:fs"), layout = readFileSync(new URL("../app/_layout.tsx", import.meta.url), "utf8");
+    const options = layout.match(/name="log\/\[tracker\]" options=\{\{([^}]*)\}\}/)?.[1] ?? "";
+    expect(options).toContain('presentation: "formSheet"');
+    // One detent: no half-height stop that the keyboard then jumps up from. The grabber stays, for a swipe down.
+    expect(options).toContain("sheetAllowedDetents: [1]");
+    expect(options).toContain("sheetGrabberVisible: true");
+  });
+
   it("focuses anyway if the sheet never says it arrived", async () => {
     setup([expecting]);
     await sheet("vitamins", expecting);

@@ -528,10 +528,13 @@ export function createBabyApi(
     confirmPhones: (installation_id?: string) => request<unknown>("/family/phones/confirm", "POST", installation_id ? { installation_id } : {}),
     /** The first one creates the family, and only with `publish` set: she's seen what becomes shared. */
     createInvite: (role: "parent" | "caregiver", publish: boolean, g: Fence) =>
-      request<FamilyInvite>("/family/invites", "POST", { role, publish_shared: publish, disclosure_version: disclosureVersion }, g),
-    previewInvite: (code: string) => request<InvitePreview>("/family/invites/preview", "POST", { code }),
-    acceptInvite: (code: string, g: Fence) =>
-      request<{ space_id: string; generation: number; role: string; access_version: number }>("/family/invites/accept", "POST", { code, disclosure_version: disclosureVersion }, g),
+      // The version rides in the query: an API from before 3 refuses a 3 in the body, and ignores the query.
+      request<FamilyInvite>("/family/invites?" + query({ disclosure_version: disclosureVersion }), "POST", { role, publish_shared: publish }, g),
+    /** Asks for this build's words; an API from before version 3 ignores the query and sends 2's. */
+    previewInvite: (code: string) => request<InvitePreview>("/family/invites/preview?" + query({ disclosure_version: disclosureVersion }), "POST", { code }),
+    /** Answers with the version the preview showed, so an older API that sent 2's words still takes it. */
+    acceptInvite: (code: string, version: number, g: Fence) =>
+      request<{ space_id: string; generation: number; role: string; access_version: number }>("/family/invites/accept", "POST", { code, disclosure_version: version }, g),
     familyMembers: (space: string) => request<{ items: FamilyMember[] }>(`/family/${encodeURIComponent(space)}/members`),
     familyInvites: (space: string) => request<{ items: FamilyInvite[] }>(`/family/${encodeURIComponent(space)}/invites`),
     revokeInvite: (space: string, id: string, g: Fence) => request<unknown>(`/family/${encodeURIComponent(space)}/invites/${encodeURIComponent(id)}`, "DELETE", undefined, g),
