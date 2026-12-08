@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { View } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
@@ -70,11 +71,13 @@ export default function BirthRecord() {
     {/* The papers first: what she came to add, and saved as soon as each is added, not by this screen's Save. */}
     {!looked && !records.length ? <Loading label="Looking for papers already saved…" /> : (records.length ? records : [newBirthRecord(child, fresh, bootstrap.profile.timezone)]).map((record) => <VisitPapers key={record.id} event={record} on="birth" />)}
     {/* The baby's photos stay moments, shared as each one says; this only lists the birth day's and adds one there. */}
-    <Copy kind="heading">{`Photos of ${babyName}`}</Copy>
-    <Copy kind="small" tone="muted">{family ? "Kept as moments on the birth day. Shared with your family; caregivers see them only if you choose." : "Kept as moments on the birth day."}</Copy>
-    {!!moments.length && <Grouped>{moments.map((row) => <RecordRow key={row.id} record={row} />)}</Grouped>}
-    <Button secondary icon="camera-outline" title={`Add photos of ${babyName}`}
-      onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "1", born: "1", child: child.id } })} />
+    <View style={{ gap: 10 }}>
+      <Copy kind="heading">{`Photos of ${babyName}`}</Copy>
+      <Copy kind="small" tone="muted">{family ? "Kept as moments on the birth day. Shared with your family; caregivers see them only if you choose." : "Kept as moments on the birth day."}</Copy>
+      {!!moments.length && <Grouped>{moments.map((row) => <RecordRow key={row.id} record={row} />)}</Grouped>}
+      <Button secondary size="lg" icon="camera-outline" title={`Add photos of ${babyName}`}
+        onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "1", born: "1", child: child.id } })} />
+    </View>
     <Copy kind="heading">What the papers say</Copy>
     <HospitalFields form={form} unit={unit} onChange={(change) => setForm((current) => ({ ...current, ...change }))} />
   </Screen>;
