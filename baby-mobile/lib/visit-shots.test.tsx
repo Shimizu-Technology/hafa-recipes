@@ -109,3 +109,27 @@ it("keeps a name typed while the last shot was saving", async () => {
   expect(m.logged.map((r) => r.title)).toEqual(["DTaP"]);
   expect(all("Field")[0].props.value).toBe("Hib");
 });
+
+it("on a repeating visit, shows only the shots given on this date (#995)", async () => {
+  const weekly = { ...event, data: { ...event.data, recurrence: { frequency: "weekly" } } } as BabyRecord;
+  setup([shot("first", "Hep B", { label: "Shot", event_id: "visit" }), { ...shot("next", "Flu", { label: "Shot", event_id: "visit" }), occurred_at: "2026-12-08T02:00:00Z" }]);
+  await mount("2026-12-01T00:00:00Z", weekly);
+  expect(all("Row").map((n) => n.props.title)).toEqual(["Hep B"]);
+  await act(async () => renderer!.unmount());
+  await mount("2026-12-08T00:00:00Z", { ...weekly, occurred_at: "2026-12-08T00:00:00Z" });
+  expect(all("Row").map((n) => n.props.title)).toEqual(["Flu"]);
+  // A visit that doesn't repeat shows every shot linked to it.
+  await act(async () => renderer!.unmount());
+  await mount();
+  expect(all("Row").map((n) => n.props.title)).toEqual(["Hep B", "Flu"]);
+});
+it("with nothing to add, shows the shots already given and no way to add one (#995)", async () => {
+  setup([shot("given", "Hep B", { label: "Shot", event_id: "visit" })]);
+  await act(async () => { renderer = create(<VisitShots visit={event} event={event} at={event.occurred_at} adding={false} />); });
+  expect(all("Row").map((n) => n.props.title)).toEqual(["Hep B"]);
+  expect(all("Field")).toHaveLength(0);
+  await act(async () => renderer!.unmount());
+  setup([]);
+  await act(async () => { renderer = create(<VisitShots visit={event} event={event} at={event.occurred_at} adding={false} />); });
+  expect(renderer!.toJSON()).toBeNull();
+});

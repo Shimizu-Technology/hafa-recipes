@@ -12,6 +12,7 @@ import { useTodayCare } from "@/lib/today-care";
 import { dayKey, keyDate } from "@/lib/tracker";
 import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
+import { useVisitTitles } from "@/lib/visit-titles";
 import { recordedShots, shotLabel, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
 import { Button, Card, Copy, Empty, Field, Grouped, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
@@ -63,7 +64,7 @@ export default function WellVisits() {
     } catch (e) { toast(messageFor(e)); }
   }
   // The visit each shot was given at, named beside its date.
-  const visitTitles = new Map(pendingRecords(b.state).filter((row) => row.kind === "event").map((row) => [row.id, row.title]));
+  const visitTitle = useVisitTitles({ records: pendingRecords(b.state), api: b.api }, shots.map((row) => row.data.event_id as string | undefined));
   const notBorn = !child || todayStage(child, today) !== "baby",
     visits = !notBorn && visible ? visitsFrom(child.birth_date!, todayKey) : null;
   const visitRow = ({ visit, day: visitDay }: { visit: WellVisit; day: string }) => <View key={visit.id} style={{ backgroundColor: c.surface, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
@@ -101,7 +102,7 @@ export default function WellVisits() {
         </Card> : <Button secondary title="Record a shot" onPress={() => setAdding(true)} />}
         {shots.length ? <Grouped>
           {shots.map((row) => <Row key={row.id} numericDetail title={row.title} icon="medkit-outline"
-            detail={[dayName(dayOfRecord(row, timeZone)), visitTitles.get(row.data.event_id as string)].filter(Boolean).join(" · ")}
+            detail={[dayName(dayOfRecord(row, timeZone)), row.data.event_id ? visitTitle(row.data.event_id as string) : undefined].filter(Boolean).join(" · ")}
             onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
         </Grouped> : !adding && <Copy kind="small" tone="muted">Shots you record show up here, and on that day in Tracker.</Copy>}
       </Section>

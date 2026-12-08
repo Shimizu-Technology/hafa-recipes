@@ -289,6 +289,14 @@ describe("which questions fit which visit", () => {
   });
 });
 
+it("on a shot given at a visit that's gone, says it stays in Well visits & shots (#995)", async () => {
+  const gone = setup([]);
+  gone.api.record = vi.fn(async () => { throw Error("Item unavailable"); });
+  await mount(<RecordVisit record={record("s", "custom", { label: "Shot", event_id: "gone" })} />);
+  await act(async () => { await Promise.resolve(); });
+  expect(all("Copy").map((n) => n.props.children)).toContain("Appointment unavailable. This shot stays in Well visits & shots.");
+});
+
 describe("on an event that isn't an appointment any more", () => {
   const show = async (rows: BabyRecord[]) => { setup(rows); await mount(<VisitLinks visit={{ id: "was" }} />); };
   it("shows what's linked to it, each opening, and nothing to add", async () => {
@@ -301,6 +309,13 @@ describe("on an event that isn't an appointment any more", () => {
   it("reads them, in case this phone hasn't got them yet", async () => {
     await show([]);
     expect(useVisitRecords).toHaveBeenCalledWith("was", true);
+  });
+  it("still shows its papers and shots, with nothing to add (#995)", async () => {
+    const was = record("was", "event", { category: "other", attachment_ids: ["paper"] });
+    setup([was]);
+    await mount(<VisitLinks visit={was} />);
+    expect(all("VisitPapers")[0].props).toMatchObject({ event: { id: "was" }, adding: false });
+    expect(all("VisitShots")[0].props).toMatchObject({ visit: { id: "was" }, adding: false });
   });
   it("shows nothing when nothing's linked, and leaves another visit's alone", async () => {
     await show([record("other", "question", { event_id: "elsewhere" })]);

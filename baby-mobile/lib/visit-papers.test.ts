@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type DeviceState, type Mutation } from "./models";
-import { paperChange, paperLimit, paperProblems, paperTooBig, stuckPaper, visitPapers, withoutWaitingPaper } from "./visit-papers";
+import { keepTakenOff, paperChange, paperLimit, paperProblems, paperTooBig, stuckPaper, takeOffWaiting, visitPapers, withoutWaitingPaper } from "./visit-papers";
 
 const boot = { generation: 1, active: true, personal_space_id: "mine", spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 7 }] };
 const visit = (ids: string[] = []) => ({ ...optimisticRecord({ id: "visit", kind: "event", title: "2 month checkup", body: "", child_id: "mia", occurred_at: "2026-12-01T00:00:00Z", data: { category: "appointment", timezone: "Pacific/Guam", attachment_ids: ids } }), space_id: "fam", revision: 3 });
@@ -76,5 +76,37 @@ describe("papers on a visit", () => {
     expect(cleared.fileReleases).toEqual(["server-a"]);
     expect(cleared.outbox[0]).toMatchObject({ error: "Baby data changed", conflict: true });
     expect(cleared.outbox[0].type === "save" && cleared.outbox[0].files.map((f) => f.id)).toEqual(["b"]);
+  });
+  it("leaves a save stopped for another reason for Sync, taking only the paper out of it (#995)", () => {
+    for (const stop of [{ conflict: true }, { left_space: "fam" }, { gone: true }, { localOnly: true }]) {
+      const held = { ...paperChange(state(), visit(), "m1", { add: [file("a"), file("b")] }), error: "Stopped", ...stop } as Mutation;
+      const cleared = withoutWaitingPaper(state([held]), "visit", "a");
+      expect(cleared.outbox[0]).toMatchObject({ error: "Stopped", ...stop });
+      expect(cleared.outbox[0].type === "save" && cleared.outbox[0].files.map((f) => f.id)).toEqual(["b"]);
+    }
+  });
+  it("takes off a paper that finished saving while she was confirming, by saving the visit without it (#995)", () => {
+    const saved = { ...state(), records: [visit(["kept", "server-a"])], fileUploads: { a: "server-a" } } as DeviceState;
+    const next = takeOffWaiting(saved, "visit", "a", "m2");
+    expect(next.outbox).toEqual([expect.objectContaining({ id: "m2", record: expect.objectContaining({ data: expect.objectContaining({ attachment_ids: ["kept"] }) }) })]);
+    // Still waiting, it only comes out of the queued save.
+    const waiting = state([paperChange(state(), visit(), "m1", { add: [file("a")] })]);
+    expect(takeOffWaiting(waiting, "visit", "a", "m2").outbox).toEqual([expect.objectContaining({ id: "m1", files: [] })]);
+  });
+  it("takes a paper removed while its save was on its way off the visit again (#995)", () => {
+    const sent = paperChange(state(), visit(["kept"]), "m1", { add: [file("a", "server-a"), file("b", "server-b")] }) as Extract<Mutation, { type: "save" }>;
+    const result = { ...visit(["kept", "server-a", "server-b"]), revision: 4 };
+    // Taken off after the request began: the held save no longer has it, but the API put it on the visit.
+    const removed = state([{ ...sent, files: sent.files.filter((f) => f.id !== "a") }]);
+    const next = keepTakenOff(removed, sent, sent.files, result, "m2");
+    expect(next.outbox[1]).toMatchObject({ id: "m2", type: "save", space_id: "fam", files: [], record: { revision: 4, data: { attachment_ids: ["kept", "server-b"] } } });
+    // A later queued save of the visit leaves it out instead of a new one.
+    const later = paperChange(state(), visit(["kept"]), "m3", { add: [file("c")] });
+    const withLater = keepTakenOff(state([...removed.outbox, later]), sent, sent.files, result, "m2");
+    expect(withLater.outbox).toHaveLength(2);
+    expect(withLater.outbox[1]).toMatchObject({ id: "m3", record: { data: { attachment_ids: ["kept"] } } });
+    // Nothing taken off, nothing queued.
+    const kept = state([sent]);
+    expect(keepTakenOff(kept, sent, sent.files, result, "m2")).toBe(kept);
   });
 });

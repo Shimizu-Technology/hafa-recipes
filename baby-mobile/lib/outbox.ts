@@ -298,8 +298,9 @@ export function measuresWithoutVisit(state: DeviceState, change: Mutation): Devi
   // Only while it's still stopped by its link: a link that resolved, or a family she left, is decided elsewhere.
   if (change.type !== "save" || change.left_space || change.gone || (change.record.kind !== "growth" && change.record.kind !== "custom")
     || change.error !== visitLinkWords(change.record.kind)) return state;
-  return { ...state, outbox: state.outbox.map((m) => m.type === "save" && m.record.id === change.record.id && !m.sent
-    ? { ...retryMutation(m), record: { ...m.record, data: { ...m.record.data, event_id: null } } } : m) };
+  // A held shot that went out and was refused is sent again too: the API refused it, so it never took it.
+  return { ...state, outbox: state.outbox.map((m) => m.type === "save" && m.record.id === change.record.id && (!m.sent || m.error === change.error)
+    ? { ...retryMutation(m), sent: false, record: { ...m.record, data: { ...m.record.data, event_id: null } } } : m) };
 }
 /** Old visit captures and moved links need a decision, never an automatic publication. */
 export function visitWriteProblem(state: DeviceState, change: Mutation) {

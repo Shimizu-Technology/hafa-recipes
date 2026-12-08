@@ -2,7 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { acceptableDay, milestoneInstant } from "@/lib/milestones";
+import { acceptableDay, dayOfRecord, milestoneInstant } from "@/lib/milestones";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { profileToday } from "@/lib/timing";
@@ -17,13 +17,15 @@ import { useVisitPapers } from "./visit-papers";
  * Shots given at this visit, each a Shot entry linked to it, dated the visit's day. Well visits & shots, Tracker and the
  * doctor summary list them as any other shot. The vaccine card is a photo in the visit's papers.
  */
-export function VisitShots({ visit, event, at }: { visit: Visit; event?: BabyRecord; at?: string }) {
+export function VisitShots({ visit, event, at, adding = true }: { visit: Visit; event?: BabyRecord; at?: string; adding?: boolean }) {
   const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), timeZone)),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
     // A shot is given to a born baby, from the birth date to today, as Well visits & shots has it.
     measured = measuredBaby(b.state.bootstrap?.children ?? [], visit, visitDay, today),
-    child = measured && acceptableDay(visitDay, measured.birth_date, today) ? measured : undefined, rows = visitShots(b.records, visit.id),
+    child = adding && measured && acceptableDay(visitDay, measured.birth_date, today) ? measured : undefined,
+    // A repeating visit's shots are each given on one of its dates, so each date shows only its own.
+    rows = visitShots(b.records, visit.id).filter((row) => !visit.data?.recurrence || dayOfRecord(row, timeZone) === visitDay),
     [name, setName] = useState(""), [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), [sheet, setSheet] = useState(false);
   if (!child && !rows.length) return null;
   async function save() {

@@ -558,6 +558,14 @@ it("holds measurements whose visit is in another space, keeps them in Growth wit
   expect(retryVisitLinks(state({ records: [{ ...event, space_id: personal }], outbox: [stopped] }), held).outbox[0].error).toBeUndefined();
 });
 
+it("keeps a held shot that went out and was refused for its visit link, without the link (#995)", () => {
+  const sent = { ...edit("s"), held_create: true, sent: true, error: shotLinkMessage, record: write("s", "custom", "baby", { label: "Shot", event_id: "visit" } as unknown as RecordData) } as Mutation,
+    held = state({ records: [{ ...row("visit", 2, family), kind: "event" as const }], outbox: [sent] });
+  const kept = measuresWithoutVisit(held, sent);
+  expect(kept.outbox[0]).toMatchObject({ sent: false, record: { data: { event_id: null } } });
+  expect(kept.outbox[0].error).toBeUndefined();
+});
+
 it("holds a shot whose visit is in another space, and keeps it in Well visits & shots without the link (#987)", () => {
   const taken = { ...edit("s"), record: write("s", "custom", "baby", { label: "Shot", event_id: "visit" } as unknown as RecordData) } as Mutation,
     event = { ...row("visit", 2, family), kind: "event" as const };
