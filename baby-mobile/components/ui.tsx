@@ -239,9 +239,11 @@ export function Copy({
   );
 }
 /** Fixed bar above scrolling content so Back and Close never scroll away. */
-export function TopBar({ back, close, trailing }: { back: boolean; close: boolean; trailing?: React.ReactNode }) {
+export function TopBar({ back, close, trailing, onClose }: { back: boolean; close: boolean; trailing?: React.ReactNode;
+  /** In place of going back, for a sheet that has something to finish first. */
+  onClose?: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
-    leave = () => (router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)"));
+    leave = onClose ?? (() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/(today)")));
   if (!back && !close) return null;
   return (
     <View

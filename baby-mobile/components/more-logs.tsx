@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { trackerRoute, type Tracker } from "@/lib/trackers";
 import type { Child } from "@/lib/models";
@@ -34,6 +34,15 @@ export function MoreLogs({ child, now, pastDay, shown, title = "More to log", bi
   const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(),
     flow = useLogFlow<string>(pastDay), top = useRef(0), open = shown.find((tracker) => tracker.id === flow.panel);
   useEffect(() => { onOpen?.(!!open, Math.max(0, top.current - headerClear)); }, [open?.id]);
+  // A second tap while the first sheet is still coming up would stack another on it. Back on the page, tiles answer again.
+  const opening = useRef(0);
+  useFocusEffect(useCallback(() => { opening.current = 0; }, []));
+  const openSheet = (tracker: Tracker) => {
+    if (Date.now() - opening.current < 1500) return;
+    opening.current = Date.now();
+    tap();
+    router.push({ pathname: "/log/[tracker]", params: { tracker: tracker.id, child: child.id } });
+  };
   // A tap meant for one baby can't land on the other. A log about her isn't either baby's, so what she's typing carries on.
   const shownFor = useRef(child.id);
   useEffect(() => {
@@ -50,7 +59,7 @@ export function MoreLogs({ child, now, pastDay, shown, title = "More to log", bi
     {open && <TrackerPanel tracker={open} child={child} now={now} pastDay={pastDay} flow={flow} />}
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {shown.map((tracker) => tracker.opens === "panel" && sheet
-        ? <TrackerTile key={tracker.id} tracker={tracker} big={big} hint="Opens a short form" onPress={() => { tap(); router.push({ pathname: "/log/[tracker]", params: { tracker: tracker.id, child: child.id } }); }} />
+        ? <TrackerTile key={tracker.id} tracker={tracker} big={big} hint="Opens a short form" onPress={() => openSheet(tracker)} />
         : tracker.opens === "panel"
         ? <TrackerTile key={tracker.id} tracker={tracker} big={big} hint="" open={open === tracker} onPress={() => flow.toggle(tracker.id)} />
         : <TrackerTile key={tracker.id} tracker={tracker} big={big} onPress={() => { tap(); router.push(trackerRoute(tracker)); }} />)}

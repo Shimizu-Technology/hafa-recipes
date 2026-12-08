@@ -5,18 +5,27 @@ vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, type Child, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ params: {} as Record<string, string>, account: null as any, toast: vi.fn(), push: vi.fn(), back: vi.fn(), replace: vi.fn(), scrollTo: vi.fn(),
-  arrive: [] as (() => void)[] }));
+const scope = vi.hoisted(() => ({ params: {} as Record<string, string | string[]>, account: null as any, toast: vi.fn(), push: vi.fn(), back: vi.fn(), replace: vi.fn(), scrollTo: vi.fn(),
+  arrive: [] as (() => void)[], focus: new Set<() => void>(), keyboard: false, hidden: [] as (() => void)[], dismiss: vi.fn(), focused: null as unknown,
+  alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[], prevent: false, onPrevent: null as null | ((options: { data: { action: unknown } }) => void), dispatch: vi.fn() }));
 vi.mock("react-native", () => ({
-  View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", Platform: { OS: "ios" }, Linking: { openURL: async () => undefined },
+  View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", Platform: { OS: "ios" }, Linking: { openURL: async () => undefined },
+  TextInput: Object.assign(() => null, { State: { currentlyFocusedInput: () => scope.focused } }),
+  Keyboard: { isVisible: () => scope.keyboard, dismiss: scope.dismiss,
+    addListener: (event: string, listener: () => void) => { if (event === "keyboardDidHide") scope.hidden.push(listener); return { remove() { scope.hidden = scope.hidden.filter((one) => one !== listener); } }; } },
   useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
-  AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Alert: { alert() {} },
+  AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+  Alert: { alert: (title: string, _message: string, buttons = []) => scope.alerts.push({ title, buttons }) },
   AccessibilityInfo: { isScreenReaderEnabled: async () => false, announceForAccessibility() {} },
   Animated: { View: "AnimatedView", Value: class { setValue() {} stopAnimation() {} }, timing: () => ({ start() {} }) },
 }));
 vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: scope.push, navigate: scope.push, back: scope.back, replace: scope.replace, canGoBack: () => true },
-  useLocalSearchParams: () => scope.params, useFocusEffect: () => undefined,
-  useNavigation: () => ({ addListener: (event: string, listener: () => void) => { if (event === "transitionEnd") scope.arrive.push(listener); return () => undefined; } }) }));
+  useLocalSearchParams: () => scope.params,
+  // The page's focus callbacks, run when a sheet over it closes.
+  useFocusEffect: (effect: () => void) => { scope.focus.add(effect); },
+  useNavigation: () => ({ dispatch: scope.dispatch, addListener: (event: string, listener: () => void) => { if (event === "transitionEnd") scope.arrive.push(listener); return () => undefined; } }) }));
+vi.mock("expo-router/react-navigation", () => ({ usePreventRemove: (prevent: boolean, callback: typeof scope.onPrevent) => { scope.prevent = prevent; scope.onPrevent = callback; } }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: pendingRecords(scope.account.state), rows: [], loading: false, error: "", answer: null, refresh: vi.fn(async () => undefined) }) }));
@@ -40,7 +49,7 @@ vi.mock("@/lib/api", () => ({ sendsCareDetails: true }));
 const ui = await vi.hoisted(async () => {
   const React = await import("react");
   return {
-    undoSettle: 0, KeyboardSave: React.createContext(null), KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty",
+    undoSettle: 0, KeyboardSave: { Provider: "KeyboardSave" }, KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty",
     Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Notice: "Notice", OnSurface: "OnSurface", Field: "Field", Chips: "Chips", TopBar: "TopBar",
     space: { xs: 4, sm: 8, md: 12, gutter: 16, header: 16, card: 22, section: 26 }, easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: {}, caption: {}, headline: {} },
     useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined,
@@ -97,7 +106,10 @@ const save = async (label: string) => { await act(async () => { all("Button").fi
 const texts = () => JSON.stringify(renderer!.toJSON());
 /** The page, and over it the sheet when one's open, as the stack shows them. */
 const tree = (sheet: boolean) => <><Today />{sheet && <LogSheet />}</>;
-const show = async (sheet: boolean) => { await act(async () => { if (renderer) renderer.update(tree(sheet)); else renderer = create(tree(sheet)); }); };
+const show = async (sheet: boolean) => {
+  await act(async () => { if (renderer) renderer.update(tree(sheet)); else renderer = create(tree(sheet)); });
+  if (!sheet) await act(async () => scope.focus.forEach((focused) => focused()));
+};
 /** Today as she sees it under any sheet: the first of the two roots. */
 const page = () => JSON.stringify((renderer!.toJSON() as unknown as object[])[0] ?? renderer!.toJSON());
 /** A tile pushes its sheet, which opens with what it was handed. */
@@ -113,8 +125,8 @@ async function open(label: string) {
 beforeEach(() => {
   vi.useFakeTimers({ now });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.params = {}; scope.arrive = [];
-  for (const spy of [scope.toast, scope.push, scope.back, scope.replace, scope.scrollTo]) spy.mockReset();
+  scope.params = {}; scope.arrive = []; scope.focus.clear(); scope.keyboard = false; scope.hidden = []; scope.focused = null; scope.alerts = []; scope.prevent = false; scope.onPrevent = null;
+  for (const spy of [scope.toast, scope.push, scope.back, scope.replace, scope.scrollTo, scope.dismiss, scope.dispatch]) spy.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -166,6 +178,18 @@ describe("Today while expecting, with each form in a sheet (UI-07)", () => {
     expect(scope.toast).toHaveBeenLastCalledWith("Undone.");
   });
 
+  it("opens one sheet from a double tap on a tile, and opens again once she's back on the page", async () => {
+    setup([expecting]);
+    await show(false);
+    await press("My weight");
+    await press("My weight");
+    await press("Blood pressure");
+    expect(scope.push).toHaveBeenCalledOnce();
+    await show(false);
+    await press("Blood pressure");
+    expect(scope.push).toHaveBeenCalledTimes(2);
+  });
+
   it("still opens kicks and contractions on their own screens", async () => {
     setup([expecting]);
     await show(false);
@@ -198,34 +222,160 @@ describe("the log sheet", () => {
     expect(all("Field").find((n) => n.props.label === "Temperature")).toBeUndefined();
   });
 
+  /** The field's input, as the panel holds it, standing in for the native one. */
+  const input = (label: string) => { const focus = vi.fn(); field(label).props.inputRef.current = { focus }; return focus; };
+  const arrive = async () => { await act(async () => scope.arrive.forEach((arrived) => arrived())); };
+
   it("doesn't focus a field, and raise the keyboard, until the sheet has finished presenting", async () => {
     setup([expecting]);
     await sheet("my_weight", expecting);
-    expect(field("Weight").props.autoFocus).toBe(false);
-    await act(async () => scope.arrive.forEach((arrived) => arrived()));
-    expect(field("Weight").props.autoFocus).toBe(true);
+    const weight = field("Weight"), focus = input("Weight");
+    expect(weight.props.autoFocus).toBe(false);
+    expect(focus).not.toHaveBeenCalled();
+    await arrive();
+    expect(focus).toHaveBeenCalledOnce();
+    // Focused where it is, not remounted, so nothing she's typed or tapped is lost.
+    expect(field("Weight")).toBe(weight);
   });
 
   it("focuses anyway if the sheet never says it arrived", async () => {
     setup([expecting]);
     await sheet("vitamins", expecting);
-    expect(field("What you took").props.autoFocus).toBe(false);
+    const focus = input("What you took");
     await act(async () => { vi.advanceTimersByTime(1200); });
-    expect(field("What you took").props.autoFocus).toBe(true);
+    expect(focus).toHaveBeenCalledOnce();
   });
 
-  it("keeps what she typed when the field takes focus", async () => {
+  it("leaves her in a field she tapped before the sheet arrived, with what she typed", async () => {
+    setup([expecting]);
+    await sheet("blood_pressure", expecting);
+    const top = input("Top number");
+    await type("Bottom number", "76");
+    scope.focused = {};
+    await arrive();
+    expect(top).not.toHaveBeenCalled();
+    expect(field("Bottom number").props.value).toBe("76");
+  });
+
+  describe("a second tap while it closes", () => {
+    it("saves once from Save tapped twice, and Undo takes that one back", async () => {
+      const b = setup([expecting]);
+      await sheet("vitamins", expecting);
+      await type("What you took", "Prenatal");
+      await save("Save my vitamins & medicine");
+      await save("Save my vitamins & medicine");
+      expect(b.state.outbox.filter((m: Mutation) => m.type === "save")).toHaveLength(1);
+      expect(scope.toast).toHaveBeenCalledOnce();
+      expect(scope.back).toHaveBeenCalledOnce();
+      await act(async () => scope.toast.mock.calls[0][1].onPress());
+      expect(pendingRecords(b.state)).toHaveLength(0);
+    });
+    it("saves once from the bar above the keyboard and the form's Save", async () => {
+      const b = setup([expecting]);
+      await sheet("my_weight", expecting);
+      await type("Weight", "152");
+      await act(async () => all("KeyboardSave")[0].props.value.onPress());
+      await save("Save my weight");
+      expect(b.state.outbox.filter((m: Mutation) => m.type === "save")).toHaveLength(1);
+      expect(scope.back).toHaveBeenCalledOnce();
+    });
+    it("saves one feeling from two taps", async () => {
+      const b = setup([expecting]);
+      await sheet("feeling", expecting);
+      await press("Good");
+      await press("Good");
+      expect(b.state.outbox.filter((m: Mutation) => m.type === "save")).toHaveLength(1);
+      expect(scope.back).toHaveBeenCalledOnce();
+    });
+    it("goes back once from Close tapped twice", async () => {
+      setup([expecting]);
+      await sheet("feeling", expecting);
+      await act(async () => { all("TopBar")[0].props.onClose(); all("TopBar")[0].props.onClose(); });
+      expect(scope.back).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("lets the keyboard finish going before the sheet goes, so the page underneath never makes room for it", async () => {
+    setup([expecting]);
+    await sheet("my_weight", expecting);
+    await type("Weight", "152");
+    scope.keyboard = true;
+    await save("Save my weight");
+    expect(scope.dismiss).toHaveBeenCalledOnce();
+    expect(scope.back).not.toHaveBeenCalled();
+    await act(async () => { scope.keyboard = false; scope.hidden.forEach((hidden) => hidden()); });
+    expect(scope.back).toHaveBeenCalledOnce();
+  });
+
+  describe("swiping it away", () => {
+    const swipe = async () => { await act(async () => scope.onPrevent!({ data: { action: { type: "POP" } } })); };
+    it("goes without asking when nothing's typed", async () => {
+      setup([expecting]);
+      await sheet("vitamins", expecting);
+      expect(scope.prevent).toBe(false);
+    });
+    it("asks before throwing away what she typed, and keeps it if she says so", async () => {
+      setup([expecting]);
+      await sheet("vitamins", expecting);
+      await type("What you took", "Iron");
+      expect(scope.prevent).toBe(true);
+      await swipe();
+      expect(scope.alerts.map((alert) => alert.title)).toEqual(["Discard this?"]);
+      expect(scope.alerts[0].buttons.map((button) => button.text)).toEqual(["Keep it", "Discard"]);
+      expect(scope.dispatch).not.toHaveBeenCalled();
+      await act(async () => scope.alerts[0].buttons[1].onPress!());
+      expect(scope.dispatch).toHaveBeenCalledWith({ type: "POP" });
+    });
+    it("asks about a note too", async () => {
+      setup([newborn]);
+      await sheet("note", newborn);
+      await type("What to remember", "Fussy after the bath");
+      expect(scope.prevent).toBe(true);
+    });
+    it("doesn't ask once she's saved it", async () => {
+      setup([expecting]);
+      await sheet("vitamins", expecting);
+      await type("What you took", "Iron");
+      await save("Save my vitamins & medicine");
+      await swipe();
+      expect(scope.alerts).toHaveLength(0);
+      expect(scope.dispatch).toHaveBeenCalledWith({ type: "POP" });
+    });
+  });
+
+  describe("what it was opened with", () => {
+    const shown = () => all("Notice").map((n) => [n.props.children].flat().join(""));
+    it("says so for a baby who isn't on this account, rather than logging for another", async () => {
+      setup([expecting]);
+      scope.params = { tracker: "vitamins", child: "gone" };
+      await act(async () => { renderer = create(<LogSheet />); });
+      expect(shown()[0]).toContain("isn’t on this account now");
+      expect(all("Field")).toHaveLength(0);
+      await act(async () => all("Button").find((n) => n.props.title === "Close")!.props.onPress());
+      expect(scope.back).toHaveBeenCalledOnce();
+    });
+    it("says so for something that isn't a form", async () => {
+      setup([expecting]);
+      await sheet("kicks", expecting);
+      expect(shown()[0]).toContain("can’t be logged here");
+      expect(scope.back).not.toHaveBeenCalled();
+    });
+    it("won't open a newborn's form for a baby who's due", async () => {
+      setup([expecting]);
+      await sheet("temperature", expecting);
+      expect(shown()[0]).toBe("Temperature isn’t offered for Lani right now. Nothing has changed.");
+    });
+    it("takes the first of a repeated parameter", async () => {
+      setup([expecting]);
+      scope.params = { tracker: ["vitamins", "kicks"], child: ["due", "gone"] };
+      await act(async () => { renderer = create(<LogSheet />); });
+      expect(field("What you took")).toBeDefined();
+    });
+  });
+
+  it("ends clear of the home indicator", async () => {
     setup([expecting]);
     await sheet("vitamins", expecting);
-    await type("What you took", "Iron");
-    await act(async () => scope.arrive.forEach((arrived) => arrived()));
-    expect(field("What you took").props.value).toBe("Iron");
-  });
-
-  it("closes for anything that isn't a form", async () => {
-    setup([expecting]);
-    await sheet("kicks", expecting);
-    expect(renderer!.toJSON()).toBeNull();
-    expect(scope.back).toHaveBeenCalledOnce();
+    expect(all("ScrollView")[0].props.contentContainerStyle.paddingBottom).toBe(26 + 34);
   });
 });
