@@ -10,6 +10,7 @@ import { InSheet, SavedLog, TrackerPanel } from "@/components/tracker-panel";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
 import { profileToday, timingChild, trackerStage } from "@/lib/timing";
+import { dayKey, realPastDay } from "@/lib/tracker";
 import { trackerById, trackersFor } from "../../lib/trackers";
 import { readingFever } from "../../lib/fever-call";
 
@@ -56,8 +57,10 @@ function useArrived() {
  */
 export default function LogSheet() {
   const params = useLocalSearchParams<{ tracker?: string | string[]; child?: string | string[]; day?: string | string[] }>(), id = one(params.tracker), childId = one(params.child),
-    day = /^\d{4}-\d{2}-\d{2}$/.test(one(params.day) ?? "") ? one(params.day) : undefined,
     b = useBaby(), c = useColors(), toast = useToast(), now = useMinuteClock(), arrived = useArrived(), insets = useSafeAreaInsets(), navigation = useNavigation(),
+    timezone = b.state.bootstrap!.profile.timezone,
+    // Another day is a real one, and not still to come: anything else asks nothing and saves nothing.
+    asked = one(params.day), day = asked && realPastDay(asked, dayKey(profileToday(now, timezone))) ? asked : undefined, badDay = !!asked && !day,
     // What the account holds now, for a save that finishes after it changed.
     latest = useRef(b),
     /** Set once it's on its way out, so a second tap can't save the entry twice or go back twice. */
@@ -71,7 +74,6 @@ export default function LogSheet() {
     [typed, setTyped] = useState(false),
     // While it's on its way out, a swipe can't take it first.
     [holding, setHolding] = useState(false),
-    timezone = b.state.bootstrap!.profile.timezone,
     // Tracker's other days log there, asking when, as the panel did on the page.
     pastDay = day ? { key: day, timezone } : undefined,
     child = childId ? b.state.bootstrap!.children.find((known) => known.id === childId) : timingChild(b.state, profileToday(now, timezone)),
@@ -133,10 +135,11 @@ export default function LogSheet() {
       contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: space.header, paddingBottom: space.section + insets.bottom, gap: space.md, width: "100%", maxWidth: 720, alignSelf: "center" }}>
       {!child || !form ? <Notice>{childId && !child ? "That baby’s profile isn’t on this account now, so nothing can be logged for them here. Nothing has changed." : "This can’t be logged here. Nothing has changed."}</Notice>
         : !offered ? <Notice>{`${form.label} isn’t offered for ${child.name.trim() || "this baby"} right now. Nothing has changed.`}</Notice>
+        : badDay ? <Notice>That day can’t be logged: it isn’t a real date, or it hasn’t happened yet. Nothing has changed.</Notice>
         // Once a fever reading is saved, its row and the call line take the form's place until she's done.
         : flow.saved ? <SavedLog flow={flow} now={now} day={pastDay} timeZone={timezone} />
         : <InSheet.Provider value={sheet}><TrackerPanel tracker={form} child={child} now={now} pastDay={pastDay} flow={sheetFlow} /></InSheet.Provider>}
-      {!offered && <Button secondary title="Close" onPress={() => leave()} />}
+      {(!offered || badDay) && <Button secondary title="Close" onPress={() => leave()} />}
     </ScrollView>
   </View>;
 }

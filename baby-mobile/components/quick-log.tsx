@@ -1,5 +1,5 @@
 import { FeedEnded } from "./feed-ended";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFocusEffect } from "expo-router";
 import { AccessibilityInfo, Animated, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { useBaby } from "@/lib/context";
@@ -405,13 +405,25 @@ export function SavedRow({ saved, compact, color, texture, textureNote, now, day
   </Animated.View>;
 }
 
-/** A panel above the tiles: what it's for, and when it happened. */
+/**
+ * True where a panel's bottom edge holds still and it grows upward: Today's and Tracker's docks, over the tiles at the
+ * bottom of the screen. Anywhere else (the log sheet, Add) a panel reads top-down from where it opened.
+ */
+export const GrowsUp = createContext(false);
+
+/** A log's panel: what it's for, and when it happened. */
 export function Panel({ title, detail, at, now, day, timeZone, needTime, onTime, children }: { title: string; detail?: string; at: string | null; now: Date; day?: PastDay; timeZone?: string | null;
   /** She tried to save on another day before saying when. */
   needTime?: boolean; onTime: (iso: string | null) => void; children: React.ReactNode }) {
   // On another day "now" would be wrong, so the times are already open, and asking. Nothing saves until she answers.
-  const c = useColors(), { fontScale } = useWindowDimensions(), [open, setOpen] = useState(!!day),
+  const c = useColors(), { fontScale } = useWindowDimensions(), [open, setOpen] = useState(!!day), up = useContext(GrowsUp),
     showing = open || !!needTime, asking = !!day && !at;
+  // The times open on the side away from her choices (UI-07): above them in a dock, which grows upward, and under them
+  // everywhere else, so the Save or the side she's reaching for stays where it was.
+  const times = <>
+    {needTime && asking && <Text accessibilityLiveRegion="polite" key={`n:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText, paddingHorizontal: 2 }}>Choose a time first.</Text>}
+    {showing && <TimeChoices value={at ?? (day ? zonedInstant(day.key, 12, 0, day.timezone).toISOString() : now.toISOString())} now={now} day={day} timeZone={timeZone} onChange={(iso) => { onTime(iso); setOpen(false); }} />}
+  </>;
   return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 12, gap: 10 }}>
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
       <Text key={fontScale} maxFontSizeMultiplier={0} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text, paddingHorizontal: 2 }}>
@@ -419,18 +431,22 @@ export function Panel({ title, detail, at, now, day, timeZone, needTime, onTime,
       </Text>
       <TimeChip label={at ? friendlyTime(at, now, timeZone) : day ? "Choose a time" : "Now"} open={showing} asking={asking} onPress={() => { tap(); setOpen(!showing); }} />
     </View>
-    {needTime && asking && <Text accessibilityLiveRegion="polite" key={`n:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.accentText, paddingHorizontal: 2 }}>Choose a time first.</Text>}
-    {showing && <TimeChoices value={at ?? (day ? zonedInstant(day.key, 12, 0, day.timezone).toISOString() : now.toISOString())} now={now} day={day} timeZone={timeZone} onChange={(iso) => { onTime(iso); setOpen(false); }} />}
+    {up && times}
     {children}
+    {!up && times}
   </View>;
 }
 
 const amountDone = "amount-done";
 /** An amount to step up or down, whose middle changes the unit. */
-export function AmountStepper({ amount, onChange, note, steps, typing }: { amount: AmountChoice; onChange: (next: AmountChoice) => void; note?: string; steps?: Record<"oz" | "ml", number>;
+export function AmountStepper({ amount, onChange, note, keep, steps, typing }: { amount: AmountChoice; onChange: (next: AmountChoice) => void; note?: string;
+  /** A note that comes and goes ("Same as last time"): its line is kept while it's gone, so the buttons under it never move. */
+  keep?: string; steps?: Record<"oz" | "ml", number>;
   /** The number can be typed as well, and nothing typed is an amount of 0. */
   typing?: boolean }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), [text, setText] = useState<string | null>(null),
+    shown = note ?? (typing ? "Tap the number to type it" : ""),
+    room = [shown, keep ?? "", typing ? "Tap the number to type it" : ""].reduce((long, line) => (line.length > long.length ? line : long)),
     unitWord = amount.unit === "oz" ? "oz" : "mL",
     step = (direction: 1 | -1, label: string) => <PressTarget accessibilityRole="button" accessibilityLabel={label} onPress={() => { tap(); setText(null); onChange({ unit: amount.unit, amount: stepAmount(amount, direction, steps) }); }}
       style={{ width: 64, minHeight: quickTarget, alignItems: "center", justifyContent: "center" }}>
@@ -447,7 +463,8 @@ export function AmountStepper({ amount, onChange, note, steps, typing }: { amoun
   return <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 20, backgroundColor: c.tile }}>
     {step(-1, "Less")}
     <View style={{ flex: 1, minHeight: quickTarget, alignItems: "center", justifyContent: "center", paddingVertical: 4, gap: 2 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 8 }}>
+      {/* In large text the unit goes under the number whatever its width, so a step from 3 to 3.5 can't wrap it there and push the milks down. */}
+      <View style={{ flexDirection: fontScale >= 1.5 ? "column" : "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 8 }}>
         {typing ? <TextInput key={fontScale} accessibilityLabel={`Amount in ${unitWord}`} value={text ?? String(amount.amount)} keyboardType="decimal-pad" selectTextOnFocus selectionColor={c.accentText} maxLength={8} inputAccessoryViewID={amountDone} maxFontSizeMultiplier={0}
           onChangeText={(typed) => { const number = Number(typed); setText(typed); onChange({ unit: amount.unit, amount: typed && number > 0 ? number : 0 }); }}
           style={{ minWidth: 48, minHeight: 44, textAlign: "right", fontFamily: fonts.semibold, fontSize: 20, lineHeight: 25, color: c.text, fontVariant: ["tabular-nums"] }} />
@@ -457,7 +474,11 @@ export function AmountStepper({ amount, onChange, note, steps, typing }: { amoun
           {unit("ml", "mL", "Milliliters")}
         </View>
       </View>
-      {!!(note ?? (typing && "Tap the number to type it")) && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted, textAlign: "center" }}>{note ?? "Tap the number to type it"}</Text>}
+      {!!(shown || keep) && <View>
+        {/* The longest line it can show holds the room, unseen; what it shows now sits over it. */}
+        <Text key={`k:${fontScale}`} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" maxFontSizeMultiplier={0} style={{ ...typeScale.caption, textAlign: "center", opacity: 0 }}>{room}</Text>
+        <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted, textAlign: "center", position: "absolute", top: 0, left: 0, right: 0 }}>{shown}</Text>
+      </View>}
       {typing && <KeyboardDone id={amountDone} />}
     </View>
     {step(1, "More")}
@@ -469,7 +490,7 @@ function BottlePanel({ start, detail, at, now, day, timeZone, needTime, onTime, 
   const [bottle, setBottle] = useState<AmountChoice>({ amount: start.amount, unit: start.unit }),
     same = start.fromLast && bottle.amount === start.amount && bottle.unit === start.unit;
   return <Panel title="Bottle" detail={detail} at={at} now={now} day={day} timeZone={timeZone} needTime={needTime} onTime={onTime}>
-    <AmountStepper amount={bottle} onChange={setBottle} note={same ? "Same as last time" : undefined} />
+    <AmountStepper amount={bottle} onChange={setBottle} note={same ? "Same as last time" : undefined} keep={start.fromLast ? "Same as last time" : undefined} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={contentWords[contents]} strong={start.contents === contents} height={64} twoColumns={twoColumns}
         onPress={() => onSave({ ...bottle, contents })} />)}
@@ -767,9 +788,11 @@ const tilesInline = 1.5;
 export function statusArrived(before: readonly string[], after: readonly string[]) {
   return after.some((id) => !before.includes(id));
 }
-export function QuickLog({ tiles = quickTiles, renderDock, ...props }: QuickProps & {
+export function QuickLog({ tiles = quickTiles, renderDock, docked, ...props }: QuickProps & {
   /** What this baby has on. A tile with no quick panel goes where it goes. */
   tiles?: readonly Tracker[];
+  /** The page docks it at the bottom (Tracker's footer), so its panels grow upward. */
+  docked?: boolean;
   /**
    * Today can place the quick actions in its footer and the status and other tiles in its scroll content. `arrivals`
    * counts what's newly in the status, so the page can bring it into view.
@@ -799,7 +822,7 @@ export function QuickLog({ tiles = quickTiles, renderDock, ...props }: QuickProp
   if (renderDock && largeText && coreTiles.length) {
     const footer = quick.flow.panel ? <View onTouchStart={quick.flow.track} style={{ gap: 4 }}>
       <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.52 }} keyboardShouldPersistTaps="handled">
-        <QuickPanels quick={quick} section="panel" twoColumns />
+        <GrowsUp.Provider value><QuickPanels quick={quick} section="panel" twoColumns /></GrowsUp.Provider>
       </ScrollView>
       <Button title="Close" accessibilityLabel="Close quick log" variant="ghost" maxFontSizeMultiplier={1.6} onPress={quick.flow.close} />
     </View> : tileGrid(coreTiles, true);
@@ -812,9 +835,9 @@ export function QuickLog({ tiles = quickTiles, renderDock, ...props }: QuickProp
     <QuickPanels quick={quick} keepsPlace={largeText} />
     {tileGrid(shown)}
   </View>;
-  if (!renderDock) return log(tiles);
+  if (!renderDock) return docked ? <GrowsUp.Provider value>{log(tiles)}</GrowsUp.Provider> : log(tiles);
   if (largeText || !coreTiles.length) return renderDock(undefined, undefined, log(tiles));
   // The dock holds the four she taps most and nothing else, so a tracker switched on (Growth, from the birth) can't add
   // a row under them and lift them up the screen. The others scroll with the page, as they do in large text.
-  return renderDock(log(coreTiles), undefined, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")));
+  return renderDock(<GrowsUp.Provider value>{log(coreTiles)}</GrowsUp.Provider>, undefined, tileGrid(tiles.filter((tracker) => tracker.opens !== "quick-log")));
 }

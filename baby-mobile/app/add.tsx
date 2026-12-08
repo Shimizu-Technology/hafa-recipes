@@ -1,4 +1,4 @@
-import { Fragment, useEffect } from "react";
+import { useEffect } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { View, useWindowDimensions } from "react-native";
 import { Copy, QuietRow, Row, Screen, tap, useToast } from "@/components/ui";
@@ -61,12 +61,14 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
       open={tracker.opens === "quick-log" ? panel === tracker.id : undefined} onPress={() => open(tracker)} />,
     // Laid out a row at a time, so the open panel goes right under the row of the tile that opened it: what's above stays
     // put, and only what's below makes room. At the largest text each tile is its own row, so it opens just under that tile.
+    // One flat list with the panel always under the same key, so a text size change that moves it to another row keeps
+    // what she's set in it, a bottle's amount say.
     tiles = (trackers: Tracker[], big: boolean) => {
       const across = tilesPerRow(fontScale, big);
-      return Array.from({ length: Math.ceil(trackers.length / across) }, (_, at) => trackers.slice(at * across, (at + 1) * across)).map((row) => <Fragment key={row[0].id}>
-        <View style={tileRow}>{row.map((tracker) => tile(tracker, big))}</View>
-        {row.some((tracker) => tracker.id === panel) && <View onTouchStart={quick.flow.track}><QuickPanels quick={quick} section="panel" /></View>}
-      </Fragment>);
+      return Array.from({ length: Math.ceil(trackers.length / across) }, (_, at) => trackers.slice(at * across, (at + 1) * across)).flatMap((row, at) => [
+        <View key={`row:${at}`} style={tileRow}>{row.map((tracker) => tile(tracker, big))}</View>,
+        ...(row.some((tracker) => tracker.id === panel) ? [<View key="panel" onTouchStart={quick.flow.track}><QuickPanels quick={quick} section="panel" /></View>] : []),
+      ]);
     },
     group = (title: string, trackers: Tracker[]) => !!trackers.length && <View style={{ gap: 8 }}>
       <Copy kind="label">{title}</Copy>

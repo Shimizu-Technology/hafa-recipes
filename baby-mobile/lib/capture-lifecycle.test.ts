@@ -3,6 +3,7 @@ import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type DeviceState, type EditorDraft, type LocalFile, type Mutation } from "./models";
 import { ApiError } from "./api";
+import { expectNothingAboveMoves } from "./expect-ui07";
 import { keepInPersonal, noFamilyAccessMessage, notSentMessage } from "./outbox";
 const scope = vi.hoisted(() => ({
   account: null as unknown, foreground: null as null | ((state: string) => void),
@@ -482,6 +483,17 @@ it("lets an older general care entry be reassigned to the baby and saves that ch
   expect(saved.type === "save" && saved.record.child_id).toBe("baby-1");
   scope.params = { kind: "journal" };
 });
+it("opens a question's optional details under the toggle she tapped, so nothing above it moves (UI-07, #1009)", async () => {
+  const account = setup();
+  account.state = { ...account.state, bootstrap: { ...account.state.bootstrap!, children: [{ id: "baby", name: "Mia", revision: 1 }] } };
+  scope.params = { kind: "question" };
+  await mount(Edit);
+  const toggle = () => renderer!.root.findAll((node) => String(node.type) === "Button" && String(node.props.title).endsWith("details"))[0];
+  expect(renderer!.root.findAll((node) => String(node.type) === "Chips")).toHaveLength(0);
+  await expectNothingAboveMoves(renderer!, toggle, () => toggle().props.onPress());
+  const order = renderer!.root.findAll((node) => ["Button", "Chips"].includes(String(node.type))).map((node) => node.props.title ?? node.props.label);
+  expect(order.indexOf("Who is this for?")).toBe(order.indexOf("Hide optional details") + 1);
+});
 it("asks which baby a care log is for when there are several and none is selected", async () => {
   const account = setup();
   account.state = { ...account.state, bootstrap: { ...account.state.bootstrap!, children: [
@@ -492,8 +504,9 @@ it("asks which baby a care log is for when there are several and none is selecte
   await press("Save diaper");
   await act(async () => { await account.drain(); });
   expect(account.state.outbox).toHaveLength(0);
-  const notice = renderer!.root.findAll((node) => String(node.type) === "Notice")[0];
-  expect(notice.props.children).toBe("Choose which baby this is for.");
+  // A toast, so nothing above the form moves (UI-07).
+  expect(renderer!.root.findAll((node) => String(node.type) === "Notice")).toHaveLength(0);
+  expect(scope.toast).toHaveBeenLastCalledWith("Choose which baby this is for.");
   await act(async () => chips().props.onChange("twin-b"));
   await press("Save diaper");
   await act(async () => { await account.drain(); });

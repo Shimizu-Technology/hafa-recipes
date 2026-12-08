@@ -16,7 +16,8 @@
     "export:web": "EXPO_PUBLIC_BABY_RELEASE_AUDIENCE=private-family expo export --platform web",
     "export:all": "EXPO_PUBLIC_BABY_RELEASE_AUDIENCE=private-family expo export --platform all --source-maps",
     "audit:runtime": "node scripts/audit-runtime.mjs",
-    "check:native-bundles": "node scripts/check-native-bundles.mjs"
+    "check:native-bundles": "node scripts/check-native-bundles.mjs",
+    "check:ui07": "node scripts/check-ui07.mjs"
   },
   "dependencies": {
     "@clerk/expo": "4.5.2",

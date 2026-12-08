@@ -29,7 +29,8 @@ export default function Growth() {
     [measure, setMeasure] = useState<Measure>("weight"),
     // The profile says, once it has an answer. Until then she picks one here, for this baby only, and nothing is stored about them.
     [picked, setPicked] = useState<{ childId: string | null; sex: ChartSex } | null>(null),
-    sex = (picked?.childId === childId ? picked.sex : null) ?? (child ? chartFromChild(child) : null),
+    profileSex = child ? chartFromChild(child) : null,
+    sex = (picked?.childId === childId ? picked.sex : null) ?? profileSex,
     open = useOpenOnce(),
     tracker = trackerById("growth")!,
     points = child ? measuredOn(care.all, child, sex, measure, timeZone, dayKey(today)) : [],
@@ -53,7 +54,8 @@ export default function Growth() {
     <ChildFilter only={childId ?? undefined} />
     {!child || todayStage(child, today) !== "baby" ? <Empty icon="trending-up-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       <FilterChips label="Measurement" value={measure} onChange={(next) => setMeasure(next as Measure)} options={(["weight", "length", "head"] as const).map((one) => ({ value: one, label: measureWords[one] }))} />
-      {!sex && chooser}
+      {/* One place for it: picking here adds the chart under it, and nothing she tapped moves. With the profile's answer it waits at the bottom. */}
+      {!profileSex && chooser}
       {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {sex && <GrowthChart sex={sex} measure={measure} unit={unit} points={points} label={summary} />}
       {/* In its own sheet, so the chart and list stay where they are; the new dot is there when it closes, with Undo in the toast. */}
@@ -63,7 +65,7 @@ export default function Growth() {
           detail={[point.atBirth && "At birth", keyDate(point.day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }), point.months >= 0 && !point.atBirth ? ageWords(point.months) : "", visitTitle(point), point.percentile !== null ? percentileWords(point.percentile) : point.onChart ? "" : "Outside this chart"].filter(Boolean).join(" · ")}
           icon="trending-up-outline" onPress={() => router.push(point.record ? { pathname: "/record/[id]", params: { id: point.record.id } } : { pathname: "/child", params: { id: child.id } })} />)}
       </Grouped> : <Copy kind="small" tone="muted">Measurements you log show up here, and on that day in Tracker.</Copy>}
-      {!!sex && chooser}
+      {!!profileSex && chooser}
       <Section title="About these charts">
         <Copy kind="small">{cdc.attribution}</Copy>
         {cdc.lines.map((line) => <Copy key={line.text} kind="small">{`“${line.text}”`}</Copy>)}

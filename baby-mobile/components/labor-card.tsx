@@ -86,8 +86,9 @@ export function LaborCard({ child, today, running, week, family: known }: { chil
       <Button secondary title={picked.length ? `Tell ${recipientWords(others, picked)}` : "Choose who to tell"} disabled={!picked.length} onPress={() => void tell(picked)} />
     </View> : partners.length > 0 && <Button variant="ghost" title="Tell someone else too" onPress={() => setChoosing(true)} />)}
     {canTell && (!maybeHers || !!members?.length) && <Copy kind="small" tone="muted">They see it in Håfa Baby, and get a notification if they’ve turned them on. Nothing is sent outside your family.</Copy>}
-    {!canTell && !running && !!child && !child.birth_date && !family && !isCaregiver(bootstrap) && <QuietRow title="Invite your partner to tell them from here"
-      detail="Settings, then Family" onPress={() => router.push("/family")} />}
+    {/* Mid-contraction these rest rather than go, so Start and Stop never move what's under them. */}
+    {!canTell && !!child && !child.birth_date && !family && !isCaregiver(bootstrap) && <QuietRow title="Invite your partner to tell them from here"
+      detail="Settings, then Family" disabled={running} onPress={() => router.push("/family")} />}
     <View style={{ gap: 2 }}>
       <Copy kind="label">When to call</Copy>
       {whenToCall(week, voice).map((line) => <View key={line.text} style={{ gap: 0 }}>
@@ -96,11 +97,10 @@ export function LaborCard({ child, today, running, week, family: known }: { chil
       </View>)}
     </View>
     {lines.map((line) => <CallContact key={line.key} line={line} />)}
-    {/* Not mid-contraction. */}
-    {!running && !people && !deliveryLine(bootstrap) && contactsOn(bootstrap) && deliveryMatters(bootstrap, today) &&
-      <QuietRow title={deliveryRowTitle(voice)} onPress={() => router.push("/people")} />}
-    {!running && !!people && !callSheetLines(bootstrap, today).length && deliveryMatters(bootstrap, today) &&
-      <QuietRow title="Choose who to call from here" detail="In People to call" onPress={() => router.push("/people")} />}
+    {!people && !deliveryLine(bootstrap) && contactsOn(bootstrap) && deliveryMatters(bootstrap, today) &&
+      <QuietRow title={deliveryRowTitle(voice)} disabled={running} onPress={() => router.push("/people")} />}
+    {!!people && !callSheetLines(bootstrap, today).length && deliveryMatters(bootstrap, today) &&
+      <QuietRow title="Choose who to call from here" detail="In People to call" disabled={running} onPress={() => router.push("/people")} />}
     <Row title="Hospital bag" numericDetail detail={bag ? packedLine(bag) : "A starter list to pack from"} icon="bag-handle-outline"
       onPress={() => router.push("/hospital-bag")} />
   </Section>;

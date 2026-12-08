@@ -29,8 +29,9 @@ export function CareGlance({ child, rows, now, running, timeZone, sides = true, 
     feed = careGlance(rows, child.id, now, timeZone).lastFeed,
     // Only with nothing running: "Feeding now Right, Next side Right" reads like a contradiction.
     next = running || !sides ? undefined : nextSide(rows, child.id),
-    // While a feed runs its room is kept, empty, so starting or ending one never changes the card's height.
-    held = !!running && sides,
+    // With nursing on its room is always kept, empty while there's no side to suggest (a feed running, the very first
+    // one, or a bottle last), so starting or ending a feed never changes the card's height.
+    held = sides,
     elapsed = feed ? Math.max(0, Math.floor((now.getTime() - new Date(feed.occurred_at).getTime()) / 60_000)) : 0,
     value = elapsed < 60 ? `${elapsed}m` : elapsed < 2880 ? `${Math.floor(elapsed / 60)}h ${elapsed % 60}m` : `${Math.floor(elapsed / 1440)}d`,
     side = running?.segments[running.segments.length - 1]?.side,

@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, type Child, type DeviceState, type Mutation } from "./models";
+import { expectNothingAboveMoves } from "./expect-ui07";
 import { pendingRecords } from "./outbox";
 
 const scope = vi.hoisted(() => ({ params: {} as Record<string, string | string[]>, account: null as any, toast: vi.fn(), push: vi.fn(), back: vi.fn(), replace: vi.fn(), scrollTo: vi.fn(),
@@ -180,6 +181,17 @@ describe("Today while expecting, with each form in a sheet (UI-07)", () => {
     await show(false);
     expect(page()).toBe(before);
     expect(scope.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("opens the times under Save in the sheet, so Save stays where her thumb is going (#1009)", async () => {
+    setup([expecting]);
+    await show(false);
+    await open("Blood pressure");
+    const saveButton = () => all("Button").find((n) => n.props.accessibilityLabel === "Save blood pressure");
+    const chip = () => all("Pressable").find((n) => String(n.props.accessibilityLabel).startsWith("Change time"))!;
+    await expectNothingAboveMoves(renderer!, saveButton, () => chip().props.onPress(), { scrollTo: scope.scrollTo });
+    const shown = renderer!.root.findAll((n) => typeof n.type === "string" && (n === saveButton() || n.props.accessibilityLabel === "5 min ago"));
+    expect(shown.map((n) => n.props.accessibilityLabel)).toEqual(["Save blood pressure", "5 min ago"]);
   });
 
   it("closes the sheet on Save with Undo in a toast, which takes the entry back", async () => {
@@ -588,6 +600,22 @@ describe("the log sheet", () => {
       setup([expecting]);
       await sheet("temperature", expecting);
       expect(shown()[0]).toBe("Temperature isn’t offered for Lani right now. Nothing has changed.");
+    });
+    it.each([["a day no calendar has", "2026-02-31"], ["tomorrow", "2026-12-07"], ["something that isn't a date", "2026-13-01"]])("won't log on %s, and saves nothing (#1009)", async (_, day) => {
+      const b = setup([expecting]);
+      scope.params = { tracker: "vitamins", child: "due", day };
+      await act(async () => { renderer = create(<LogSheet />); });
+      expect(shown()[0]).toBe("That day can’t be logged: it isn’t a real date, or it hasn’t happened yet. Nothing has changed.");
+      expect(all("Field")).toHaveLength(0);
+      expect(all("Button").map((n) => n.props.title)).toEqual(["Close"]);
+      expect(b.state.outbox).toEqual([]);
+    });
+    it.each([["today", "2026-12-06"], ["an earlier day", "2026-11-30"]])("opens the form for %s", async (_, day) => {
+      setup([expecting]);
+      scope.params = { tracker: "vitamins", child: "due", day };
+      await act(async () => { renderer = create(<LogSheet />); });
+      expect(shown()).toEqual([]);
+      expect(field("What you took")).toBeDefined();
     });
     it("takes the first of a repeated parameter", async () => {
       setup([expecting]);

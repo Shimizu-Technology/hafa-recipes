@@ -680,6 +680,19 @@ it.each([false, true])("refreshes the scoped timeline from page zero after sync,
 const tip = (id: string, data: Record<string, unknown>) => ({ ...optimisticRecord({ id, kind: "source", title: id, body: "", child_id: null,
   occurred_at: "2026-10-30T00:00:00Z", data: { status: "ready", ...data } }), revision: 3 });
 const labor = { name: "Labor prep", collection_id: "labor", confidence: 0.9, status: "pending" };
+it("keeps Accept all where it was in Select, resting, so the list under it doesn't jump (UI-07, #1009)", async () => {
+  const records = [tip("Pregnancy tea at 37 weeks", { suggested_category: labor }), tip("Hospital bag list", { suggested_category: { ...labor, name: "Hospital bag", collection_id: null } })];
+  mock.baby = { ...mock.baby, records, state: { ...mock.baby.state, records } };
+  await mount(<Library />);
+  await press("Uncategorized");
+  const accept = () => renderer!.root.findAll(n => typeof n.type === "string" && n.props.accessibilityLabel === "Accept all 2 suggestions")[0];
+  expect(accept().props.disabled).toBeFalsy();
+  await press("Select");
+  expect(accept()).toBeDefined();
+  expect(accept().props.disabled).toBe(true);
+  await press("Cancel");
+  expect(accept().props.disabled).toBeFalsy();
+});
 it("accepts one suggested category, all of them, or says not this from Uncategorized", async () => {
   const records = [tip("Pregnancy tea at 37 weeks", { suggested_category: labor }), tip("Hospital bag list", { suggested_category: { ...labor, name: "Hospital bag", collection_id: null } }),
     tip("Untitled reel", {})];

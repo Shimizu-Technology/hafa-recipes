@@ -1,4 +1,5 @@
 import React from "react";
+import { expectNothingAboveMoves } from "./expect-ui07";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
@@ -101,6 +102,14 @@ it("asks which chart when the profile has no answer, shows it for this visit, an
   expect(m.account.commit).not.toHaveBeenCalled();
 });
 
+it("keeps the chooser where she tapped it: the chart opens under it, and nothing above it moves (UI-07, #1009)", async () => {
+  setup("not_sure");
+  await mount();
+  const chooser = () => renderer!.root.findAll((n) => n.props.label === "Which chart" && typeof n.type === "string")[0];
+  await expectNothingAboveMoves(renderer!, chooser, () => chooser().props.onChange("girls"));
+  const order = renderer!.root.findAll((n) => typeof n.type === "string" && (n.props.label === "Which chart" || n.props.accessibilityRole === "image"));
+  expect(order.map((n) => n.props.label ?? n.props.accessibilityRole)).toEqual(["Which chart", "image"]);
+});
 it("doesn't carry a chart she picked for one baby over to another", async () => {
   setup("not_sure");
   const bootstrap = m.account.state.bootstrap;

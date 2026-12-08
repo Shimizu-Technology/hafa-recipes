@@ -1,11 +1,11 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState } from "./models";
 import type { AwayAnswer } from "../components/while-you-slept";
 
-const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), app: [] as ((status: string) => void)[] }));
-vi.mock("react-native", () => ({ View: "View", AppState: { currentState: "active", addEventListener: (_: string, listener: (status: string) => void) => { scope.app.push(listener); return { remove: () => { scope.app = scope.app.filter((one) => one !== listener); } }; } } }));
+const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), app: [] as ((status: string) => void)[], top: 300 }));
+vi.mock("react-native", () => ({ View: "View", Dimensions: { get: () => ({ width: 375, height: 667 }) }, AppState: { currentState: "active", addEventListener: (_: string, listener: (status: string) => void) => { scope.app.push(listener); return { remove: () => { scope.app = scope.app.filter((one) => one !== listener); } }; } } }));
 vi.mock("expo-router", async () => { const { useEffect } = await import("react"); return { router: { push: scope.push }, useFocusEffect: (effect: () => (() => void) | void) => useEffect(effect, [effect]) }; });
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));
@@ -34,14 +34,16 @@ function setup(todaySeen?: Record<string, string>) {
 }
 const answer = (seq: number, serverAt: string | null): AwayAnswer => ({ seq, serverAt });
 const card = (rows: BabyRecord[], answers: AwayAnswer[], refresh?: () => unknown) => <WhileYouSlept childId="baby" rows={rows} answers={answers} now={new Date(at("16:00"))} refresh={refresh} />;
+/** Where the card's top is on the screen: 300 is in view on an SE, 900 is below the fold. */
+const where = { createNodeMock: () => ({ measureInWindow: (done: (x: number, y: number, width: number, height: number) => void) => done(16, scope.top, 343, 180) }) };
 const show = async (rows: BabyRecord[], answers: AwayAnswer[], refresh?: () => unknown) => {
   // Today mounts before either read has answered, as it does in the app.
-  if (!view) await act(async () => { view = create(card(rows, [null, null], refresh)); });
+  if (!view) await act(async () => { view = create(card(rows, [null, null], refresh), where); });
   await act(async () => { view!.update(card(rows, answers, refresh)); });
 };
 const lines = () => view!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).filter((text) => String(text).startsWith("Kami"));
 const app = async (...statuses: string[]) => { await act(async () => { for (const status of statuses) scope.app.forEach((listener) => listener(status)); }); };
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("React", React); scope.push.mockClear(); scope.app = []; view = undefined; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("React", React); scope.push.mockClear(); scope.app = []; scope.top = 300; view = undefined; });
 afterEach(async () => { await act(async () => view?.unmount()); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it("once both reads answer this look, shows what the other parent logged since the mark and saves where the look ended", async () => {
@@ -188,4 +190,39 @@ it("two babies keep their own marks: A, then B, then A again", async () => {
   await act(async () => { view!.update(card(rows, [answer(3, at("11:00")), answer(3, at("11:00"))])); });
   expect(lines()).toEqual(["Kami: 1 feed"]);
   expect(b.state.todaySeen).toEqual({ baby: end(at("11:00")), twin: end(at("10:30")) });
+});
+
+describe("only a look she has seen is saved (#1009)", () => {
+  it("below the fold, the card keeps the mark until she scrolls to it, and the next look still covers it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    scope.top = 900;
+    const b = setup({ baby: since }), rows = [log("a", "them", at("09:00"))];
+    await show(rows, [answer(1, at("10:00")), answer(1, at("10:00"))]);
+    expect(lines()).toEqual(["Kami: 1 feed"]);
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(b.state.todaySeen.baby).toBe(since);
+    // She leaves without seeing it: the next look starts from the same mark, so the first feed isn't lost.
+    await app("background", "active");
+    await show([...rows, log("b", "them", at("11:00"))], [answer(2, at("12:00")), answer(2, at("12:00"))]);
+    expect(lines()).toEqual(["Kami: 2 feeds"]);
+    expect(b.state.todaySeen.baby).toBe(since);
+    // Scrolled past, with its heading under the top bar: still not seen.
+    scope.top = -80;
+    await act(async () => { vi.advanceTimersByTime(700); });
+    expect(b.state.todaySeen.baby).toBe(since);
+    scope.top = 420;
+    await act(async () => { vi.advanceTimersByTime(700); });
+    expect(b.state.todaySeen.baby).toBe(end(at("12:00")));
+    expect(b.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["Got it", (root: ReactTestRenderer["root"]) => root.findAll((n) => String(n.type) === "Button")[0]],
+    ["a tap on the card", (root: ReactTestRenderer["root"]) => root.findAll((n) => String(n.type) === "PressTarget")[0]]])("%s counts as seen, even below the fold", async (_, control) => {
+    scope.top = 900;
+    const b = setup({ baby: since });
+    await show([log("a", "them", at("09:00"))], [answer(1, at("10:00")), answer(1, at("10:00"))]);
+    expect(b.state.todaySeen.baby).toBe(since);
+    await act(async () => { control(view!.root).props.onPress(); });
+    expect(b.state.todaySeen.baby).toBe(end(at("10:00")));
+  });
 });

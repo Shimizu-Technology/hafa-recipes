@@ -103,7 +103,7 @@ function PumpPanel({ start, detail, panelProps, onSave }: { start: BottleChoice;
     same = start.fromLast && amount.amount === start.amount && amount.unit === start.unit,
     [empty, setEmpty] = useState(false), c = useColors(), { fontScale } = useWindowDimensions();
   return <Panel title="Pumping" detail={detail} {...panelProps}>
-    <AmountStepper typing amount={amount} onChange={(next) => { setAmount(next); setEmpty(false); }} steps={pumpStep} note={same ? "Same as last time" : undefined} />
+    <AmountStepper typing amount={amount} onChange={(next) => { setAmount(next); setEmpty(false); }} steps={pumpStep} note={same ? "Same as last time" : undefined} keep={start.fromLast ? "Same as last time" : undefined} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["left", "right", "both"] as const).map((side) => <Option key={side} height={64} label={sideWords[side]} onPress={() => { if (amount.amount > 0 && amount.amount <= pumpMost) onSave(side, amount); else setEmpty(true); }} />)}
     </View>
@@ -140,11 +140,12 @@ const Choices = ({ children }: { children: React.ReactNode }) => <View style={{ 
 
 type TrackerPanelProps = { tracker: Tracker; child: Child; now: Date; pastDay?: PastDay; flow: Flow };
 /**
- * One tracker's quick panel, as quick as a diaper: the time defaults to now, nothing goes back anywhere, and it works
- * offline. It only needs a `useLogFlow`, so it opens the same from Today's sheet, Tracker or Add. Show `SavedLog` beside it for Undo.
+ * One tracker's form, as quick as a diaper: the time defaults to now, nothing goes back anywhere, and it works offline.
+ * It opens only in the log sheet (`/log/[tracker]`), whichever page's tile opened it, and that sheet owns Save, Close and
+ * the Undo toast. `SavedLog` takes its place there only when a fever reading keeps the sheet open.
  *
- * What's typed belongs to the baby it was typed for. `MoreLogs` closes the panel when the baby changes; this starts it again
- * wherever it stays open, so a dose can't land on the other baby. A log about her isn't either baby's, so it carries on.
+ * What's typed belongs to the baby it was typed for. If the baby changes while it's open, it starts again, so a dose can't
+ * land on the other baby. A log about her isn't either baby's, so it carries on.
  */
 export function TrackerPanel(props: TrackerPanelProps) {
   const owner = props.tracker.about === "her" ? "her" : props.child.id, was = useRef(owner);

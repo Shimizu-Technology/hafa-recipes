@@ -95,7 +95,8 @@ it("without a family, offers to invite her partner, but not mid-contraction", as
   expect(all("QuietRow").map((node) => node.props.title)).toContain("Invite your partner to tell them from here");
   await act(async () => renderer!.unmount());
   await mount(expecting, 36, true);
-  expect(all("QuietRow")).toHaveLength(0);
+  expect(all("QuietRow").map((node) => [node.props.title, node.props.disabled])).toContainEqual(["Invite your partner to tell them from here", true]);
+  expect(all("QuietRow").every((node) => node.props.disabled)).toBe(true);
 });
 it("has her doctor’s number and the bag one tap away, and leaves where she delivers to the call sheet", async () => {
   setup({ contacts: { delivery: { name: "GMH", phone: "671-555-0103" }, doctor: { name: "Dr. Cruz", phone: "671-555-0101" } } });

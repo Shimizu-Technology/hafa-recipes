@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
+import { expectNothingAboveMoves } from "./expect-ui07";
 
 const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>(), arrivals: undefined as number | undefined }));
 vi.mock("react-native", () => ({
@@ -467,7 +468,10 @@ it("has no next side to show before the first feed, and says so plainly", async 
   expect(texts().join(" ")).not.toContain("Next side");
   act(() => renderer!.unmount());
   await act(async () => { renderer = create(<CareGlance child={child} rows={[]} now={new Date()} />); });
-  expect(texts()).not.toContain("Next side");
+  // Its room is kept, unseen and unread, so the first breastfeed doesn't grow the card.
+  const column = renderer!.root.findAll((n) => String(n.type) === "View" && n.props.importantForAccessibility === "no-hide-descendants")[0];
+  expect(column.props.style.opacity).toBe(0);
+  expect(column.findAll((n) => String(n.type) === "Text").map((n) => n.props.children)).toContain("Next side");
 });
 
 const bottle = (id: string, data: Partial<BabyRecord["data"]>, at = "2026-11-04T15:00:00.000Z") => ({ id, kind: "feeding", title: "Feeding", body: "", child_id: "baby",
@@ -1852,5 +1856,45 @@ describe("a Switch never pushes down the card it was tapped on (UI-07)", () => {
     vi.setSystemTime(start.getTime() + 60_000);
     await press("Switch to Right");
     expect(before(order(renderer!.root.find((n) => n.props.testID === "today-dock")), /^Undo Switched to Right/, /^Feeding, right side/)).toBe(true);
+  });
+});
+
+describe("a panel's times and notes never move what she's reaching for (UI-07, #1009)", () => {
+  const chip = () => targets().find((n) => String(n.props.accessibilityLabel).startsWith("Change time"))!;
+  const order = (label: string) => targets().findIndex((n) => n.props.accessibilityLabel === label);
+  it("on a page that reads down, the times open under the sides, so Left stays where it was", async () => {
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await expectNothingAboveMoves(renderer!, () => target("Left"), () => chip().props.onPress());
+    expect(order("5 min ago")).toBeGreaterThan(order("Both"));
+  });
+  it("in a dock that grows upward, they open over the sides, which stay on the dock's edge", async () => {
+    setup();
+    await act(async () => { renderer = create(<QuickLog child={child} rows={[]} now={new Date()} docked />); });
+    await act(async () => { target("Breastfeed")!.props.onPress(); });
+    await act(async () => { chip().props.onPress(); });
+    expect(order("5 min ago")).toBeGreaterThanOrEqual(0);
+    expect(order("5 min ago")).toBeLessThan(order("Left"));
+  });
+  it("Same as last time keeps its line when a step takes it away, so the milks don't move up", async () => {
+    const rows = [bottle("last", { amount: 2.5, unit: "oz", contents: "formula" })];
+    setup();
+    await mount(rows);
+    await press("Bottle", rows);
+    const note = () => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute").map((n) => n.props.children);
+    expect(note()).toEqual(["Same as last time"]);
+    await expectNothingAboveMoves(renderer!, () => target("Formula"), () => press("More", rows));
+    expect(note()).toEqual([""]);
+  });
+  it("in large text the unit sits under the number, so a step to a wider number can't wrap it there", async () => {
+    scope.fontScale = 2;
+    setup();
+    await mount();
+    await press("Bottle");
+    const row = () => renderer!.root.findAll((n) => String(n.type) === "View" && n.props.style?.flexWrap === "wrap" && n.findAll((m) => m.props.accessibilityLabel === "Unit").length > 0).at(-1)!;
+    expect(row().props.style.flexDirection).toBe("column");
+    await expectNothingAboveMoves(renderer!, () => target("Formula"), () => press("More"));
+    scope.fontScale = 1;
   });
 });
