@@ -50,7 +50,12 @@ vi.mock("@/lib/more-logs", () => import("./more-logs"));
 vi.mock("@/lib/trackers", () => import("./trackers"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
-vi.mock("@/lib/use-care-summary", () => ({ useCareSummary: () => undefined }));
+vi.mock("@/lib/use-care-summary", () => ({ useCareSummary: () => undefined, useOtherDays: () => undefined, useDeleted: () => new Set() }));
+vi.mock("@/lib/care-days", () => import("./care-days"));
+vi.mock("@/lib/ask-sources", () => import("./ask-sources"));
+vi.mock("@/lib/events", () => import("./events"));
+vi.mock("@/lib/use-events", () => ({ useEvents: () => ({ items: [], byDay: new Map(), failed: false, complete: true }) }));
+vi.mock("@/lib/use-care-stats", () => ({ useCareStats: () => ({ loading: false, refresh: vi.fn() }) }));
 vi.mock("@/lib/use-timing-tips", () => ({ useTimingTips: () => ({ rows: [], total: 0 }) }));
 vi.mock("@/lib/api", () => ({ sendsCareDetails: true }));
 const ui = await vi.hoisted(async () => {
@@ -59,11 +64,11 @@ const ui = await vi.hoisted(async () => {
     undoSettle: 0, KeyboardSave: { Provider: "KeyboardSave" }, KeyboardDone: "KeyboardDone", PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty",
     Grouped: "Grouped", Row: "Row", QuietRow: "QuietRow", Notice: "Notice", OnSurface: "OnSurface", Field: "Field", Chips: "Chips", TopBar: "TopBar",
     space: { xs: 4, sm: 8, md: 12, gutter: 16, header: 16, card: 22, section: 26 }, easeOut: () => 0, fonts: {}, radii: {}, typeScale: { footnote: {}, caption: {}, headline: {} },
-    useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined,
+    useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined, Segmented: "Segmented", sectionHeadingLimit: 2.2,
     // A page that asks to be scrolled gets a scroller that remembers it.
-    Screen: ({ children, scrollRef }: { children: React.ReactNode; scrollRef?: { current: unknown } }) => {
+    Screen: ({ children, scrollRef, footer }: { children: React.ReactNode; scrollRef?: { current: unknown }; footer?: React.ReactNode }) => {
       if (scrollRef) scrollRef.current = { scrollTo: scope.scrollTo };
-      return React.createElement("Screen", null, children);
+      return React.createElement("Screen", null, children, footer ? React.createElement("Dock", null, footer) : null);
     },
   };
 });
@@ -78,14 +83,21 @@ vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 for (const [path, names] of Object.entries({ "@/components/child-filter": ["ChildFilter"], "@/components/sync-status": ["SyncStatus"], "../components/record-menu": ["DeleteQuestions"],
   "@/components/waiting-shares": ["WaitingShares"], "@/components/due-reminders": ["DueReminders"], "@/components/news-ask": ["NewsAsk"], "@/components/notify-prompt": ["NotifyPrompt"],
   "@/components/stage-options": ["BabySetupCard"], "@/components/while-you-slept": ["WhileYouSlept"], "@/components/medicine-today": ["MedicineToday"],
-  "@/components/tracker-suggestion": ["TrackerSuggestion"], "../components/this-week": ["ThisWeek", "DayOfLife"], "@/components/event-row": ["NextEvent"],
-  "@/components/tips": ["BabyAgeCard", "PregnancyHero", "TipSection", "WeekDetails"], "../components/date-field": ["DateField"] }))
+  "@/components/tracker-suggestion": ["TrackerSuggestion"], "../components/this-week": ["ThisWeek", "DayOfLife"], "@/components/event-row": ["NextEvent", "ComingUp", "EventRow"],
+  "@/components/tips": ["BabyAgeCard", "PregnancyHero", "TipSection", "WeekDetails"], "../components/date-field": ["DateField"],
+  "@/components/tracker-month": ["TrackerMonth"], "@/components/calendar-day": ["CalendarDay"], "@/components/tracker-stats": ["TrackerStats"] }))
   vi.doMock(path, () => Object.fromEntries(names.map((name) => [name, name])));
 vi.mock("@/components/visit-sections", () => ({ useVisitDrafts: () => ({ typed: {}, write() {} }) }));
+const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", headerActions: () => ({}) }));
+vi.mock("@/components/tab-stack", () => tabStack);
+vi.mock("../components/tab-stack", () => tabStack);
+vi.mock("@/components/tracker-day", () => ({ OrderToggle: "OrderToggle", TimelineRow: "TimelineRow", WeekStrip: "WeekStrip", dayTitle: () => "Today" }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 vi.mock("../components/feed-timer", () => ({ useSecondClock: () => new Date(), LegacyTimer: "LegacyTimer" }));
 const { default: Today } = await import("../app/(tabs)/(today)/index");
 const { default: LogSheet } = await import("../app/log/[tracker]");
+const { default: Tracker } = await import("../app/(tabs)/tracker/index");
+const { default: Add } = await import("../app/add");
 
 const now = new Date("2026-12-06T02:00:00Z");
 const expecting: Child = { id: "due", name: "Lani", revision: 1, due_date: "2027-01-20" };
@@ -112,7 +124,8 @@ const type = async (label: string, text: string) => { await act(async () => fiel
 const save = async (label: string) => { await act(async () => { all("Button").find((n) => n.props.accessibilityLabel === label)!.props.onPress(); }); };
 const texts = () => JSON.stringify(renderer!.toJSON());
 /** The page, and over it the sheet when one's open, as the stack shows them. */
-const tree = (sheet: boolean) => <><Today />{sheet && <LogSheet />}</>;
+let Page: () => React.ReactElement = Today;
+const tree = (sheet: boolean) => <><Page />{sheet && <LogSheet />}</>;
 const show = async (sheet: boolean) => {
   await act(async () => { if (renderer) renderer.update(tree(sheet)); else renderer = create(tree(sheet)); });
   if (!sheet) await act(async () => scope.focus.forEach((focused) => focused()));
@@ -132,7 +145,7 @@ async function open(label: string) {
 beforeEach(() => {
   vi.useFakeTimers({ now });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.params = {}; scope.focus.clear(); scope.keyboard = false; scope.hidden = []; scope.focused = null; scope.alerts = []; scope.prevent = false; scope.onPrevent = null; scope.platform.OS = "ios"; scope.removals.length = 0; scope.arrive.length = 0;
+  Page = Today; scope.params = {}; scope.focus.clear(); scope.keyboard = false; scope.hidden = []; scope.focused = null; scope.alerts = []; scope.prevent = false; scope.onPrevent = null; scope.platform.OS = "ios"; scope.removals.length = 0; scope.arrive.length = 0;
   for (const spy of [scope.toast, scope.push, scope.back, scope.replace, scope.scrollTo, scope.dismiss, scope.dispatch]) spy.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -205,6 +218,113 @@ describe("Today while expecting, with each form in a sheet (UI-07)", () => {
   });
 });
 
+/** The page down to a tile, which is everything that could move it. */
+const above = (label: string) => { const json = page(); return json.slice(0, json.indexOf(`"accessibilityLabel":"${label}"`)); };
+const undo = async () => { await act(async () => scope.toast.mock.calls.at(-1)![1].onPress()); await show(false); };
+
+describe("Tracker's Day view, with each form in a sheet (UI-07)", () => {
+  beforeEach(() => { Page = Tracker; });
+  const toDay = async () => { await act(async () => all("Segmented")[0].props.onChange("day")); };
+
+  it("while expecting, Log now opens, switches, saves and closes in the sheet: nothing above the tiles changes, and nothing scrolls", async () => {
+    const b = setup([expecting]);
+    await show(false);
+    await toDay();
+    const before = page(), upTo = above("My weight");
+    expect(upTo).toContain("Log now");
+
+    await open("My vitamins & medicine");
+    expect(scope.params).toEqual({ tracker: "vitamins", child: "due" });
+    expect(page()).toBe(before);
+    await show(false);
+    await open("Blood pressure");
+    expect(page()).toBe(before);
+    expect(texts()).toContain("After delivery, ACOG says:");
+
+    await show(false);
+    await open("My weight");
+    await type("Weight", "152");
+    await save("Save my weight");
+    expect(scope.back).toHaveBeenCalledOnce();
+    expect(scope.toast.mock.calls.at(-1)![0]).toBe("Saved: 152 lb");
+    await show(false);
+    // What she logged joins the day's list, under the tiles.
+    expect(above("My weight")).toBe(upTo);
+    expect(all("TimelineRow")).toHaveLength(1);
+    await undo();
+    expect(pendingRecords(b.state)).toHaveLength(0);
+    expect(page()).toBe(before);
+    expect(scope.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("logs another day's form on that day, asking when", async () => {
+    const b = setup([expecting]);
+    await show(false);
+    await toDay();
+    await act(async () => all("WeekStrip")[0].props.onPick("2026-12-04"));
+    await open("How I’m feeling");
+    expect(scope.params).toEqual({ tracker: "feeling", child: "due", day: "2026-12-04" });
+    await press("Good");
+    expect(b.state.outbox).toHaveLength(0);
+    expect(texts()).toContain("Choose a time first.");
+  });
+
+  it("for a baby who's here, More to log opens in the sheet, and the docked tiles never step aside or move", async () => {
+    setup([{ ...newborn, details: { tracking: { medicine: true } } }]);
+    await show(false);
+    /** The docked tiles, with their size and look: none may hide, shrink or change while a form is open. */
+    const dock = () => all("Dock")[0].findAll((n) => String(n.type) === "Pressable").map((n) => [n.props.accessibilityLabel, JSON.stringify(n.props.style)]);
+    const before = page(), docked = dock(), upTo = above("Medicine");
+    expect(docked.map(([label]) => label)).toEqual(["Breastfeed", "Bottle", "Diaper", "Sleep"]);
+    expect(upTo).toContain("More to log");
+
+    await open("Medicine");
+    expect(scope.params).toEqual({ tracker: "medicine", child: "baby" });
+    expect(page()).toBe(before);
+    expect(dock()).toEqual(docked);
+    await type("Name", "Tylenol");
+    await save("Save medicine");
+    await show(false);
+    expect(above("Medicine")).toBe(upTo);
+    expect(dock()).toEqual(docked);
+    expect(scope.toast.mock.calls.at(-1)![0]).toBe("Saved: Tylenol");
+    await undo();
+    expect(page()).toBe(before);
+    expect(scope.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("keeps the newborn dock's own tiles working in place: Diaper opens its panel there, and a tap saves", async () => {
+    const b = setup([newborn]);
+    await show(false);
+    await press("Diaper");
+    expect(scope.push).not.toHaveBeenCalled();
+    await press("Pee");
+    expect(b.state.outbox.filter((m: Mutation) => m.type === "save").map((m: any) => m.record.kind)).toEqual(["diaper"]);
+  });
+});
+
+describe("Add's form tiles", () => {
+  it("open the same sheet in Add's place, and its save offers Undo", async () => {
+    const b = setup([newborn]);
+    Page = Add;
+    await show(false);
+    await press("Growth");
+    expect(scope.replace).toHaveBeenCalledWith({ pathname: "/log/[tracker]", params: { tracker: "growth", child: "baby" } });
+    expect(all("Field")).toHaveLength(0);
+    // Add has gone; the sheet is what she sees.
+    await act(async () => renderer!.unmount());
+    scope.params = scope.replace.mock.calls[0][0].params;
+    await act(async () => { renderer = create(<LogSheet />); });
+    await type("Pounds", "9");
+    await save("Save growth");
+    expect(scope.back).toHaveBeenCalledOnce();
+    const [message, action] = scope.toast.mock.calls.at(-1)!;
+    expect(message).toMatch(/^Saved: /);
+    await act(async () => action.onPress());
+    expect(pendingRecords(b.state)).toHaveLength(0);
+  });
+});
+
 describe("the log sheet", () => {
   const sheet = async (tracker: string, child: Child) => { scope.params = { tracker, child: child.id }; await act(async () => { renderer = create(<LogSheet />); }); };
 
@@ -227,6 +347,21 @@ describe("the log sheet", () => {
     expect(all("Pressable").some((n) => String(n.props.accessibilityLabel).startsWith("Undo"))).toBe(true);
     // The form is done, so it's gone rather than asking for the reading again.
     expect(all("Field").find((n) => n.props.label === "Temperature")).toBeUndefined();
+  });
+
+  it("decides a fever by the birth date when the save finishes, not when she tapped Save", async () => {
+    // August 1 makes Mia 18 weeks old on December 6; corrected to November 1 while the save is pending, she's 5 weeks.
+    const b = setup([{ ...newborn, birth_date: "2026-08-01" }]);
+    let release!: () => void; const wait = new Promise<void>((resolve) => { release = resolve; });
+    b.queue = vi.fn(async (m: Mutation) => { await wait; b.state = { ...b.state, outbox: [...b.state.outbox, m] }; });
+    await sheet("temperature", newborn);
+    await type("Temperature", "100.4");
+    await act(async () => { all("Button").find((n) => n.props.accessibilityLabel === "Save temperature")!.props.onPress(); await Promise.resolve(); });
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [newborn] } };
+    await act(async () => renderer!.update(<LogSheet />));
+    await act(async () => { release(); await wait; });
+    expect(scope.back).not.toHaveBeenCalled();
+    expect(texts()).toContain("Call your pediatrician now");
   });
 
   /** The field's input, as the panel holds it, standing in for the native one. */

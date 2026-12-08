@@ -41,11 +41,34 @@ const ui = vi.hoisted(() => ({ undoSettle: 0, Copy: "Copy", KeyboardDone: "Keybo
   useColors: () => ({}), useToast: () => scope.toast, tap: () => undefined, Button: "Button", Field: "Field", OnSurface: "OnSurface", KeyboardSave: { Provider: "KeyboardSave" } }));
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/ui", () => ui);
+import { useEffect, useRef } from "react";
+import { Pressable, View } from "react-native";
 import { MoreLogs } from "../components/more-logs";
 import { SavedLog, TrackerPanel } from "../components/tracker-panel";
 import { SavedRow, useLogFlow } from "../components/quick-log";
+import type { PastDay } from "../components/quick-time";
+import type { Child } from "./models";
 import { amendCare } from "./quick-care";
-import { panelTrackers, trackerById } from "./trackers";
+import { panelTrackers, trackerById, type Tracker } from "./trackers";
+
+/**
+ * The panels, one open at a time beside what just saved, as the log sheet holds them. Tiles here only open them, so a
+ * panel's own behaviour (switching baby, a fever, another day) is tested apart from where it opens.
+ */
+function Inline({ child, now, pastDay, shown }: { child: Child; now: Date; pastDay?: PastDay; shown: readonly Tracker[] }) {
+  const flow = useLogFlow<string>(pastDay), open = shown.find((tracker) => tracker.id === flow.panel), shownFor = useRef(child.id);
+  useEffect(() => {
+    if (shownFor.current === child.id) return;
+    shownFor.current = child.id;
+    flow.setNotice(null);
+    if (open?.about !== "her") flow.close();
+  }, [child.id]);
+  return <View onTouchStart={flow.track}>
+    <SavedLog flow={flow} now={now} day={pastDay} timeZone="Pacific/Guam" />
+    {open && <TrackerPanel tracker={open} child={child} now={now} pastDay={pastDay} flow={flow} />}
+    {shown.map((tracker) => <Pressable key={tracker.id} accessibilityLabel={tracker.label} onPress={() => flow.toggle(tracker.id)} />)}
+  </View>;
+}
 
 const child = { id: "baby", name: "Mia", revision: 1, birth_date: "2026-11-01" };
 let renderer: ReactTestRenderer | undefined;
@@ -60,7 +83,7 @@ function setup(change: (state: DeviceState) => DeviceState = (state) => state) {
   scope.account = b;
   return b;
 }
-const mount = async (pastDay?: { key: string; timezone?: string | null }, stage: "born" | "expecting" = "born") => { await act(async () => { renderer = create(<MoreLogs child={child} now={new Date("2026-11-04T17:00:00.000Z")} pastDay={pastDay} shown={panelTrackers(stage)} />); }); };
+const mount = async (pastDay?: { key: string; timezone?: string | null }, stage: "born" | "expecting" = "born") => { await act(async () => { renderer = create(<Inline child={child} now={new Date("2026-11-04T17:00:00.000Z")} pastDay={pastDay} shown={panelTrackers(stage)} />); }); };
 const press = async (label: string) => { await act(async () => { renderer!.root.findAll((n) => String(n.type) === "Pressable").find((n) => n.props.accessibilityLabel === label || n.props.accessibilityLabel?.startsWith(`${label},`))!.props.onPress(); }); };
 const labels = () => renderer!.root.findAll((n) => String(n.type) === "Pressable").map((n) => n.props.accessibilityLabel);
 const type = async (label: string, text: string) => { await act(async () => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === label)!.props.onChange(text)); };
@@ -142,17 +165,24 @@ it("offers each stage its own trackers, from the list", async () => {
   await mount(undefined, "expecting");
   expect(labels()).toEqual(["How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine"]);
 });
-it("shows nothing with nothing to show, and sends a tile with no panel where it goes", async () => {
+it("shows nothing with nothing to show, opens a form in its sheet, and sends a tile with no form where it goes", async () => {
   setup();
-  await act(async () => { renderer = create(<MoreLogs child={child} now={new Date()} shown={[]} />); });
+  await act(async () => { renderer = create(<MoreLogs child={child} shown={[]} />); });
   expect(renderer!.toJSON()).toBeNull();
   await act(async () => renderer!.unmount());
   setup();
-  await act(async () => { renderer = create(<MoreLogs child={child} now={new Date()} shown={[trackerById("kicks")!, trackerById("diaper")!]} />); });
+  await act(async () => { renderer = create(<MoreLogs child={child} pastDay={{ key: "2026-11-02" }} shown={[trackerById("kicks")!, trackerById("diaper")!, trackerById("medicine")!]} />); });
+  const back = () => act(async () => { scope.focus(); });
   await press("Kick counter");
   expect(scope.push).toHaveBeenLastCalledWith("/kicks");
+  await back();
   await press("Diaper");
   expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/add", params: { open: "diaper" } });
+  await back();
+  // The form is in a sheet over the page, for this baby and this day, so nothing on the page opens or moves.
+  await press("Medicine");
+  expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/log/[tracker]", params: { tracker: "medicine", child: "baby", day: "2026-11-02" } });
+  expect(renderer!.root.findAll((n) => String(n.type) === "Field")).toHaveLength(0);
 });
 
 it("opens the same panel away from Today: a host needs only the flow, and it saves with Undo", async () => {
@@ -392,7 +422,7 @@ describe("a fever logged for a baby under 12 weeks", () => {
       vi.setSystemTime(new Date("2026-12-05T15:00:00Z"));
       expect(new Date().getDate()).toBe(5);
       setup((state) => ({ ...state, bootstrap: { ...state.bootstrap!, contacts: { doctor: { name: "Dr. Mom", phone: "671-555-0199" } }, children: [born] } }) as DeviceState);
-      await act(async () => { renderer = create(<MoreLogs child={born} now={new Date()} shown={panelTrackers("born")} />); });
+      await act(async () => { renderer = create(<Inline child={born} now={new Date()} shown={panelTrackers("born")} />); });
       await logTemperature("100.4");
       expect(text()).toContain("Call your pediatrician now");
       expect(callButton()).toBeDefined();
@@ -421,7 +451,7 @@ describe("a fever logged for a baby under 12 weeks", () => {
   it("calls this baby's own doctor when two babies' doctors share a clinic number", async () => {
     const second = { ...child, id: "baby-2", name: "Ana", details: { doctor: { name: "Dr. Lee", phone: "671-555-0100" } } };
     setup((state) => ({ ...state, bootstrap: { ...state.bootstrap!, contacts: {}, children: [{ ...child, details: { doctor } }, second] } }) as DeviceState);
-    await act(async () => { renderer = create(<MoreLogs child={second} now={new Date("2026-11-04T17:00:00.000Z")} shown={panelTrackers("born")} />); });
+    await act(async () => { renderer = create(<Inline child={second} now={new Date("2026-11-04T17:00:00.000Z")} shown={panelTrackers("born")} />); });
     await logTemperature("100.4");
     expect(renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => String(n.props.accessibilityLabel ?? "").startsWith("Call Dr. Lee"))).toBeDefined();
     expect(text()).toContain("Dr. Lee");
@@ -430,7 +460,7 @@ describe("a fever logged for a baby under 12 weeks", () => {
   it("calls a saved number that only differs from another baby's by a leading plus", async () => {
     const second = { ...child, id: "baby-2", name: "Ana", details: { doctor: { name: "Dr. Lee", phone: "+1 671-555-0100" } } };
     setup((state) => ({ ...state, bootstrap: { ...state.bootstrap!, contacts: {}, children: [{ ...child, details: { doctor: { name: "Dr. Cruz", phone: "1 671-555-0100" } } }, second] } }) as DeviceState);
-    await act(async () => { renderer = create(<MoreLogs child={second} now={new Date("2026-11-04T17:00:00.000Z")} shown={panelTrackers("born")} />); });
+    await act(async () => { renderer = create(<Inline child={second} now={new Date("2026-11-04T17:00:00.000Z")} shown={panelTrackers("born")} />); });
     await logTemperature("100.4");
     expect(renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => String(n.props.accessibilityLabel ?? "").startsWith("Call Dr. Lee"))).toBeDefined();
     expect(renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Open Help")).toBeUndefined();
@@ -446,7 +476,7 @@ describe("a fever logged for a baby under 12 weeks", () => {
   it("decides again when the saved reading's value or scale changes", async () => {
     const b = setup(withDoctor); await mount();
     await logTemperature("100.4");
-    const id = saved()[0].id, again = () => act(async () => renderer!.update(<MoreLogs child={child} now={new Date("2026-11-04T17:00:00.000Z")} shown={panelTrackers("born")} />));
+    const id = saved()[0].id, again = () => act(async () => renderer!.update(<Inline child={child} now={new Date("2026-11-04T17:00:00.000Z")} shown={panelTrackers("born")} />));
     await act(async () => amendCare(b as any, id, () => ({ data: { value: 99.5, unit: "f" } as unknown as BabyRecord["data"] })));
     await again();
     expect(text()).not.toContain("Call your pediatrician now");
@@ -546,14 +576,14 @@ describe("from the review of #543", () => {
     expect(panel).toMatchObject({ poll: true, kinds: ["medicine"], child: "baby" });
     expect(JSON.stringify(renderer!.toJSON())).not.toContain("on this phone");
     scope.care = { error: "No connection" };
-    await act(async () => renderer!.update(<MoreLogs child={child} now={now} shown={panelTrackers("born")} />));
+    await act(async () => renderer!.update(<Inline child={child} now={now} shown={panelTrackers("born")} />));
     expect(JSON.stringify(renderer!.toJSON())).toContain("Showing what’s on this phone");
     scope.care = { stale: true };
-    await act(async () => renderer!.update(<MoreLogs child={child} now={now} shown={panelTrackers("born")} />));
+    await act(async () => renderer!.update(<Inline child={child} now={now} shown={panelTrackers("born")} />));
     expect(JSON.stringify(renderer!.toJSON())).toContain("Showing what’s on this phone");
     scope.care = {};
     scope.account.online = false;
-    await act(async () => renderer!.update(<MoreLogs child={child} now={now} shown={panelTrackers("born")} />));
+    await act(async () => renderer!.update(<Inline child={child} now={now} shown={panelTrackers("born")} />));
     expect(JSON.stringify(renderer!.toJSON())).toContain("Showing what’s on this phone");
   });
   it("5: shows the Last of a medicine she types, even one not offered as a chip", async () => {
@@ -604,7 +634,7 @@ describe("from the re-check of #543", () => {
   const now = new Date("2026-11-04T17:00:00.000Z");
   const other = { id: "other", name: "Noa", revision: 1, birth_date: "2026-11-01" };
   const history = (kind: string, data: object) => ({ id: "history", kind, title: kind, body: "", child_id: "baby", occurred_at: "2026-11-04T15:00:00Z", data, revision: 1, created_at: "", updated_at: "" });
-  const again = (who = child) => act(async () => renderer!.update(<MoreLogs child={who} now={now} shown={panelTrackers("born")} />));
+  const again = (who = child) => act(async () => renderer!.update(<Inline child={who} now={now} shown={panelTrackers("born")} />));
   it("High: a medicine typed for one baby can't be saved on another after switching", async () => {
     setup();
     await mount();
@@ -643,17 +673,9 @@ describe("from the re-check of #543", () => {
     await mount(undefined, "expecting");
     await press("My weight");
     await type("Weight", "145.5");
-    await act(async () => renderer!.update(<MoreLogs child={other} now={now} shown={panelTrackers("expecting")} />));
+    await act(async () => renderer!.update(<Inline child={other} now={now} shown={panelTrackers("expecting")} />));
     await save("Save my weight");
     expect(saved()[0]).toMatchObject({ child_id: null, data: { value: 145.5 } });
-  });
-  it("closes an open panel when she changes baby", async () => {
-    setup();
-    await mount();
-    await press("Temperature");
-    expect(renderer!.root.findAll((n) => String(n.type) === "Field").some((n) => n.props.label === "Temperature")).toBe(true);
-    await act(async () => renderer!.update(<MoreLogs child={other} now={now} shown={panelTrackers("born")} />));
-    expect(renderer!.root.findAll((n) => String(n.type) === "Field")).toHaveLength(0);
   });
   it("pumping can go down to 5 mL and 0.25 oz", async () => {
     setup();
@@ -721,15 +743,6 @@ describe("from the re-check of #543", () => {
     await again();
     await save("Save temperature");
     expect(saved()[0]?.data).toMatchObject({ value: 99.1, unit: "f" });
-  });
-  it("replacing one open panel with another brings the new one into view", async () => {
-    setup();
-    const onOpen = vi.fn();
-    await act(async () => { renderer = create(<MoreLogs child={child} now={now} shown={panelTrackers("born")} onOpen={onOpen} />); });
-    await press("Growth");
-    onOpen.mockClear();
-    await press("Medicine");
-    expect(onOpen).toHaveBeenCalledWith(true, expect.any(Number));
   });
 });
 

@@ -1,13 +1,13 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, type BabyRecord, type ChildDetails, type DeviceState } from "./models";
 
-const m = vi.hoisted(() => ({ flow: { panel: null as string | null, toggle(id: string) { m.flow.panel = id; } }, account: null as any, rows: [] as unknown[], push: vi.fn(), now: new Date("2027-02-10T02:00:00.000Z") }));
+const m = vi.hoisted(() => ({ focus: [] as (() => void)[], account: null as any, rows: [] as unknown[], push: vi.fn(), now: new Date("2027-02-10T02:00:00.000Z") }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Line: "Line", Path: "Path", Text: "SvgText" }));
-vi.mock("expo-router", () => ({ router: { push: m.push } }));
+vi.mock("expo-router", () => ({ router: { push: m.push }, useFocusEffect: (effect: () => void) => { m.focus.push(effect); } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.account }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => ({ all: m.rows, rows: [], error: "", options }) }));
 vi.mock("@/lib/care-format", () => import("./care-format"));
@@ -15,14 +15,12 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/growth-chart", () => import("./growth-chart"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/trackers", () => import("./trackers"));
-const ui = vi.hoisted(() => ({ undoSettle: 0, Button: "Button", Chips: "Chips", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", fonts: {}, useColors: () => ({ muted: "m", accent: "a", outline: "o", surface: "s" }) }));
+const ui = vi.hoisted(() => ({ undoSettle: 0, Button: "Button", Chips: "Chips", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", fonts: {}, tap: () => undefined, useColors: () => ({ muted: "m", accent: "a", outline: "o", surface: "s" }) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => m.now }));
 vi.mock("@/components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
-vi.mock("@/components/quick-log", () => ({ useLogFlow: () => m.flow }));
-vi.mock("@/components/tracker-panel", () => ({ SavedLog: "SavedLog", TrackerPanel: "TrackerPanel" }));
 import Growth from "../app/growth";
 
 const row = (data: Record<string, unknown>, at: string) => ({ id: at, kind: "growth", title: "Growth", body: "", child_id: "kid", occurred_at: at, data, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
@@ -36,7 +34,7 @@ const mount = async () => { await act(async () => { renderer = create(<Growth />
 const rows = () => renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props);
 const words = () => JSON.stringify(renderer!.toJSON());
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.push.mockReset(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.push.mockReset(); m.focus = []; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("draws no chart and gives no percentile until a chart is chosen, and still lists what was measured", async () => {
@@ -125,14 +123,47 @@ it("goes straight to the chart when the profile has an answer, and can still sho
   expect(rows()[0].detail).not.toBe(boys);
 });
 
-it("opens the same growth panel Tracker uses", async () => {
-  setup("girl");
-  await mount();
-  expect(renderer!.root.findAll((n) => String(n.type) === "TrackerPanel")).toEqual([]);
-  m.flow.toggle("growth");
-  await act(async () => renderer!.update(<Growth />));
-  expect(renderer!.root.findAll((n) => String(n.type) === "TrackerPanel")[0].props.tracker.id).toBe("growth");
-  m.flow.panel = null;
+describe("Add a measurement (UI-07)", () => {
+  const add = () => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Add a measurement")!;
+  /** What sits above the button, in order, and the chart's size: a save can change the dots, never these. */
+  const above = () => {
+    const shown = renderer!.root.findByType("Screen" as React.ElementType).children.filter((n): n is NonNullable<typeof n> & object => typeof n === "object");
+    const at = shown.findIndex((n) => n.props.title === "Add a measurement");
+    return { order: shown.slice(0, at).map((n) => (typeof n.type === "string" ? n.type : n.type.name)), chart: renderer!.root.findAll((n) => String(n.type) === "View" && n.props.accessibilityRole === "image").map((n) => n.props.style) };
+  };
+  it("opens the same growth form Tracker does, in its sheet, with nothing on the page opening, moving or scrolling", async () => {
+    setup("girl");
+    await mount();
+    const before = words();
+    expect(renderer!.root.findByType("Screen" as React.ElementType).props.scrollRef).toBeUndefined();
+    await act(async () => add().props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/log/[tracker]", params: { tracker: "growth", child: "kid" } });
+    expect(words()).toBe(before);
+    // Back from the sheet, the page is as it was, and the button opens it again.
+    await act(async () => m.focus.forEach((focused) => focused()));
+    expect(words()).toBe(before);
+    await act(async () => add().props.onPress());
+    expect(m.push).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens one sheet from a double tap", async () => {
+    setup("girl");
+    await mount();
+    await act(async () => { add().props.onPress(); add().props.onPress(); });
+    expect(m.push).toHaveBeenCalledOnce();
+  });
+
+  it("after a save, keeps the chart and everything above the button the same size and place; the new entry joins the list below", async () => {
+    setup("girl");
+    m.rows = [row({ weight: 4.2, weight_unit: "kg" }, "2027-01-20T00:00:00Z")];
+    await mount();
+    const before = above(), listed = rows().length;
+    expect(before.chart).toHaveLength(1);
+    m.rows = [...m.rows, row({ weight: 4.6, weight_unit: "kg" }, "2027-02-05T00:00:00Z")];
+    await act(async () => renderer!.update(<Growth />));
+    expect(rows()).toHaveLength(listed + 1);
+    expect(above()).toEqual(before);
+  });
 });
 
 it("plots every dot in the chart's unit, whichever unit it was saved in", async () => {

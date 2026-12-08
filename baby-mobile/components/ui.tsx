@@ -337,15 +337,12 @@ export function Screen({
   followEnd = false,
   onRefresh,
   scrollRef,
-  scrollToRest,
   onContentReady,
   lead,
   leadKey,
   lowToasts = false,
 }: {
   scrollRef?: RefObject<ScrollView | null>;
-  /** Filled with a call that brings the page back to its resting top, large title and header inset included, not under the header. */
-  scrollToRest?: RefObject<(() => void) | null>;
   onContentReady?: () => void;
   /** Above the title, for what can't wait below the fold: at the largest text sizes, a running sleep or what just saved. */
   lead?: React.ReactNode;
@@ -433,12 +430,7 @@ export function Screen({
       setRefreshing(false);
     }
   }
-  // A page that asks to come back to its top learns that top the way a tab root does.
-  const tracksRest = inTabBar || !!scrollToRest;
-  if (scrollToRest) scrollToRest.current = () => {
-    const y = restingY(restingTop);
-    if (y !== null) scroller.current?.scrollTo({ y, animated: true });
-  };
+  const tracksRest = inTabBar;
   const grouped = back || close;
   const content = (
     <View

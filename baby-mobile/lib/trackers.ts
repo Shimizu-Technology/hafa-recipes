@@ -94,8 +94,13 @@ export function loggableWords(list: readonly Tracker[]) {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] ?? "";
 }
 
-/** Where a tile goes when it can't open a panel in place. Add has them all, with room for the keyboard. */
-export const trackerRoute = (tracker: Tracker) => (tracker.opens === "panel" || tracker.opens === "quick-log" ? { pathname: "/add" as const, params: { open: tracker.id } } : tracker.opens);
+/**
+ * Where a tile goes. A form opens in its own sheet over the page (`/log/[tracker]`), for `child` and on `day` when they're
+ * given, so the page under it never moves. A feed, diaper or sleep opens on Add, and anything else on its own screen.
+ */
+export const trackerRoute = (tracker: Tracker, { child, day }: { child?: string; day?: string } = {}) =>
+  tracker.opens === "panel" ? { pathname: "/log/[tracker]" as const, params: { tracker: tracker.id, ...(child ? { child } : {}), ...(day ? { day } : {}) } }
+  : tracker.opens === "quick-log" ? { pathname: "/add" as const, params: { open: tracker.id } } : tracker.opens;
 
 /** Which tracker a saved entry came from. A label nobody listed is one she made up. */
 export function trackerFor({ kind, data }: Pick<BabyRecord, "kind" | "data">) {
