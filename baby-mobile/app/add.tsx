@@ -1,12 +1,12 @@
-import { useEffect } from "react";
+import { Fragment, useEffect } from "react";
 import { router, useLocalSearchParams } from "expo-router";
-import { View } from "react-native";
+import { View, useWindowDimensions } from "react-native";
 import { Copy, QuietRow, Row, Screen, tap, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { useMinuteClock } from "@/components/care-glance";
 import { LegacyTimer } from "@/components/feed-timer";
 import { QuickPanels, quickFace, useQuickLog, type Saved } from "@/components/quick-log";
-import { LogTile, TrackerTile, useOpenOnce } from "@/components/more-logs";
+import { LogTile, TrackerTile, tilesPerRow, useOpenOnce } from "@/components/more-logs";
 import { kindIcon } from "@/components/record-row";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
@@ -26,11 +26,11 @@ const close = () => (router.canGoBack() ? router.back() : router.replace("/(tabs
 
 /**
  * This baby's main trackers, then what to keep, then the rest of what fits this stage. A feed, diaper or sleep opens its
- * panel under the row it was tapped in, so a feed is Breast, then side, and nothing above it moves. A form takes this
- * sheet's place with its own, the same one Today and Tracker open.
+ * panel right under the row of tiles it was tapped in, so a feed is Breast, then side, and nothing above it moves. A form
+ * takes this sheet's place with its own, the same one Today and Tracker open.
  */
 function Track({ child, now, stage, opening }: { opening?: string; child: Child; now: Date; stage: ReturnType<typeof trackerStage> }) {
-  const b = useBaby(), toast = useToast(), go = useOpenOnce(),
+  const b = useBaby(), toast = useToast(), go = useOpenOnce(), { fontScale } = useWindowDimensions(),
     // With two babies she can log for either from here, so it says which.
     who = b.state.bootstrap!.children.length > 1 ? babyLabel(child, b.state.bootstrap) : undefined,
     care = useTodayCare({ child: child.id }),
@@ -59,12 +59,18 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
     rest = listed.filter((tracker) => !on.includes(tracker) && (!otherStage(tracker, stage) || (tracker.id === "sleep" && !!quick.openSleep))),
     tile = (tracker: Tracker, big: boolean) => <TrackerTile key={tracker.id} tracker={tracker} big={big} {...(tracker.opens === "quick-log" ? quickFace(quick, tracker) : {})}
       open={tracker.opens === "quick-log" ? panel === tracker.id : undefined} onPress={() => open(tracker)} />,
-    // The open panel goes under the row of the tile that opened it: what's above stays put, and only what's below makes room.
-    below = (trackers: Tracker[]) => trackers.some((tracker) => tracker.id === panel) && <View onTouchStart={quick.flow.track}><QuickPanels quick={quick} section="panel" /></View>,
+    // Laid out a row at a time, so the open panel goes right under the row of the tile that opened it: what's above stays
+    // put, and only what's below makes room. At the largest text each tile is its own row, so it opens just under that tile.
+    tiles = (trackers: Tracker[], big: boolean) => {
+      const across = tilesPerRow(fontScale, big);
+      return Array.from({ length: Math.ceil(trackers.length / across) }, (_, at) => trackers.slice(at * across, (at + 1) * across)).map((row) => <Fragment key={row[0].id}>
+        <View style={tileRow}>{row.map((tracker) => tile(tracker, big))}</View>
+        {row.some((tracker) => tracker.id === panel) && <View onTouchStart={quick.flow.track}><QuickPanels quick={quick} section="panel" /></View>}
+      </Fragment>);
+    },
     group = (title: string, trackers: Tracker[]) => !!trackers.length && <View style={{ gap: 8 }}>
       <Copy kind="label">{title}</Copy>
-      <View style={tileRow}>{trackers.map((tracker) => tile(tracker, false))}</View>
-      {below(trackers)}
+      {tiles(trackers, false)}
     </View>;
   return <>
     <View style={{ gap: 8 }}>
@@ -72,8 +78,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
       <LegacyTimer />
       {/* What's under way and what just saved were there before she tapped, so they don't move the tiles. */}
       {(quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}><QuickPanels quick={quick} section="status" /></View>}
-      <View style={tileRow}>{on.map((tracker) => tile(tracker, true))}</View>
-      {below(on)}
+      {tiles(on, true)}
     </View>
     {/* A caregiver can't share a journal entry with the family, so a concern would only be hers. */}
     <Keep concernFor={stage === "born" && !isCaregiver(b.state.bootstrap) ? child : undefined} child={child} />

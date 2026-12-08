@@ -6,11 +6,15 @@ import type { Child } from "@/lib/models";
 import { Icon, PressTarget, fonts, radii, tap, typeScale, useColors, type IconName } from "./ui";
 import type { PastDay } from "./quick-time";
 
+/** How many tiles fit across at this text size: big ones two to a row, others three, and one each at the largest sizes. */
+export const tilesPerRow = (fontScale: number, big?: boolean) => (fontScale >= 2 ? 1 : big || fontScale >= 1.3 ? 2 : 3);
+const tileBasis = { 1: "100%", 2: "45%", 3: "30%" } as const;
+
 /** A button in a grid of things to log. `big` is for the ones that are on; one that opens a screen has nothing to be open. */
 export function LogTile({ icon, label, hint, big, open, onPress }: { icon: IconName; label: string; hint?: string; big?: boolean; open?: boolean; onPress: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={open === undefined ? undefined : { expanded: open }} onPress={onPress}
-    style={{ flexGrow: 1, flexBasis: fontScale >= 2 ? "100%" : big || fontScale >= 1.3 ? "45%" : "30%", minWidth: 0, minHeight: big ? 76 : 64, paddingVertical: 8, paddingHorizontal: 4, borderRadius: radii.tile,
+    style={{ flexGrow: 1, flexBasis: tileBasis[tilesPerRow(fontScale, big)], minWidth: 0, minHeight: big ? 76 : 64, paddingVertical: 8, paddingHorizontal: 4, borderRadius: radii.tile,
       alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.surface, borderWidth: 2, borderColor: open ? c.accent : "transparent" }}>
     <Icon name={icon} size={big ? 24 : 20} color={c.accentText} />
     <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 13, lineHeight: 16, textAlign: "center", color: c.text }}>{label}</Text>

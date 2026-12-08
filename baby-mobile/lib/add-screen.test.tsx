@@ -243,22 +243,41 @@ describe("Add", () => {
     const labels = () => tiles().map((n) => n.props.accessibilityLabel as string);
     const row = ["Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones"];
 
-    it("opens a feed, diaper or sleep under its own row, switches and closes there, and never scrolls", async () => {
+    /** Where a panel opened from `tapped` sits: right after the last tile of its row, with every tile before that where it was. */
+    const opensUnder = (before: string[], tapped: string, rowEnd: string, choice: string) => {
+      const after = labels(), end = before.indexOf(rowEnd) + 1;
+      expect(after.slice(0, end)).toEqual(before.slice(0, end));
+      expect(after.indexOf(choice)).toBe(end);
+      // Everything after the panel is the same tiles, in the same order, one panel further down.
+      expect(after.slice(-(before.length - end))).toEqual(before.slice(end));
+      expect(after.indexOf(tapped)).toBe(before.indexOf(tapped));
+    };
+
+    it("opens a feed, diaper or sleep right under its own row, switches and closes there, and never scrolls", async () => {
       setup([newborn]);
       await mount();
       expect(renderer!.root.findByType("Screen" as React.ElementType).props).not.toHaveProperty("scrollRef");
-      const before = page(), upTo = above("Breastfeed"), shown = labels(), below = shown.slice(row.length);
+      const before = page(), upTo = above("Breastfeed"), shown = labels();
       expect(shown.slice(0, row.length)).toEqual(row);
-      for (const [open, choice] of [["Diaper", "Pee"], ["Sleep", "Start"], ["Breastfeed", "Left"]]) {
+      // Two big tiles to a row: the time chip comes first in each panel, then its choices.
+      for (const [open, rowEnd, choice] of [["Diaper", "Sleep", "Pee"], ["Sleep", "Sleep", "Start"], ["Breastfeed", "Bottle", "Left"]]) {
         await press(open);
         expect(above("Breastfeed")).toBe(upTo);
-        // The row is where it was, the panel right under it, and everything after it the same, one panel further down.
-        expect(labels().slice(0, row.length)).toEqual(row);
-        expect(labels().indexOf(choice)).toBeGreaterThan(row.length - 1);
-        expect(labels().slice(-below.length)).toEqual(below);
+        opensUnder(shown, open, rowEnd, "Change time, Now");
+        expect(labels()).toContain(choice);
       }
       await press("Breastfeed");
       expect(page()).toBe(before);
+    });
+
+    it("at the largest text, where each tile is its own row, opens just under the tile she tapped", async () => {
+      scope.fontScale = 2;
+      setup([newborn]);
+      await mount();
+      const shown = labels(), upTo = above("Bottle");
+      await press("Bottle");
+      expect(above("Bottle")).toBe(upTo);
+      opensUnder(shown, "Bottle", "Bottle", "Change time, Now");
     });
 
     it("opens one switched off under its own group, with everything above that group where it was", async () => {
