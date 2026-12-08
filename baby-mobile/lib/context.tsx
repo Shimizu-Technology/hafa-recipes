@@ -97,7 +97,7 @@ import { clearFiles, removeLocal, uploadFile } from "./files";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, changePagesPerPass, removedFrom, sameChanges, unlistedSpaces } from "./changes";
+import { applyChanges, changePagesPerPass, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
 import { forgetInvite } from "./family";
 import { nativePushDevice } from "./push-native";
 import { createCareWidget } from "./care-widget";
@@ -433,6 +433,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         (s) => (accessKey(s.bootstrap) !== access ? s : {
           ...s,
           records: [...recent, ...s.records.filter((r) => !recent.some((f) => f.id === r.id))],
+          changes: seededAccess(s.changes, fresh),
         }),
         lease
       );

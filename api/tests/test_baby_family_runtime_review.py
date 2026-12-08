@@ -50,13 +50,20 @@ async def test_caregiver_deletes_own_upload_cancels_parent_import(fam, status):
 
 
 async def test_changes_resets_after_caregiver_removes_last_visible_reference(fam):
+    # #988, Leon's Dec 8 default: a parent's milestone photos reach caregivers only once a parent ticks "Also show
+    # to caregivers" (`caregivers: true`). Unticked, the caregiver never receives them; ticked, the reset still fires.
+    unshown = await recheck.upload(fam.api, fam.family)
+    kept = await fam.c.post(API + "/records", headers=fam.h,
+        json=recheck.shared.payload("milestone", data={"attachment_ids": [unshown]}))
+    assert kept.status_code == 200, kept.text
     asset = await recheck.upload(fam.api, fam.family)
     hidden = await recheck.upload(fam.api, fam.family)
     post = await fam.c.post(API + "/records", headers=fam.h,
-        json=recheck.shared.payload("milestone", data={"attachment_ids": [asset]}))
+        json=recheck.shared.payload("milestone", data={"attachment_ids": [asset], "caregivers": True}))
     assert post.status_code == 200, post.text
     page = await changes.fetch(fam.api, actor="caregiver")
     assert asset in {item["id"] for item in changes.items(page)}
+    assert unshown not in {item["id"] for item in changes.items(page)}
     assert hidden not in {item["id"] for item in changes.items(page)}
     versions = {space["id"]: space["access_version"] for space in page["spaces"]}
     result = await fam.c.delete(f"{API}/records/{post.json()['id']}?revision=1", headers=fam.hc)

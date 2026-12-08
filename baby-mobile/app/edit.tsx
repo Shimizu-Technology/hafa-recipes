@@ -30,6 +30,9 @@ import { staysWithBaby } from "../lib/well-visits";
 import { dataFrom, formFrom, logTitle, moreKinds, type LogForm } from "../lib/more-logs";
 import { trackerFor, type Tracker } from "../lib/trackers";
 import { isConcern } from "../lib/concerns";
+import { caregiverChoice, isMoment, offersCaregivers } from "../lib/moments";
+import { acceptableDay, milestoneInstant } from "../lib/milestones";
+import { paperTooBig } from "../lib/visit-papers";
 import { LogFields } from "../components/log-fields";
 import { ComposerOpening, JournalComposer } from "../components/journal-composer";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
@@ -68,11 +71,11 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
-    openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.kind ?? "journal"));
+    openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.moment ? "moment" : params.kind ?? "journal"));
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
     // Said where she chose the baby, which can be the details sheet over the page.
@@ -138,8 +141,10 @@ export default function Edit() {
           // The next visit starts in the same space as the visit it came from.
           if (space) d = { ...d, space_id: space, ...(spaceGen !== undefined ? { generation: spaceGen } : {}), shared: space !== boot.personal_space_id };
         }
+        // A first is kept by its day, so a new one starts at noon today on the family's clock, as a checked CDC line does.
+        if (!d && kind === "milestone") d = { ...fresh(kind, child), occurred_at: milestoneInstant(dayKey(profileToday(new Date(), timezone)), timezone).toISOString() };
         d ??= kind === "event" ? newEvent(Crypto.randomUUID(), child, params.day ?? dayKey(profileToday(new Date(), timezone)), timezone)
-          : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : {});
+          : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : params.moment ? { moment: true } : {});
         // The page won't say the same words twice. That's all this does: what's stored stays, and goes back as it was unless she types a title.
         if (d.kind === "journal") {
           const row = b.records.find((r) => r.id === d!.id);
@@ -172,7 +177,8 @@ export default function Edit() {
     return () => clearTimeout(timer);
   }, [draft]);
   // An error above a long form can be off the top of the screen when she taps Save.
-  useEffect(() => { if (error && draft?.kind === "event") toast(error); }, [error]);
+  // A message above a long form, or above a first's fields, would push them down under her thumb (UI-07): it's a toast.
+  useEffect(() => { if (error && (draft?.kind === "event" || draft?.kind === "milestone")) toast(error); }, [error]);
   useEffect(() => {
     const app = AppState.addEventListener("change", (s) => {
       if (s !== "active" && !retired.current && latest.current)
@@ -238,8 +244,8 @@ export default function Edit() {
           type === "camera"
             ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
             : await ImagePicker.launchImageLibraryAsync({
-                // A diaper takes photos only; anything else keeps videos too.
-                mediaTypes: latest.current?.kind === "diaper" ? ["images"] : ["images", "videos"],
+                // A diaper or milestone takes photos only; anything else keeps videos too.
+                mediaTypes: latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
                 allowsMultipleSelection: true,
                 quality: 0.8,
                 selectionLimit: 4,
@@ -255,6 +261,12 @@ export default function Edit() {
             })
           );
       }
+      // A photo the API would refuse is refused here, before it waits to sync and holds up this entry (#988, as #987).
+      const tooBig = (latest.current?.kind === "milestone" || (latest.current && isMoment(latest.current))) && files.map(paperTooBig).find(Boolean);
+      if (tooBig) {
+        await Promise.all(files.map((file) => removeLocal(b.owner, file.uri)));
+        throw Error(tooBig);
+      }
       if (!b.current()) return;
       change({ files: [...latest.current!.files, ...files] });
       await b.saveDraft(slotRef.current, latest.current!);
@@ -269,14 +281,17 @@ export default function Edit() {
     const d = latest.current, from = slotRef.current, state = b.latest ? b.latest() : b.state, boot = state.bootstrap ?? b.state.bootstrap!,
       baby = boot.children.find((child) => child.id === id), name = baby ? babyLabel(baby, boot) : "That baby";
     if (!d || d.existing) return change({ child_id: id });
-    if (d.kind === "diaper") {
-      // Its space follows its baby. A family where she's a caregiver takes no diaper photos, so ones picked are let go.
-      const placed = { space_id: undefined, generation: undefined };
-      if (d.files.length && !addsDiaperPhotos(boot, spaceForNew(state, { ...d, ...placed, child_id: id }))) {
-        setBabyNotice(`Photos aren’t added to ${baby?.name.trim() || "this baby"}’s diapers from this account, so the ones you picked were taken off.`);
+    if (d.kind === "diaper" || d.kind === "milestone" || isMoment(d)) {
+      // Its space follows its baby. A family where she's a caregiver takes no diaper or milestone photos, so ones picked
+      // are let go, and showing caregivers was a choice for the other baby's family, so it starts off again (#988).
+      const placed = { space_id: undefined, generation: undefined, ...(d.data.caregivers ? { data: { ...d.data, caregivers: false } } : {}) };
+      if (d.kind !== "journal" && d.files.length && !addsDiaperPhotos(boot, spaceForNew(state, { ...d, ...placed, child_id: id }))) {
+        setBabyNotice(`Photos aren’t added to ${baby?.name.trim() || "this baby"}’s ${d.kind === "diaper" ? "diapers" : "milestones"} from this account, so the ones you picked were taken off.`);
         return change({ child_id: id, ...placed, files: [] });
       }
-      return change({ child_id: id, ...placed });
+      // An untouched moment follows the new baby's default, as a concern does: a family baby's starts Shared.
+      const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared;
+      return change({ child_id: id, ...placed, ...(isMoment(d) && shown === defaultBefore ? { shared: undefined } : {}) });
     }
     const to = `new:concern:${id ?? ""}`;
     if (!isConcern(d) || !from.startsWith("new:concern:") || to === from) return change({ child_id: id });
@@ -332,6 +347,11 @@ export default function Edit() {
       !d.data.url
     )
       throw Error(d.kind === "journal" ? "Write something or add a photo to keep." : "Add a title, a note, or a source to keep.");
+    if (d.kind === "milestone" && !d.title.trim()) throw Error("Give it a name, like “First bath”.");
+    if (d.kind === "milestone") {
+      const timezone = b.state.bootstrap!.profile.timezone, birth = b.state.bootstrap!.children.find((child) => child.id === d.child_id)?.birth_date;
+      if (!acceptableDay(recordDay(d.occurred_at, timezone), birth, dayKey(profileToday(new Date(), timezone)))) throw Error("Choose a day from the birth to today.");
+    }
     if (logFormProblem.current) throw Error(logFormProblem.current);
     if (trackerFor(d)?.opens === "panel" && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
     if (isCare(d.kind) && !d.existing && !d.child_id && b.state.bootstrap!.children.length)
@@ -397,7 +417,9 @@ export default function Edit() {
         if (!from) return null;
         const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, ...record } = from,
           choice = choiceFor(boot, from),
-          data = choice?.just_me ? { ...from.data, just_me: true } : from.data;
+          chosen = choice?.just_me ? { ...from.data, just_me: true } : from.data,
+          // Only an entry going to the family can be shown to caregivers. Just me, or a baby who's only hers, sends none (#988).
+          data = chosen.caregivers && !offersCaregivers(boot, from, records.find((row) => row.id === from.id)) ? { ...chosen, caregivers: false } : chosen;
         // A timed contraction's end goes by its own action, so what's saved keeps the end this phone has now.
         // An edit of a diaper always says which photos it keeps, even none, so taking the last one off is said out loud.
         // A new one leaves an empty list out, so what it sends hashes as it did before photos.
@@ -593,6 +615,11 @@ export default function Edit() {
   // A diaper's photos go where it does: a saved one stays in its space, and a new one follows its baby.
   const diaperPhotos = draft?.kind === "diaper" && addsDiaperPhotos(b.state.bootstrap,
     draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft));
+  // A milestone's photos are a parent's to add, as a diaper's are.
+  const milestonePhotos = draft?.kind === "milestone" && addsDiaperPhotos(b.state.bootstrap, draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft));
+  // Off unless she ticks it, one entry at a time. Unticked is sent as false, so taking it back is said out loud.
+  const caregiverBox = draft && offersCaregivers(b.state.bootstrap, draft, b.records.find((row) => row.id === draft.id)) && <Choice label={caregiverChoice.label}
+    detail={caregiverChoice.detail} selected={!!draft.data.caregivers} onPress={() => data({ caregivers: !draft.data.caregivers })} />;
   // A contraction the timer touched (see startLocked): its start stays as the timer set it; its end has its own action.
   const timesLocked = draft?.kind === "contraction" && startLocked(b.records.find((r) => r.id === draft.id));
   const notesField = draft && ((!["feeding", "sleep", "diaper"].includes(draft.kind) || showDetails) && (
@@ -653,7 +680,7 @@ export default function Edit() {
     />;
     const choice = choiceFor(b.state.bootstrap, draft), row = b.records.find((r) => r.id === draft.id), babies = b.state.bootstrap!.children,
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(b.state.bootstrap!, draft, row)) : undefined;
-    return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
+    return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} moment={isMoment(draft)} caregivers={caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
       status={[forBaby && babyLabel(forBaby, b.state.bootstrap), choice ? (choice.shared ? "Shared" : "Just me") : visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
@@ -666,7 +693,8 @@ export default function Edit() {
         {choice && <View><Copy kind="small">Who can see this?</Copy>{sharing}</View>}
         {caregiverKeeps(b.state, draft) && <Copy kind="small" tone="muted">Only you can see this. It isn’t shared with the family.</Copy>}
         {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
-        {clinician}
+        {/* A good moment isn't something a clinician said. */}
+        {!isMoment(draft) && clinician}
         {!!draft.data.paste_origin && (!row?.created_by || row.created_by === b.owner) && <Button secondary title="Remove original words" disabled={busy} onPress={() => data({ paste_origin: null })} />}
       </>} />;
   }
@@ -679,13 +707,13 @@ export default function Edit() {
             ? "Save a post"
             : draft.kind === "question"
                 ? "For your next visit"
-                : kindWord(draft.kind)
+                : draft.kind === "milestone" ? "Add a first" : kindWord(draft.kind)
       }
       back
       footer={<Button title={draft.existing ? "Save changes" : draft.kind === "collection" ? "Save category" : draft.kind === "source" ? "Save post" : "Save " + kindWord(draft.kind).toLowerCase()} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}
       subtitle={saved ? "Draft saved privately on this device." : "Your draft stays here while you write."}
     >
-      {!!error && <Notice error>{error}</Notice>}
+      {!!error && draft.kind !== "milestone" && <Notice error>{error}</Notice>}
       {log?.about !== "her" && (showDetails || !["question", "collection", "source"].includes(draft.kind)) && b.state.bootstrap!.children.length > 0 && whoFor}
       {!!babyNotice && <Notice error>{babyNotice}</Notice>}
       {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
@@ -698,7 +726,7 @@ export default function Edit() {
       {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title)} onChange={(form) => logForm(form, draft.data)} />}
       {!isLog && draft.kind !== "contraction" && ((!["feeding", "sleep", "diaper", "question", "source"].includes(draft.kind)) || showDetails) && (
         <Field
-          label={["feeding", "sleep", "diaper"].includes(draft.kind) ? "Label (optional)" : writing ? "Title (optional)" : "Title"}
+          label={["feeding", "sleep", "diaper"].includes(draft.kind) ? "Label (optional)" : writing ? "Title (optional)" : draft.kind === "milestone" ? "What was it?" : "Title"}
           maxLength={titleLimit}
           value={draft.title}
           onChange={(title) => change({ title })}
@@ -707,7 +735,7 @@ export default function Edit() {
               ? "Breastfeeding tips I want to remember"
               : draft.kind === "routine"
                 ? "Hospital bag, evening routine…"
-                : kindWord(draft.kind)
+                : draft.kind === "milestone" ? "First bath, first tooth…" : kindWord(draft.kind)
           }
         />
       )}
@@ -826,7 +854,10 @@ export default function Edit() {
           onChange={(contents) => data({ contents: (contents || null) as RecordData["contents"] })}
         />
       )}
-      {draft.kind !== "collection" && (!writing || showDetails) && !timesLocked && <DateField
+      {/* A milestone is kept by its day, at noon on the family's clock, as a checked CDC line is. */}
+      {draft.kind === "milestone" && <DateField dateOnly label="Date" value={recordDay(draft.occurred_at, b.state.bootstrap!.profile.timezone)}
+        onChange={(day) => change({ occurred_at: milestoneInstant(day, b.state.bootstrap!.profile.timezone).toISOString() })} />}
+      {draft.kind !== "collection" && draft.kind !== "milestone" && (!writing || showDetails) && !timesLocked && <DateField
         label={draft.kind === "sleep" ? "Sleep started" : draft.kind === "contraction" ? "Started" : "Date and time"}
         value={draft.occurred_at}
         timeZone={isCare(draft.kind) || moreKinds.includes(draft.kind) ? b.state.bootstrap!.profile.timezone : undefined}
@@ -998,13 +1029,15 @@ export default function Edit() {
         />
       )}
       {!writing && draft.kind !== "collection" && notesField}
-      {(["source", "question"].includes(draft.kind) || diaperPhotos) && (!writing || showDetails) && (draft.kind !== "diaper" || showDetails) && (
-        <Section title={draft.kind === "diaper" ? "Photos" : "Photos & documents"}>
+      {(["source", "question"].includes(draft.kind) || diaperPhotos || milestonePhotos) && (!writing || showDetails) && (draft.kind !== "diaper" || showDetails) && (
+        <Section title={draft.kind === "diaper" || draft.kind === "milestone" ? "Photos" : "Photos & documents"}>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <Button secondary title="Photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
             <Button secondary title="Camera" icon="camera-outline" onPress={() => void choose("camera")} />
-            {draft.kind !== "diaper" && <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />}
+            {draft.kind !== "diaper" && draft.kind !== "milestone" && <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />}
           </View>
+          {/* The parents see a milestone's photos. Who else does is said here, beside them. */}
+          {draft.kind === "milestone" && caregiverBox}
           {draft.files.map((f) => (
             <Card key={f.id} tone="soft">
               {f.mime_type.startsWith("image/") && (

@@ -9,10 +9,11 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import AwareDatetime, Field, ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 
 from app.domains.baby.access import (
     CAREGIVER_KINDS,
+    HIDDEN_PHOTO_KINDS,
     access_for,
     family_enabled,
     family_open_to,
@@ -238,11 +239,12 @@ SOURCE_ADDITIONS = ("relevance", "suggested_category", "just_me", "user_text", "
 PATCH_ADDITIONS = {
     "event": ("medical_visit", "just_me", "provider_default_at", "provider_default", "paste_origin", "clinician_age", "doctor", "due_date_snapshot", "results", "result_status", "follow_up"),
     "diaper": ("color", *DIAPER_TEXTURE_FIELDS, "attachment_ids"),
-    "journal": ("event_id", "just_me", "paste_origin", "concern"),
+    "journal": ("event_id", "just_me", "paste_origin", "concern", "moment", "caregivers"),
     "collection": ("just_me",),
     "question": ("event_id",),
     "growth": ("event_id",),
     "custom": ("event_id",),
+    "milestone": ("caregivers",),
 }
 
 
@@ -1221,8 +1223,17 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     no_event_link_from_legacy(client, body.data)
     if access.enabled and access.target.role == "caregiver" and body.kind not in CAREGIVER_KINDS:
         raise HTTPException(403, "This role cannot save this kind of item")
-    if access.enabled and access.target.role == "caregiver" and body.kind in ("diaper", "event") and body.data.get("attachment_ids"):
+    caregiving = access.enabled and access.target.role == "caregiver"
+    if caregiving and body.kind in HIDDEN_PHOTO_KINDS - {"milestone"} and body.data.get("attachment_ids"):
         raise HTTPException(403, "Only a parent can add photos to a diaper" if body.kind == "diaper" else "Only a parent can add papers to a visit")
+    if caregiving and body.kind == "milestone" and any(
+            str(value) not in access.own_assets for value in body.data.get("attachment_ids") or []):
+        # A caregiver's milestone holds only their own photos; another's can't be re-attached to reach them (#988).
+        raise HTTPException(403, "A caregiver can add only their own photos")
+    if caregiving and body.data.get("caregivers"):
+        raise HTTPException(403, "Only a parent can choose what caregivers see")
+    if access.enabled and access.target.space.kind == "personal" and body.data.get("caregivers"):
+        raise HTTPException(422, "Only an entry shared with the family can be shown to caregivers")
     member = access.member
     if body.kind == "source" and body.data.get("relevance") is not None:
         body.data["relevance"] = user_timing(body.data["relevance"])
@@ -1323,12 +1334,23 @@ async def patch_record(
         values["body"] = row.body
         values["data"] = {key: value for key, value in values["data"].items() if key not in VISIT_PRIVATE_FIELDS}
         values["data"].update({key: value for key, value in row.data.items() if key in VISIT_PRIVATE_FIELDS})
-    if caregiver_hidden_photos(row, access) and isinstance(values["data"], dict):
-        # Photos a caregiver can't see stay as the parents left them, whatever the edit sent. Data that isn't an object is
-        # left for validation to refuse.
-        values["data"] = {key: value for key, value in values["data"].items() if key != "attachment_ids"}
-        if row.data.get("attachment_ids"):
-            values["data"]["attachment_ids"] = deepcopy(row.data["attachment_ids"])
+    if (access.enabled and row.kind in HIDDEN_PHOTO_KINDS and access.grant(row).role == "caregiver"
+            and isinstance(values["data"], dict)):
+        # Everyone else's photos, and who they're shown to, stay as they were, whatever a caregiver's edit sent. Only on
+        # a milestone does a caregiver add or take off photos, and only their own, and only by sending the list: an edit
+        # that leaves it out changes none of them (#988). Data that isn't an object is left for validation to refuse.
+        stored = row.data.get("attachment_ids") or []
+        sent = body.data.get("attachment_ids") if isinstance(body.data, dict) and "attachment_ids" in body.data else None
+        if row.kind == "milestone" and isinstance(sent, list):
+            kept = [value for value in stored if str(value) not in access.own_assets]
+            own = [value for value in sent if str(value) in access.own_assets]
+        else:
+            kept, own = stored, []
+        values["data"] = {key: value for key, value in values["data"].items() if key not in ("attachment_ids", "caregivers")}
+        if kept or own:
+            values["data"]["attachment_ids"] = deepcopy(kept) + own
+        if row.data.get("caregivers"):
+            values["data"]["caregivers"] = True
     if row.kind == "event":
         stamp_provider_default(values["data"], row.data)
         from app.domains.baby.access import medical_visit
@@ -1346,7 +1368,8 @@ async def patch_record(
             valid.child_id = None
     valid.child_id = await personal_child_link(db, access, valid.child_id, row.kind, valid.data.get("attachment_ids", []))
     # The parents' photos a caregiver keeps unseen were checked when a parent saved them, and aren't theirs to open.
-    checked = ({key: value for key, value in valid.data.items() if key != "attachment_ids"}
+    checked = ({**valid.data, "attachment_ids": [value for value in valid.data.get("attachment_ids", [])
+                                                 if str(value) in access.own_assets]}
                if caregiver_hidden_photos(row, access) else valid.data)
     await validate_relations(db, access, generation, valid.child_id, checked,
                              record_id=row.id, kind=row.kind)
@@ -1356,6 +1379,15 @@ async def patch_record(
         valid.data.get("attachment_ids", [])
     )
     previous_child = row.child_id
+    if access.enabled and valid.data.get("caregivers") and access.grant(row).space.kind == "personal":
+        # Nobody else is in a personal space, so there are no caregivers to show it to (#988).
+        valid.data.pop("caregivers")
+    if access.enabled and bool(row.data.get("caregivers")) != bool(valid.data.get("caregivers")):
+        # Shown to caregivers or taken back: a caregiver's phone reads the family again, so it gains or drops the entry
+        # and its photos, which a row's own change can't say for a reader who no longer sees it.
+        await db.execute(update(BabySpaceMember).where(
+            BabySpaceMember.space_id == row.space_id, BabySpaceMember.status == "active"
+        ).values(access_version=BabySpaceMember.access_version + 1))
     for key in ("title", "body", "child_id", "occurred_at", "data"):
         setattr(row, key, getattr(valid, key))
     row.revision, row.updated_at = row.revision + 1, now()

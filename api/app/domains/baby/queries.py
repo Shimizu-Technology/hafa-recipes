@@ -90,15 +90,22 @@ def records_query(
         body, data = BabyRecord.body, BabyRecord.data
         caregivers = [grant.id for grant in owner.spaces if grant.role == "caregiver"] if getattr(owner, "enabled", False) else []
         if caregivers:
-            from app.domains.baby.access import VISIT_PRIVATE_FIELDS, VISIT_SIGNAL_FIELDS
+            from app.domains.baby.access import (
+                HIDDEN_PHOTO_KINDS,
+                VISIT_PRIVATE_FIELDS,
+                VISIT_SIGNAL_FIELDS,
+            )
 
             # Search only the content this reader may see, including totals and pagination.
             medical = or_(BabyRecord.data["category"].as_string() == "appointment",
                 BabyRecord.data["medical_visit"].as_boolean().is_(True),
                 *(BabyRecord.data[key].as_string().is_not(None) for key in VISIT_SIGNAL_FIELDS)).is_(True)
             private = and_(BabyRecord.kind == "event", BabyRecord.space_id.in_(caregivers), medical)
+            # Photo ids on rows whose photos stay the parents' aren't searched either, so no search confirms one (#988).
+            photos = and_(BabyRecord.kind.in_(sorted(HIDDEN_PHOTO_KINDS)), BabyRecord.space_id.in_(caregivers))
             body = case((private, ""), else_=body)
-            data = case((private, data.op("-")(array(sorted(VISIT_PRIVATE_FIELDS)))), else_=data)
+            data = case((private, data.op("-")(array(sorted(VISIT_PRIVATE_FIELDS | {"attachment_ids"})))),
+                        (photos, data.op("-")("attachment_ids")), else_=data)
         query = query.where(
             or_(
                 BabyRecord.title.ilike(term, escape="\\"),

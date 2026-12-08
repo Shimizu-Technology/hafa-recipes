@@ -277,3 +277,21 @@ describe("deleting several logs in one tap", () => {
     expect(scope.dismiss).toHaveBeenCalled();
   });
 });
+
+it("#988: gives a caregiver no way to change a moment a parent showed them, and keeps their own entries' menu", async () => {
+  const b = setup([]);
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, personal_space_id: "p", spaces: [
+    { id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 2, access_version: 1 }] } as any };
+  const moment = { ...row("journal", "m"), space_id: "f", data: { moment: true, caregivers: true } } as BabyRecord;
+  await act(async () => { renderer = create(<RecordMenu record={moment} title="Moment" onError={vi.fn()} />); });
+  expect(renderer!.root.findByType("ActionSheet" as React.ElementType).props.actions).toEqual([]);
+  expect(JSON.stringify(renderer!.toJSON())).not.toContain("More actions");
+  await act(async () => renderer!.unmount());
+  for (const record of [{ ...row("journal", "mine"), space_id: "p" }, { ...row("milestone", "first"), space_id: "f" }] as BabyRecord[]) {
+    await act(async () => { renderer = create(<RecordMenu record={record} title="Entry" onError={vi.fn()} />); });
+    const sheet = renderer!.root.findByType("ActionSheet" as React.ElementType);
+    expect(sheet.props.actions.map((action: { title: string }) => action.title)).toEqual(["Edit", "Delete"]);
+    await act(async () => renderer!.unmount());
+  }
+  renderer = undefined;
+});

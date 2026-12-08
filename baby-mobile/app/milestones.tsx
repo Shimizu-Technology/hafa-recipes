@@ -3,7 +3,9 @@ import { useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { acceptableDay, checkedMilestones, dayOfRecord, keepsakes, milestoneInstant, milestones, openingAge, type Milestone } from "@/lib/milestones";
+import { acceptableDay, checkedMilestones, customFirsts, dayOfRecord, keepsakes, milestoneInstant, milestones, openingAge, type Milestone } from "@/lib/milestones";
+import { photoWords, waitingFiles } from "../lib/concerns";
+import { addsDiaperPhotos } from "../lib/spaces";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { amendCare, careWrite, logCare } from "@/lib/quick-care";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
@@ -24,7 +26,7 @@ function MilestoneRow({ item, rows, day, open, onToggle, onOpen, onDay, onRemove
   item: Milestone; rows?: BabyRecord[]; day?: string; open: boolean; onToggle: () => void; onOpen: () => void;
   onDay: (key: string) => void; onRemove: () => void;
 }) {
-  const c = useColors(), checked = !!rows?.length;
+  const b = useBaby(), c = useColors(), checked = !!rows?.length, photos = rows ? photoWords(rows[0], waitingFiles(b.state, rows[0])) : "";
   return <View style={{ backgroundColor: c.surface, paddingHorizontal: 16, gap: 8, paddingBottom: open ? 12 : 0 }}>
     <PressTarget accessibilityRole="checkbox" accessibilityState={{ checked }} accessibilityLabel={item.text}
       accessibilityValue={day ? { text: longDay(day) } : undefined} accessibilityHint={checked ? "Shows its date" : "Saves this with today’s date"}
@@ -32,11 +34,14 @@ function MilestoneRow({ item, rows, day, open, onToggle, onOpen, onDay, onRemove
       <Icon name={checked ? "checkmark-circle" : "ellipse-outline"} size={28} color={checked ? c.accentText : c.muted} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Copy>{item.text}</Copy>
-        {!!day && <Copy numeric kind="small" tone="muted">{longDay(day)}</Copy>}
+        {!!day && <Copy numeric kind="small" tone="muted">{[longDay(day), photos].filter(Boolean).join(" · ")}</Copy>}
       </View>
     </PressTarget>
     {open && !!day && <View style={{ gap: 8 }}>
       <DateField dateOnly label="Date" value={day} onChange={onDay} />
+      {/* A parent's to add, as on a diaper. Between the date and Take this back, which stays where it was. */}
+      {!!rows && addsDiaperPhotos(b.state.bootstrap, rows[0].space_id) && <Button secondary icon="camera-outline" title={photos ? "Add or remove photos" : "Add a photo"}
+        onPress={() => router.push({ pathname: "/edit", params: { id: rows[0].id, kind: "milestone" } })} />}
       <Button secondary title="Take this back" onPress={onRemove} />
     </View>}
   </View>;
@@ -51,7 +56,7 @@ export default function Milestones() {
     timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(minute, timeZone), todayKey = dayKey(today),
     child = timingChild(b.state, today), childId = child?.id ?? null,
     care = useTodayCare({ kinds: ["milestone"], limit: 500, pages: 2, poll: false, child: childId }),
-    checked = checkedMilestones(care.all, childId), kept = keepsakes(checked),
+    checked = checkedMilestones(care.all, childId), kept = keepsakes(checked, customFirsts(care.all, childId)),
     [view, setView] = useState("age"), [ageId, setAgeId] = useState<string | null>(null), [openId, setOpenId] = useState<string | null>(null),
     age = milestones.ages.find((one) => one.id === ageId) ?? openingAge(child?.birth_date, today);
   async function check(item: Milestone) {
@@ -86,6 +91,8 @@ export default function Milestones() {
     <ChildFilter only={childId ?? undefined} />
     {notBorn ? <Empty icon="ribbon-outline" title="Milestones start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       <FilterChips label="View" value={view} onChange={setView} options={[{ label: "By age", value: "age" }, { label: "Keepsakes", value: "kept" }]} />
+      {/* In both views, in the same place, so changing view never moves it. */}
+      <Button secondary icon="add" title="Add a first" onPress={() => router.push({ pathname: "/edit", params: { kind: "milestone", child: childId! } })} />
       {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {view === "age" && <FilterChips label="Age" value={age.id} onChange={(id) => { setAgeId(id); setOpenId(null); }} options={milestones.ages.map((one) => ({ label: one.label, value: one.id }))} />}
       {!largeText && credit}
@@ -102,9 +109,9 @@ export default function Milestones() {
           </Grouped>
         </Section>)}
       </> : kept.length ? <Grouped>
-        {kept.map((row) => <Row key={row.id} numericDetail title={row.title} detail={longDay(dayOfRecord(row, timeZone))} icon="ribbon-outline"
+        {kept.map((row) => <Row key={row.id} numericDetail title={row.title} detail={[longDay(dayOfRecord(row, timeZone)), photoWords(row, waitingFiles(b.state, row))].filter(Boolean).join(" · ")} icon="ribbon-outline"
           onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
-      </Grouped> : <Empty icon="ribbon-outline" title="Nothing kept yet" body="Moments you check off show up here, with their dates." />}
+      </Grouped> : <Empty icon="ribbon-outline" title="Nothing kept yet" body="Milestones you check off and firsts you add show up here, with their dates." />}
       {largeText && credit}
       <Card tone="soft" style={{ gap: 8, borderRadius: radii.card }}>
         <Copy kind="small">{milestones.not_a_screening_tool}</Copy>

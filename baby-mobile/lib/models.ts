@@ -308,6 +308,10 @@ export interface RecordData {
   provenance?: "caregiver_observation" | "clinician_instruction";
   /** A journal entry that's a health concern about the baby (lib/concerns.ts). */
   concern?: boolean;
+  /** A journal entry that's a good moment, shared with the family (lib/moments.ts). Never a concern too. */
+  moment?: boolean;
+  /** A moment, or a milestone's photos, a parent also shows to caregivers. Sent as false to take it back. */
+  caregivers?: boolean;
   url?: string;
   topics?: string[];
   source_text?: string;
@@ -385,6 +389,8 @@ export interface BabyRecord {
   generation?: number;
   /** Who logged it, with spaces listed. Null once that account is gone, and missing while it's still queued here. */
   created_by?: string | null;
+  /** For a caregiver, which of its photos are her own uploads, so a phone that didn't upload them keeps them (#988). */
+  own_attachment_ids?: string[];
 }
 export type RecordWrite = Pick<BabyRecord, "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
   revision?: number;

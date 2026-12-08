@@ -4,11 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import type { BabyRecord, Child } from "./models";
 
-const m = vi.hoisted(() => ({ rows: [] as unknown[], child: {} as unknown, logged: [] as { record: { kind: string; title: string; child_id: string; data: { milestone_id: string } } }[], undone: 0, amended: 0, deleted: [] as { rows: { id: string }[]; label: string }[], toast: vi.fn(), push: vi.fn() }));
+const m = vi.hoisted(() => ({ rows: [] as unknown[], child: {} as unknown, logged: [] as { record: { kind: string; title: string; child_id: string; data: { milestone_id: string } } }[], undone: 0, amended: 0, deleted: [] as { rows: { id: string }[]; label: string }[], toast: vi.fn(), push: vi.fn(), spaces: undefined as unknown }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { children: [m.child], profile: { timezone: "Pacific/Guam" } }, selectedChild: null } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { children: [m.child], profile: { timezone: "Pacific/Guam" }, spaces: m.spaces }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({
@@ -37,9 +37,10 @@ const first = milestones.ages[0].domains[0].items[0];
 let renderer: ReactTestRenderer | undefined;
 const mount = () => act(async () => { renderer = create(<Milestones />); });
 const words = () => JSON.stringify(renderer!.toJSON());
+const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === title)!;
 const row = (label: string) => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => n.props.accessibilityLabel === label)!;
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.child = born; m.logged = []; m.undone = 0; m.amended = 0; m.deleted = []; m.toast.mockClear(); m.push.mockClear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.child = born; m.logged = []; m.undone = 0; m.amended = 0; m.deleted = []; m.toast.mockClear(); m.push.mockClear(); m.spaces = undefined; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 const saved = (): BabyRecord => ({ id: "m1", kind: "milestone", title: first.text, body: "", child_id: "kid", occurred_at: "2027-02-20T02:00:00Z", data: { milestone_id: first.id }, revision: 1, created_at: "", updated_at: "" });
@@ -95,7 +96,7 @@ describe("checking one off", () => {
     await act(async () => field.props.onChange("2027-01-01"));
     expect(m.amended).toBe(1);
     expect(m.toast).toHaveBeenCalled();
-    await act(async () => renderer!.root.findAll((n) => String(n.type) === "Button")[0].props.onPress());
+    await act(async () => button("Take this back").props.onPress());
     // Taken back like any deleted log: held, with Undo, rather than gone at once.
     expect(m.undone).toBe(0);
     expect(m.deleted).toEqual([{ rows: [expect.objectContaining({ id: saved().id })], label: "Milestone" }]);
@@ -110,5 +111,43 @@ describe("checking one off", () => {
     expect(kept.props.detail).toContain("February 20, 2027");
     kept.props.onPress();
     expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "m1" } });
+  });
+});
+
+describe("photos and firsts (#988)", () => {
+  const custom = (): BabyRecord => ({ ...saved(), id: "f1", title: "First bath", occurred_at: "2027-03-01T02:00:00Z", data: { attachment_ids: ["p1", "p2"] } });
+  it("adds a first of her own from either view, in the same place, for this baby", async () => {
+    await mount();
+    await act(async () => button("Add a first").props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "milestone", child: "kid" } });
+    const views = renderer!.root.findAll((n) => String(n.type) === "FilterChips")[0];
+    await act(async () => views.props.onChange("kept"));
+    expect(button("Add a first")).toBeTruthy();
+  });
+  it("offers a photo on a checked line, between its date and Take this back, and counts what it holds", async () => {
+    m.rows = [{ ...saved(), data: { milestone_id: first.id, attachment_ids: ["p1"] } }];
+    await mount();
+    expect(words()).toContain("1 photo");
+    await act(async () => row(first.text).props.onPress());
+    const titles = renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title);
+    expect(titles.slice(titles.indexOf("Add or remove photos"))).toEqual(["Add or remove photos", "Take this back"]);
+    await act(async () => button("Add or remove photos").props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/edit", params: { id: "m1", kind: "milestone" } });
+  });
+  it("offers a caregiver no photo, as the API would refuse one", async () => {
+    m.rows = [{ ...saved(), space_id: "fam" }];
+    m.spaces = [{ id: "fam", kind: "family", role: "caregiver", generation: 1 }];
+    await mount();
+    await act(async () => row(first.text).props.onPress());
+    expect(renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).not.toContain("Add a photo");
+  });
+  it("keeps her own firsts with the checked ones, newest first, with their photos", async () => {
+    m.rows = [saved(), custom()];
+    await mount();
+    const views = renderer!.root.findAll((n) => String(n.type) === "FilterChips")[0];
+    await act(async () => views.props.onChange("kept"));
+    const kept = renderer!.root.findAll((n) => String(n.type) === "Row");
+    expect(kept.map((n) => n.props.title)).toEqual(["First bath", first.text]);
+    expect(kept[0].props.detail).toBe("March 1, 2027 · 2 photos");
   });
 });

@@ -1,6 +1,7 @@
 import type { BabyRecord, Kind } from "./models";
 import { careKinds } from "./models";
 import { herLog } from "./spaces";
+import { isMoment } from "./moments";
 import { trackedKinds } from "./trackers";
 import { codeShape } from "./join-link";
 
@@ -29,7 +30,7 @@ const counted = (rows: number, one: string, many = one + "s") => (rows ? [`${row
 const careLogs = new Set<Kind>([...careKinds, ...trackedKinds]);
 /** What goes when a family is created, in her words. It's the only automatic publish there is, so it says all of it. */
 export function whatBecomesShared(rows: readonly BabyRecord[], babies: readonly string[]) {
-  const going = rows.filter((row) => row.kind !== "journal" && !row.data.just_me && !herLog(row)),
+  const going = rows.filter((row) => (row.kind !== "journal" || isMoment(row)) && !row.data.just_me && !herLog(row)),
     of = (...kinds: Kind[]) => going.filter((row) => kinds.includes(row.kind)).length;
   return [
     ...babies.map((name) => `${name}’s profile`),
@@ -39,6 +40,7 @@ export function whatBecomesShared(rows: readonly BabyRecord[], babies: readonly 
     ...counted(of("collection"), "category", "categories"),
     ...counted(of("question"), "doctor question"),
     ...counted(of("routine"), "list"),
+    ...counted(going.filter(isMoment).length, "moment"),
   ];
 }
 /**

@@ -611,6 +611,23 @@ describe("Today follows the trackers", () => {
     // Its tile says it already, so the row steps back.
     expect(find("Row", () => true).map((n) => n.props.title)).not.toContain("Milestones");
   });
+  it("#988: keeps a moment two taps away, where Milestones' row was, and shows Milestones from the birth", async () => {
+    baby({});
+    await render();
+    expect(tiles()).toContain("Milestones");
+    const titles = find("Row", () => true).map((n) => n.props.title);
+    expect(titles.slice(titles.indexOf("Keep a moment"), titles.indexOf("Keep a moment") + 2)).toEqual(["Keep a moment", "Well visits & shots"]);
+    (find("Row", (p) => p.title === "Keep a moment")[0].props.onPress as () => void)();
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", moment: "1", child: "baby" } });
+  });
+  it("#988: offers a caregiver no moment, which is the parents' to share", async () => {
+    const account = baby({});
+    account.state.bootstrap!.personal_space_id = "p";
+    account.state.bootstrap!.spaces = [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 2, access_version: 1 }] as never;
+    Object.assign(account.state.bootstrap!.children[0], { space_id: "f" });
+    await render();
+    expect(find("Row", () => true).map((n) => n.props.title)).not.toContain("Keep a moment");
+  });
   it("has the suggestion card only once the baby's here", async () => {
     baby({});
     await render();
@@ -621,7 +638,7 @@ describe("Today follows the trackers", () => {
     expect(find("TrackerSuggestion", () => true)).toHaveLength(0);
   });
   it("points to What shows when she's turned everything off, rather than leave no way back", async () => {
-    baby({ tracking: { breast: false, bottle: false, diaper: false, sleep: false, growth: false } });
+    baby({ tracking: { breast: false, bottle: false, diaper: false, sleep: false, growth: false, milestone: false } });
     await render();
     const row = find("Row", (p) => p.title === "What shows")[0];
     expect(row).toBeDefined();

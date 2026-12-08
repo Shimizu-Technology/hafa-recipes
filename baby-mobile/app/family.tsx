@@ -9,6 +9,7 @@ import { installationId, nativeSharingAvailable } from "@/modules/hafa-baby-shar
 import { Button, Card, Choice, Copy, Field, Grouped, Loading, Notice, Row, Screen, Section, useToast } from "@/components/ui";
 import { ApiError, PhonesNotReady } from "../lib/api";
 import { looksLikeCode } from "../lib/family";
+import { isMoment } from "../lib/moments";
 import { takeJoinLink } from "../lib/join-link";
 import { codeFrom, forgetInvite, heldInvite, holdInvite, inviteLink, inviteMessage, whatBecomesShared, type FamilyInvite, type FamilyMember, type FamilyReadiness, type InvitePreview } from "../lib/family";
 import { babyLabel, familyOpen, familySpaces, herLog, rowFence } from "../lib/spaces";
@@ -132,7 +133,8 @@ function Invite({ onBack }: { onBack: () => void }) {
     } finally { setBusy(false); }
   }
   if (invite) return <ShownCode invite={invite} onDone={() => { forgetInvite(); onBack(); }} />;
-  const movable = (rows ?? []).filter((row) => (row.kind === "source" || row.kind === "collection") && !row.data.just_me),
+  // Moments are shared by default, so ones saved before the family come along too, unless she unticks them (#988).
+  const movable = (rows ?? []).filter((row) => (row.kind === "source" || row.kind === "collection" || isMoment(row)) && !row.data.just_me),
     going = (rows ?? []).filter((row) => !justMe.includes(row.id));
   return <>
     {!!error && <Notice error>{error}</Notice>}
@@ -145,12 +147,12 @@ function Invite({ onBack }: { onBack: () => void }) {
         {whatBecomesShared(going, bootstrap.children.map((child) => child.name)).map((line) => <Copy key={line}>{line}</Copy>)}
         <Copy kind="small" tone="muted">Everyone you invite as a parent can see and change these, and each parent’s Ask can use them when AI is on.</Copy>
       </Section>
-      {!!movable.length && <Section title="Saved posts and categories">
+      {!!movable.length && <Section title={movable.some(isMoment) ? "Saved posts, categories and moments" : "Saved posts and categories"}>
         <Copy kind="small" tone="muted">Untick any you’d rather keep to yourself.</Copy>
         {movable.map((row) => <Choice key={row.id} label={row.kind === "source" ? sourceTitle(row) : row.title} selected={!justMe.includes(row.id)} onPress={() => setJustMe((now) => now.includes(row.id) ? now.filter((id) => id !== row.id) : [...now, row.id])} />)}
       </Section>}
       <Section title="What stays private">
-        <Copy>Your journal, your Ask chats{(rows ?? []).some(herLog) ? ", and your own logs like blood pressure" : ""}. Only you can see these, and only your Ask can use them.</Copy>
+        <Copy>Your journal{movable.some(isMoment) ? " (apart from the moments above)" : ""}, your Ask chats{(rows ?? []).some(herLog) ? ", and your own logs like blood pressure" : ""}. Only you can see these, and only your Ask can use them.</Copy>
       </Section>
     </>}
     {!readiness?.ready

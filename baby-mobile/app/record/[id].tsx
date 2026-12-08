@@ -29,12 +29,14 @@ import { RelatedRows } from "../../components/related-rows";
 import { ShareToggle } from "@/components/share-toggle";
 import { duplicateHint, duplicateOf, loggedByName } from "../../lib/logged-by";
 import { SourceRecovery } from "@/components/source-recovery";
-import { addsDiaperPhotos, babyLabel, isCaregiver } from "../../lib/spaces";
+import { addsDiaperPhotos, babyLabel, familySpaces, isCaregiver } from "../../lib/spaces";
 import { ApiError } from "../../lib/api";
 import { useOpenJournal } from "../../lib/use-open-journal";
 import { DeleteQuestions, RecordMenu } from "../../components/record-menu";
 import { AskButton } from "../../components/detail-chrome";
-import { concernLabel, isConcern, photoCount, waitingFiles } from "../../lib/concerns";
+import { concernLabel, isConcern, photoCount } from "../../lib/concerns";
+import { isMoment, momentLabel } from "../../lib/moments";
+import { paperProblems, visitPapers, withoutWaitingPaper } from "../../lib/visit-papers";
 export default function RecordDetail() {
   const { id } = useLocalSearchParams<{ id: string }>(),
     b = useBaby(),
@@ -174,8 +176,9 @@ export default function RecordDetail() {
     dateOnly = datedOnly(record),
     summary = moreKinds.includes(record.kind) ? careSummary(record.kind, data, record.occurred_at) : "",
     // From the latest queued save, so a photo added and then taken off again offline isn't shown or counted.
-    localFiles = waitingFiles(b.state, record),
-    heading = data.label ?? (isConcern(record) ? concernLabel : kindName[record.kind]);
+    // Every unsent save's photos, not just the latest's, so one a refused save still holds shows with its Remove.
+    localFiles = visitPapers(b.state, record).waiting, stuck = paperProblems(b.state, record.id),
+    heading = data.label ?? (isConcern(record) ? concernLabel : isMoment(record) ? momentLabel : kindName[record.kind]);
   return (
     <Screen
       // A saved post's own title is its heading, so the bar just says back and ⋯.
@@ -240,7 +243,7 @@ export default function RecordDetail() {
         </Card>
       )}
       {/* After the log, never in its way: a photo to show the doctor goes on from here or from Edit. */}
-      {record.kind === "diaper" && !record.cache_partial && addsDiaperPhotos(b.state.bootstrap, record.space_id) && <Button secondary icon="camera-outline" title={photoCount(record, localFiles) ? "Add or remove photos" : "Add a photo"}
+      {(record.kind === "diaper" || record.kind === "milestone") && !record.cache_partial && addsDiaperPhotos(b.state.bootstrap, record.space_id) && <Button secondary icon="camera-outline" title={photoCount(record, localFiles) ? "Add or remove photos" : "Add a photo"}
         onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })} />}
       {record.kind === "contraction" && (() => {
         const now = new Date(),
@@ -338,9 +341,13 @@ export default function RecordDetail() {
                 />
               )}
               <Copy kind="small">{file.name}</Copy>
-              <Copy kind="small" tone="muted">
+              {/* A refused photo says why, and comes off here, so it can't hold up every later change to this entry (#988). */}
+              {stuck[file.id] ? <>
+                <Notice error>{`Couldn’t save this photo. ${stuck[file.id]}`}</Notice>
+                <Button variant="ghost" title="Remove this photo" onPress={() => void b.commit((state) => withoutWaitingPaper(state, record.id, file.id)).then(() => b.sync()).catch((e) => setError(messageFor(e)))} />
+              </> : <Copy kind="small" tone="muted">
                 Saved on this device. The original will upload when syncing resumes.
-              </Copy>
+              </Copy>}
             </Card>
           ))}
           {(data.attachment_ids ?? []).map((attachmentId) => (
@@ -355,6 +362,8 @@ export default function RecordDetail() {
       {/* Above who can see it, so it's on screen after saving something short. */}
       {(record.kind === "journal" || record.kind === "question") && <Grouped><Row title="Your journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => openJournal(record.kind)} /></Grouped>}
       {source ? <SourceMore record={record} onError={setError} onTiming={(relevance) => void update({ ...data, relevance })} /> : <ShareToggle record={record} />}
+      {/* Said to the parents, who chose it in Edit. A caregiver reading it already knows. */}
+      {data.caregivers === true && !isCaregiver(b.state.bootstrap) && familySpaces(b.state.bootstrap).some((space) => space.id === record.space_id) && <Copy kind="small" tone="muted">{record.kind === "milestone" ? "Caregivers can see its photos too." : "Caregivers can see this too."}</Copy>}
       <View style={{ height: 20 }} />
     </Screen>
   );

@@ -32,6 +32,9 @@ describe("what Create family will share", () => {
   it("counts a baby's own log, and a kick session or contraction, as care", () => {
     expect(whatBecomesShared([row("custom", { label: "Note" }, "baby"), row("kick_session"), row("contraction")], [])).toEqual(["3 care logs"]);
   });
+  it("#988: brings moments saved before the family, unless one was kept Just me", () => {
+    expect(whatBecomesShared([row("journal", { moment: true }), row("journal", { moment: true, just_me: true }), row("journal"), row("journal", { concern: true })], [])).toEqual(["1 moment"]);
+  });
 });
 
 describe("what can be Just me", () => {

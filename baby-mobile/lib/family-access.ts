@@ -5,6 +5,7 @@ import type { OrganizeRun } from "./organize-waiting";
 import { medicalVisit } from "./prenatal";
 import { stillHers } from "./reminder-due";
 import { accessConfirmed, caregiverCanWrite, familySpaces, spacesLive } from "./spaces";
+import { caregiverHiddenPhotos, isMoment, shownToCaregivers } from "./moments";
 
 type Scoped = { space_id?: string | null; generation?: number };
 
@@ -186,9 +187,29 @@ function redactCaregiverVisit<T extends { kind: Kind; body: string; data: Record
   return { ...row, body: "", data: stripVisitData(row.data) };
 }
 
-function redactCaregiverDraft(draft: EditorDraft, caregiverSpaces: ReadonlySet<string>, space?: string | null): EditorDraft {
+/**
+ * The parents' photos come off what a caregiver holds (#988): a diaper's, a visit's papers, and a milestone's no parent has
+ * shown. The API sends a caregiver nothing else, so this is for what a phone held before she was made a caregiver, or
+ * from before it knew which photos are hers. Whenever it can't keep the whole list it keeps none of it: the list leaves
+ * the data altogether, which the API reads as "no change to photos". A shorter or empty list would be a removal, and
+ * would let go of her own photos (her other phone's, or ones this phone doesn't know are hers yet).
+ */
+function redactCaregiverPhotos<T extends { kind: Kind; data: RecordData; space_id?: string }>(
+  row: T,
+  caregiverSpaces: ReadonlySet<string>,
+  own: ReadonlySet<string>,
+  space?: string | null,
+): T {
   const inCaregiver = (id?: string | null) => !!id && caregiverSpaces.has(id);
-  const redacted = redactCaregiverVisit(draft, caregiverSpaces, space);
+  if ((!inCaregiver(space) && !inCaregiver(row.space_id)) || !caregiverHiddenPhotos(row) || !row.data.attachment_ids?.length) return row;
+  if (row.data.attachment_ids.every((id) => own.has(id))) return row;
+  const { attachment_ids: _hidden, ...data } = row.data;
+  return { ...row, data };
+}
+
+function redactCaregiverDraft(draft: EditorDraft, caregiverSpaces: ReadonlySet<string>, own: ReadonlySet<string>, space?: string | null): EditorDraft {
+  const inCaregiver = (id?: string | null) => !!id && caregiverSpaces.has(id);
+  const redacted = redactCaregiverPhotos(redactCaregiverVisit(draft, caregiverSpaces, space), caregiverSpaces, own, space);
   if ((inCaregiver(space) || inCaregiver(redacted.space_id)) && redacted.event_edit?.series && medicalVisit(redacted.event_edit.series.data)) {
     return {
       ...redacted,
@@ -214,6 +235,12 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
   const recordSpaces = new Map([...previousRecords, ...state.records].map((row) => [row.id, row.space_id]));
   const inCaregiverSpace = (space?: string | null) => !!space && caregiverSpaces.has(space);
   const caregiverKeepsKind = (kind: Kind, space?: string | null) => !inCaregiverSpace(space) || caregiverCanWrite(kind);
+  // Her own uploads stay with her whatever their record is: ones this phone made, and ones the API says are hers, which
+  // is how her other phone knows them.
+  const own = new Set([...Object.values(state.fileUploads ?? {}), ...state.outbox.flatMap((m) => ("files" in m ? m.files : []).map((file) => file.uploaded_id).filter((id): id is string => !!id)),
+    ...[...previousRecords, ...state.records].flatMap((row) => row.own_attachment_ids ?? [])]);
+  const hide = <T extends { kind: Kind; body: string; data: RecordData; space_id?: string }>(row: T, space?: string | null) =>
+    redactCaregiverPhotos(redactCaregiverVisit(row, caregiverSpaces, space), caregiverSpaces, own, space);
   const caregiverKeepsImport = (job: ImportJob) =>
     !inCaregiverSpace(job.space_id) && !inCaregiverSpace(job.baseline?.space_id) &&
     !(job.record_id && inCaregiverSpace(recordSpaces.get(job.record_id)));
@@ -231,13 +258,13 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
   };
   const redactMutation = (m: Mutation): Mutation => {
     const space = m.space_id ?? m.left_space;
-    if (m.type === "save") return { ...m, record: redactCaregiverVisit(m.record, caregiverSpaces, space ?? m.record.space_id) };
-    if (m.type === "delete") return { ...m, record: redactCaregiverVisit(m.record, caregiverSpaces, space ?? m.record.space_id) };
+    if (m.type === "save") return { ...m, record: hide(m.record, space ?? m.record.space_id) };
+    if (m.type === "delete") return { ...m, record: hide(m.record, space ?? m.record.space_id) };
     if (m.type === "event_split") {
       return {
         ...m,
-        series: redactCaregiverVisit(m.series, caregiverSpaces, space ?? m.series.space_id),
-        event: redactCaregiverVisit(m.event, caregiverSpaces, space ?? m.event.space_id),
+        series: hide(m.series, space ?? m.series.space_id),
+        event: hide(m.event, space ?? m.event.space_id),
       };
     }
     return m;
@@ -253,19 +280,20 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
 
   return {
     ...state,
+    // A moment a parent shows her is hers to read, though she can't write one, so only records keep it (#988).
     records: state.records
-      .filter((row) => caregiverKeepsKind(row.kind, row.space_id))
-      .map((row) => redactCaregiverVisit(row, caregiverSpaces)),
+      .filter((row) => caregiverKeepsKind(row.kind, row.space_id) || (isMoment(row) && shownToCaregivers(row)))
+      .map((row) => hide(row)),
     drafts: Object.fromEntries(
       Object.entries(state.drafts)
         .filter(([, draft]) => caregiverKeepsKind(draft.kind, draft.space_id ?? recordSpaces.get(draft.id)))
-        .map(([slot, draft]) => [slot, redactCaregiverDraft(draft, caregiverSpaces, draft.space_id ?? recordSpaces.get(draft.id))]),
+        .map(([slot, draft]) => [slot, redactCaregiverDraft(draft, caregiverSpaces, own, draft.space_id ?? recordSpaces.get(draft.id))]),
     ),
     ...(heldDrafts ? { heldDrafts: heldDrafts
       .filter((held) => caregiverKeepsKind(held.draft.kind, held.draft.space_id ?? recordSpaces.get(held.draft.id)) && (held.followups ?? []).every(caregiverKeepsMutation))
       .map((held) => ({
         ...held,
-        draft: redactCaregiverDraft(held.draft, caregiverSpaces, held.draft.space_id ?? recordSpaces.get(held.draft.id)),
+        draft: redactCaregiverDraft(held.draft, caregiverSpaces, own, held.draft.space_id ?? recordSpaces.get(held.draft.id)),
         ...(held.followups ? { followups: held.followups.map(redactMutation) } : {}),
       })) } : {}),
     outbox: outbox.map(redactMutation),

@@ -564,3 +564,80 @@ describe("the pass marker (#979)", () => {
     expect(sanitizeFamilyAccess({ ...mid, changes: { cursor: {}, access: {} } }, { previous: { ...before, bootstrap: { ...before.bootstrap!, children: [ownChild, legacy] } } }).laborAlerts).toEqual({});
   });
 });
+
+describe("#988: moments and photos a caregiver holds", () => {
+  const caregiving = [personal, { ...family, role: "caregiver" as const }];
+  const row = (id: string, kind: "journal" | "milestone" | "diaper", data: Record<string, unknown>) =>
+    ({ ...record(id, "f", 2), kind, data }) as ReturnType<typeof record>;
+  it("keeps a moment a parent showed her in records, and nothing of it she could send", () => {
+    const shown = row("shown", "journal", { moment: true, caregivers: true }), unshown = row("unshown", "journal", { moment: true });
+    const state = { ...phone(caregiving), records: [shown, unshown], drafts: { shown: { ...shown, files: [] } }, outbox: [mutation("m", shown)] };
+    const result = sanitizeFamilyAccess(state);
+    expect(result.records.map((item) => item.id)).toEqual(["shown"]);
+    expect(Object.keys(result.drafts)).toEqual([]);
+    expect(result.outbox).toEqual([]);
+  });
+  it("takes the parents' photos off a diaper and an unshown milestone, everywhere, by leaving the list out", () => {
+    const diaper = row("d", "diaper", { type: "wet", attachment_ids: ["parents-1"] }),
+      milestone = row("m", "milestone", { attachment_ids: ["parents-2", "hers"] }),
+      shown = row("s", "milestone", { attachment_ids: ["parents-3"], caregivers: true });
+    const state = { ...phone(caregiving), fileUploads: { local: "hers" }, records: [diaper, milestone, shown],
+      drafts: { m: { ...milestone, files: [] } }, heldDrafts: [{ id: "h", draft: { ...milestone, files: [] } }], outbox: [mutation("d", diaper)] };
+    const result = sanitizeFamilyAccess(state);
+    // A shorter list would tell the API to take her own photos off; no list changes none.
+    expect(result.records.map((item) => item.data.attachment_ids)).toEqual([undefined, undefined, ["parents-3"]]);
+    expect("attachment_ids" in result.drafts.m.data).toBe(false);
+    expect("attachment_ids" in result.heldDrafts![0].draft.data).toBe(false);
+    expect(result.outbox.map((m) => m.type === "save" && "attachment_ids" in m.record.data)).toEqual([false]);
+    expect(JSON.stringify(backupState(state))).not.toMatch(/parents-[12]/);
+  });
+  it("leaves a parent's photos alone", () => {
+    const milestone = row("m", "milestone", { attachment_ids: ["parents-2"] });
+    expect(sanitizeFamilyAccess({ ...phone([personal, family]), records: [milestone] }).records[0].data.attachment_ids).toEqual(["parents-2"]);
+  });
+  it("on her other phone, keeps the photos the API says are hers, which that phone never uploaded", () => {
+    const milestone = { ...row("m", "milestone", { attachment_ids: ["hers"] }), own_attachment_ids: ["hers"] };
+    const stale = row("old", "milestone", { attachment_ids: ["parents"] });
+    const result = sanitizeFamilyAccess({ ...phone(caregiving), fileUploads: {}, outbox: [], records: [milestone, stale], drafts: { m: { ...milestone, files: [] } } });
+    expect(result.records.map((item) => item.data.attachment_ids)).toEqual([["hers"], undefined]);
+    expect(result.drafts.m.data.attachment_ids).toEqual(["hers"]);
+  });
+});
+
+describe("#988 round 4: a queued edit never takes her own photos off", () => {
+  const caregiving = [personal, { ...family, role: "caregiver" as const }];
+  const milestone = (data: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    ({ ...record("m", "f", 2), kind: "milestone", revision: 3, data, ...extra }) as ReturnType<typeof record>;
+  async function patchBody(state: DeviceState) {
+    const { createBabyApi } = await import("./api");
+    const sent: string[] = [];
+    const transport = async (_url: RequestInfo | URL, init?: RequestInit) => { sent.push(String(init?.body)); return Response.json(milestone({})); };
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport as typeof fetch);
+    const save = state.outbox.find((m) => m.type === "save");
+    if (save?.type !== "save") throw Error("no save queued");
+    await api.save({ ...save.record, revision: 3 }, { generation: 2, space_id: "f" });
+    return JSON.parse(sent[0]);
+  }
+  it("1: a parent made a caregiver with an offline edit queued on her other phone sends no photo list", async () => {
+    const before = { ...phone([personal, family]), records: [milestone({ attachment_ids: ["P"] })], outbox: [mutation("edit", milestone({ attachment_ids: ["P"] }, { title: "Rolls over!" }))] };
+    const after = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: caregiving } }, { previous: before });
+    const body = await patchBody(after);
+    expect(body.title).toBe("Rolls over!");
+    expect("attachment_ids" in body.data).toBe(false);
+  });
+  it("2: a reset that clears records first, so nothing yet says the photo is hers, still sends no list", async () => {
+    const state = { ...phone(caregiving), fileUploads: {}, records: [], drafts: { m: { ...milestone({ attachment_ids: ["C1"] }), files: [] } },
+      outbox: [mutation("edit", milestone({ attachment_ids: ["C1"] }, { title: "Edited" }))] };
+    const result = sanitizeFamilyAccess(state);
+    expect("attachment_ids" in result.drafts.m.data).toBe(false);
+    expect("attachment_ids" in (await patchBody(result)).data).toBe(false);
+  });
+  it("3: a phone upgraded from build 60, with no marker on its cached milestone, sends no list, whole or partial", async () => {
+    for (const ids of [["C1"], ["C1", "C2"]]) {
+      const state = { ...phone(caregiving), fileUploads: { local: "C1" }, records: [milestone({ attachment_ids: ids })],
+        outbox: [mutation("edit", milestone({ attachment_ids: [...ids, "P"] }, { title: "Edited" }))] };
+      expect("attachment_ids" in (await patchBody(sanitizeFamilyAccess(state))).data).toBe(false);
+    }
+  });
+});
+

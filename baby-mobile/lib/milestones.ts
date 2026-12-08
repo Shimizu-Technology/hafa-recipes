@@ -35,9 +35,13 @@ export function checkedMilestones(rows: readonly BabyRecord[], childId: string |
   return found;
 }
 
-/** Everything checked, newest first: the keepsake list. */
-export const keepsakes = (checked: ReadonlyMap<string, BabyRecord[]>) =>
-  [...checked.values()].map((list) => list[0]).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+/** The firsts she named herself for this child ("First bath"): milestones with no CDC line. */
+export const customFirsts = (rows: readonly BabyRecord[], childId: string | null) =>
+  rows.filter((row) => row.kind === "milestone" && !row.data.milestone_id && row.child_id === childId);
+
+/** Everything checked, and every first she added, newest first: the keepsake list. */
+export const keepsakes = (checked: ReadonlyMap<string, BabyRecord[]>, firsts: readonly BabyRecord[] = []) =>
+  [...[...checked.values()].map((list) => list[0]), ...firsts].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
 
 /** A date she can give: from the birth date to today. */
 export function acceptableDay(day: string, birthDate: string | null | undefined, todayKey: string) {

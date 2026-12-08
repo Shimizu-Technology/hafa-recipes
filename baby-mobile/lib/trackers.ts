@@ -44,7 +44,8 @@ export const trackers: readonly Tracker[] = [
   { id: "blood_pressure", label: "Blood pressure", icon: "heart-outline", kind: "custom", dataLabel: "Blood pressure", defaultOn: expecting, offeredIn: both, about: "her", opens: "panel" },
   { id: "vitamins", label: "My vitamins & medicine", icon: "nutrition-outline", kind: "custom", dataLabel: "Vitamins and medicine", defaultOn: expecting, offeredIn: both, about: "her", opens: "panel" },
   { id: "shot", label: "Shots", icon: "medkit-outline", kind: "custom", dataLabel: "Shot", defaultOn: none, offeredIn: born, about: "baby", opens: "/well-visits", detail: "Suggested visits, and the shots you record" },
-  { id: "milestone", label: "Milestones", icon: "ribbon-outline", kind: "milestone", defaultOn: none, offeredIn: born, about: "baby", opens: "/milestones", detail: "CDC’s list, and your keepsakes" },
+  // On from the birth (#988): CDC's list, her own firsts, and their photos. Off stays off.
+  { id: "milestone", label: "Milestones", icon: "ribbon-outline", kind: "milestone", defaultOn: born, offeredIn: born, about: "baby", opens: "/milestones", detail: "CDC’s list, your firsts and photos" },
 ];
 
 /** Things to keep rather than track, for Add. */
