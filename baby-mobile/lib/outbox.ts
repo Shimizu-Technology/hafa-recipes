@@ -10,6 +10,7 @@ import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMes
 import { purgeFamilyContacts } from "./contacts";
 import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
 import { withHospital } from "./birth";
+import { caregiverPhotoView } from "./family-access";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
     b.occurred_at.localeCompare(a.occurred_at)
@@ -19,7 +20,7 @@ export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
 const keptAuthor = (prior?: BabyRecord) => (prior && prior.created_by !== undefined ? { created_by: prior.created_by } : {});
 export function pendingRecords(state: DeviceState) {
   let rows = state.records;
-  const gone = new Set<string>();
+  const gone = new Set<string>(), shown = caregiverPhotoView(state);
   for (const change of state.outbox) {
     // From a family this account has left. It's not an entry here any more, only something to keep or discard.
     if (change.left_space) continue;
@@ -32,7 +33,7 @@ export function pendingRecords(state: DeviceState) {
     }
     if (change.type === "save") {
       const prior = rows.find((r) => r.id === change.record.id);
-      rows = replaceRecord(rows, {
+      rows = replaceRecord(rows, shown({
         ...change.record,
         // A timed contraction's end is its actions' to give, here as on the API (`session_patch_data`): a queued save keeps
         // the end this phone has, never the one it was written with, which a refused or replaced end leaves stale. Its start
@@ -44,7 +45,7 @@ export function pendingRecords(state: DeviceState) {
         // An edit keeps who logged it: only a brand-new entry is hers by being queued here.
         ...keptAuthor(prior),
         ...(change.space_id ? { space_id: change.space_id } : {}),
-      });
+      }, change.space_id ?? prior?.space_id));
     } else if (change.type === "event_split") {
       for (const record of [change.series, change.event]) {
         const prior = rows.find((r) => r.id === record.id);
@@ -286,7 +287,18 @@ export function retryUnavailable(state: DeviceState): DeviceState {
   const gone = new Set([unavailableMessage, goneBabyMessage, stuckTapMessage]);
   return state.outbox.some((m) => m.error && gone.has(m.error)) ? { ...state, outbox: state.outbox.map((m) => (m.error && gone.has(m.error) && !m.localOnly ? retryMutation(m) : m)) } : state;
 }
-export const privateBabyMessage = "This baby is no longer available. Keep your note privately in Journal without the baby link.";
+const privateBabyPrefix = "This baby is no longer available.";
+export const privateBabyMessage = `${privateBabyPrefix} Keep your note privately in Journal without the baby link.`;
+/**
+ * What each change stopped with its entry says (#1001). Only a journal entry's save has a Journal copy to offer; a post's,
+ * event's or question's save goes on by Retry, for her alone, without the baby. A delete queued after it finishes by Retry.
+ */
+const privateBabyWords = (kind: Kind, type: Mutation["type"]) => {
+  const what = kind === "source" ? "saved post" : kind === "event" ? "event" : kind === "journal" ? "entry" : "question";
+  if (type === "delete") return `${privateBabyPrefix} Tap Retry to finish deleting this ${what}.`;
+  if (type !== "save") return `${privateBabyPrefix} Tap Retry to send this change without the baby link.`;
+  return kind === "journal" ? privateBabyMessage : `${privateBabyPrefix} Tap Retry to keep this ${what} just for you, without the baby link.`;
+};
 export const visitLinkMessage = "This note can’t be attached across personal and family spaces. Save it privately in Journal, without the visit link, or discard it.";
 export const measureLinkMessage = "These measurements can’t be attached to a visit in another space. Keep them in Growth without the visit link, or discard them.";
 export const shotLinkMessage = "This shot can’t be attached to a visit in another space. Keep it in Well visits & shots without the visit link, or discard it.";
@@ -294,6 +306,8 @@ export const shotLinkMessage = "This shot can’t be attached to a visit in anot
 export const visitLinked = ["journal", "question", "growth", "custom"];
 export const visitLinkWords = (kind: string) => (kind === "growth" ? measureLinkMessage : kind === "custom" ? shotLinkMessage : visitLinkMessage);
 const visitLinkStop = (error?: string) => error === visitLinkMessage || error === measureLinkMessage || error === shotLinkMessage;
+/** A stop Sync asks her to review: a baby or visit link that can't follow. Retrying alone never clears it. */
+export const reviewStop = (error?: string) => visitLinkStop(error) || !!error?.startsWith(privateBabyPrefix);
 /** Measurements or a shot stopped by their visit link go on without it, and every queued change to them with them. */
 export function measuresWithoutVisit(state: DeviceState, change: Mutation): DeviceState {
   // Only while it's still stopped by its link: a link that resolved, or a family she left, is decided elsewhere.
@@ -374,7 +388,7 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
   if (!isRow && change.type === "save" && (keptPrivate || visitLinked.includes(change.record.kind) && change.record.data.event_id))
     return { ...state, outbox: state.outbox.map((m): Mutation => {
       if (!chain.has(m.id)) return m;
-      const stopped = { ...m, error: change.record.data.event_id ? visitLinkWords(change.record.kind) : privateBabyMessage, conflict: false };
+      const stopped = { ...m, error: change.record.data.event_id ? visitLinkWords(change.record.kind) : privateBabyWords(change.record.kind, m.type), conflict: false };
       return stopped.type === "save" && !change.record.data.event_id && stopped.record.child_id === moved.record.id
         ? { ...stopped, record: { ...stopped.record, child_id: null } } : stopped;
     }) };

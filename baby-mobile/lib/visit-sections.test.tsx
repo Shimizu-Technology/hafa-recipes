@@ -317,6 +317,13 @@ describe("on an event that isn't an appointment any more", () => {
     expect(all("VisitPapers")[0].props).toMatchObject({ event: { id: "was" }, adding: false });
     expect(all("VisitShots")[0].props).toMatchObject({ visit: { id: "was" }, adding: false });
   });
+  it("lists the shots of the date shown, a moved one too, and comes back to the date she opened (#996)", async () => {
+    mock.params = { at: "2026-11-08T00:00:00Z" };
+    const was = { ...record("was", "event", { category: "other", recurrence: { frequency: "weekly" } }), occurred_at: "2026-11-09T00:00:00Z" };
+    setup([was]);
+    await mount(<VisitLinks visit={was} />);
+    expect(all("VisitShots")[0].props).toMatchObject({ visit: { id: "was", occurred_at: "2026-11-09T00:00:00Z" }, at: "2026-11-08T00:00:00Z" });
+  });
   it("leaves a birth record's papers to the event screen, so they show once (#986)", async () => {
     const birth = record("was", "event", { category: "other", birth_record: true, attachment_ids: ["paper"] });
     setup([birth]);

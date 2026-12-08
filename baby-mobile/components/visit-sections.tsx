@@ -166,7 +166,8 @@ export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<
       <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>
     </View>}
     <VisitMeasurements visit={{ ...visit, child_id: visit.child_id ?? null }} at={at} adding={false} />
-    <VisitShots visit={{ ...visit, child_id: visit.child_id ?? null, occurred_at: at }} at={at} adding={false} />
+    {/* On the date shown, which a moved date of a repeating visit changes; `at` stays the one to come back to (#996). */}
+    <VisitShots visit={{ ...visit, child_id: visit.child_id ?? null, occurred_at: visit.occurred_at ?? at }} at={at} adding={false} />
     {/* A birth record's papers show once, from the event screen, in its own words. */}
     {b.records.find((row) => row.id === visit.id && row.kind === "event" && row.data.birth_record !== true) && <VisitPapers event={b.records.find((row) => row.id === visit.id)!} adding={false} />}
   </>;

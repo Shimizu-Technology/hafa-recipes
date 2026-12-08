@@ -190,7 +190,8 @@ function redactCaregiverVisit<T extends { kind: Kind; body: string; data: Record
 /**
  * The parents' photos come off what a caregiver is shown (#988): a diaper's, a visit's papers, and a milestone's no parent
  * has shown. Only records, which are what the app shows, and only when the whole list can't stay: the list then leaves
- * the record altogether. Her drafts and queued saves keep the lists she made, since an id alone opens nothing (the API
+ * the record altogether, even her own in a mixed list, since an edit copies what's shown and a part list would take the
+ * rest off (#996). Her drafts and queued saves keep the lists she made, since an id alone opens nothing (the API
  * refuses a caregiver the bytes) and a save must send its whole list so no photo is taken off by mistake.
  */
 function redactCaregiverPhotos<T extends { kind: Kind; data: RecordData; space_id?: string }>(
@@ -204,6 +205,17 @@ function redactCaregiverPhotos<T extends { kind: Kind; data: RecordData; space_i
   if (row.data.attachment_ids.every((id) => own.has(id))) return row;
   const { attachment_ids: _hidden, ...data } = row.data;
   return { ...row, data };
+}
+
+/**
+ * A queued save shown in place of the row it changes (`pendingRecords`), with the photos a caregiver is shown, as the row
+ * has them. One saved before she stopped being a parent otherwise shows photos she can't open until sync replaces it (#996).
+ */
+export function caregiverPhotoView(state: DeviceState) {
+  const caregiverSpaces = new Set(familySpaces(state.bootstrap).filter((space) => space.role === "caregiver").map((space) => space.id));
+  let own: Set<string> | undefined;
+  return <T extends { kind: Kind; data: RecordData; space_id?: string }>(row: T, space?: string | null): T =>
+    caregiverSpaces.size ? redactCaregiverPhotos(row, caregiverSpaces, own ??= ownUploads(state), space) : row;
 }
 
 function redactCaregiverDraft(draft: EditorDraft, caregiverSpaces: ReadonlySet<string>, space?: string | null): EditorDraft {

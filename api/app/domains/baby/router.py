@@ -186,7 +186,7 @@ def child_details(stored, sent):
             result.pop(key, None)
         elif key == "hospital":
             # Field by field, like tracking, so a phone that hasn't got the other parent's answers yet changes only what
-            # it sent: a value sets a field, null (or a blank) takes that one field off, and only `hospital: null` clears it all.
+            # it sent: a value sets a field, null (or a blank place or notes) takes that one field off, and only `hospital: null` clears it all.
             hospital = {**result.get(key, {}), **value}
             for field in sent["hospital"]:
                 if field in HospitalDetails.model_fields and field not in value:

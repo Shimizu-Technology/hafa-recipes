@@ -264,7 +264,9 @@ Apgar = Annotated[int, Field(strict=True, ge=0, le=10)]
 
 
 class HospitalDetails(BaseModel):
-    """What she copies from the hospital papers, all optional (#986). Replaced whole when sent, and null clears it."""
+    """What she copies from the hospital papers, all optional (#986). Merged field by field when sent: a value sets a
+    field, and a field left out stays. null takes that one field off; a blank does too, for `place` and `notes` only, the
+    text fields. Only `hospital: null` clears it all."""
 
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
     place: str | None = Field(default=None, max_length=120)

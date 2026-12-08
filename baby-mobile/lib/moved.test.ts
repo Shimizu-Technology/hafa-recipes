@@ -17,10 +17,20 @@ let n = 0; const uuid = () => `new-${++n}`;
 
 describe("#989: private writing whose baby moved to the family", () => {
   const babyMoved = moved({ record: { id: "baby", name: "Baby", revision: 3, space_id: family } as never });
-  it.each(["event", "question", "source", "journal"])("stops a Just me %s for review in Sync, without the baby, rather than move it to the family", (kind) => {
-    const save = edit("e", undefined, { record: write("e", kind, "baby", {}) });
-    const next = retargeted(state({ outbox: [save] }), save, babyMoved, uuid).outbox[0] as Extract<Mutation, { type: "save" }>;
-    expect(next).toMatchObject({ space_id: personal, error: privateBabyMessage, conflict: false, record: { child_id: null } });
+  const retryWords = (what: string) => `This baby is no longer available. Tap Retry to keep this ${what} just for you, without the baby link.`;
+  // Only a journal entry has a Journal copy to offer in Sync; the others go on by Retry, and say so (#1001).
+  it.each([["event", retryWords("event")], ["question", retryWords("question")], ["source", retryWords("saved post")], ["journal", privateBabyMessage]])(
+    "stops a Just me %s for review in Sync, without the baby, rather than move it to the family", (kind, words) => {
+      const save = edit("e", undefined, { record: write("e", kind, "baby", {}) });
+      const next = retargeted(state({ outbox: [save] }), save, babyMoved, uuid).outbox[0] as Extract<Mutation, { type: "save" }>;
+      expect(next).toMatchObject({ space_id: personal, error: words, conflict: false, record: { child_id: null } });
+    });
+  it("tells a delete queued after the stopped save that Retry finishes deleting it, not that it keeps it", () => {
+    const save = edit("e", undefined, { record: write("e", "event", "baby", {}) }),
+      remove: Mutation = { id: "gone", generation: 2, space_id: personal, type: "delete", record: { id: "e", kind: "event", revision: 1 } as never };
+    const [stopped, deleting] = retargeted(state({ outbox: [save, remove] }), save, babyMoved, uuid).outbox;
+    expect(stopped.error).toBe(retryWords("event"));
+    expect(deleting.error).toBe("This baby is no longer available. Tap Retry to finish deleting this event.");
   });
   it("still follows a care log's baby into the family", () => {
     const save = edit("d", undefined, { record: write("d", "diaper", "baby") });
