@@ -340,6 +340,8 @@ export interface RecordData {
   moment?: boolean;
   /** A moment, or a milestone's photos, a parent also shows to caregivers. Sent as false to take it back. */
   caregivers?: boolean;
+  /** A journal entry timing a step of the birth day (lib/birth-day.ts). Its title says which; "other" is her own words. */
+  birth_step?: "left_home" | "checked_in" | "labor" | "other";
   url?: string;
   topics?: string[];
   source_text?: string;
