@@ -52,8 +52,9 @@ function Routes() {
       <Stack.Protected guard={!!isSignedIn}>
         <Stack.Screen name="(tabs)" options={{ title: "Back" }} />
         <Stack.Screen name="add" options={{ presentation: "modal", headerShown: true, title: "Add" }} />
-        {/* One log form over the page, which stays exactly where it was. It grows to full height for the keyboard, or when she drags it up. */}
-        <Stack.Screen name="log/[tracker]" options={{ presentation: "formSheet", sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true }} />
+        {/* One log form over the page, which stays exactly where it was. It slides up to full height in one motion and stays there:
+            no half-height stop that jumps up again when the keyboard comes. Close, or a swipe down, takes it away. */}
+        <Stack.Screen name="log/[tracker]" options={{ presentation: "formSheet", sheetAllowedDetents: [1], sheetGrabberVisible: true }} />
         <Stack.Screen name="edit" />
         <Stack.Screen name="record/[id]" />
         <Stack.Screen name="event/[id]" />
