@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import AwareDatetime, Field, ValidationError
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.dialects.postgresql import array
 
 from app.domains.baby.access import (
     CAREGIVER_KINDS,
@@ -412,6 +413,16 @@ def occurred_between(occurred_from, occurred_to):
     if occurred_to is not None:
         conditions.append(BabyRecord.occurred_at < occurred_to)
     return conditions
+
+
+def with_files(access):
+    """Records holding a file this reader may open (#990): the same rule as opening one, so a caregiver's list never
+    says a diaper, a visit or an unshown milestone has the parents' photos. Their own uploads count wherever they are."""
+    ids = BabyRecord.data["attachment_ids"]
+    readable = access.condition(BabyRecord, photos=True)
+    if access.enabled and access.own_assets:
+        readable = or_(readable, ids.has_any(array(sorted(access.own_assets))))
+    return [ids[0].isnot(None), readable]
 
 
 def revision_matches(row, revision):
@@ -1048,12 +1059,15 @@ async def records(
     occurred_from: AwareDatetime | None = None,
     occurred_to: AwareDatetime | None = None,
     event_id: UUID | None = None,
+    files: bool = False,
     limit: Limit = 30,
     offset: Offset = 0,
     access: Access = None,
 ):
     member = access.member
     conditions, order, extra = occurred_between(occurred_from, occurred_to), None, None
+    if files:
+        conditions.extend(with_files(access))
     if event_id is not None:
         conditions.append(BabyRecord.data["event_id"].as_string() == str(event_id))
     if stage is not None:

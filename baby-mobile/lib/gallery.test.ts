@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { filterItems, galleryItems, mergeRows, sourceOf } from "./gallery";
+import { rememberAttachmentType } from "./concerns";
+import type { BabyRecord, Bootstrap, RecordData } from "./models";
+
+const row = (id: string, kind: BabyRecord["kind"], data: RecordData, more: Partial<BabyRecord> = {}): BabyRecord => ({
+  id, kind, title: id, body: "", child_id: "mia", occurred_at: "2026-12-01T00:00:00Z", data: { ...data, attachment_ids: [`${id}-file`] },
+  revision: 1, created_at: "", updated_at: "", space_id: "fam", ...more,
+});
+const kinds = [
+  row("diaper", "diaper", { type: "dirty" }),
+  row("concern", "journal", { concern: true }),
+  row("journal", "journal", {}),
+  row("moment", "journal", { moment: true }),
+  row("shown-moment", "journal", { moment: true, caregivers: true }),
+  row("milestone", "milestone", { milestone_id: "2m-1" }),
+  row("shown-milestone", "milestone", { milestone_id: "2m-2", caregivers: true }),
+  row("visit", "event", { category: "appointment" }),
+  row("birth", "event", { birth_record: true }),
+];
+const boot = (role: "parent" | "caregiver") => ({ spaces: [{ id: "mine", kind: "personal", role: "parent" }, { id: "fam", kind: "family", role }] }) as unknown as Bootstrap;
+const ids = (rows: BabyRecord[], role: "parent" | "caregiver", own: string[] = []) => galleryItems(rows, boot(role), "mia", new Set(own)).map((item) => item.id);
+
+describe("Photos & papers", () => {
+  it("names each entry's place", () => {
+    expect(kinds.map(sourceOf)).toEqual(["diaper", "concern", "journal", "moment", "moment", "milestone", "milestone", "visit", "birth"]);
+    expect(sourceOf(row("feed", "feeding", {}))).toBeUndefined();
+  });
+  it("shows a parent every kind, for this baby only, newest first, each file once", () => {
+    const rows = [...kinds, row("other-baby", "diaper", {}, { child_id: "leo" }), row("newer", "diaper", {}, { occurred_at: "2026-12-05T00:00:00Z", data: { attachment_ids: ["moment-file", "newer-file"] } })];
+    expect(ids(rows, "parent")).toEqual(["moment-file", "newer-file", ...kinds.filter((one) => one.id !== "moment").map((one) => `${one.id}-file`)]);
+  });
+  it("shows a caregiver only shown moments and milestones", () => {
+    expect(ids(kinds, "caregiver")).toEqual(["shown-moment-file", "shown-milestone-file"]);
+  });
+  it("shows a caregiver their own milestone uploads, never their own id on a diaper, concern, visit, birth record or journal entry", () => {
+    const own = kinds.map((one) => `${one.id}-file`);
+    expect(ids(kinds, "caregiver", own)).toEqual(["shown-moment-file", "milestone-file", "shown-milestone-file"]);
+  });
+  it("keeps a caregiver's own entries in their personal space as theirs", () => {
+    expect(ids([row("mine", "journal", {}, { space_id: "mine" })], "caregiver")).toEqual(["mine-file"]);
+  });
+  it("puts this phone's copy over an older read, and leaves out an entry deleted here", () => {
+    const read = [row("a", "diaper", {}), row("b", "diaper", {})];
+    const local = [row("a", "diaper", {}, { revision: 2, data: { attachment_ids: ["a-new"] } })];
+    expect(mergeRows(read, local, new Set(["b"])).map((one) => one.data.attachment_ids)).toEqual([["a-new"]]);
+    expect(mergeRows([row("a", "diaper", {}, { revision: 3 })], local, new Set()).map((one) => one.revision)).toEqual([3]);
+  });
+  it("filters Photos and Papers, and by place", () => {
+    rememberAttachmentType("journal-file", "application/pdf");
+    const items = galleryItems(kinds, boot("parent"), "mia", new Set());
+    expect(filterItems(items, "papers", "all").map((item) => item.id)).toEqual(["journal-file", "visit-file", "birth-file"]);
+    expect(filterItems(items, "photos", "all").map((item) => item.id)).not.toContain("journal-file");
+    expect(filterItems(items, "all", "milestone").map((item) => item.id)).toEqual(["milestone-file", "shown-milestone-file"]);
+  });
+});

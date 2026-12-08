@@ -198,8 +198,11 @@ export default function ChildEditor() {
       } },
     ]);
   }
+  // Each baby's photos and papers, for anyone who can see the baby: what a caregiver may open is decided on that screen.
+  const photos = child && <Row title="Photos & papers" detail="Every photo and paper saved for this baby" icon="images-outline"
+    onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })} />;
   if (child ? !canChangeBaby(b.state.bootstrap, child) : !canAddBaby(b.state.bootstrap)) return (
-    <Screen title="Baby profile" back><Notice>Only a parent can add a baby or change a profile. You can still log for them.</Notice></Screen>
+    <Screen title="Baby profile" back><Notice>Only a parent can add a baby or change a profile. You can still log for them.</Notice>{photos}</Screen>
   );
   if (removed) return (
     <Screen key="removed" title="Baby profile" back>
@@ -263,6 +266,7 @@ export default function ChildEditor() {
         {/* Saved on its own screen, not by this one's Save. */}
         {here && !!child?.birth_date && <Row title="Birth record" detail="Hospital papers and photos, Apgar, blood type and going home"
           icon="document-text-outline" onPress={() => router.push({ pathname: "/birth-record", params: { id: child.id } })} />}
+        {photos}
         {/* The baby's doctor goes in People to call now. One saved here stays, untouched by a save, for Help, the fever line and older builds. */}
         {!!error && <Notice error>{error}</Notice>}
         <Button title="Save profile" size="lg" busy={busy} onPress={() => void save()} />
