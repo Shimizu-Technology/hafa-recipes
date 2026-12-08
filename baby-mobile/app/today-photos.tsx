@@ -19,7 +19,7 @@ import { Button, Copy, Icon, Loading, Notice, PressTarget, Screen, useColors, us
 export default function TodayPhotos() {
   const b = useBaby(), c = useColors(), toast = useToast(), { child: childId } = useLocalSearchParams<{ child?: string }>(),
     bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
-    { rows, failed, items } = useGallery(childId),
+    { rows, failed, items } = useGallery(childId, true),
     [picked, setPicked] = useState(() => chosenFor(bootstrap, childId ?? "")), [known, setKnown] = useState(0),
     [busy, setBusy] = useState(false), working = useRef(false);
   const photos = useMemo(() => items.filter(canShow), [items, known]),

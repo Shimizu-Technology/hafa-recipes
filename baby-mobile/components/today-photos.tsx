@@ -30,7 +30,7 @@ const open = (item: GalleryItem) =>
 
 function Strip({ childId, chosen }: { childId: string; chosen: string[] }) {
   const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), reduced = useReducedMotion(),
-    { rows, failed, items } = useGallery(childId), [broken, setBroken] = useState<string[]>([]),
+    { rows, failed, items } = useGallery(childId, true), [broken, setBroken] = useState<string[]>([]),
     [turn, setTurn] = useState(0), [token, setToken] = useState<string | null>(null), [focused, setFocused] = useState(true),
     [width, setWidth] = useState(0),
     showing = stripItems(items, chosen).filter((item) => !broken.includes(item.id)),

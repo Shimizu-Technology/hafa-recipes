@@ -113,6 +113,12 @@ it("skips a photo whose file won't open, quietly", async () => {
   await act(async () => { all("Image")[0].props.onError(); });
   expect(shown()).toEqual(["milestone-file"]);
 });
+it("offers a journal photo from before the baby had a profile, on no baby", async () => {
+  const unassigned = { ...row("early", "journal", {}), child_id: null, space_id: "mine" } as BabyRecord;
+  setup("parent", [], [unassigned, ...rows]);
+  await mount(<ChooseTodayPhotos />);
+  expect(all("PressTarget").map((n) => n.findByType("SavedThumb" as any).props.id)).toEqual(["early-file", "moment-file", "milestone-file", "journal-file"]);
+});
 it("lets her choose and unchoose photos she can see, only photos, and saves them to her own profile", async () => {
   const account = setup("caregiver", pick("moment"));
   await mount(<ChooseTodayPhotos />);

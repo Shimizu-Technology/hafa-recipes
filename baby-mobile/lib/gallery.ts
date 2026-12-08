@@ -34,11 +34,15 @@ export function visibleIds(row: BabyRecord, caregiverSpaces: ReadonlySet<string>
   return row.kind === "milestone" ? ids.filter((id) => own.has(id)) : [];
 }
 
-/** Every item for one baby, newest entry first. An id on two entries shows once, with the newer. */
-export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootstrap, "spaces"> | undefined, childId: string, own: ReadonlySet<string>) {
+/**
+ * Every item for one baby, newest entry first. An id on two entries shows once, with the newer. With `unassigned`, entries
+ * on no baby count too (a journal written while she's expecting), for the photos she picks for Today.
+ */
+export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootstrap, "spaces"> | undefined, childId: string, own: ReadonlySet<string>,
+  unassigned = false) {
   const caregiverSpaces = new Set(familySpaces(bootstrap).filter((space) => space.role === "caregiver").map((space) => space.id)),
     seen = new Set<string>(), items: GalleryItem[] = [];
-  const sorted = rows.filter((row) => row.child_id === childId).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  const sorted = rows.filter((row) => row.child_id === childId || (unassigned && !row.child_id)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   for (const record of sorted) {
     const source = sourceOf(record);
     if (!source) continue;
