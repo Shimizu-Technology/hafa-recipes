@@ -1,6 +1,10 @@
 """BABY_FAMILY_TEST_USERS: during the rehearsal only listed accounts can make or take an invite."""
+import re
+from pathlib import Path
+
 import pytest
 
+from app.domains.baby import invites as invites_module
 from app.domains.baby.models import BabyMembership
 from tests import test_baby_family_records as records
 from tests import test_baby_integration as shared
@@ -140,7 +144,8 @@ async def test_the_preview_says_new_entries_start_shared(baby_api, invites, aske
     assert words.startswith("Shared family entries are available to every parent and to each parent’s Ask when AI is enabled.")
     assert "A parent’s new entries start shared with the family." in words
     assert "Settings → Sharing → “New entries start as”" in words
-    assert "marked Just me when it’s written" in words and words.endswith("Anything marked Just me stays private.")
+    assert "any note, post, question or event can be marked Just me when it’s written." in words
+    assert words.endswith("Anything marked Just me stays private.")
     assert "journal" not in words
 
 
@@ -173,10 +178,14 @@ async def test_acceptance_records_the_words_it_was_shown(baby_api, invites, sent
         assert (await db.get(BabyMembership, "other")).profile["family_disclosures"][-1]["version"] == recorded
 
 
-@pytest.mark.parametrize(("sent", "recorded"), [(None, 2), (2, 2), (3, 3)])
-async def test_creating_records_the_words_it_was_shown(baby_api, invites, sent, recorded):
+@pytest.mark.parametrize(("query", "sent", "recorded"), [
+    (None, None, 2), (None, 1, 2), (None, 2, 2),  # builds from before 3, which say it in the body or not at all
+    (3, None, 3),  # a build from 3 on says it in the query, and an older API ignores that
+    (None, 3, 3), (3, 2, 3)])
+async def test_creating_records_the_words_it_was_shown(baby_api, invites, query, sent, recorded):
     body = {"publish_shared": True} if sent is None else {"publish_shared": True, "disclosure_version": sent}
-    result = await baby_api.client.post("/api/v1/baby/family/invites", headers=records.headers(invites, generation=1), json=body)
+    result = await baby_api.client.post("/api/v1/baby/family/invites", headers=records.headers(invites, generation=1),
+        params={} if query is None else {"disclosure_version": query}, json=body)
     assert result.status_code == 201, result.text
     assert result.json()["disclosure_version"] == recorded
     async with baby_api.sessions() as db:
@@ -198,14 +207,28 @@ async def test_who_accepted_version_2_stays_in(baby_api, invites):
     assert saved.status_code == 200, saved.text
     # The parent who made the family on version 2 still invites from it.
     again = await baby_api.client.post("/api/v1/baby/family/invites", headers=records.headers(family, generation=1),
-                                       json={"disclosure_version": 3})
+                                       params={"disclosure_version": 3}, json={})
     assert again.status_code == 201, again.text
 
 
-async def test_an_unknown_version_is_refused(baby_api, invites):
+@pytest.mark.parametrize(("query", "body"), [({}, {"disclosure_version": 4}), ({"disclosure_version": 4}, {})])
+async def test_an_unknown_version_is_refused(baby_api, invites, query, body):
     h = records.headers(invites, generation=1)
-    result = await baby_api.client.post("/api/v1/baby/family/invites", headers=h,
-                                        json={"publish_shared": True, "disclosure_version": 4})
+    result = await baby_api.client.post("/api/v1/baby/family/invites", headers=h, params=query,
+                                        json={"publish_shared": True, **body})
     assert result.status_code == 422
     assert "personal_space_id" in await bootstrap(baby_api)
     assert all(space["kind"] == "personal" for space in (await bootstrap(baby_api))["spaces"])
+
+
+def test_a_later_version_keeps_the_words_each_build_was_shown(monkeypatch):
+    """When 4 comes, a build asking for 3 still gets 3, and anything below 2 gets 2."""
+    monkeypatch.setattr(invites_module, "DISCLOSURE_VERSION", 4)
+    assert [invites_module.shown(v) for v in (1, 2, 3, 4, 5)] == [2, 2, 3, 4, 4]
+
+
+def test_create_family_shows_the_words_it_records():
+    """Create family shows the app's copy of version 3 and records 3, so the two must be the same words."""
+    source = (Path(__file__).parents[2] / "baby-mobile/lib/family.ts").read_text()
+    assert re.search(r"disclosureVersion = (\d+) as const", source)[1] == str(invites_module.DISCLOSURE_VERSION)
+    assert re.search(r'export const familyNotice = "([^"]+)";', source)[1] == invites_module.DISCLOSURES[3]

@@ -16,7 +16,7 @@ vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Cho
 import Family from "../app/family";
 import { ApiError, PhonesNotReady } from "./api";
 import { emptyState, optimisticRecord } from "./models";
-import { disclosureVersion, forgetInvite } from "./family";
+import { disclosureVersion, familyNotice, forgetInvite } from "./family";
 import { leftFamilyNotice } from "./outbox";
 import { hasJoinLink, holdJoinLink, takeJoinLink } from "./join-link";
 
@@ -128,6 +128,37 @@ describe("before there's a family", () => {
     expect(text()).toMatch(/1 saved post/);
     expect(text()).toMatch(/journal/i);
     expect(b.api.createInvite).not.toHaveBeenCalled();
+  });
+  it("shows the creator the words a joiner sees, before she can create, and creates under that version", async () => {
+    const b = setup();
+    await open();
+    await press("Invite someone");
+    expect(familyNotice).toMatch(/new entries start shared with the family.*Settings → Sharing → “New entries start as”/);
+    // Above the button, so it's read first. The API records the version this build sends, which is these words'.
+    const order = view!.root.findAll((n) => String(n.type) === "Copy" || String(n.type) === "Button"),
+      notice = order.findIndex((n) => n.props.children === familyNotice), share = order.findIndex((n) => n.props.title === "Share and get a code");
+    expect(notice).toBeGreaterThanOrEqual(0);
+    expect(notice).toBeLessThan(share);
+    expect(disclosureVersion).toBe(3);
+    await pick("Parent");
+    await press("Share and get a code");
+    expect(b.api.createInvite).toHaveBeenCalledWith("parent", true, 1);
+  });
+  it("shows the notice while what's shared is still loading, so it doesn't appear later and move the button", async () => {
+    setup([own], { records: vi.fn(() => new Promise(() => {})) });
+    await open();
+    await press("Invite someone");
+    expect(text()).toMatch(/Checking what you’ve saved/);
+    expect(all("Copy").map((n) => n.props.children)).toContain(familyNotice);
+  });
+  it("doesn't call a refused invite a bad code", async () => {
+    setup([own], { createInvite: vi.fn(async () => { throw new ApiError("no", 422); }) });
+    await open();
+    await press("Invite someone");
+    await pick("Parent");
+    await press("Share and get a code");
+    expect(text()).toContain("We couldn’t make the invite. Update Håfa Baby, then try again.");
+    expect(text()).not.toMatch(/doesn’t look like a family code/);
   });
   it("creates it once she's agreed, shows the code once and can send it", async () => {
     const b = setup();
@@ -783,6 +814,14 @@ describe("choosing who they'll be", () => {
     expect(text()).not.toContain("Choose one to continue.");
     await press("Share and get a code");
     expect(b.api.createInvite).toHaveBeenCalledWith("caregiver", true, 1);
+  });
+  it("doesn't call a refused later invite a bad code", async () => {
+    setup([own, shared], { createInvite: vi.fn(async () => { throw new ApiError("no", 422); }) });
+    await open();
+    await pick("Parent");
+    await press("Invite someone");
+    expect(text()).toContain("We couldn’t make the invite. Update Håfa Baby, then try again.");
+    expect(text()).not.toMatch(/doesn’t look like a family code/);
   });
   it("asks the same for a later invite, and asks again for the next one", async () => {
     const b = setup([own, shared]);

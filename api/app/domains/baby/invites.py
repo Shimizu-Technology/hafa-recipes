@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import Field
 from sqlalchemy import func, select, text
@@ -27,13 +27,13 @@ DISCLOSURE_VERSION = 3
 # Version 3 is for #989, where a parent's new entries start shared. A build that doesn't ask for 3 keeps version 2's words.
 DISCLOSURES = {
     2: "Shared family entries are available to every parent and to each parent’s Ask when AI is enabled. Your own journal and anything marked Just me stay private.",
-    3: "Shared family entries are available to every parent and to each parent’s Ask when AI is enabled. A parent’s new entries start shared with the family. Each parent can change that for themselves in Settings → Sharing → “New entries start as”, and any entry can be marked Just me when it’s written. Anything marked Just me stays private.",
+    3: "Shared family entries are available to every parent and to each parent’s Ask when AI is enabled. A parent’s new entries start shared with the family. Each parent can change that for themselves in Settings → Sharing → “New entries start as”, and any note, post, question or event can be marked Just me when it’s written. Anything marked Just me stays private.",
 }
 
 
 def shown(version):
     """The words a build sending this version shows. 1 is a build from before version 2, which shows the API's words."""
-    return DISCLOSURE_VERSION if version >= DISCLOSURE_VERSION else 2
+    return min(max(version, 2), DISCLOSURE_VERSION)
 
 
 class InviteRoute(security.BabyRoute):
@@ -192,7 +192,9 @@ async def check_invite_creation(db, access, body, generation):
 
 @router.post("/family/invites", status_code=201, dependencies=LISTED_ONLY)
 async def create_invite(body: InviteCreate, user: User, db: Database, generation: Generation,
-                        access: FamilyAccess = None):
+                        access: FamilyAccess = None, disclosure_version: int | None = Query(None, ge=1, le=DISCLOSURE_VERSION)):
+    """A build from version 3 on says its version in the query, which an API from before it ignores, so the body stays valid there."""
+    version = shown(body.disclosure_version if disclosure_version is None else disclosure_version)
     existing = await check_invite_creation(db, access, body, generation)
     space = await create_family(db, access)
     # create_family enforces parent access, including first-invite replay.
@@ -206,10 +208,9 @@ async def create_invite(body: InviteCreate, user: User, db: Database, generation
         token_hash=token_hash(code), role=body.role, expires_at=now() + timedelta(days=7))
     db.add(row)
     if not existing:
-        await record_disclosure(db, access, row, body.disclosure_version, action="create")
+        await record_disclosure(db, access, row, version, action="create")
     await touch(space, SpaceAccess(space, "parent", 1, db, db.get_transaction()))
     await db.commit()
-    version = shown(body.disclosure_version)
     return {**summary(row), "space_id": space.id, "generation": space.generation, "code": code,
             "disclosure_version": version, "disclosure": DISCLOSURES[version]}
 

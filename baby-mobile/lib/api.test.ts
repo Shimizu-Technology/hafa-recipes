@@ -51,6 +51,13 @@ describe("Baby wire boundaries", () => {
     expect(JSON.parse(String(transport.mock.calls[0][1]?.body))).toEqual({ code: "hfbi_v1.code" });
     expect(JSON.parse(String(transport.mock.calls[1][1]?.body))).toEqual({ code: "hfbi_v1.code", disclosure_version: 2 });
   });
+  it("says the version it shows in the query when creating, so an API from before 3 still takes the body", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({})),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await api.createInvite("parent", true, 1);
+    expect(String(transport.mock.calls[0][0]).split("/baby")[1]).toBe("/family/invites?disclosure_version=3");
+    expect(JSON.parse(String(transport.mock.calls[0][1]?.body))).toEqual({ role: "parent", publish_shared: true });
+  });
   it("sends a split as one request, with only what the new event is", async () => {
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ series: null, event: {} })),
       api = createBabyApi("https://service.example", async () => "token", () => true, transport);

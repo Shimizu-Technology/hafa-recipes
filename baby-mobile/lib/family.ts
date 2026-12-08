@@ -6,6 +6,8 @@ import { trackedKinds } from "./trackers";
 import { codeShape } from "./join-link";
 
 export const disclosureVersion = 3 as const;
+/** Version 3's words, shown before Create family as the joiner is shown them. The API test pins this to its `DISCLOSURES[3]`. */
+export const familyNotice = "Shared family entries are available to every parent and to each parent’s Ask when AI is enabled. A parent’s new entries start shared with the family. Each parent can change that for themselves in Settings → Sharing → “New entries start as”, and any note, post, question or event can be marked Just me when it’s written. Anything marked Just me stays private.";
 export interface FamilyPhone {
   id: string;
   state: "ready" | "outdated" | "unknown";
