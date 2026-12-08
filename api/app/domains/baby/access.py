@@ -17,8 +17,9 @@ CAREGIVER_KINDS = frozenset({
     "feeding", "sleep", "diaper", "routine", "event", "contraction", "kick_session",
     "pumping", "medicine", "temperature", "growth", "milestone", "custom",
 })
-# A caregiver reads a diaper's log but never its photos, which can be intimate or clinical (#977).
-CAREGIVER_PHOTO_KINDS = CAREGIVER_KINDS - {"diaper"}
+# A caregiver reads a diaper's log but never its photos, which can be intimate or clinical (#977), nor an event's
+# papers and photos, which are checkup summaries and vaccine cards (#987).
+CAREGIVER_PHOTO_KINDS = CAREGIVER_KINDS - {"diaper", "event"}
 
 
 VISIT_PRIVATE_FIELDS = frozenset({"results", "result_status", "follow_up", "paste_origin", "clinician_age", "due_date_snapshot", "doctor", "provider_default", "provider_default_at"})
@@ -38,21 +39,22 @@ def caregiver_visit(row, access):
             and medical_visit(row.data or {}) and access.grant(row).role == "caregiver")
 
 
-def caregiver_diaper(row, access):
-    return (getattr(access, "enabled", False) and getattr(row, "kind", None) == "diaper"
+def caregiver_hidden_photos(row, access):
+    """A caregiver's row whose photos stay the parents': a diaper, or an event's papers."""
+    return (getattr(access, "enabled", False) and getattr(row, "kind", None) in CAREGIVER_KINDS - CAREGIVER_PHOTO_KINDS
             and access.grant(row).role == "caregiver")
 
 
 def visit_response(row, result, access):
     if caregiver_visit(row, access):
         result = {**result, "body": "", "data": {key: value for key, value in result["data"].items() if key not in VISIT_PRIVATE_FIELDS}}
-    if caregiver_diaper(row, access) and isinstance(result.get("data"), dict):
+    if caregiver_hidden_photos(row, access) and isinstance(result.get("data"), dict):
         result = {**result, "data": {key: value for key, value in result["data"].items() if key != "attachment_ids"}}
     return result
 
 
 def visit_for_reader(row, access):
-    if not (caregiver_visit(row, access) or caregiver_diaper(row, access)):
+    if not (caregiver_visit(row, access) or caregiver_hidden_photos(row, access)):
         return row
     return SimpleNamespace(**{**row.__dict__, **visit_response(row, {"body": row.body, "data": row.data}, access)})
 

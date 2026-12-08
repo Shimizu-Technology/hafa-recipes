@@ -62,6 +62,8 @@ export default function WellVisits() {
       } });
     } catch (e) { toast(messageFor(e)); }
   }
+  // The visit each shot was given at, named beside its date.
+  const visitTitles = new Map(pendingRecords(b.state).filter((row) => row.kind === "event").map((row) => [row.id, row.title]));
   const notBorn = !child || todayStage(child, today) !== "baby",
     visits = !notBorn && visible ? visitsFrom(child.birth_date!, todayKey) : null;
   const visitRow = ({ visit, day: visitDay }: { visit: WellVisit; day: string }) => <View key={visit.id} style={{ backgroundColor: c.surface, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
@@ -98,7 +100,8 @@ export default function WellVisits() {
           <Button secondary title="Cancel" onPress={() => setAdding(false)} />
         </Card> : <Button secondary title="Record a shot" onPress={() => setAdding(true)} />}
         {shots.length ? <Grouped>
-          {shots.map((row) => <Row key={row.id} numericDetail title={row.title} detail={dayName(dayOfRecord(row, timeZone))} icon="medkit-outline"
+          {shots.map((row) => <Row key={row.id} numericDetail title={row.title} icon="medkit-outline"
+            detail={[dayName(dayOfRecord(row, timeZone)), visitTitles.get(row.data.event_id as string)].filter(Boolean).join(" · ")}
             onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
         </Grouped> : !adding && <Copy kind="small" tone="muted">Shots you record show up here, and on that day in Tracker.</Copy>}
       </Section>

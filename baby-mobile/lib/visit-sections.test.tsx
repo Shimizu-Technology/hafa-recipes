@@ -26,6 +26,8 @@ vi.mock("./record-row", () => ({ kindIcon: { question: "q", journal: "j" } }));
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/record-row", () => ({ kindIcon: { question: "q", journal: "j" } }));
 vi.mock("../components/visit-measurements", () => ({ VisitMeasurements: "VisitMeasurements" }));
+vi.mock("../components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
+vi.mock("../components/visit-shots", () => ({ VisitShots: "VisitShots" }));
 import { LinkQuestions, NextVisitQuestions, RecordVisit, useVisitDrafts, VisitLinks, VisitQuestions, VisitSections } from "../components/visit-sections";
 import { useVisitRecords } from "@/lib/use-visit";
 
@@ -101,6 +103,19 @@ it("keeps what the doctor said as a clinician instruction on this visit", async 
   await mount(<VisitSections visit={{ id: "visit", child_id: null }} />);
   await add("In your words", "Save this note", "Come back in a week");
   expect(b.state.outbox[0]).toMatchObject({ record: { kind: "journal", body: "Come back in a week", data: { provenance: "clinician_instruction", event_id: "visit" } } });
+});
+it("takes what she's typed of the doctor's words to Journal's editor, to add a photo, still on this visit", async () => {
+  const b = setup([record("visit", "event", { category: "appointment", timezone: guam })]);
+  await mount(<VisitSections visit={{ id: "visit", child_id: null }} />);
+  await act(async () => { all("Field").find((n) => n.props.label === "In your words")!.props.onChange("Rash cream twice a day"); });
+  await act(async () => { await all("Button").find((n) => n.props.title === "Add a photo with the doctor’s words")!.props.onPress(); });
+  const [slot, draft] = Object.entries(b.state.drafts)[0] as [string, any];
+  expect(draft).toMatchObject({ kind: "journal", body: "Rash cream twice a day", files: [], data: { provenance: "clinician_instruction", event_id: "visit" } });
+  expect(mock.push).toHaveBeenCalledWith({ pathname: "/edit", params: { draft: slot, kind: "journal" } });
+  expect(all("Field").find((n) => n.props.label === "In your words")!.props.value).toBe("");
+  // Papers go on the visit; her own notes keep their place below.
+  expect(all("VisitPapers")[0].props.event.id).toBe("visit");
+  expect(all("Copy").some((n) => n.props.children === "Your own notes")).toBe(true);
 });
 it("links a saved question to this visit with one tap, keeping the rest of it", async () => {
   const b = setup([{ ...record("loose", "question", { attachment_ids: ["a"] }), revision: 2 }]);

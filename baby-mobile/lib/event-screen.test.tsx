@@ -105,6 +105,16 @@ it("takes one date off, keeping everything else the event holds, through the out
   expect(change).toMatchObject({ type: "save", record: { id: "class", revision: 4, data: { reminder_minutes: [60], exceptions: [{ original_start: "2026-11-09T00:00:00.000Z", cancelled: true, overrides: null }] } } });
   expect(mock.back).toHaveBeenCalled();
 });
+it("takes one date off a visit without dropping a paper still on its way (#987)", async () => {
+  const b = setup([event()]);
+  const paper = { id: "paper", uri: "file:///paper.jpg", name: "paper.jpg", mime_type: "image/jpeg" };
+  b.state = { ...b.state, outbox: [{ id: "m1", generation: 1, type: "save", record: event(), files: [paper] } as Mutation] };
+  mock.params = { id: "class", at: "2026-11-09T00:00:00.000Z" };
+  await mount(EventDetail);
+  await menu("Delete event");
+  await pick("Just this one");
+  expect(b.state.outbox[1]).toMatchObject({ type: "save", files: [paper] });
+});
 it("deletes the event when all future starts from its first date, and ends it from a later one", async () => {
   const b = setup([event()]);
   mock.params = { id: "class", at: "2026-11-02T00:00:00.000Z" };

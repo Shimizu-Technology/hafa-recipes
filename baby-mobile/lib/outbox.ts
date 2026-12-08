@@ -281,13 +281,16 @@ export function retryUnavailable(state: DeviceState): DeviceState {
 export const privateBabyMessage = "This baby is no longer available. Keep your note privately in Journal without the baby link.";
 export const visitLinkMessage = "This note can’t be attached across personal and family spaces. Save it privately in Journal, without the visit link, or discard it.";
 export const measureLinkMessage = "These measurements can’t be attached to a visit in another space. Keep them in Growth without the visit link, or discard them.";
-/** The kinds a visit link can stop, and what each says: measurements stay in Growth, never turned into a Journal entry. */
-const visitLinked = ["journal", "question", "growth"];
-export const visitLinkWords = (kind: string) => (kind === "growth" ? measureLinkMessage : visitLinkMessage);
-const visitLinkStop = (error?: string) => error === visitLinkMessage || error === measureLinkMessage;
-/** Measurements stopped by their visit link go on without it, and every queued change to them with them. */
+export const shotLinkMessage = "This shot can’t be attached to a visit in another space. Keep it in Well visits & shots without the visit link, or discard it.";
+/** The kinds a visit link can stop, and what each says: measurements stay in Growth and shots in Well visits, never turned into a Journal entry. */
+export const visitLinked = ["journal", "question", "growth", "custom"];
+export const visitLinkWords = (kind: string) => (kind === "growth" ? measureLinkMessage : kind === "custom" ? shotLinkMessage : visitLinkMessage);
+const visitLinkStop = (error?: string) => error === visitLinkMessage || error === measureLinkMessage || error === shotLinkMessage;
+/** Measurements or a shot stopped by their visit link go on without it, and every queued change to them with them. */
 export function measuresWithoutVisit(state: DeviceState, change: Mutation): DeviceState {
-  if (change.type !== "save" || change.record.kind !== "growth") return state;
+  // Only while it's still stopped by its link: a link that resolved, or a family she left, is decided elsewhere.
+  if (change.type !== "save" || change.left_space || change.gone || (change.record.kind !== "growth" && change.record.kind !== "custom")
+    || change.error !== visitLinkWords(change.record.kind)) return state;
   return { ...state, outbox: state.outbox.map((m) => m.type === "save" && m.record.id === change.record.id && !m.sent
     ? { ...retryMutation(m), record: { ...m.record, data: { ...m.record.data, event_id: null } } } : m) };
 }

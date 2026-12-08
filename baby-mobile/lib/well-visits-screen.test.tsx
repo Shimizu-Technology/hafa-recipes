@@ -120,3 +120,14 @@ it("shows the first-week range without a suggested day or one-tap booking", asyn
   expect(row.findAll((n) => String(n.type) === "Button")).toHaveLength(0);
   expect(copy).not.toContain("Around ");
 });
+
+it("names the visit a shot was given at, beside its day", async () => {
+  m.rows = [
+    { id: "visit", kind: "event", title: "2 month checkup", body: "", child_id: "kid", occurred_at: "2027-03-01T02:00:00Z", data: { category: "appointment" } },
+    { id: "s1", kind: "custom", title: "DTaP", body: "", child_id: "kid", occurred_at: "2027-03-01T02:00:00Z", data: { label: "Shot", event_id: "visit" } },
+    { id: "s2", kind: "custom", title: "Hep B", body: "", child_id: "kid", occurred_at: "2027-01-21T02:00:00Z", data: { label: "Shot" } },
+  ];
+  await mount();
+  const details = renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props.detail);
+  expect(details).toEqual(["March 1, 2027 · 2 month checkup", "January 21, 2027"]);
+});

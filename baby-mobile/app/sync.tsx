@@ -8,7 +8,7 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/lib/models";
-import { canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport } from "@/lib/outbox";
+import { canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport } from "@/lib/outbox";
 import { exportDeviceBackup } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { savedDetails } from "../lib/saved-details";
@@ -178,9 +178,9 @@ export default function Sync() {
                 <Copy>{m.record.body || "Care details and attachments are saved with this change."}</Copy>
               )}
               {m.error && <Notice error>{m.error}</Notice>}
-              {m.type === "save" && !m.gone && m.error === measureLinkMessage && m.record.kind === "growth" && <Button secondary title="Keep without the visit link" disabled={b.syncing || busy} onPress={() => void run(async () => {
+              {m.type === "save" && !m.gone && (m.error === measureLinkMessage && m.record.kind === "growth" || m.error === shotLinkMessage && m.record.kind === "custom") && <Button secondary title="Keep without the visit link" disabled={b.syncing || busy} onPress={() => void run(async () => {
                 await b.commit((s) => { const held = s.outbox.find((row) => row.id === m.id); return held ? measuresWithoutVisit(s, held) : s; });
-                toast("Kept in Growth, without the visit link.");
+                toast(m.record.kind === "custom" ? "Kept in Well visits & shots, without the visit link." : "Kept in Growth, without the visit link.");
                 await b.sync();
               })} />}
               {m.type === "save" && !m.gone && !!m.error && (m.record.kind === "journal" || m.record.kind === "question" && !!m.record.data.event_id) && personalRecovery(b.state, m) && <>
