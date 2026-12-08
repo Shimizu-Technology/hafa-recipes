@@ -262,52 +262,106 @@ describe("telling whether a pull changed the marks (#979)", () => {
   });
 });
 
-describe("making a family while a pass is in flight (#979 round 15)", () => {
+describe("making a family while a pass is in flight: an answer naming an unlisted family is held back whole (#979 rounds 15-17)", () => {
   // The pass fetched its bootstrap before create_family ran (spaces: just the personal one), then asked /changes after: personal says the baby and its contractions left, the new family has them.
   const now = new Date("2026-12-08T04:00:00.000Z"), baby = { id: "baby", name: "Mia", revision: 1, due_date: "2026-12-20", space_id: personal } as Child;
-  const contractions = (space: string, revision: number) => Array.from({ length: 13 }, (_, k) => ({ ...optimisticRecord({ id: `c${k}`, kind: "contraction", title: "Contraction", body: "", child_id: "baby",
-    occurred_at: new Date(now.getTime() - 600_000 - k * 300_000).toISOString(), data: { end_at: new Date(now.getTime() - 600_000 - k * 300_000 + 60_000).toISOString() } }), revision, space_id: space }));
-  const alert: LaborAlert = { at: contractions(personal, 1)[0].occurred_at, anchorId: "c0", rule: defaultRule, dismissed: true, notice: contractions(personal, 1)[0].occurred_at, author: "" };
-  const held = () => start({ bootstrap: boot({ spaces: [spaces[0]], children: [baby] }), records: contractions(personal, 1), laborAlerts: { baby: alert }, changes: { cursor: { [personal]: 5 }, access: { [personal]: 1 } } });
-  const moved = (hasMore: boolean) => answer(
-    page(personal, [{ id: "baby", removed: true, seq: 6 }, ...contractions(personal, 1).map((r, k) => ({ id: r.id, removed: true as const, seq: 7 + k }))], { cursor: 20, has_more: hasMore }),
-    page(family, [{ ...baby, space_id: family, revision: 2, seq: 1, entity: "child" as const }, ...contractions(family, 2).map((r, k) => ({ ...r, seq: 2 + k, entity: "record" as const }))], { cursor: 14, has_more: hasMore }));
+  /** A contraction `k` steps of 5 minutes back from 10 minutes ago, `seconds` long. */
+  const made = (id: string, minutes: number, seconds: number, space: string, revision = 1) => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby",
+    occurred_at: new Date(now.getTime() - 600_000 - minutes * 60_000).toISOString(), data: { end_at: new Date(now.getTime() - 600_000 - minutes * 60_000 + seconds * 1000).toISOString() } }), revision, space_id: space });
+  const gone = (id: string, seq: number) => ({ id, removed: true as const, seq }), arrives = (r: ReturnType<typeof made>, seq: number) => ({ ...r, seq, entity: "record" as const });
+  const babyIn = { ...baby, space_id: family, revision: 2, seq: 1, entity: "child" as const };
   const raised = (state: DeviceState) => decideAlert(ownContractions(state.records, "baby"), defaultRule, now, state.laborAlerts?.baby, "")?.kind;
-  it.each([[false], [true]])("a page for a family the bootstrap doesn't list yet is left alone, with the baby's move out of its space (more pages: %s), so the alert isn't lost, and once the bootstrap has it nothing raises", (hasMore) => {
-    const before = held(), first = applyChanges(before, moved(hasMore));
+  const alertFor = (rows: ReturnType<typeof made>[]): LaborAlert => ({ at: rows[0].occurred_at, anchorId: rows[0].id, rule: defaultRule, dismissed: true, notice: rows[0].occurred_at, author: "" });
+  const phone = (rows: ReturnType<typeof made>[], extra: Partial<DeviceState> = {}) => start({ bootstrap: boot({ spaces: [spaces[0]], children: [baby] }), records: rows, changes: { cursor: { [personal]: 5 }, access: { [personal]: 1 } }, ...extra });
+  const listed = (state: DeviceState): DeviceState => ({ ...state, bootstrap: boot({ spaces: [...spaces], children: state.bootstrap!.children }) });
+  /** Runs every answer, in order: held while the family is unlisted (nothing at all taken in), then taken in whole once it's listed. Returns each state after, once listed. */
+  function walk(before: DeviceState, answers: ChangesAnswer[]) {
+    const first = applyChanges(before, answers[0]);
+    // Held back whole: not one row, cursor, access, removal or mark, and nothing committed; the alert and the baby are where they were.
     expect(first.unknown).toEqual([family]);
-    // The baby and its contractions stay in the space they were in; the unlisted family's cursor and access never move.
-    expect(first.state.records.map((r) => r.space_id)).toEqual(Array(13).fill(personal));
-    expect(first.state.bootstrap?.children.map((c) => c.space_id)).toEqual([personal]);
-    expect(first.state.changes?.cursor[family]).toBeUndefined();
-    expect(first.state.changes?.access[family]).toBeUndefined();
-    expect(first.more).toBe(hasMore);
-    expect(sanitizeFamilyAccess(first.state, { previous: before }).laborAlerts?.baby).toEqual(alert);
-    expect(raised(sanitizeFamilyAccess(first.state, { previous: before }))).toBeUndefined();
-    // The bootstrap lists the family; asked again from where it was, the family's page comes in whole.
-    const refreshed: DeviceState = { ...first.state, bootstrap: boot({ spaces: [...spaces], children: [{ ...baby, space_id: family, revision: 2 }] }) };
-    const second = applyChanges(refreshed, answer(page(family, [{ ...baby, space_id: family, revision: 2, seq: 1, entity: "child" as const }, ...contractions(family, 2).map((r, k) => ({ ...r, seq: 2 + k, entity: "record" as const }))], { cursor: 14, has_more: hasMore })));
-    expect(second.unknown).toBeUndefined();
-    const kept = sanitizeFamilyAccess(second.state, { previous: refreshed });
-    expect(kept.records.map((r) => r.space_id)).toEqual(Array(13).fill(family));
-    expect(kept.laborAlerts?.baby).toEqual(alert);
-    expect(raised(kept)).toBeUndefined();
-  });
-  it("a family that never turns up is never taken in, and costs the known families nothing", () => {
-    let state = start({ bootstrap: boot({ spaces: [spaces[0]] }) });
-    for (let n = 0; n < 4; n++) {
-      const { state: next, unknown } = applyChanges(state, answer(page(personal, [{ ...row("diaper", 1, personal), seq: 1 + n, entity: "record" }], { cursor: 1 + n }), page(family, [{ ...row("theirs", 1, family), seq: 1, entity: "record" }])));
-      expect(unknown).toEqual([family]);
-      state = next;
+    expect(first.state).toBe(before);
+    expect(first.changed).toBe(false);
+    expect(first.more).toBe(false);
+    expect(sanitizeFamilyAccess(first.state, { previous: before }).laborAlerts).toEqual(before.laborAlerts);
+    let state = listed(before);
+    const after: DeviceState[] = [];
+    for (const one of answers) {
+      expect(applyChanges(state, one).unknown).toBeUndefined();
+      state = sanitizeFamilyAccess(applyChanges(state, one).state, { previous: state });
+      after.push(state);
     }
-    expect(state.records.map((r) => r.id)).toEqual(["diaper"]);
-    expect(state.changes?.cursor).toEqual({ [personal]: 4 });
-    expect(state.changes?.access).toEqual({ [personal]: 1 });
+    return after;
+  }
+  const family0 = (rows: ReturnType<typeof made>[]) => rows.map((r) => ({ ...r, space_id: family, revision: 2 }));
+
+  it("a move-in on the family's SECOND page: the personal removals aren't applied ahead of it, so nothing is retracted and re-raised", () => {
+    const rows = Array.from({ length: 13 }, (_, k) => made(`c${k}`, 5 * k, 60, personal)), moved = family0(rows);
+    const before = phone(rows, { laborAlerts: { baby: alertFor(rows) } });
+    const [one, two] = walk(before, [
+      answer(page(personal, [gone("baby", 6), ...rows.map((r, k) => gone(r.id, 7 + k))], { cursor: 20 }), page(family, [babyIn, ...moved.slice(0, 6).map((r, k) => arrives(r, 2 + k))], { cursor: 7, has_more: true })),
+      answer(page(personal, [], { cursor: 20 }), page(family, moved.slice(6).map((r, k) => arrives(r, 8 + k)), { cursor: 14 }))]);
+    // Between the pages the rows are only some of the family's, and it says so: the family's pages are still to come.
+    expect(one.changes?.moreSpaces).toContain(family);
+    expect(two.changes?.more).toBeUndefined();
+    expect(two.records.map((r) => r.space_id)).toEqual(Array(13).fill(family));
+    expect(two.laborAlerts?.baby).toEqual(alertFor(rows));
+    expect(raised(two)).toBeUndefined();
   });
-  it("skips the removal of any baby this phone has while a page is held back, and any row that is arriving in it", () => {
-    const state = start({ bootstrap: boot({ spaces: [spaces[0]], children: [baby] }), records: [row("arriving", 1, personal), row("stays", 1, personal)] });
-    const { state: next } = applyChanges(state, answer(page(personal, [{ id: "baby", removed: true, seq: 5 }, { id: "arriving", removed: true, seq: 6 }, { id: "stays", removed: true, seq: 7 }]), page(family, [{ ...row("arriving", 2, family), seq: 1, entity: "record" }])));
-    expect(next.bootstrap?.children.map((c) => c.id)).toEqual(["baby"]);
-    expect(next.records.map((r) => r.id)).toEqual(["arriving"]);
+  it("9 long and 4 short: a short one's removal ahead of its arrival would leave 9 of 12, but it is never applied ahead", () => {
+    // 5-1-1 over thirteen every 5 minutes, four of them 20 s long: 9 of 13 is not met, and 9 of 12 would be.
+    const rows = Array.from({ length: 13 }, (_, k) => made(`c${k}`, 5 * k, [2, 5, 8, 11].includes(k) ? 20 : 60, personal)), moved = family0(rows);
+    expect(raised(phone(rows))).toBeUndefined();
+    const last = moved.findIndex((r) => r.id === "c11"), firstPage = moved.filter((_, k) => k !== last);
+    const [one, two] = walk(phone(rows), [
+      answer(page(personal, [gone("baby", 6), ...rows.map((r, k) => gone(r.id, 7 + k))], { cursor: 20 }), page(family, [babyIn, ...firstPage.map((r, k) => arrives(r, 2 + k))], { cursor: 14, has_more: true })),
+      answer(page(personal, [], { cursor: 20 }), page(family, [arrives(moved[last], 15)], { cursor: 15 }))]);
+    // After the first page, 12 contractions stand (9 of 12 long), and the family is marked as still having pages, which keeps the watcher from deciding on it.
+    expect(one.records).toHaveLength(12);
+    expect(one.changes?.moreSpaces).toContain(family);
+    expect(two.records).toHaveLength(13);
+    expect(raised(two)).toBeUndefined();
+  });
+  it("two pages of the personal space and two of the family's: nothing is taken in until the family is listed, then each answer whole", () => {
+    const rows = Array.from({ length: 13 }, (_, k) => made(`c${k}`, 5 * k, 60, personal)), moved = family0(rows);
+    const before = phone(rows, { laborAlerts: { baby: alertFor(rows) } });
+    const [one, two] = walk(before, [
+      answer(page(personal, rows.slice(0, 7).map((r, k) => gone(r.id, 7 + k)), { cursor: 13, has_more: true }), page(family, [babyIn, ...moved.slice(0, 6).map((r, k) => arrives(r, 2 + k))], { cursor: 7, has_more: true })),
+      answer(page(personal, [gone("baby", 30), ...rows.slice(7).map((r, k) => gone(r.id, 14 + k))], { cursor: 20 }), page(family, moved.slice(6).map((r, k) => arrives(r, 8 + k)), { cursor: 14 }))]);
+    expect(one.changes?.moreSpaces).toEqual(expect.arrayContaining([personal, family]));
+    expect(one.laborAlerts?.baby).toEqual(alertFor(rows));
+    expect(two.changes?.more).toBeUndefined();
+    expect(two.records.map((r) => r.space_id)).toEqual(Array(13).fill(family));
+    expect(two.laborAlerts?.baby).toEqual(alertFor(rows));
+    expect(raised(two)).toBeUndefined();
+  });
+  it("a contraction moved and then deleted in the family leaves no ghost behind in the personal space", () => {
+    // Eleven every 340 s are too slow for 5-1-1; with a twelfth between two of them it would be met. That twelfth moved, and was then deleted in the family.
+    const eleven = Array.from({ length: 11 }, (_, k) => made(`c${k}`, k * 340 / 60, 60, personal)), ghost = made("ghost", 5.5 * 340 / 60, 60, personal), rows = [...eleven, ghost].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+    const before = phone(rows);
+    expect(raised(before)).toBe("raise");
+    const kept = family0(eleven);
+    const [after] = walk(before, [answer(page(personal, [gone("baby", 6), ...rows.map((r, k) => gone(r.id, 7 + k))], { cursor: 30 }),
+      page(family, [babyIn, ...kept.map((r, k) => arrives(r, 2 + k)), gone("ghost", 20)], { cursor: 20 }))]);
+    expect(after.records.map((r) => r.id).sort()).toEqual(eleven.map((r) => r.id).sort());
+    expect(after.records.every((r) => r.space_id === family)).toBe(true);
+    expect(raised(after)).toBeUndefined();
+  });
+  it("an answer with a family that never turns up is held whole every time, known spaces included, and moves nothing", () => {
+    let state = start({ bootstrap: boot({ spaces: [spaces[0]] }) });
+    const one = answer(page(personal, [{ ...row("diaper", 1, personal), seq: 1, entity: "record" }], { cursor: 1 }), page(family, [{ ...row("theirs", 1, family), seq: 1, entity: "record" }]));
+    for (let n = 0; n < 4; n++) {
+      const next = applyChanges(state, one);
+      expect(next.unknown).toEqual([family]);
+      expect(next.state).toBe(state);
+      state = next.state;
+    }
+    expect(state.records).toEqual([]);
+    expect(state.changes).toBeUndefined();
+  });
+  it("removed spaces and marks in an answer that names an unlisted family aren't applied either", () => {
+    const state = start({ bootstrap: boot({ spaces: [spaces[0]] }), changes: { cursor: { [personal]: 1, other: 3 }, access: { [personal]: 1, other: 1 } } });
+    const next = applyChanges(state, { ...answer(page(family, [], { reset: true, cursor: 0, has_more: true })), removed_space_ids: ["other"] });
+    expect(next.state).toBe(state);
+    expect(next.more).toBe(false);
   });
 });

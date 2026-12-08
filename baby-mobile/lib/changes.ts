@@ -37,23 +37,26 @@ const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
 
+/** The families an answer has a page for that this phone's bootstrap doesn't list (none when no spaces are listed at all). */
+export function unlistedSpaces(state: Pick<DeviceState, "bootstrap">, answer: Pick<ChangesAnswer, "spaces">) {
+  if (!spacesLive(state.bootstrap)) return [];
+  const listed = new Set(state.bootstrap!.spaces!.map((space) => space.id));
+  return answer.spaces.filter((page) => !listed.has(page.id)).map((page) => page.id);
+}
 /**
  * What `/changes` said, on this phone's copy. Removals only count in the space they came from: a move shows up as gone
  * from one space and new in another, in either order. Queued changes and drafts are never touched: a removal can be a
  * move, so it settles nothing. A delete waiting on "Still delete?" is only marked for the sync loop to read the row again.
  */
 export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: () => string): { state: DeviceState; changed: boolean; more: boolean; unknown?: string[] } {
-  // Never takes in a space the bootstrap doesn't list. A page for a family this phone doesn't know yet (one just made or joined, whose bootstrap is still on its way) is skipped
-  // whole: its rows aren't taken in and its cursor and access don't move, so it's asked for again from the start once the bootstrap lists it, or never if it never does (nothing is read
-  // that can't be). The move-out half of a baby's move into it (the baby's or its rows' removal from the space it left) is skipped too, as is the removal of any baby this
-  // phone has while one is held back: the baby, its contractions and its alert stay where they were until the family is known, so sanitizing can't see the baby as lost.
-  // The known spaces carry on as usual.
-  const listed = spacesLive(state.bootstrap) ? new Set(state.bootstrap!.spaces!.map((space) => space.id)) : null,
-    held = listed ? answer.spaces.filter((page) => !listed.has(page.id)) : [], pages = held.length ? answer.spaces.filter((page) => listed!.has(page.id)) : answer.spaces,
-    arriving = new Set(held.flatMap((page) => page.items.map((item) => item.id)));
+  // An answer that names a family the bootstrap doesn't list (one just made or joined, whose bootstrap is still on its way) is held back WHOLE: nothing of it is taken in (no rows, no
+  // cursor, access, removal, `more` or reset mark), because half an answer is never a real state of the family (a baby's move out of one space and into that one would be seen
+  // half way, and the baby, its contractions or its alert lost or doubled). The pull reads the bootstrap again and asks again from the same place.
+  const unknown = unlistedSpaces(state, answer);
+  if (unknown.length) return { state, changed: false, more: false, unknown };
   const personal = state.bootstrap?.personal_space_id,
     cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [], resync = new Set(state.changes?.resync), moreSpaces = new Set(state.changes?.moreSpaces);
-  let next = state, changed = false, more = held.length ? pages.some((page) => page.has_more) : answer.has_more;
+  let next = state, changed = false, more = answer.has_more;
   for (const space of answer.removed_space_ids) {
     const left = withoutFamily(next, space, uuid);
     changed = true;
@@ -65,7 +68,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   }
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
-  for (const page of pages) {
+  for (const page of answer.spaces) {
     access[page.id] = page.access_version;
     cursor[page.id] = page.cursor;
     // A reset drops the family's babies and rows and sends them again over the pages that follow: until the last, they're on their way, not gone.
@@ -81,7 +84,6 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     }
     for (const item of page.items) {
       if (item.removed) {
-        if (held.length && (arriving.has(item.id) || children.some((child) => child.id === item.id))) continue;
         removed.push(removalKey(page.id, item.id));
         if (next.outbox.some((m) => askingAgain(m) && m.type === "delete" && m.record.id === item.id && (m.space_id ?? spaceOf(m.record, personal)) === page.id)) {
           next = { ...next, outbox: next.outbox.map((m) => (askingAgain(m) && m.type === "delete" && m.record.id === item.id ? { ...m, recheck: true } : m)) };
@@ -124,5 +126,5 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   const resumed = retryVisitLinks(refreshed, state);
   // Dropping an alert is a change to what's on screen too.
   const pruned = !!alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length;
-  return { changed: changed || pruned || resumed !== refreshed, more, state: resumed, ...(held.length ? { unknown: held.map((page) => page.id) } : {}) };
+  return { changed: changed || pruned || resumed !== refreshed, more, state: resumed };
 }

@@ -3504,17 +3504,38 @@ describe("a family made while a pass is in flight never wipes a dismissed alert 
     expect(baby.state.laborAlerts?.baby).toEqual(alert);
     expect(baby.state.bootstrap?.children.map((c) => c.space_id)).toEqual(["p"]);
   });
-  it("never takes in a family the bootstrap never lists, however many pulls a pass makes, and the known family keeps syncing", async () => {
+  it("takes a move whose family pages run to a second page in whole, in order, once the bootstrap lists the family, and the dismissal is kept", async () => {
+    let made = false;
+    const first = moved(), firstPage = { ...first, has_more: true, cursor: { p: 20, f: 7 }, spaces: [first.spaces[0], { ...first.spaces[1], cursor: 7, has_more: true, items: first.spaces[1].items.slice(0, 7) }] },
+      secondPage = { cursor: { p: 20, f: 14 }, has_more: false, removed_space_ids: [], spaces: [leaf("p", 20, []), leaf("f", 14, first.spaces[1].items.slice(7), 2)] };
+    const answers = [firstPage, firstPage, secondPage];
+    mock.api = { ...mock.api, bootstrap: vi.fn(async () => (made ? both : only)), changes: vi.fn(async () => { made = true; return answers.shift() ?? secondPage; }) };
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.state.laborAlerts?.baby).toEqual(alert);
+    expect(baby.state.records.filter((r) => r.kind === "contraction").map((r) => r.space_id)).toEqual(Array(13).fill("f"));
+    expect(baby.state.changes?.more).toBeUndefined();
+    expect(baby.state.changes?.moreSpaces).toBeUndefined();
+    expect(baby.state.changes?.cursor).toMatchObject({ p: 20, f: 14 });
+  });
+  it("holds a whole answer that names a family the bootstrap never lists, pass after pass: nothing is committed, the known family waits too, and the third pass in a row shows the sync error", async () => {
     const fresh = { ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:05:00.000Z", data: { type: "wet" } }), revision: 1, space_id: "p" };
     mock.api = { ...mock.api, bootstrap: vi.fn(async () => only), changes: vi.fn(async () => moved([fresh])) };
     await mount();
-    for (let n = 0; n < 5; n++) await act(async () => { await baby.sync(); await settle(); });
+    const errors: string[] = [];
+    for (let n = 0; n < 5; n++) { await act(async () => { await baby.sync(); await settle(); }); errors.push(baby.error); }
     expect(baby.state.laborAlerts?.baby).toEqual(alert);
     expect(baby.state.bootstrap?.children.map((c) => c.space_id)).toEqual(["p"]);
     expect(baby.state.records.filter((r) => r.kind === "contraction").map((r) => r.space_id)).toEqual(Array(13).fill("p"));
-    // The known family's rows arrive, and its cursor moves; the unlisted one's never does.
-    expect(baby.state.records.map((r) => r.id)).toContain("diaper");
-    expect(baby.state.changes?.cursor.f).toBeUndefined();
-    expect(baby.state.changes?.access.f).toBeUndefined();
+    // Not even the known family's row: half an answer is never a real state.
+    expect(baby.state.records.map((r) => r.id)).not.toContain("diaper");
+    expect(baby.state.changes?.cursor).toEqual({ p: 5 });
+    expect(baby.state.changes?.access).toEqual({ p: 1 });
+    expect(baby.state.changes?.more).toBeUndefined();
+    // Quiet for the first two passes in a row (the one that mounted it, and the first sync), the ordinary sync error from the third, and it keeps holding.
+    expect(errors[0]).toBe("");
+    expect(errors.slice(1)).toEqual(Array(4).fill("Couldn’t sync — retrying"));
+    // It asked the bootstrap again each time it was held (once per pull), never spinning.
+    expect(mock.api.bootstrap.mock.calls.length).toBeLessThan(40);
   });
 });
