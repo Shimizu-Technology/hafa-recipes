@@ -129,16 +129,15 @@ export default function Contractions() {
         <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} {...unseen(!running)} style={{ fontFamily: fonts.semibold, fontSize: 22, lineHeight: 28, color: c.onAdd, fontVariant: ["tabular-nums"], opacity: running ? 1 : 0, transform: [{ translateY: drawnDown }] }}>{elapsed || secondsWords(0)}</Text>
         <Text key={`s:${fontScale}`} maxFontSizeMultiplier={1.3} numberOfLines={2} {...unseen(!subline)} style={{ fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, minHeight: 2 * 20 * Math.min(fontScale || 1, 1.3), color: c.onAdd, textAlign: "center", textAlignVertical: "center", fontVariant: ["tabular-nums"], opacity: subline ? 1 : 0 }}>{subline}</Text>
       </PressTarget>
-      {/* Under the button, never over it: when her rule is met this takes its place, with the call button inside it. Shown until she dismisses it. */}
+      {/* Call has one place, straight under the timer, in every state: an alert raised or parked below it can't move it, and it's on the first screen at any text size. */}
+      {!!pinned && <PinnedCall line={pinned} />}
+      {/* Under the button and Call, never over them: when her rule is met this says so. Shown until she dismisses it. */}
       {!!laborAlert.alert && <RuleBanner rule={laborAlert.alert.rule} voice={family.voice} at={laborAlert.alert.at} note={doctorNote(b.records, childId)?.body} noteLabel={doctorNoteLabel(family.voice)}
-        call={pinned} timeZone={timeZone} now={minute} onDismiss={() => void dismissAlert()} />}
+        timeZone={timeZone} now={minute} onDismiss={() => void dismissAlert()} />}
       {/* While its session goes on, a dismissal can always be taken back, even after a Started or Stopped toast has replaced its Undo. */}
       {!!laborAlert.parked && <RuleParked rule={laborAlert.parked.rule} at={laborAlert.parked.at} timeZone={timeZone} now={minute} onShow={() => void laborAlert.undo().catch((e) => toast(messageFor(e)))} />}
-      {/* With an alert, live or parked, Call comes straight under it, ahead of the long notice, so it's on the first screen at any text size. */}
-      {!!pinned && !!laborAlert.parked && <PinnedCall line={pinned} />}
       {/* Some calls come before any timing: this never waits on the numbers below it. */}
       {!!guidance && <Notice>{guidance}</Notice>}
-      {!!pinned && !laborAlert.alert && !laborAlert.parked && <PinnedCall line={pinned} />}
       {/* What needs her, such as "Sign-in needed to sync", above this session's numbers, never under a long list. */}
       <SyncStatus only="alerts" />
       {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}

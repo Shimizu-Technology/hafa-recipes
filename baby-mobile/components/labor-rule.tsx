@@ -7,10 +7,8 @@ import { canChangeBaby, rowFence } from "../lib/spaces";
 import { sameSpace } from "../lib/child-setup";
 import { activeRule, defaultApplies, defaultRule, matchAction, matchHeadline, readRule, ruleLimits, ruleLine, ruleName, ruleOf, ruleSaved, sameRule, type LaborRule } from "../lib/labor-rule";
 import type { Voice } from "../lib/labor";
-import type { CallLine } from "../lib/contacts";
 import { friendlyTime } from "../lib/care-format";
 import { Button, Copy, Icon, PressTarget, fonts, radii, space, tap, useColors, useToast } from "./ui";
-import { PinnedCall } from "./call-contact";
 
 /** Her doctor, in whose words it is: hers, the family's everyday ones, or her partner's view of her by name. */
 const doctorOf = (voice: Voice) => voice === "mine" ? "your doctor" : voice === "neutral" ? "the doctor" : `${voice.name}’s doctor`;
@@ -99,19 +97,18 @@ function RuleStepper({ label, unit, detail, value, range: [low, high], busy, onC
   </View>;
 }
 
-/** The banner's text stops growing here, and its doctor's note shortens, so Call stays on the first screen of an SE at the largest sizes. */
+/** The banner's text stops growing here, and its doctor's note shortens, so it stays short on an SE at the largest sizes. */
 const bannerTextLimit = 1.3;
 /**
- * Under the Start/Stop button, never over it, so it can't move the button or its clock (UI-07). It says one thing: her
- * rule (the one that matched) is met. The call button comes first, straight under the words, then her doctor's note;
- * Dismiss is a quiet button apart from Call, and takes an Undo.
+ * Under the Start/Stop button and its Call, never over them, so it can't move the button, its clock or Call (UI-07). It
+ * says one thing: her rule (the one that matched) is met, then her doctor's note; Dismiss is a quiet button apart from
+ * Call, and takes an Undo.
  */
-export function RuleBanner({ rule, voice, at, note, noteLabel, call, timeZone, now, onDismiss }: { rule: LaborRule; voice: Voice; at: string; note?: string; noteLabel: string; call: CallLine | null;
+export function RuleBanner({ rule, voice, at, note, noteLabel, timeZone, now, onDismiss }: { rule: LaborRule; voice: Voice; at: string; note?: string; noteLabel: string;
   timeZone?: string | null; now: Date; onDismiss: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   return <View accessible={false} accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{ gap: space.md, padding: space.gutter, borderRadius: radii.card, backgroundColor: c.accentTint, borderWidth: 2, borderColor: c.accentText }}>
     <Copy kind="label" limit={bannerTextLimit}>{matchHeadline(rule, voice)}</Copy>
-    {!!call && <PinnedCall line={call} />}
     <Copy kind="small" limit={bannerTextLimit} lines={2}>{matchAction(voice)}</Copy>
     <Copy kind="small" tone="muted" numeric limit={bannerTextLimit}>{`Matched ${friendlyTime(at, now, timeZone)}`}</Copy>
     {!!note?.trim() && <View style={{ gap: 2 }}>
@@ -124,7 +121,7 @@ export function RuleBanner({ rule, voice, at, note, noteLabel, call, timeZone, n
   </View>;
 }
 
-/** The parked row's text stops growing here, so with Call under it they stay on the first screen of an SE at the largest sizes. */
+/** The parked row's text stops growing here, so it stays one short row on an SE at the largest sizes. */
 const parkedTextLimit = 1.4;
 /** After a dismissal, for as long as its session goes on: one quiet row that brings the banner back, so a dismissal is never final. */
 export function RuleParked({ rule, at, timeZone, now, onShow }: { rule: LaborRule; at: string; timeZone?: string | null; now: Date; onShow: () => void }) {

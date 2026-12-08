@@ -1,9 +1,10 @@
 import React from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
+import { drawnAbove, expectNothingAboveMoves } from "./expect-ui07";
 import type { LaborAlert as LaborAlertT } from "./labor-rule";
 import { applyChanges } from "./changes";
 import { sanitizeFamilyAccess } from "./family-access";
@@ -581,14 +582,14 @@ describe("the pinned Call button (#912)", () => {
   };
   const pinned = () => renderer!.root.findAll((n) => String(n.type) === "Button" && String(n.props.title).startsWith("Call "));
 
-  it("calls the first person on the call sheet, under the warning notice, and dials as Help does", async () => {
+  it("calls the first person on the call sheet, straight under the timer and ahead of the warning notice, and dials as Help does", async () => {
     const b = setup();
     withPeople(b, [clinic, sheih], ["c", "s"]);
     await mount();
     expect(pinned()).toHaveLength(1);
     expect(pinned()[0].props).toMatchObject({ title: "Call Dr. Sheih’s clinic", accessibilityLabel: "Call Dr. Sheih’s clinic, 671-555-0100", size: "lg" });
-    // The warning notice first, then the call, what needs her about sync, then the rest of the first screen.
-    const tree = json(), order = ["Start", "right away", "Call Dr. Sheih’s clinic", "SyncStatus", "Timed"];
+    // The call first, then the warning notice, what needs her about sync, then the rest of the first screen.
+    const tree = json(), order = ["Start", "Call Dr. Sheih’s clinic", "right away", "SyncStatus", "Timed"];
     expect(order.map((text) => tree.indexOf(text))).toEqual(order.map((text) => tree.indexOf(text)).sort((x, y) => x - y));
     expect(tree.indexOf("right away")).toBeGreaterThanOrEqual(0);
     await act(async () => pinned()[0].props.onPress());
@@ -622,7 +623,7 @@ describe("the pinned Call button (#912)", () => {
     await refresh();
     expect(pinned().map((call) => call.props.title)).toEqual(["Call GMH"]);
   });
-  it("keeps Start at least 140pt on an SE, with the call one line under the notice at every text size", async () => {
+  it("keeps Start at least 140pt on an SE, with the call straight under it at every text size", async () => {
     const b = setup();
     withPeople(b, [clinic], ["c"]);
     scope.height = 667;
@@ -757,7 +758,7 @@ describe("when her rule is met (#979)", () => {
     expect(effects.clearLockScreen).toHaveBeenCalledWith("kami", "baby", expect.any(String));
   });
 
-  it("puts Call straight under the words, with her doctor's note, and one call button in all", async () => {
+  it("keeps Call where it was, above the banner rather than in it, with her doctor's note, and one call button in all", async () => {
     const b = term(), people = { entries: [{ id: "c", name: "Dr. Sheih’s clinic", phone: "671-555-0100", call: true }], call_sheet: ["c"] };
     b.state = { ...b.state, records: [...almost(), { ...optimisticRecord({ id: "note", kind: "journal", title: "What my doctor told me", body: "Come in at 5-1-1, call first", child_id: "baby",
       occurred_at: start.toISOString(), data: { provenance: "clinician_instruction" } }), revision: 1 }],
@@ -769,11 +770,12 @@ describe("when her rule is met (#979)", () => {
     expect(alerts()).toHaveLength(1);
     expect(words()).toContain("Come in at 5-1-1, call first");
     expect(calls()).toHaveLength(1);
-    expect(alerts()[0].findAll((n) => String(n.type) === "Button" && n.props.title === "Call Dr. Sheih’s clinic")).toHaveLength(1);
-    const tree = JSON.stringify(alerts()[0].children.length ? alerts()[0].findAll((n) => typeof n.type === "string").map((n) => [String(n.type), n.props.title ?? [n.props.children].flat().join("")]) : []);
-    expect(tree.indexOf(headline)).toBeLessThan(tree.indexOf("Call Dr. Sheih’s clinic"));
-    expect(tree.indexOf("Call Dr. Sheih’s clinic")).toBeLessThan(tree.indexOf(action));
-    expect(tree.indexOf("Call Dr. Sheih’s clinic")).toBeLessThan(tree.indexOf("Come in at 5-1-1"));
+    expect(alerts()[0].findAll((n) => String(n.type) === "Button" && n.props.title === "Call Dr. Sheih’s clinic")).toHaveLength(0);
+    const tree = json();
+    expect(tree.indexOf("Call Dr. Sheih’s clinic")).toBeGreaterThanOrEqual(0);
+    expect(tree.indexOf("Call Dr. Sheih’s clinic")).toBeLessThan(tree.indexOf(headline));
+    expect(tree.indexOf(headline)).toBeLessThan(tree.indexOf(action));
+    expect(tree.indexOf(action)).toBeLessThan(tree.indexOf("Come in at 5-1-1"));
   });
 
   it("is dismissed with one quiet tap and an Undo, leaves a way back while the session goes on, and is never raised again for it", async () => {
@@ -1092,7 +1094,7 @@ describe("when her rule is met (#979)", () => {
     expect(effects.reconcile).toHaveBeenLastCalledWith("kami", ["baby"]);
   });
 
-  it("at twice the text size on an iPhone SE keeps Call straight under the parked row, ahead of the long notice, and caps the row's text", async () => {
+  it("at twice the text size on an iPhone SE keeps Call above the parked row and the long notice, and caps the row's text", async () => {
     scope.fontScale = 2; scope.height = 667;
     const b = term(), people = { entries: [{ id: "c", name: "Dr. Sheih’s clinic", phone: "671-555-0100", call: true }], call_sheet: ["c"] };
     b.state = { ...b.state, records: almost(), bootstrap: { ...b.state.bootstrap!, contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people } } as DeviceState["bootstrap"] };
@@ -1104,19 +1106,44 @@ describe("when her rule is met (#979)", () => {
     const tree = json(), at = (text: string) => tree.indexOf(text);
     // All three are there before their order means anything (a missing one would be -1, and "before" everything).
     for (const text of ["Rule matched · Show", "Call Dr. Sheih’s clinic", "If you think you’re in labor"]) expect(at(text)).toBeGreaterThanOrEqual(0);
-    expect(at("Rule matched · Show")).toBeLessThan(at("Call Dr. Sheih’s clinic"));
-    expect(at("Call Dr. Sheih’s clinic")).toBeLessThan(at("If you think you’re in labor"));
+    expect(at("Call Dr. Sheih’s clinic")).toBeLessThan(at("Rule matched · Show"));
+    expect(at("Rule matched · Show")).toBeLessThan(at("If you think you’re in labor"));
     expect(parked()[0].findAll((n) => String(n.type) === "Text").every((n) => n.props.maxFontSizeMultiplier <= 1.5)).toBe(true);
-    // It's the one Call: under the parked row, not again below the notice. And with no alert at all it's where it always was (#912).
+    // It's the one Call, in the same place as with no alert or a live one.
     expect(renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Call Dr. Sheih’s clinic")).toHaveLength(1);
     expect(target("Start") ?? target("Stop")).toBeDefined();
   });
 
-  it("keeps Call below the notice when there's no alert, as it always was", async () => {
+  it("keeps Call in one place, straight under the timer and ahead of the notice, with no alert, a live one or a parked one", async () => {
     const b = term(), people = { entries: [{ id: "c", name: "Dr. Sheih’s clinic", phone: "671-555-0100", call: true }], call_sheet: ["c"] };
-    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people } } as DeviceState["bootstrap"] };
+    b.state = { ...b.state, records: almost(), bootstrap: { ...b.state.bootstrap!, contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false, people } } as DeviceState["bootstrap"] };
     await mount();
-    expect(json().indexOf("If you think you’re in labor")).toBeLessThan(json().indexOf("Call Dr. Sheih’s clinic"));
+    const call = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Button" && n.props.title === "Call Dr. Sheih’s clinic")[0];
+    /** Call comes straight after the timer's target, and before the notice and anything an alert draws. */
+    const inPlace = () => {
+      const tree = json(), at = (text: string) => tree.indexOf(text);
+      expect(renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Call Dr. Sheih’s clinic")).toHaveLength(1);
+      expect(at("Call Dr. Sheih’s clinic")).toBeGreaterThan(Math.max(at("\"Start\""), at("\"Stop\"")));
+      for (const later of ["If you think you’re in labor", headline, "Rule matched · Show"]) if (at(later) >= 0) expect(at("Call Dr. Sheih’s clinic")).toBeLessThan(at(later));
+    };
+    inPlace();
+    await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
+    await act(async () => { vi.advanceTimersByTime(60_000); }); await refresh();
+    // The stop that raises the alert, then the dismissal that parks it: nothing above Call changes either time (UI-07).
+    // The watcher raises the alert over a few renders, which can't happen inside the helper's one act, so the same
+    // comparison by hand: nothing appears or goes above Call.
+    const was = drawnAbove(renderer!.root, call(renderer!.root));
+    await act(async () => { await target("Stop")!.props.onPress(); }); await settle();
+    expect(drawnAbove(renderer!.root, call(renderer!.root))).toEqual(was);
+    const redraw = async () => { for (let k = 0; k < 4; k++) { renderer!.update(<Both />); await Promise.resolve(); } };
+    expect(alerts()).toHaveLength(1);
+    inPlace();
+    await expectNothingAboveMoves(renderer!, call, async () => { await button("Dismiss this alert")[0].props.onPress(); await redraw(); });
+    expect(parked()).toHaveLength(1);
+    inPlace();
+    // And back again from the parked row.
+    await expectNothingAboveMoves(renderer!, call, async () => { parked()[0].props.onPress(); await redraw(); });
+    expect(alerts()).toHaveLength(1);
   });
 
   it("keeps the notice of an alert this phone still holds, even for a baby that isn't here, when it reconciles", async () => {
@@ -1681,7 +1708,7 @@ describe("when her rule is met (#979)", () => {
     expect(target("Start")!.parent!.children.indexOf(target("Start")! as any)).toBe(0);
   });
 
-  it("at twice the text size on an iPhone SE keeps Call under the words and the doctor's note short, so Call stays on the first screen", async () => {
+  it("at twice the text size on an iPhone SE keeps Call straight under Start and the doctor's note short, so Call stays on the first screen", async () => {
     scope.fontScale = 2; scope.height = 667;
     const b = term(), people = { entries: [{ id: "c", name: "Dr. Sheih’s clinic", phone: "671-555-0100", call: true }], call_sheet: ["c"] };
     b.state = { ...b.state, records: [...almost(), { ...optimisticRecord({ id: "note", kind: "journal", title: "What my doctor told me", body: "A long note. ".repeat(40), child_id: "baby",
@@ -1690,15 +1717,15 @@ describe("when her rule is met (#979)", () => {
     await mount();
     await timeOne();
     const banner = alerts()[0];
-    // The note is two lines, its words stop growing, and Call is the second thing in it.
+    // The note is two lines and its words stop growing. Call isn't in it: it stays above it, straight under Start.
     const order = banner.findAll((n) => ["Copy", "Button"].includes(String(n.type))).map((n) => String(n.type) === "Button" ? `button:${n.props.title}` : "copy");
-    expect(order.slice(0, 2)).toEqual(["copy", "button:Call Dr. Sheih’s clinic"]);
+    expect(order).not.toContain("button:Call Dr. Sheih’s clinic");
     expect(banner.findAll((n) => String(n.type) === "Copy" && [n.props.children].flat().join("").includes("A long note.")).map((n) => n.props.lines)).toEqual([2]);
     expect(titled("Dismiss")[0].props.maxFontSizeMultiplier).toBe(2);
     expect(banner.findAll((n) => String(n.type) === "Copy").every((n) => n.props.limit === 1.3 || n.props.limit === undefined)).toBe(true);
-    // Under Start, which is first.
-    const first = target("Start")!;
-    expect([first.parent!.children.indexOf(first as any), first.parent!.children.findIndex((child) => typeof child !== "string" && (child.type as { name?: string }).name === "RuleBanner")]).toEqual([0, 1]);
+    // Start first, then Call, then the banner.
+    const first = target("Start")!, slot = (name: string) => first.parent!.children.findIndex((child) => typeof child !== "string" && (child.type as { name?: string }).name === name);
+    expect([first.parent!.children.indexOf(first as any), slot("PinnedCall"), slot("RuleBanner")]).toEqual([0, 1, 2]);
   });
 
   describe("changing the rule", () => {
