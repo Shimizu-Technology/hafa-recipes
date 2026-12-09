@@ -16,17 +16,20 @@ import { PrivateAttachment } from "./private-attachment";
 import { Button, Card, Copy, Notice, tap, useToast } from "./ui";
 
 type PaperKind = "camera" | "photo" | "document";
+const cameraOff = "Camera access is off. You can turn it on in Settings, or choose a photo you already took.";
 
-/** A camera shot, photos or files, kept on this phone until they upload. Papers are pictures or PDFs the API will take. */
-async function pickPapers(owner: string, kind: PaperKind, name?: string): Promise<LocalFile[]> {
+/**
+ * A camera shot, photos or files, kept on this phone until they upload. Papers are pictures or PDFs the API will take.
+ * `quiet`: a camera that can't open (a simulator's) is taken as none, so the caller can offer photos and files instead.
+ */
+async function pickPapers(owner: string, kind: PaperKind, name?: string, quiet = false): Promise<LocalFile[]> {
   let files: LocalFile[] = [];
   if (kind === "document") {
     const result = await DocumentPicker.getDocumentAsync({ type: ["image/*", "application/pdf"], multiple: true, copyToCacheDirectory: true });
     if (!result.canceled) files = await Promise.all(result.assets.map((asset) => preserveFile(owner, asset)));
   } else {
-    if (kind === "camera" && !(await ImagePicker.requestCameraPermissionsAsync()).granted)
-      throw Error("Camera access is off. You can turn it on in Settings, or choose a photo you already took.");
-    const result = kind === "camera" ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
+    if (kind === "camera" && !(await ImagePicker.requestCameraPermissionsAsync()).granted) throw Error(cameraOff);
+    const result = kind === "camera" ? await ImagePicker.launchCameraAsync({ quality: 0.8 }).catch((e) => { if (quiet) return { canceled: true as const, assets: null }; throw e; })
       : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsMultipleSelection: true, quality: 0.8, selectionLimit: 4 });
     if (!result.canceled) files = await Promise.all(result.assets.map((asset) =>
       preserveFile(owner, { uri: asset.uri, name: name ?? asset.fileName ?? "photo.jpg", mimeType: asset.mimeType ?? "image/jpeg", size: asset.fileSize })));
@@ -60,7 +63,7 @@ function paperHolder(state: DeviceState, event: BabyRecord, on: PaperHolder) {
   return birthRecords(rows, child.id)[0] ?? newBirthRecord(child, event.id, state.bootstrap?.profile?.timezone || event.data.timezone || "UTC");
 }
 
-/** Adding and taking off a visit's papers, from its Papers & photos or from Shots for the vaccine card. */
+/** Adding and taking off a visit's papers, from its Photo of a paper button or the birth record's Papers & photos. */
 export function useVisitPapers(event: BabyRecord, on: PaperHolder = "visit") {
   const b = useBaby(), toast = useToast(), [busy, setBusy] = useState(false), [error, setError] = useState(""), online = useRef(b.online),
     space = b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id), family = space?.kind === "family",
@@ -100,8 +103,13 @@ export function useVisitPapers(event: BabyRecord, on: PaperHolder = "visit") {
       toast(typeof message === "function" ? message() : message);
     } catch (e) { setError(messageFor(e)); } finally { setBusy(false); }
   }
-  const add = (kind: PaperKind, name?: string) => void change(async () => {
-    const files = await pickPapers(b.owner, kind, name);
+  /**
+   * `none` hears that the camera brought nothing back (cancelled or unavailable) or wasn't allowed, so the visit can offer
+   * its photos and files. A photo too big, or one this phone couldn't keep, says so and offers nothing more.
+   */
+  const add = (kind: PaperKind, name?: string, none?: () => void) => void change(async () => {
+    const files = await pickPapers(b.owner, kind, name, !!none).catch((e) => { if (e instanceof Error && e.message === cameraOff) none?.(); throw e; });
+    if (!files.length) none?.();
     return files.length ? { add: files } : undefined;
   }, () => online.current ? "Saved." : `Added to ${words.the}. It will sync when a connection is available.`, true);
   /** A waiting paper comes out of every queued save of the visit, so the visit's other changes go on without it. Saved while she was deciding, it's taken off the visit. */

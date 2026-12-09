@@ -37,6 +37,7 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 import EventDetail from "../app/event/[id]";
+import { EventFields } from "../components/event-fields";
 import Edit from "../app/edit";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
@@ -932,7 +933,7 @@ it.each([true, false])("saves a follow-up in the original space with a valid chi
   const b = setup([row]);b.state.bootstrap.personal_space_id = "personal";
   b.state.bootstrap.spaces = [{ id: "personal", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }];
   b.state.bootstrap.children = [{ id: "baby", name: "Noa", revision: 1, space_id: row.space_id }];
-  mock.params = { id: row.id };await mount(EventDetail);await menu("Make a follow-up calendar item");
+  mock.params = { id: row.id };await mount(EventDetail);await press("Button", "Add a follow-up");
   const target = mock.push.mock.calls.at(-1)![0];await act(async () => renderer!.unmount());mock.params = target.params;await mount(Edit);await press("Button", "Save event");
   expect(b.state.outbox[0]).toMatchObject({ space_id: row.space_id, record: { title: "Follow up: Class", body: "", child_id: "baby", data: { reminder_minutes: [] } } });
 });
@@ -946,7 +947,7 @@ it("keeps follow_up off the reminder draft and out of caregiver backups", async 
   b.state.bootstrap.children = [{ id: "baby", name: "Noa", revision: 1, space_id: "fam" }];
   mock.params = { id: row.id };
   await mount(EventDetail);
-  await menu("Make a follow-up calendar item");
+  await press("Button", "Add a follow-up");
   const draft = Object.values(b.state.drafts)[0] as EditorDraft;
   expect(draft).toMatchObject({ title: "Follow up: OB checkup", body: "", space_id: "fam", generation: 1 });
   // Demoted to caregiver: backup must carry no follow_up text on either the visit or the follow-up reminder draft.
@@ -1000,6 +1001,7 @@ it("hides follow-up when the event's family is no longer held", async () => {
   setup([row]);
   mock.params = { id: row.id };
   await mount(EventDetail);
+  expect(renderer!.root.findAll((node) => node.props.title === "Add a follow-up")).toHaveLength(0);
   await act(async () => { await sheetItem("More actions").props.onPress(); });
   expect(renderer!.root.findAll((node) => node.props.accessibilityLabel === "Make a follow-up calendar item")).toHaveLength(0);
 });
@@ -1011,7 +1013,7 @@ it("falls back to the space generation on follow-up when the visit row omits gen
   b.state.bootstrap.spaces = [{ id: "me", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 4, access_version: 1 }];
   mock.params = { id: row.id };
   await mount(EventDetail);
-  await menu("Make a follow-up calendar item");
+  await press("Button", "Add a follow-up");
   const draft = Object.values(b.state.drafts)[0] as EditorDraft;
   expect(draft).toMatchObject({ space_id: "fam", generation: 4, shared: true });
 });
@@ -1037,12 +1039,12 @@ it.each([false, true])("hides postpartum weeks on an unattached shared visit and
 describe("the event's ⋯ menu and Ask", () => {
   const labels = () => renderer!.root.findAll((n) => String(n.type) === "Modal")[0]!.findAll((n) => String(n.type) === "PressTarget")
     .map((n) => String(n.props.accessibilityLabel).split(". ")[0]).filter((label) => label !== "Close menu" && label !== "Cancel");
-  it("holds edit, the phone's calendar, a follow-up and delete, and keeps Book next on the page", async () => {
+  it("holds edit, the phone's calendar and delete, and keeps Book next and a follow-up on the page under Next steps", async () => {
     setup([visit({ follow_up: "Bring the report" })]);
     mock.params = { id: "class" };
     await mount(EventDetail);
-    expect(labels()).toEqual(["Edit event", "Add to my phone’s calendar", "Make a follow-up calendar item", "Delete event"]);
-    expect(renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Book next")).toHaveLength(1);
+    expect(labels()).toEqual(["Edit event", "Add to my phone’s calendar", "Delete event"]);
+    expect(renderer!.root.findAll((n) => String(n.type) === "Button" && ["Book next", "Add a follow-up"].includes(n.props.title))).toHaveLength(2);
     expect(renderer!.root.findAll((n) => String(n.type) === "Button" && ["Edit event", "Delete event", "Add to my phone’s calendar"].includes(n.props.title))).toHaveLength(0);
   });
   it("floats Ask about this event only with the new Ask, which can open an event", async () => {
@@ -1101,5 +1103,92 @@ describe("editing a diaper", () => {
     await act(async () => note().props.onChange(" "));
     await press("Button", "Save changes");
     expect(b.state.outbox[0].record.data).toEqual({ type: "both", texture: "other", texture_note: null });
+  });
+});
+
+describe("Next steps on a visit (D3a)", () => {
+  const types = () => renderer!.root.findAll((n) => ["VisitSections", "Button"].includes(String(n.type))).map((n) => n.props.title ?? String(n.type));
+  it("comes last, after what happened at the visit, with Book next and Add a follow-up", async () => {
+    setup([visit()]);
+    mock.params = { id: "class" };
+    await mount(EventDetail);
+    expect(types()).toEqual(["VisitSections", "Book next", "Add a follow-up"]);
+  });
+  it("makes a follow-up an all-day reminder from this visit, reminding that morning once reminders are on, and Save keeps the link", async () => {
+    const row = { ...event({ category: "appointment", recurrence: null }, "checkup"), title: "2 month checkup", child_id: "baby" };
+    const b = setup([row]);
+    mock.params = { id: row.id };
+    await mount(EventDetail);
+    await press("Button", "Add a follow-up");
+    expect(Object.values(b.state.drafts)[0]).toMatchObject({ title: "Follow up: 2 month checkup", data: { category: "reminder", all_day: true, reminder_minutes: [], from_visit: "checkup" } });
+    const target = mock.push.mock.calls.at(-1)![0];
+    await act(async () => renderer!.unmount()); mock.params = target.params; await mount(Edit);
+    await press("Button", "Save event");
+    expect(b.state.outbox[0]).toMatchObject({ record: { kind: "event", data: { category: "reminder", from_visit: "checkup" } } });
+    await act(async () => renderer!.unmount());
+    const on = setup([row]); on.state.bootstrap.reminders = { push: true };
+    mock.params = { id: row.id };
+    await mount(EventDetail);
+    await press("Button", "Add a follow-up");
+    expect(Object.values(on.state.drafts)[0]).toMatchObject({ data: { reminder_minutes: [0], from_visit: "checkup" } });
+  });
+  describe("a follow-up whose sharing changes before its first Save", () => {
+    const family = (b: any) => {
+      b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "owner", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }],
+        children: [{ id: "baby", name: "Noa", revision: 1, space_id: "fam", generation: 1 }] };
+    };
+    const checkup = { ...event({ category: "appointment", recurrence: null }, "checkup"), title: "Checkup", child_id: "baby", space_id: "fam", generation: 1 };
+    const open = async () => {
+      const b = setup([checkup]); family(b);
+      mock.params = { id: "checkup" };
+      await mount(EventDetail);
+      await press("Button", "Add a follow-up");
+      const target = mock.push.mock.calls.at(-1)![0];
+      await act(async () => renderer!.unmount()); mock.params = target.params; await mount(Edit);
+      return b;
+    };
+    const who = () => found("FilterChips", (p) => p.label === "Who can see this");
+    const form = () => renderer!.root.findByType(EventFields).props.draft as EditorDraft;
+    it("leaves the visit behind on Just me, still a medical item, and saves in her own space; Shared again links it back", async () => {
+      const b = await open();
+      // More details opens for it, or is a tap away.
+      if (!renderer!.root.findAll((n) => String(n.type) === "FilterChips" && n.props.label === "Who can see this").length)
+        await act(async () => renderer!.root.findAll((n) => String(n.props.accessibilityLabel).startsWith("More details"))[0].props.onPress());
+      await act(async () => who().props.onChange("just_me"));
+      expect(form().data.from_visit).toBeUndefined();
+      expect(form().data.medical_visit).toBe(true);
+      await act(async () => who().props.onChange("shared"));
+      expect(form().data.from_visit).toBe("checkup");
+      await act(async () => who().props.onChange("just_me"));
+      await press("Button", "Save event");
+      expect(b.state.outbox[0]).toMatchObject({ space_id: "me", record: { data: { category: "reminder", medical_visit: true } } });
+      expect(b.state.outbox[0].record.data.from_visit).toBeUndefined();
+    });
+    it("keeps the link when it stays in the visit's space", async () => {
+      const b = await open();
+      await press("Button", "Save event");
+      expect(b.state.outbox[0]).toMatchObject({ space_id: "fam", record: { data: { from_visit: "checkup" } } });
+      expect(b.state.outbox[0].record.data.medical_visit).toBeUndefined();
+    });
+    it("checks again at Save, whatever moved the draft to the other space", async () => {
+      const b = await open();
+      // Held as Just me without the form's switch, the way a restored or older draft can be.
+      const [slot, draft] = Object.entries(b.state.drafts)[0] as [string, EditorDraft];
+      await act(async () => renderer!.unmount());
+      b.state = { ...b.state, drafts: { [slot]: { ...draft, shared: false } } };
+      await mount(Edit);
+      await press("Button", "Save event");
+      expect(b.state.outbox[0]).toMatchObject({ space_id: "me", record: { data: { medical_visit: true } } });
+      expect(b.state.outbox[0].record.data.from_visit).toBeUndefined();
+    });
+  });
+  it("leaves an event that's no longer a visit its old follow-up item, which links to no visit", async () => {
+    const row = event({ category: "family", recurrence: null, medical_visit: true, follow_up: "Call the clinic" }, "was-visit");
+    const b = setup([row]);
+    mock.params = { id: row.id };
+    await mount(EventDetail);
+    expect(renderer!.root.findAll((n) => n.props.title === "Add a follow-up" || n.props.title === "Book next")).toHaveLength(0);
+    await menu("Make a follow-up calendar item");
+    expect((Object.values(b.state.drafts)[0] as EditorDraft).data.from_visit).toBeUndefined();
   });
 });

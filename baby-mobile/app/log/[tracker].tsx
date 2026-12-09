@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { keyboardGone, useArrived } from "../../components/form-sheet";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
-import { Alert, Keyboard, Platform, ScrollView, View } from "react-native";
+import { Alert, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button, Notice, QuietRow, TopBar, space, useColors, useToast } from "@/components/ui";
 import { useMinuteClock } from "@/components/care-glance";
@@ -16,19 +17,6 @@ import { readingFever } from "../../lib/fever-call";
 
 const one = (value?: string | string[]) => (Array.isArray(value) ? value[0] : value);
 
-/**
- * Lets the keyboard finish going before the sheet does. The page underneath heard the keyboard come up, and if it
- * gets focus back before hearing it go, it makes room for a keyboard that isn't there and the page moves.
- */
-function keyboardGone() {
-  if (!Keyboard.isVisible()) return Promise.resolve();
-  return new Promise<void>((done) => {
-    const finish = () => { hidden.remove(); clearTimeout(timer); done(); },
-      hidden = Keyboard.addListener("keyboardDidHide", finish), timer = setTimeout(finish, 600);
-    Keyboard.dismiss();
-  });
-}
-
 /** Asks before what she typed is thrown away. On the web an alert can't answer, so the browser asks. */
 function confirmDiscard(discard: () => void) {
   const title = "Discard this?", detail = "What you typed here isn’t saved.";
@@ -37,17 +25,6 @@ function confirmDiscard(discard: () => void) {
     return;
   }
   Alert.alert(title, detail, [{ text: "Keep it", style: "cancel" }, { text: "Discard", style: "destructive", onPress: discard }]);
-}
-
-/** False until the sheet has stopped moving, or a moment more if the transition doesn't say. */
-function useArrived() {
-  const navigation = useNavigation(), [arrived, setArrived] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setArrived(true), 1200);
-    const off = navigation.addListener("transitionEnd" as never, () => { clearTimeout(timer); setArrived(true); });
-    return () => { clearTimeout(timer); off(); };
-  }, []);
-  return arrived;
 }
 
 /**

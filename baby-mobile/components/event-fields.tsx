@@ -4,7 +4,7 @@ import { Text, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { allDayChanged, attendeesFrom, categoryChoices, categoryValue, chooseCategory, dayName, detailsLine, detailsSet, herCategories, quickEvent, quickEvents, reminderChoices, reminderValue, repeatName, selectedSuggestion, startingAt, usedEventNames } from "@/lib/events";
 import type { EditorDraft, EventRecurrence } from "@/lib/models";
-import { pendingRecords } from "@/lib/outbox";
+import { pendingRecords, withoutFollowedVisit } from "@/lib/outbox";
 import { recordDay, zonedInstant } from "@/lib/tracker";
 import { DateField } from "./date-field";
 import { Disclosure } from "./disclosure";
@@ -39,7 +39,7 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
     [people, setPeople] = useState((data.attendees ?? []).join(", ")),
     reminders = data.reminder_minutes ?? [], remindersOn = !!b.state.bootstrap!.reminders?.push,
     labels = useMemo(() => [...new Set(["Class", ...herCategories(pendingRecords(b.state)), ...(data.category_label ? [data.category_label] : [])])], [draft.existing]),
-    [naming, setNaming] = useState(false), setAside = useRef<string | null | undefined>(null),
+    [naming, setNaming] = useState(false), setAside = useRef<string | null | undefined>(null), setAsideVisit = useRef<string | null | undefined>(null),
     bootstrap = b.state.bootstrap!, choice = choiceFor(bootstrap, draft),
     space = choice?.space_id ?? draft.space_id ?? spaceForNew(b.state, draft),
     // An event and its baby stay in one space, so only the babies in this one are offered.
@@ -48,10 +48,15 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
     // Choosing where it goes can't leave it pointing at a baby who isn't there.
     share = (shared: boolean) => {
       const target = shared ? familyId(bootstrap) : bootstrap.personal_space_id, wanted = shared && !draft.child_id ? setAside.current : draft.child_id,
-        keeps = children.some((child) => child.id === wanted && child.space_id === target);
+        keeps = children.some((child) => child.id === wanted && child.space_id === target),
+        // A follow-up keeps its visit only in the visit's space; back there, the link it had comes back.
+        followed = data.from_visit ?? setAsideVisit.current, visit = followed ? b.records.find((row) => row.id === followed) : undefined,
+        follows = !visit || visit.space_id === target;
       // Set aside rather than lost, so switching back puts her back.
       setAside.current = !shared && !keeps ? draft.child_id : null;
-      change({ shared, child_id: keeps ? wanted : null });
+      setAsideVisit.current = follows ? null : followed;
+      // Off its visit it stays a medical item, as the API keeps one whose visit goes.
+      change({ shared, child_id: keeps ? wanted : null, ...(followed && (follows !== !!data.from_visit) ? { data: follows ? { ...data, from_visit: followed } : withoutFollowedVisit({ data }).data } : {}) });
     },
     // A private event can't be on a baby the family shares. Only said when there's one it could have been on.
     offFamilyBaby = !!choice && !choice.shared && children.some((child) => child.space_id !== bootstrap.personal_space_id);

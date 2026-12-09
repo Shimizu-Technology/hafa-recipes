@@ -56,6 +56,8 @@ function Routes() {
         {/* One log form over the page, which stays exactly where it was. It slides up to full height in one motion and stays there:
             no half-height stop that jumps up again when the keyboard comes. Close, or a swipe down, takes it away. */}
         <Stack.Screen name="log/[tracker]" options={{ presentation: "formSheet", sheetAllowedDetents: [1], sheetGrabberVisible: true }} />
+        {/* A visit's Numbers, Shots and What they said, the same way over the visit's page. */}
+        <Stack.Screen name="visit/[part]" options={{ presentation: "formSheet", sheetAllowedDetents: [1], sheetGrabberVisible: true }} />
         <Stack.Screen name="edit" />
         <Stack.Screen name="record/[id]" />
         <Stack.Screen name="event/[id]" />

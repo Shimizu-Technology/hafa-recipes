@@ -347,6 +347,15 @@ export function withoutOwnVisit<T extends { data: RecordData }>(record: T): T {
   const { own_event_id: _, ...data } = record.data;
   return { ...record, data };
 }
+/**
+ * A follow-up without the visit it came from, for when that visit is gone or now in another space. It stays a medical
+ * item, as D0's `let_go_of_visit` keeps it, so a caregiver never sees it as an ordinary reminder.
+ */
+export function withoutFollowedVisit<T extends { data: RecordData }>(record: T): T {
+  if (!("from_visit" in record.data)) return record;
+  const { from_visit: _, ...data } = record.data;
+  return { ...record, data: { ...data, medical_visit: true } };
+}
 /** Only personal-space writes can be recovered as private copies. */
 export function personalRecovery(state: DeviceState, change: Mutation) {
   const personal = (space?: string) => !space || space === state.bootstrap?.personal_space_id;
