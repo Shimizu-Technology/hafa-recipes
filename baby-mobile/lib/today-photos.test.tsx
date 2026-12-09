@@ -42,6 +42,7 @@ import ChooseTodayPhotos from "../app/today-photos";
 import { maxTodayPhotos, pendingStatus, roomOnToday, waitingFor, withChosen, withLanded } from "./today-photos";
 import { changeTodayPhotos } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
+import { rememberAttachmentType } from "./concerns";
 const stillThereForTest = (read: BabyRecord[], state: any) => stillThere(read, new Set(), state);
 
 let renderer: ReactTestRenderer | undefined;
@@ -334,6 +335,26 @@ describe("Photos you can find", () => {
     expect(all("PressTarget").map((n) => n.props.accessibilityLabel)).toEqual(["3 photos · Choose some for Today", "Hide the photo space on Today", "Photos"]);
     await act(async () => { door().props.onPress(); });
     expect(opened()).toEqual([{ pathname: "/photos", params: { child: "mia" } }]);
+  });
+  it("stops counting or showing a file once its thumbnail finds it's a PDF, not a photo (Neon, #1046)", async () => {
+    const scan = { ...row("scan", "journal", {}), data: { attachment_ids: ["scan-pdf"] } };
+    setup("parent", [], [scan, rows[0]]);
+    await mount(<Today />);
+    expect(all("Copy")[0].props.children).toBe("2 photos · Choose some for Today");
+    rememberAttachmentType("scan-pdf", "application/pdf");
+    await act(async () => { all("SavedThumb").find((n) => n.props.id === "scan-pdf")!.props.onKnown(); });
+    expect(all("Copy")[0].props.children).toBe("1 photo · Choose it for Today");
+    expect(all("SavedThumb").map((n) => n.props.id)).toEqual(["moment-file"]);
+  });
+  it("drops a photo a partner moved to Just me from the card at once (Neon, #1046)", async () => {
+    const account = setup("parent", []);
+    await mount(<Today />);
+    expect(all("Copy")[0].props.children).toBe("3 photos · Choose some for Today");
+    // The /changes pass says the moment left the family, with no new access version.
+    account.state = { ...account.state, removed: ["fam:moment"] };
+    await act(async () => { renderer!.update(<Today />); });
+    expect(all("SavedThumb").map((n) => n.props.id)).not.toContain("moment-file");
+    expect(all("Copy")[0].props.children).toBe("2 photos · Choose some for Today");
   });
   it("with an empty album, still asks her to add some, and opens the album, never the composer", async () => {
     setup("parent", [], []);

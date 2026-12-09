@@ -78,7 +78,7 @@ const doorThumbs = 3, thumbSide = 52;
  */
 function AlbumDoor({ childId, empty }: { childId: string; empty: string }) {
   const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), hidden = `photos:${childId}` as const,
-    { rows, failed, items } = useGallery(childId), photos = items.filter(canShow),
+    { rows, failed, items } = useGallery(childId), [, setKnown] = useState(0), photos = items.filter(canShow),
     words = doorWords({ read: !!rows, failed, photos: photos.length, empty }),
     set = (hide: boolean) => b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, hidden, hide) }));
   const hide = () => void set(true).then(() => toast("Hidden. Photos & papers can still add them, and What shows brings this back.", { label: "Undo", onPress: () => void set(false) }));
@@ -87,7 +87,9 @@ function AlbumDoor({ childId, empty }: { childId: string; empty: string }) {
       style={{ ...absoluteFill, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 56 }}>
       <View style={{ height: thumbSide, flexDirection: "row", alignItems: "center", gap: 6 }}>
         {words && (photos.length && !failed ? photos.slice(0, doorThumbs).map((item) => <View key={item.id}
-          style={{ width: thumbSide, height: thumbSide, borderRadius: 8, overflow: "hidden", backgroundColor: c.surface }}><SavedThumb id={item.id} /></View>)
+          style={{ width: thumbSide, height: thumbSide, borderRadius: 8, overflow: "hidden", backgroundColor: c.surface }}><SavedThumb id={item.id}
+            // A file on a journal entry or a milestone can turn out to be a PDF: then it's neither counted nor shown.
+            onKnown={() => setKnown((n) => n + 1)} /></View>)
           : <Icon name="camera-outline" size={24} color={c.muted} />)}
       </View>
       <View style={{ minHeight: typeScale.footnote.lineHeight * Math.min(fontScale, 1.3) * 2, justifyContent: "center" }}>

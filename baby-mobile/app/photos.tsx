@@ -107,8 +107,15 @@ function Album({ childId }: { childId?: string }) {
       }) },
     ]);
   }
+  /** A file's type is read: one that's not a photo moves to Papers, and one that is can now be removed. */
+  const typeRead = (id: string) => knownNotPhoto(id) ? setKnown((n) => n + 1) : setTyped((n) => n + 1);
   const openPaper = (item: GalleryItem) => router.push({ pathname: "/photo", params: { id: item.id, record: item.record.id, kind: item.record.kind, source: item.source, child: child.id } });
-  const toggleToday = (item: GalleryItem) => void run(() => onToday.has(item.id) ? offToday(item) : showOnToday([item]));
+  const toggleToday = (item: GalleryItem) => void run(async () => {
+    if (!onToday.has(item.id)) return showOnToday([item]);
+    await offToday(item);
+    // In the viewer its button says so; anywhere else she's told, as Show on Today tells her.
+    if (!viewing) toast("Removed from Today.");
+  });
   const share = (item: GalleryItem) => void run(() => openAttachment(b.api, item.id, b.getToken, b.owner, b.current));
   /**
    * One item's own actions, as the long-press menu and VoiceOver offer them: the viewer's, through the same calls and the
@@ -117,11 +124,13 @@ function Album({ childId }: { childId?: string }) {
   function actionsFor(item: GalleryItem): MenuAction[] {
     if (isPaper(item)) return [{ title: "Open", icon: "document-text-outline", onPress: () => openPaper(item) }];
     const on = onToday.has(item.id);
+    // While a Share or a Today change is still going they're greyed, and one that gets through anyway says so.
+    const guard = (go: () => void) => () => working.current ? toast("Still working on the last one. Try again in a moment.") : go();
     return [
       ...canShow(item) ? [{ title: on ? "Remove from Today" : "Show on Today", icon: on ? "remove-circle-outline" as const : "sunny-outline" as const, onPress: () => toggleToday(item) }] : [],
-      { title: "Share", icon: "share-outline", onPress: () => share(item) },
+      { title: "Share", icon: "share-outline" as const, onPress: () => share(item) },
       ...canRemove(item, bootstrap, own) ? [{ title: "Remove photo", icon: "trash-outline" as const, destructive: true, onPress: () => remove([item]) }] : [],
-    ];
+    ].map((one) => ({ ...one, disabled: busy, onPress: guard(one.onPress) }));
   }
   // The last one stays drawn while the menu fades out, so it doesn't empty as it goes.
   const peeking = peek && byId.get(peek.id);
@@ -162,7 +171,7 @@ function Album({ childId }: { childId?: string }) {
           // While choosing, a paper stays where it is, dimmed: Today and Remove are for photos.
           return <AlbumTile key={item.id} id={item.id} accessibilityRole={picking ? "checkbox" : "button"} accessibilityLabel={label(item)}
             accessibilityState={picking ? { checked: on, disabled: paper } : undefined} picked={picking && !paper ? on : undefined} dim={!!picking && paper}
-            onToday={onToday.has(item.id)} onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); else setTyped((n) => n + 1); }}
+            onToday={onToday.has(item.id)} onKnown={() => typeRead(item.id)}
             onPress={() => picking ? !paper && pick(item.id) : paper ? openPaper(item) : (setNotice(undefined), setViewing(item.id))}
             // Held, as in Photos: a large look and its actions. VoiceOver has the same actions on the tile.
             onLongPress={picking ? undefined : () => { tap(); setPeek({ id: item.id, open: true }); }}
@@ -187,7 +196,7 @@ function Album({ childId }: { childId?: string }) {
     {/* Its picture reads its type as it loads, so Remove can come once it's known to be a photo. */}
     <ActionSheet visible={!!peeking && peek.open} onClose={() => setPeek((now) => now && { ...now, open: false })} title={peeking && captionFor(peeking.record, timeZone)} actions={peeking ? actionsFor(peeking) : []}
       preview={peeking && { label: `Open ${isPaper(peeking) ? "this paper" : "this photo"}`, onPress: () => isPaper(peeking) ? openPaper(peeking) : (setNotice(undefined), setViewing(peeking.id)),
-        content: <SavedThumb key={peeking.id} id={peeking.id} onKnown={() => setTyped((n) => n + 1)} /> }} />
+        content: <SavedThumb key={peeking.id} id={peeking.id} onKnown={() => typeRead(peeking.id)} /> }} />
   </Screen>;
 }
 

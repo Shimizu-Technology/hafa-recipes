@@ -25,7 +25,7 @@ vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => new Set<string>() 
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
-  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FLOATING_HEIGHT: 52, typeScale: { subhead: {}, headline: {}, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
+  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FLOATING_HEIGHT: 52, typeScale: { subhead: {}, headline: { lineHeight: 23 }, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
   tap: mock.tap }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
@@ -33,6 +33,7 @@ import Photos from "../app/photos";
 import { rememberAttachmentType } from "./concerns";
 import { changeTodayPhotos } from "./use-today-photos";
 import Photo from "../app/photo";
+import { peekRoom } from "../components/detail-chrome";
 
 let renderer: ReactTestRenderer | undefined;
 const row = (id: string, kind: BabyRecord["kind"], data: RecordData): BabyRecord => ({ id, kind, title: id, body: "", child_id: "mia",
@@ -480,6 +481,80 @@ describe("The album (Leon, Dec 9)", () => {
     rememberAttachmentType("diaper-file", "image/jpeg");
     await hold("diaper-file");
     expect(menu()).toEqual(["Share", "Remove photo", "Cancel"]);
+  });
+  it("keeps the peek's picture below the status bar on an iPhone SE at the largest text: the choices scroll in what's left (Neon, #1046)", async () => {
+    const se = { width: 375, height: 667, top: 20, bottom: 0 };
+    for (const fontScale of [1, 2, 3.1]) {
+      const { side, choices } = peekRoom({ ...se, fontScale }), cancel = Math.max(56, 28 + 23 * Math.min(fontScale, 2));
+      // Top margin, picture and its gap, choices, gap, Cancel, and the bottom padding: all inside the screen.
+      expect(8 + side + 4 + 8 + choices + 8 + cancel + 8, `at ${fontScale}x`).toBeLessThanOrEqual(se.height - se.top);
+      // Two choices always fit before the picture gives way.
+      expect(choices).toBeGreaterThanOrEqual(2 * cancel);
+      expect(side).toBeGreaterThan(150);
+    }
+    // The choices' cap in the sheet is that room, not three quarters of the screen.
+    parent();
+    await mount();
+    await hold("moment-file");
+    const card = sheet().findAll((n) => String(n.type) === "View" && n.props.style?.overflow === "hidden" && "maxHeight" in n.props.style)[0];
+    expect(card.props.style.maxHeight).toBe(peekRoom({ width: 390, height: 844, top: 0, bottom: 0, fontScale: 1 }).choices);
+  });
+  it("moves a file the peek finds is a PDF out of Photos, as its tile would (Neon, #1046)", async () => {
+    const unread = { ...row("unread", "journal", {}), data: { attachment_ids: ["peek-pdf"] } };
+    parent("parent", [unread, ...read], { typed: false });
+    await mount();
+    await act(async () => { all("FilterChips")[0].props.onChange("photos"); });
+    expect(grid(renderer!.root).findAllByType("SavedThumb" as any).map((n: any) => n.props.id)).toContain("peek-pdf");
+    await hold("peek-pdf");
+    rememberAttachmentType("peek-pdf", "application/pdf");
+    await act(async () => { sheet().findAllByType("SavedThumb" as any)[0].props.onKnown(); });
+    expect(grid(renderer!.root).findAllByType("SavedThumb" as any).map((n: any) => n.props.id)).not.toContain("peek-pdf");
+  });
+  it("says Removed from Today when the peek or VoiceOver takes one off, as it says On Today (Neon, #1046)", async () => {
+    parent();
+    mock.baby.state.bootstrap.profile.today_photos = [{ id: "moment-file", child: "mia" }, { id: "milestone-file", child: "mia" }];
+    await mount();
+    await hold("moment-file");
+    await choose("Remove from Today");
+    expect(mock.baby.state.bootstrap.profile.today_photos).toEqual([{ id: "milestone-file", child: "mia" }]);
+    expect(mock.toast).toHaveBeenLastCalledWith("Removed from Today.");
+    await act(async () => { renderer!.update(<Photos />); });
+    await act(async () => { tile("milestone-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Remove from Today" } }); });
+    expect(mock.baby.state.bootstrap.profile.today_photos).toEqual([]);
+    expect(mock.toast).toHaveBeenLastCalledWith("Removed from Today.");
+  });
+  it("greys the peek's choices while a Share is still going, and says so rather than dropping a tap (Neon, #1046)", async () => {
+    parent();
+    let done!: () => void;
+    mock.share.mockImplementationOnce(() => new Promise<undefined>((resolve) => { done = () => resolve(undefined); }));
+    await mount();
+    await hold("moment-file");
+    await choose("Share");
+    await hold("milestone-file");
+    const choices = sheet().findAll((n) => String(n.type) === "PressTarget" && ["Show on Today", "Share", "Remove photo"].includes(n.props.accessibilityLabel));
+    expect(choices.map((n) => n.props.disabled)).toEqual([true, true, true]);
+    await act(async () => { sheet().props.onRequestClose(); });
+    // VoiceOver's actions get through to the guard: nothing else starts, and she hears why.
+    await act(async () => { tile("milestone-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Share" } }); });
+    expect(mock.share).toHaveBeenCalledTimes(1);
+    expect(mock.toast).toHaveBeenLastCalledWith("Still working on the last one. Try again in a moment.");
+    await act(async () => { done(); });
+    await hold("milestone-file");
+    expect(sheet().findAll((n) => n.props.accessibilityLabel === "Share")[0].props.disabled).toBe(false);
+  });
+  it("closes the peek and lets go of its picture when the photo is taken back or moved to Just me while it's open", async () => {
+    parent("caregiver");
+    await mount();
+    await hold("moment-file");
+    expect(sheet().props.visible).toBe(true);
+    expect(sheet().findAllByType("SavedThumb" as any).map((n) => n.props.id)).toEqual(["moment-file"]);
+    // A partner moves it to Just me: /changes says it left the family.
+    mock.baby.state = { ...mock.baby.state, removed: ["fam:moment"] };
+    mock.baby.records = [];
+    await act(async () => { renderer!.update(<Photos />); });
+    expect(sheet().props.visible).toBe(false);
+    expect(sheet().findAllByType("SavedThumb" as any)).toHaveLength(0);
+    expect(tiles()).not.toContain("moment-file");
   });
   it("gives VoiceOver the same actions on each tile, and none while Select is on", async () => {
     parent();
