@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Animated, PanResponder, Platform, Text, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
@@ -71,20 +71,18 @@ function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]
     { rows, failed, items } = useGallery(childId), [broken, setBroken] = useState<string[]>([]), [focused, setFocused] = useState(true),
     [turn, setTurn] = useState(0), [left, setLeft] = useState<string | null>(null), [viewing, setViewing] = useState<string | null>(null),
     { token, refresh } = useFileToken(focused), timeZone = b.state.bootstrap?.profile.timezone,
-    handOff = useRef(new Animated.Value(0)).current, settle = useRef(new Animated.Value(1)).current, size = card(fontScale), height = stackHeight(fontScale),
+    // A fresh value for each turn, so the cards' new places and a hand-off not yet begun reach the screen in the same frame.
+    // Resetting one value instead left the native copy at its end on iOS, so the new top card stayed hidden.
+    handOff = useMemo(() => new Animated.Value(0), [turn]), settle = useMemo(() => new Animated.Value(left ? 0 : 1), [turn]),
+    size = card(fontScale), height = stackHeight(fontScale),
     // Those on their way come first, as they'll be once they land, so a new one is what she sees on coming back.
     showing: Shown[] = [...waiting.map((file) => ({ key: file.id, file, caption: "New photo, uploading" })),
       ...stripItems(items, chosen).map((item) => ({ key: item.id, item, caption: captionFor(item.record, timeZone), detail: detailFor(item, timeZone),
         entry: () => router.push(entryRoute(item.record)) }))].filter((one) => !broken.includes(one.key)),
     count = showing.length, top = count ? showing[depthOf(turn, 0, count)] : undefined;
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
-  // Each hand-off ends with the next one on top and nothing mid-move, in the same frame, so no card blinks.
-  useLayoutEffect(() => {
-    handOff.setValue(0);
-    if (!left) return;
-    settle.setValue(0);
-    Animated.timing(settle, { toValue: 1, duration: settleMs, easing: easeOut, useNativeDriver: native }).start();
-  }, [turn]);
+  // The one that just went to the back settles in behind the others.
+  useEffect(() => { if (left) Animated.timing(settle, { toValue: 1, duration: settleMs, easing: easeOut, useNativeDriver: native }).start(); }, [settle]);
   const step = (by: number) => { setLeft(null); setTurn((n) => n + by); };
   // The top card slides away and the next comes forward. A fresh token comes with each turn, so a photo shown later still opens.
   const advance = () => {
