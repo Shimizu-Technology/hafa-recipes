@@ -1,9 +1,9 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type RecordData } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), params: { child: "mia" } as Record<string, string>, thumbs: [] as string[] }));
+const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>, thumbs: [] as string[] }));
 vi.mock("react-native", () => ({ View: "View" }));
 vi.mock("expo-router", () => ({ router: { push: mock.push }, useLocalSearchParams: () => mock.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
@@ -12,7 +12,7 @@ vi.mock("../lib/use-events", () => ({ allPages: async (read: (page: object) => P
 vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => new Set<string>() }));
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", useColors: () => ({ surface: "#fff" }) }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Grouped: "Grouped", useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }) }));
 import Photos from "../app/photos";
 import Photo from "../app/photo";
 
@@ -62,7 +62,7 @@ it("filters Photos, Papers and places, and opens an item with a way to its entry
   await act(async () => { all("FilterChips")[1].props.onChange("diaper"); });
   expect(tiles()).toEqual(["diaper-file"]);
   await act(async () => { all("PressTarget")[0].props.onPress(); });
-  expect(mock.push).toHaveBeenCalledWith({ pathname: "/photo", params: { id: "diaper-file", record: "diaper", kind: "diaper", source: "diaper" } });
+  expect(mock.push).toHaveBeenCalledWith({ pathname: "/photo", params: { id: "diaper-file", record: "diaper", kind: "diaper", source: "diaper", child: "mia" } });
   mock.params = { id: "visit-file", record: "visit", kind: "event", source: "visit" };
   await act(async () => { renderer!.update(<Photo />); });
   expect(all("PrivateAttachment")[0].props.id).toBe("visit-file");
@@ -125,4 +125,62 @@ it("shows a caregiver their own photo on an older milestone this phone never upl
   setup("caregiver", vi.fn(async () => ({ items: [first], total: 1, has_more: false })));
   await mount();
   expect(tiles()).toEqual(["first-file"]);
+});
+
+describe("Photos you can find", () => {
+  const early = { ...row("early", "journal", {}), child_id: null, space_id: "mine" } as BabyRecord;
+  it("with one baby, lists photos saved on no baby, as the Today chooser does; with two, neither does", async () => {
+    const records = setup("parent", vi.fn(async () => ({ items: [early, ...read], total: 8, has_more: false })));
+    await mount();
+    expect(records).toHaveBeenCalledWith(expect.objectContaining({ child_id: "mia", include_general: true }));
+    expect(tiles()[0]).toBe("early-file");
+    mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, children: [{ id: "mia", name: "Mia" }, { id: "leo", name: "Leo" }] } };
+    mock.baby.changeTick = 1;
+    await act(async () => { renderer!.update(<Photos />); });
+    expect(records).toHaveBeenLastCalledWith(expect.not.objectContaining({ include_general: true }));
+    expect(tiles()).not.toContain("early-file");
+  });
+  it("has Add photos for a parent, before the grid, that keeps them as a moment for this baby", async () => {
+    setup("parent");
+    await mount();
+    const rows = all("Row");
+    expect(rows.map((n) => n.props.title)).toEqual(["Add photos", "Choose photos for Today"]);
+    await act(async () => { rows[0].props.onPress(); });
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "many", child: "mia" } });
+    // A caregiver in the baby's family keeps no moments.
+    setup("caregiver");
+    mock.baby.state.bootstrap.children[0].space_id = "fam";
+    await act(async () => { renderer!.update(<Photos />); });
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Choose photos for Today"]);
+  });
+  it("puts a photo on Today from its own page, takes it off again, and says when Today is full", async () => {
+    setup("parent");
+    const account = mock.baby;
+    account.commit = vi.fn(async (change: (s: any) => any) => { account.state = change(account.state); });
+    account.api.profile = vi.fn(async (change: any) => ({ ...account.state.bootstrap.profile, ...change }));
+    mock.params = { id: "moment-file", record: "moment", kind: "journal", source: "moment", child: "mia" };
+    await act(async () => { renderer = create(<Photo />); });
+    const toggle = () => all("Row").find((n) => /Today/.test(n.props.title))!;
+    expect(toggle().props.title).toBe("Show on Today");
+    await act(async () => { toggle().props.onPress(); });
+    expect(account.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "moment-file", child: "mia" }] }, 1);
+    await act(async () => { renderer!.update(<Photo />); });
+    // The same row, in the same place, with its words changed.
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Remove from Today", "Go to the entry"]);
+    await act(async () => { toggle().props.onPress(); });
+    expect(account.state.bootstrap.profile.today_photos).toEqual([]);
+    account.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
+    await act(async () => { renderer!.update(<Photo />); });
+    await act(async () => { toggle().props.onPress(); });
+    expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    expect(account.api.profile).toHaveBeenCalledTimes(2);
+  });
+  it("doesn't offer Today for a diaper's or a concern's photo, or a paper", async () => {
+    setup("parent");
+    for (const source of ["diaper", "concern", "visit"]) {
+      mock.params = { id: `${source}-file`, record: source, kind: "journal", source, child: "mia" };
+      await act(async () => { renderer?.unmount(); renderer = create(<Photo />); });
+      expect(all("Row").map((n) => n.props.title)).toEqual(["Go to the entry"]);
+    }
+  });
 });

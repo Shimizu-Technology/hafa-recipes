@@ -99,7 +99,7 @@ export default function Today() {
   const titleText = child?.name.trim() || "Today";
   const dateLine = <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>,
     // Her chosen photos, under the date (and the sync line's room). From 37 weeks the contraction timer stays above them.
-    photoStrip = child && <TodayPhotoStrip childId={child.id} />;
+    photoStrip = child && <TodayPhotoStrip childId={child.id} expecting={expecting} />;
   // One birth path: the same short screen as "Baby's here?".
   const addBirth = () => child && router.push({ pathname: "/birth", params: { id: child.id } });
   const [, setContractionExpiry] = useState(0);

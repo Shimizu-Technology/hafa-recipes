@@ -52,7 +52,7 @@ describe("What shows", () => {
   it("lists every tracker for this stage as a plain switch, set from the defaults", async () => {
     setup([newborn]);
     await mount();
-    expect(switches().map((n) => n.props.accessibilityLabel).sort()).toEqual([...trackersFor("born").map((t) => t.label), "First two weeks: what most babies do"].sort());
+    expect(switches().map((n) => n.props.accessibilityLabel).sort()).toEqual([...trackersFor("born").map((t) => t.label), "First two weeks: what most babies do", "A place for photos, until you add some"].sort());
     expect(named("Diaper").props.value).toBe(true);
     // Today's own cards come back here, kept on this phone.
     expect(named("First two weeks: what most babies do").props.value).toBe(true);

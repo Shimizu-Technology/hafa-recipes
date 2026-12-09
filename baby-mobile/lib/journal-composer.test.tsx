@@ -6,7 +6,7 @@ import { stampedDraft } from "./spaces";
 import { pendingRecords, privateBabyMessage } from "./outbox";
 import { sanitizeFamilyAccess } from "./family-access";
 const scope = vi.hoisted(() => ({
-  account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(),
+  account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), back: vi.fn(), toast: vi.fn(),
   arrive: null as null | (() => void), holdArrival: false,
   sheet: vi.fn(), pickPhotos: vi.fn(), alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[],
 }));
@@ -22,7 +22,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView", useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
-vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { scope.arrive = arrive; if (!scope.holdArrival) queueMicrotask(arrive); return () => {}; } }), useLocalSearchParams: () => scope.params, Stack: { Screen: () => null }, router: { push: vi.fn(), dismissTo: scope.dismiss, back: vi.fn() } }));
+vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { scope.arrive = arrive; if (!scope.holdArrival) queueMicrotask(arrive); return () => {}; } }), useLocalSearchParams: () => scope.params, Stack: { Screen: () => null }, router: { push: vi.fn(), dismissTo: scope.dismiss, back: scope.back, canGoBack: () => true } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `fixture-${++id}` }; });
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: (...args: unknown[]) => scope.pickPhotos(...args) }));
@@ -1006,6 +1006,80 @@ describe("#989: a journal photo from Add", () => {
     expect(files.removeLocal).toHaveBeenCalledWith(scope.account.owner, "file:///kept/big.jpg");
     expect(scope.account.state.drafts["new:photo"]).toBeUndefined();
     expect(renderer!.root.findAll((node) => String(node.type) === "Notice").map((node) => [node.props.children].flat().join("")).join(" ")).toMatch(/over 8 MB/);
+  });
+});
+
+describe("Photos you can find: a moment of new photos, and Today", () => {
+  const family = (account: any) => { account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+    { id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] }; account.latest = () => account.state; };
+  const kid = { id: "baby", name: "Mia", revision: 1, space_id: "fam" } as never;
+  const settle = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); vi.advanceTimersByTime(500); await scope.account.drain(); });
+  const photo = (id: string) => ({ id, uri: `file:///kept/${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg", size: 1024 });
+  it("from Today's tile: several photos at once, as many as Today has room for, kept as one shared moment and put on Today", async () => {
+    const account = setup([], {}, [kid]);
+    family(account);
+    account.state.bootstrap.profile.today_photos = Array.from({ length: 9 }, (_, n) => ({ id: `p${n}`, child: "baby" }));
+    scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "baby" };
+    scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [1, 2].map((n) => ({ uri: `file:///p${n}.jpg`, fileName: `p${n}.jpg`, mimeType: "image/jpeg", fileSize: 1024 })) });
+    files.preserveFile.mockResolvedValueOnce(photo("a")).mockResolvedValueOnce(photo("b"));
+    await open();
+    await settle();
+    expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: 3 });
+    // Its own draft, so a half-written moment from Add never stops the picker opening.
+    expect(account.state.drafts["new:moment:photos"].files).toHaveLength(2);
+    expect(shown()).toBe("Shared");
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    const saved = account.state.outbox.at(-1);
+    expect(saved).toMatchObject({ space_id: "fam", record: { child_id: "baby", data: { moment: true } } });
+    // Caregivers off, as every new moment starts (#994).
+    expect(saved.record.data.caregivers).toBeFalsy();
+    expect(saved.files).toHaveLength(2);
+    expect(account.state.todayPending).toEqual([{ record: saved.record.id, child: "baby" }]);
+    expect(scope.toast).toHaveBeenCalledWith("Saved · on Today", undefined);
+    // Back where she started, where the strip now shows them.
+    expect(scope.back).toHaveBeenCalled();
+    expect(scope.dismiss).not.toHaveBeenCalled();
+  });
+  it("from Add, a moment with photos offers Show on Today on its toast, which says if Today filled up since", async () => {
+    const account = setup([], {}, [kid]);
+    family(account);
+    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    await open();
+    await type("What happened", "First smile");
+    scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///p.jpg", fileName: "p.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
+    files.preserveFile.mockResolvedValue(photo("c"));
+    await act(async () => { await (renderer!.root.findAll((n) => typeof n.props.onAttach === "function")[0].props.onAttach("photo")); });
+    await settle();
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    const [, action] = scope.toast.mock.calls.at(-1)!;
+    expect(action.label).toBe("Show on Today");
+    // Filled from another screen while the toast showed.
+    account.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "baby" }));
+    await act(async () => { await action.onPress(); });
+    expect(scope.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    expect(account.state.todayPending).toBeUndefined();
+    // Room again: one tap and it's on its way to Today.
+    account.state.bootstrap.profile.today_photos = [];
+    await act(async () => { await action.onPress(); });
+    expect(account.state.todayPending).toEqual([{ record: account.state.outbox.at(-1).record.id, child: "baby" }]);
+    expect(scope.dismiss).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: account.state.outbox.at(-1).record.id } });
+  });
+  it("with Today already full, the save toast doesn't offer Show on Today", async () => {
+    const account = setup([], {}, [kid]);
+    family(account);
+    account.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "baby" }));
+    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    await open();
+    await type("What happened", "First smile");
+    scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///p.jpg", fileName: "p.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
+    files.preserveFile.mockResolvedValue(photo("d"));
+    await act(async () => { await (renderer!.root.findAll((n) => typeof n.props.onAttach === "function")[0].props.onAttach("photo")); });
+    await settle();
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    expect(scope.toast.mock.calls.at(-1)![1]?.label).not.toBe("Show on Today");
   });
 });
 

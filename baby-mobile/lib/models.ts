@@ -805,6 +805,8 @@ export interface DeviceState {
   laborAlerts?: Record<string, import("./labor-rule").LaborAlert>;
   /** Today's cards she chose to hide on this phone: "this_week", "day_of_life". */
   hiddenToday?: string[];
+  /** Entries whose photos she asked to show on Today before they'd uploaded, by record and baby (`lib/today-photos.ts`). */
+  todayPending?: { record: string; child: string }[];
   /** Where each baby's last "While you were away" look ended, by the server's `server_now`, on this phone, by child id. The next look starts there. */
   todaySeen?: Record<string, string>;
   /** Medicines this person chose to check off each day on this phone, each with an optional reminder. Off unless she turns one on. */

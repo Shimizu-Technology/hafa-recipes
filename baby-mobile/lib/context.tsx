@@ -165,6 +165,11 @@ interface BabyContext {
   refreshPrefs: () => Promise<void>;
   /** A Stop from the widget or Lock Screen for this feed, queued or just sent, that the rows may not show yet (M4). Null: couldn't check. */
   careStopped: (recordId: string) => boolean | null;
+  /**
+   * The bootstrap this phone holds was read since the app opened for this account and since it last came back online, so
+   * it has what another phone changed meanwhile. A write built on her profile without her tapping waits for this.
+   */
+  bootstrapFresh: () => boolean;
 }
 const Context = createContext<BabyContext | null>(null);
 export function useBaby() {
@@ -221,6 +226,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
   const ref = useRef(state),
     // The newest bootstrap merged, by when this client sent it (api.bootstrapOrder). A new client counts afresh.
     mergedBootstrap = useRef<{ api?: BabyApi; order: number }>({ order: 0 }),
+    // Times this phone has come back online, and which of them the last bootstrap merged for this client was read in.
+    reconnects = useRef(0), freshIn = useRef<{ api?: BabyApi; at: number }>({ at: -1 }),
     vault = useRef<ReturnType<typeof createDeviceVault> | null>(null),
     serialized = useRef<Promise<unknown>>(Promise.resolve()),
     busy = useRef(false),
@@ -365,6 +372,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         return s;
       }
       mergedBootstrap.current = { api, order };
+      freshIn.current = { api, at: reconnects.current };
       const fenced = fencedState(s, bootstrap),
         grew = familySpaces(bootstrap).some((space) => !familySpaces(s.bootstrap).some((known) => known.id === space.id)),
         // With no spaces listed the API has stopped saying, which isn't the same as this account being out of one.
@@ -1133,6 +1141,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     });
     const net = NetInfo.addEventListener((network) => {
       const on = network.isConnected !== false && network.isInternetReachable !== false;
+      if (on && !onlineRef.current) reconnects.current++;
       onlineRef.current = on;
       setOnline(on);
       // Back online: the sync sends the widget taps that waited first.
@@ -1258,6 +1267,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         commit,
         latest: () => ref.current,
         careStopped: (recordId) => care.current.stopped(recordId),
+        bootstrapFresh: () => freshIn.current.api === api && freshIn.current.at === reconnects.current,
         current,
         getToken: async () => {
           if (!current() || reauthenticating.current) return null;

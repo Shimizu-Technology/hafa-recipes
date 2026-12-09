@@ -3,7 +3,8 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import type { Child } from "../lib/models";
 import { findBag, packedLine } from "../lib/hospital-bag";
-import { welcome } from "../lib/birth";
+import { birthMoments, welcome } from "../lib/birth";
+import { waitingFiles } from "../lib/concerns";
 import { pregnancyProgress } from "../lib/timing";
 import { callIf, dayOfLife, dayPlan, hiddenOnToday, todoDone, typicalNote, weekPlan, withHidden, type Sourced, type TodayCard, type Todo } from "../lib/this-week";
 import { MedicalSource } from "./medical-source";
@@ -82,7 +83,10 @@ export function DayOfLife({ child, today }: { child: Child; today: Date }) {
  * if she turns that on. Hospital papers go on the birth record, which only parents see. The birth's own Save never waits for either.
  */
 export function BirthWelcome({ child, today, family }: { child: Child; today: Date; /** The baby is in a family, so who sees what is said. */ family: boolean }) {
-  const name = child.name.trim(), { hidden, hide } = useHide(`welcome:${child.id}`, "Welcome", `Hidden. ${name ? `${name}’s` : "The"} birth record is on ${name ? "their" : "your baby’s"} profile, with the hospital papers and photos.`),
+  const b = useBaby(), name = child.name.trim(),
+    // What she's added so far, counting those still uploading, so the row says it worked.
+    count = birthMoments(b.records, child, b.state.bootstrap?.profile.timezone)
+      .reduce((sum, row) => sum + (row.data.attachment_ids?.length ?? 0) + waitingFiles(b.state, row).length, 0), { hidden, hide } = useHide(`welcome:${child.id}`, "Welcome", `Hidden. ${name ? `${name}’s` : "The"} birth record is on ${name ? "their" : "your baby’s"} profile, with the hospital papers and photos.`),
     day = child.birth_date ? dayOfLife(child.birth_date, today) : null,
     // At the largest sizes "Welcome," alone is wider than the room beside Hide, so Hide goes under the rows instead.
     large = useWindowDimensions().fontScale >= 1.5;
@@ -90,8 +94,8 @@ export function BirthWelcome({ child, today, family }: { child: Child; today: Da
   return <Section title={welcome(name).replace(/\.$/, "")} action={large ? undefined : <HideLink label="Hide Welcome" onPress={hide} />}>
     <Copy kind="small" tone="muted">Add photos whenever you’re ready. Both are optional.</Copy>
     <Grouped>
-      <Row wrap wrapDetail title={`Photos of ${name || "your baby"}`} icon="camera-outline"
-        detail={family ? "Of the baby and what’s going on. Shared with your family; caregivers only if you choose." : "Of the baby and what’s going on. Kept as a moment."}
+      <Row wrap wrapDetail numericDetail title={`Photos of ${name || "your baby"}`} icon="camera-outline"
+        detail={count ? `${count} photo${count === 1 ? "" : "s"} · Add more` : family ? "Of the baby and what’s going on. Shared with your family; caregivers only if you choose." : "Of the baby and what’s going on. Kept as a moment."}
         onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "1", born: "1", child: child.id } })} />
       <Row wrap wrapDetail title="Hospital papers" icon="document-text-outline" detail={family ? "Photos and PDFs of the papers. Only parents see them." : "Photos and PDFs of the papers, on the birth record."}
         onPress={() => router.push({ pathname: "/birth-record", params: { id: child.id } })} />
