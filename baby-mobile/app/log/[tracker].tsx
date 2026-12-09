@@ -140,8 +140,11 @@ export default function LogSheet() {
         : flow.saved ? <SavedLog flow={flow} now={now} day={pastDay} timeZone={timezone} />
         : <InSheet.Provider value={sheet}><TrackerPanel tracker={form} child={child} now={now} pastDay={pastDay} flow={sheetFlow} /></InSheet.Provider>}
       {/* Under the form from the first draw, so it never moves it: the only other way to the chart is Tracker → Stats. */}
-      {!!child && form?.id === "growth" && offered && <QuietRow title="Growth chart" detail="Your measurements on CDC’s WHO charts"
-        onPress={() => router.push({ pathname: "/growth", params: { child: child.id } })} />}
+      {/* The sheet goes first and the chart opens on the page: pushed from inside the sheet, it never drew (iOS 18.5). */}
+      {!!child && form?.id === "growth" && offered && <QuietRow title="Growth chart" detail="Your measurements on CDC’s WHO charts" onPress={() => {
+        const go = () => leave(() => { back(); router.push({ pathname: "/growth", params: { child: child.id } }); });
+        if (typed) confirmDiscard(go); else go();
+      }} />}
       {(!offered || badDay) && <Button secondary title="Close" onPress={() => leave()} />}
     </ScrollView>
   </View>;

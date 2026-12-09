@@ -383,6 +383,19 @@ describe("the log sheet", () => {
     const link = () => all("QuietRow").find((n) => n.props.title === "Growth chart");
     expect(link()).toBeDefined();
     await act(async () => link()!.props.onPress());
+    // The sheet closes first, then the chart opens on the page.
+    expect(scope.back).toHaveBeenCalledOnce();
+    expect(scope.push).toHaveBeenCalledWith({ pathname: "/growth", params: { child: "baby" } });
+    expect(scope.back.mock.invocationCallOrder[0]).toBeLessThan(scope.push.mock.invocationCallOrder[0]);
+    await act(async () => renderer!.unmount());
+    // With something typed it asks first, and Keep it stays put.
+    scope.back.mockReset(); scope.push.mockReset();
+    await sheet("growth", newborn);
+    await type("Pounds", "7");
+    await act(async () => link()!.props.onPress());
+    expect(scope.alerts.at(-1)?.title).toBe("Discard this?");
+    expect(scope.push).not.toHaveBeenCalled();
+    await act(async () => scope.alerts.at(-1)!.buttons.find((button) => button.text === "Discard")!.onPress!());
     expect(scope.push).toHaveBeenCalledWith({ pathname: "/growth", params: { child: "baby" } });
     await act(async () => renderer!.unmount());
     await sheet("temperature", newborn);
