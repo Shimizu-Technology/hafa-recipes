@@ -9,7 +9,7 @@ vi.mock("react-native", () => ({ View: "View" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("../components/ui", () => ({ Copy: "Copy", PressTarget: "PressTarget", Row: "Row", Icon: "Icon", useColors: () => ({}) }));
 import { heldUpgradeNotice } from "./outbox";
-import { SyncStatus } from "../components/sync-status";
+import { SyncMark, SyncStatus } from "../components/sync-status";
 
 const prefs: Mutation = { id: "p", generation: 1, type: "reminder_prefs", patch: { kinds: { event: { enabled: true } } } };
 let view: ReactTestRenderer;
@@ -111,4 +111,25 @@ it("splits in two: what needs her where she'll see it, the quiet line under the 
   scope.account.needsSignIn = false; scope.account.state.outbox = [];
   await act(async () => view.update(<SyncStatus only="alerts" reserve />));
   expect(view.toJSON()).toBeNull();
+});
+
+it("on Today, keeps the quiet line's room at the end of the date, and says it there without moving anything", async () => {
+  await render(); scope.account.state.outbox = [];
+  await act(async () => view.update(<SyncMark />));
+  // Nothing to say: only the unseen room, the width of its longest words.
+  const room = () => view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
+  expect(room()).toEqual(["Not sent yet"]);
+  expect(view.root.findAll((n) => String(n.type) === "PressTarget")).toHaveLength(0);
+  const before = JSON.stringify(view.root.findAll((n) => String(n.type) === "View")[1].props.style);
+  scope.account.state.outbox = [prefs]; scope.account.state.bootstrap.reminders = { push: true }; scope.account.syncing = true;
+  await act(async () => view.update(<SyncMark />));
+  expect(room()).toEqual(["Not sent yet", "Syncing"]);
+  const line = view.root.findAll((n) => String(n.type) === "PressTarget")[0];
+  expect(line.props.accessibilityLabel).toBe("Saved on this phone · syncing. Review sync status");
+  // Drawn over the room it keeps, so the date beside it never rewraps.
+  expect(line.props.style).toMatchObject({ position: "absolute" });
+  expect(JSON.stringify(view.root.findAll((n) => String(n.type) === "View")[1].props.style)).toBe(before);
+  scope.account.online = false;
+  await act(async () => view.update(<SyncMark />));
+  expect(room()).toEqual(["Not sent yet", "Offline"]);
 });

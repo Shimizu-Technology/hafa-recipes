@@ -66,7 +66,7 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow", kindIcon: { feeding: "f", sleep: "s", diaper: "d" } }));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
-vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
+vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus", SyncMark: "SyncMark" }));
 vi.mock("../components/record-menu", () => ({ DeleteQuestions: "DeleteQuestions" }));
 vi.mock("@/components/waiting-shares", () => ({ WaitingShares: "WaitingShares" }));
 vi.mock("@/components/due-reminders", () => ({ DueReminders: "DueReminders" }));
@@ -229,14 +229,16 @@ it("restores a persisted timer after restart and hides one from an older space",
   expect(find("Pressable", (p) => p.accessibilityLabel === "Breastfeed")).toHaveLength(1);
 });
 
-it("keeps the sync line's room under the date, so a quick log's \"syncing\" never moves the page (UI-07)", async () => {
+it("keeps the sync line's room at the end of the date, so a quick log's \"syncing\" never moves the page and no empty line sits under it (UI-07, Leon Dec 9)", async () => {
   setup();
   await render();
-  const status = find("SyncStatus", () => true);
-  expect(status.map((n) => n.props.reserve)).toEqual([true]);
-  // In the date's own group, not a line of its own that comes and goes.
-  expect(String(status[0].parent!.type)).toBe("View");
-  expect(status[0].parent!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toHaveLength(1);
+  // On the date's own row, beside it.
+  const mark = find("SyncMark", () => true);
+  expect(mark).toHaveLength(1);
+  expect(mark[0].parent!.props.style).toMatchObject({ flexDirection: "row" });
+  expect(mark[0].parent!.findAll((n) => String(n.type) === "Copy")).toHaveLength(1);
+  // What needs her keeps its own row, with no room held for it.
+  expect(find("SyncStatus", () => true).map((n) => [n.props.only, n.props.reserve])).toEqual([["alerts", undefined]]);
 });
 for (const stage of ["born", "expecting"] as const) it(`keeps the baby switch above the photos, so switching babies never moves it (${stage}, UI-07)`, async () => {
   const account = setup(), dates = stage === "born" ? { birth_date: "2026-08-20" } : { due_date: "2027-01-20" };
@@ -770,9 +772,10 @@ describe("the contraction timer leads Today from 37 weeks (#912)", () => {
     expecting("2026-11-11");
     await render();
     expect(order()).toEqual([...cards.slice(0, 3), "Contraction timer", ...cards.slice(3)]);
-    // The sync line's room, tight under the date (UI-07).
+    // The sync line's room is on the date's row; only what needs her goes under it (UI-07).
+    expect(find("SyncMark", () => true)).toHaveLength(1);
     const status = find("SyncStatus", () => true);
-    expect(status.map((n) => n.props.reserve)).toEqual([true]);
+    expect(status.map((n) => n.props.only)).toEqual(["alerts"]);
     expect(status[0].parent!.props.style).toEqual({ gap: 4 });
     expect(status[0].parent!.findAll((n) => String(n.type) === "Copy")).toHaveLength(1);
     expect(find("Row", (p) => p.title === "Contraction timer")).toEqual([]);
@@ -781,9 +784,11 @@ describe("the contraction timer leads Today from 37 weeks (#912)", () => {
     expecting("2026-11-10");
     await render();
     expect(order()).toEqual(["Contraction timer", ...cards]);
-    // The sync line's room is kept, tight under the timer, so a log's "syncing" never moves the tiles under it (UI-07).
+    // The sync line's room is on the date's row above the timer, so no empty line sits between the timer and the photos
+    // (Leon, Dec 9) and a log's "syncing" still never moves the tiles (UI-07).
+    expect(find("SyncMark", () => true)).toHaveLength(1);
     const status = find("SyncStatus", () => true);
-    expect(status.map((n) => n.props.reserve)).toEqual([true]);
+    expect(status.map((n) => n.props.only)).toEqual(["alerts"]);
     expect(status[0].parent!.props.style).toEqual({ gap: 4 });
     expect(status[0].parent!.findAll((n) => String(n.type) === "Row" && n.props.title === "Contraction timer")).toHaveLength(1);
     const row = find("Row", (p) => p.title === "Contraction timer")[0];

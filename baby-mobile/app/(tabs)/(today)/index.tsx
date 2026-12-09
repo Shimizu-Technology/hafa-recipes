@@ -15,7 +15,7 @@ import { useCareSummary } from "@/lib/use-care-summary";
 import { Button, Card, Copy, Grouped, PressTarget, Icon, Notice, Row, Screen, radii, tap, typeScale, useColors, type IconName } from "@/components/ui";
 import { kindIcon } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
-import { SyncStatus } from "@/components/sync-status";
+import { SyncMark, SyncStatus } from "@/components/sync-status";
 import { DueReminders } from "@/components/due-reminders";
 import { NewsAsk } from "@/components/news-ask";
 import { NotifyPrompt } from "@/components/notify-prompt";
@@ -97,8 +97,13 @@ export default function Today() {
       <Row key="journal" title="Journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => router.navigate(journalHome())} />,
     ];
   const titleText = child?.name.trim() || "Today";
-  const dateLine = <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>,
-    // Her chosen photos, under the date (and the sync line's room). From 37 weeks the contraction timer stays above them.
+  // The quiet sync line keeps its room at the end of the date, so a log's "syncing" never moves the page under her thumb,
+  // and no empty line sits under the date (Leon, Dec 9). What needs her still gets its own row.
+  const dateLine = <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+      <View style={{ flex: 1 }}><Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy></View>
+      <SyncMark />
+    </View>,
+    // Her chosen photos, under the date. From 37 weeks the contraction timer stays above them.
     photoStrip = child && <TodayPhotoStrip childId={child.id} expecting={expecting} />;
   // One birth path: the same short screen as "Baby's here?".
   const addBirth = () => child && router.push({ pathname: "/birth", params: { id: child.id } });
@@ -131,17 +136,17 @@ export default function Today() {
   if (expecting && child) return (
     <Screen title={titleText}>
       <Stack.Screen options={{ title: titleText }} />
-      {/* The sync line's room is kept, tight under the date or the timer that leads from 37 weeks, so a log's "syncing" never moves the tiles below. */}
+      {/* From 37 weeks the timer leads, right under the date. */}
       {timerFirst ? <>
         {dateLine}
         <View style={{ gap: 4 }}>
           {timingRow || <Row title={timerTile!.label} detail={timerTile!.detail} icon={timerTile!.icon}
             onPress={() => { tap(); router.push("/contractions"); }} />}
-          <SyncStatus reserve />
+          <SyncStatus only="alerts" />
         </View>
       </> : <View style={{ gap: 4 }}>
         {dateLine}
-        <SyncStatus reserve />
+        <SyncStatus only="alerts" />
       </View>}
       {/* The baby switch goes above the photos, so switching babies never moves it. */}
       {children.length > 1 && <ChildFilter />}
@@ -191,10 +196,9 @@ export default function Today() {
     <Screen title={titleText} subtitle={child && showCare ? babyAge(child, today) : undefined} numericSubtitle={showCare}
       footer={footer} lead={quickStatus} leadKey={arrivals}>
       <Stack.Screen options={{ title: titleText }} />
-      {/* The quiet sync line keeps its room under the date, so a log's "syncing" never moves the page under her thumb. */}
       <View style={{ gap: 4 }}>
         {dateLine}
-        <SyncStatus reserve />
+        <SyncStatus only="alerts" />
       </View>
       {/* The baby switch goes above the photos, so switching babies never moves it. */}
       {children.length > 1 && <ChildFilter />}

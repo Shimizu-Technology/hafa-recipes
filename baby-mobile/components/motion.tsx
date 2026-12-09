@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, Platform, type ViewStyle } from "react-native";
+import { AccessibilityInfo, Animated, AppState, Platform, type ViewStyle } from "react-native";
 import { easeOut, tap } from "./ui";
 
 const native = Platform.OS !== "web";
@@ -14,6 +14,16 @@ export function useReducedMotion() {
     return () => { active = false; subscription.remove(); };
   }, []);
   return reduced;
+}
+
+/** Whether the app is in front, kept current while mounted, so motion can rest while she's away. */
+export function useAppActive() {
+  const [active, setActive] = useState(AppState.currentState !== "background" && AppState.currentState !== "inactive");
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => setActive(state === "active"));
+    return () => subscription.remove();
+  }, []);
+  return active;
 }
 
 /**
