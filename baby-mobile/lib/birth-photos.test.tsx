@@ -84,7 +84,7 @@ describe("Today's welcome after the birth", () => {
       ["Photos of Mia", "Of the baby and what’s going on. Shared with your family; caregivers only if you choose."],
       ["Hospital papers", "Photos and PDFs of the papers. Only parents see them."]]);
     await act(async () => all("Row")[0].props.onPress());
-    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "1", born: "1", child: "c" } });
+    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", mode: "photo", born: "1", child: "c" } });
     await act(async () => all("Row")[1].props.onPress());
     expect(m.push).toHaveBeenLastCalledWith({ pathname: "/birth-record", params: { id: "c" } });
   });
@@ -160,7 +160,7 @@ describe("the birth record's photos", () => {
     expect(all("Copy")[0].props.children).toContain("Both parents see the papers; caregivers don’t.");
     const add = all("Button").find((one) => one.props.title === "Add photos of Mia")!;
     await act(async () => add.props.onPress());
-    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "1", born: "1", child: "c" } });
+    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", mode: "photo", born: "1", child: "c" } });
   });
   it("a moment arriving lists under its heading: the papers and heading above it don't move (UI-07)", async () => {
     await mount();

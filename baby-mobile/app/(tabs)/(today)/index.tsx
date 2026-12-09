@@ -240,9 +240,7 @@ export default function Today() {
         {showCare && showing("diaper") && <Row title={`${glance.diapers.total} diaper${glance.diapers.total === 1 ? "" : "s"} today`} numericTitle numericDetail
           detail={[`${glance.diapers.wet} pee · ${glance.diapers.dirty} poo`, lastChange].filter(Boolean).join("\n")} detailLines={lastChange ? 2 : undefined} icon={kindIcon.diaper}
           onPress={() => router.push(careLogs)} />}
-        {/* Where Milestones was before it got a tile of its own, so the rows under it stay put. */}
-        {showCare && parentHere && <Row title="Keep a moment" detail="A photo and a line, shared with family" icon="sparkles-outline"
-          onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", moment: "1", child: child!.id } })} />}
+        {/* The photo strip's tile is Today's one door to a Photo, so there's no Keep a moment row here. */}
         {showCare && !showing("milestone") && <Row title="Milestones" detail="CDC’s list, and your keepsakes" icon={kindIcon.milestone} onPress={() => router.push("/milestones")} />}
         {showCare && !showing("shot") && <Row title="Well visits & shots" detail="Suggested visits, and the shots you record" icon={kindIcon.custom} onPress={() => router.push("/well-visits")} />}
         {keptRows}

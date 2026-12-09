@@ -116,7 +116,8 @@ export default function Milestones() {
     {notBorn ? <Empty icon="ribbon-outline" title="Milestones start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       {/* Both views in sight and whole at every text size: "Photos and firsts" is wider than the screen at the largest. */}
       <FilterChips label="View" wrap maxFontSizeMultiplier={2} value={view} onChange={setView} options={[{ label: "By age", value: "age" }, { label: "Photos and firsts", value: "kept" }]} />
-      {/* In both views, in the same place, so changing view never moves it. */}
+      {/* In both views, in the same place, so changing view never moves it. It opens Photo with First on (`doorFor`), or a
+          first she'd started in the old form, as she left it. */}
       <Button secondary icon="add" title="Add a first" onPress={() => router.push({ pathname: "/edit", params: { kind: "milestone", child: childId! } })} />
       {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {view === "age" && <FilterChips label="Age" value={age.id} onChange={setAgeId} options={milestones.ages.map((one) => ({ label: one.label, value: one.id }))} />}

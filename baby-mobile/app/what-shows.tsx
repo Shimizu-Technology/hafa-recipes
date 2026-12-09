@@ -6,7 +6,7 @@ import { SyncStatus } from "@/components/sync-status";
 import { useBaby } from "@/lib/context";
 import { setTracking } from "@/lib/quick-care";
 import { profileToday, timingChild, trackerStage } from "@/lib/timing";
-import { listedFor, trackerOn, trackersFor, trackingKey, type Tracker } from "../lib/trackers";
+import { listedFor, listedWhileOn, trackerOn, trackersFor, trackingKey, type Tracker } from "../lib/trackers";
 import { babyLabel, canAddBaby, canChangeBaby, remindersOn } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
 
@@ -32,7 +32,8 @@ export default function WhatShows() {
   if (!child) return <Screen title="What shows" back>
     <Row title="Set up your baby" detail="Then choose what shows" icon="person-add-outline" onPress={() => router.push("/child")} />
   </Screen>;
-  const stage = trackerStage(child, today), listed = trackersFor(stage),
+  // Note is Add's now; it stays here only while it's on, so its tile can go. Custom stays.
+  const stage = trackerStage(child, today), listed = trackersFor(stage).filter((tracker) => listedWhileOn(tracker, trackerOn(tracker, stage, child.details))),
     group = (title: string, rows: Tracker[]) => <View style={{ gap: 8 }}>
       <Copy kind="small" tone="muted">{title}</Copy>
       <Grouped separatorInset={48}>{rows.map((tracker) => <Line key={tracker.id} tracker={tracker} on={trackerOn(tracker, stage, child.details)} onChange={(on) => void setTracking(b, child, { [trackingKey(tracker.id, stage)]: on })} />)}</Grouped>

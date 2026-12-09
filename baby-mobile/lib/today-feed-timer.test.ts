@@ -642,22 +642,24 @@ describe("Today follows the trackers", () => {
     // Its tile says it already, so the row steps back.
     expect(find("Row", () => true).map((n) => n.props.title)).not.toContain("Milestones");
   });
-  it("#988: keeps a moment two taps away, where Milestones' row was, and shows Milestones from the birth", async () => {
-    baby({});
-    await render();
-    expect(tiles()).toContain("Milestones");
-    const titles = find("Row", () => true).map((n) => n.props.title);
-    expect(titles.slice(titles.indexOf("Keep a moment"), titles.indexOf("Keep a moment") + 2)).toEqual(["Keep a moment", "Well visits & shots"]);
-    (find("Row", (p) => p.title === "Keep a moment")[0].props.onPress as () => void)();
-    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", moment: "1", child: "baby" } });
-  });
-  it("#988: offers a caregiver no moment, which is the parents' to share", async () => {
+  it("D2: has no Keep a moment row, since the photo strip is Today's one door to a Photo, and the rows close up below it", async () => {
     const account = baby({});
-    account.state.bootstrap!.personal_space_id = "p";
-    account.state.bootstrap!.spaces = [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 2, access_version: 1 }] as never;
-    Object.assign(account.state.bootstrap!.children[0], { space_id: "f" });
     await render();
-    expect(find("Row", () => true).map((n) => n.props.title)).not.toContain("Keep a moment");
+    expect(find("TodayPhotoStrip", () => true)).toHaveLength(1);
+    const titles = find("Row", () => true).map((n) => n.props.title);
+    expect(titles).not.toContain("Keep a moment");
+    expect(titles.slice(titles.indexOf("Well visits & shots") - 1, titles.indexOf("Well visits & shots") + 1)).toEqual([expect.stringMatching(/diaper/), "Well visits & shots"]);
+    // A Photo saved from the strip lands with nothing new above the rows under it (UI-07).
+    await expectNothingAboveMoves(renderer!, () => find("Row", (p) => p.title === "Well visits & shots")[0], async () => {
+      account.state = { ...account.state, todayPending: [{ child: "baby", record: "m" }] };
+      await render();
+    });
+  });
+  it("D2: a Note she switched on is a tile that opens the Note editor about this baby", async () => {
+    baby({ tracking: { note: true } });
+    await render();
+    (find("Pressable", (p) => p.accessibilityLabel === "Note")[0].props.onPress as () => void)();
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", mode: "note", child: "baby" } });
   });
   it("has the suggestion card only once the baby's here", async () => {
     baby({});

@@ -21,6 +21,11 @@ export interface Tracker {
   opens: "panel" | "quick-log" | "/kicks" | "/contractions" | "/well-visits" | "/milestones";
   /** A line for where it's listed with room to say what it does. */
   detail?: string;
+  /**
+   * Left out of Add (Batch D): Add's Note is the one place to write, and Custom is switched on in "What shows". Note leaves
+   * "What shows" too, except while it's on, so its tile can still go. Once on, its tile works on Today and Tracker.
+   */
+  retired?: "add" | "both";
 }
 
 const born: readonly Stage[] = ["born"], expecting: readonly Stage[] = ["expecting"], both: readonly Stage[] = ["expecting", "born"], none: readonly Stage[] = [];
@@ -38,8 +43,9 @@ export const trackers: readonly Tracker[] = [
   { id: "temperature", label: "Temperature", icon: "thermometer-outline", kind: "temperature", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
   // On from the birth, so the hospital's measurements and every checkup's land on one chart (#978). Off stays off.
   { id: "growth", label: "Growth", icon: "trending-up-outline", kind: "growth", defaultOn: born, offeredIn: born, about: "baby", opens: "panel" },
-  { id: "note", label: "Note", icon: "create-outline", kind: "custom", dataLabel: "Note", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
-  { id: "custom", label: "Custom", icon: "star-outline", kind: "custom", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
+  // Its tile opens the Note editor about this baby. Saved Note logs still edit in their own sheet.
+  { id: "note", label: "Note", icon: "create-outline", kind: "custom", dataLabel: "Note", defaultOn: none, offeredIn: born, about: "baby", opens: "panel", retired: "both" },
+  { id: "custom", label: "Custom", icon: "star-outline", kind: "custom", defaultOn: none, offeredIn: born, about: "baby", opens: "panel", retired: "add" },
   // Hers, on by default until the birth and in Add after it. Blood pressure still matters then.
   { id: "feeling", label: "How I’m feeling", icon: "happy-outline", kind: "custom", dataLabel: "How I'm feeling", defaultOn: expecting, offeredIn: both, about: "her", opens: "panel" },
   { id: "my_weight", label: "My weight", icon: "scale-outline", kind: "custom", dataLabel: "My weight", defaultOn: expecting, offeredIn: both, about: "her", opens: "panel" },
@@ -50,10 +56,9 @@ export const trackers: readonly Tracker[] = [
   { id: "milestone", label: "Milestones", icon: "ribbon-outline", kind: "milestone", defaultOn: born, offeredIn: born, about: "baby", opens: "/milestones", detail: "CDC’s list, your firsts and photos" },
 ];
 
-/** Things to keep rather than track, for Add. */
+/** Things to keep rather than track, for Add, after its Photo and Note. */
 export const keepItems: readonly { kind: Kind; label: string; detail: string }[] = [
   { kind: "source", label: "Video or link", detail: "Video, link, screenshot, or document" },
-  { kind: "journal", label: "Journal", detail: "A thought, a memory, or a photo" },
   { kind: "event", label: "Calendar", detail: "A visit, a birthday, anything with a date" },
   { kind: "question", label: "Doctor question", detail: "Bring your questions to the next visit" },
   { kind: "routine", label: "List", detail: "A checklist or a routine you review first" },
@@ -66,6 +71,10 @@ export const trackedKinds: readonly Kind[] = unique(trackers.map((tracker) => tr
 export const moreKinds: readonly Kind[] = unique(trackers.filter((tracker) => tracker.opens === "panel").map((tracker) => tracker.kind));
 
 export const trackerById = (id: string) => trackers.find((tracker) => tracker.id === id);
+/** Whether Add offers it. */
+export const inAdd = (tracker: Tracker) => !tracker.retired;
+/** Whether "What shows", or another day on Tracker, lists it: a retired Note only while it's on. */
+export const listedWhileOn = (tracker: Tracker, on: boolean) => tracker.retired !== "both" || on;
 /** Which group Add and "What shows" put it in: "For [baby]" or "For you". */
 export const listedFor = (tracker: Tracker) => tracker.listed ?? tracker.about;
 export const trackersFor = (stage: Stage) => trackers.filter((tracker) => tracker.offeredIn.includes(stage));
@@ -100,10 +109,11 @@ export function loggableWords(list: readonly Tracker[]) {
 
 /**
  * Where a tile goes. A form opens in its own sheet over the page (`/log/[tracker]`), for `child` and on `day` when they're
- * given, so the page under it never moves. A feed, diaper or sleep opens on Add, and anything else on its own screen.
+ * given, so the page under it never moves. Note opens the Note editor about `child`, dated now, as Add's Note does. A feed, diaper or sleep opens on Add, and anything else on its own screen.
  */
 export const trackerRoute = (tracker: Tracker, { child, day }: { child?: string; day?: string } = {}) =>
-  tracker.opens === "panel" ? { pathname: "/log/[tracker]" as const, params: { tracker: tracker.id, ...(child ? { child } : {}), ...(day ? { day } : {}) } }
+  tracker.id === "note" ? { pathname: "/edit" as const, params: { kind: "journal", mode: "note", ...(child ? { child } : {}) } }
+  : tracker.opens === "panel" ? { pathname: "/log/[tracker]" as const, params: { tracker: tracker.id, ...(child ? { child } : {}), ...(day ? { day } : {}) } }
   : tracker.opens === "quick-log" ? { pathname: "/add" as const, params: { open: tracker.id } } : tracker.opens;
 
 /** Which tracker a saved entry came from. A label nobody listed is one she made up. */
