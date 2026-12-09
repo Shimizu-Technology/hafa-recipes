@@ -1,5 +1,7 @@
-import type { Bootstrap, DeviceState, LocalFile, TodayPhoto } from "./models";
-import { isPaper, type GalleryItem } from "./gallery";
+import type { BabyRecord, Bootstrap, DeviceState, LocalFile, TodayPhoto } from "./models";
+import { isPaper, sourceWords, type GalleryItem } from "./gallery";
+import { friendlyDate } from "./care-format";
+import { recordDay } from "./tracker";
 import { knownNotPhoto } from "./concerns";
 import { mutationRecordIds } from "./mutation-chain";
 import { inheritedFiles, pendingRecords } from "./outbox";
@@ -30,6 +32,15 @@ export function stripItems(items: readonly GalleryItem[], chosen: readonly strin
   const byId = new Map(items.filter(canShow).map((item) => [item.id, item]));
   return chosen.flatMap((id) => byId.get(id) ?? []);
 }
+
+/** A photo's caption on its card: its entry's title, or the day it's from. */
+export const captionFor = (record: Pick<BabyRecord, "title" | "occurred_at">, timeZone?: string | null) =>
+  record.title?.trim() || friendlyDate(recordDay(record.occurred_at, timeZone));
+/** The viewer's quieter line: where it's from, and the day when the caption is a title. */
+export const detailFor = (item: GalleryItem, timeZone?: string | null) =>
+  [sourceWords[item.source], item.record.title?.trim() && friendlyDate(recordDay(item.record.occurred_at, timeZone))].filter(Boolean).join(" · ");
+/** How far behind the top card one is, counting on from `turn`, so the stack goes round. */
+export const depthOf = (index: number, turn: number, count: number) => ((index - turn) % count + count) % count;
 
 /**
  * The whole list to save after she picks for one baby: the other babies' choices stay, this one's become `ids`. Nothing
