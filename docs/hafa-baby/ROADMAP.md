@@ -403,7 +403,7 @@ Under the contraction timer, "When it's time" gathers labor in one place: **Tell
 
 ## Batch D: five things to add, each with one name and one home (plan, Dec 9)
 
-Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D5 (Dec 9).
+Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D5 and D6 (Dec 9).
 
 **What A, B and C already do, so D doesn't redo it** (from the lead's Dec 9 briefs):
 - **A, doctor visits:**
@@ -732,6 +732,7 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
 - Partners' private journals never show, because the API only returns readable rows.
 - **Older builds** keep `/journal?filter=care` working on their own. Nothing is stored for this.
 - **Built (D5, Dec 9):** Journal's chips are Timeline, All writing, Notes and Doctor questions, and the Tracker footnote is gone. `/care-logs` is its own page with Help in its header. `/journal?filter=` any care chip and `/care-history` redirect there with the chip kept, and `careLogs` (Today, Tracker, While you slept) points at it. Journal and Care logs share one history hook, `lib/use-history-page.ts`. The one search on Tracker is D6.
+- **Built (D6, Dec 9):** Tracker's header has Search everything (a pushed Day's too), which opens `/search` with the field focused. It reads `GET /search` for every kind but Saved tips, across all babies, 30 rows a page. `lib/search.ts` drops a row whose words are only in a key, a flag or one of the app's own values (an id, a time, a zone, an enum such as `caregiver_observation`), and keeps reading pages until 20 rows count or `has_more` is false, at most 6 pages a step, then offers Load more. What's waiting to sync is merged over the API's rows with `mergeRows`. Offline or when the API can't be reached, it searches the phone's settled copy, and its one line under the field says so. Results are grouped by day, newest first, and each opens its record or event.
 
 **UI-07:** search is its own pushed screen, so no field appears over Tracker. The result list replaces the empty state in place. Journal's chips lose one chip and keep their row height.
 

@@ -15,7 +15,7 @@ import { useEvents } from "@/lib/use-events";
 import { dayTimeline, eventCount } from "@/lib/events";
 import { Button, Copy, Empty, Grouped, Icon, Notice, PressTarget, QuietRow, Screen, Segmented, sectionHeadingLimit, useColors } from "@/components/ui";
 import { ComingUp, EventRow } from "@/components/event-row";
-import { CareActions, HeaderPill, headerActions } from "@/components/tab-stack";
+import { CareActions, HeaderIconButton, HeaderPill, TabActions, headerActions } from "@/components/tab-stack";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
 import { useMinuteClock } from "@/components/care-glance";
@@ -97,6 +97,7 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
     if (linked) { setPicked(linked === today ? null : linked); setView("day"); }
     if (pushed && params.child) setLinkedChild(params.child);
   }, [params.day, params.child, params.at]);
+  const searchButton = <HeaderIconButton icon="search" label="Search everything" onPress={() => router.push("/search")} />;
   const addEvent = (key: string) => router.push({ pathname: "/edit", params: { kind: "event", day: key, ...(pushed && scope ? { child: scope } : {}) } }),
     pick = (key: string) => setPicked(key === today ? null : key),
     logRow = (entry: (typeof rows)[number]) => <TimelineRow key={entry.id} record={entry} rows={care.all} day={day} timeZone={timezone} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} waiting={waitingFiles(b.state, entry)} />,
@@ -111,7 +112,8 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
     quickLog = logging && !future ? <QuickLog key={day} child={child!} rows={recent.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={fontScale < dockBelow} /> : null;
   return (
     <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
-      <Stack.Screen options={{ title: "Tracker", ...(pushed ? headerActions(<CareActions />) : {}) }} />
+      {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}
+      <Stack.Screen options={{ title: "Tracker", ...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />) }} />
       {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? setLinkedChild : undefined} />}
       {/* The sync line's room is kept, tight over the views, so a log's "syncing" never moves the day below. */}
       <View style={{ gap: 4 }}>
