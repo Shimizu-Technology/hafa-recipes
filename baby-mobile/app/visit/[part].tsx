@@ -7,6 +7,7 @@ import { occurrenceAt } from "@/lib/events";
 import { Copy, Notice, TopBar, space, useColors } from "@/components/ui";
 import { keyboardGone, useArrived } from "../../components/form-sheet";
 import { VisitMeasurements } from "@/components/visit-measurements";
+import { VisitNumbers } from "@/components/visit-numbers";
 import { VisitShots } from "@/components/visit-shots";
 import { VisitSaid } from "@/components/visit-sections";
 
@@ -47,7 +48,8 @@ export default function VisitSheet() {
       contentContainerStyle={{ paddingHorizontal: space.gutter, paddingTop: space.header, paddingBottom: space.section + insets.bottom, gap: space.md, width: "100%", maxWidth: 720, alignSelf: "center" }}>
       <Copy kind="title">{titles[part] ?? "Visit"}</Copy>
       {!visit || caregiver || !titles[part] ? <Notice>This can’t be added to this visit from here. Nothing has changed.</Notice>
-        : part === "numbers" ? <VisitMeasurements visit={visit} at={at} adding onSaved={() => leave()} />
+        // A baby's visit takes the baby's measurements; a parent's, her own weight and blood pressure.
+        : part === "numbers" ? visit.child_id ? <VisitMeasurements visit={visit} at={at} adding onSaved={() => leave()} /> : <VisitNumbers visit={visit} at={at} adding arrived={arrived} onSaved={() => leave()} />
         : part === "shots" ? <VisitShots visit={visit} at={at} adding arrived={arrived} onSaved={() => leave()} />
         : <VisitSaid visit={visit} onSaved={() => leave()} open={(go) => leave(go)} />}
     </ScrollView>

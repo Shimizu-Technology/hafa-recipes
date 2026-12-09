@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EventOccurrence, type Mutation } from "./models";
+import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type EventOccurrence, type Mutation } from "./models";
 
 const mock = vi.hoisted(() => ({ saved: vi.fn(), baby: null as any, params: {} as Record<string, string>, focuses: new Set<() => void>(), upcoming: [] as any[], push: vi.fn(), toast: vi.fn(), ids: 0, deferEffects: false }));
 vi.mock("react", async () => {
@@ -20,7 +20,7 @@ vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/use-visit", async () => ({ ...await vi.importActual<typeof import("./use-visit")>("./use-visit"), useVisitRecords: vi.fn() }));
 vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => ({ items: mock.upcoming }) }));
-const ui = vi.hoisted(() => ({ Button: "Button", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", tap: vi.fn(), useToast: () => mock.toast }));
+const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", FilterChips: "FilterChips", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", tap: vi.fn(), useToast: () => mock.toast }));
 vi.mock("./ui", () => ui);
 vi.mock("./record-row", () => ({ kindIcon: { question: "q", journal: "j" } }));
 vi.mock("../components/ui", () => ui);
@@ -28,8 +28,9 @@ vi.mock("../components/record-row", () => ({ kindIcon: { question: "q", journal:
 vi.mock("../components/visit-measurements", () => ({ VisitMeasurements: "VisitMeasurements" }));
 vi.mock("../components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("../components/visit-shots", () => ({ VisitShots: "VisitShots" }));
+vi.mock("../components/visit-numbers", () => ({ VisitNumbers: "VisitNumbers" }));
 vi.mock("../components/visit-actions", () => ({ VisitActions: "VisitActions" }));
-import { EventNotes, LinkQuestions, NextVisitQuestions, RecordVisit, useVisitDrafts, VisitLinks, VisitQuestions, VisitSaid, VisitSections } from "../components/visit-sections";
+import { EventNotes, LinkQuestions, NextVisitQuestions, QuestionVisit, RecordVisit, useVisitDrafts, VisitLinks, VisitQuestions, VisitSaid, VisitSections } from "../components/visit-sections";
 import { useVisitRecords } from "@/lib/use-visit";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
@@ -38,7 +39,7 @@ let renderer: ReactTestRenderer | undefined;
 const record = (id: string, kind: BabyRecord["kind"], data: BabyRecord["data"] = {}) => optimisticRecord({ id, kind, title: id, body: "", child_id: null, occurred_at: "2026-11-01T00:00:00Z", data });
 const appointment = (id: string, at: string, title = "OB visit", category: EventOccurrence["category"] = "appointment"): EventOccurrence => ({ event_id: id, original_start: at, occurrence_start: at, occurrence_end: null, all_day: false, timezone: guam, title, category, location: null, attendees: [], child_id: null, repeats: false, changed: false, revision: 1 });
 function setup(records: BabyRecord[]) {
-  const account: any = { state: { ...emptyState(), records, bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: guam, ai_consent: false } } } as DeviceState,
+  const account: any = { owner: "kami", state: { ...emptyState(), records, bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: guam, ai_consent: false } } } as DeviceState,
     get records() { return [...account.state.records, ...account.state.outbox.map((m: Mutation) => (m as any).record).filter(Boolean)]; },
     current: () => true, api: { record: vi.fn(async (id: string) => record(id, "event", { category: "appointment", timezone: guam })), lease: () => ({}), assertLease: vi.fn() }, sync: vi.fn(async () => undefined), commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
     queue: vi.fn(async (change: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, change] }; }) };
@@ -279,27 +280,39 @@ describe("which questions fit which visit", () => {
   const person = (id: string, child: string | null, data: BabyRecord["data"] = {}) => ({ ...record(id, "question", data), child_id: child });
   const children = [{ id: "noa", name: "Noa", revision: 1 }, { id: "kai", name: "Kai", revision: 1 }];
   const withChildren = (rows: BabyRecord[]) => { const b = setup(rows); b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children } }; return b; };
-  it("offers a child's appointment only that child's questions and general ones", async () => {
+  it("offers a baby's appointment only that baby's questions", async () => {
     withChildren([person("noas", "noa"), person("kais", "kai"), person("general", null)]);
     await mount(<Page visit={{ id: "visit", child_id: "noa" }} />);
     expect(row("noas")).toBeDefined();
-    expect(row("general")).toBeDefined();
+    expect(row("general")).toBeUndefined();
     expect(row("kais")).toBeUndefined();
   });
-  it("offers a family appointment every question and says whose each is", async () => {
-    withChildren([person("noas", "noa"), person("kais", "kai"), person("general", null), person("on-it", "kai", { event_id: "visit" })]);
+  it("offers a parent's visit only the questions that parent asked as Me, never the babies' or the other parent's", async () => {
+    const b = withChildren([person("noas", "noa"), person("mine", null), { ...person("leons", null), created_by: "leon" }, person("on-it", "kai", { event_id: "visit" })]);
+    b.owner = "kami";
     await mount(<Page visit={{ id: "visit", child_id: null }} />);
-    expect(row("noas").props.detail).toBe("For Noa · Tap to add to this visit");
-    expect(row("kais").props.detail).toBe("For Kai · Tap to add to this visit");
-    expect(row("general").props.detail).toBe("Tap to add to this visit");
+    expect(row("mine").props.detail).toBe("Tap to add to this visit");
+    expect(row("noas")).toBeUndefined();
+    expect(row("leons")).toBeUndefined();
+    // One already on it stays listed, whoever's it is.
     expect(row("on-it").props.detail).toBe("For Kai");
+  });
+  it("on Leon's phone, Kami's visit offers none of his questions, and his own visit takes them", async () => {
+    const b = withChildren([{ ...person("leons", null), created_by: "leon" }]);
+    b.owner = "leon";
+    await mount(<Page visit={{ id: "visit", child_id: null, data: { for_member: "kami" }, created_by: "leon" }} />);
+    expect(row("leons")).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    // Made before visits named whose they are: its maker's.
+    await mount(<Page visit={{ id: "visit", child_id: null, created_by: "leon" }} />);
+    expect(row("leons")).toBeDefined();
   });
   it("in Journal, links only what fits the next appointment", async () => {
     const b = withChildren([]);
     mock.upcoming = [{ ...appointment("v", new Date(Date.now() + 86_400_000).toISOString()), child_id: "noa" }];
     await mount(<LinkQuestions rows={[person("noas", "noa"), person("kais", "kai"), person("general", null)]} />);
-    await act(async () => { await row("Add these 2 questions to OB visit").props.onPress(); });
-    expect(b.state.outbox.map((m: any) => m.record.id)).toEqual(["noas", "general"]);
+    await act(async () => { await row("Add this question to OB visit").props.onPress(); });
+    expect(b.state.outbox.map((m: any) => m.record.id)).toEqual(["noas"]);
   });
   it("on a question, offers only a visit it fits", async () => {
     withChildren([]);
@@ -315,6 +328,26 @@ it("on a shot given at a visit that's gone, says it stays in Well visits & shots
   await mount(<RecordVisit record={record("s", "custom", { label: "Shot", event_id: "gone" })} />);
   await act(async () => { await Promise.resolve(); });
   expect(all("Copy").map((n) => n.props.children)).toContain("Appointment unavailable. This shot stays in Well visits & shots.");
+});
+
+it("on her numbers from a visit that's gone, says they stay in Tracker, by her own link to a family's visit too", async () => {
+  const gone = setup([]);
+  gone.api.record = vi.fn(async () => { throw Error("Item unavailable"); });
+  await mount(<RecordVisit record={record("w", "custom", { label: "My weight", own_event_id: "gone" })} />);
+  await act(async () => { await Promise.resolve(); });
+  expect(gone.api.record).toHaveBeenCalledWith("gone");
+  expect(all("Copy").map((n) => n.props.children)).toContain("Appointment unavailable. Your numbers stay in Tracker.");
+});
+it("shows an older visit's Results read-only under What they said, and nothing for one with none", async () => {
+  setup([record("visit", "event", { category: "appointment", results: "Iron is a little low", result_status: "received" })]);
+  await mount(<VisitSections visit={{ id: "visit", child_id: null }} />);
+  const words = () => all("Copy").map((n) => n.props.children);
+  expect(words()).toEqual(expect.arrayContaining(["What they said", "Results (received)", "Iron is a little low"]));
+  expect(all("Field").filter((n) => String(n.props.label).startsWith("Results"))).toHaveLength(0);
+  await act(async () => renderer!.unmount());
+  setup([record("visit", "event", { category: "appointment", results: " ", result_status: "unknown" })]);
+  await mount(<VisitSections visit={{ id: "visit", child_id: null }} />);
+  expect(words()).not.toContain("What they said");
 });
 
 describe("on an event that isn't an appointment any more", () => {
@@ -679,4 +712,94 @@ it("offers Undo for what they said, as Numbers and Shots do, and Undo takes the 
   await mount(<VisitQuestions visit={{ id: "visit", child_id: null }} />);
   await add("Add a question for the doctor", "Add question", "When is tummy time?");
   expect(mock.toast).toHaveBeenCalledWith("Saved on this phone. Waiting to sync.");
+});
+
+describe("questions and the visits they're for (D3b review)", () => {
+  const later = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  const event = (id: string, extra: Partial<BabyRecord> = {}, data: BabyRecord["data"] = {}) =>
+    ({ ...record(id, "event", { category: "appointment", timezone: guam, ...data }), space_id: "fam", ...extra }) as BabyRecord;
+  const family = (b: any, role = "parent") => { b.owner = "kami"; b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "me",
+    spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role, generation: 1, access_version: 1 }],
+    children: [{ id: "noa", name: "Noa", revision: 1, space_id: "fam", generation: 1, birth_date: "2026-11-01" }] }; };
+  const leons = event("leons", { created_by: "leon" }), kamis = event("kamis", { created_by: "leon" }, { for_member: "kami" }), noas = event("noas", { child_id: "noa", created_by: "kami" });
+  const upcoming = () => [{ ...appointment("leons", later(1), "Leon's checkup") }, { ...appointment("noas", later(2), "Noa's checkup"), child_id: "noa" }, { ...appointment("kamis", later(3), "Kami's OB visit") }];
+  const mine = { ...record("q", "question"), space_id: "fam", created_by: "kami" };
+  it("on a question, offers the next visit it fits, though someone else's is sooner", async () => {
+    const b = setup([leons, kamis, noas]); family(b);
+    mock.upcoming = upcoming();
+    await mount(<RecordVisit record={mine} />);
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Add to Kami's OB visit"]);
+  });
+  it("in Journal, links her questions to the next visit they fit, though someone else's is sooner", async () => {
+    const b = setup([leons, kamis, noas]); family(b);
+    mock.upcoming = upcoming();
+    await mount(<LinkQuestions rows={[mine]} />);
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Add this question to Kami's OB visit"]);
+  });
+  describe("Add → Question's visit row", () => {
+    const draft = (extra: Partial<EditorDraft> = {}): EditorDraft => ({ id: "new", kind: "question", title: "", body: "", child_id: null, occurred_at: later(0), files: [], data: {}, ...extra });
+    const show = async (d: EditorDraft, child?: string, restored?: boolean) => {
+      const change = vi.fn((value: Partial<EditorDraft>) => { current = { ...current, ...value }; renderer!.update(<QuestionVisit draft={current} change={change} child={child} restored={restored} />); });
+      let current = d;
+      await mount(<QuestionVisit draft={current} change={change} child={child} restored={restored} />);
+      return { change, now: () => current };
+    };
+    const chips = () => all("FilterChips")[0].props;
+    it("starts on her own next visit, once, offers the babies' and never the other parent's", async () => {
+      const b = setup([leons, kamis, noas]); family(b);
+      mock.upcoming = upcoming();
+      const { change, now } = await show(draft());
+      expect(chips().options.map((o: { value: string }) => o.value)).toEqual(["", "noas", "kamis"]);
+      expect(now()).toMatchObject({ child_id: null, data: { event_id: "kamis" } });
+      // Not yet is hers to choose, and the default doesn't come back.
+      await act(async () => chips().onChange(""));
+      expect(now().data.event_id).toBeNull();
+      expect(change).toHaveBeenCalledTimes(2);
+    });
+    it("offers only visits in the space the question goes to", async () => {
+      const b = setup([leons, kamis, noas, { ...event("private", { space_id: "me", created_by: "kami" }) }]); family(b);
+      mock.upcoming = [...upcoming(), appointment("private", later(4), "Private")];
+      await show(draft({ shared: false }));
+      expect(chips().options.map((o: { value: string }) => o.value)).toEqual(["", "private"]);
+    });
+    it("offers a caregiver none of the family's visits, which her questions can't go on", async () => {
+      const b = setup([leons, kamis, noas]); family(b, "caregiver");
+      mock.upcoming = upcoming();
+      const { now } = await show(draft());
+      expect(chips().options.map((o: { value: string }) => o.value)).toEqual([""]);
+      expect(now().data.event_id).toBeUndefined();
+    });
+    it("keeps who a reopened draft is for, starting on that person's visit, never her own over it (CodeRabbit)", async () => {
+      const b = setup([leons, kamis, noas]); family(b);
+      mock.upcoming = upcoming();
+      const reopened = await show(draft({ child_id: "noa", body: "Is this rash normal?" }), undefined, true);
+      expect(reopened.now()).toMatchObject({ child_id: "noa", data: { event_id: "noas" } });
+      await act(async () => renderer!.unmount());
+      // With no visit of that person's, nothing's chosen for her.
+      mock.upcoming = upcoming().filter((item) => item.event_id !== "noas");
+      const none = await show(draft({ child_id: "noa" }), undefined, true);
+      expect(none.now()).toMatchObject({ child_id: "noa" });
+      expect(none.now().data.event_id).toBeUndefined();
+    });
+    it("keeps the baby a link named, starting on that baby's visit, and never changes a baby she picked", async () => {
+      const b = setup([leons, kamis, noas]); family(b);
+      mock.upcoming = upcoming();
+      const linked = await show(draft({ child_id: "noa" }), "noa");
+      expect(linked.now()).toMatchObject({ child_id: "noa", data: { event_id: "noas" } });
+      await act(async () => renderer!.unmount());
+      // Picked by her before the visits were read: nothing's chosen for her over it.
+      mock.upcoming = [];
+      const picked = await show(draft());
+      await act(async () => picked.change({ child_id: "noa" }));
+      mock.upcoming = upcoming();
+      await act(async () => renderer!.update(<QuestionVisit draft={picked.now()} change={picked.change} />));
+      expect(picked.now()).toMatchObject({ child_id: "noa" });
+      expect(picked.now().data.event_id).toBeUndefined();
+    });
+  });
+  it("keeps her numbers in sight on a visit that's no longer an appointment", async () => {
+    setup([]);
+    await mount(<VisitLinks visit={{ id: "was", child_id: null, created_by: "kami" }} />);
+    expect(all("VisitNumbers")[0].props.visit).toMatchObject({ id: "was", child_id: null, created_by: "kami" });
+  });
 });

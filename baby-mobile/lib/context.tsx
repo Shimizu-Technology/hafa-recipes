@@ -112,7 +112,8 @@ import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
 import { rememberAttachmentType } from "./concerns";
-import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, rowFence, spacesLive, stuckTapMessage } from "./spaces";
+import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
+import { readParents } from "./visits";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
 const webMemory = new Map<string, string>();
 const secret: SecretStorage =
@@ -839,12 +840,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
               try {
                 result = await api.save(feedEdit(value), fenceOf(next));
               } catch (failure) {
-                // Her own visit link is refused by an API from before it, and by a family space. Tried once more without it,
+                // Her own visit link (on a note, or her numbers from a visit) is refused by an API from before it, by a family
+                // space, and once she's no longer a parent there. Tried once more without it,
                 // here only: just if that goes in do this record's queued saves drop it too. Refused again, the first refusal
                 // stands. Anything else (no connection, say) goes to the usual recovery with the link still queued.
                 // A follow-up's visit, deleted or moved to the other space before it synced, goes the same way.
                 const refused = failure instanceof ApiError && !failure.local && !(failure instanceof MovedError),
-                  strip = refused && value.kind === "journal" && "own_event_id" in value.data && failure.status === 422 && failure.reason !== "related_space" ? withoutOwnVisit
+                  strip = refused && (value.kind === "journal" || herLog(value)) && "own_event_id" in value.data && failure.status === 422 && failure.reason !== "related_space" ? withoutOwnVisit
                     : refused && value.kind === "event" && "from_visit" in value.data && (failure.status === 422 && failure.reason === "related_space" || failure.status === 404) ? withoutFollowedVisit : undefined,
                   bare = strip && current()
                     ? await api.save(feedEdit(strip(value)), fenceOf(next)).catch((again) => {
@@ -1207,6 +1209,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
       cancelled = true;
     };
   }, [state, owner, ready]);
+  // Each family she's a parent of has its parents read with it, so a visit's "Who is it for?" names the other parent from its
+  // first draw, from any door and offline later. Read again when her place there changes; kept by family and generation.
+  const parentFamilies = familySpaces(state.bootstrap).filter((space) => space.role === "parent").map((space) => `${space.id}:${space.generation}:${space.access_version}`).join();
+  useEffect(() => {
+    if (!ready || !owner || closing.current || !storageReady.current || !parentFamilies) return;
+    for (const family of familySpaces(state.bootstrap).filter((space) => space.role === "parent"))
+      void readParents({ api, commit }, family).catch(() => undefined);
+  }, [parentFamilies, owner, ready]);
   // This phone's feed Live Activities follow every change to her rows: a feed started, switched or finished here (the
   // queued change is in pendingRecords at once), or a sync that merged another phone's change (M4).
   useEffect(() => {

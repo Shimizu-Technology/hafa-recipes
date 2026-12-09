@@ -358,7 +358,7 @@ export default function RecordDetail() {
           ))}
         </Section>
       )}
-      {record.kind === "journal" || record.kind === "question" ? <RelatedRows record={record} /> : !!data.event_id && <RecordVisit record={record} />}
+      {record.kind === "journal" || record.kind === "question" ? <RelatedRows record={record} /> : !!(data.event_id || data.own_event_id) && <RecordVisit record={record} />}
       {!!loggedByName(record, b.state.bootstrap, b.owner) && <Copy kind="small" tone="muted">{`Logged by ${loggedByName(record, b.state.bootstrap, b.owner)}`}</Copy>}
       {(() => { const other = duplicateOf(record, b.records, b.owner), name = other && loggedByName(other, b.state.bootstrap, b.owner);
         return !!other && !!name && name !== loggedByName(record, b.state.bootstrap, b.owner) && <Notice>{duplicateHint(other, b.state.bootstrap, b.owner)}</Notice>; })()}

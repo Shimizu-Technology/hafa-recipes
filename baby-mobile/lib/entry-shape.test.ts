@@ -112,6 +112,13 @@ describe("placedAtSave", () => {
   });
 });
 
+describe("doorFor (D3b)", () => {
+  it("keeps Add → Visit's draft apart from a calendar entry's, so a half-made one never opens as the other", () => {
+    expect(doorFor({ kind: "event", category: "appointment" }, {})).toEqual({ slot: "new:visit" });
+    expect(doorFor({ kind: "event" }, {})).toEqual({ slot: "new:event" });
+    expect(doorFor({ kind: "event", category: "appointment", id: "v" }, {})).toEqual({ slot: "record:v" });
+  });
+});
 describe("doorFor (D2)", () => {
   const none = {};
   it("sends the retired doors' routes to Photo and Note, with First on from Add a first and Worried on from a concern", () => {

@@ -58,9 +58,28 @@ it("stacks them one under another at large text", async () => {
   await mount();
   expect(all("View").filter((n) => n.props.style?.flexDirection).map((n) => n.props.style.flexDirection)).toEqual(["column", "column"]);
 });
-it("shows her own visit two buttons in one row", async () => {
-  await mount({ ...checkup, child_id: null });
+it("shows her own visit her Numbers first, then What they said and Photo of a paper, opening her numbers sheet", async () => {
+  m.baby.owner = "kami";
+  await mount({ ...checkup, child_id: null, data: { ...checkup.data, for_member: "kami" }, created_by: "leon" });
+  expect(titles()).toEqual(["Numbers", "What they said", "Photo of a paper"]);
+  expect(all("View").filter((n) => n.props.style?.flexDirection).map((n) => n.findAll((child) => String(child.type) === "Button").length)).toEqual([2, 1]);
+  await act(async () => { all("Button")[0].props.onPress(); });
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "numbers", id: "visit", at: checkup.occurred_at } });
+  // One made before visits named whose they are is its maker's.
+  await act(async () => renderer!.unmount());
+  await mount({ ...checkup, child_id: null, created_by: "kami" });
+  expect(titles()[0]).toBe("Numbers");
+});
+it("gives Leon no Numbers on a visit he booked for Kami, nor on hers from before, since her numbers are hers alone", async () => {
+  m.baby.owner = "leon";
+  await mount({ ...checkup, child_id: null, data: { ...checkup.data, for_member: "kami" }, created_by: "leon" });
   expect(titles()).toEqual(["What they said", "Photo of a paper"]);
+  await act(async () => renderer!.unmount());
+  await mount({ ...checkup, child_id: null, created_by: "kami" });
+  expect(titles()).toEqual(["What they said", "Photo of a paper"]);
+  // The same visit, by whose phone it is on.
+  expect(visitParts([mia], { id: "v", child_id: null, data: { for_member: "kami" } }, "2026-12-01", "2026-12-08", "kami").parts).toEqual(["numbers", "said", "paper"]);
+  expect(visitParts([mia], { id: "v", child_id: null, data: { for_member: "kami" } }, "2026-12-01", "2026-12-08", "leon").parts).toEqual(["said", "paper"]);
 });
 it("opens the camera for a paper, and offers photos and files when it brings none back", async () => {
   await mount();

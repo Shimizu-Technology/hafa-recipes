@@ -59,7 +59,7 @@ export const trackers: readonly Tracker[] = [
 /** Things to keep rather than track, for Add, after its Photo and Note. */
 export const keepItems: readonly { kind: Kind; label: string; detail: string }[] = [
   { kind: "source", label: "Video or link", detail: "Video, link, screenshot, or document" },
-  { kind: "event", label: "Calendar", detail: "A visit, a birthday, anything with a date" },
+  { kind: "event", label: "Calendar", detail: "A birthday, a class, anything else with a date" },
   { kind: "question", label: "Doctor question", detail: "Bring your questions to the next visit" },
   { kind: "routine", label: "List", detail: "A checklist or a routine you review first" },
 ];

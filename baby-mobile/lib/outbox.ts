@@ -199,6 +199,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       imports: state.imports.filter((job) => kept(job.space_id)),
       selectedChild: familyBaby(state.selectedChild) ? state.selectedChild : null,
       ...(feedTimer && familyBaby(feedTimer.child_id) ? { feedTimer } : {}),
+      ...(state.familyParents ? { familyParents: Object.fromEntries(Object.entries(state.familyParents).filter(([key]) => kept(key.slice(0, key.lastIndexOf(":"))))) } : {}),
       ...(laborAlerts && Object.keys(laborAlerts).some((id) => familyBaby(id) || midReset(id)) ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => familyBaby(id) || midReset(id))) } : {}),
       ...(settled && surviving.size ? { settled } : {}),
       ...birthSyncedFor(state, familyBaby),
@@ -223,6 +224,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       outbox: rest.outbox.filter((m) => !gone(m.space_id)),
       ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((item) => !gone(item.space_id)) } : {}),
       ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((item) => !gone(item.space_id)) } : {}),
+      ...(state.familyParents ? { familyParents: Object.fromEntries(Object.entries(state.familyParents).filter(([key]) => !gone(key.slice(0, key.lastIndexOf(":"))))) } : {}),
       ...(state.changes ? { changes: { cursor: Object.fromEntries(Object.entries(state.changes.cursor).filter(([id]) => !gone(id))), access: Object.fromEntries(Object.entries(state.changes.access).filter(([id]) => !gone(id))),
         ...(state.changes.more ? { more: true, ...(state.changes.moreSpaces ? { moreSpaces: state.changes.moreSpaces.filter((id) => !gone(id)) } : {}) } : {}), ...(state.changes.resync?.some((id) => !gone(id)) ? { resync: state.changes.resync.filter((id) => !gone(id)) } : {}) } } : {}),
     };
@@ -474,6 +476,7 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
     imports: state.imports.filter((job) => job.space_id !== space),
     ...(state.laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(state.laborAlerts).filter(([id]) => !lost.has(id))) } : {}),
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((item) => item.space_id !== space) } : {}),
+    ...(state.familyParents ? { familyParents: Object.fromEntries(Object.entries(state.familyParents).filter(([key]) => !key.startsWith(`${space}:`))) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((item) => item.space_id !== space) } : {}),
     outbox: state.outbox.map((m) => m.space_id === space ? { ...m, error: notSentMessage, conflict: false, left_space: space } : m.type === "save" && m.record.kind === "journal" && m.record.child_id && lost.has(m.record.child_id) ? { ...m, record: { ...m.record, child_id: null } } : m),
     ...(state.changes ? { changes: { cursor, access, ...(state.changes.more ? { more: true, ...(state.changes.moreSpaces ? { moreSpaces: state.changes.moreSpaces.filter((id) => id !== space) } : {}) } : {}), ...(resync?.length ? { resync } : {}) } } : {}),

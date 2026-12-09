@@ -354,6 +354,11 @@ const fromFirst = ({ original_start, series }: NonNullable<EditorDraft["event_ed
  * what keeps `exceptions` and `reminder_minutes`. "All future" from a later date ends this series, and `splitEvent` starts the next.
  */
 export function eventWrite(draft: EditorDraft): EditorDraft {
+  const written = eventWritten(draft);
+  // Whose visit it is goes with the visit: an event that stops being one says it's nobody's (D3b).
+  return written.data.category !== "appointment" && written.data.for_member ? { ...written, data: { ...written.data, for_member: null } } : written;
+}
+function eventWritten(draft: EditorDraft): EditorDraft {
   const clean = { ...draft, title: draft.title.trim(), data: withFittingAnchor(cleaned(draft.data), draft.occurred_at) }, edit = draft.event_edit;
   if (!edit) return clean;
   if (edit.scope === "one") return { ...clean, ...edit.series, data: oneDateData(draft, edit) };

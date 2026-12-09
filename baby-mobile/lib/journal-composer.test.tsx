@@ -43,6 +43,7 @@ vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("./date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/event-fields", () => ({ EventFields: "EventFields" }));
+vi.mock("@/components/visit-sections", () => ({ QuestionVisit: "QuestionVisit" }));
 vi.mock("@/components/collection-sources", () => ({ CollectionSources: "CollectionSources" }));
 vi.mock("../components/log-fields", () => ({ LogFields: "LogFields" }));
 vi.mock("../lib/use-open-journal", () => ({ useOpenJournal: () => vi.fn() }));

@@ -20,6 +20,7 @@ const visitPrivateFields = new Set([
   "result_status",
   "follow_up",
   "from_visit",
+  "for_member",
   "paste_origin",
   "clinician_age",
   "due_date_snapshot",
@@ -161,6 +162,11 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
       const separator = key.lastIndexOf(":"), space = key.slice(0, separator);
       return space === "personal" || (separator > 0 && held(space, Number(key.slice(separator + 1))));
     })) } : {}),
+    // A family's parents go with the family, or with the generation they were read in.
+    ...(state.familyParents ? { familyParents: Object.fromEntries(Object.entries(state.familyParents).filter(([key]) => {
+      const separator = key.lastIndexOf(":");
+      return separator > 0 && held(key.slice(0, separator), Number(key.slice(separator + 1))) && families.get(key.slice(0, separator))?.role === "parent";
+    })) } : {}),
     ...(state.medicineChecks ? { medicineChecks: state.medicineChecks.filter((row) => keepsChild(row.child_id)) } : {}),
     ...(state.pendingNews ? { pendingNews: state.pendingNews.filter((row) => keepsChild(row.child_id)) } : {}),
     ...(feedTimer && keepsChild(feedTimer.child_id) ? { feedTimer } : {}),
@@ -187,8 +193,11 @@ function redactCaregiverVisit<T extends { kind: Kind; body: string; data: Record
   space?: string | null,
 ): T {
   const inCaregiver = (id?: string | null) => !!id && caregiverSpaces.has(id);
-  if ((!inCaregiver(space) && !inCaregiver(row.space_id)) || row.kind !== "event" || !medicalVisit(row.data)) return row;
-  return { ...row, body: "", data: stripVisitData(row.data) };
+  if (!inCaregiver(space) && !inCaregiver(row.space_id)) return row;
+  // Whose visit it is, on any event, as the API hides it from her (`CAREGIVER_HIDDEN_LINKS`), so no save of hers sends it.
+  const { for_member: _, ...data } = row.data, unnamed = "for_member" in row.data ? { ...row, data } : row;
+  if (row.kind !== "event" || !medicalVisit(row.data)) return unnamed;
+  return { ...unnamed, body: "", data: stripVisitData(unnamed.data) };
 }
 
 /**
