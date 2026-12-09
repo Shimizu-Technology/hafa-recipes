@@ -420,6 +420,12 @@ describe("Today photos fix round: settling safely", () => {
     expect(all("Copy")[0].props.children).toBe("Add photos of Mia to show here");
     expect(account.state.todayPending).toEqual([{ record: "stuck", child: "mia" }]);
   });
+  it("doesn't count an edit queued behind a refused save as uploading", () => {
+    const state = { ...emptyState(), todayPending: [{ record: "new", child: "mia" }],
+      outbox: [saving("new", [file("f1")], { error: "Refused" }), { ...saving("new", [file("f1")]), id: "save-new-2" }] } as any;
+    expect(pendingStatus(state, { record: "new", child: "mia" })).toEqual({ waiting: [] });
+    expect(waitingFor(state, "mia")).toHaveLength(0);
+  });
   it("shows a queued entry's photos once when it was edited again offline", () => {
     const state = { ...emptyState(), todayPending: [{ record: "new", child: "mia" }],
       outbox: [saving("new", [file("f1")]), { ...saving("new", [file("f1")]), id: "save-new-2" }] } as any;
@@ -456,7 +462,12 @@ describe("Today photos fix round: settling safely", () => {
     await act(async () => { renderer!.update(<Today />); });
     await flush();
     expect(account.api.profile).toHaveBeenCalledTimes(1);
+    // A sync sets `syncing` before its bootstrap lands: nothing is written on the old one then, only once it's done.
     account.syncing = true;
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.api.profile).toHaveBeenCalledTimes(1);
+    account.syncing = false;
     await act(async () => { renderer!.update(<Today />); });
     await flush();
     expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("a") }, 1);

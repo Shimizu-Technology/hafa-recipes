@@ -52,9 +52,11 @@ export default function TodayPhotos() {
     setBusy(true);
     try {
       // New ones that had landed were on this page to untick, so what she saves decides them, not a settle after it.
-      await b.commit((s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => { const now = one.child === childId && pendingStatus(s, one); return !now || now === "drop" || !("landed" in now); }) }));
       // The other babies' choices are as this phone holds them when it's sent; this one's are what she ticked.
-      await changeTodayPhotos(b, (list) => listWith(list, childId, kept));
+      await changeTodayPhotos(b, (list) => listWith(list, childId, kept), (one, s) => {
+        const now = one.child === childId && pendingStatus(s, one);
+        return !!now && now !== "drop" && "landed" in now;
+      });
       router.back();
     } catch (e) {
       toast(messageFor(e));

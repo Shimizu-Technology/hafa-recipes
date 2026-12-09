@@ -57,7 +57,8 @@ export function pendingStatus(state: Queue, pending: PendingToday):
   const queued = state.outbox.filter((m) => mutationRecordIds(m).includes(pending.record));
   if (queued.some((m) => !!m.left_space || (m.type === "save" && m.gone))) return "drop";
   if (queued.length) {
-    const last = [...queued].reverse().find((m) => m.type === "save"), stuck = !last || ("error" in last && !!last.error) || ("conflict" in last && !!last.conflict);
+    // A later save waits behind a refused one, so any refused save means it isn't on its way.
+    const saves = queued.filter((m) => m.type === "save"), stuck = !saves.length || saves.some((m) => ("error" in m && !!m.error) || ("conflict" in m && !!m.conflict));
     return { waiting: stuck || queued.some((m) => m.type === "delete") ? [] : inheritedFiles(state, pending.record).filter((file) => file.mime_type.startsWith("image/")) };
   }
   const row = pendingRecords(state as DeviceState).find((one) => one.id === pending.record);

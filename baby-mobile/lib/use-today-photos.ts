@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import type { TodayPhoto } from "./models";
-import { chosenFor, chosenPhotos, pendingStatus, roomOnToday, todayFull, waitingFor, withLanded } from "./today-photos";
+import type { DeviceState, TodayPhoto } from "./models";
+import { chosenFor, chosenPhotos, pendingStatus, roomOnToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
 
 type Baby = ReturnType<typeof useBaby>;
 
@@ -20,10 +20,12 @@ const same = (a: readonly TodayPhoto[], b: readonly TodayPhoto[]) => JSON.string
  * moment it's sent, never one a screen read earlier, so a choice that landed meanwhile isn't written over. Every write of
  * `today_photos` goes through here.
  */
-export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[]) => TodayPhoto[]) {
+export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[]) => TodayPhoto[], decided?: (one: PendingToday, s: DeviceState) => boolean) {
   return serial(b, async () => {
     const state = b.latest(), result = await b.api.profile({ today_photos: change(chosenPhotos(state.bootstrap)) }, state.bootstrap!.generation);
-    await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
+    // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.
+    await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result },
+      ...(decided ? { todayPending: (s.todayPending ?? []).filter((one) => !decided(one, s)) } : {}) }));
   });
 }
 
@@ -85,7 +87,8 @@ function settle(b: Baby) {
 export function useSettleTodayPhotos() {
   const b = useBaby(), state = b.state;
   useEffect(() => {
-    if (state.todayPending?.length && state.bootstrap) settle(b);
+    // Not while a sync runs: it sets `syncing` before its bootstrap lands, and a settle then would build on the old one.
+    if (!b.syncing && state.todayPending?.length && state.bootstrap) settle(b);
   }, [state.todayPending, state.outbox, state.records, state.bootstrap, b.online, b.syncing, b.changeTick, b.api]);
 }
 
