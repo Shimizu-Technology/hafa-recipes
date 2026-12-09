@@ -3,6 +3,7 @@
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select, text
@@ -19,7 +20,7 @@ from app.domains.baby.models import (
     BabyPushDevice,
     BabyRecord,
 )
-from app.domains.baby.stats import care_query
+from app.domains.baby.stats import HER_LOG_LABELS, care_query
 from app.models.identity import AppUser
 
 
@@ -114,6 +115,11 @@ async def owned(db, model, owner, generation, identifier):
     return row
 
 
+def check_follow_up(event, record_id):
+    if event.kind != "event" or str(event.id) == str(record_id):
+        raise HTTPException(422, "Choose the visit this follows up")
+
+
 def check_visit_link(event, child_id):
     """A question or note about one baby can't sit on another's visit. General ones fit any, and any fits a family one."""
     if event.kind != "event":
@@ -122,10 +128,15 @@ def check_visit_link(event, child_id):
         raise HTTPException(422, "Choose a visit for the same baby")
 
 
+def keeps_own_visit(kind, child_id, data):
+    """Only a note, or one of her own logs (her weight, her BP), keeps her own link to a family visit."""
+    return kind in (None, "journal") or (kind == "custom" and child_id is None and data.get("label") in HER_LOG_LABELS)
+
+
 async def validate_relations(db, owner, generation, child_id, data, *, record_id=None, kind=None):
     if getattr(owner, "enabled", False):
         return await space_relations(db, owner, child_id, data, record_id=record_id, kind=kind)
-    if data.get("own_event_id") and kind is not None and kind != "journal":
+    if data.get("own_event_id") and not keeps_own_visit(kind, child_id, data):
         raise HTTPException(422, "Only a private note keeps its own visit")
     if child_id:
         await owned(db, BabyChild, owner, generation, child_id)
@@ -139,6 +150,8 @@ async def validate_relations(db, owner, generation, child_id, data, *, record_id
         from uuid import UUID
 
         check_visit_link(await owned(db, BabyRecord, owner, generation, UUID(str(data["event_id"]))), child_id)
+    if data.get("from_visit"):
+        check_follow_up(await owned(db, BabyRecord, owner, generation, UUID(str(data["from_visit"]))), record_id)
     for identifier in data.get("record_ids", []):
         from uuid import UUID
 
@@ -193,8 +206,11 @@ async def space_relations(db, access, child_id, data, *, record_id, kind):
         await same_space(BabyRecord, identifier)
     if data.get("event_id"):
         check_visit_link(await same_space(BabyRecord, data["event_id"]), child_id)
-    if data.get("own_event_id") and (target.space.kind != "personal" or (kind is not None and kind != "journal")):
-        # Her own link to a family visit is for her phone only, so the family never holds one, and only a note has one.
+    if data.get("from_visit"):
+        check_follow_up(await same_space(BabyRecord, data["from_visit"]), record_id)
+    if data.get("own_event_id") and (target.space.kind != "personal" or not keeps_own_visit(kind, child_id, data)):
+        # Her own link to a family visit stays in her personal space, so the family never holds one, and only a note
+        # or her own log has one.
         raise HTTPException(422, "Only a private note keeps its own visit")
     suggestion = data.get("suggested_category") or {}
     if suggestion.get("collection_id"):
@@ -209,6 +225,51 @@ async def readable_journal_children(db, rows, access):
         return ids
     return set(await db.scalars(select(BabyChild.id).where(
         BabyChild.id.in_(ids), access.condition(BabyChild), BabyChild.deleted_at.is_(None))))
+
+
+async def linkable_visits(db, access, links):
+    """Of these event ids, the ones her own link may point at: a live event in a family she's an active parent of."""
+    if not getattr(access, "enabled", False):
+        return set()
+    parents = {grant.id: grant.generation for grant in access.member_spaces or access.spaces
+               if grant.role == "parent" and grant.space.kind == "family"}
+    identifiers = set()
+    for link in links:
+        try:
+            identifiers.add(UUID(str(link)))
+        except ValueError:
+            continue
+    if not parents or not identifiers:
+        return set()
+    return {str(identifier) for identifier, space_id, generation in await db.execute(
+        select(BabyRecord.id, BabyRecord.space_id, BabyRecord.generation).where(
+            BabyRecord.id.in_(identifiers), BabyRecord.kind == "event", BabyRecord.deleted_at.is_(None)))
+        if parents.get(space_id) == generation}
+
+
+async def readable_visit_events(db, rows, access):
+    """The rows whose own link to a family visit this reader still reads: her own, while she's an active parent there
+    and the visit is still there. Any other link reads as absent, never as an error, and nobody else's read follows it."""
+    if not getattr(access, "enabled", False):
+        return set()
+    links = {row.id: str(row.data["own_event_id"]) for row in rows
+             if isinstance(row.data, dict) and row.data.get("own_event_id")
+             and row.app_user_id == access.actor and row.space_id == access.personal_space_id}
+    if not links:
+        return set()
+    kept = await linkable_visits(db, access, set(links.values()))
+    return {identifier for identifier, link in links.items() if link in kept}
+
+
+async def own_visit(db, access, data, stored=None):
+    """Her own link to a family visit, checked when it's new or changed: only an active parent there keeps one. One that
+    no longer holds (she left, or the visit went) is cleared by the next edit rather than refusing it."""
+    link = data.get("own_event_id")
+    if not link or not getattr(access, "enabled", False) or str(link) in await linkable_visits(db, access, {link}):
+        return data
+    if str(link) == str(stored):
+        return {key: value for key, value in data.items() if key != "own_event_id"}
+    raise HTTPException(422, "Only a parent in this visit's family can keep a note on it")
 
 
 # A phone's clock can run a little ahead. Further ahead is a plan or a typo, not a feed under way.

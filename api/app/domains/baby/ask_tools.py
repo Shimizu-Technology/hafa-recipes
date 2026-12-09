@@ -18,7 +18,7 @@ from app.domains.baby.ask_research import (
     strings_in,
 )
 from app.domains.baby.ask_safety import SAFETY_RULES, must_research_first
-from app.domains.baby.lifecycle import now, owned, readable_journal_children
+from app.domains.baby.lifecycle import now, owned, readable_journal_children, readable_visit_events
 from app.domains.baby.models import BabyChild, BabyMembership, BabyRecord, BabySpaceMember
 from app.domains.baby.queries import child_timing, records_query, row_scope
 from app.domains.baby.schemas import DomainModel
@@ -287,11 +287,12 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
     from app.domains.baby.chat import display_excerpt, excerpt_for, record_text
 
     readable = await readable_journal_children(db, rows, owner)
+    links = await readable_visit_events(db, rows, owner)
     found = []
     for row in rows:
         from app.domains.baby.access import visit_for_reader
 
-        row = visit_for_reader(row, owner)
+        row = visit_for_reader(row, owner, links)
         if total <= 0:
             break
         excerpt = excerpt_for(row, list(terms), limit=min(limit, total), zone=tools.zone)

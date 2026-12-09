@@ -403,7 +403,7 @@ Under the contraction timer, "When it's time" gathers labor in one place: **Tell
 
 ## Batch D: five things to add, each with one name and one home (plan, Dec 9)
 
-Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D5 (Dec 9).
+Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D5 and D0 (Dec 9).
 
 **What A, B and C already do, so D doesn't redo it** (from the lead's Dec 9 briefs):
 - **A, doctor visits:**
@@ -830,13 +830,21 @@ D0 is one API PR, merged and deployed before the mobile slices that need it (D3b
 
 **No migration.** These are JSON fields in `data`.
 
+**Built (D0, Dec 9).** A's link is `own_event_id`, which the API stored but never checked or followed. D0 made it the API rule above, under that name, rather than adding a second link:
+- **Her link:** a personal note or her own log (`her_log` labels) may hold `own_event_id`. When it's new or changed, it must name a live event in a family where she's an active parent. A caregiver's or another person's is refused with a 422 that isn't the related-space one, so A's builds save the note again without it. `readable_visit_events` drops a link that no longer holds on `/records` (and its `event_id` filter), `/changes`, `/export`, `/search`, the 409 moved answer and both Ask paths, and her next edit clears it.
+- **Any event, not only appointments:** A lets her keep a private note from any family event, so the rule doesn't require `category: "appointment"`.
+- **create_family** turns her staying notes' and logs' `event_id` for a moving visit into `own_event_id`.
+- **`for_member` and `from_visit`** are as specified. A caregiver sending either, on a POST or a PATCH, gets a 403, and their edits keep the stored values.
+- **Caregivers** also never read `event_id` (on growth, shots or any row) or `for_member` on any event, in the API or in search.
+- Tests: `api/tests/test_baby_visit_links.py`. Two of A's tests now expect D0's rules: a caregiver's link is refused, and a deleted visit's link goes inert.
+
 ### Slices and build order
 
 Each slice is about 500 lines of real code or less, its own PR, and based on `main` once its dependencies are merged. There's no stacked chain. Only one worker drives a simulator at a time, under the verify-baby lock.
 
 | Slice | What | Main files | Needs merged first | Size |
 |---|---|---|---|---|
-| **D0** | API fields, caregiver privacy, the cross-space visit link on every read path, moves | `api/app/domains/baby/schemas.py`, `router.py`, `lifecycle.py`, `access.py`, `queries.py`, `changes.py`, `moves.py`, `chat.py`, `ask_tools.py`, tests | A | ~400 |
+| **D0** (built Dec 9) | API fields, caregiver privacy, the cross-space visit link on every read path, moves | `api/app/domains/baby/schemas.py`, `router.py`, `lifecycle.py`, `access.py`, `queries.py`, `changes.py`, `moves.py`, `chat.py`, `ask_tools.py`, tests | A | ~400 |
 | **D1** | Entry rules and the shared editor: Photo mode with its strip, About, First, Worried, Show on Today, kind and space settled at Save | new `lib/entry-shape.ts`, `components/journal-composer.tsx`, `app/edit.tsx` (journal branch and save) | A, B, C | ~500, tight |
 | **D2** | Doors: Add shows Photo and Note; retire Journal, Moment, Journal photo, Health concern, Note and Custom from Add, and Today's "Keep a moment" row; Today, Milestones "Add a first", Welcome and Photos & papers open Photo; the old Note tile opens Note; Me concerns off the baby's summary | `app/add.tsx`, `lib/trackers.ts`, `app/milestones.tsx`, `components/this-week.tsx`, Today index, `app/photos.tsx`, `app/what-shows.tsx`, `lib/doctor-summary.ts` | D1 | ~350 |
 | **D3a** | Visit page: Questions, the four buttons and their sheets, saved rows, Next steps with Book next and follow-up; vaccine-card button and Your own notes retired on appointments; baby Numbers; Shots from recorded names | `components/visit-sections.tsx`, new `components/visit-actions.tsx`, `components/visit-shots.tsx`, `app/event/[id].tsx` (page body), new sheet routes, `app/_layout.tsx` | A | ~500, tight |

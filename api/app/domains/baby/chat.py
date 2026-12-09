@@ -466,13 +466,14 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
     in_range = len(rows)
     rows, in_full = rows + outside, in_full | {row.id for row in outside}
     context, displays, available = [], {}, 45000
-    from app.domains.baby.lifecycle import readable_journal_children
+    from app.domains.baby.lifecycle import readable_journal_children, readable_visit_events
 
     readable = await readable_journal_children(db, rows, owner)
+    links = await readable_visit_events(db, rows, owner)
     for position, row in enumerate(rows):
         from app.domains.baby.access import visit_for_reader
 
-        row = visit_for_reader(row, owner)
+        row = visit_for_reader(row, owner, links)
         limit = 7000 if row.id in in_full else BRIEF_EXCERPT
         excerpt = excerpt_for(row, terms, limit=min(limit, available), zone=zone)
         if not excerpt or available <= 0:

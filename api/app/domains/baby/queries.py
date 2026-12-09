@@ -91,6 +91,7 @@ def records_query(
         caregivers = [grant.id for grant in owner.spaces if grant.role == "caregiver"] if getattr(owner, "enabled", False) else []
         if caregivers:
             from app.domains.baby.access import (
+                CAREGIVER_HIDDEN_LINKS,
                 HIDDEN_PHOTO_KINDS,
                 VISIT_PRIVATE_FIELDS,
                 VISIT_SIGNAL_FIELDS,
@@ -104,9 +105,12 @@ def records_query(
             private = and_(BabyRecord.kind == "event", BabyRecord.space_id.in_(caregivers), medical)
             # Photo ids on rows whose photos stay the parents' aren't searched either, so no search confirms one (#988).
             photos = and_(BabyRecord.kind.in_(sorted(HIDDEN_PHOTO_KINDS)), BabyRecord.space_id.in_(caregivers))
+            # Nor a visit link a caregiver never reads, so no search ties a number to its visit.
+            helping = BabyRecord.space_id.in_(caregivers)
             body = case((private, ""), else_=body)
-            data = case((private, data.op("-")(array(sorted(VISIT_PRIVATE_FIELDS | {"attachment_ids"})))),
-                        (photos, data.op("-")("attachment_ids")), else_=data)
+            data = case((private, data.op("-")(array(sorted(VISIT_PRIVATE_FIELDS | CAREGIVER_HIDDEN_LINKS | {"attachment_ids"})))),
+                        (photos, data.op("-")(array(sorted(CAREGIVER_HIDDEN_LINKS | {"attachment_ids"})))),
+                        (helping, data.op("-")(array(sorted(CAREGIVER_HIDDEN_LINKS)))), else_=data)
         query = query.where(
             or_(
                 BabyRecord.title.ilike(term, escape="\\"),
