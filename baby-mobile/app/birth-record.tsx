@@ -12,6 +12,7 @@ import { HospitalFields } from "@/components/hospital-fields";
 import { VisitPapers } from "@/components/visit-papers";
 import { keepEvents } from "@/lib/use-events";
 import { RecordRow } from "@/components/record-row";
+import { BirthTimeline } from "@/components/birth-day";
 import { Button, Copy, Grouped, Loading, Notice, Screen, tap, useToast } from "@/components/ui";
 
 /**
@@ -77,6 +78,12 @@ export default function BirthRecord() {
       {!!moments.length && <Grouped>{moments.map((row) => <RecordRow key={row.id} record={row} />)}</Grouped>}
       <Button secondary size="lg" icon="camera-outline" title={`Add photos of ${babyName}`}
         onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "1", born: "1", child: child.id } })} />
+    </View>
+    {/* When they left, checked in and labor started, then the birth: logged on the day, fixed here. */}
+    <View style={{ gap: 10 }}>
+      <Copy kind="heading">Birth day</Copy>
+      <BirthTimeline child={child} />
+      <Button secondary size="lg" icon="time-outline" title="Add or change the birth day" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
     </View>
     <Copy kind="heading">What the papers say</Copy>
     <HospitalFields form={form} unit={unit} onChange={(change) => setForm((current) => ({ ...current, ...change }))} />

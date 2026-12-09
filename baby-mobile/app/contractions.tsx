@@ -11,7 +11,7 @@ import { careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
 import { friendlyTime } from "@/lib/care-format";
 import { pregnancyProgress, profileToday, timingChild } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
-import { Button, Card, Copy, Field, Grouped, Notice, PressTarget, Screen, Section, fonts, radii, tap, useColors, useToast } from "@/components/ui";
+import { Button, Card, Copy, Field, Grouped, Notice, PressTarget, QuietRow, Screen, Section, fonts, radii, tap, useColors, useToast } from "@/components/ui";
 import { useSecondClock } from "@/components/feed-timer";
 import { useMinuteClock } from "@/components/care-glance";
 import { LaborCard, useLaborFamily } from "../components/labor-card";
@@ -26,6 +26,9 @@ import { CallContact, PinnedCall } from "@/components/call-contact";
 import { MedicalSource } from "@/components/medical-source";
 import { SyncStatus } from "@/components/sync-status";
 import { HelpButton } from "@/components/tab-stack";
+import { BirthDaySteps } from "@/components/birth-day";
+import { canChangeBaby } from "../lib/spaces";
+import { birthDayDue } from "../lib/birth-day";
 
 /** Contractions read for this screen: a whole long labor, with room to spare. */
 const loadLimit = 500;
@@ -163,6 +166,11 @@ export default function Contractions() {
       {/* The quiet line, under this session's numbers, with its room kept: a Start or Stop's "syncing" never moves them, or the timer. */}
       <SyncStatus only="line" reserve />
     </View>
+    {/* From 37 weeks: when they left and checked in, one tap each, under this session so the timer never moves for it. */}
+    {!!child && unborn && birthDayDue(child, week) && canChangeBaby(b.state.bootstrap, child) && <Section title="Birth day">
+      <BirthDaySteps child={child} onEdit={(row) => router.push({ pathname: "/birth-day", params: { child: child.id, edit: row.id } })} />
+      <QuietRow title="Add another moment" detail="Water broke, epidural, and more" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
+    </Section>}
     <DoctorNote childId={childId} voice={family.voice} child={child} week={week} />
     <CallSheetCard sheet={sheet} calls={calls} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}

@@ -223,6 +223,21 @@ describe("Today while expecting, with each form in a sheet (UI-07)", () => {
     expect(scope.push).toHaveBeenCalledTimes(2);
   });
 
+  it("from 37 weeks, offers the birth day under Baby's here?, with the latest step she logged (Kami, Dec 9)", async () => {
+    const birthDay = () => all("Row").find((n) => n.props.title === "Birth day");
+    setup([expecting]);
+    await show(false);
+    expect(birthDay()).toBeUndefined();
+    const b = setup([{ ...expecting, due_date: "2026-12-20" }]);
+    b.state = { ...b.state, records: [{ id: "left", kind: "journal", title: "Left for the hospital", body: "", child_id: "due", occurred_at: "2026-12-06T01:30:00Z",
+      data: { birth_step: "left_home" }, revision: 1, created_at: "", updated_at: "" }] };
+    await show(false);
+    expect(birthDay()!.props.detail).toBe("Left for the hospital · 11:30 AM");
+    const text = page();
+    expect(text.indexOf("Baby’s here?")).toBeLessThan(text.indexOf("Birth day"));
+    await act(async () => birthDay()!.props.onPress());
+    expect(scope.push).toHaveBeenCalledWith({ pathname: "/birth-day", params: { child: "due" } });
+  });
   it("still opens kicks and contractions on their own screens", async () => {
     setup([expecting]);
     await show(false);

@@ -1,0 +1,99 @@
+import { useRef } from "react";
+import { View } from "react-native";
+import * as Crypto from "expo-crypto";
+import { router } from "expo-router";
+import { useBaby } from "@/lib/context";
+import { messageFor, type BabyRecord, type Child } from "../lib/models";
+import { amendCare, removeCare, undoSaved } from "../lib/quick-care";
+import { undoShown } from "../lib/running-feed";
+import { friendlyTime } from "../lib/care-format";
+import { clockIn, keyDate, recordDay } from "../lib/tracker";
+import { birthDayLines, birthSteps, bornAt, bornMeasures, fixedSteps, laborSuggestion, stepWrite, type BirthStep } from "../lib/birth-day";
+import { DateField } from "./date-field";
+import { useMinuteClock } from "./care-glance";
+import { Button, Card, Copy, Grouped, Row, tap, useToast } from "./ui";
+
+/** One tap logs a step at this minute, with Undo. Kept on this phone first, so it saves with no signal in the delivery room. */
+export function useBirthDayLog(child: Child | null) {
+  const b = useBaby(), toast = useToast(), writing = useRef(false), timeZone = b.state.bootstrap!.profile.timezone;
+  return async (step: BirthStep, title: string, at = new Date()) => {
+    if (!child || writing.current || !title.trim()) return false;
+    writing.current = true;
+    try {
+      const record = stepWrite(child, step, at, title);
+      // In the baby's space, not her own journal's: a family's reaches the other parent.
+      await b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: [], ...(record.space_id ? { space_id: record.space_id } : {}) });
+      const undo = undoSaved(b, record);
+      tap("success");
+      toast(`${record.title} · ${clockIn(at, timeZone)}`, { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } });
+      return true;
+    } catch (e) { toast(messageFor(e)); return false; }
+    finally { writing.current = false; }
+  };
+}
+
+/**
+ * Left, checked in, labor and the birth: one big row each, the same height logged or not, so a tap only changes its own
+ * words. A logged one opens its time to fix (`onEdit`). The birth is the baby's own, added on the birth screen.
+ */
+export function BirthDaySteps({ child, onEdit }: { child: Child; onEdit: (row: BabyRecord) => void }) {
+  const b = useBaby(), now = useMinuteClock(), log = useBirthDayLog(child), timeZone = b.state.bootstrap!.profile.timezone,
+    steps = birthSteps(b.records, child.id), born = bornAt(child, timeZone),
+    labor = steps.some((row) => row.data.birth_step === "labor"), suggestion = labor ? null : laborSuggestion(b.records, child.id, now);
+  return <View style={{ gap: 8 }}>
+    <Grouped>
+      {fixedSteps.map(({ step, title, icon }) => {
+        const row = steps.find((one) => one.data.birth_step === step);
+        return <Row key={step} title={title} icon={row ? "checkmark-circle" : icon} numericDetail detailLines={1}
+          detail={row ? `${friendlyTime(row.occurred_at, now, timeZone)} · Tap to change` : "Tap when it happens"}
+          onPress={() => row ? onEdit(row) : void log(step, title)} />;
+      })}
+      <Row title="Baby is here" icon={child.birth_date ? "checkmark-circle" : "heart-outline"} numericDetail detailLines={1}
+        detail={child.birth_date ? `Born ${born ? friendlyTime(born.toISOString(), now, timeZone) : dayWords(child.birth_date)}` : "Add the day and time"}
+        onPress={() => router.push({ pathname: child.birth_date ? "/birth-record" : "/birth", params: { id: child.id } })} />
+    </Grouped>
+    {/* Under the rows, so it going once labor is logged moves nothing she's reaching for. */}
+    {!!suggestion && <Button secondary title={`Labor started ${clockIn(new Date(suggestion), timeZone)}`} accessibilityLabel={`Log labor started at ${clockIn(new Date(suggestion), timeZone)}, your first timed contraction`}
+      onPress={() => void log("labor", "Labor started", new Date(suggestion))} />}
+    {!!suggestion && <Copy kind="small" tone="muted">From the first contraction you timed.</Copy>}
+  </View>;
+}
+
+/** A logged step's time, to fix with the minute buttons or the picker, or to delete with Undo. */
+export function StepEditor({ row, onDone }: { row: BabyRecord; onDone: () => void }) {
+  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone;
+  async function remove() {
+    const undo = await removeCare(b, row, undoShown(false), row.title);
+    if (!undo) return toast("That couldn’t be deleted. Try again.");
+    onDone();
+    toast("Deleted.", { label: "Undo", onPress: () => void undo().catch((e) => toast(messageFor(e))) });
+  }
+  return <Card>
+    <Copy kind="label">{row.title}</Copy>
+    <DateField label="When" value={row.occurred_at} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ latest: new Date() })}
+      onChange={(iso) => void amendCare(b, row.id, () => ({ occurred_at: iso })).catch((e) => toast(messageFor(e)))} />
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      <Button title="Done" onPress={onDone} />
+      <Button secondary icon="trash-outline" title="Delete" onPress={() => void remove()} />
+    </View>
+  </Card>;
+}
+
+const dayWords = (day: string) => keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+/** "Dec 9, 10:30 PM": a memory's time, not one relative to today. */
+const whenWords = (iso: string, timeZone: string) => `${dayWords(recordDay(iso, timeZone))}, ${clockIn(new Date(iso), timeZone)}`;
+
+/** The birth day in order, for the birth record: each step, the birth with what the hospital measured, and how long it all took. */
+export function BirthTimeline({ child }: { child: Child }) {
+  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, steps = birthSteps(b.records, child.id), born = bornAt(child, timeZone),
+    measures = bornMeasures(b.records, child, timeZone), name = child.name.trim() || "Your baby",
+    birth = child.birth_date ? [{ id: "born", at: born?.toISOString() ?? null, title: [`${name} was born`, measures].filter(Boolean).join(" · ") }] : [],
+    // A birth with no time known goes last: everything else that day was before it.
+    entries = [...steps.map((row) => ({ id: row.id, at: row.occurred_at as string | null, title: row.title })), ...birth]
+      .sort((one, two) => (one.at ?? "￿").localeCompare(two.at ?? "￿"));
+  if (!entries.length) return <Copy kind="small" tone="muted">When you left, checked in and labor started, as you log them.</Copy>;
+  return <View style={{ gap: 6 }}>
+    {entries.map((entry) => <Copy key={entry.id} numeric>{`${entry.at ? whenWords(entry.at, timeZone) : dayWords(child.birth_date!)} · ${entry.title}`}</Copy>)}
+    {birthDayLines(steps, born, child.name).map((line) => <Copy key={line} kind="label">{line}</Copy>)}
+  </View>;
+}

@@ -671,11 +671,15 @@ class JournalData(DomainModel):
     provenance: Literal["caregiver_observation", "clinician_instruction"] = "caregiver_observation"
     # A question for a visit, or a note after it. Checked against the owner's events on save.
     event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    # A step of the birth day, timed as it happens ("Left for the hospital"). The title says it; "other" is her own.
+    birth_step: Literal["left_home", "checked_in", "labor", "other"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def moment_apart(self):
         if self.moment and self.concern:
             raise ValueError("A moment can't also be a health concern")
+        if self.birth_step and (self.moment or self.concern):
+            raise ValueError("A birth-day step is its own entry")
         if self.caregivers and not self.moment:
             raise ValueError("Only a moment can be shown to caregivers")
         return self
