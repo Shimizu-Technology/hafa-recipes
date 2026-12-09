@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type Child, type DeviceState } from "./models";
 import { withPendingBirths, withoutBirth } from "./outbox";
 
-const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, keep: vi.fn(async (): Promise<void> => undefined) }));
-vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
+const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, keep: vi.fn(async (): Promise<void> => undefined),
+  alert: vi.fn(), remove: vi.fn(async () => true) }));
+vi.mock("react-native", () => ({ View: "View", Alert: { alert: m.alert }, useWindowDimensions: () => ({ fontScale: 1 }) }));
+vi.mock("../components/record-menu", () => ({ deleteWithUndo: m.remove }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}` }));
 vi.mock("expo-router", () => ({ router: { back: m.back, push: m.push }, useLocalSearchParams: () => m.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
@@ -14,8 +16,10 @@ vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 vi.mock("@/components/birth-day", () => ({ BirthTimeline: "BirthTimeline" }));
 vi.mock("@/lib/use-events", () => ({ keepEvents: m.keep }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
 import BirthRecord from "../app/birth-record";
+import { birthSyncId, goingHomeWrite, hepBWrite } from "./birth-sync";
+import { optimisticRecord } from "./models";
 
 const born = { id: "c", name: "Mia", birth_date: "2026-12-08", revision: 4, space_id: "fam",
   details: { weight_at_birth_g: 3402, hospital: { place: "Guam Memorial", apgar_1: 8 } } } as unknown as Child;
@@ -29,7 +33,7 @@ describe("the birth record (#986)", () => {
     m.baby = { owner: "kami", records: [], get state() { return state; }, sync: vi.fn(),
       commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { state = change(state); }) };
   }
-  beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.keep.mockReset(); m.keep.mockResolvedValue(undefined); m.toast.mockClear(); m.back.mockClear(); m.params = { id: "c" }; setup(); });
+  beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.alert.mockReset(); m.remove.mockClear(); m.keep.mockReset(); m.keep.mockResolvedValue(undefined); m.toast.mockClear(); m.back.mockClear(); m.params = { id: "c" }; setup(); });
   afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
   const mount = async () => { await act(async () => { renderer = create(<BirthRecord />); }); };
   const save = () => act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
@@ -159,6 +163,77 @@ describe("the birth record (#986)", () => {
     expect(all("BirthTimeline")[0].props.child).toMatchObject({ id: "c" });
     await act(async () => { all("Button").find((node) => node.props.title === "Add or change the birth day")!.props.onPress(); });
     expect(m.push).toHaveBeenCalledWith({ pathname: "/birth-day", params: { child: "c" } });
+  });
+  describe("feeds Shots and the Growth chart (D4)", () => {
+    const part = (prop: "hepBRow" | "weightNote") => { let drawn!: ReactTestRenderer; act(() => { drawn = create(all("HospitalFields")[0].props[prop]); }); return drawn.root; },
+      hepLine = () => part("hepBRow").findByType("Choice" as never).props.detail,
+      note = () => part("weightNote").findAllByType("Copy" as never)[0].props.children,
+      queued = () => m.baby.state.outbox.map((change: any) => change.type === "save" ? change.record : change.type);
+    it("ticking Hep B puts the shot in Shots in the same write as the record, and the row then opens it", async () => {
+      await mount();
+      expect(hepLine()).toBe("Tick it to add it to Shots");
+      { const tick = part("hepBRow").findByType("Choice" as never).props; await act(async () => { tick.onPress(); }); }
+      expect(hepLine()).toBe("Goes in Shots when you save");
+      await save();
+      expect(queued()).toEqual(["child_birth", hepBWrite(born, "2026-12-08")]);
+      setup("parent", { ...born, details: { hospital: { hep_b: true } } } as unknown as Child);
+      m.baby.records = [optimisticRecord(hepBWrite(born, "2026-12-08"))];
+      await mount();
+      expect(hepLine()).toBe("In Shots");
+      { const open = part("hepBRow").findByType("Button" as never).props; await act(async () => { open.onPress(); }); }
+      expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: birthSyncId("c", "hep_b") } });
+    });
+    it("unticking Hep B asks whether to take it off Shots, and only Take it off deletes it, with Undo", async () => {
+      setup("parent", { ...born, details: { hospital: { hep_b: true } } } as unknown as Child);
+      const shot = optimisticRecord(hepBWrite(born, "2026-12-08"));
+      m.baby.records = [shot];
+      await mount();
+      { const tick = part("hepBRow").findByType("Choice" as never).props; await act(async () => { tick.onPress(); }); }
+      const [title, , buttons] = m.alert.mock.calls[0];
+      expect(title).toBe("Also take it off Shots?");
+      expect(buttons.map((one: any) => one.text)).toEqual(["Keep in Shots", "Take it off"]);
+      await act(async () => { buttons[1].onPress(); });
+      expect(hepLine()).toBe("Comes off Shots when you save");
+      await save();
+      expect(m.remove).toHaveBeenCalledWith(m.baby, m.toast, [shot], "Hep B shot");
+      expect(m.baby.state.outbox[0].details).toEqual({ hospital: { hep_b: null } });
+    });
+    it("keeping it in Shots deletes nothing", async () => {
+      setup("parent", { ...born, details: { hospital: { hep_b: true } } } as unknown as Child);
+      m.baby.records = [optimisticRecord(hepBWrite(born, "2026-12-08"))];
+      await mount();
+      { const tick = part("hepBRow").findByType("Choice" as never).props; await act(async () => { tick.onPress(); }); }
+      await act(async () => { m.alert.mock.calls[0][2][0].onPress(); });
+      await save();
+      expect(m.remove).not.toHaveBeenCalled();
+      expect(m.toast).toHaveBeenCalledWith("Birth record saved.");
+    });
+    it("puts the going-home weight on the Growth chart only with its day, and says so under the weight", async () => {
+      await mount();
+      expect(note()).toBe("");
+      await act(async () => { all("HospitalFields")[0].props.onChange({ lb: "7", oz: "1", grams: null }); });
+      expect(note()).toBe("Add the day you went home to put this on the Growth chart");
+      await act(async () => { all("HospitalFields")[0].props.onChange({ home: "2026-12-10" }); });
+      expect(note()).toBe("Also on the Growth chart");
+      await save();
+      expect(queued()).toEqual(["child_birth", goingHomeWrite(born, { discharge_weight_g: 3203, discharge_date: "2026-12-10" })]);
+    });
+    it("a changed going-home weight edits its entry, and one left after the details were cleared can be removed", async () => {
+      const entry = { ...optimisticRecord(goingHomeWrite(born, { discharge_weight_g: 3200, discharge_date: "2026-12-10" })), revision: 2 };
+      setup("parent", { ...born, details: { hospital: { discharge_weight_g: 3200, discharge_date: "2026-12-10" } } } as unknown as Child);
+      m.baby.state.birthSynced = { [entry.id]: { id: entry.id, applied: "3200@2026-12-10" } };
+      m.baby.state.records = m.baby.records = [entry];
+      await mount();
+      await act(async () => { all("HospitalFields")[0].props.onChange({ lb: "7", oz: "4", grams: null }); });
+      await save();
+      expect(queued()[1]).toMatchObject({ id: entry.id, revision: 2, data: { weight: 3.289, weight_unit: "kg" } });
+      setup("parent", { ...born, details: { hospital: { place: "GMH" } } } as unknown as Child);
+      m.baby.records = [entry];
+      await mount();
+      expect(note()).toBe("Still on the Growth chart");
+      { const remove = part("weightNote").findByType("Button" as never).props; await act(async () => { remove.onPress(); }); }
+      expect(m.remove).toHaveBeenCalledWith(m.baby, m.toast, [entry], "Going-home weight");
+    });
   });
   it("needs the birth first", async () => {
     setup("parent", { ...born, birth_date: null } as Child);

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { View, useWindowDimensions } from "react-native";
 import type { BirthMeasures, HospitalForm } from "../lib/birth";
 import { DateField } from "./date-field";
@@ -7,9 +8,11 @@ const bloodTypes = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
 
 /**
  * What's on the hospital papers, all optional, for the birth screen's "Add more" and the birth record. Tapping a chosen
- * answer again clears it. The going-home weight is in the screen's units.
+ * answer again clears it. The going-home weight is in the screen's units. The Birth record passes `hepBRow` in place of
+ * the Hep B tick and `weightNote` under the weight; the birth screen passes neither, so it draws as it always has.
  */
-export function HospitalFields({ form, unit, onChange }: { form: HospitalForm; unit: BirthMeasures["unit"]; onChange: (change: Partial<HospitalForm>) => void }) {
+export function HospitalFields({ form, unit, onChange, hepBRow, weightNote }: { form: HospitalForm; unit: BirthMeasures["unit"]; onChange: (change: Partial<HospitalForm>) => void;
+  hepBRow?: ReactNode; weightNote?: ReactNode }) {
   const { fontScale } = useWindowDimensions(),
     pair = { flexDirection: fontScale >= 1.3 ? "column" as const : "row" as const, gap: 12 }, half = { flex: 1, flexBasis: "auto" as const },
     toggle = <K extends "delivery" | "blood" | "hearing">(key: K, value: string) => onChange({ [key]: form[key] === value ? "" : value } as Partial<HospitalForm>);
@@ -33,7 +36,7 @@ export function HospitalFields({ form, unit, onChange }: { form: HospitalForm; u
       <Copy kind="small">Done before going home</Copy>
       <Choice label="Newborn screening" detail="The heel-prick blood test" selected={form.screening} onPress={() => onChange({ screening: !form.screening })} />
       <Choice label="Vitamin K" selected={form.vitaminK} onPress={() => onChange({ vitaminK: !form.vitaminK })} />
-      <Choice label="Hep B shot" selected={form.hepB} onPress={() => onChange({ hepB: !form.hepB })} />
+      {hepBRow ?? <Choice label="Hep B shot" selected={form.hepB} onPress={() => onChange({ hepB: !form.hepB })} />}
     </View>
     <View style={{ gap: 8 }}>
       <Copy kind="small">Hearing test</Copy>
@@ -44,6 +47,7 @@ export function HospitalFields({ form, unit, onChange }: { form: HospitalForm; u
       <View style={half}><Field label="Going-home weight, lb" value={form.lb} onChange={(lb) => onChange({ lb, grams: null })} numeric maxLength={2} /></View>
       <View style={half}><Field label="and oz" value={form.oz} onChange={(oz) => onChange({ oz, grams: null })} numeric maxLength={4} /></View>
     </View> : <Field label="Going-home weight, kg" value={form.kg} onChange={(kg) => onChange({ kg, grams: null })} numeric maxLength={5} />}
+    {weightNote}
     <DateField label="Day you went home" value={form.home} dateOnly optional maximumDate={new Date()} onChange={(home) => onChange({ home })} />
     {!!form.home && <Button variant="ghost" title="Remove the day" onPress={() => onChange({ home: null })} />}
     <Field label="Notes from the papers" value={form.notes} onChange={(notes) => onChange({ notes })} multiline maxLength={2000} />

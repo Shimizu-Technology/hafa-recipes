@@ -823,6 +823,12 @@ export interface DeviceState {
   outbox: Mutation[];
   /** Recent changes that have left the outbox, for an editor opened before they did. */
   settled?: Record<string, SettledChange>;
+  /**
+   * The Birth record's Hep B shot and going-home weight this phone has made or found, by fixed id (`lib/birth-sync.ts`):
+   * the row standing for it (a fresh one if she deleted it and changed the weight) and the details last applied to it.
+   * Kept so a row she deleted is never made again from the same details.
+   */
+  birthSynced?: Record<string, { id: string; applied?: string }>;
   drafts: Record<string, EditorDraft>;
   heldDrafts?: HeldDraft[];
   /** By child id, or `new` for a profile not saved yet. Not in `drafts`: those are all records. */

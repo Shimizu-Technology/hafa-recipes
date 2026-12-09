@@ -17,6 +17,7 @@ import { NotificationResponseHandler } from "@/components/notification-response-
 import { LaborAlertWatcher } from "@/components/labor-alert-watcher";
 import { NewsRunner } from "../components/news-runner";
 import { HeldDeletes } from "../components/record-menu";
+import { BirthSyncRunner } from "@/components/birth-sync-runner";
 import { ShareSessionGuard } from "@/lib/use-share-session";
 import { StockShareBoundary } from "@/components/stock-share-boundary";
 import { ShareCapture } from "@/components/share-capture";
@@ -103,6 +104,7 @@ function Routes() {
           <NewsRunner />
           <LaborAlertWatcher />
           <HeldDeletes />
+          <BirthSyncRunner />
         </AccountGate>
       </BabyProvider>
     </SignupGate>
