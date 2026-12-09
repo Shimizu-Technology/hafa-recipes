@@ -1,5 +1,5 @@
 import React from "react";
-import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
+import TestRenderer, { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type EditorDraft } from "./models";
 import { stampedDraft } from "./spaces";
@@ -48,7 +48,7 @@ vi.mock("../components/log-fields", () => ({ LogFields: "LogFields" }));
 vi.mock("../lib/use-open-journal", () => ({ useOpenJournal: () => vi.fn() }));
 const ui = vi.hoisted(() => ({
   Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", FilterChips: "FilterChips", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget",
-  Screen: "Screen", Section: "Section", TopBar: ({ trailing }: { trailing: unknown }) => trailing, fonts: {}, radii: {}, space: { header: 16 }, sectionHeadingLimit: 2.2, typeScale: { title1: {}, caption: {} },
+  Screen: "Screen", Section: "Section", TopBar: ({ trailing }: { trailing: unknown }) => trailing, fonts: {}, radii: {}, space: { header: 16 }, sectionHeadingLimit: 2.2, typeScale: { title1: {}, title2: {}, body: {}, caption: {} }, tap: vi.fn(),
   useColors: () => ({ accentText: "clay", muted: "muted", text: "text", background: "ground", soft: "soft", border: "line", action: "cocoa", onAction: "sand", scrim: "scrim" }),
   useToast: () => scope.toast,
 }));
@@ -57,6 +57,8 @@ vi.mock("../components/ui", () => ui);
 vi.mock("./ui", () => ui);
 import Edit from "../app/edit";
 import { doctorNote, doctorNoteTitle } from "./contractions";
+import { expectNothingAboveMoves } from "./expect-ui07";
+import { stripHeight } from "../components/journal-composer";
 
 let renderer: ReactTestRenderer | undefined;
 const entry = (over: Partial<BabyRecord> = {}): BabyRecord => ({ id: "old", kind: "journal", title: "First day felt good", body: "First day felt good", child_id: null,
@@ -1220,5 +1222,223 @@ describe("#989 round 2: what the page shows is what Save sends", () => {
     await pickBaby("a");
     expect(shown()).toBe("Just me");
     expect((await saveNow()).space_id).toBe("me");
+  });
+});
+
+describe("D1: one Photo editor and one Note editor", () => {
+  const mia = { id: "mia", name: "Mia", revision: 1, space_id: "fam", birth_date: "2026-12-01" } as never,
+    bump = { id: "bump", name: "Bump", revision: 1, space_id: "fam", birth_date: null, due_date: "2027-03-01" } as never;
+  /** A family, with drafts kept the way the app keeps them: placed from what the phone holds when each is written. */
+  function family(babies: never[], role = "parent") {
+    const account = setup([], {}, babies), store = account.saveDraft.getMockImplementation();
+    account.saveDraft.mockImplementation((key: string, draft: EditorDraft | null) => store(key, draft && stampedDraft(account.state, account.state.drafts[key], draft)));
+    account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+      { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role, generation: 3 }] };
+    account.latest = () => account.state;
+    return account;
+  }
+  const settle = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); vi.advanceTimersByTime(500); await scope.account.drain(); });
+  const picks = (...ids: string[]) => {
+    scope.pickPhotos.mockResolvedValueOnce({ canceled: false, assets: ids.map((id) => ({ uri: `file:///${id}.jpg`, fileName: `${id}.jpg`, mimeType: "image/jpeg", fileSize: 1024 })) });
+    for (const id of ids) files.preserveFile.mockResolvedValueOnce({ id, uri: `file:///kept/${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg", size: 1024 });
+  };
+  const toggle = (label: string) => act(async () => control(label).props.onPress());
+  const isOn = (label: string) => control(label)?.props.accessibilityState.checked;
+  const about = () => renderer!.root.findAll((node) => String(node.type) === "FilterChips" && node.props.label === "About")[0];
+  const lines = () => renderer!.root.findAll((node) => node.props.testID === "entry-row").flatMap((row) => row.findAll((node) => String(node.type) === "Copy").map((node) => node.props.children));
+  const fixed = (node: { props: { testID?: string } }) => node.props.testID === "entry-row" || node.props.testID === "photo-strip";
+  const saveAs = async (label: string) => {
+    await act(async () => control(label).props.onPress());
+    await act(async () => { await scope.account.drain(); });
+    return scope.account.state.outbox.at(-1);
+  };
+  const photoMode = (over: Record<string, string> = {}) => { scope.params = { kind: "journal", mode: "photo", child: "mia", ...over }; };
+
+  it("Photo: her library opens for up to 10 photos and nothing else, and they sit in a fixed strip with Add photos", async () => {
+    const account = family([mia]);
+    photoMode();
+    picks("a", "b", "c");
+    await open();
+    await settle();
+    expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: 10 });
+    const strip = renderer!.root.findAll((node) => node.props.testID === "photo-strip" && String(node.type) === "ScrollView")[0];
+    expect(strip.props.horizontal).toBe(true);
+    expect(strip.props.style.height).toBe(stripHeight);
+    expect(strip.findAll((node) => String(node.type) === "ExpoImage")).toHaveLength(3);
+    expect(strip.findAll((node) => node.props.accessibilityLabel === "Add photos").length).toBeGreaterThan(0);
+    expect(account.state.drafts["new:photo-mode"].files).toHaveLength(3);
+    // One line to write, no page, and the rows in order, each off but Show on Today.
+    expect(renderer!.root.findAll((node) => String(node.type) === "TextInput").map((node) => node.props.accessibilityLabel)).toEqual(["What happened"]);
+    expect(input("What happened").props.autoFocus).toBe(false);
+    expect(renderer!.root.findAll((node) => node.props.accessibilityRole === "switch").map((node) => [node.props.accessibilityLabel, node.props.accessibilityState.checked]))
+      .toEqual([["First", false], ["Also show to caregivers", false], ["Show on Today", true]]);
+    expect(about().props.value).toBe("mia");
+    expect(shown()).toBe("Shared");
+    expect(control("Save photo")).toBeDefined();
+    // More from the dock: photos or the camera, never a file.
+    await act(async () => control("Add a photo or file. 3 added.").props.onPress());
+    expect(scope.sheet.mock.calls[0][0].options).toEqual(["Cancel", "Photo library", "Take a photo"]);
+    // The next pick asks for only as many as are left.
+    picks("d");
+    await act(async () => { await control("Add photos").props.onPress(); });
+    expect(scope.pickPhotos.mock.calls[1][0]).toMatchObject({ mediaTypes: ["images"], selectionLimit: 7 });
+  });
+  it("Photo: closing her library leaves the editor with its Add photos tile, and no blank draft", async () => {
+    family([mia]);
+    photoMode();
+    scope.pickPhotos.mockResolvedValueOnce({ canceled: true, assets: [] });
+    await open();
+    await settle();
+    expect(control("Add photos")).toBeDefined();
+    expect(scope.account.state.drafts["new:photo-mode"]).toBeUndefined();
+  });
+  it("Photo: Just me plus First saves a first to the baby's family space, every photo with it, and puts them on Today", async () => {
+    const account = family([mia]);
+    photoMode();
+    picks("a", "b");
+    await open();
+    await settle();
+    await share("just_me");
+    await settle();
+    expect(account.state.drafts["new:photo-mode"]).toMatchObject({ space_id: "me", shared: false });
+    await toggle("First");
+    await type("What happened", "First smile");
+    await settle();
+    // Flipping First kept the draft where it was, photos and all, so no upload was let go.
+    expect(account.state.drafts["new:photo-mode"]).toMatchObject({ kind: "journal", first: true, files: [{ id: "a" }, { id: "b" }] });
+    expect(lines()).toContain("Shared with family, like all of Mia’s firsts");
+    const saved = await saveAs("Save photo");
+    expect(saved).toMatchObject({ space_id: "fam", generation: 3, files: [{ id: "a" }, { id: "b" }], record: { kind: "milestone", title: "First smile", child_id: "mia" } });
+    expect(saved.record.data).not.toHaveProperty("moment");
+    expect(saved.record.data.milestone_id).toBeUndefined();
+    expect("first" in saved.record || "on_today" in saved.record).toBe(false);
+    expect(account.state.todayPending).toEqual([{ record: saved.record.id, child: "mia" }]);
+    expect(scope.toast).toHaveBeenLastCalledWith("Saved · on Today", expect.objectContaining({ label: "Undo" }));
+    expect(scope.back).toHaveBeenCalled();
+    expect(scope.dismiss).not.toHaveBeenCalled();
+  });
+  it("Photo: a first with no name asks what it was beside Save, and saves nothing", async () => {
+    const account = family([mia]);
+    photoMode();
+    picks("a");
+    await open();
+    await settle();
+    await toggle("First");
+    await act(async () => control("Save photo").props.onPress());
+    expect(account.state.outbox).toHaveLength(0);
+    expect(renderer!.root.findAll((node) => String(node.type) === "Notice").map((node) => node.props.children)).toContain("What was the first?");
+  });
+  it("Photo: First is a line while expecting and on Me, and choosing Me takes it off without moving the rows under it (UI-07)", async () => {
+    family([mia, bump]);
+    photoMode({ child: "bump" });
+    scope.pickPhotos.mockResolvedValueOnce({ canceled: true, assets: [] });
+    await open();
+    await settle();
+    // A bump photo is the baby's too.
+    expect(about().props.value).toBe("bump");
+    expect(control("First")).toBeUndefined();
+    expect(lines()).toContain("Firsts start once Bump is here");
+    await act(async () => about().props.onChange("mia"));
+    await toggle("First");
+    expect(isOn("First")).toBe(true);
+    // The sharing row's own room: About, then First, then it.
+    const sharingRow = (root: ReactTestInstance) => root.findAll((node) => node.props.testID === "entry-row" && String(node.type) === "View")[2];
+    await expectNothingAboveMoves(renderer!, sharingRow, () => about().props.onChange(""), { fixed });
+    expect(about().props.value).toBe("");
+    expect(control("First")).toBeUndefined();
+    expect(lines()).toContain("Only a baby’s photos go on Today");
+    await expectNothingAboveMoves(renderer!, sharingRow, () => about().props.onChange("mia"), { fixed });
+    expect(isOn("First")).toBe(false);
+  });
+  it("Photo: First on and off, and photos arriving, never move anything above what she taps (UI-07)", async () => {
+    family([mia]);
+    photoMode();
+    scope.pickPhotos.mockResolvedValueOnce({ canceled: true, assets: [] });
+    await open();
+    await settle();
+    const today = (root: ReactTestInstance) => root.findAll((node) => node.props.accessibilityLabel === "Show on Today" && node.props.accessibilityRole === "switch")[0];
+    await expectNothingAboveMoves(renderer!, today, () => control("First").props.onPress(), { fixed });
+    expect(shown()).toBeUndefined();
+    await expectNothingAboveMoves(renderer!, today, () => control("First").props.onPress(), { fixed });
+    expect(shown()).toBe("Shared");
+    picks("a", "b");
+    await expectNothingAboveMoves(renderer!, (root) => root.findAll((node) => String(node.type) === "TextInput")[0], async () => {
+      await control("Add photos").props.onPress();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    }, { fixed });
+    expect(renderer!.root.findAll((node) => String(node.type) === "ExpoImage")).toHaveLength(2);
+  });
+  it("Photo: a caregiver's own photo is theirs alone, and their first goes to the family with their photos", async () => {
+    for (const first of [false, true]) {
+      const account = family([mia], "caregiver");
+      photoMode();
+      picks("own");
+      await open();
+      await settle();
+      expect(sharingChips()).toBeUndefined();
+      expect(control("Also show to caregivers")).toBeUndefined();
+      if (first) { await toggle("First"); await type("What happened", "First laugh"); }
+      expect(lines()).toContain(first ? "Shared with family, like all of Mia’s firsts" : "Only you can see this");
+      const saved = await saveAs("Save photo");
+      expect(saved).toMatchObject(first ? { space_id: "fam", record: { kind: "milestone", title: "First laugh" }, files: [{ id: "own" }] }
+        : { space_id: "me", record: { kind: "journal", data: { moment: true } }, files: [{ id: "own" }] });
+      await act(async () => renderer?.unmount());
+      renderer = undefined;
+    }
+  });
+  it("Photo: with Show on Today off it saves without Today, and Undo takes it back", async () => {
+    const account = family([mia]);
+    photoMode();
+    picks("a");
+    await open();
+    await settle();
+    await toggle("Show on Today");
+    expect(isOn("Show on Today")).toBe(false);
+    const saved = await saveAs("Save photo");
+    expect(saved.record).toMatchObject({ kind: "journal", data: { moment: true } });
+    expect(account.state.todayPending).toBeUndefined();
+    const [message, action] = scope.toast.mock.calls.at(-1)!;
+    expect(message).toBe("Saved");
+    await act(async () => { await action.onPress(); });
+    expect(account.state.outbox.some((m: { type: string }) => m.type === "delete") || !account.state.outbox.some((m: { record?: { id: string } }) => m.record?.id === saved.record.id)).toBe(true);
+  });
+  it("Note: about Me while expecting, Worried makes it a concern without moving anything, and Save goes back with See in Journal", async () => {
+    const account = family([bump]);
+    scope.params = { kind: "journal", mode: "note" };
+    await open();
+    expect(about().props.value).toBe("");
+    expect(about().props.options.map((option: { label: string }) => option.label)).toEqual(["Bump", "Me"]);
+    expect(isOn("Worried about this")).toBe(false);
+    expect(shown()).toBe("Shared");
+    const writing = (root: ReactTestInstance) => root.findAll((node) => String(node.type) === "TextInput")[1];
+    await expectNothingAboveMoves(renderer!, writing, () => control("Worried about this").props.onPress(), { fixed });
+    expect(input("What you noticed").props.placeholder).toBe("What did you notice?");
+    await type("Your entry", "Headache since this morning");
+    const saved = await saveAs("Save note");
+    expect(saved).toMatchObject({ space_id: "fam", record: { kind: "journal", child_id: null, data: { concern: true } } });
+    expect(scope.toast).toHaveBeenLastCalledWith("Saved", expect.objectContaining({ label: "See in Journal" }));
+    expect(scope.back).toHaveBeenCalled();
+    expect(account.state.drafts["new:note"]).toBeUndefined();
+  });
+  it.each(["photo", "note"])("%s: starts where her setting says, Just me when she's chosen that (#989)", async (mode) => {
+    const account = family([mia]);
+    account.state.bootstrap.profile = { ...account.state.bootstrap.profile, new_entries_shared: false };
+    scope.params = { kind: "journal", mode, child: "mia" };
+    scope.pickPhotos.mockResolvedValueOnce({ canceled: true, assets: [] });
+    await open();
+    await settle();
+    expect(shown()).toBe("Just me");
+  });
+  it("Note: about the baby once born, and a caregiver's note is theirs alone with Worried still offered", async () => {
+    family([mia], "caregiver");
+    scope.params = { kind: "journal", mode: "note" };
+    await open();
+    expect(about().props.value).toBe("mia");
+    expect(sharingChips()).toBeUndefined();
+    expect(lines()).toContain("Only you can see this");
+    await toggle("Worried about this");
+    await type("Your entry", "Rash on her arm");
+    const saved = await saveAs("Save note");
+    expect(saved).toMatchObject({ space_id: "me", record: { kind: "journal", child_id: "mia", data: { concern: true } } });
   });
 });

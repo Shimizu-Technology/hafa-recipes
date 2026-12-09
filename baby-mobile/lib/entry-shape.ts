@@ -1,0 +1,81 @@
+import type { Bootstrap, Child, DeviceState, EditorDraft } from "./models";
+import { milestoneInstant } from "./milestones";
+import { familySpaces, spaceForNew, stampedDraft } from "./spaces";
+import { recordDay } from "./tracker";
+
+/**
+ * The two ways to keep something (Batch D): a Photo (a moment, or a first when First is on) and a Note (a journal entry,
+ * a health concern when Worried is on). Both are the journal composer, and both keep `kind: "journal"` while she edits.
+ */
+export type EntryMode = "photo" | "note";
+/** As many photos as the Photo editor takes at once. */
+export const photoLimit = 10;
+/**
+ * Where a new entry's draft is kept. Flipping First never moves it, so no upload is let go (#977). Not `new:photo`: the
+ * old Journal photo door keeps its drafts there until D2 retires it.
+ */
+export const modeSlot = (mode: EntryMode, born = false) => (mode === "photo" ? (born ? "new:photo-mode:born" : "new:photo-mode") : "new:note");
+
+/** A baby who's here. A first comes after the birth, and a milestone needs its baby. */
+export const isBorn = (child?: Pick<Child, "birth_date"> | null) => !!child?.birth_date;
+const babyOf = (bootstrap: Pick<Bootstrap, "children"> | null | undefined, id?: string | null) => (id ? bootstrap?.children.find((child) => child.id === id) : undefined);
+
+/**
+ * Who a new entry is About. A photo is the baby's, born or on the way, since a bump photo is the baby's too; it's Me only
+ * with no baby at all. A note is about the baby once born, and about her while she's expecting.
+ */
+export function startingAbout(mode: EntryMode, children: readonly Pick<Child, "id" | "birth_date">[], wanted?: string | null) {
+  const baby = children.find((child) => child.id === wanted) ?? children.find(isBorn) ?? children[0];
+  return baby && (mode === "photo" || isBorn(baby)) ? baby.id : null;
+}
+
+/** First is offered only while About is a born baby. */
+export const firstOffered = (bootstrap: Pick<Bootstrap, "children"> | null | undefined, draft: Pick<EditorDraft, "child_id">) => isBorn(babyOf(bootstrap, draft.child_id));
+
+/** Why the First row is a line instead of a switch, or why Save can't send a first. Empty when First can be on. */
+export function noFirstReason(bootstrap: Pick<Bootstrap, "children"> | null | undefined, draft: Pick<EditorDraft, "child_id">) {
+  if (firstOffered(bootstrap, draft)) return "";
+  const about = babyOf(bootstrap, draft.child_id), born = bootstrap?.children.find(isBorn);
+  if (about) return `Firsts start once ${about.name.trim() || "your baby"} is here`;
+  return born ? `Firsts are ${born.name.trim() || "your baby"}’s. Choose them above.` : "Firsts start once your baby is here";
+}
+
+/** What Save says beside itself before sending a first. A milestone needs a name, and none is ever made up. */
+export function firstProblem(bootstrap: Pick<Bootstrap, "children"> | null | undefined, draft: Pick<EditorDraft, "first" | "child_id" | "title">) {
+  if (!draft.first) return "";
+  return noFirstReason(bootstrap, draft) || (draft.title.trim() ? "" : "What was the first?");
+}
+
+/**
+ * The kind and data Save sends. With First on, a new Photo is a first she names: a milestone with no CDC line, its words
+ * as the name, kept by its day as every first is, holding its photos and the caregiver choice. Anything else goes as it
+ * is. A saved entry never changes kind, since the API never does (`RecordPatch` has no `kind`).
+ */
+export function settleKind(draft: EditorDraft, timeZone?: string | null): EditorDraft {
+  const { first, ...rest } = draft;
+  if (!first || draft.kind !== "journal" || draft.existing) return rest;
+  const { attachment_ids, caregivers } = draft.data;
+  return { ...rest, kind: "milestone", title: draft.title.trim(), body: "", shared: undefined,
+    occurred_at: milestoneInstant(recordDay(draft.occurred_at, timeZone), timeZone).toISOString(),
+    data: { ...(attachment_ids ? { attachment_ids } : {}), ...(caregivers !== undefined ? { caregivers } : {}) } };
+}
+
+/**
+ * Where Save puts it. The held draft fences it first, as every save is, so one for a family she's left or a generation the
+ * phone no longer holds stops here. Only a kind that changed is placed afresh: with no held draft and no space, it goes
+ * where its kind goes (a first with its baby), not where the moment would have gone. Returns null when it can't be saved.
+ */
+export function placedAtSave(state: Pick<DeviceState, "bootstrap">, held: EditorDraft | undefined, draft: EditorDraft, timeZone?: string | null) {
+  const fenced = stampedDraft(state, held, draft);
+  if (!fenced) return null;
+  const settled = settleKind(fenced, timeZone);
+  if (settled.kind === draft.kind) return settled;
+  return stampedDraft(state, undefined, { ...settleKind(draft, timeZone), space_id: undefined, generation: undefined });
+}
+
+/** Who sees a first, said in the sharing row's place while First is on: care follows the baby. */
+export function firstsWhere(state: Pick<DeviceState, "bootstrap">, draft: Pick<EditorDraft, "child_id">) {
+  const name = babyOf(state.bootstrap, draft.child_id)?.name.trim() || "your baby",
+    family = familySpaces(state.bootstrap)[0]?.id, space = spaceForNew(state, { kind: "milestone", child_id: draft.child_id, data: {} });
+  return family && space === family ? `Shared with family, like all of ${name}’s firsts` : `Just me, like all of ${name}’s firsts`;
+}

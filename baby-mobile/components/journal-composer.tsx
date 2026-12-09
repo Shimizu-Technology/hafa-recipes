@@ -7,12 +7,13 @@ import { Stack } from "expo-router";
 import { friendlyTime } from "@/lib/care-format";
 import { useBaby } from "@/lib/context";
 import type { EditorDraft } from "@/lib/models";
+import { photoLimit, type EntryMode } from "../lib/entry-shape";
 import { tooLong } from "../lib/text-limits";
 import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
 import { DateField } from "./date-field";
 import { SavedThumb } from "./saved-thumb";
-import { Button, Copy, Icon, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, typeScale, useColors, type IconName } from "./ui";
+import { Button, Copy, Icon, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, tap, typeScale, useColors, type IconName } from "./ui";
 
 export type AttachKind = "photo" | "camera" | "document";
 const pageInk = { fontSize: 18, lineHeight: 27, fontFamily: fonts.regular };
@@ -20,6 +21,10 @@ const pageInk = { fontSize: 18, lineHeight: 27, fontFamily: fonts.regular };
 const titleTextLimit = 1.6;
 /** From this size the date's words don't fit beside Save, so it's a calendar that says them when tapped. */
 const dateWordsFit = 1.35;
+/** Each row above the writing is at least this tall, and a row that can't be used is a line of the same height (UI-07). */
+const rowHeight = 52;
+/** The Photo editor's strip: this tall from the first draw, so photos arriving never push the rows under it. */
+export const stripHeight = 116;
 
 /** The page before the draft has loaded. A header here would only be there for a moment and then go. */
 export function ComposerOpening() {
@@ -38,6 +43,21 @@ function Tile({ label, onRemove, children }: { label: string; onRemove: () => vo
     </PressTarget>
   </View>;
 }
+/** One row above the writing. Its room is the same whatever it holds, so swapping what's in it moves nothing under it. */
+export const Row = ({ children }: { children: React.ReactNode }) => <View testID="entry-row" style={{ minHeight: rowHeight, justifyContent: "center" }}>{children}</View>;
+/** A switch drawn by the app, so it looks the same on iOS 18 and 26. VoiceOver reads its name and whether it's on. */
+export function SwitchRow({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  const c = useColors();
+  return <Row><PressTarget accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: on }} onPress={() => { tap(); onPress(); }}
+    style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 12 }}>
+    <Text maxFontSizeMultiplier={titleTextLimit} style={{ ...typeScale.body, flex: 1, color: c.text }}>{label}</Text>
+    <View style={{ width: 51, height: 31, borderRadius: 16, padding: 2, alignItems: on ? "flex-end" : "flex-start", backgroundColor: on ? c.action : c.soft }}>
+      <View style={{ width: 27, height: 27, borderRadius: 14, backgroundColor: c.background }} />
+    </View>
+  </PressTarget></Row>;
+}
+/** What a row says when its control isn't there, in the same room. */
+export const RowLine = ({ children }: { children: string }) => <Row><Copy kind="small" tone="muted">{children}</Copy></Row>;
 function DockButton({ icon, label, badge, onPress }: { icon: IconName; label: string; badge?: number; onPress: () => void }) {
   const c = useColors();
   return <PressTarget accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
@@ -53,8 +73,14 @@ function DockButton({ icon, label, badge, onPress }: { icon: IconName; label: st
  * can have waits in the dock, which rides on the keyboard with Save, or behind it in the details sheet. `details` is what
  * the sheet holds, and it's what every other kind has on its form, so the rules for each stay in one place.
  */
-export function JournalComposer({ draft, change, concern = false, moment = false, photoFirst = false, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
+export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
   draft: EditorDraft;
+  /**
+   * Photo: the photos in a strip on top, one line under them, then `rows`, with no page to write on. Note: `rows` above the
+   * title and the writing. Either way `rows` are drawn from the start, so nothing she does moves them.
+   */
+  mode?: EntryMode;
+  rows?: React.ReactNode;
   change: (value: Partial<EditorDraft>) => void;
   /** A health concern (lib/concerns.ts): the same page, asking what she noticed. */
   concern?: boolean;
@@ -98,10 +124,10 @@ export function JournalComposer({ draft, change, concern = false, moment = false
   const localFiles = draft.files, held = new Set(localFiles.map((file) => file.uploaded_id ?? b.state.fileUploads?.[file.id])),
     savedIds = (draft.data.attachment_ids ?? []).filter((id) => !held.has(id)),
     count = savedIds.length + localFiles.length,
-    shown = useRef(count), roomy = fontScale < dateWordsFit;
+    shown = useRef(count), roomy = fontScale < dateWordsFit, photo = mode === "photo";
   // A photo she's just added can be below a long entry, and she should see it arrive.
   useEffect(() => {
-    if (count > shown.current) setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 100);
+    if (count > shown.current && !photo) setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 100);
     shown.current = count;
   }, [count]);
   // It saves in every pause, so once it's been said it stays said. Coming and going with each word would be a flicker to read.
@@ -135,7 +161,8 @@ export function JournalComposer({ draft, change, concern = false, moment = false
     setTimeout(() => lastFocused.current?.focus(), 350);
   }
   function attach() {
-    const kinds: { kind: AttachKind; text: string }[] = [{ kind: "photo", text: "Photo library" }, { kind: "camera", text: "Take a photo" }, { kind: "document", text: "Choose a file" }];
+    // A Photo takes photos only, so there's no file to choose.
+    const kinds: { kind: AttachKind; text: string }[] = [{ kind: "photo", text: "Photo library" }, { kind: "camera", text: "Take a photo" }, ...(photo ? [] : [{ kind: "document" as const, text: "Choose a file" }])];
     if (Platform.OS === "ios") ActionSheetIOS.showActionSheetWithOptions(
       { options: ["Cancel", ...kinds.map((k) => k.text)], cancelButtonIndex: 0, userInterfaceStyle: scheme === "dark" ? "dark" : "light" },
       (index) => { if (index > 0) onAttach(kinds[index - 1].kind); });
@@ -147,6 +174,16 @@ export function JournalComposer({ draft, change, concern = false, moment = false
     const date = new Date(draft.occurred_at);
     setPicking(Number.isFinite(date.getTime()) ? date : new Date());
   }
+  const tiles = () => <>
+    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}><SavedThumb id={id} /></Tile>)}
+    {localFiles.map((file) => <Tile key={file.id} label={file.name} onRemove={() => onRemoveFile(file.id)}>
+      {file.mime_type.startsWith("image/") ? <Image source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
+        : <View style={{ flex: 1, padding: 8, gap: 4, alignItems: "center", justifyContent: "center" }}>
+          <Icon name="document-outline" color={c.muted} />
+          <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{file.name}</Text>
+        </View>}
+    </Tile>)}
+  </>;
   const when = friendlyTime(draft.occurred_at), tooMuch = tooLong(titleUntouched ? "" : draft.title, draft.body);
   return <SafeAreaView collapsable={false} edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.background }}>
     <Stack.Screen options={{ headerShown: false }} />
@@ -159,38 +196,40 @@ export function JournalComposer({ draft, change, concern = false, moment = false
       <ScrollView ref={scroller} style={{ flex: 1 }} alwaysBounceVertical scrollEventThrottle={64}
         onLayout={(event) => { page.current.height = event.nativeEvent.layout.height; }} onScroll={(event) => { page.current.offset = event.nativeEvent.contentOffset.y; }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
         contentInsetAdjustmentBehavior="never" contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 22, paddingTop: space.header }}>
-        {(concern || moment) && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">{concern ? concernLabel : momentLabel}</Copy></View>}
+        {!mode && (concern || moment) && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">{concern ? concernLabel : momentLabel}</Copy></View>}
+        {photo && <ScrollView horizontal testID="photo-strip" showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ height: stripHeight, flexGrow: 0, marginHorizontal: -22 }}
+          contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 10, gap: 14, alignItems: "flex-start" }}>
+          {tiles()}
+          {count < photoLimit && <PressTarget accessibilityRole="button" accessibilityLabel="Add photos" onPress={() => onAttach("photo")}
+            style={{ width: 96, height: 96, borderRadius: radii.thumb, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.soft }}>
+            <Icon name="add" size={26} />
+            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
+          </PressTarget>}
+        </ScrollView>}
+        {mode === "note" && <View style={{ paddingBottom: 12 }}>{rows}</View>}
         {/* Above the writing, so a line that wraps or a photo that arrives never moves it. */}
         {!!sharing && <View style={{ paddingBottom: 8 }}>{sharing}</View>}
         {!!caregivers && <View style={{ paddingBottom: 12 }}>{caregivers}</View>}
         {draft.data.provenance === "clinician_instruction" && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">Clinician instruction · labeled by you</Copy></View>}
-        <TextInput key={`t:${fontScale}`} ref={title} accessibilityLabel={concern ? "What you noticed" : moment ? "What happened" : "Title, optional"} value={titleUntouched ? "" : draft.title} placeholder={concern ? "What did you notice?" : moment ? "What happened?" : "Title (optional)"}
+        <TextInput key={`t:${fontScale}`} ref={title} accessibilityLabel={concern ? "What you noticed" : moment ? "What happened" : "Title, optional"} multiline={!photo} value={titleUntouched ? "" : draft.title} placeholder={concern ? "What did you notice?" : moment ? "What happened?" : "Title (optional)"}
           autoFocus={(concern || moment) && !photoFirst && !draft.existing} placeholderTextColor={c.muted} selectionColor={c.accentText}
           // Wraps instead of sliding sideways. Return goes on to the entry, and a pasted line break is only a space.
-          multiline scrollEnabled={false} submitBehavior="submit" returnKeyType="next" onSubmitEditing={() => body.current?.focus()}
+          scrollEnabled={false} submitBehavior={photo ? "blurAndSubmit" : "submit"} returnKeyType={photo ? "done" : "next"} onSubmitEditing={() => !photo && body.current?.focus()}
           onChangeText={(text) => { setTitleUntouched(false); change({ title: text.replace(/\s*\n\s*/g, " ") }); }} autoCapitalize="sentences" maxFontSizeMultiplier={titleTextLimit}
-          style={{ ...typeScale.title1, padding: 0, color: c.text, textAlignVertical: "top" }} />
-        <TextInput key={`b:${fontScale}`} ref={body} accessibilityLabel="Your entry" value={draft.body} placeholder={concern ? fontScale >= 2 ? "Where, and since when?" : "Where, since when, and anything else for the doctor" : moment ? "Anything to add (optional)" : fontScale >= 2 ? "How are you doing?" : "How are you doing? What would you like to remember?"} placeholderTextColor={c.muted} selectionColor={c.accentText}
+          style={{ ...(photo ? typeScale.title2 : typeScale.title1), padding: 0, color: c.text, textAlignVertical: "top", ...(photo ? { minHeight: rowHeight } : {}) }} />
+        {photo && rows}
+        {!photo && <TextInput key={`b:${fontScale}`} ref={body} accessibilityLabel="Your entry" value={draft.body} placeholder={concern ? fontScale >= 2 ? "Where, and since when?" : "Where, since when, and anything else for the doctor" : moment ? "Anything to add (optional)" : fontScale >= 2 ? "How are you doing?" : "How are you doing? What would you like to remember?"} placeholderTextColor={c.muted} selectionColor={c.accentText}
           multiline scrollEnabled={false} autoFocus={!concern && !moment && !photoFirst && !draft.existing}
           onChangeText={(text) => { page.current.text = text; change({ body: text }); }}
           onSelectionChange={(event) => { page.current.caret = event.nativeEvent.selection.end; }}
           onLayout={(event) => { page.current.bodyTop = event.nativeEvent.layout.y; }} onContentSizeChange={(event) => followWriting(event.nativeEvent.contentSize.height)} autoCapitalize="sentences" maxFontSizeMultiplier={0}
-          style={{ ...pageInk, marginTop: 12, padding: 0, color: c.text, textAlignVertical: "top" }} />
+          style={{ ...pageInk, marginTop: 12, padding: 0, color: c.text, textAlignVertical: "top" }} />}
         {measuring !== null && <Text key={`m:${fontScale}`} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" maxFontSizeMultiplier={0}
           onLayout={(event) => { bringIntoView(event.nativeEvent.layout.height); setMeasuring(null); }}
           style={{ ...pageInk, position: "absolute", left: 22, right: 22, opacity: 0 }}>{`${measuring}\u200b`}</Text>}
-        {count > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14, paddingTop: 22 }}>
-          {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}><SavedThumb id={id} /></Tile>)}
-          {localFiles.map((file) => <Tile key={file.id} label={file.name} onRemove={() => onRemoveFile(file.id)}>
-            {file.mime_type.startsWith("image/") ? <Image source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
-              : <View style={{ flex: 1, padding: 8, gap: 4, alignItems: "center", justifyContent: "center" }}>
-                <Icon name="document-outline" color={c.muted} />
-                <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{file.name}</Text>
-              </View>}
-          </Tile>)}
-        </View>}
+        {!photo && count > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14, paddingTop: 22 }}>{tiles()}</View>}
         {/* The rest of the page is still the page. */}
-        <Pressable accessible={false} onPress={() => body.current?.focus()} style={{ flexGrow: 1, minHeight: 96 }} />
+        <Pressable accessible={false} onPress={() => (photo ? title : body).current?.focus()} style={{ flexGrow: 1, minHeight: 96 }} />
       </ScrollView>
       {!!(tooMuch || error) && <ScrollView style={{ flexGrow: 0, maxHeight: windowHeight * 0.25 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 6 }}><Notice error>{tooMuch || error}</Notice></ScrollView>}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingTop: 6, paddingBottom: keyboard ? 6 : Math.max(6, safeArea.bottom),
@@ -205,7 +244,7 @@ export function JournalComposer({ draft, change, concern = false, moment = false
           : <DockButton icon="calendar-outline" label={`Date and time, ${when}`} onPress={pickDate} />}
         <DockButton icon="ellipsis-horizontal" label="Details" onPress={openSheet} />
         <View style={{ flex: 1 }} />
-        <PressTarget accessibilityRole="button" accessibilityLabel={draft.existing ? "Save changes" : "Save journal entry"} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={onSave}
+        <PressTarget accessibilityRole="button" accessibilityLabel={draft.existing ? "Save changes" : photo ? "Save photo" : mode === "note" ? "Save note" : "Save journal entry"} accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={onSave}
           style={{ minHeight: 44, paddingHorizontal: 18, paddingVertical: 6, borderRadius: 999, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: c.action }}>
           {busy ? <ActivityIndicator color={c.onAction} /> : fontScale < 2 && <Icon name="checkmark" size={18} color={c.onAction} />}
           <Text key={`v:${fontScale}`} numberOfLines={1} maxFontSizeMultiplier={1.6} style={{ fontFamily: fonts.semibold, fontSize: 17, lineHeight: 22, color: c.onAction }}>Save</Text>
