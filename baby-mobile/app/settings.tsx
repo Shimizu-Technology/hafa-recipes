@@ -13,7 +13,7 @@ import { removedWarning, waitingShareCount, useWaitingShareCount } from "@/lib/w
 import { peopleEditable } from "../lib/contacts";
 import { babyDetailLine } from "@/lib/child-setup";
 import { careTapCount } from "@/lib/care-widget";
-import { babyLabel, canAddBaby, canChangeBaby, familyOpen, familySpaces, remindersOn, startsShared } from "../lib/spaces";
+import { babyLabel, canAddBaby, familyOpen, familySpaces, remindersOn, startsShared } from "../lib/spaces";
 
 /** Her initials, in the same blush tile as the icons on the rows under it. */
 function InitialsTile({ text }: { text: string }) {
@@ -51,7 +51,8 @@ export default function Settings() {
   // Ask's "Review AI permission" and any older link. Replaced, so Back returns to where it came from.
   if (section === "ai") return <Redirect href="/privacy-data" />;
   const name = profile.display_name.trim(), letters = initials(name),
-    babies = b.state.bootstrap!.children.filter((child) => canChangeBaby(b.state.bootstrap, child)),
+    // Each opens their overview, which a caregiver may read too; only a parent's has Edit details.
+    babies = b.state.bootstrap!.children,
     addable = canAddBaby(b.state.bootstrap);
   return (
     <Screen title="Settings" back>

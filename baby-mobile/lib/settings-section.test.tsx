@@ -130,7 +130,9 @@ it.each([
 });
 it.each([
   ["a parent with no baby yet", [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "parent" }], [], true],
-  ["a caregiver who has nothing to change", [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], [{ id: "b", name: "Noa", space_id: "f" }], false],
+  // Each baby opens their overview, which a caregiver may read (D7).
+  ["a caregiver with only the family's baby", [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], [{ id: "b", name: "Noa", space_id: "f" }], true],
+  ["a caregiver with no baby to see", [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], [], false],
   ["a caregiver with a baby of their own", [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], [{ id: "m", name: "Mine", space_id: "p" }], true],
 ])("Your little ones for %s", async (_, spaces, children, shown) => {
   f.bootstrap = { spaces, children };

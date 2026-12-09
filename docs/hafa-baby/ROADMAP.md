@@ -405,7 +405,7 @@ Under the contraction timer, "When it's time" gathers labor in one place: **Tell
 
 ## Batch D: five things to add, each with one name and one home (plan, Dec 9)
 
-Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D1, D2, D4, D5 and D6 (Dec 9).
+Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D1, D2, D4, D5, D6 and D7 (Dec 9).
 
 **What A, B and C already do, so D doesn't redo it** (from the lead's Dec 9 briefs):
 - **A, doctor visits:**
@@ -817,6 +817,21 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
 - Edit details reaches the form, and creating a baby still opens the form.
 - Simulator on iOS 18.5 and 26.5.
 
+**Built (D7, Dec 9):**
+- `components/baby-overview.tsx` is the page: the newest photo in a fixed 220-point frame, then Next visit, Last growth, Shots, Firsts and, for a parent of a born baby, the Birth record, as one-line rows drawn from the first frame.
+- `app/child.tsx` opens it for a saved baby. The form is Edit details (`edit=1`, titled "Edit details"), a new baby, a stage chosen on Today, and a parent's baby with no date yet, which has only its setup to show (so Add's "Is [name] here yet?" and Tracker's "Add a date" still reach the form).
+- **Where it reads:**
+  - the photo from `useGallery`, so a caregiver's comes from what a parent showed them;
+  - the next visit from `useUpcomingEvents`: an appointment on this baby, never her own visit on no baby;
+  - growth, shots (`recordedShots`) and firsts (`keepsakes`) from the same reads their lists use.
+- **"At birth" (`atBirthEntries` in `lib/growth-chart.ts`)** is `birthEntries` less an entry measured at a checkup, which reads as that checkup. The form's At birth row uses it too. The chart and doctor summary are unchanged.
+- **Before the birth,** Growth, Shots and Firsts say "Starts once [name] is here".
+- **Links:**
+  - Well visits and Milestones show the selected baby, so opening one of them from another baby's page selects that baby first.
+  - Today's age card has "[name]’s page" under its facts.
+  - Tracker's Day view has the baby's name as a quiet row above Care logs.
+  - Settings lists every baby, a caregiver's too.
+
 ### D0: the API (additive, only where A hasn't done it)
 
 D0 is one API PR, merged and deployed before the mobile slices that need it (D3b's Me numbers and Next steps). It deploys to production on merge, so the lead checks API and Recipes health afterwards.
@@ -885,7 +900,7 @@ Each slice is about 500 lines of real code or less, its own PR, and based on `ma
 | **D4** (built Dec 9) | Birth record to Shots and Growth | new `lib/birth-sync.ts` (with a sync SHA-256), `lib/context.tsx` (quiet 409/410 settle), `lib/models.ts` (settled set), `app/birth-record.tsx`, `components/hospital-fields.tsx` (optional props only), `lib/well-visits.ts`, `lib/growth-chart.ts`, `app/child.tsx` (the At birth row's filter), `lib/doctor-summary.ts` (birth line) | A, B, C | ~400 |
 | **D5** (built Dec 9) | Journal is writing only; the Care logs page and redirects | `app/journal.tsx`, new `app/care-logs.tsx`, `app/care-history.tsx`, `lib/use-open-journal.ts`, `app/_layout.tsx` | C | ~350 |
 | **D6** (built Dec 9) | One search on Tracker | new `app/search.tsx`, new `lib/search.ts`, `app/(tabs)/tracker/index.tsx` (header only), `app/_layout.tsx` | A, B, C | ~400 |
-| **D7** | The baby overview | new `components/baby-overview.tsx`, `app/child.tsx`, `app/settings.tsx` row, Today baby card link, `app/(tabs)/tracker/index.tsx` (the baby's name) | B, C, D4, D6 | ~450 |
+| **D7** (built Dec 9) | The baby overview | new `components/baby-overview.tsx`, `app/child.tsx`, `app/settings.tsx` row, Today baby card link, `app/(tabs)/tracker/index.tsx` (the baby's name) | B, C, D4, D6 | ~450 |
 
 D1 and D3a are each close to 500 lines. If either runs over, it splits at a natural line and the split is noted in its PR:
 - D1: the Photo mode strip and switches in one PR, the save mapping and placement in another.

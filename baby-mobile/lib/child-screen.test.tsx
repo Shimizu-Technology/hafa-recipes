@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Child } from "./models";
 
 const f = vi.hoisted(() => ({
-  params: {} as { id?: string; stage?: string },
+  params: {} as { id?: string; stage?: string; edit?: string },
   back: vi.fn(), toast: vi.fn(), child: vi.fn(), request: vi.fn(), refresh: vi.fn(async () => {}), alert: vi.fn(),
   children: [] as unknown[],
   generation: 3, commits: 0, spaces: undefined as unknown,
@@ -28,6 +28,7 @@ vi.mock("@/components/ui", () => ({
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/expecting-ask", () => ({ ExpectingProfile: "ExpectingProfile" }));
 vi.mock("@/components/stage-options", () => ({ StageOptions: "StageOptions" }));
+vi.mock("@/components/baby-overview", () => ({ BabyOverview: "BabyOverview" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: (props: { startOpen?: boolean; children: React.ReactNode }) => props.startOpen ? props.children : null }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/api", () => import("./api"));
@@ -149,7 +150,7 @@ it("a first save that landed with its answer lost becomes an edit of only what s
 
 it("edits on the same screen: Baby's here on an expecting profile keeps the due date", async () => {
   const child = saved({ due_date: "2026-12-10", details: { sex: "girl" } });
-  f.children = [child]; f.params = { id: "kid" };
+  f.children = [child]; f.params = { edit: "1", id: "kid" };
   await open();
   expect(stages().value).toBe("expecting");
   expect(field("Name or nickname").props.value).toBe("Mia");
@@ -160,7 +161,7 @@ it("edits on the same screen: Baby's here on an expecting profile keeps the due 
 
 it("opens saved details instead of hiding them, and re-reads the profile after a conflict", async () => {
   const child = saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402, feeding: "both", tracking: { diaper: false } } });
-  f.children = [child]; f.params = { id: "kid" };
+  f.children = [child]; f.params = { edit: "1", id: "kid" };
   f.child.mockRejectedValueOnce(new ApiError("x", 409));
   await open();
   expect([field("Weight, lb").props.value, field("and oz").props.value]).toEqual(["7", "8"]);
@@ -174,7 +175,7 @@ it("opens saved details instead of hiding them, and re-reads the profile after a
 
 it("has no baby's doctor boxes, which People to call holds now, and a save leaves a doctor saved here as it was", async () => {
   // Help, the fever line and older builds still read it.
-  f.contacts = {}; f.children = [saved({ birth_date: "2026-11-01", details: { doctor: { name: "Dr. Lee", phone: "671-555-0102" } } })]; f.params = { id: "kid" };
+  f.contacts = {}; f.children = [saved({ birth_date: "2026-11-01", details: { doctor: { name: "Dr. Lee", phone: "671-555-0102" } } })]; f.params = { edit: "1", id: "kid" };
   await open();
   const labels = view.root.findAll((n) => (n.type as unknown) === "Field").map((n) => n.props.label);
   expect(labels).not.toContain("Phone");
@@ -192,7 +193,7 @@ describe("a draft from a build that still had the baby's doctor boxes", () => {
   const noEditsFor = (child: Child) => ({ form: { stage: "here", name: child.name, birth: child.birth_date ?? "", due: "", weeks: "", days: "", sex: "", unit: "imperial", grams: null, lb: "", oz: "", kg: "", cm: null, length: "", weeksAtBirth: "", feeding: "", doctorName: "", doctorPhone: "" }, touched: [] as string[], attempted: false, since: [] as string[] });
   it("after the upgrade, a rename sends just the name, so the saved doctor stays as it was", async () => {
     const child = saved({ birth_date: "2026-11-01", details: { doctor } });
-    f.children = [child]; f.params = { id: "kid" }; f.drafts = { kid: legacy(child) };
+    f.children = [child]; f.params = { edit: "1", id: "kid" }; f.drafts = { kid: legacy(child) };
     await open();
     await type("Name or nickname", "Mia Rose");
     await save();
@@ -201,7 +202,7 @@ describe("a draft from a build that still had the baby's doctor boxes", () => {
   });
   it("with only the doctor touched, sends nothing at all", async () => {
     const child = saved({ birth_date: "2026-11-01", details: { doctor } });
-    f.children = [child]; f.params = { id: "kid" }; f.drafts = { kid: legacy(child) };
+    f.children = [child]; f.params = { edit: "1", id: "kid" }; f.drafts = { kid: legacy(child) };
     await open();
     await save();
     expect(f.child).not.toHaveBeenCalled();
@@ -224,7 +225,7 @@ describe("a draft from a build that still had the baby's doctor boxes", () => {
 
 describe("when another phone changed the profile", () => {
   const retryAfter = async (before: Child, after: Child, edit: () => Promise<void>) => {
-    f.children = [before]; f.params = { id: before.id };
+    f.children = [before]; f.params = { edit: "1", id: before.id };
     f.child.mockRejectedValueOnce(new ApiError("x", 409));
     f.refresh.mockImplementationOnce(async () => { f.children = [after]; });
     await open();
@@ -262,7 +263,7 @@ describe("when another phone changed the profile", () => {
     expect(f.back).toHaveBeenCalledOnce();
   });
   it("follows a change that arrives while she's on the screen, with no failed save at all", async () => {
-    f.children = [saved({ details: { sex: "girl" } })]; f.params = { id: "kid" };
+    f.children = [saved({ details: { sex: "girl" } })]; f.params = { edit: "1", id: "kid" };
     await open();
     await type("Name or nickname", "Mia Rose");
     f.children = [saved({ revision: 9, details: { sex: "boy" } })];
@@ -302,7 +303,7 @@ describe("the private draft", () => {
   });
   it("keeps a failed save with nothing typed, as the notice promised", async () => {
     const child = saved({ due_date: "2026-12-10" });
-    f.children = [child]; f.params = { id: "kid" };
+    f.children = [child]; f.params = { edit: "1", id: "kid" };
     f.child.mockRejectedValueOnce(new ApiError("offline", 0));
     await open();
     await choose("here");
@@ -314,7 +315,7 @@ describe("the private draft", () => {
   });
   it("stays until it's saved or discarded, even if she opens it and leaves again", async () => {
     const child = saved({ due_date: "2026-12-10" });
-    f.children = [child]; f.params = { id: "kid" };
+    f.children = [child]; f.params = { edit: "1", id: "kid" };
     f.child.mockRejectedValueOnce(new ApiError("offline", 0));
     await open();
     await choose("here");
@@ -340,7 +341,7 @@ describe("the private draft", () => {
     expect(field("Name or nickname").props.value).toBe("");
   });
   it("an edit's draft follows the profile if it changed meanwhile, and stays with that baby", async () => {
-    f.children = [saved({ details: { sex: "girl" } })]; f.params = { id: "kid" };
+    f.children = [saved({ details: { sex: "girl" } })]; f.params = { edit: "1", id: "kid" };
     await open();
     await type("Name or nickname", "Mia Rose");
     f.children = [saved({ revision: 7, details: { sex: "boy" } })];
@@ -365,7 +366,7 @@ describe("what she touched stays hers until a save succeeds", () => {
   const sex = (value: string) => act(async () => chips("Girl or boy").props.onChange(value));
   const expecting = (extra: Partial<Child> = {}) => saved({ due_date: "2026-12-10", ...extra });
   it("a deliberate sex choice survives two conflicts, even when the first made the values match", async () => {
-    f.children = [expecting({ details: { sex: "girl" } })]; f.params = { id: "kid" };
+    f.children = [expecting({ details: { sex: "girl" } })]; f.params = { edit: "1", id: "kid" };
     f.child.mockRejectedValueOnce(new ApiError("conflict", 409)).mockRejectedValueOnce(new ApiError("conflict", 409));
     await open(); await sex("boy"); await type("Name or nickname", "Mia Rose"); await save();
     f.children = [expecting({ revision: 5, details: { sex: "boy" } })]; await update();
@@ -375,7 +376,7 @@ describe("what she touched stays hers until a save succeeds", () => {
     await save(); expect(f.child.mock.lastCall![0]).toEqual({ id: "kid", name: "Mia Rose", details: { sex: "boy" }, revision: 6 });
   });
   it("a deliberate clear survives two conflicts while an untouched field follows the profile", async () => {
-    f.children = [expecting({ details: { sex: "girl" } })]; f.params = { id: "kid" };
+    f.children = [expecting({ details: { sex: "girl" } })]; f.params = { edit: "1", id: "kid" };
     f.child.mockRejectedValueOnce(new ApiError("conflict", 409)).mockRejectedValueOnce(new ApiError("conflict", 409));
     await open(); await sex("unsure"); await type("Weeks", "30"); await save();
     f.children = [expecting({ revision: 5, details: {} })]; await update(); await save();
@@ -384,7 +385,7 @@ describe("what she touched stays hers until a save succeeds", () => {
     expect(chips("Girl or boy").props.value).toBe("unsure");
   });
   it("changing back to empty counts, and untouched details are never resent", async () => {
-    f.children = [expecting()]; f.params = { id: "kid" };
+    f.children = [expecting()]; f.params = { edit: "1", id: "kid" };
     await open(); await sex("girl"); await sex("unsure"); await type("Name or nickname", "Rose");
     f.child.mockRejectedValueOnce(new ApiError("conflict", 409)); await save();
     f.children = [expecting({ revision: 5, details: { sex: "boy", feeding: "bottle" } })]; await update();
@@ -392,7 +393,7 @@ describe("what she touched stays hers until a save succeeds", () => {
     expect(f.child.mock.lastCall![0]).toEqual({ id: "kid", revision: 5, name: "Rose", details: { sex: null } });
   });
   it("a stage switch stays through two conflicts", async () => {
-    f.children = [expecting()]; f.params = { id: "kid" };
+    f.children = [expecting()]; f.params = { edit: "1", id: "kid" };
     f.child.mockRejectedValueOnce(new ApiError("conflict", 409)).mockRejectedValueOnce(new ApiError("conflict", 409));
     await open(); await choose("here"); await type("Name or nickname", "Rose"); await save();
     f.children = [saved({ revision: 5, due_date: "2026-12-10", birth_date: "2026-11-03" })]; await update(); await save();
@@ -400,7 +401,7 @@ describe("what she touched stays hers until a save succeeds", () => {
     expect(stages().value).toBe("here");
   });
   it("switching back to expecting takes away a birth date recorded meanwhile, because she chose that, and says so", async () => {
-    f.children = [saved({ birth_date: "2026-11-01", due_date: "2026-12-10" })]; f.params = { id: "kid" };
+    f.children = [saved({ birth_date: "2026-11-01", due_date: "2026-12-10" })]; f.params = { edit: "1", id: "kid" };
     f.child.mockRejectedValueOnce(new ApiError("conflict", 409));
     await open(); await choose("expecting"); await save();
     f.children = [saved({ revision: 5, birth_date: "2026-11-02", due_date: "2026-12-10" })]; await update();
@@ -409,7 +410,7 @@ describe("what she touched stays hers until a save succeeds", () => {
     expect(f.child.mock.lastCall![0]).toEqual({ id: "kid", birth_date: null, revision: 5 });
   });
   it("saving with nothing touched sends nothing", async () => {
-    f.children = [expecting()]; f.params = { id: "kid" };
+    f.children = [expecting()]; f.params = { edit: "1", id: "kid" };
     await open(); await save();
     expect(f.child).not.toHaveBeenCalled();
     expect(f.toast).toHaveBeenCalledWith("Profile saved.");
@@ -430,7 +431,7 @@ describe("what she touched stays hers until a save succeeds", () => {
     expect(f.drafts?.new).toBeUndefined();
   });
   it("switching units with an impossible weight refuses, keeps the text, and says why", async () => {
-    f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3400 } })]; f.params = { id: "kid" };
+    f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3400 } })]; f.params = { edit: "1", id: "kid" };
     await open(); await type("and oz", "16");
     await act(async () => chips("Units").props.onChange("metric"));
     expect(chips("Units").props.value).toBe("imperial");
@@ -440,7 +441,7 @@ describe("what she touched stays hers until a save succeeds", () => {
     expect(f.child).not.toHaveBeenCalled();
   });
   it("edited and cleared measures survive switches, and an untouched one still can't be resent", async () => {
-    f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3400, length_at_birth_cm: 50.4 } })]; f.params = { id: "kid" };
+    f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3400, length_at_birth_cm: 50.4 } })]; f.params = { edit: "1", id: "kid" };
     await open(); await type("and oz", "8"); await type("Length, in", "");
     await act(async () => chips("Units").props.onChange("metric"));
     await act(async () => chips("Units").props.onChange("imperial"));
@@ -455,7 +456,7 @@ describe("what she touched stays hers until a save succeeds", () => {
 describe("an edit whose profile is gone", () => {
   const update = async () => { await act(async () => { view.update(<ChildEditor />); }); };
   it("says so, can't become a new profile, and keeps her draft in its own slot", async () => {
-    f.children = [saved({ due_date: "2026-12-10" })]; f.params = { id: "kid" };
+    f.children = [saved({ due_date: "2026-12-10" })]; f.params = { edit: "1", id: "kid" };
     await open(); await type("Name or nickname", "Mia Rose");
     f.children = []; await update();
     expect(button("Save profile")).toHaveLength(0);
@@ -472,7 +473,7 @@ describe("an edit whose profile is gone", () => {
     expect(f.drafts?.kid).toBeTruthy();
   });
   it("a save that finds it gone re-reads the profiles, and ends up here rather than retrying", async () => {
-    f.children = [saved({ due_date: "2026-12-10" })]; f.params = { id: "kid" };
+    f.children = [saved({ due_date: "2026-12-10" })]; f.params = { edit: "1", id: "kid" };
     f.child.mockRejectedValueOnce(new ApiError("gone", 404));
     f.refresh.mockImplementationOnce(async () => { f.children = []; });
     await open(); await type("Name or nickname", "Mia Rose"); await save(); await update();
@@ -481,7 +482,7 @@ describe("an edit whose profile is gone", () => {
     expect(f.child).toHaveBeenCalledOnce();
   });
   it("can discard that draft, and has a way back", async () => {
-    f.children = []; f.params = { id: "kid" };
+    f.children = []; f.params = { edit: "1", id: "kid" };
     f.drafts = { kid: { generation: 3, creation_id: "x", form: {}, touched: ["name"], since: [], attempted: false } };
     await open();
     await act(async () => button("Discard what you typed")[0].props.onPress());
@@ -520,29 +521,29 @@ describe("the generation fence", () => {
 
 describe("drafts by baby", () => {
   it("a stage change on an existing profile comes back when she reopens it", async () => {
-    f.children = [saved({ due_date: "2026-12-10" })]; f.params = { id: "kid" };
+    f.children = [saved({ due_date: "2026-12-10" })]; f.params = { edit: "1", id: "kid" };
     await open(); await choose("here"); await act(async () => view.unmount());
     await open();
     expect(stages().value).toBe("here");
   });
   it("a stage from the Today card alone leaves nothing behind, on either kind of profile", async () => {
-    f.children = [saved({ due_date: "2026-12-10" })]; f.params = { id: "kid", stage: "here" };
+    f.children = [saved({ due_date: "2026-12-10" })]; f.params = { edit: "1", id: "kid", stage: "here" };
     await open(); await act(async () => view.unmount());
     expect(f.drafts?.kid).toBeUndefined();
   });
   it("a new baby and two existing ones keep separate drafts", async () => {
     f.children = [saved({ due_date: "2026-12-10" }), saved({ id: "second", name: "Other", due_date: "2026-12-10" })];
-    f.params = { id: "kid" }; await open(); await type("Name or nickname", "First edit"); await act(async () => view.unmount());
-    f.params = { id: "second" }; await open(); await type("Name or nickname", "Second edit"); await act(async () => view.unmount());
+    f.params = { edit: "1", id: "kid" }; await open(); await type("Name or nickname", "First edit"); await act(async () => view.unmount());
+    f.params = { edit: "1", id: "second" }; await open(); await type("Name or nickname", "Second edit"); await act(async () => view.unmount());
     f.params = { stage: "expecting" }; await open(); await type("Name or nickname", "New baby"); await act(async () => view.unmount());
     expect(Object.keys(f.drafts!)).toEqual(["kid", "second", "new"]);
-    f.params = { id: "kid" }; await open();
+    f.params = { edit: "1", id: "kid" }; await open();
     expect(field("Name or nickname").props.value).toBe("First edit");
   });
 });
 
 it("reaches What shows from a saved baby's profile, and not before there is one", async () => {
-  f.children = [saved({ due_date: "2026-12-10" })]; f.params = { id: "kid" };
+  f.children = [saved({ due_date: "2026-12-10" })]; f.params = { edit: "1", id: "kid" };
   await open();
   expect(view.root.findAll((n) => String(n.type) === "Row").map((n) => n.props.title)).toContain("What shows");
   await act(async () => view.unmount());
@@ -551,7 +552,7 @@ it("reaches What shows from a saved baby's profile, and not before there is one"
   expect(view.root.findAll((n) => String(n.type) === "Row")).toHaveLength(0);
 });
 it("keeps the profile-removal flow, and removing a profile takes its draft with it", async () => {
-  f.children = [saved({ due_date: "2026-12-10" })]; f.params = { id: "kid" };
+  f.children = [saved({ due_date: "2026-12-10" })]; f.params = { edit: "1", id: "kid" };
   await open();
   await type("Name or nickname", "Mia Rose");
   await act(async () => button("Remove this profile")[0].props.onPress());
@@ -568,7 +569,7 @@ describe("as a caregiver", () => {
   it("can't rename or delete a baby, and doesn't get the form to try", async () => {
     f.spaces = helper;
     f.children = [{ id: "baby", name: "Mia", revision: 2, space_id: "f", generation: 1 }];
-    f.params = { id: "baby" };
+    f.params = { edit: "1", id: "baby" };
     await open();
     expect(JSON.stringify(view.toJSON())).toMatch(/Only a parent/);
     expect(view.root.findAll((n) => (n.type as unknown) === "Field")).toEqual([]);
@@ -583,7 +584,7 @@ describe("as a caregiver", () => {
 });
 
 it("shows the birth's Growth entry in place of the boxes it fills, so a measurement at birth is kept in one place (#978)", async () => {
-  f.params = { id: "kid" };
+  f.params = { edit: "1", id: "kid" };
   f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 } })];
   f.growth = [{ id: "at-birth", kind: "growth", title: "Growth", body: "", child_id: "kid", occurred_at: "2026-11-01T13:40:00.000Z", data: { weight: 7.5, weight_unit: "lb", head: 13.5, head_unit: "in" }, revision: 1 }];
   await open();
@@ -597,7 +598,7 @@ it("shows the birth's Growth entry in place of the boxes it fills, so a measurem
 });
 
 it("holds the birth boxes back until Growth has answered, so they don't show and then go, and shows them with no signal", async () => {
-  f.params = { id: "kid" };
+  f.params = { edit: "1", id: "kid" };
   f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402 } })];
   f.read = false;
   await open();
@@ -607,7 +608,7 @@ it("holds the birth boxes back until Growth has answered, so they don't show and
   expect(field("Weight, lb").props.value).toBe("7");
 });
 it("opens the birth record from a born baby's profile, and only once there's a birth (#986)", async () => {
-  f.children = [saved({ birth_date: "2026-11-01" })]; f.params = { id: "kid" };
+  f.children = [saved({ birth_date: "2026-11-01" })]; f.params = { edit: "1", id: "kid" };
   await open();
   const row = view.root.find((n) => String(n.type) === "Row" && n.props.title === "Birth record");
   await act(async () => row.props.onPress());
@@ -616,4 +617,44 @@ it("opens the birth record from a born baby's profile, and only once there's a b
   f.children = [saved({ due_date: "2026-12-10" })];
   await open();
   expect(view.root.findAll((n) => String(n.type) === "Row" && n.props.title === "Birth record")).toHaveLength(0);
+});
+
+describe("the overview (D7)", () => {
+  afterEach(() => { f.spaces = undefined; });
+  const overview = () => view.root.findAll((n) => String(n.type) === "BabyOverview");
+  it("opens a saved baby on their overview, and Edit details on the form", async () => {
+    f.children = [saved({ birth_date: "2026-11-01" })]; f.params = { id: "kid" };
+    await open();
+    expect(overview().map((n) => n.props.child.id)).toEqual(["kid"]);
+    expect(view.root.findAll((n) => (n.type as unknown) === "Field")).toEqual([]);
+    await act(async () => view.unmount());
+    f.params = { id: "kid", edit: "1" };
+    await open();
+    expect(overview()).toEqual([]);
+    expect(field("Name or nickname").props.value).toBe("Mia");
+  });
+  it("still opens the form for a new baby, a stage chosen on Today, and a parent's baby with no date yet", async () => {
+    for (const [params, children] of [[{}, []], [{ stage: "expecting" }, []], [{ id: "kid", stage: "here" }, [saved({ due_date: "2026-12-10" })]], [{ id: "kid" }, [saved()]]] as const) {
+      f.children = [...children]; f.params = params;
+      await open();
+      expect(overview()).toEqual([]);
+      expect(stages()).toBeTruthy();
+      await act(async () => view.unmount());
+    }
+    await open();
+  });
+  it("shows a caregiver the overview, even of a baby with no date yet", async () => {
+    f.spaces = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 1, access_version: 1 }];
+    f.children = [{ id: "baby", name: "Mia", revision: 2, space_id: "f", generation: 1 }]; f.params = { id: "baby" };
+    await open();
+    expect(overview()).toHaveLength(1);
+  });
+});
+it("doesn't call a checkup on the birth day the measurement at birth, so its boxes stay to fill (D7)", async () => {
+  f.params = { edit: "1", id: "kid" };
+  f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402 } })];
+  f.growth = [{ id: "checkup", kind: "growth", title: "Growth", body: "", child_id: "kid", occurred_at: "2026-11-01T05:00:00.000Z", data: { weight: 7.25, weight_unit: "lb", event_id: "visit" }, revision: 1 }];
+  await open();
+  expect(view.root.findAll((n) => (n.type as unknown) === "Row" && n.props.detail === "At birth, in Growth")).toEqual([]);
+  expect(field("Weight, lb").props.value).toBe("7");
 });

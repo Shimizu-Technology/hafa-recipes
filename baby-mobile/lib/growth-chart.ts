@@ -96,6 +96,9 @@ const birthDay = (child: { birth_date?: string | null }, day: string, row?: Baby
 /** Growth entries on the birth day: what the hospital measured. A measure in one stands for that measure at birth, on Growth and in Settings. */
 export const birthEntries = (rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null }, timeZone?: string | null) =>
   rows.filter((row) => row.kind === "growth" && row.child_id === child.id && birthDay(child, recordDay(row.occurred_at, timeZone), row)).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+/** What the hospital measured, for an "At birth" label: the birth day's entries less one taken at a checkup that day, which is that checkup's. */
+export const atBirthEntries = (rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null }, timeZone?: string | null) =>
+  birthEntries(rows, child, timeZone).filter((row) => !row.data.event_id);
 /**
  * The words for each measure at birth, less what's listed on the birth day already (`logs`). The birth's Growth entry
  * (`entries`, read for the birth day whatever the dates) is what she last said, so it comes first, in the units she gave;
