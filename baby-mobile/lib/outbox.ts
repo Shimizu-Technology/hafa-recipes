@@ -580,7 +580,8 @@ export function sendHeldToFamily(state: DeviceState, id: string): DeviceState {
   const { kind, title, body, child_id, occurred_at, data, revision } = held.draft;
   const save: Mutation = { id: held.id, type: "save", base: { after: [] }, space_id: space, generation: held.draft.generation!,
     record: withoutOwnVisit({ id: held.draft.id, kind, title, body, child_id, occurred_at, data, ...(revision ? { revision } : {}) }), files: held.draft.files };
-  return { ...state, heldDrafts: state.heldDrafts!.filter((one) => one.id !== id), outbox: [...state.outbox, save, ...(held.followups ?? []).map(retryMutation)] };
+  return { ...state, heldDrafts: state.heldDrafts!.filter((one) => one.id !== id), outbox: [...state.outbox, save,
+    ...(held.followups ?? []).map((m) => retryMutation(m.type === "save" ? { ...m, record: withoutOwnVisit(m.record) } : m))] };
 }
 export const deviceWorkCount = (state: Pick<DeviceState, "outbox" | "heldDrafts">) => state.outbox.length + (state.heldDrafts?.length ?? 0);
 /** "2 widget taps", "couldn't check widget taps" (the queue couldn't be read), or nothing, for the recovery summaries. */

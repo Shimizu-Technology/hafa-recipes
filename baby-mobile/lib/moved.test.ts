@@ -659,8 +659,9 @@ describe("her own visit link (own_event_id) never reaches a family write or a re
   });
   it("sends a held family draft without it", () => {
     const draft = { ...write("h", "journal", null, own), files: [], space_id: family, generation: 1 } as EditorDraft;
-    const sent = sendHeldToFamily(state({ heldDrafts: [{ id: "held", slot: "s", draft, uncertain: true }] }), "held");
-    expect(sent.outbox).toHaveLength(1);
-    expect("own_event_id" in (sent.outbox[0] as any).record.data).toBe(false);
+    const later = { ...edit("h", 1), space_id: family, generation: 1, record: { ...write("h", "journal", null, own), body: "later" } } as Mutation;
+    const sent = sendHeldToFamily(state({ heldDrafts: [{ id: "held", slot: "s", draft, uncertain: true, followups: [later] }] }), "held");
+    expect(sent.outbox).toHaveLength(2);
+    expect(sent.outbox.map((m: any) => "own_event_id" in m.record.data)).toEqual([false, false]);
   });
 });

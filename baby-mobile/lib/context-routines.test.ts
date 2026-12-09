@@ -297,16 +297,31 @@ describe("from the review of #543: when the queue meets a failure", () => {
     expect(baby.state.outbox).toEqual([]);
     expect(baby.state.records.map((row) => row.id)).toEqual(["next"]);
   });
-  it("sends a private visit note again without her own visit link when the API refuses the field, and the queue goes on", async () => {
+  describe("a private visit note the API refuses", () => {
     const note = { id: "m-note", generation: 1, type: "save" as const, files: [], record: { id: "note", kind: "journal" as const, title: "Note", body: "words", child_id: null, occurred_at: "2026-11-04T02:00:00.000Z",
       data: { provenance: "clinician_instruction", just_me: true, own_event_id: "visit" } } };
     const later = { ...note, id: "m-later", record: { ...note.record, body: "more words" } };
-    mock.api = { ...base(), save: vi.fn(async (value: any) => { if ("own_event_id" in value.data) throw new ApiError("Unprocessable", 422); return { ...optimisticRecord(value), revision: 1 }; }) };
-    mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [note, later] } as unknown as DeviceState;
-    await mount(); await flush();
-    expect(baby.state.outbox).toEqual([]);
-    expect(mock.api.save.mock.calls.filter(([value]: any) => !("own_event_id" in value.data)).map(([value]: any) => value.body)).toEqual(["words", "more words"]);
+    const kept = () => baby.state.outbox.map((m) => (m as any).record.data.own_event_id);
+    it("goes again without her own visit link when that's what was refused, and the queue goes on", async () => {
+      mock.api = { ...base(), save: vi.fn(async (value: any) => { if ("own_event_id" in value.data) throw new ApiError("Unprocessable", 422); return { ...optimisticRecord(value), revision: 1 }; }) };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [note, later] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(baby.state.outbox).toEqual([]);
+      expect(mock.api.save.mock.calls.filter(([value]: any) => !("own_event_id" in value.data)).map(([value]: any) => value.body)).toEqual(["words", "more words"]);
+    });
+    it.each([["another refusal", new ApiError("Unprocessable", 422)], ["a related item in another space", new ApiError("Related", 422, false, "related_space")]])(
+      "keeps her link when %s is the problem, and says so", async (_, refusal) => {
+        mock.api = { ...base(), save: vi.fn(async () => { throw refusal; }) };
+        mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [note, later] } as unknown as DeviceState;
+        await mount(); await flush();
+        expect(kept()).toEqual(["visit", "visit"]);
+        expect(baby.state.outbox[0].error).toBeTruthy();
+        // Tried without it at most once, and only in memory; never for a related-space refusal.
+        const bare = mock.api.save.mock.calls.filter(([value]: any) => !("own_event_id" in value.data)).length;
+        expect(bare).toBe(refusal.reason ? 0 : 1);
+      });
   });
+
   it.each(["matching save", "different note", "newer revision"] as const)("checks a diaper retry conflict against the %s", async (scenario) => {
     const diaper = { ...optimisticRecord({
       id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: "baby",

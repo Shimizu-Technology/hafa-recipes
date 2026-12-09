@@ -830,26 +830,36 @@ export function BabyProvider({ children }: PropsWithChildren) {
               try {
                 result = await api.save(feedEdit(value), fenceOf(next));
               } catch (failure) {
-                if (next.sleep_end && failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && [404, 409].includes(failure.status) && current()) {
-                  // Gone means the other phone deleted the sleep while this End was held. A purge while the read was out can't be undone by its answer.
-                  const before = ref.current.bootstrap?.spaces,
-                    server = failure.status === 404 ? null : await readRow(next.record.id).catch(() => undefined);
+                // Her own visit link is refused by an API from before it, and by a family space. Tried once more without it,
+                // here only: just if that goes in do this record's queued saves drop it too. Otherwise the first refusal stands.
+                const bare = value.kind === "journal" && "own_event_id" in value.data && failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) &&
+                  failure.status === 422 && failure.reason !== "related_space" && current()
+                  ? await api.save(feedEdit(withoutOwnVisit(value)), fenceOf(next)).catch(() => undefined) : undefined;
+                if (bare) {
+                  result = bare;
+                  await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.type === "save" && m.record.id === value.id ? { ...m, record: withoutOwnVisit(m.record) } : m)) }));
+                } else {
+                  if (next.sleep_end && failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && [404, 409].includes(failure.status) && current()) {
+                    // Gone means the other phone deleted the sleep while this End was held. A purge while the read was out can't be undone by its answer.
+                    const before = ref.current.bootstrap?.spaces,
+                      server = failure.status === 404 ? null : await readRow(next.record.id).catch(() => undefined);
+                    if (!current() || reauthenticating.current) return;
+                    await commit((s) => withEndReread(s, next.id, server, before));
+                    // Only an End that isn't waiting goes again in this sync.
+                    const again = ref.current.outbox.find((m) => m.id === next.id);
+                    if (again && !heldUntil(again)) rerun.current = true;
+                    continue;
+                  }
+                  if (next.record.kind !== "diaper" || !next.record.revision || files.length ||
+                      !(failure instanceof ApiError) || failure instanceof MovedError ||
+                      failure.local || failure.reason || failure.status !== 409 || !current() || reauthenticating.current) throw failure;
+                  reread = ref.current.bootstrap?.spaces;
+                  didReread = true;
+                  const saved = await api.record(value.id).catch(() => undefined);
                   if (!current() || reauthenticating.current) return;
-                  await commit((s) => withEndReread(s, next.id, server, before));
-                  // Only an End that isn't waiting goes again in this sync.
-                  const again = ref.current.outbox.find((m) => m.id === next.id);
-                  if (again && !heldUntil(again)) rerun.current = true;
-                  continue;
+                  if (!saved || !matchesDiaperEdit(next, saved)) throw failure;
+                  result = saved;
                 }
-                if (next.record.kind !== "diaper" || !next.record.revision || files.length ||
-                    !(failure instanceof ApiError) || failure instanceof MovedError ||
-                    failure.local || failure.reason || failure.status !== 409 || !current() || reauthenticating.current) throw failure;
-                reread = ref.current.bootstrap?.spaces;
-                didReread = true;
-                const saved = await api.record(value.id).catch(() => undefined);
-                if (!current() || reauthenticating.current) return;
-                if (!saved || !matchesDiaperEdit(next, saved)) throw failure;
-                result = saved;
               }
               // Chosen on the share sheet. A category that's gone, full or in another space leaves the post unfiled in Saved.
               if (next.file_into) {
@@ -911,13 +921,6 @@ export function BabyProvider({ children }: PropsWithChildren) {
             continue;
           }
           const status = e instanceof ApiError ? e.status : -1;
-          // Her own visit link is refused by an API from before it, and by a family space. The note goes again without it,
-          // with this record's later saves, rather than stopping the queue.
-          if (status === 422 && next.type === "save" && next.record.kind === "journal" && "own_event_id" in next.record.data) {
-            await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.type === "save" && m.record.id === next.record.id ? { ...m, record: withoutOwnVisit(m.record) } : m)) }));
-            rerun.current = true;
-            continue;
-          }
           // A replayed save whose entry was removed elsewhere. It would refuse every pass, and hold everything behind it. With a file, the upload may be what expired.
           if (status === 410 && next.type === "save" && !next.files.length) {
             await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id), records: s.records.filter((r) => r.id !== next.record.id) }));
