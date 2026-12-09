@@ -23,6 +23,17 @@ export const visitBaby = (children: readonly Child[], visit: Visit, today: strin
   : undefined;
 /** Whose measurements a visit takes: its baby's, and none before the visit's day, since a checkup's numbers come from the checkup. */
 export const measuredBaby = (children: readonly Child[], visit: Visit, visitDay: string, today: string) => visitDay > today ? undefined : visitBaby(children, visit, today);
+/** What a visit's page offers, in the order things happen at one. */
+export type VisitPart = "numbers" | "shots" | "said" | "paper";
+/**
+ * The buttons a visit shows, decided by whom it's for and never by what's saved, so the grid never reflows. A born baby's
+ * checkup from its birth day on takes numbers and shots too; any other visit (hers, or a pregnancy's) what they said and
+ * papers. A baby's checkup still to come is `ahead`, and says when they open in the grid's place.
+ */
+export function visitParts(children: readonly Child[], visit: Visit, visitDay: string, today: string): { ahead: boolean; parts: VisitPart[] } {
+  const baby = visitBaby(children, visit, today), theirs = !!baby && visitDay >= baby.birth_date!;
+  return { ahead: !!baby && visitDay > today, parts: theirs ? ["numbers", "shots", "said", "paper"] : ["said", "paper"] };
+}
 /** A question or note about one baby can't sit on another's visit. General ones fit any, and any fits a family one, as the API has it. */
 export const fitsVisit = (row: Pick<BabyRecord, "child_id" | "space_id">, visit: Pick<BabyRecord, "child_id" | "space_id">) =>
   row.space_id === visit.space_id && (!row.child_id || !visit.child_id || row.child_id === visit.child_id);

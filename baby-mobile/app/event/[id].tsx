@@ -86,7 +86,8 @@ export default function EventDetail() {
         id, kind: "event", title: visitTitle ? `Follow up: ${visitTitle}` : "Follow up", body: "", child_id: row.child_id,
         space_id: row.space_id, generation: row.generation ?? generationOf(state.bootstrap, row.space_id), shared: !!row.space_id && row.space_id !== state.bootstrap?.personal_space_id,
         occurred_at: zonedInstant(today, 0, 0, timezone).toISOString(), files: [],
-        data: { timezone, category: "reminder", all_day: true, reminder_minutes: [] },
+        // From a visit, which D0 keeps and hides from caregivers. That morning, once reminders are on.
+        data: { timezone, category: "reminder", all_day: true, reminder_minutes: b.state.bootstrap?.reminders?.push ? [0] : [], ...(appointment ? { from_visit: row.id } : {}) },
       } } };
     });
     if (!b.latest().drafts[slot]) return;
@@ -97,7 +98,8 @@ export default function EventDetail() {
     // A caregiver sees the birth record on the calendar, but it's the parents' to change.
     ...(parentsOnly ? [] : [{ title: "Edit event", icon: "pencil-outline" as const, onPress: () => repeating && !birthRecord ? setAsking("edit") : edit() }]),
     ...(phoneCalendarAvailable() ? [{ title: "Add to my phone’s calendar", icon: "phone-portrait-outline" as const, detail: phoneEventLine(row, shown, today), onPress: () => void addToPhone() }] : []),
-    ...(medical && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => setError(messageFor(e))) }] : []),
+    // A visit has Add a follow-up under Next steps; an event that kept follow-up words from before keeps it here.
+    ...(medical && !appointment && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => setError(messageFor(e))) }] : []),
     ...(parentsOnly ? [] : [{ title: "Delete event", icon: "trash-outline" as const, destructive: true, onPress: removeEvent }]),
   ];
   const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
@@ -128,11 +130,15 @@ export default function EventDetail() {
       {(!medicalVisit(row.data) || medical) && !!row.body && <Copy>{row.body}</Copy>}
       {!!b.state.bootstrap!.reminders?.push && !!row.data.reminder_minutes?.length && <Copy kind="small" tone="muted">{`Reminder: ${row.data.reminder_minutes.map((minutes) => reminderName(minutes, shown.all_day)).join(", ")}`}</Copy>}
     </Card>
-    {appointment && medical && <Button size="lg" icon="calendar-outline" title="Book next"
-      onPress={() => router.push({ pathname: "/edit", params: { kind: "event", from: row.id, at: original } })} />}
-    {booked && <Row numericDetail title="Next visit" detail={eventWhen(booked, today, timezone)} icon="calendar-outline" onPress={() => openEvent(booked)} />}
     {/* The birth record's papers, from the calendar too. A caregiver never sees them (VisitPapers). */}
     {row.data.birth_record === true && <VisitPapers event={row} on="birth" />}
     {medical && (appointment ? <VisitSections visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} /> : familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver" ? <EventNotes event={row} /> : <VisitLinks visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} />)}
+    {/* After the visit, last on the page. */}
+    {appointment && medical && <View style={{ gap: 10 }}>
+      <Copy kind="heading">Next steps</Copy>
+      <Button size="lg" icon="calendar-outline" title="Book next" onPress={() => router.push({ pathname: "/edit", params: { kind: "event", from: row.id, at: original } })} />
+      {booked && <Row numericDetail title="Next visit" detail={eventWhen(booked, today, timezone)} icon="calendar-outline" onPress={() => openEvent(booked)} />}
+      {holdsSpace(b.state.bootstrap, row.space_id, row.generation) && <Button secondary size="lg" icon="arrow-redo-outline" title="Add a follow-up" onPress={() => void followUp(row).catch((e) => toast(messageFor(e)))} />}
+    </View>}
   </Screen>;
 }

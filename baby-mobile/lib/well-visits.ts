@@ -58,5 +58,11 @@ export function onceEachShot(shots: readonly BabyRecord[], timeZone?: string | n
     .filter((row) => { const key = `${row.child_id}:${shotName(row.title)}@${recordDay(row.occurred_at, timeZone)}`; return !seen.has(key) && !!seen.add(key); });
 }
 /** Shots given at one visit, oldest first, as she added them. */
+/** Shot names already recorded for this baby, newest first and each once, for one-tap chips. Only what the family typed: there's no schedule. */
+export function shotNames(rows: readonly BabyRecord[], childId: string, skip: readonly string[] = [], count = 12) {
+  const seen = new Set(skip.map(shotName)), names: string[] = [];
+  for (const row of recordedShots(rows, childId)) if (row.title.trim() && !seen.has(shotName(row.title))) { seen.add(shotName(row.title)); names.push(row.title.trim()); }
+  return names.slice(0, count);
+}
 export const visitShots = (rows: readonly BabyRecord[], eventId: string) =>
   rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.data.event_id === eventId).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.created_at.localeCompare(b.created_at));

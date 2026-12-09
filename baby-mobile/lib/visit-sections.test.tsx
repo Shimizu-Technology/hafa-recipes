@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EventOccurrence, type Mutation } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string, string>, focuses: new Set<() => void>(), upcoming: [] as any[], push: vi.fn(), toast: vi.fn(), ids: 0, deferEffects: false }));
+const mock = vi.hoisted(() => ({ saved: vi.fn(), baby: null as any, params: {} as Record<string, string>, focuses: new Set<() => void>(), upcoming: [] as any[], push: vi.fn(), toast: vi.fn(), ids: 0, deferEffects: false }));
 vi.mock("react", async () => {
   const actual = await vi.importActual<typeof import("react")>("react");
   return { ...actual, useEffect: (run: Parameters<typeof actual.useEffect>[0], deps: Parameters<typeof actual.useEffect>[1]) => actual.useEffect(mock.deferEffects ? () => undefined : run, deps) };
@@ -28,7 +28,8 @@ vi.mock("../components/record-row", () => ({ kindIcon: { question: "q", journal:
 vi.mock("../components/visit-measurements", () => ({ VisitMeasurements: "VisitMeasurements" }));
 vi.mock("../components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("../components/visit-shots", () => ({ VisitShots: "VisitShots" }));
-import { LinkQuestions, NextVisitQuestions, RecordVisit, useVisitDrafts, VisitLinks, VisitQuestions, VisitSections } from "../components/visit-sections";
+vi.mock("../components/visit-actions", () => ({ VisitActions: "VisitActions" }));
+import { EventNotes, LinkQuestions, NextVisitQuestions, RecordVisit, useVisitDrafts, VisitLinks, VisitQuestions, VisitSaid, VisitSections } from "../components/visit-sections";
 import { useVisitRecords } from "@/lib/use-visit";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
@@ -44,6 +45,8 @@ function setup(records: BabyRecord[]) {
   mock.baby = account;
   return account;
 }
+/** The visit's page with its What they said sheet open over it, as the two are on the phone. */
+const Page = ({ visit }: { visit: React.ComponentProps<typeof VisitSections>["visit"] }) => <><VisitSections visit={visit} /><VisitSaid visit={visit} onSaved={mock.saved} open={(go) => go()} /></>;
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
 const row = (title: string) => all("Row").find((n) => n.props.title === title)!;
 async function mount(node: React.ReactElement) { await act(async () => { renderer = create(node); }); }
@@ -93,15 +96,15 @@ it("opens this baby's doctor summary from the appointment", async () => {
 it("keeps a half-typed question and note when she leaves the appointment and comes back", async () => {
   setup([]);
   const visit = { id: "left-and-back", child_id: "mia" }, field = (label: string) => all("Field").find((n) => n.props.label === label)!;
-  await mount(<VisitSections visit={visit} />);
+  await mount(<Page visit={visit} />);
   await act(async () => { field("Add a question for the doctor").props.onChange("Is a tarry"); });
   await act(async () => { field("In your words").props.onChange("She said to"); });
   await act(async () => renderer!.unmount());
-  await mount(<VisitSections visit={visit} />);
+  await mount(<Page visit={visit} />);
   expect(field("Add a question for the doctor").props.value).toBe("Is a tarry");
   expect(field("In your words").props.value).toBe("She said to");
   await act(async () => renderer!.unmount());
-  await mount(<VisitSections visit={{ id: "another-visit", child_id: "mia" }} />);
+  await mount(<Page visit={{ id: "another-visit", child_id: "mia" }} />);
   expect(field("Add a question for the doctor").props.value).toBe("");
 });
 
@@ -114,26 +117,28 @@ it("doesn't save an empty question, and its button says so", async () => {
 });
 it("keeps what the doctor said as a clinician instruction on this visit", async () => {
   const b = setup([]);
-  await mount(<VisitSections visit={{ id: "visit", child_id: null }} />);
+  await mount(<Page visit={{ id: "visit", child_id: null }} />);
   await add("In your words", "Save this note", "Come back in a week");
   expect(b.state.outbox[0]).toMatchObject({ record: { kind: "journal", body: "Come back in a week", data: { provenance: "clinician_instruction", event_id: "visit" } } });
 });
 it("takes what she's typed of the doctor's words to Journal's editor, to add a photo, still on this visit", async () => {
   const b = setup([record("visit", "event", { category: "appointment", timezone: guam })]);
-  await mount(<VisitSections visit={{ id: "visit", child_id: null }} />);
+  await mount(<Page visit={{ id: "visit", child_id: null }} />);
   await act(async () => { all("Field").find((n) => n.props.label === "In your words")!.props.onChange("Rash cream twice a day"); });
   await act(async () => { await all("Button").find((n) => n.props.title === "Add a photo with the doctor’s words")!.props.onPress(); });
   const [slot, draft] = Object.entries(b.state.drafts)[0] as [string, any];
   expect(draft).toMatchObject({ kind: "journal", body: "Rash cream twice a day", files: [], data: { provenance: "clinician_instruction", event_id: "visit" } });
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/edit", params: { draft: slot, kind: "journal" } });
   expect(all("Field").find((n) => n.props.label === "In your words")!.props.value).toBe("");
-  // Papers go on the visit; her own notes keep their place below.
-  expect(all("VisitPapers")[0].props.event.id).toBe("visit");
-  expect(all("Copy").some((n) => n.props.children === "Your own notes")).toBe(true);
+  // The sheet goes first, then the editor opens on the page.
+  expect(mock.push).toHaveBeenCalledTimes(1);
+  // Papers are listed on the visit, added from Photo of a paper; "Your own notes" is gone from a visit.
+  expect(all("VisitPapers")[0].props).toMatchObject({ event: { id: "visit" }, adding: false });
+  expect(all("Copy").some((n) => n.props.children === "Your own notes")).toBe(false);
 });
 it("links a saved question to this visit with one tap, keeping the rest of it", async () => {
   const b = setup([{ ...record("loose", "question", { attachment_ids: ["a"] }), revision: 2 }]);
-  await mount(<VisitSections visit={{ id: "visit", child_id: null }} />);
+  await mount(<Page visit={{ id: "visit", child_id: null }} />);
   await act(async () => { await row("loose").props.onPress(); });
   expect(b.state.outbox[0]).toMatchObject({ type: "save", record: { id: "loose", revision: 2, data: { event_id: "visit", attachment_ids: ["a"] } } });
 });
@@ -276,14 +281,14 @@ describe("which questions fit which visit", () => {
   const withChildren = (rows: BabyRecord[]) => { const b = setup(rows); b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children } }; return b; };
   it("offers a child's appointment only that child's questions and general ones", async () => {
     withChildren([person("noas", "noa"), person("kais", "kai"), person("general", null)]);
-    await mount(<VisitSections visit={{ id: "visit", child_id: "noa" }} />);
+    await mount(<Page visit={{ id: "visit", child_id: "noa" }} />);
     expect(row("noas")).toBeDefined();
     expect(row("general")).toBeDefined();
     expect(row("kais")).toBeUndefined();
   });
   it("offers a family appointment every question and says whose each is", async () => {
     withChildren([person("noas", "noa"), person("kais", "kai"), person("general", null), person("on-it", "kai", { event_id: "visit" })]);
-    await mount(<VisitSections visit={{ id: "visit", child_id: null }} />);
+    await mount(<Page visit={{ id: "visit", child_id: null }} />);
     expect(row("noas").props.detail).toBe("For Noa · Tap to add to this visit");
     expect(row("kais").props.detail).toBe("For Kai · Tap to add to this visit");
     expect(row("general").props.detail).toBe("Tap to add to this visit");
@@ -330,7 +335,8 @@ describe("on an event that isn't an appointment any more", () => {
     setup([was]);
     await mount(<VisitLinks visit={was} />);
     expect(all("VisitPapers")[0].props).toMatchObject({ event: { id: "was" }, adding: false });
-    expect(all("VisitShots")[0].props).toMatchObject({ visit: { id: "was" }, adding: false });
+    expect(all("VisitShots")[0].props).toMatchObject({ visit: { id: "was" } });
+    expect(all("VisitShots")[0].props.adding).toBeFalsy();
   });
   it("lists the shots of the date shown, a moved one too, and comes back to the date she opened (#996)", async () => {
     mock.params = { at: "2026-11-08T00:00:00Z" };
@@ -362,46 +368,48 @@ describe("family visit capture", () => {
     return b;
   }
   it("keeps a Just me note in her Journal on the visit day, with only her own link to the visit", async () => {
-    const b = family(); await mount(<VisitSections visit={visit} />);
+    const b = family(); await mount(<Page visit={visit} />);
     await add("In your words", "Save this note", "My own words");
     expect(b.state.outbox[0]).toMatchObject({ space_id: "p", record: { kind: "journal", child_id: "baby", occurred_at: visit.occurred_at, data: { event_id: null, own_event_id: visit.id, just_me: true } } });
     expect(mock.toast).toHaveBeenCalledWith("Saved. Only you can see it, here and in Journal.");
   });
   it("still shows her a note she kept to herself on the visit, and says so, under the box (UI-07)", async () => {
-    const b = family(); await mount(<VisitSections visit={visit} />);
+    const b = family(), sheet = <VisitSaid visit={visit} onSaved={mock.saved} open={(go) => go()} />; await mount(sheet);
     const box = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Field" && n.props.label === "In your words")[0];
     await act(async () => { all("Field").find((n) => n.props.label === "In your words")!.props.onChange("Kept to myself"); });
     await expectNothingAboveMoves(renderer!, box, async () => {
       await all("Button").find((n) => n.props.title === "Save this note")!.props.onPress();
       // Saved in her personal space, as her phone then holds it.
       b.state.records.push({ ...b.state.outbox[0].record, space_id: "p" });
-      renderer!.update(<VisitSections visit={visit} />);
+      renderer!.update(sheet);
     });
+    // The sheet closes on Save, and the page lists it under What they said.
+    expect(mock.saved).toHaveBeenCalledTimes(1);
+    await act(async () => renderer!.unmount()); await mount(<VisitSections visit={visit} />);
     expect(row("Kept to myself").props.detail).toBe("Just me");
   });
   it("starts what the doctor said and her own notes where her new entries start (Settings)", async () => {
-    const b = family("parent", true); await mount(<VisitSections visit={visit} />);
+    const b = family("parent", true); await mount(<Page visit={visit} />);
     const shared = () => all("Choice").filter((n) => n.props.label === "Share with the family on this visit");
     expect(shared()[1].props.selected).toBe(true);
-    expect(all("Choice").find((n) => n.props.label === "Share this new note with the family on this event")!.props.selected).toBe(true);
     await add("In your words", "Save this note", "Feed every 3 hours");
     expect(b.state.outbox[0]).toMatchObject({ space_id: "f", record: { kind: "journal", data: { event_id: visit.id, provenance: "clinician_instruction" } } });
     expect(b.state.outbox[0].record.data.own_event_id).toBeUndefined();
     await act(async () => renderer!.unmount());
-    family("parent", false); await mount(<VisitSections visit={visit} />);
+    family("parent", false); await mount(<Page visit={visit} />);
     expect(all("Choice").filter((n) => n.props.label === "Keep to myself")[1].props.selected).toBe(true);
-    expect(all("Choice").find((n) => n.props.label === "Share this new note with the family on this event")!.props.selected).toBe(false);
   });
+  // An event's own notes, which a visit no longer has (D3a), on an event that isn't an appointment.
   it("follows a change to where her new entries start until she taps the note's own choice", async () => {
-    const b = family("parent", false); await mount(<VisitSections visit={visit} />);
+    const b = family("parent", false); await mount(<EventNotes event={visit} />);
     const choice = () => all("Choice").find((n) => n.props.label === "Share this new note with the family on this event")!;
     expect(choice().props.selected).toBe(false);
     b.state.bootstrap.profile = { ...b.state.bootstrap.profile, new_entries_shared: true };
-    await act(async () => renderer!.update(<VisitSections visit={visit} />));
+    await act(async () => renderer!.update(<EventNotes event={visit} />));
     expect(choice().props.selected).toBe(true);
     await act(async () => choice().props.onPress());
     b.state.bootstrap.profile = { ...b.state.bootstrap.profile, new_entries_shared: true };
-    await act(async () => renderer!.update(<VisitSections visit={visit} />));
+    await act(async () => renderer!.update(<EventNotes event={visit} />));
     expect(choice().props.selected).toBe(false);
   });
   it("lists her own notes kept from this visit only, and takes Write a note's draft there privately", async () => {
@@ -409,14 +417,18 @@ describe("family visit capture", () => {
     b.state.records.push({ ...record("mine", "journal", { just_me: true, own_event_id: visit.id }), space_id: "p" },
       { ...record("other-visit", "journal", { just_me: true, own_event_id: "elsewhere" }), space_id: "p" });
     await mount(<VisitSections visit={visit} />);
-    expect(row("mine").props.detail).toBe("Just me");
+    // A note from before, under What they said, marked as hers.
+    expect(row("mine").props.detail).toBe("Your own note · Just me");
     expect(all("Row").some((n) => n.props.title === "other-visit")).toBe(false);
+    expect(all("Row").some((n) => n.props.title === "Write a note or add photos")).toBe(false);
+    await act(async () => renderer!.unmount()); await mount(<EventNotes event={visit} />);
+    expect(row("mine").props.detail).toBe("Just me");
     await act(async () => { await row("Write a note or add photos").props.onPress(); });
     const draft = Object.values(b.state.drafts)[0] as any;
     expect(draft).toMatchObject({ space_id: "p", data: { event_id: null, own_event_id: visit.id, provenance: "caregiver_observation" } });
   });
   it("shares only after the writer chooses to share that box", async () => {
-    const b = family(); await mount(<VisitSections visit={visit} />);
+    const b = family(); await mount(<Page visit={visit} />);
     const choices = all("Choice").filter((n) => n.props.label === "Share with the family on this visit");
     await act(async () => choices[1].props.onPress());
     await add("In your words", "Save this note", "For our family");
@@ -426,7 +438,7 @@ describe("family visit capture", () => {
     expect(b.state.outbox[1]).toMatchObject({ space_id: "p", record: { kind: "question", child_id: null, title: "Question for Baby", data: { event_id: null } } });
   });
   it("defaults questions Shared, keeps each choice after Save, and resets empty boxes on returning", async () => {
-    const b = family(); await mount(<VisitSections visit={visit} />);
+    const b = family(); await mount(<Page visit={visit} />);
     const shared = () => all("Choice").filter((n) => n.props.label === "Share with the family on this visit");
     expect(shared()[0].props.selected).toBe(true); expect(shared()[1].props.selected).toBe(false);
     await add("Add a question for the doctor", "Add question", "Shared question");
@@ -440,7 +452,7 @@ describe("family visit capture", () => {
   });
   it.each(["visit", "Today"])("keeps a private question choice with its words across focus on %s", async (screen) => {
     const b = family(), upcoming = { ...appointment(visit.id, new Date(Date.now() + 86400000).toISOString()), child_id: "baby" };
-    await mount(screen === "visit" ? <VisitSections visit={visit} /> : <NextVisitQuestions items={[upcoming]} />);
+    await mount(screen === "visit" ? <Page visit={visit} /> : <NextVisitQuestions items={[upcoming]} />);
     const field = () => all("Field").find((n) => n.props.label === "Add a question for the doctor")!;
     await act(async () => field().props.onChange("Sensitive private question"));
     await act(async () => all("Choice").filter((n) => n.props.label === "Keep to myself")[0].props.onPress());
@@ -455,7 +467,7 @@ describe("family visit capture", () => {
     expect(all("Choice").filter((n) => n.props.label === "Share with the family on this visit")[0].props.selected).toBe(true);
   });
   it("keeps a chosen shared note with its words across focus and after Save, then resets an empty box", async () => {
-    const b = family(); await mount(<VisitSections visit={visit} />);
+    const b = family(); await mount(<Page visit={visit} />);
     const shared = () => all("Choice").filter((n) => n.props.label === "Share with the family on this visit")[1];
     await act(async () => shared().props.onPress());
     await act(async () => all("Field").find((n) => n.props.label === "In your words")!.props.onChange("Chosen shared note"));
@@ -468,42 +480,42 @@ describe("family visit capture", () => {
     expect(shared().props.selected).toBe(false);
   });
   it("restores the privacy choice when a visit with typed words remounts", async () => {
-    const b = family(); await mount(<VisitSections visit={visit} />);
+    const b = family(); await mount(<Page visit={visit} />);
     await act(async () => all("Field").find((n) => n.props.label === "Add a question for the doctor")!.props.onChange("Keep this private after remount"));
     await act(async () => all("Choice").filter((n) => n.props.label === "Keep to myself")[0].props.onPress());
-    await act(async () => renderer!.unmount()); await mount(<VisitSections visit={visit} />);
+    await act(async () => renderer!.unmount()); await mount(<Page visit={visit} />);
     expect(all("Choice").filter((n) => n.props.label === "Keep to myself")[0].props.selected).toBe(true);
     await act(async () => { await all("Button").find((n) => n.props.title === "Add question")!.props.onPress(); });
     expect(b.state.outbox[0]).toMatchObject({ space_id: "p", record: { kind: "question", child_id: null } });
   });
   it("uses series wording for both capture choices and the private confirmation", async () => {
     const b = family(), repeating = { ...visit, data: { recurrence: { frequency: "weekly" as const } } }; b.state.records = [repeating];
-    await mount(<VisitSections visit={repeating} />);
+    await mount(<Page visit={repeating} />);
     expect(all("Choice").filter((n) => n.props.label === "Share with the family in this series")).toHaveLength(2);
     await act(async () => all("Choice").filter((n) => n.props.label === "Keep to myself")[0].props.onPress());
     await add("Add a question for the doctor", "Add question", "Private series question");
     expect(mock.toast).toHaveBeenCalledWith("Saved on this phone in Journal. Not attached to the shared series.");
   });
   it("narrows an in-progress shared note after a caregiver downgrade without widening it on return", async () => {
-    const b = family(); await mount(<VisitSections visit={visit} />);
+    const b = family(); await mount(<Page visit={visit} />);
     await act(async () => all("Choice").filter((n) => n.props.label === "Share with the family on this visit")[1].props.onPress());
     await act(async () => all("Field").find((n) => n.props.label === "In your words")!.props.onChange("Words kept through a role change"));
     b.state.bootstrap.spaces.find((space: any) => space.id === "f").role = "caregiver";
-    await act(async () => renderer!.update(<VisitSections visit={visit} />));
+    await act(async () => renderer!.update(<Page visit={visit} />));
     await act(async () => { await all("Button").find((n) => n.props.title === "Save this note")!.props.onPress(); });
     expect(b.state.outbox[0]?.space_id).toBe("p");
     b.state.bootstrap.spaces.find((space: any) => space.id === "f").role = "parent";
-    await act(async () => renderer!.update(<VisitSections visit={visit} />));
+    await act(async () => renderer!.update(<Page visit={visit} />));
     expect(all("Choice").filter((n) => n.props.label === "Keep to myself")[1].props.selected).toBe(true);
   });
   it("keeps a caregiver's retained Shared note private before passive narrowing effects run", async () => {
-    const b = family(); await mount(<VisitSections visit={visit} />);
+    const b = family(); await mount(<Page visit={visit} />);
     await act(async () => all("Choice").filter((n) => n.props.label === "Share with the family on this visit")[1].props.onPress());
     await act(async () => all("Field").find((n) => n.props.label === "In your words")!.props.onChange("Retained shared words"));
     await act(async () => renderer!.unmount());
     b.state.bootstrap.spaces.find((space: any) => space.id === "f").role = "caregiver";
     mock.deferEffects = true;
-    await mount(<VisitSections visit={visit} />);
+    await mount(<Page visit={visit} />);
     const said = all("Copy").map((n) => n.props.children).join(" ");
     expect(said).not.toContain("Shared with family on this visit.");
     expect(said).toContain("Only you will see it, here and in your Journal.");
@@ -518,10 +530,10 @@ describe("family visit capture", () => {
     expect(b.state.outbox[0]).toMatchObject({ space_id: "p", record: { kind: "question", data: { event_id: personal.id } } });
   });
   it.each(["caregiver", "demoted"])("lets a %s write her own note on the event, kept to herself, when new entries start Shared", async (who) => {
-    const b = family(who === "caregiver" ? "caregiver" : "parent", true); await mount(<VisitSections visit={visit} />);
+    const b = family(who === "caregiver" ? "caregiver" : "parent", true); await mount(<EventNotes event={visit} />);
     if (who === "demoted") {
       b.state.bootstrap.spaces.find((space: any) => space.id === "f").role = "caregiver";
-      await act(async () => renderer!.update(<VisitSections visit={visit} />));
+      await act(async () => renderer!.update(<EventNotes event={visit} />));
     }
     expect(all("Choice").some((n) => n.props.label === "Share this new note with the family on this event")).toBe(false);
     await act(async () => { await row("Write a note or add photos").props.onPress(); });
@@ -535,7 +547,7 @@ describe("family visit capture", () => {
     expect(row("mine").props.detail).toBe("Just me");
   });
   it("doesn't offer a caregiver shared writing or doctor-question capture", async () => {
-    const b = family("caregiver"); await mount(<VisitSections visit={visit} />);
+    const b = family("caregiver"); await mount(<Page visit={visit} />);
     expect(all("Choice")).toHaveLength(0);
     expect(all("Field").some((n) => n.props.label === "Add a question for the doctor")).toBe(false);
     await add("In your words", "Save this note", "My private note");
@@ -578,7 +590,7 @@ it("carries a queued local attachment when linking before its first upload", asy
 
 it("carries the visit's actual date, repeat scope and all-day zone into its summary", async () => {
   setup([]); mock.params = { at: "2026-11-07T14:00:00Z" }; const visit = { ...record("series", "event", { timezone: "Pacific/Guam", all_day: true, recurrence: { frequency: "weekly" } }), occurred_at: "2026-11-14T14:00:00Z", title: "Family check" };
-  await mount(<VisitSections visit={visit} />);
+  await mount(<Page visit={visit} />);
   await act(async () => row("Doctor summary").props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/doctor-summary", params: { child: undefined, visit: "series", visitTitle: "Family check", at: visit.occurred_at, visitAt: mock.params.at, series: "1", allDay: "1", eventZone: "Pacific/Guam" } });
 });
@@ -586,7 +598,7 @@ it("carries the visit's actual date, repeat scope and all-day zone into its summ
 it("labels repeating questions as series-wide and returns to the originating occurrence", async () => {
   const event = { ...record("series", "event", { recurrence: { frequency: "weekly" } }), occurred_at: "2026-11-01T00:00:00Z" }, q = record("series-q", "question", { event_id: "series" });
   setup([event, q]); mock.params = { at: "2026-11-15T00:00:00Z" };
-  await mount(<VisitSections visit={event} />);
+  await mount(<Page visit={event} />);
   expect(JSON.stringify(renderer!.toJSON())).toContain("Questions for this appointment series");
   expect(JSON.stringify(renderer!.toJSON())).toContain("every date in this series");
   await act(async () => row("series-q").props.onPress());
@@ -619,7 +631,35 @@ it("fetches an uncached linked event and gives its real title and series action"
 });
 it("uses series wording when adding saved questions, then taking them off", async () => {
   const event = record("repeat", "event", { recurrence: { frequency: "weekly" } }), q = record("loose", "question");
-  setup([event, q]); await mount(<VisitSections visit={event} />);
+  setup([event, q]); await mount(<Page visit={event} />);
   await act(async () => row("loose").props.onPress());
   expect(mock.toast).toHaveBeenCalledWith("Added to this series.");
+});
+
+describe("the visit page (D3a)", () => {
+  const visit = { ...record("checkup", "event", { category: "appointment", timezone: guam }), child_id: "baby" };
+  const order = () => renderer!.root.findAll((n) => ["VisitActions", "VisitMeasurements", "VisitShots", "VisitPapers", "Copy"].includes(String(n.type)))
+    .map((n) => String(n.type) === "Copy" ? n.props.children : String(n.type)).filter((it) => typeof it !== "string" || /^(Visit|What they said|Questions for the doctor)/.test(it));
+  it("puts questions first, then the buttons, then what's saved under them, with no note box or Your own notes on the page", async () => {
+    setup([visit, record("said", "journal", { event_id: "checkup", provenance: "clinician_instruction" }), { ...record("mine", "journal", { event_id: "checkup" }), created_by: "someone-else" }]);
+    await mount(<VisitSections visit={visit} />);
+    expect(order()).toEqual(["Questions for the doctor", "VisitActions", "VisitMeasurements", "VisitShots", "What they said", "VisitPapers"]);
+    expect(all("VisitActions")[0].props).toMatchObject({ visit: { id: "checkup" }, event: { id: "checkup" } });
+    expect(all("VisitMeasurements")[0].props.adding).toBeFalsy();
+    expect(all("VisitPapers")[0].props.adding).toBe(false);
+    expect(all("Field").map((n) => n.props.label)).toEqual(["Add a question for the doctor"]);
+    // A note from before keeps showing, under What they said, and says whose it was.
+    expect(row("mine").props.detail).toBe("A parent’s note");
+    expect(row("said").props.detail).toBeUndefined();
+  });
+  it("adds what's saved below the buttons, so a save never moves them (UI-07)", async () => {
+    const b = setup([visit]);
+    await mount(<VisitSections visit={visit} />);
+    const grid = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "VisitActions")[0];
+    await expectNothingAboveMoves(renderer!, grid, () => {
+      b.state.records.push(record("said", "journal", { event_id: "checkup", provenance: "clinician_instruction" }), record("shot", "custom", { label: "Shot", event_id: "checkup" }));
+      renderer!.update(<VisitSections visit={visit} />);
+    });
+    expect(row("said")).toBeDefined();
+  });
 });

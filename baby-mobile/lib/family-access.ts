@@ -19,6 +19,7 @@ const visitPrivateFields = new Set([
   "results",
   "result_status",
   "follow_up",
+  "from_visit",
   "paste_origin",
   "clinician_age",
   "due_date_snapshot",

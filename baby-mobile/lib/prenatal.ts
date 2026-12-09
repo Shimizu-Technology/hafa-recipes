@@ -16,7 +16,7 @@ export function snapshotVisit(draft: EditorDraft, due: string | null | undefined
 
 /** Kept after a category edit, with a fallback for visits saved before the marker. */
 export function medicalVisit(data: EditorDraft["data"]) {
-  return data.category === "appointment" || data.medical_visit === true || data.birth_record === true || [data.results, data.result_status, data.follow_up, data.clinician_age, data.due_date_snapshot, data.provider_default_at].some((value) => value != null);
+  return data.category === "appointment" || data.medical_visit === true || data.birth_record === true || [data.results, data.result_status, data.follow_up, data.from_visit, data.clinician_age, data.due_date_snapshot, data.provider_default_at].some((value) => value != null);
 }
 
 /** Recover the pregnancy behind a babyless visit's due-date snapshot, including after birth. */
