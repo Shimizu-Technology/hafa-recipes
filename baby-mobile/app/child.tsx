@@ -7,7 +7,7 @@ import { ApiError } from "@/lib/api";
 import { canAddBaby, canChangeBaby, rowFence, spaceFence, spaceForChild } from "../lib/spaces";
 import { messageFor, type Child, type ChildEdits, type ChildField } from "@/lib/models";
 import { dayKey, dayRange } from "@/lib/tracker";
-import { atBirthEntries } from "../lib/growth-chart";
+import { birthEntries } from "../lib/growth-chart";
 import { growthWords } from "../lib/care-format";
 import { useTodayCare } from "@/lib/today-care";
 import { profileToday } from "@/lib/timing";
@@ -37,7 +37,7 @@ type AtBirthTaken = { weight: boolean; length: boolean };
 function AtBirth({ child, children }: { child: Child; children: (taken: AtBirthTaken) => React.ReactNode }) {
   const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, day = dayRange(child.birth_date!, timeZone),
     care = useTodayCare({ kinds: ["growth"], child: child.id, occurred_from: day.from, occurred_to: day.to, poll: false }),
-    entries = atBirthEntries(care.all, child, timeZone),
+    entries = birthEntries(care.all, child, timeZone),
     // Until the first read answers, the boxes wait rather than show and then go. With no signal, they show.
     settled = care.read || !!care.error,
     has = (measure: "weight" | "length") => !settled || entries.some((entry) => typeof entry.data[measure] === "number");

@@ -824,13 +824,19 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
   - the photo from `useGallery`, so a caregiver's comes from what a parent showed them;
   - the next visit from `useUpcomingEvents`: an appointment on this baby, never her own visit on no baby;
   - growth, shots (`recordedShots`) and firsts (`keepsakes`) from the same reads their lists use.
-- **"At birth" (`atBirthEntries` in `lib/growth-chart.ts`)** is `birthEntries` less an entry measured at a checkup, which reads as that checkup. The form's At birth row uses it too. The chart and doctor summary are unchanged.
+- **"At birth" is one rule (`birthDay` in `lib/growth-chart.ts`, after review):**
+  - the birth day's growth entries never count the going-home weight, or one taken at a checkup that day (`event_id`), which reads as that checkup;
+  - `birthEntries`, `birthWords`, the chart's setup point (`measuredOn`), the doctor summary, Today's birth-day card (`bornMeasures`), Edit details and the overview all share it;
+  - Growth doesn't label a checkup point "At birth".
+- Setup's birth measures read in the unit of her newest measurement, as the chart does.
+- Growth's setup "At birth" row opens Edit details for a parent, and the baby's page for a caregiver.
 - **Before the birth,** Growth, Shots and Firsts say "Starts once [name] is here".
 - **Links:**
-  - Well visits and Milestones show the selected baby, so opening one of them from another baby's page selects that baby first.
+  - Well visits and Milestones take a `child` param, as Growth does, so the overview opens them for its baby without changing the baby Today shows. A baby switch there stays on that screen.
   - Today's age card has "[name]’s page" right under its "Week 3" heading, above the facts.
   - Tracker's Day view has the baby's name as a quiet row above Care logs.
-  - Settings lists every baby, a caregiver's too.
+  - Settings lists every baby, a caregiver's too, and doesn't ask a caregiver to add dates.
+- A file that turns out not to be a photo drops out of the overview's frame, and the next photo shows.
 
 ### D0: the API (additive, only where A hasn't done it)
 

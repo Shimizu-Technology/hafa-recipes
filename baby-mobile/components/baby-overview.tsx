@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "../lib/context";
@@ -6,11 +7,11 @@ import { useUpcomingEvents } from "../lib/use-events";
 import { useGallery } from "../lib/use-gallery";
 import { useVisitTitles } from "../lib/visit-titles";
 import { eventWhen, nextEvent } from "../lib/events";
-import { profileToday, timingChild, todayStage } from "../lib/timing";
+import { profileToday, todayStage } from "../lib/timing";
 import { babyAge } from "../lib/care-glance";
 import { growthWords } from "../lib/care-format";
 import { dayKey, keyDate, recordDay } from "../lib/tracker";
-import { atBirthEntries, birthWords } from "../lib/growth-chart";
+import { birthEntries, birthWords } from "../lib/growth-chart";
 import { isGoingHome } from "../lib/birth-sync";
 import { recordedShots } from "../lib/well-visits";
 import { checkedMilestones, customFirsts, keepsakes } from "../lib/milestones";
@@ -29,9 +30,15 @@ export function shortDay(key: string, today: string) {
   return keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(key.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }) });
 }
 
-/** The birth's measurements in words, from the birth day's entries and then setup's answers. */
-export const atBirthWords = (rows: readonly BabyRecord[], child: Child, timeZone?: string | null) =>
-  birthWords(child, [], timeZone, atBirthEntries(rows, child, timeZone));
+/**
+ * The birth's measurements in words, from the birth day's entries and then setup's answers, which read in the unit of
+ * her latest measurement as the Growth chart's do. The birth day's own entries aren't passed as logs, or they'd be left out.
+ */
+export function atBirthWords(rows: readonly BabyRecord[], child: Child, timeZone?: string | null) {
+  const entries = birthEntries(rows, child, timeZone),
+    later = rows.filter((row) => row.kind === "growth" && row.child_id === child.id && !entries.includes(row)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  return birthWords(child, later, timeZone, entries);
+}
 
 /**
  * The newest measurement and where it's from: the birth, going home, the checkup it was taken at, or only its day. With
@@ -46,7 +53,7 @@ export function lastGrowth(rows: readonly BabyRecord[], child: Child, today: str
   }
   const visit = latest.data.event_id as string | undefined,
     from = isGoingHome(latest) ? "Going home" : visit ? visitTitle(visit) ?? "At a visit"
-      : atBirthEntries(rows, child, timeZone).some((row) => row.id === latest.id) ? "At birth" : "";
+      : birthEntries(rows, child, timeZone).some((row) => row.id === latest.id) ? "At birth" : "";
   return `${growthWords(latest.data)} · ${[from, shortDay(recordDay(latest.occurred_at, timeZone), today)].filter(Boolean).join(", ")}`;
 }
 
@@ -83,14 +90,11 @@ export function BabyOverview({ child }: { child: Child }) {
     custom = useTodayCare({ kinds: ["custom"], pages: 50, limit: 5000, poll: false, child: child.id }),
     milestone = useTodayCare({ kinds: ["milestone"], limit: 500, pages: 2, poll: false, child: child.id }),
     visitTitle = useVisitTitles(b, growth.all.map((row) => row.data.event_id as string | undefined)),
+    // A file that turns out not to be a photo (a PDF on a journal entry) drops out, and the next photo takes the frame.
+    [, setKnown] = useState(0),
     photo = latestPhoto(gallery), visit = nextVisit(upcoming, child, now, timeZone),
     firsts = keepsakes(checkedMilestones(milestone.all, child.id), customFirsts(milestone.all, child.id)),
     later = `Starts once ${name} is here`;
-  // Well visits and Milestones show the selected baby, so this one is chosen first.
-  const asSelected = (open: () => void) => async () => {
-    if (timingChild(b.state, today)?.id !== child.id) await b.commit((s) => ({ ...s, selectedChild: child.id })).catch(() => undefined);
-    open();
-  };
   const lines: Line[] = [
     { key: "visit", title: "Next visit", icon: "medkit-outline", lines: 2,
       detail: visit ? `${visit.title}\n${eventWhen(visit, todayKey, timeZone)}` : "No visit booked\nAdd a visit",
@@ -98,9 +102,9 @@ export function BabyOverview({ child }: { child: Child }) {
     { key: "growth", title: "Last growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitTitle) ?? "Nothing measured yet" : later,
       open: () => router.push({ pathname: "/growth", params: { child: child.id } }) },
     { key: "shots", title: "Shots", icon: "bandage-outline", detail: born ? counted(recordedShots(custom.all, child.id, timeZone), "shot", "shots", todayKey, timeZone) ?? "None recorded yet" : later,
-      open: asSelected(() => router.push("/well-visits")) },
+      open: () => router.push({ pathname: "/well-visits", params: { child: child.id } }) },
     { key: "firsts", title: "Firsts", icon: "ribbon-outline", detail: born ? counted(firsts, "first", "firsts", todayKey, timeZone) ?? "None yet" : later,
-      open: asSelected(() => router.push("/milestones")) },
+      open: () => router.push({ pathname: "/milestones", params: { child: child.id } }) },
     // Parents only: the hospital's papers aren't a caregiver's to open.
     ...(parent && born && child.birth_date ? [{ key: "birth", title: "Birth record", icon: "document-text-outline" as const,
       detail: [`Born ${shortDay(child.birth_date, todayKey)}`, ...atBirthWords(growth.all, child, timeZone)].join(" · "),
@@ -113,7 +117,7 @@ export function BabyOverview({ child }: { child: Child }) {
       onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })}
       style={{ height: photoHeight, borderRadius: radii.card, overflow: "hidden", backgroundColor: c.surface }}>
       {photo ? <>
-        <SavedThumb key={photo.id} id={photo.id} />
+        <SavedThumb key={photo.id} id={photo.id} onKnown={() => setKnown((n) => n + 1)} />
         <View style={{ position: "absolute", left: 12, bottom: 12, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: "rgba(0,0,0,0.45)" }}>
           <Icon name="images-outline" size={14} color="#fff" />
           <Text maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: "#fff", fontVariant: ["tabular-nums"] }}>{photoDay}</Text>

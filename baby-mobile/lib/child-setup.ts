@@ -221,8 +221,9 @@ export function saveProblem(failure: unknown) {
 }
 
 /** The line under a baby's name in Settings. */
-export function babyDetailLine(child: Child) {
-  const when = child.birth_date ? `Born ${friendlyDate(child.birth_date)}` : child.due_date ? `Due ${friendlyDate(child.due_date)}` : "Add a due date or birth date",
+/** `parent` is whether she can change this baby: a caregiver isn't asked to add dates only a parent can. */
+export function babyDetailLine(child: Child, parent = true) {
+  const when = child.birth_date ? `Born ${friendlyDate(child.birth_date)}` : child.due_date ? `Due ${friendlyDate(child.due_date)}` : parent ? "Add a due date or birth date" : "A parent adds the dates",
     sex = child.details?.sex;
   return sex ? `${when} · ${sex === "girl" ? "Girl" : "Boy"}` : when;
 }

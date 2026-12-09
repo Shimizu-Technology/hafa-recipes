@@ -13,7 +13,7 @@ import { removedWarning, waitingShareCount, useWaitingShareCount } from "@/lib/w
 import { peopleEditable } from "../lib/contacts";
 import { babyDetailLine } from "@/lib/child-setup";
 import { careTapCount } from "@/lib/care-widget";
-import { babyLabel, canAddBaby, familyOpen, familySpaces, remindersOn, startsShared } from "../lib/spaces";
+import { babyLabel, canAddBaby, canChangeBaby, familyOpen, familySpaces, remindersOn, startsShared } from "../lib/spaces";
 
 /** Her initials, in the same blush tile as the icons on the rows under it. */
 function InitialsTile({ text }: { text: string }) {
@@ -68,7 +68,7 @@ export default function Settings() {
             key={child.id}
             title={babyLabel(child, b.state.bootstrap)}
             numericDetail
-            detail={babyDetailLine(child)}
+            detail={babyDetailLine(child, canChangeBaby(b.state.bootstrap, child))}
             icon="person-outline"
             onPress={() => router.push({ pathname: "/child", params: { id: child.id } })}
           />

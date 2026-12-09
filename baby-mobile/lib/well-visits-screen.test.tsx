@@ -3,11 +3,11 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const m = vi.hoisted(() => ({ careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn() }));
+const m = vi.hoisted(() => ({ careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
-vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
+vi.mock("expo-router", () => ({ router: { push: vi.fn(), setParams: m.setParams }, useLocalSearchParams: () => m.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, state: { bootstrap: { children: [m.child], profile: { timezone: "Pacific/Guam" } }, selectedChild: null } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, state: { bootstrap: { children: [m.child, ...m.others], profile: { timezone: "Pacific/Guam" } }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({
@@ -41,7 +41,7 @@ const button = (title: string) => renderer!.root.findAll((n) => String(n.type) =
 const field = (label: string) => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === label)!;
 const devButton = () => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => String(n.props.accessibilityLabel).startsWith("Development only"));
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null }; m.rows = []; m.logged = []; m.toast.mockClear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null }; m.rows = []; m.logged = []; m.toast.mockClear(); m.params = {}; m.others = []; m.setParams.mockClear(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("shows reviewed ages and both schedule links in a release build", async () => {
@@ -172,4 +172,17 @@ it("names a visit this phone no longer holds, read once by its id", async () => 
   await mount();
   expect(m.read).toHaveBeenCalledWith("old");
   expect(renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props.detail)).toEqual(["March 1, 2027 · 4 month checkup"]);
+});
+
+it("opens the baby a page names, whoever Today shows, and keeps a switch to this screen (D7)", async () => {
+  m.others = [{ id: "twin", name: "Rae", birth_date: "2027-01-20", due_date: null }];
+  m.params = { child: "twin" };
+  await mount();
+  expect(renderer!.root.findByType("Screen" as never).props.subtitle).toBe("Rae");
+  expect((m.careOptions as { child: string }).child).toBe("twin");
+  const filter = renderer!.root.findByType("ChildFilter" as never);
+  expect(filter.props.only).toBe("twin");
+  // The context has no commit: choosing here only changes this screen's param, never the selected baby.
+  await act(async () => filter.props.onChoose("kid"));
+  expect(m.setParams).toHaveBeenCalledWith({ child: "kid" });
 });

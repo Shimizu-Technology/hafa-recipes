@@ -204,7 +204,8 @@ it("marks the birth measurement on the chart and the list, and its row opens the
   const row = rows().find((one) => one.title === "7 lb 6 oz")!;
   expect(row.detail).toContain("At birth");
   await act(async () => row.onPress());
-  expect(m.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "kid" } });
+  // Setup's answer is changed in Edit details, not on the baby's page (D7).
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "kid", edit: "1" } });
   const chart = renderer!.root.findAll((n) => n.props.accessibilityRole === "image")[0];
   await act(async () => chart.props.onLayout({ nativeEvent: { layout: { width: 340 } } }));
   const labels = renderer!.root.findAll((n) => String(n.type) === "SvgText").map((n) => n.props.children);
@@ -232,4 +233,26 @@ it("reads the birth and every checkup as one timeline, by age, naming the visit 
     ["Dec 25, 2026", "2 weeks old", "2-week checkup"],
     ["Dec 10, 2026", "At birth", "64th percentile"],
   ]);
+});
+
+it("sends a caregiver to the baby's page from setup's At birth row, since they can't edit it (D7)", async () => {
+  setup("girl");
+  const bootstrap = m.account.state.bootstrap;
+  m.account.state.bootstrap = { ...bootstrap, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 1, access_version: 1 }],
+    children: [{ ...bootstrap.children[0], space_id: "f", details: { sex: "girl", weight_at_birth_g: 3345 } }] };
+  await mount();
+  await act(async () => rows().find((one) => one.title === "7 lb 6 oz")!.onPress());
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "kid" } });
+});
+
+it("keeps setup's birth weight beside a checkup on the birth day, and names the checkup, not At birth (D7)", async () => {
+  setup("girl");
+  m.account.state.bootstrap.children[0].details = { sex: "girl", weight_at_birth_g: 3402 };
+  m.account.records = [{ id: "hospital", kind: "event", title: "Hospital checkup", data: {} }];
+  m.rows = [{ ...row({ weight: 7.25, weight_unit: "lb", event_id: "hospital" }, "2026-12-10T05:00:00.000Z"), id: "check" }];
+  await mount();
+  expect(rows().find((one) => one.title === "7 lb 8 oz")?.detail).toContain("At birth");
+  const visit = rows().find((one) => one.title === "7 lb 4 oz")!;
+  expect(visit.detail).toContain("Hospital checkup");
+  expect(visit.detail).not.toContain("At birth");
 });

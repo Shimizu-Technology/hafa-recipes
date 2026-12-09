@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), open: vi.fn(), g
   titles: {} as Record<string, string>, fontScale: 1 }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
 vi.mock("./context", () => ({ useBaby: () => m.baby }));
 vi.mock("./use-gallery", () => ({ useGallery: () => ({ items: m.gallery }) }));
 vi.mock("./use-events", () => ({ useUpcomingEvents: () => ({ items: m.upcoming }) }));
@@ -18,9 +19,14 @@ vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 const ui = vi.hoisted(() => ({ Copy: "Copy", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
   radii: { card: 24 }, typeScale: { caption: {} }, useColors: () => ({ surface: "#fff", muted: "#999" }) }));
 vi.mock("../components/ui", () => ui);
-import { BabyOverview, lastGrowth, latestPhoto, nextVisit, photoHeight } from "../components/baby-overview";
+import { BabyOverview, atBirthWords, lastGrowth, latestPhoto, nextVisit, photoHeight } from "../components/baby-overview";
 import { galleryItems } from "./gallery";
 import { goingHomeTitle } from "./birth-sync";
+import { rememberAttachmentType } from "./concerns";
+import { birthWords, measuredOn } from "./growth-chart";
+import { bornMeasures } from "./birth-day";
+import { localEntries } from "./doctor-summary";
+import { emptyState, type DeviceState } from "./models";
 
 const zone = "Pacific/Guam", parentSpaces = [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }],
   caregiverSpaces = [...parentSpaces, { id: "f", kind: "family", role: "caregiver", generation: 1, access_version: 1 }];
@@ -72,7 +78,8 @@ it("shows a born baby's photo, next visit, last growth, shots, firsts and Birth 
   for (const row of rows()) await act(async () => row.onPress());
   expect(m.open).toHaveBeenCalledWith(m.upcoming[1]);
   expect(m.push.mock.calls.map(([to]) => to)).toEqual([
-    { pathname: "/growth", params: { child: "mia" } }, "/well-visits", "/milestones", { pathname: "/birth-record", params: { id: "mia" } }]);
+    { pathname: "/growth", params: { child: "mia" } }, { pathname: "/well-visits", params: { child: "mia" } }, { pathname: "/milestones", params: { child: "mia" } },
+    { pathname: "/birth-record", params: { id: "mia" } }]);
   await act(async () => renderer!.root.findByProps({ accessibilityHint: "Opens Photos & papers" }).props.onPress());
   expect(m.push).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: "mia" } });
   const edit = renderer!.root.findByType("Screen" as never).props.action;
@@ -90,14 +97,26 @@ it("says what's missing on each card rather than leaving one out, and Add a visi
   expect(m.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "event", day: "2026-12-09", child: "mia" } });
 });
 
-it("chooses this baby before opening Well visits or Milestones, which show the selected one", async () => {
+it("opens Well visits and Milestones for another baby by name, leaving the baby Today shows as it was", async () => {
   const twin = mia({ id: "rae", name: "Rae" });
   setup(mia()); m.baby.state.bootstrap.children.push(twin);
   await mount(twin);
-  await act(async () => rows().find((row) => row.title === "Firsts")!.onPress());
-  expect(m.baby.commit).toHaveBeenCalledTimes(1);
-  expect(m.baby.commit.mock.calls[0][0]({ selectedChild: "mia" }).selectedChild).toBe("rae");
-  expect(m.push).toHaveBeenCalledWith("/milestones");
+  for (const title of ["Shots", "Firsts"]) await act(async () => rows().find((row) => row.title === title)!.onPress());
+  expect(m.push.mock.calls.map(([to]) => to)).toEqual([{ pathname: "/well-visits", params: { child: "rae" } }, { pathname: "/milestones", params: { child: "rae" } }]);
+  expect(m.baby.commit).not.toHaveBeenCalled();
+  expect(m.baby.state.selectedChild).toBe("mia");
+});
+
+it("passes over a file that turns out not to be a photo, and shows the newest one that is", async () => {
+  setup(mia());
+  m.gallery = [{ id: "scan.pdf", source: "journal", record: record("note", "journal", "2026-12-08T02:00:00Z", {}) },
+    { id: "smile.jpg", source: "moment", record: record("moment", "journal", "2026-12-05T02:00:00Z", { moment: true }) }];
+  await mount(mia());
+  const thumb = () => renderer!.root.findByType("SavedThumb" as never);
+  expect(thumb().props.id).toBe("scan.pdf");
+  rememberAttachmentType("scan.pdf", "application/pdf");
+  await act(async () => thumb().props.onKnown());
+  expect(thumb().props.id).toBe("smile.jpg");
 });
 
 it("before the birth, keeps every card with a line saying when it starts", async () => {
@@ -136,7 +155,8 @@ describe("At birth", () => {
     m.care = { growth: [record("home", "growth", "2026-12-01T02:00:00Z", { weight: 3.2, weight_unit: "kg" }, goingHomeTitle)] };
     await mount(child);
     expect(line("Last growth")).toBe("3.2 kg · Going home, Dec 1");
-    expect(line("Birth record")).toBe("Born Dec 1 · 7 lb 8 oz");
+    // Setup's 3402 g, in the unit of her newest measurement, as the Growth chart shows it.
+    expect(line("Birth record")).toBe("Born Dec 1 · 3.4 kg");
   });
   it("reads a checkup on the birth day as that checkup", () => {
     const rows = [record("check", "growth", "2026-12-01T05:00:00Z", { weight: 7.25, weight_unit: "lb", event_id: "v0" })];
@@ -175,4 +195,24 @@ it("lets every line wrap at large text, where the rows stack, rather than cut a 
   setup(mia()); filled(); m.fontScale = 2;
   await mount(mia());
   expect(rows().map((row) => row.detailLines)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+});
+
+describe("one At birth everywhere (D7 review)", () => {
+  // Setup says 7 lb 8 oz. A checkup the same day weighed 7 lb 4 oz: that's the checkup's, never the birth's.
+  const checkup = record("check", "growth", "2026-12-01T05:00:00Z", { weight: 7.25, weight_unit: "lb", event_id: "v0" }), rows = [checkup];
+  it("the overview, Growth, the birth-day card and the doctor summary all say 7 lb 8 oz", () => {
+    expect(atBirthWords(rows, mia(), zone)).toEqual(["7 lb 8 oz"]);
+    const points = measuredOn(rows, mia(), "girls", "weight", zone, "2026-12-09");
+    expect(points.filter((point) => point.atBirth).map((point) => point.text)).toEqual(["7 lb 8 oz"]);
+    expect(points.find((point) => point.record?.id === "check")?.atBirth).toBeUndefined();
+    expect(bornMeasures(rows, mia(), zone)).toBe("7 lb 8 oz");
+    const state: DeviceState = { ...emptyState(), records: rows };
+    const summary = localEntries(state, "mia", "2026-11-25", "2026-12-09", zone, undefined, undefined, undefined, "2026-12-01");
+    expect(summary.birth).toEqual([]);
+    expect(birthWords(mia(), summary.logs, zone, summary.birth)).toEqual(["7 lb 8 oz"]);
+  });
+  it("reads setup's birth measures in the unit she logs in now", () => {
+    const later = record("later", "growth", "2026-12-06T02:00:00Z", { weight: 3.6, weight_unit: "kg" });
+    expect(atBirthWords([later], mia({ details: { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 } }), zone)).toEqual(["3.4 kg", "20 in"]);
+  });
 });

@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import type { BabyRecord, Child } from "./models";
 
-const m = vi.hoisted(() => ({ rows: [] as unknown[], child: {} as unknown, logged: [] as { record: { kind: string; title: string; child_id: string; data: { milestone_id: string } } }[], undone: 0, amended: 0, deleted: [] as { rows: { id: string }[]; label: string }[], toast: vi.fn(), push: vi.fn(), spaces: undefined as unknown }));
+const m = vi.hoisted(() => ({ rows: [] as unknown[], child: {} as unknown, logged: [] as { record: { kind: string; title: string; child_id: string; data: { milestone_id: string } } }[], undone: 0, amended: 0, deleted: [] as { rows: { id: string }[]; label: string }[], toast: vi.fn(), push: vi.fn(), spaces: undefined as unknown, params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Modal: "Modal", Platform: { OS: "ios" }, Linking: { openURL: vi.fn(async () => undefined) }, useColorScheme: () => "light", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("@/components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
-vi.mock("expo-router", () => ({ router: { push: m.push } }));
+vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { children: [m.child], profile: { timezone: "Pacific/Guam" }, spaces: m.spaces }, selectedChild: null } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ state: { bootstrap: { children: [m.child, ...m.others], profile: { timezone: "Pacific/Guam" }, spaces: m.spaces }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({
@@ -46,7 +46,7 @@ const drawn = () => renderer!.root.findAll((n) => typeof n.type === "string" && 
   .map((n) => [n.type, n.props.accessibilityLabel ?? n.props.title, typeof n.props.children === "string" ? n.props.children : undefined]);
 const row = (label: string) => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => n.props.accessibilityLabel === label)!;
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.child = born; m.logged = []; m.undone = 0; m.amended = 0; m.deleted = []; m.toast.mockClear(); m.push.mockClear(); m.spaces = undefined; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.child = born; m.logged = []; m.undone = 0; m.amended = 0; m.deleted = []; m.toast.mockClear(); m.push.mockClear(); m.spaces = undefined; m.params = {}; m.others = []; m.setParams.mockClear(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 const saved = (): BabyRecord => ({ id: "m1", kind: "milestone", title: first.text, body: "", child_id: "kid", occurred_at: "2027-02-20T02:00:00Z", data: { milestone_id: first.id }, revision: 1, created_at: "", updated_at: "" });
@@ -199,4 +199,17 @@ describe("photos and firsts (#988)", () => {
     expect(kept.map((n) => n.props.title)).toEqual(["First bath", first.text]);
     expect(kept[0].props.detail).toBe("March 1, 2027 · 2 photos");
   });
+});
+
+it("opens the baby a page names, whoever Today shows, and keeps a switch to this screen (D7)", async () => {
+  m.others = [{ id: "twin", name: "Rae", birth_date: "2027-01-20", due_date: null }];
+  m.params = { child: "twin" };
+  await mount();
+  expect(renderer!.root.findByType("Screen" as never).props.subtitle).toBe("Rae");
+  await act(async () => button("Add a first").props.onPress());
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "milestone", child: "twin" } });
+  const filter = renderer!.root.findByType("ChildFilter" as never);
+  expect(filter.props.only).toBe("twin");
+  await act(async () => filter.props.onChoose("kid"));
+  expect(m.setParams).toHaveBeenCalledWith({ child: "kid" });
 });

@@ -19,7 +19,7 @@ vi.mock("@/components/notifications-row", () => ({ NotificationsRow: () => React
 vi.mock("@/components/tab-stack", () => ({ initials: (name: string) => name.slice(0, 1) }));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/models", () => import("./models"));
-vi.mock("@/lib/child-setup", () => ({ babyDetailLine() {} }));
+vi.mock("@/lib/child-setup", () => ({ babyDetailLine: (_: unknown, parent?: boolean) => (parent === false ? "caregiver line" : undefined) }));
 const care = vi.hoisted(() => ({ taps: 0 as number | null, owners: [] as string[] }));
 vi.mock("@/lib/care-widget", () => ({ careTapCount: (owner: string) => { care.owners.push(owner); return care.taps; } }));
 import Settings from "../app/settings";
@@ -138,6 +138,11 @@ it.each([
   f.bootstrap = { spaces, children };
   await open();
   expect(view.root.findAll((n) => String(n.type) === "SettingsGroup" && n.props.title === "Your little ones").length).toBe(shown ? 1 : 0);
+});
+it("gives a caregiver's baby the caregiver's detail line, and a parent's their own (D7)", async () => {
+  f.bootstrap = { spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "caregiver" }], children: [{ id: "b", name: "Noa", space_id: "f" }, { id: "m", name: "Mine", space_id: "p" }] };
+  await open();
+  expect(rows().filter((n) => ["Noa", "Mine"].includes(n.props.title)).map((n) => [n.props.title, n.props.detail])).toEqual([["Noa", "caregiver line"], ["Mine", undefined]]);
 });
 describe("Sharing: where her new entries start (#989)", () => {
   const parent = { spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "parent" }] };
