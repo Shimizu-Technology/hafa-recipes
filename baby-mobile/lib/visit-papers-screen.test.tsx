@@ -41,6 +41,13 @@ async function choose(title: string) {
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.ids = 0; mock.permission.mockResolvedValue({ granted: true }); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
+it("says Saved when it's online, and only offline that it will sync", async () => {
+  mock.camera.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "summary.jpg", mimeType: "image/jpeg" }] });
+  setup().online = true;
+  await act(async () => { renderer = create(<VisitPapers event={visit()} />); });
+  await choose("Take a photo");
+  expect(mock.toast).toHaveBeenCalledWith("Saved.");
+});
 it("adds a photo of a paper in two taps, onto the visit in its family space, and says both parents see it", async () => {
   mock.camera.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "summary.jpg", mimeType: "image/jpeg" }] });
   const b = await mount(["earlier"]);

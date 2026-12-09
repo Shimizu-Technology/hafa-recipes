@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EventOccurrence, type RecordData } from "./models";
-import { visitReturn, visitCapture, fitsVisit, heldDrafts, holdDraft, looseQuestions, newQuestion, newVisitNote, nextAppointment, nextVisitDraft, questionWords, visitAfter, visitNotes, visitQuestions, withFittingVisit, withVisitRows } from "./visits";
+import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type EventOccurrence, type RecordData } from "./models";
+import { visitReturn, visitCapture, fitsVisit, heldDrafts, holdDraft, looseQuestions, newQuestion, newVisitNote, nextAppointment, nextVisitDraft, questionWords, visitAfter, visitBaby, visitNotes, visitQuestions, withFittingVisit, withVisitLink, withVisitRows } from "./visits";
 
 const guam = "Pacific/Guam", isQuestion = (item: BabyRecord) => item.kind === "question";
 const row = (id: string, kind: BabyRecord["kind"], data: RecordData = {}, occurred_at = "2026-11-01T00:00:00Z", body = "") => optimisticRecord({ id, kind, title: id, body, child_id: null, occurred_at, data });
@@ -141,6 +141,38 @@ it.each([true, false])("keeps the effective occurrence all-day value over the ba
   expect(visitCapture(state, "q", "question", "my words", visit, false).occurred_at).toBe(allDay ? "2026-11-07T02:00:00.000Z" : at);
 });
 
+describe("a note she keeps to herself from a family visit", () => {
+  const event = { ...row("visit", "event"), space_id: "f", child_id: "baby" }, state = { ...emptyState(), records: [event],
+    bootstrap: { generation: 1, personal_space_id: "p", children: [], profile: { timezone: guam }, spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "parent" }] } } as unknown as DeviceState;
+  it("keeps her own link to the visit, never the family's, and a private question keeps neither", () => {
+    expect(visitCapture(state, "n", "journal", "words", event, false).data).toMatchObject({ event_id: null, own_event_id: "visit", just_me: true });
+    expect(visitCapture(state, "n", "journal", "words", event, true).data).toEqual({ event_id: "visit", provenance: "clinician_instruction" });
+    expect(visitCapture(state, "q", "question", "words", event, false).data.own_event_id).toBeUndefined();
+  });
+  it("is listed with what the doctor said on that visit only", () => {
+    const mine = row("mine", "journal", { own_event_id: "visit", event_id: null, provenance: "clinician_instruction" });
+    expect(visitNotes([mine, row("other", "journal", { own_event_id: "elsewhere", provenance: "clinician_instruction" })], "visit").map((item) => item.id)).toEqual(["mine"]);
+  });
+  it("follows where Journal's editor puts it: on the visit in its space, her own link in hers, neither anywhere else", () => {
+    const note = (space_id: string, data: RecordData, child_id: string | null = "baby") => ({ kind: "journal" as const, child_id, space_id, data });
+    expect(withVisitLink(note("f", { event_id: null, own_event_id: "visit" }), [event], "p").data).toEqual({ event_id: "visit", own_event_id: null });
+    expect(withVisitLink(note("p", { event_id: "visit" }), [event], "p").data).toEqual({ event_id: null, own_event_id: "visit" });
+    expect(withVisitLink(note("p", { own_event_id: "visit" }), [event], "p").data).toEqual({ event_id: null, own_event_id: "visit" });
+    expect(withVisitLink(note("other", { own_event_id: "visit" }), [event], "p").data).toEqual({ event_id: null, own_event_id: null });
+    // On another baby it comes off the visit, as a question does.
+    expect(withVisitLink(note("p", { own_event_id: "visit" }, "kai"), [event], "p").data).toEqual({ event_id: null, own_event_id: null });
+    // Nothing to follow, or a visit this phone doesn't hold: left as it is.
+    expect(withVisitLink(note("p", { just_me: true }), [event], "p").data).toEqual({ just_me: true });
+    expect(withVisitLink(note("p", { own_event_id: "gone" }), [event], "p").data).toEqual({ own_event_id: "gone" });
+  });
+});
+it("takes a baby's numbers only on a visit for a born baby in its space", () => {
+  const born = { id: "mia", name: "Mia", birth_date: "2026-12-10", space_id: "f" } as Child, bump = { id: "bump", name: "Bump", due_date: "2027-06-01", space_id: "f" } as Child;
+  expect(visitBaby([born], { id: "ob", child_id: null }, "2026-12-20")).toBeUndefined();
+  expect(visitBaby([born, bump], { id: "c", child_id: "mia", space_id: "f" }, "2026-12-20")).toBe(born);
+  expect(visitBaby([born], { id: "c", child_id: "mia", space_id: "other" }, "2026-12-20")).toBeUndefined();
+  expect(visitBaby([bump], { id: "c", child_id: "bump" }, "2026-12-20")).toBeUndefined();
+});
 it("does not invent an occurrence for old series-only links or a different visit", () => {
   expect(visitReturn("visit")).toEqual({ id: "visit" });
   expect(visitReturn("visit", "other", "2026-11-15T00:00:00Z")).toEqual({ id: "visit" });

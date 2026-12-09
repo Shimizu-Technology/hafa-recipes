@@ -101,7 +101,7 @@ export function useVisitPapers(event: BabyRecord, on: PaperHolder = "visit") {
   const add = (kind: PaperKind, name?: string) => void change(async () => {
     const files = await pickPapers(b.owner, kind, name);
     return files.length ? { add: files } : undefined;
-  }, `Added to ${words.the}. It will sync when a connection is available.`, true);
+  }, b.online ? "Saved." : `Added to ${words.the}. It will sync when a connection is available.`, true);
   /** A waiting paper comes out of every queued save of the visit, so the visit's other changes go on without it. Saved while she was deciding, it's taken off the visit. */
   const dropWaiting = (id: string) => void b.commit((state) => takeOffWaiting(state, event.id, id, Crypto.randomUUID()))
     .then(() => { toast(`Removed from ${words.the}.`); void b.sync(); }, (e) => setError(messageFor(e)));

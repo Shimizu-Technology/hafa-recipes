@@ -56,6 +56,16 @@ it("formats durations, relative and calendar times for quick scanning", () => {
   );
 });
 
+it("puts a new event on the baby once born, and on the parent while expecting", () => {
+  const born = { id: "mia", birth_date: "2026-12-10" }, bump = { id: "bump", birth_date: null };
+  expect(defaultChild("event", null, [born])).toBe("mia");
+  expect(defaultChild("event", "bump", [bump])).toBeNull();
+  expect(defaultChild("event", null, [bump])).toBeNull();
+  // Twins: the one selected, or she chooses.
+  const twin = { id: "noa", birth_date: "2026-12-10" };
+  expect(defaultChild("event", "noa", [born, twin])).toBe("noa");
+  expect(defaultChild("event", null, [born, twin])).toBeNull();
+});
 it("files care under a baby by default while general notes stay general", () => {
   const kids = [{ id: "a" }, { id: "b" }];
   expect(defaultChild("feeding", null, [{ id: "a" }])).toBe("a");

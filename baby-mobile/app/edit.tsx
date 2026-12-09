@@ -14,7 +14,7 @@ import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice,
 import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
 import { eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
-import { nextVisitDraft, withFittingVisit } from "@/lib/visits";
+import { nextVisitDraft, withFittingVisit, withVisitLink } from "@/lib/visits";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
@@ -469,7 +469,9 @@ export default function Edit() {
         const scope = choiceFor(boot, given)?.space_id ?? given.space_id,
           pregnancy = pregnancyForVisit(given, boot.children, scope),
           fitted = snapshotVisit(fit(given), pregnancy?.due_date, pregnancy?.birth_date),
-          from = stampedDraft(state, state.drafts[slotRef.current], fitted.kind === "event" ? eventWrite(fitted) : withFittingVisit(fitted, records));
+          stamped = stampedDraft(state, state.drafts[slotRef.current], fitted.kind === "event" ? eventWrite(fitted) : withFittingVisit(fitted, records)),
+          // Kept to herself, a note from a family visit still shows there on her phone.
+          from = stamped && withVisitLink(stamped, records, boot.personal_space_id);
         if (!from) return null;
         const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, ...record } = from,
           choice = choiceFor(boot, from),

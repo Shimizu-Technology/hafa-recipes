@@ -142,17 +142,28 @@ it("starts in the units she last used for growth", async () => {
   expect(field("Length in cm")).toBeDefined();
 });
 
-it("on a whole-family visit takes the one baby who's born, and offers nothing for a pregnancy or before the visit", async () => {
+it("offers a baby's numbers only on that baby's visit: never on her own OB or postpartum visit, nor for a pregnancy", async () => {
   const expecting = { id: "bump", name: "Baby", due_date: "2027-03-01", space_id: "fam", revision: 1 } as Child;
   setup([isla, expecting]);
-  await mount({ id: "visit", child_id: null });
-  expect(button("Add measurements")).toBeDefined();
+  // Her own visit after the birth, for no baby.
+  await mount({ id: "postpartum", child_id: null });
+  expect(renderer!.toJSON()).toBeNull();
   await act(async () => renderer!.unmount());
   setup([expecting]);
   await mount({ id: "ob", child_id: "bump" });
   expect(renderer!.toJSON()).toBeNull();
-  await act(async () => renderer!.unmount());
+});
+it("says when a baby's checkup still to come opens its measurements and shots, in one fixed line (UI-07)", async () => {
   setup([isla]);
   await mount({ id: "later", child_id: "isla" }, "2026-12-20T23:00:00.000Z");
+  expect(all("Copy").map((n) => n.props.children)).toEqual(["Measurements and shots open on the day of the visit."]);
+  expect(button("Add measurements")).toBeUndefined();
+  // Her own future visit says nothing about a baby's numbers.
+  await act(async () => renderer!.unmount());
+  await mount({ id: "her-later", child_id: null }, "2026-12-20T23:00:00.000Z");
+  expect(renderer!.toJSON()).toBeNull();
+  // Nor does one no longer an appointment.
+  await act(async () => renderer!.unmount());
+  await mount({ id: "later", child_id: "isla" }, "2026-12-20T23:00:00.000Z", false);
   expect(renderer!.toJSON()).toBeNull();
 });

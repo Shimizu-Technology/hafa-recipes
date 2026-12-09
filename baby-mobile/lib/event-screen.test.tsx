@@ -1,5 +1,5 @@
 import React from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation } from "./models";
 
@@ -38,6 +38,7 @@ vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 import EventDetail from "../app/event/[id]";
 import Edit from "../app/edit";
+import { expectNothingAboveMoves } from "./expect-ui07";
 
 const guam = "Pacific/Guam";
 let renderer: ReactTestRenderer | undefined;
@@ -222,7 +223,7 @@ it("All future sends both parts with the baby it shows, when a held draft has on
 });
 const savedFor = async (child: string) => {
   const b = setup([]);
-  Object.assign(b.state.bootstrap, { children: [{ id: "baby", name: "Noa", revision: 1 }, { id: "sister", name: "Mia", revision: 1 }] });
+  Object.assign(b.state.bootstrap, { children: [{ id: "baby", name: "Noa", revision: 1, birth_date: "2026-11-01" }, { id: "sister", name: "Mia", revision: 1, birth_date: "2026-11-01" }] });
   b.state.selectedChild = "baby";
   mock.params = { kind: "event", day: "2026-12-20", child };
   await mount(Edit);
@@ -441,7 +442,9 @@ describe("the form opens on a name, a date and Save", () => {
   it("has nothing before the name, and everything else behind one More details", async () => {
     await openNew();
     expect(renderer!.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toEqual(["Name"]);
-    for (const hidden of ["Repeat", "Category", "Location", "Note", "Who"]) expect(texts()).not.toContain(hidden);
+    for (const hidden of ["Repeat", "Category", "Location", "Note"]) expect(texts()).not.toContain(hidden);
+    // Who it's for is a plain choice, out from under More details.
+    expect(found("FilterChips", (p) => p.label === "Who is it for?")).toBeDefined();
     expect(more()).toBeDefined();
     await act(async () => more().props.onPress());
     expect(renderer!.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toEqual(expect.arrayContaining(["Name", "Location (optional)", "Who’s coming (optional)", "Note (optional)"]));
@@ -671,7 +674,7 @@ describe("any event works", () => {
     await act(async () => renderer!.unmount());
     expect(b.saveDraft).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ space_id: "fam", generation: 5, shared: true }));
   });
-  const familyWithBaby = (b: any) => { inFamily(b); b.state.bootstrap = { ...b.state.bootstrap, children: [{ id: "baby", name: "Noa", revision: 1, space_id: "fam", generation: 1 }] }; b.state.selectedChild = "baby"; };
+  const familyWithBaby = (b: any) => { inFamily(b); b.state.bootstrap = { ...b.state.bootstrap, children: [{ id: "baby", name: "Noa", revision: 1, space_id: "fam", generation: 1, birth_date: "2026-11-01" }] }; b.state.selectedChild = "baby"; };
   const who = () => found("FilterChips", (p) => p.label === "Who can see this");
   const words = () => renderer!.root.findAll((n) => String(n.type) === "Copy").flatMap((n) => n.children).join(" ");
   it("says plainly why Just me leaves the family's baby off, and puts her back on Shared", async () => {
@@ -704,12 +707,47 @@ describe("any event works", () => {
     await act(async () => who().props.onChange("shared"));
     expect(found("FilterChips", (p) => p.label === "Who is it for?").props.value).toBe("");
   });
-  it("names the baby while More details is shut, on an event with nothing else", async () => {
+  it("shows the baby it's for while More details is shut, on an event with nothing else", async () => {
     setup([{ ...event({}, "e"), child_id: "baby", data: { timezone: guam, all_day: true, category: "other", attendees: [] } }]);
     mock.params = { kind: "event", id: "e" };
     await mount(Edit);
     expect(more().props.accessibilityState.expanded).toBe(false);
-    expect(more().props.accessibilityLabel).toBe("More details. Noa");
+    expect(found("FilterChips", (p) => p.label === "Who is it for?").props.value).toBe("baby");
+    expect(more().props.accessibilityLabel).toBe("More details");
+  });
+  it("is for the baby once born, from Add, Today or Tracker, with no baby in the link and none selected", async () => {
+    const b = setup([]);
+    b.state.bootstrap.children = [{ id: "baby", name: "Noa", revision: 1, birth_date: "2026-11-01" }];
+    mock.params = { kind: "event", day: "2026-11-20" };
+    await mount(Edit);
+    expect(found("FilterChips", (p) => p.label === "Who is it for?").props.value).toBe("baby");
+    await act(async () => nameField().props.onChange("Checkup"));
+    await press("Button", "Save event");
+    expect(b.state.outbox[0].record.child_id).toBe("baby");
+  });
+  it("is hers while she's expecting, even with the pregnancy selected, and a visit says Me", async () => {
+    const b = setup([]);
+    b.state.selectedChild = "baby";
+    mock.params = { kind: "event", day: "2026-11-20" };
+    await mount(Edit);
+    await act(async () => { found("FilterChips", (p) => p.label === "Suggestions").props.onChange("Doctor’s appointment"); });
+    const chips = found("FilterChips", (p) => p.label === "Who is it for?");
+    expect(chips.props.value).toBe("");
+    expect(chips.props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa"]);
+    expect(found("Choice", (p) => p.label === "Offer this clinic and doctor on future visits for this family")).toBeDefined();
+    await press("Button", "Save event");
+    expect(b.state.outbox[0].record).toMatchObject({ child_id: null, data: { category: "appointment" } });
+  });
+  it("choosing who it's for or who can see it moves nothing above either (UI-07)", async () => {
+    const b = setup([]);
+    familyWithBaby(b);
+    mock.params = { kind: "event", day: "2026-11-20" };
+    await mount(Edit);
+    await act(async () => more().props.onPress());
+    const target = (label: string) => (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "FilterChips" && n.props.label === label)[0];
+    await expectNothingAboveMoves(renderer!, target("Who is it for?"), () => found("FilterChips", (p) => p.label === "Who is it for?").props.onChange(""));
+    await expectNothingAboveMoves(renderer!, target("Who can see this"), () => who().props.onChange("just_me"));
+    expect(found("FilterChips", (p) => p.label === "Who is it for?").props.options.map((o: { label: string }) => o.label)).toEqual(["Just me"]);
   });
   it("names no baby on an event for the whole family", async () => {
     setup([{ ...event({}, "e"), child_id: null, data: { timezone: guam, all_day: true, category: "other", attendees: [] } }]);

@@ -671,6 +671,9 @@ class JournalData(DomainModel):
     provenance: Literal["caregiver_observation", "clinician_instruction"] = "caregiver_observation"
     # A question for a visit, or a note after it. Checked against the owner's events on save.
     event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    # A note she kept to herself from a family visit: the visit it was written on, so her own phone still shows it there.
+    # Only her personal space holds one, and nothing on the server follows it.
+    own_event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     # A step of the birth day, timed as it happens ("Left for the hospital"). The title says it; "other" is her own.
     birth_step: Literal["left_home", "checked_in", "labor", "other"] | None = Field(default=None, exclude_if=lambda value: value is None)
 

@@ -7,7 +7,7 @@ import { eventWhen } from "@/lib/events";
 import { messageFor, type BabyRecord, type EventOccurrence } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { useVisitEvent, useVisitRecords } from "@/lib/use-visit";
-import { fitsVisit, heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, questionWords, visitNotes, visitQuestions, visitCapture, visitIsSeries, visitReturn } from "@/lib/visits";
+import { fitsVisit, heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, onVisit, questionWords, visitNotes, visitQuestions, visitCapture, visitIsSeries, visitReturn } from "@/lib/visits";
 import { dayKey } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { Button, Choice, Copy, Field, Grouped, Row, tap, useToast } from "./ui";
@@ -18,8 +18,10 @@ import { VisitShots } from "./visit-shots";
 
 type Visit = Pick<BabyRecord, "id" | "child_id"> & Partial<Pick<BabyRecord, "title" | "space_id" | "occurred_at" | "data">> & { repeats?: boolean; return_at?: string };
 const openRecord = (row: BabyRecord, visit: { id: string }, at?: string) => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } });
+/** Her own note kept from the family's visit says so, since it's on a page the family shares. */
+const justMe = (row: BabyRecord) => row.data.own_event_id && !row.data.event_id ? "Just me" : undefined;
 import { addMutation } from "../lib/outbox";
-import { generationOf } from "../lib/spaces";
+import { generationOf, startsShared } from "../lib/spaces";
 const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useLocalSearchParams<{ at?: string }>().at ?? visit.return_at ?? visit.occurred_at;
 
 /** What's half-typed, for each visit and baby. Held above the box, so it's still there after a baby with no appointment. */
@@ -54,7 +56,9 @@ function QuickAdd({ target, drafts, label, action, placeholder, multiline, save 
 }
 /** A choice lives with its words and stays for the next entry until she returns to an empty box. */
 function VisitCapture({ visit, kind, drafts }: { visit: Visit; kind: "question" | "journal"; drafts?: ReturnType<typeof useVisitDrafts> }) {
-  const b = useBaby(), toast = useToast(), own = useVisitDrafts(), words = drafts ?? own, current = useRef(words), target = draftTarget(visit), defaultShared = kind === "question", chosen = words.choices[target] ?? defaultShared, setShared = (value: boolean) => words.choose(target, value),
+  const b = useBaby(), toast = useToast(), own = useVisitDrafts(), words = drafts ?? own, current = useRef(words), target = draftTarget(visit),
+    // Questions are for the family's visit; her notes start where her new entries do (Settings, #999).
+    defaultShared = kind === "question" || startsShared(b.state.bootstrap), chosen = words.choices[target] ?? defaultShared, setShared = (value: boolean) => words.choose(target, value),
     event = b.records.find((row) => row.id === visit.id) ?? visit,
     family = b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id && one.kind === "family"), series = visit.repeats ?? !!event.data?.recurrence, shared = family?.role === "caregiver" ? false : chosen;
   current.current = words;
@@ -76,7 +80,7 @@ function VisitCapture({ visit, kind, drafts }: { visit: Visit; kind: "question" 
     } catch (e) { toast(messageFor(e)); }
   }
   return <View style={{ gap: 8 }}>
-    {kind === "journal" && <Copy kind="small" tone="muted">Your own words in Journal. Private unless you choose to share.</Copy>}
+    {kind === "journal" && <Copy kind="small" tone="muted">Your own words, kept in your Journal too.</Copy>}
     {family && <>
       {family.role === "parent" && <>
         <Choice label="Keep to myself" selected={!shared} onPress={() => setShared(false)} />
@@ -85,7 +89,7 @@ function VisitCapture({ visit, kind, drafts }: { visit: Visit; kind: "question" 
       {/* The longer line keeps its room either way, so choosing never moves the box below. */}
       <View>
         <View accessibilityElementsHidden={shared} importantForAccessibility={shared ? "no-hide-descendants" : "auto"} style={{ opacity: shared ? 0 : 1 }}>
-          <Copy kind="small" tone="muted">{`This will stay in your Journal, on the visit’s day. It won’t be attached to the shared ${series ? "series" : "visit"}.`}</Copy>
+          <Copy kind="small" tone="muted">{kind === "journal" ? "Only you will see it, here and in your Journal." : `This will stay in your Journal, on the visit’s day. It won’t be attached to the shared ${series ? "series" : "visit"}.`}</Copy>
         </View>
         {shared && <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
           <Copy kind="small" tone="muted">{series ? "Shared with family in this series." : "Shared with family on this visit."}</Copy>
@@ -104,7 +108,7 @@ function VisitCapture({ visit, kind, drafts }: { visit: Visit; kind: "question" 
           privateNote = !!record.data.just_me;
           return addMutation(state, { id: change, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation, space_id: space, type: "save", record, files: [] });
         });
-        toast(privateNote ? `Saved on this phone in Journal. Not attached to the shared ${series ? "series" : "visit"}.` : "Saved on this phone. Waiting to sync.");
+        toast(privateNote ? (kind === "journal" ? "Saved. Only you can see it, here and in Journal." : `Saved on this phone in Journal. Not attached to the shared ${series ? "series" : "visit"}.`) : "Saved on this phone. Waiting to sync.");
         void b.sync();
       }} />
     {kind === "journal" && <Button variant="ghost" icon="camera-outline" title="Add a photo with the doctor’s words" onPress={() => void withPhotos()} />}
@@ -151,7 +155,7 @@ export function VisitSections({ visit }: { visit: Visit }) {
     <View style={{ gap: 10 }}>
       <Copy kind="heading">What the doctor said</Copy>
       <VisitCapture visit={visit} kind="journal" drafts={noteDrafts} />
-      {notes.length > 0 && <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}
+      {notes.length > 0 && <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} detail={justMe(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}
     </View>
     {b.records.find((row) => row.id === visit.id && row.kind === "event") && <VisitPapers event={b.records.find((row) => row.id === visit.id)!} />}
     {b.records.find((row) => row.id === visit.id && row.kind === "event") && <EventNotes event={b.records.find((row) => row.id === visit.id)!} visit />}
@@ -225,9 +229,9 @@ export function RecordVisit({ record }: { record: BabyRecord }) {
 
 /** Ordinary event notes use Journal's existing photo editor and never imply clinician instructions. */
 export function EventNotes({ event, visit }: { event: BabyRecord; visit?: boolean }) {
-  const b = useBaby(), toast = useToast(), [shared, setShared] = useState(false);
+  const b = useBaby(), toast = useToast(), [shared, setShared] = useState(() => startsShared(b.state.bootstrap));
   useVisitRecords(event.id, true);
-  const notes = b.records.filter((row) => row.kind === "journal" && row.data.event_id === event.id && row.data.provenance !== "clinician_instruction");
+  const notes = b.records.filter((row) => onVisit(row, event.id) && row.data.provenance !== "clinician_instruction");
   async function write() {
     const id = Crypto.randomUUID(), slot = `event-note:${id}`;
     try {
@@ -240,9 +244,9 @@ export function EventNotes({ event, visit }: { event: BabyRecord; visit?: boolea
   }
   return <View style={{ gap: 10 }}>
     <Copy kind="heading">{visit ? "Your own notes" : "Notes & handouts"}</Copy>
-    <Copy kind="small" tone="muted">{visit ? "Your words and photos in Journal. Private notes on shared visits stay in Journal without a family link." : "Your words and photos in Journal. Class material is saved by you, without creating instructions or reminders. Private notes on shared events stay in Journal without a family link."}</Copy>
+    <Copy kind="small" tone="muted">{visit ? "Your words and photos in Journal. A note you keep to yourself shows here only to you." : "Your words and photos in Journal. Class material is saved by you, without creating instructions or reminders. A note you keep to yourself shows here only to you."}</Copy>
     {b.state.bootstrap?.spaces?.some((space) => space.id === event.space_id && space.kind === "family" && space.role === "parent") && <Choice label="Share this new note with the family on this event" selected={shared} onPress={() => setShared(!shared)} />}
-    <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} icon="document-text-outline" onPress={() => openRecord(row, event, event.occurred_at)} />)}
+    <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} detail={justMe(row)} icon="document-text-outline" onPress={() => openRecord(row, event, event.occurred_at)} />)}
       <Row title="Write a note or add photos" icon="add-outline" onPress={() => void write()} /></Grouped>
   </View>;
 }

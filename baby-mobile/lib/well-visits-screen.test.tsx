@@ -1,9 +1,9 @@
 import React from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const m = vi.hoisted(() => ({ careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn() }));
+const m = vi.hoisted(() => ({ careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
@@ -31,6 +31,7 @@ vi.mock("@/components/disclosure", () => ({ Disclosure: ({ children }: { childre
 vi.mock("@/components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date("2027-03-10T02:00:00Z") }));
 import WellVisits from "../app/well-visits";
+import { expectNothingAboveMoves } from "./expect-ui07";
 
 let renderer: ReactTestRenderer | undefined;
 const mount = () => act(async () => { renderer = create(<WellVisits />); });
@@ -99,7 +100,7 @@ it("won't take a shot dated before birth or in the future", async () => {
   await mount();
   await act(async () => button("Record a shot").props.onPress());
   await act(async () => field("Which shot").props.onChange("Hep B"));
-  const date = () => renderer!.root.findAll((n) => String(n.type) === "DateField")[0];
+  const date = () => renderer!.root.findAll((n) => String(n.type) === "DateField").find((n) => n.props.label === "Date")!;
   await act(async () => date().props.onChange("2027-01-01"));
   await act(async () => button("Save shot").props.onPress());
   await act(async () => date().props.onChange("2027-12-01"));
@@ -115,14 +116,30 @@ it("reads every page of custom entries, so an old shot can't fall off behind mon
   expect((m.careOptions as { limit: number }).limit).toBeGreaterThanOrEqual(5000);
 });
 
-it("shows the first-week range without a suggested day or one-tap booking", async () => {
+it("adds the first-week checkup on the date her doctor gives, as an appointment for this baby, in place (UI-07)", async () => {
   await mount();
-  const row = renderer!.root.findAll((n) => String(n.type) === "View").find((n) =>
+  const row = () => renderer!.root.findAll((n) => String(n.type) === "View").find((n) =>
     n.children.some((child) => typeof child !== "string" && String(child.type) === "Copy" && child.props.children === "First-week well visit"))!;
-  const copy = row.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join(" ");
+  const copy = row().findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join(" ");
   expect(copy).toContain("3 to 5 days after birth");
-  expect(row.findAll((n) => String(n.type) === "Button")).toHaveLength(0);
   expect(copy).not.toContain("Around ");
+  const date = () => row().findAll((n) => String(n.type) === "DateField")[0];
+  // Until she picks one, the last day it's due.
+  expect(date().props).toMatchObject({ label: "Checkup date", value: "2027-01-25" });
+  await act(async () => date().props.onChange("2027-01-10"));
+  await act(async () => row().findAll((n) => String(n.type) === "Button")[0].props.onPress());
+  expect(m.logged).toHaveLength(0);
+  expect(m.toast).toHaveBeenCalledWith("Choose a date from January 20, 2027.");
+  await act(async () => date().props.onChange("2027-01-23"));
+  const button = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Button" && n.parent === row())[0];
+  await expectNothingAboveMoves(renderer!, button, async () => {
+    await button(renderer!.root).props.onPress();
+    m.rows = [{ ...m.logged[0], kind: "event" }];
+    renderer!.update(<WellVisits />);
+  });
+  expect(m.logged[0]).toMatchObject({ kind: "event", title: "First-week well visit", child_id: "kid", data: { category: "appointment", all_day: true } });
+  expect(m.logged[0].occurred_at).toBe("2027-01-22T14:00:00.000Z");
+  expect(button(renderer!.root).props).toMatchObject({ title: "On your calendar", disabled: true });
 });
 
 it("names the visit a shot was given at, beside its day", async () => {

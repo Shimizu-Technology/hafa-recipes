@@ -191,6 +191,9 @@ async def space_relations(db, access, child_id, data, *, record_id, kind):
         await same_space(BabyRecord, identifier)
     if data.get("event_id"):
         check_visit_link(await same_space(BabyRecord, data["event_id"]), child_id)
+    if data.get("own_event_id") and target.space.kind != "personal":
+        # Her own link to a family visit is for her phone only, so the family never holds one.
+        raise HTTPException(422, "Only a private note keeps its own visit")
     suggestion = data.get("suggested_category") or {}
     if suggestion.get("collection_id"):
         row = await same_space(BabyRecord, suggestion["collection_id"])

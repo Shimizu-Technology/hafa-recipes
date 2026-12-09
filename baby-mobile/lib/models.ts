@@ -338,6 +338,8 @@ export interface RecordData {
   /** What a custom entry is, such as "Shot". */
   label?: string;
   provenance?: "caregiver_observation" | "clinician_instruction";
+  /** A journal entry kept in her personal space from a family visit: that visit, read only by her own phone. */
+  own_event_id?: string | null;
   /** A journal entry that's a health concern about the baby (lib/concerns.ts). */
   concern?: boolean;
   /** A journal entry that's a good moment, shared with the family (lib/moments.ts). Never a concern too. */

@@ -31,3 +31,9 @@ it("tells what each read is the whole of", () => {
   expect(questions.belongs(row(4, {}))).toBe(true);
   expect(questions.belongs(row(5, {}, "journal"))).toBe(false);
 });
+it("keeps her own private notes from the visit with it, and only journal entries", () => {
+  const [linked] = visitReads("visit", true);
+  expect(linked.belongs(row(1, { own_event_id: "visit" }, "journal"))).toBe(true);
+  expect(linked.belongs(row(2, { own_event_id: "other" }, "journal"))).toBe(false);
+  expect(linked.belongs(row(3, { own_event_id: "visit" }, "question"))).toBe(false);
+});

@@ -265,7 +265,7 @@ SOURCE_ADDITIONS = ("relevance", "suggested_category", "just_me", "user_text", "
 PATCH_ADDITIONS = {
     "event": ("medical_visit", "just_me", "provider_default_at", "provider_default", "paste_origin", "clinician_age", "doctor", "due_date_snapshot", "results", "result_status", "follow_up"),
     "diaper": ("color", *DIAPER_TEXTURE_FIELDS, "attachment_ids"),
-    "journal": ("event_id", "just_me", "paste_origin", "concern", "moment", "caregivers", "birth_step"),
+    "journal": ("event_id", "own_event_id", "just_me", "paste_origin", "concern", "moment", "caregivers", "birth_step"),
     "collection": ("just_me",),
     "question": ("event_id",),
     "growth": ("event_id",),
@@ -1070,7 +1070,9 @@ async def records(
     if files:
         conditions.extend(with_files(access))
     if event_id is not None:
-        conditions.append(BabyRecord.data["event_id"].as_string() == str(event_id))
+        # And her own private notes from it, which only she can read.
+        conditions.append(or_(BabyRecord.data["event_id"].as_string() == str(event_id),
+                              BabyRecord.data["own_event_id"].as_string() == str(event_id)))
     if stage is not None:
         conditions.append(stage_filter(stage))
     if timing == "now" and within_weeks is not None:

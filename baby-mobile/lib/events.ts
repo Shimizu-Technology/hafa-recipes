@@ -177,11 +177,15 @@ export function eventsByDay(items: readonly EventOccurrence[], first: string, la
   }
   return days;
 }
-/** A visit with no end stays up for a while after it starts, because she's still in the room. */
+/** An event with no end stays up for a while after it starts. */
 const visitGrace = 3 * 60 * 60_000;
+/**
+ * What's next: anything still on. A doctor's visit stays until the end of its day on the family's clock, since she's
+ * writing down what was said and adding papers long after it started.
+ */
 export function nextEvent(items: readonly EventOccurrence[], now: Date, timeZone?: string | null) {
   const today = recordDay(now.toISOString(), timeZone);
-  return items.find((item) => item.all_day ? occurrenceDays(item, timeZone)[1] >= today
+  return items.find((item) => item.all_day || item.category === "appointment" ? occurrenceDays(item, timeZone)[1] >= today
     : (item.occurrence_end ? ms(item.occurrence_end) : ms(item.occurrence_start) + visitGrace) > now.getTime());
 }
 
