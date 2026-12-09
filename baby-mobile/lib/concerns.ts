@@ -6,7 +6,7 @@ import { isMoment, momentLabel } from "./moments";
  * A health concern is a journal entry marked `concern` (#977): what she noticed about the baby, with photos for the doctor.
  * It reuses the journal's photos and privacy, starts shared with the family, and is listed on its own in the doctor summary.
  */
-export const concernLabel = "Health concern";
+export const concernLabel = "Something I’m worried about";
 export const isConcern = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "journal" && row.data.concern === true;
 /** What a concern or a moment goes by where it has no words of its own. Any other journal entry has none. */
 export const entryLabel = (row: Pick<BabyRecord, "kind" | "data">) => (isConcern(row) ? concernLabel : isMoment(row) ? momentLabel : "");

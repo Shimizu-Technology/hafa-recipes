@@ -82,7 +82,7 @@ export default function DoctorSummary() {
   const held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = answer.stats,
     // A concern was written for the doctor, so it starts ticked. Only one kept as Just me inside a family she parents in
     // starts unticked, like any private entry; with no family there's nobody it's private from.
-    privateRow = (row: BabyRecord) => visibilityWord(row, b.state.bootstrap) === "Private",
+    privateRow = (row: BabyRecord) => visibilityWord(row, b.state.bootstrap) === "Just me",
     on = (row: BabyRecord) => picks[row.id] ?? ((row.kind !== "journal" || (isConcern(row) && !privateRow(row))) && !row.data.just_me && (!params.visit || row.kind !== "question" || row.data.event_id === params.visit) && (row.kind !== "question" || !row.child_id || row.child_id === childId)),
     flip = (row: BabyRecord) => setPicks((prior) => ({ ...prior, [row.id]: !on(row) })),
     mineOnPage = !child?.birth_date || (!!childId && mineFor === childId),
@@ -207,7 +207,7 @@ export default function DoctorSummary() {
       </Section>
       {rows.concerns.length > 0 && <Section title="Health concerns">
         <Copy kind="small" tone="muted">Listed as words and dates. Photos and files stay in the app.</Copy>
-        {list(rows.concerns, (row) => [when(row), privateRow(row) ? "Private" : "", photoWords(row, waitingFiles(b.state, row)), summaryWords(row).detail].filter(Boolean).join(". "), concernTitle)}
+        {list(rows.concerns, (row) => [when(row), privateRow(row) ? "Just me" : "", photoWords(row, waitingFiles(b.state, row)), summaryWords(row).detail].filter(Boolean).join(". "), concernTitle)}
       </Section>}
       {rows.logNotes.length > 0 && <Section title="Notes on your logs">
         {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), photoWords(row, waitingFiles(b.state, row)), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
@@ -230,8 +230,8 @@ export default function DoctorSummary() {
         </> : <Copy kind="small" tone="muted">Nothing in these dates.</Copy>}
       </Section>}
       <Section title="Your journal">
-        <Copy kind="small" tone="muted">Only what you tick goes on the page. Private entries start unticked.</Copy>
-        {rows.journal.length ? list(rows.journal, (row) => [when(row), row.space_id && row.space_id !== b.state.bootstrap!.personal_space_id ? "Shared with family" : "Private", summaryWords(row).detail].filter(Boolean).join(". "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">Nothing in these dates.</Copy>}
+        <Copy kind="small" tone="muted">Only what you tick goes on the page. Entries marked Just me start unticked.</Copy>
+        {rows.journal.length ? list(rows.journal, (row) => [when(row), row.space_id && row.space_id !== b.state.bootstrap!.personal_space_id ? "Family" : "Just me", summaryWords(row).detail].filter(Boolean).join(". "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">Nothing in these dates.</Copy>}
       </Section>
     </>}
     {fontScale >= 1.5 && buttons}

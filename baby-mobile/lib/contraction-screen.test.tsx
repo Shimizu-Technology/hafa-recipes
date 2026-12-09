@@ -174,7 +174,7 @@ it("keeps the session after a stop, and starts a new one after a break of over 2
   expect(strip()).toBe("This session: 0 timed");
   expect(json()).toContain("Earlier");
   // Past sessions sit under the call sheet, so the call button never moves down as they pile up.
-  for (const heading of ["L&D call sheet", "When to call"]) {
+  for (const heading of ["Hospital call sheet", "When to call"]) {
     expect(json().indexOf(heading)).toBeGreaterThanOrEqual(0);
     expect(json().indexOf("Earlier")).toBeGreaterThan(json().indexOf(heading));
   }
@@ -190,7 +190,7 @@ describe("the first screen", () => {
     b.state = { ...b.state, records: [ended("c", 2, 62), ended("b", 7, 58), ended("a", 12, 60)] };
     await mount();
     expect(strip()).toBe("This session: 3 timed, average length 1 min, average apart 5 min, start to start");
-    const tree = json(), order = ["Start", "right away", "Timed", "Spacing is measured start to start", "Timing began", "1:02", "What my doctor told me", "L&D call sheet", "When to call", "CDC, Hear Her"];
+    const tree = json(), order = ["Start", "right away", "Timed", "Spacing is measured start to start", "Timing began", "1:02", "What my doctor told me", "Hospital call sheet", "When to call", "CDC, Hear Her"];
     order.forEach((text) => expect(tree).toContain(text));
     expect(order.map((text) => tree.indexOf(text))).toEqual(order.map((text) => tree.indexOf(text)).sort((x, y) => x - y));
     expect(words()).toContain("5:00 apart | 1:02");
@@ -290,7 +290,7 @@ it("keeps Started and Stopped, with their Undo, below this session's numbers rat
   expect(renderer!.root.findAll((n) => String(n.type) === "Screen")[0].props.lowToasts).toBe(true);
 });
 
-describe("the L&D call sheet", () => {
+describe("the hospital call sheet", () => {
   it("copies and shares the same plain summary, with what she typed about other symptoms", async () => {
     const b = setup();
     b.state = { ...b.state, records: [ended("c", 2, 62), ended("b", 7, 58), ended("a", 12, 60)] };

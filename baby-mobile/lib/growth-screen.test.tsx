@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, type BabyRecord, type ChildDetails, type DeviceState } from "./models";
 
-const m = vi.hoisted(() => ({ focus: [] as (() => void)[], account: null as any, rows: [] as unknown[], push: vi.fn(), now: new Date("2027-02-10T02:00:00.000Z") }));
+const m = vi.hoisted(() => ({ focus: [] as (() => void)[], account: null as any, rows: [] as unknown[], push: vi.fn(), params: {} as { child?: string }, now: new Date("2027-02-10T02:00:00.000Z") }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Line: "Line", Path: "Path", Text: "SvgText" }));
-vi.mock("expo-router", () => ({ router: { push: m.push }, useFocusEffect: (effect: () => void) => { m.focus.push(effect); } }));
+vi.mock("expo-router", () => ({ router: { push: m.push, setParams: vi.fn() }, useLocalSearchParams: () => m.params, useFocusEffect: (effect: () => void) => { m.focus.push(effect); } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.account }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => ({ all: m.rows, rows: [], error: "", options }) }));
 vi.mock("@/lib/care-format", () => import("./care-format"));
@@ -35,7 +35,7 @@ const mount = async () => { await act(async () => { renderer = create(<Growth />
 const rows = () => renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props);
 const words = () => JSON.stringify(renderer!.toJSON());
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.push.mockReset(); m.focus = []; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.push.mockReset(); m.focus = []; m.params = {}; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("draws no chart and gives no percentile until a chart is chosen, and still lists what was measured", async () => {
@@ -45,6 +45,18 @@ it("draws no chart and gives no percentile until a chart is chosen, and still li
   expect(renderer!.root.findAll((n) => String(n.type) === "Svg")).toEqual([]);
   expect(rows()[0].title).toBe("7 lb 8 oz");
   expect(rows()[0].detail).not.toContain("percentile");
+});
+
+it("opens the baby a growth log or record names, whoever Today shows", async () => {
+  setup();
+  m.account.state.bootstrap.children.push({ id: "twin", name: "Rae", birth_date: "2026-12-10", revision: 1 });
+  await mount();
+  expect(renderer!.root.findByType("Screen" as never).props.subtitle).toBe("Isla");
+  await act(async () => renderer!.unmount());
+  m.params = { child: "twin" };
+  await mount();
+  expect(renderer!.root.findByType("Screen" as never).props.subtitle).toBe("Rae");
+  expect(renderer!.root.findByType("ChildFilter" as never).props.only).toBe("twin");
 });
 
 it("shows the hand-checked percentile for a baby's measurement, and says it to VoiceOver", async () => {

@@ -486,6 +486,7 @@ export default function Edit() {
         return {
           id, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
           // A title changes only when she changes it. What's stored goes back byte for byte, whatever the body now says.
+          // "Saved source" is the API's placeholder for a post with no title (DEFAULT_SOURCE_TITLE), not words she sees: it shows as a Saved post.
           record: { ...record, title: from.title === (from.kind === "journal" ? records.find((row) => row.id === from.id)?.title : undefined) ? from.title
             : from.title.trim() || firstLine(from) || (from.kind === "source" ? "Saved source" : kindWord(from.kind)),
             data: from.kind === "source" ? { ...data, source_text: data.source_text || from.body || undefined } : diaperData,
@@ -731,7 +732,7 @@ export default function Edit() {
     </>;
   const sharing = (() => { const choice = choiceFor(b.state.bootstrap, draft);
     return choice && <>
-      <Choice label="Shared with family" detail={sharedDetail(draft.kind)} selected={choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: true }); }} />
+      <Choice label="Family" detail={sharedDetail(draft.kind)} selected={choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: true }); }} />
       <Choice label="Just me" selected={!choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: false }); }} />
     </>; })();
   if (draft.kind === "journal") {
@@ -744,7 +745,7 @@ export default function Edit() {
     const choice = choiceFor(b.state.bootstrap, draft), row = b.records.find((r) => r.id === draft.id), babies = b.state.bootstrap!.children,
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(b.state.bootstrap!, draft, row)) : undefined;
     return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo} caregivers={caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
-      sharing={choice && <FilterChips label="Who can see this" wrap maxFontSizeMultiplier={1.6} value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
+      sharing={choice && <FilterChips label="Who can see this" wrap maxFontSizeMultiplier={1.6} value={choice.shared ? "shared" : "just_me"} options={[{ label: "Family", value: "shared" }, { label: "Just me", value: "just_me" }]}
         onChange={(value) => { sharingChosen.current = true; change({ shared: value === "shared" }); }} />}
       status={[forBaby && babyLabel(forBaby, b.state.bootstrap), !choice && visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}

@@ -164,16 +164,16 @@ export const caregiverKeeps = (state: Pick<DeviceState, "bootstrap">, draft: Pic
 export function babyLabel(child: { name: string; space_id?: string }, bootstrap?: Pick<Bootstrap, "children" | "personal_space_id"> | null) {
   const personal = bootstrap?.personal_space_id, spaces = (bootstrap?.children ?? []).map((one) => one.space_id);
   if (!personal || !spaces.includes(personal) || !spaces.some((space) => space && space !== personal)) return child.name;
-  return `${child.name} · ${child.space_id === personal ? "Personal" : "Family"}`;
+  return `${child.name} · ${child.space_id === personal ? "Just me" : "Family"}`;
 }
 /**
- * Private or Shared, on a journal entry or doctor question. Only a family's parents have both to tell apart, so nobody else
+ * Family or Just me, on a journal entry or doctor question. Only a family's parents have both to tell apart, so nobody else
  * gets a word about it. A row with no space is from before any family, and stayed personal.
  */
 export function visibilityWord(row: { kind: Kind; space_id?: string }, bootstrap?: Pick<Bootstrap, "spaces"> | null) {
   const families = familySpaces(bootstrap);
   if ((row.kind !== "journal" && row.kind !== "question") || families[0]?.role !== "parent") return "";
-  return families.some((space) => space.id === row.space_id) ? "Shared" : "Private";
+  return families.some((space) => space.id === row.space_id) ? "Family" : "Just me";
 }
 /**
  * Whether a diaper in this space can take photos from this account. They're for a family's parents (#977): the API gives a

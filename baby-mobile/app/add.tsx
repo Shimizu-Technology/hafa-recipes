@@ -14,7 +14,7 @@ import { journalHome } from "../lib/use-open-journal";
 import { canAddBaby, canChangeBaby, isCaregiver } from "../lib/spaces";
 import { profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { messageFor, type Child } from "@/lib/models";
-import { keepItems, otherStage, trackerById, trackerOn, trackerRoute, trackersFor, type Tracker } from "../lib/trackers";
+import { keepItems, listedFor, otherStage, trackerById, trackerOn, trackerRoute, trackersFor, type Tracker } from "../lib/trackers";
 import { babyLabel } from "../lib/spaces";
 import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
@@ -84,8 +84,8 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
     </View>
     {/* A caregiver can't share a journal entry with the family, so a concern would only be hers. */}
     <Keep concernFor={stage === "born" && !isCaregiver(b.state.bootstrap) ? child : undefined} child={child} />
-    {group(`For ${babyLabel(child, b.state.bootstrap)}`, rest.filter((tracker) => tracker.about === "baby"))}
-    {group("For you", rest.filter((tracker) => tracker.about === "her"))}
+    {group(`For ${babyLabel(child, b.state.bootstrap)}`, rest.filter((tracker) => listedFor(tracker) === "baby"))}
+    {group("For you", rest.filter((tracker) => listedFor(tracker) === "her"))}
     {canChangeBaby(b.state.bootstrap, child) && <Row title="What shows" detail="Choose the buttons on Today and Tracker" icon="options-outline" onPress={() => router.replace({ pathname: "/what-shows", params: { child: child.id } })} />}
   </>;
 }

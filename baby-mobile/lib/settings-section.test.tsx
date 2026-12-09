@@ -147,7 +147,7 @@ describe("Sharing: where her new entries start (#989)", () => {
   ])("is offered to %s", async (_, bootstrap, offered) => {
     f.bootstrap = bootstrap;
     await open();
-    expect(radios().map((n) => n.props.label)).toEqual(offered ? ["Shared with family", "Just me"] : []);
+    expect(radios().map((n) => n.props.label)).toEqual(offered ? ["Family", "Just me"] : []);
   });
   it("starts Shared with family, from an API that doesn't say too, and sends only her change", async () => {
     f.bootstrap = parent;

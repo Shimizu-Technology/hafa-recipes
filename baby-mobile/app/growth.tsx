@@ -1,6 +1,6 @@
 import { HealthNote } from "../components/health-note";
 import { useState } from "react";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { dayKey } from "../lib/tracker";
 import { chartFromChild, chartUnit, growthNotes, measureWords, measuredOn, percentileWords, visibleGrowthNotes, type ChartSex, type GrowthPoint, type Measure } from "../lib/growth-chart";
@@ -24,7 +24,9 @@ const ageWords = (months: number) => {
 /** A baby's measurements on CDC's WHO charts. It shows where a dot sits and how CDC describes the lines, and reads nothing into it. */
 export default function Growth() {
   const b = useBaby(), now = useMinuteClock(), timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(now, timeZone),
-    child = timingChild(b.state, today), childId = child?.id ?? null,
+    // Opened from a baby's growth log or record, it's that baby's chart, whoever Today shows.
+    params = useLocalSearchParams<{ child?: string }>(),
+    child = b.state.bootstrap!.children.find((one) => one.id === params.child) ?? timingChild(b.state, today), childId = child?.id ?? null,
     care = useTodayCare({ kinds: ["growth"], pages: 5, limit: 500, poll: false, child: childId }),
     [measure, setMeasure] = useState<Measure>("weight"),
     // The profile says, once it has an answer. Until then she picks one here, for this baby only, and nothing is stored about them.
@@ -51,7 +53,7 @@ export default function Growth() {
       options={[{ value: "girls", label: "Girls" }, { value: "boys", label: "Boys" }]} />
   </Section>;
   return <Screen title="Growth" subtitle={child?.name} back>
-    <ChildFilter only={childId ?? undefined} />
+    <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
     {!child || todayStage(child, today) !== "baby" ? <Empty icon="trending-up-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       <FilterChips label="Measurement" value={measure} onChange={(next) => setMeasure(next as Measure)} options={(["weight", "length", "head"] as const).map((one) => ({ value: one, label: measureWords[one] }))} />
       {/* One place for it: picking here adds the chart under it, and nothing she tapped moves. With the profile's answer it waits at the bottom. */}

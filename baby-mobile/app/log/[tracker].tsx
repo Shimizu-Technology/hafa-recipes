@@ -3,7 +3,7 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { Alert, Keyboard, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button, Notice, TopBar, space, useColors, useToast } from "@/components/ui";
+import { Button, Notice, QuietRow, TopBar, space, useColors, useToast } from "@/components/ui";
 import { useMinuteClock } from "@/components/care-glance";
 import { useLogFlow, type Saved } from "@/components/quick-log";
 import { InSheet, SavedLog, TrackerPanel } from "@/components/tracker-panel";
@@ -139,6 +139,9 @@ export default function LogSheet() {
         // Once a fever reading is saved, its row and the call line take the form's place until she's done.
         : flow.saved ? <SavedLog flow={flow} now={now} day={pastDay} timeZone={timezone} />
         : <InSheet.Provider value={sheet}><TrackerPanel tracker={form} child={child} now={now} pastDay={pastDay} flow={sheetFlow} /></InSheet.Provider>}
+      {/* Under the form from the first draw, so it never moves it: the only other way to the chart is Tracker → Stats. */}
+      {!!child && form?.id === "growth" && offered && <QuietRow title="Growth chart" detail="Your measurements on CDC’s WHO charts"
+        onPress={() => router.push({ pathname: "/growth", params: { child: child.id } })} />}
       {(!offered || badDay) && <Button secondary title="Close" onPress={() => leave()} />}
     </ScrollView>
   </View>;

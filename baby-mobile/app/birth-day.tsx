@@ -27,7 +27,7 @@ export default function BirthDay() {
     <BirthDaySteps child={child} onEdit={(row) => setEditing(row.id)} />
     {!!open && open.data.birth_step !== "other" && <StepEditor row={open} onDone={() => setEditing(null)} />}
     {birthDayLines(steps, bornAt(child, timeZone), child.name).map((line) => <Copy key={line} kind="label">{line}</Copy>)}
-    <Section title="Another moment">
+    <Section title="Something else happened">
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {otherSuggestions.map((title) => <Button key={title} secondary title={title} onPress={() => void log("other", title)} />)}
       </View>

@@ -6,7 +6,7 @@ import { SyncStatus } from "@/components/sync-status";
 import { useBaby } from "@/lib/context";
 import { setTracking } from "@/lib/quick-care";
 import { profileToday, timingChild, trackerStage } from "@/lib/timing";
-import { trackerOn, trackersFor, trackingKey, type Tracker } from "../lib/trackers";
+import { listedFor, trackerOn, trackersFor, trackingKey, type Tracker } from "../lib/trackers";
 import { babyLabel, canAddBaby, canChangeBaby, remindersOn } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
 
@@ -42,8 +42,8 @@ export default function WhatShows() {
     {/* What needs her (a change the API refused, sign-in) stays up top. The quiet line is at the end, so a switch's "Saved on this phone" never moves the list. */}
     <SyncStatus only="alerts" />
     {children.length > 1 && <Chips label="Baby" value={child.id} options={children.map((one) => ({ label: babyLabel(one, bootstrap), value: one.id }))} onChange={setPicked} />}
-    {group(`For ${babyLabel(child, bootstrap)}`, listed.filter((tracker) => tracker.about === "baby"))}
-    {group("For you", listed.filter((tracker) => tracker.about === "her"))}
+    {group(`For ${babyLabel(child, bootstrap)}`, listed.filter((tracker) => listedFor(tracker) === "baby"))}
+    {group("For you", listed.filter((tracker) => listedFor(tracker) === "her"))}
     {/* Kept on this phone. Hiding one is on its own card; this is where it comes back. */}
     <View style={{ gap: 8 }}>
       <Copy kind="small" tone="muted">On Today</Copy>

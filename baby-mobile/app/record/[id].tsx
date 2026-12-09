@@ -314,7 +314,7 @@ export default function RecordDetail() {
         </>
       )}
       {record.kind === "collection" && (
-        <Section title="In this collection">
+        <Section title="In this category">
           {(data.record_ids ?? []).map((id) => {
             const row = b.records.find((r) => r.id === id);
             return row ? (
@@ -364,6 +364,8 @@ export default function RecordDetail() {
         return !!other && !!name && name !== loggedByName(record, b.state.bootstrap, b.owner) && <Notice>{duplicateHint(other, b.state.bootstrap, b.owner)}</Notice>; })()}
       {/* Above who can see it, so it's on screen after saving something short. */}
       {(record.kind === "journal" || record.kind === "question") && <Grouped><Row title="Your journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => openJournal(record.kind)} /></Grouped>}
+      {record.kind === "growth" && !!record.child_id && <Grouped><Row title="Growth chart" detail="Your measurements on CDC’s WHO charts" icon="trending-up-outline"
+        onPress={() => router.push({ pathname: "/growth", params: { child: record.child_id! } })} /></Grouped>}
       {source ? <SourceMore record={record} onError={setError} onTiming={(relevance) => void update({ ...data, relevance })} /> : <ShareToggle record={record} />}
       {/* Said to the parents, who chose it in Edit. A caregiver reading it already knows. */}
       {data.caregivers === true && !isCaregiver(b.state.bootstrap) && familySpaces(b.state.bootstrap).some((space) => space.id === record.space_id) && <Copy kind="small" tone="muted">{record.kind === "milestone" ? "Caregivers can see its photos too." : "Caregivers can see this too."}</Copy>}

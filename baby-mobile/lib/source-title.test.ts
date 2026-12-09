@@ -9,8 +9,8 @@ it("uses the first complete sentence and truncates long sentences at a word boun
   const title = shortSourceTitle("Pack clean diapers and a spare outfit in the diaper bag before leaving the house tomorrow morning");
   expect(Array.from(title).length).toBeLessThanOrEqual(60);
   expect(title).toBe("Pack clean diapers and a spare outfit in the diaper bag…");
-  expect(shortSourceTitle("x".repeat(100))).toBe("Saved source");
-  expect(shortSourceTitle("")).toBe("Saved source");
+  expect(shortSourceTitle("x".repeat(100))).toBe("Saved post");
+  expect(shortSourceTitle("")).toBe("Saved post");
 });
 it("counts emoji as characters without splitting a surrogate pair", () => {
   expect(shortSourceTitle("🌅 A sunset together. A longer second sentence.")).toBe("🌅 A sunset together.");

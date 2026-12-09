@@ -644,7 +644,7 @@ describe("health concerns (#977)", () => {
     serve([concern("c", "Looks yellow", space as string | undefined)]);
     await mount();
     expect(choices().find((n) => n.props.label === "Looks yellow")!.props.selected).toBe(ticked);
-    expect(choices().find((n) => n.props.label === "Looks yellow")!.props.detail.includes("Private")).toBe(!ticked);
+    expect(choices().find((n) => n.props.label === "Looks yellow")!.props.detail.includes("Just me")).toBe(!ticked);
   });
   it("leaves a concern she kept to herself unticked, like any private entry", async () => {
     mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };

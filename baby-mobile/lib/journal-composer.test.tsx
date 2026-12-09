@@ -375,13 +375,13 @@ it("shows who can see it on the page, for a parent in a family, and a new entry 
   account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
     { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
   await open();
-  expect(sharingChips().props.options.map((option: { label: string }) => option.label)).toEqual(["Shared with family", "Just me"]);
+  expect(sharingChips().props.options.map((option: { label: string }) => option.label)).toEqual(["Family", "Just me"]);
   expect(shown()).toBe("Shared");
   await share("just_me");
   expect(shown()).toBe("Just me");
   // Nothing behind the ⋯ sheet says it again.
   await act(async () => control("Details").props.onPress());
-  expect(renderer!.root.findAll((node) => String(node.type) === "Choice" && node.props.label === "Shared with family")).toHaveLength(0);
+  expect(renderer!.root.findAll((node) => String(node.type) === "Choice" && node.props.label === "Family")).toHaveLength(0);
   await type("Your entry", "Just for me");
   await act(async () => control("Save journal entry").props.onPress());
   await act(async () => { await account.drain(); });
@@ -405,7 +405,7 @@ it("trusts the saved row over a draft kept from before the entry moved", async (
     { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
   scope.params = { id: "old" };
   await open();
-  expect(texts().flat()).toContain("Shared");
+  expect(texts().flat()).toContain("Family");
 });
 it("says who can see a saved entry too, even one only just fetched, and where a new one goes", async () => {
   const account = setup([], { "record:old": { ...entry({ space_id: "fam" }), files: [], existing: true } });
@@ -413,7 +413,7 @@ it("says who can see a saved entry too, even one only just fetched, and where a 
     { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
   scope.params = { id: "old" };
   await open();
-  expect(texts().flat()).toContain("Shared");
+  expect(texts().flat()).toContain("Family");
   await act(async () => renderer!.unmount());
   scope.params = { kind: "journal" };
   setup();
