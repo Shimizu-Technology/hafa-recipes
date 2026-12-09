@@ -75,6 +75,7 @@ function Routes() {
         <Stack.Screen name="hospital-bag" />
         <Stack.Screen name="care-history" />
         <Stack.Screen name="care-logs" />
+        <Stack.Screen name="search" />
         <Stack.Screen name="journal" />
         <Stack.Screen name="day" />
         <Stack.Screen name="help" />
