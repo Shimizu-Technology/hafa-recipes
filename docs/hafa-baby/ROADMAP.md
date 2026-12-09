@@ -712,10 +712,13 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
   - after a whole sync pass since the profile was read;
   - online, with no pages or reset still to come;
   - never for a baby with a birth change queued, birth news or measurements held for Undo, or a birth change seen in the last Undo window. A birth saved with papers and then undone leaves nothing behind.
+  - The Undo window runs on the monotonic clock (`performance.now()`), so a wall clock corrected forward or back while Undo shows neither ends it early nor stalls it. The runner never waits more than a minute before looking again.
+  - A pass that ended with a sync error, or with Håfa unreachable, doesn't count.
   - It reads the babies as the API has them. Only the Birth record's own Save reads its pending change.
 - `DeviceState.birthSynced` is the settled set: fixed id to the row standing for it, its baby, and the details last applied. It's pruned with the baby in `fencedState`, `withoutFamily` and `sanitizeFamilyAccess`.
 - A going-home entry is moved to new details only when this phone applied other details before, or nobody has edited it since it was made. An edit she made in Growth stays on every phone.
 - The Hep B row's "In Shots" counts any Hep B on the birth day. Only the Birth record's own shot (fixed id, or the one a re-tick made) comes off with "Take it off".
+- Editing the going-home entry keeps its "Going home" title (`app/edit.tsx`), so one made again stays marked.
 - "At birth" skips the going-home entry everywhere: the chart, the profile, the doctor summary and Today's birth-day welcome (`bornMeasures`). Growth labels it "Going home", and Tracker shows it without a clock time.
 - Shots and the doctor summary count same-name, same-day shots once, with "Hepatitis B" read as "Hep B".
 - `canChangeBaby` now needs a space this phone holds as a parent once spaces are listed.

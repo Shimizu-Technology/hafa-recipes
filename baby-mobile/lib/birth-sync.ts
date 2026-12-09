@@ -108,15 +108,31 @@ export const goingHomeRow = (state: DeviceState, rows: readonly BabyRecord[], ch
 };
 
 /**
- * A birth this phone is still saving, or one inside its Undo: a birth change queued for the baby, birth news or the
- * birth's measurements held for Undo, or a birth change seen here less than `window` ago (`seenAt`). Nothing is made
- * from its papers until it's settled, so Undo never leaves a shot or a weight on a baby who isn't born.
+ * A birth this phone is still saving, or one inside its Undo: a birth change queued for the baby, or birth news or the
+ * birth's measurements held for Undo (`now` is the wall clock, as those holds are saved). Nothing is made from its
+ * papers until it's settled, so Undo never leaves a shot or a weight on a baby who isn't born.
  */
-export function birthSettling(state: DeviceState, childId: string, now: number, seenAt?: number, window = 0) {
+export function birthSettling(state: DeviceState, childId: string, now: number) {
   const holding = (until?: string) => !!until && Date.parse(until) > now;
   return state.outbox.some((m) => (m.type === "child_birth" && m.child_id === childId) || (m.type === "save" && !!m.held_create && m.record.child_id === childId && holding(m.hold_until))) ||
-    (state.pendingNews ?? []).some((news) => news.news === "birth" && news.child_id === childId && holding(news.hold_until)) ||
-    (seenAt !== undefined && now - seenAt < window);
+    (state.pendingNews ?? []).some((news) => news.news === "birth" && news.child_id === childId && holding(news.hold_until));
+}
+
+/** The longest the runner waits before looking again, so a clock gone wrong can never park it (or overflow a timer). */
+export const longestWait = 60_000;
+/**
+ * The babies whose birth change this phone saw less than `window` ago, by a monotonic clock (`performance.now()`), so a
+ * wall clock corrected forward or back while Undo shows neither ends the wait early nor stalls it. Ones past it are
+ * dropped from `seen`. `wait` is how long until the next one leaves it, never more than `longestWait`.
+ */
+export function undoWindows(seen: Map<string, number>, now: number, window: number) {
+  const recent = new Set<string>();
+  let next = Infinity;
+  for (const [id, at] of seen) {
+    const left = at + window - now;
+    if (left > 0) { recent.add(id); next = Math.min(next, left); } else seen.delete(id);
+  }
+  return { recent, wait: next === Infinity ? undefined : Math.min(Math.max(0, next) + 50, longestWait) };
 }
 
 const weightSignature = (h: { discharge_weight_g: number; discharge_date: string }) => `${h.discharge_weight_g}@${h.discharge_date}`;
@@ -173,6 +189,6 @@ export function reconcileBirth(state: DeviceState, childId: string, random: () =
   return next;
 }
 
-/** The background pass over every baby on this phone, skipping a birth that's still settling. `seen` is when this phone last saw each baby's birth change queued. */
-export const reconcileBirths = (state: DeviceState, random: () => string, now: number, seen: ReadonlyMap<string, number> = new Map(), window = 0) =>
-  (state.bootstrap?.children ?? []).reduce((next, child) => birthSettling(next, child.id, now, seen.get(child.id), window) ? next : reconcileBirth(next, child.id, random), state);
+/** The background pass over every baby on this phone, skipping a birth that's still settling or still inside its Undo window (`recent`, from `undoWindows`). */
+export const reconcileBirths = (state: DeviceState, random: () => string, now: number, recent: ReadonlySet<string> = new Set()) =>
+  (state.bootstrap?.children ?? []).reduce((next, child) => recent.has(child.id) || birthSettling(next, child.id, now) ? next : reconcileBirth(next, child.id, random), state);

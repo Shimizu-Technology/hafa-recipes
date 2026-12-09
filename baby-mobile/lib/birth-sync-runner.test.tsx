@@ -14,7 +14,7 @@ describe("the Birth record's background pass (review #4)", () => {
   let renderer: ReactTestRenderer | undefined;
   function setup(extra: Partial<DeviceState> = {}) {
     let state = { ...emptyState(), ...extra, bootstrap: { generation: 4, profile: { timezone: "UTC" }, children: [child], spaces: [{ id: "fam", kind: "family", role: "parent", generation: 1 }] } } as unknown as DeviceState;
-    m.baby = { ready: true, online: true, syncing: false, records: [], bootstrapFresh: () => true, get state() { return state; }, latest: () => state, sync: vi.fn(async () => undefined),
+    m.baby = { ready: true, online: true, syncing: false, error: "", unreachable: false, records: [], bootstrapFresh: () => true, get state() { return state; }, latest: () => state, sync: vi.fn(async () => undefined),
       commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { state = change(state); }) };
   }
   const draw = async (change: Record<string, unknown> = {}) => {
@@ -22,7 +22,7 @@ describe("the Birth record's background pass (review #4)", () => {
     await act(async () => { if (renderer) renderer.update(<BirthSyncRunner />); else renderer = create(<BirthSyncRunner />); });
   };
   beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); setup(); });
-  afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+  afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
   it("waits for a whole sync pass after the profile is read, so the other phone's rows are in first", async () => {
     await draw();
@@ -47,6 +47,62 @@ describe("the Birth record's background pass (review #4)", () => {
     await draw({ syncing: true });
     await draw({ syncing: false });
     expect(m.baby.commit).not.toHaveBeenCalled();
+  });
+  it("doesn't count a pass that failed, and runs after the next clean one", async () => {
+    await draw({ syncing: true });
+    await draw({ syncing: false, error: "Couldn’t sync — retrying" });
+    await draw({ error: "" });
+    expect(m.baby.commit).not.toHaveBeenCalled();
+    await draw({ syncing: true, unreachable: true });
+    await draw({ syncing: false });
+    expect(m.baby.commit).not.toHaveBeenCalled();
+    await draw({ syncing: true, unreachable: false });
+    await draw({ syncing: false });
+    expect(m.baby.commit).toHaveBeenCalledTimes(1);
+  });
+
+  describe("a birth just saved here waits out Undo on the monotonic clock (D4 review round 2)", () => {
+    const birth = { id: "b1", generation: 4, type: "child_birth", child_id: "c", birth_date: "2026-12-08", previous: null, details: { hospital: { hep_b: true } } };
+    let clock = 0;
+    async function landedAfterUndoShows() {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      vi.setSystemTime(new Date("2026-12-09T10:00:00Z"));
+      vi.spyOn(performance, "now").mockImplementation(() => clock);
+      clock = 1000;
+      setup({ outbox: [birth] as never });
+      await draw({ syncing: true });
+      await draw({ syncing: false });
+      // It reached the API: no longer queued, but Undo is still on screen.
+      await act(async () => { await m.baby.commit((state: DeviceState) => ({ ...state, outbox: [] })); });
+      m.baby.commit.mockClear();
+    }
+    it("a wall clock corrected forward doesn't end the wait early", async () => {
+      await landedAfterUndoShows();
+      clock = 6000;
+      vi.setSystemTime(new Date("2026-12-09T11:00:00Z"));
+      await draw({ records: [] });
+      expect(m.baby.commit).not.toHaveBeenCalled();
+      clock = 21_600;
+      await act(async () => { vi.advanceTimersByTime(16_000); });
+      expect(m.baby.commit).toHaveBeenCalledTimes(1);
+    });
+    it("sees a birth the screen still shows queued that landed before the pass looked", async () => {
+      vi.spyOn(performance, "now").mockImplementation(() => clock);
+      clock = 1000;
+      setup();
+      const shown = { ...m.baby.state, outbox: [birth] };
+      Object.defineProperty(m.baby, "state", { get: () => shown, configurable: true });
+      await draw({ syncing: true });
+      await draw({ syncing: false });
+      expect(m.baby.commit).not.toHaveBeenCalled();
+    });
+    it("a wall clock corrected back doesn't stall it", async () => {
+      await landedAfterUndoShows();
+      vi.setSystemTime(new Date("2026-11-09T10:00:00Z"));
+      clock = 21_600;
+      await act(async () => { vi.advanceTimersByTime(20_600); });
+      expect(m.baby.commit).toHaveBeenCalledTimes(1);
+    });
   });
   it("starts over after the profile goes stale (a reconnect)", async () => {
     await draw({ syncing: true });

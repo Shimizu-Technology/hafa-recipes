@@ -4,7 +4,7 @@ vi.mock("expo-modules-core", () => ({ CodedError: Error, requireNativeModule: ()
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
 import ExpoCryptoWeb from "expo-crypto/build/ExpoCrypto.web";
 import { CryptoDigestAlgorithm, CryptoEncoding } from "expo-crypto/build/Crypto.types";
-import { birthSyncId, goingHomeWrite, hepBShot, hepBWrite, isGoingHome, ownHepB, reconcileBirth, reconcileBirths, sha256, shotName } from "./birth-sync";
+import { birthSyncId, goingHomeWrite, hepBShot, hepBWrite, isGoingHome, ownHepB, reconcileBirth, reconcileBirths, sha256, shotName, undoWindows, longestWait } from "./birth-sync";
 import { birthEntries, birthWords, measuredOn } from "./growth-chart";
 import { datedOnly, recordedShots } from "./well-visits";
 import { bornMeasures } from "./birth-day";
@@ -163,12 +163,28 @@ describe("the background pass never touches a birth that's still settling (revie
   });
   it("waits out the Undo window after the birth has reached the API, then makes them", () => {
     const now = Date.parse("2026-12-08T03:00:00Z"), landedBirth = { ...base(), bootstrap: { ...base().bootstrap!, children: [{ ...child, details: { ...child.details, hospital: papers } }] } } as DeviceState,
-      seen = new Map([[child.id, now]]);
-    expect(reconcileBirths(landedBirth, random, now + 5000, seen, 20_500)).toBe(landedBirth);
+      seen = new Map([[child.id, 1000]]);
+    expect(reconcileBirths(landedBirth, random, now, undoWindows(seen, 6000, 20_500).recent)).toBe(landedBirth);
     const held = { ...landedBirth, outbox: [{ id: "g", generation: 4, type: "save" as const, files: [], held_create: true, hold_until: new Date(now + 8000).toISOString(),
       record: { id: "growth", kind: "growth" as const, title: "Growth", body: "", child_id: child.id, occurred_at: "2026-12-08T01:00:00.000Z", data: { weight: 3.4, weight_unit: "kg" } } }] };
     expect(creates(reconcileBirths(held, random, now + 5000))).toHaveLength(1);
-    expect(creates(reconcileBirths(landedBirth, random, now + 21_000, seen, 20_500)).map((row) => row.id)).toEqual([hepId, weightId]);
+    expect(creates(reconcileBirths(landedBirth, random, now, undoWindows(seen, 22_000, 20_500).recent)).map((row) => row.id)).toEqual([hepId, weightId]);
+  });
+});
+
+describe("the Undo window's clock (D4 review round 2)", () => {
+  it("counts on the monotonic clock it's given, drops what's past it, and says when to look again", () => {
+    const seen = new Map([["a", 1000], ["b", 10_000], ["old", -50_000]]);
+    const first = undoWindows(seen, 5000, 20_500);
+    expect([...first.recent].sort()).toEqual(["a", "b"]);
+    expect(first.wait).toBe(16_550);
+    expect([...seen.keys()].sort()).toEqual(["a", "b"]);
+    expect(undoWindows(seen, 30_600, 20_500)).toEqual({ recent: new Set(), wait: undefined });
+    expect(seen.size).toBe(0);
+  });
+  it("never waits longer than a minute, or less than nothing", () => {
+    expect(undoWindows(new Map([["a", 1e12]]), 0, 20_500).wait).toBe(longestWait);
+    expect(undoWindows(new Map([["a", 0]]), 20_499.99, 20_500).wait).toBeGreaterThan(0);
   });
 });
 
