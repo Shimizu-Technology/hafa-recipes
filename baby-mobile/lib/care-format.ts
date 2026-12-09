@@ -155,8 +155,16 @@ export function isCare(kind: Kind) {
 }
 
 /** The child a new entry belongs to. Care goes to the selected baby or the only baby; with
- * several babies and none selected the parent chooses, so a log is never filed to the wrong one. */
-export function defaultChild(kind: Kind, selected: string | null, children: Pick<Child, "id">[]) {
+ * several babies and none selected the parent chooses, so a log is never filed to the wrong one.
+ * An event is the parent's own while she's expecting, and the baby's once born: the selected one or the only one. */
+export function defaultChild(kind: Kind, selected: string | null, children: Pick<Child, "id" | "birth_date">[], today?: string) {
+  if (kind === "event") {
+    // Born by today on the family's clock: a birth date still ahead is a typo or a plan, not a baby.
+    const born = children.filter((child) => !!child.birth_date && (!today || child.birth_date <= today));
+    // A selected baby still on the way means her own visit, even with an older one born.
+    if (selected && children.some((child) => child.id === selected)) return born.find((child) => child.id === selected)?.id ?? null;
+    return born.length === 1 ? born[0].id : null;
+  }
   if (selected && children.some((child) => child.id === selected)) return selected;
   return isCare(kind) && children.length === 1 ? children[0].id : null;
 }

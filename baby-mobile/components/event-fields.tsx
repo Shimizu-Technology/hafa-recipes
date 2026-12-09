@@ -54,8 +54,7 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
       change({ shared, child_id: keeps ? wanted : null });
     },
     // A private event can't be on a baby the family shares. Only said when there's one it could have been on.
-    offFamilyBaby = !!choice && !choice.shared && children.some((child) => child.space_id !== bootstrap.personal_space_id),
-    baby = draft.child_id ? babies.find((child) => child.id === draft.child_id) : undefined;
+    offFamilyBaby = !!choice && !choice.shared && children.some((child) => child.space_id !== bootstrap.personal_space_id);
   const pregnancy = pregnancyForVisit(draft, children, space);
   const medical = !medicalVisit(data) || familySpaces(bootstrap).find((item) => item.id === (space ?? draft.space_id))?.role !== "caregiver";
   const [defaults, setDefaults] = useState<{ doctor: string | null; location: string | null } | null>(null);
@@ -77,10 +76,17 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
     {data.all_day
       ? <DateField label="When" dateOnly value={key} onChange={(day) => change({ occurred_at: zonedInstant(day, 0, 0, zone).toISOString() })} trailing={<AllDay on onPress={() => change(allDayChanged(draft, false))} />} />
       : <DateField label="When" timeZone={zone} value={draft.occurred_at} onChange={(start) => change(startingAt(draft, start))} trailing={<AllDay on={false} onPress={() => change(allDayChanged(draft, true))} />} />}
+    {/* One date of a series and the birth record keep their baby; it's still said, where the choice would be. */}
+    {(one || record) && !!draft.child_id && children.some((child) => child.id === draft.child_id) &&
+      <Copy kind="small" tone="muted">{`For ${babyLabel(children.find((child) => child.id === draft.child_id)!, bootstrap)}`}</Copy>}
+    {/* Who it's for leads, since a visit for her and a baby's checkup are different pages. There from the first draw. */}
+    {!one && !record && children.length > 0 && <Copy kind="small">Who is it for?</Copy>}
+    {!one && !record && children.length > 0 && <FilterChips label="Who is it for?" value={fittingChild(bootstrap, draft, b.records.find((row) => row.id === draft.id)) ?? ""}
+      options={[{ label: data.category === "appointment" ? "Me" : choice && !choice.shared ? "Just me" : "Whole family", value: "" }, ...babies.map((child) => ({ label: babyLabel(child, b.state.bootstrap), value: child.id }))]} onChange={(id) => change({ child_id: id || null })} />}
     {medical && !!data.paste_origin && (!draft.existing || !b.records.find((row) => row.id === draft.id)?.created_by || b.records.find((row) => row.id === draft.id)?.created_by === b.owner) && <Button secondary title="Remove original pasted words" onPress={() => set({ paste_origin: null })} />}
     {medical && data.category === "appointment" && !one && <>
       {defaults && <Button secondary title="Use saved clinic and doctor" onPress={() => set(defaults)} />}
-      <Choice label="Offer this clinic and doctor on future visits in this space" selected={!!data.provider_default} onPress={() => set({ provider_default: !data.provider_default, provider_default_at: Date.now() })} />
+      <Choice label="Offer this clinic and doctor on future visits for this family" selected={!!data.provider_default} onPress={() => set({ provider_default: !data.provider_default, provider_default_at: Date.now() })} />
       <FilterChips label="Previous clinic and doctor" value="" options={pendingRecords(b.state).filter((row) => row.kind === "event" && row.data.category === "appointment" && row.space_id === (space ?? draft.space_id) && (row.data.doctor || row.data.location)).slice(0, 5).map((row) => ({ label: [row.data.doctor, row.data.location].filter(Boolean).join(" · "), value: row.id }))} onChange={(id) => { const previous = b.records.find((row) => row.id === id); if (previous) set({ doctor: previous.data.doctor ?? null, location: previous.data.location ?? null }); }} />
       {!!estimatedAge(key, data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(key, data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date)}</Copy>}
       {pregnancyVisit(key, pregnancy?.birth_date) && <Field label="Clinic’s stated week (optional)" value={data.clinician_age ?? ""} maxLength={120} onChange={(clinician_age) => set({ clinician_age })} placeholder="Their words, for example 12w6d" />}
@@ -91,7 +97,7 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
       <Copy kind="small" tone="muted">Saving these words does not create a reminder.</Copy>
     </>}
     {/* Book next carries over what the last visit had, and is still one tap from saving. */}
-    <Disclosure title="More details" detail={[detailsLine(draft, remindersOn), baby && babyLabel(baby, bootstrap), place].filter(Boolean).join(" · ")} startOpen={(draft.existing || quick) && detailsSet(draft, remindersOn)}>
+    <Disclosure title="More details" detail={[detailsLine(draft, remindersOn), place].filter(Boolean).join(" · ")} startOpen={(draft.existing || quick) && detailsSet(draft, remindersOn)}>
       {/* The birth record is a record, not a series: it never repeats, keeps its kind and stays with its baby (#986). */}
       {!one && !record && <Copy kind="small">Repeat</Copy>}
       {!one && !record && <FilterChips label="Repeat" value={rule?.frequency ?? ""} options={[{ label: "Doesn’t repeat", value: "" }, ...repeats]}
@@ -103,9 +109,6 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
       {naming && <Field label="Your category" autoFocus value={data.category_label ?? ""} maxLength={60} onChange={(label) => set({ category: "other", category_label: label })} placeholder="Car, work, church…" />}
       <Field label="Location (optional)" value={data.location ?? ""} maxLength={240} onChange={(location) => set({ location })} placeholder="Clinic, church, grandma’s house…" />
       <Field label="Who’s coming (optional)" capitalize="words" value={people} onChange={(typed) => { setPeople(typed); set({ attendees: attendeesFrom(typed) }); }} placeholder="Grandma, Auntie Rose" />
-      {!one && !record && babies.length > 0 && <Copy kind="small">Who is it for?</Copy>}
-      {!one && !record && babies.length > 0 && <FilterChips label="Who is it for?" value={fittingChild(bootstrap, draft, b.records.find((row) => row.id === draft.id)) ?? ""}
-        options={[{ label: choice && !choice.shared ? "Just me" : "Whole family", value: "" }, ...babies.map((child) => ({ label: babyLabel(child, b.state.bootstrap), value: child.id }))]} onChange={(id) => change({ child_id: id || null })} />}
       {/* Only once reminders are on: a choice that does nothing yet would be a promise. One she already has is kept. */}
       {!one && remindersOn && <Copy kind="small">Reminder</Copy>}
       {!one && remindersOn && <FilterChips label="Reminder" value={reminderValue(reminders)} options={reminderChoices(!!data.all_day, reminders)}

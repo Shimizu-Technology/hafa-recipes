@@ -13,7 +13,8 @@ import { dayKey, keyDate } from "@/lib/tracker";
 import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
 import { useVisitTitles } from "@/lib/visit-titles";
-import { recordedShots, shotLabel, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
+import { visitDayOf } from "@/lib/visits";
+import { calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
 import { Button, Card, Copy, Empty, Field, Grouped, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
@@ -35,7 +36,10 @@ export default function WellVisits() {
     care = useTodayCare({ kinds: ["custom"], pages: 50, limit: 5000, poll: false, child: childId }),
     shots = recordedShots(care.all, childId),
     [preview, setPreview] = useState(false), visible = visitsVisible(preview),
-    [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState("");
+    [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState(""),
+    // The first-week checkup's date is the one her doctor gives, so she picks it. Until she does, the last day it's due.
+    [picked, setPicked] = useState<{ child: string; day: string } | null>(null),
+    firstWeek = picked && picked.child === childId ? picked.day : null;
   const previewing = visible && !wellVisits.approved;
   async function saveShot() {
     if (!childId) return;
@@ -54,6 +58,7 @@ export default function WellVisits() {
   }
   async function addVisit(visit: WellVisit, visitDay: string) {
     if (!childId) return;
+    if (child?.birth_date && visitDay < child.birth_date) return toast(`Choose a date from ${dayName(child.birth_date)}.`);
     const { title, child_id, occurred_at, data } = visitEvent(visit, childId, visitDay, timeZone);
     try {
       const undo = await logCare(b, { ...careWrite("event", child_id, data, occurred_at), title });
@@ -70,10 +75,16 @@ export default function WellVisits() {
   const visitRow = ({ visit, day: visitDay }: { visit: WellVisit; day: string }) => <View key={visit.id} style={{ backgroundColor: c.surface, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
     <Copy kind="label">{visit.title}</Copy>
     <Copy numeric kind="small" tone="muted">{visit.id === "3-5-days" ? "3 to 5 days after birth. Ask your baby’s doctor for the date." : `Around ${dayName(visitDay)}`}</Copy>
-    {visit.id === "3-5-days" ? <Copy kind="small">Add the appointment your doctor gives you in Calendar.</Copy> : visitOnCalendar(pendingRecords(b.state), visit, childId)
+    {/* Once it's on the calendar, its saved date, read only, in the same place. */}
+    {visit.id === "3-5-days" && (() => {
+      const saved = calendarVisit(pendingRecords(b.state), visit, childId);
+      return <DateField dateOnly label="Checkup date" disabled={!!saved} value={saved ? visitDayOf(saved.occurred_at, saved.data, timeZone) : firstWeek ?? visitDay}
+        onChange={(day) => childId && setPicked({ child: childId, day })} />;
+    })()}
+    {visitOnCalendar(pendingRecords(b.state), visit, childId)
       // A button's height either way, so adding one never pulls the visits under it up.
       ? <Button secondary disabled icon="checkmark" title="On your calendar" onPress={() => undefined} />
-      : <Button secondary title="Add to calendar" onPress={() => void addVisit(visit, visitDay)} />}
+      : <Button secondary title="Add to calendar" onPress={() => void addVisit(visit, visit.id === "3-5-days" ? firstWeek ?? visitDay : visitDay)} />}
   </View>;
   return <Screen title="Well visits & shots" subtitle={child?.name} back>
     <ChildFilter only={childId ?? undefined} />

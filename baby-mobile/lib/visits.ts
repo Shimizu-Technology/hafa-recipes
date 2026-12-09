@@ -9,18 +9,20 @@ const firstLine = (text: string) => {
 };
 const newest = (a: BabyRecord, b: BabyRecord) => b.occurred_at.localeCompare(a.occurred_at);
 export const visitQuestions = (rows: readonly BabyRecord[], id: string) => rows.filter((row) => row.kind === "question" && row.data.event_id === id).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
-export const visitNotes = (rows: readonly BabyRecord[], id: string) => rows.filter((row) => row.kind === "journal" && row.data.event_id === id && row.data.provenance === "clinician_instruction").sort(newest);
+/**
+ * A journal entry written on this visit: one on it, or one she kept to herself from it, which only her own phone holds.
+ * The family's copy never carries her link, so no one else's list can show it.
+ */
+export const onVisit = (row: Pick<BabyRecord, "kind" | "data">, id: string) => row.kind === "journal" && (row.data.event_id === id || row.data.own_event_id === id);
+export const visitNotes = (rows: readonly BabyRecord[], id: string) => rows.filter((row) => onVisit(row, id) && row.data.provenance === "clinician_instruction").sort(newest);
 /** What the baby measured at a visit: Growth entries linked to it, in the order they were taken. */
 export const visitMeasurements = (rows: readonly BabyRecord[], id: string) => rows.filter((row) => row.kind === "growth" && row.data.event_id === id).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
-/**
- * Whose measurements a visit takes: its own baby once born, or on a whole-family visit the one baby who's born. In the
- * visit's space, as the API asks, and none before the visit's day: a checkup's numbers come from the checkup.
- */
-export function measuredBaby(children: readonly Child[], visit: Visit, visitDay: string, today: string) {
-  const born = children.filter((child) => !!child.birth_date && child.birth_date <= today && (!visit.space_id || !child.space_id || child.space_id === visit.space_id));
-  if (visitDay > today) return undefined;
-  return visit.child_id ? born.find((child) => child.id === visit.child_id) : born.length === 1 ? born[0] : undefined;
-}
+/** The born baby a visit is for. A visit for no baby is a parent's own, so it never takes a baby's numbers or shots. In the visit's space, as the API asks. */
+export const visitBaby = (children: readonly Child[], visit: Visit, today: string) => visit.child_id
+  ? children.find((child) => child.id === visit.child_id && !!child.birth_date && child.birth_date <= today && (!visit.space_id || !child.space_id || child.space_id === visit.space_id))
+  : undefined;
+/** Whose measurements a visit takes: its baby's, and none before the visit's day, since a checkup's numbers come from the checkup. */
+export const measuredBaby = (children: readonly Child[], visit: Visit, visitDay: string, today: string) => visitDay > today ? undefined : visitBaby(children, visit, today);
 /** A question or note about one baby can't sit on another's visit. General ones fit any, and any fits a family one, as the API has it. */
 export const fitsVisit = (row: Pick<BabyRecord, "child_id" | "space_id">, visit: Pick<BabyRecord, "child_id" | "space_id">) =>
   row.space_id === visit.space_id && (!row.child_id || !visit.child_id || row.child_id === visit.child_id);
@@ -102,7 +104,24 @@ export function visitCapture(state: DeviceState, id: string, kind: "question" | 
   const privateFamily = !!family && !shared, result = kind === "question" ? newQuestion(id, text, { ...event, child_id: visit.child_id }) : newVisitNote(id, text, { ...event, child_id: visit.child_id });
   const baby = boot.children?.find((child) => child.id === result.child_id), privateQuestion = privateFamily && kind === "question";
   return privateFamily ? { ...result, kind, ...(privateQuestion ? { child_id: baby && baby.space_id === boot.personal_space_id ? baby.id : null, title: baby ? `Question for ${baby.name}` : result.title } : {}),
-    occurred_at: privateVisitAt(visit.occurred_at ?? event.occurred_at ?? result.occurred_at, { ...event.data, ...visit.data }, boot.profile.timezone), data: { ...result.data, event_id: null, just_me: true } } : result;
+    occurred_at: privateVisitAt(visit.occurred_at ?? event.occurred_at ?? result.occurred_at, { ...event.data, ...visit.data }, boot.profile.timezone),
+    data: { ...result.data, event_id: null, just_me: true, ...(kind === "journal" ? { own_event_id: visit.id } : {}) } } : result;
+}
+
+/**
+ * Where a journal entry from a visit ends up once its space is settled: on the visit when it's in the visit's space, and
+ * kept by her own link when it's in her personal space, so her phone still shows it there. A family copy never carries
+ * her link, even when the visit is gone or this phone doesn't hold it: the API refuses one there.
+ */
+export function withVisitLink<T extends Pick<BabyRecord, "kind" | "child_id" | "data"> & { space_id?: string }>(record: T, rows: readonly BabyRecord[], personal?: string,
+  /** The link it had before anything cleared one that crossed spaces. */ given?: unknown): T {
+  if (record.kind !== "journal" || !record.space_id) return record;
+  const { own_event_id: own, ...rest } = record.data, mine = record.space_id === personal, link = given ?? record.data.event_id ?? own,
+    visit = link ? rows.find((row) => row.id === link && row.kind === "event") : undefined;
+  if (!visit) return mine || !("own_event_id" in record.data) ? record : { ...record, data: rest };
+  const fits = !record.child_id || !visit.child_id || record.child_id === visit.child_id, on = fits && record.space_id === visit.space_id;
+  if (!mine) return { ...record, data: { ...rest, event_id: on ? link : null } };
+  return { ...record, data: { ...rest, event_id: on ? link : null, ...(!on && fits ? { own_event_id: link } : own ? { own_event_id: null } : {}) } };
 }
 
 /** All-day dates belong to the event zone; noon in the profile zone puts the private journal on that same day. */

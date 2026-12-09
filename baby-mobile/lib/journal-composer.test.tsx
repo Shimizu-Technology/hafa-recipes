@@ -399,6 +399,38 @@ it("starts Just me when she's set that in Settings, and Shared is still a tap (#
   await act(async () => { await account.drain(); });
   expect(account.state.outbox.at(-1)).toMatchObject({ space_id: "fam", record: { data: {} } });
 });
+it.each([["shared", "fam", { event_id: "v" }], ["just_me", "me", { event_id: null, own_event_id: "v" }]] as const)(
+  "puts a note from a family visit back on it when Shared, and keeps her own link when Just me (%s)", async (choice, space, link) => {
+    const visit = entry({ id: "v", kind: "event", title: "Checkup", space_id: "fam", data: { category: "appointment" } }),
+      draft = { ...entry({ id: "note", title: "", body: "Feed every 3 hours", revision: undefined }), files: [], ...(choice === "shared"
+        ? { space_id: "me", generation: 1, shared: false, data: { provenance: "clinician_instruction" as const, event_id: null, own_event_id: "v", just_me: true } }
+        : { space_id: "fam", generation: 1, shared: true, data: { provenance: "clinician_instruction" as const, event_id: "v" } }) };
+    const account = setup([visit], { "visit-note:note": draft as EditorDraft });
+    account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+      { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
+    scope.params = { draft: "visit-note:note", kind: "journal" };
+    await open();
+    await share(choice);
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    expect(account.state.outbox.at(-1)).toMatchObject({ space_id: space, record: { data: link } });
+    // A family copy has no key at all: an API from before it refuses one even as null.
+    expect("own_event_id" in account.state.outbox.at(-1).record.data).toBe(choice === "just_me");
+  });
+it("keeps her own link when a shared visit note was switched to Just me, closed and reopened", async () => {
+  // Autosave keeps the personal space and the family's event_id it started with.
+  const visit = entry({ id: "v", kind: "event", title: "Checkup", space_id: "fam", data: { category: "appointment" } }),
+    draft = { ...entry({ id: "note", title: "", body: "Feed every 3 hours", revision: undefined }), files: [], space_id: "me", generation: 1, shared: false,
+      data: { provenance: "clinician_instruction" as const, event_id: "v" } };
+  const account = setup([visit], { "visit-note:note": draft as EditorDraft });
+  account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
+    { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
+  scope.params = { draft: "visit-note:note", kind: "journal" };
+  await open();
+  await act(async () => control("Save journal entry").props.onPress());
+  await act(async () => { await account.drain(); });
+  expect(account.state.outbox.at(-1)).toMatchObject({ space_id: "me", record: { data: { event_id: null, own_event_id: "v" } } });
+});
 it("trusts the saved row over a draft kept from before the entry moved", async () => {
   const account = setup([entry({ space_id: "fam" })], { "record:old": { ...entry({ space_id: "me" }), files: [], existing: true } });
   account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [

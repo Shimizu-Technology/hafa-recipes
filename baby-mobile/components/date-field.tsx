@@ -30,6 +30,7 @@ export function DateField({
   maximumDate,
   trailing,
   nudges,
+  disabled,
 }: {
   label: string;
   value?: string | null;
@@ -44,6 +45,8 @@ export function DateField({
   trailing?: React.ReactNode;
   /** Offer the minute fixes, kept inside these bounds, read when one is pressed (now moves on). A care time only. */
   nudges?: NudgeBounds | (() => NudgeBounds);
+  /** Shown where it is, read only: a date already saved somewhere else. */
+  disabled?: boolean;
 }) {
   const [mode, setMode] = useState<"date" | "time" | null>(null),
     [draft, setDraft] = useState(new Date()),
@@ -74,6 +77,7 @@ export function DateField({
               ? (timeZone && !dateOnly ? keyDate(recordDay(valid.toISOString(), timeZone)) : valid).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
               : "Choose date"
           }
+          disabled={disabled}
           onPress={() => open("date")}
         />
         {!dateOnly && (
@@ -81,6 +85,7 @@ export function DateField({
             secondary
             numeric
             title={clockIn(valid, timeZone)}
+            disabled={disabled}
             onPress={() => open("time")}
           />
         )}

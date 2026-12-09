@@ -229,6 +229,9 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
             data["just_me"] = True
         else:
             data.pop("just_me", None)
+    if destination.space.kind != "personal":
+        # Her own link to a visit stays with her: a family never holds one.
+        data.pop("own_event_id", None)
     if data.get("caregivers"):
         # Shown to one space's caregivers isn't shown to another's: a personal space has none, and sharing it with a
         # family is a new choice, not this one (#988).

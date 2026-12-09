@@ -9,7 +9,7 @@ import { careWrite, logCare } from "@/lib/quick-care";
 import { bodyLimit, overBy, tooLongWords } from "@/lib/text-limits";
 import { profileToday } from "@/lib/timing";
 import { dayKey, recordDay } from "@/lib/tracker";
-import { measuredAt, measuredBaby, visitDayOf, visitIsSeries, visitMeasurements, type Visit } from "@/lib/visits";
+import { measuredAt, measuredBaby, visitBaby, visitDayOf, visitIsSeries, visitMeasurements, type Visit } from "@/lib/visits";
 import { Button, Card, Copy, Field, Grouped, Notice, Row, tap, useToast } from "@/components/ui";
 import { LogFields } from "./log-fields";
 
@@ -23,9 +23,12 @@ export function VisitMeasurements({ visit, at, adding = true }: { visit: Visit &
   const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), timeZone)),
     visitDay = at ? visitDayOf(at, visit.data, timeZone) : today,
     child = adding ? measuredBaby(b.state.bootstrap?.children ?? [], visit, visitDay, today) : undefined,
+    // A baby's checkup still to come says when these open, so they don't just seem missing. Shots open the same day.
+    ahead = adding && visitDay > today && !!visitBaby(b.state.bootstrap?.children ?? [], visit, today),
     series = visitIsSeries(visit, b.records),
     rows = visitMeasurements(b.records, visit.id).filter((row) => !series || recordDay(row.occurred_at, timeZone) === visitDay),
     [form, setForm] = useState<LogForm | null>(null), [note, setNote] = useState(""), [problem, setProblem] = useState(""), [busy, setBusy] = useState(false);
+  if (ahead && !rows.length) return <Copy kind="small" tone="muted">Measurements and shots open on the day of the visit.</Copy>;
   if (!child && !rows.length) return null;
   const close = () => { setForm(null); setNote(""); setProblem(""); };
   async function save() {

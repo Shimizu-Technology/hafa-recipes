@@ -8,7 +8,7 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/lib/models";
-import { canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport } from "@/lib/outbox";
+import { canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport, withoutOwnVisit } from "@/lib/outbox";
 import { exportDeviceBackup } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { savedDetails } from "../lib/saved-details";
@@ -17,7 +17,7 @@ import { recordDay } from "@/lib/tracker";
 import { startLocked } from "../lib/contractions";
 import { trackerForKey } from "../lib/trackers";
 import { Button, Card, Copy, Empty, Notice, Screen, Section, useToast } from "@/components/ui";
-export function rebase(row: Mutation, saved: BabyRecord): Mutation {
+export function rebase(row: Mutation, saved: BabyRecord, personal?: string): Mutation {
   const revision = saved.revision;
   if (row.type !== "save" && row.type !== "delete") return row;
   if (row.type === "delete") return { ...retryMutation(row), record: { ...row.record, revision } };
@@ -27,7 +27,9 @@ export function rebase(row: Mutation, saved: BabyRecord): Mutation {
     const { session_actions, end_at, end_set } = saved.data, { end_set: _, ...data } = row.record.data;
     return { ...retryMutation(row), record: { ...row.record, revision, occurred_at: saved.occurred_at, data: { ...data, session_actions, end_at, ...(end_set ? { end_set } : {}) } } };
   }
-  return { ...retryMutation(row), record: { ...row.record, revision } };
+  // Her own visit link stays while the saved row is in her personal space. Moved to the family, it goes.
+  const family = !!saved.space_id && saved.space_id !== personal;
+  return { ...retryMutation(row), record: { ...(family ? withoutOwnVisit(row.record) : row.record), revision } };
 }
 export default function Sync() {
   // "Everything is caught up" only when no widget tap waits either (null: the queue couldn't be checked).
@@ -237,7 +239,7 @@ export default function Sync() {
                                     await b.commit((s) => ({
                                       ...s,
                                       outbox: s.outbox.map((row) =>
-                                        row.id === m.id ? rebase(row, remote[m.id]) : row
+                                        row.id === m.id ? rebase(row, remote[m.id], s.bootstrap?.personal_space_id) : row
                                       ),
                                     }));
                                     await b.sync();

@@ -368,6 +368,17 @@ it("keeps held drafts distinct from a refused source read and visible after clea
   expect(visible).not.toContain("Everything is caught up");
 });
 
+it("saving my version of a private visit note keeps her own link while it's in her space, and drops it once moved to the family", () => {
+  const note: Mutation = { id: "m", generation: 1, type: "save", files: [], record: { id: "n", kind: "journal", title: "", body: "words", child_id: null, occurred_at: "2026-12-06T10:00:00.000Z", revision: 1,
+    data: { provenance: "clinician_instruction", own_event_id: "visit", just_me: true } } } as unknown as Mutation;
+  // The saved row doesn't echo her link (another phone's edit dropped it, say): where it lives decides.
+  const saved = (space_id: string) => ({ id: "n", kind: "journal", revision: 3, space_id, occurred_at: "2026-12-06T10:00:00.000Z", data: { provenance: "clinician_instruction" } } as unknown as BabyRecord);
+  const moved = rebase(note, saved("f"), "p") as Extract<Mutation, { type: "save" }>;
+  expect(moved.record.revision).toBe(3);
+  expect("own_event_id" in moved.record.data).toBe(false);
+  expect((rebase(note, saved("p"), "p") as Extract<Mutation, { type: "save" }>).record.data.own_event_id).toBe("visit");
+});
+
 describe("saving my version of a contraction after review", () => {
   const save = (occurred_at: string): Mutation => ({ id: "m", generation: 1, type: "save", record: { id: "c", kind: "contraction", title: "", body: "note", child_id: null, occurred_at, revision: 1, data: {} } } as unknown as Mutation);
   const saved = (session_actions: object[]): BabyRecord => ({ id: "c", kind: "contraction", revision: 3, occurred_at: "2026-12-06T10:00:00.000Z", data: { session_actions, ...(session_actions.length ? { end_at: "2026-12-06T10:00:20.000Z" } : {}) } }) as unknown as BabyRecord;

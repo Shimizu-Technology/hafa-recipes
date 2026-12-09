@@ -111,6 +111,16 @@ describe("what a screen shows", () => {
     expect(nextEvent([visit, later], new Date("2026-12-01T01:00:00Z"), guam)?.event_id).toBe("v");
     expect(nextEvent([visit, later], new Date("2026-12-01T04:00:00Z"), guam)?.event_id).toBe("l");
   });
+  it("keeps a doctor's visit on Today until the end of its day on the family's clock, then moves on", () => {
+    // 9:00 in Guam, with an end at 9:30.
+    const visit = { ...remote("v", "2026-11-30T23:00:00Z"), category: "appointment" as const, occurrence_end: "2026-11-30T23:30:00Z" }, later = remote("l", "2026-12-08T00:00:00Z");
+    // 3 PM and 11:59 PM the same day.
+    expect(nextEvent([visit, later], new Date("2026-12-01T05:00:00Z"), guam)?.event_id).toBe("v");
+    expect(nextEvent([visit, later], new Date("2026-12-01T13:59:00Z"), guam)?.event_id).toBe("v");
+    expect(nextEvent([visit, later], new Date("2026-12-01T14:00:00Z"), guam)?.event_id).toBe("l");
+    // Another kind of event still goes once it's over.
+    expect(nextEvent([{ ...visit, category: "family" as const }, later], new Date("2026-12-01T05:00:00Z"), guam)?.event_id).toBe("l");
+  });
   it("keeps an all-day event as next until its day is over", () => {
     const whole = { ...remote("w", "2026-11-30T14:00:00Z"), all_day: true, occurrence_end: "2026-12-01T14:00:00Z" };
     expect(nextEvent([whole], new Date("2026-12-01T13:00:00Z"), guam)?.event_id).toBe("w");

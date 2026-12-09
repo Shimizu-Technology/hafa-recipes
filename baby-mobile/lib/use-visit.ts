@@ -13,6 +13,9 @@ import { withVisitRows } from "./visits";
 export function visitReads(id: string, loose: boolean) {
   const kinds: Kind[] = loose ? ["question", "journal", "growth", "custom"] : ["question"];
   return [
+    // A current API also sends her own private notes from it, which only her phone can read, and they're kept as they come.
+    // An API from before them leaves them out of a complete answer, so they're never counted as this read's to drop: her
+    // personal space's own sync takes one away when it's gone.
     { filters: { kinds, event_id: id }, belongs: (row: BabyRecord) => row.data.event_id === id && kinds.includes(row.kind) },
     ...(loose ? [{ filters: { kind: "question" as const }, belongs: (row: BabyRecord) => row.kind === "question" }] : []),
   ];
