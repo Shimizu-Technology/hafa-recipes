@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bootstrap, EditorDraft } from "./models";
-import { firstProblem, firstsWhere, placedAtSave, settleKind, startingAbout } from "./entry-shape";
+import { firstHeld, firstProblem, firstsWhere, placedAtSave, savedShape, settleKind, slotMode, startingAbout } from "./entry-shape";
 import { stampedDraft } from "./spaces";
 
 const born = { id: "mia", name: "Mia", revision: 1, space_id: "fam", birth_date: "2026-12-01" },
@@ -29,6 +29,20 @@ describe("settleKind", () => {
     expect(settleKind(photo())).toMatchObject({ kind: "journal", data: { moment: true } });
     expect(settleKind(photo({ first: false }))).toMatchObject({ kind: "journal", data: { moment: true } });
     expect(settleKind(photo({ data: { concern: true }, files: [] }))).toMatchObject({ kind: "journal", data: { concern: true } });
+  });
+  it("never makes a milestone without its baby", () => {
+    expect(settleKind(photo({ first: true, child_id: null }))).toMatchObject({ kind: "journal", child_id: null, data: { moment: true } });
+    const state = boot("parent");
+    expect(placedAtSave(state, undefined, photo({ first: true, child_id: null }))?.kind).toBe("journal");
+  });
+  it("keeps a born baby who's only hers on a first, whatever the moment's sharing said", () => {
+    const { bootstrap } = boot("parent", [born, solo]);
+    expect(savedShape(bootstrap, photo({ first: true, child_id: "ana", shared: true, space_id: "fam" }))).toMatchObject({ kind: "milestone", space_id: undefined, shared: undefined });
+    expect(savedShape(bootstrap, photo({ first: true, child_id: "bump", shared: true }))).toMatchObject({ kind: "journal", shared: true });
+    expect(firstHeld(bootstrap, photo({ first: true, child_id: null }))).toBe(false);
+  });
+  it("knows a Photo's and a Note's draft by its slot alone", () => {
+    expect([slotMode("new:photo-mode"), slotMode("new:photo-mode:born"), slotMode("new:note"), slotMode("new:photo"), slotMode("new:journal")]).toEqual(["photo", "photo", "note", undefined, undefined]);
   });
   it("never changes a saved entry's kind", () => {
     expect(settleKind(photo({ first: true, existing: true })).kind).toBe("journal");

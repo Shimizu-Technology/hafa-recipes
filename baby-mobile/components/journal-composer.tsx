@@ -58,9 +58,9 @@ export function SwitchRow({ label, on, onPress }: { label: string; on: boolean; 
 }
 /** What a row says when its control isn't there, in the same room. */
 export const RowLine = ({ children }: { children: string }) => <Row><Copy kind="small" tone="muted">{children}</Copy></Row>;
-function DockButton({ icon, label, badge, onPress }: { icon: IconName; label: string; badge?: number; onPress: () => void }) {
+function DockButton({ icon, label, badge, disabled, onPress }: { icon: IconName; label: string; badge?: number; disabled?: boolean; onPress: () => void }) {
   const c = useColors();
-  return <PressTarget accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+  return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", opacity: disabled ? 0.4 : 1 }}>
     <Icon name={icon} size={23} />
     {!!badge && <View style={{ position: "absolute", top: 3, right: 1, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 3, alignItems: "center", justifyContent: "center", backgroundColor: c.action }}>
       <Text allowFontScaling={false} style={{ fontFamily: fonts.bold, fontSize: 11, lineHeight: 13, color: c.onAction, fontVariant: ["tabular-nums"] }}>{badge}</Text>
@@ -234,7 +234,9 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
       {!!(tooMuch || error) && <ScrollView style={{ flexGrow: 0, maxHeight: windowHeight * 0.25 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 6 }}><Notice error>{tooMuch || error}</Notice></ScrollView>}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingTop: 6, paddingBottom: keyboard ? 6 : Math.max(6, safeArea.bottom),
         borderTopWidth: 0.5, borderColor: c.border, backgroundColor: c.background, width: "100%", maxWidth: 720, alignSelf: "center" }}>
-        <DockButton icon="image-outline" label={count ? `Add a photo or file. ${count} added.` : "Add a photo or file"} badge={count} onPress={attach} />
+        <DockButton icon="image-outline" badge={count} onPress={attach} disabled={photo && count >= photoLimit}
+          label={photo ? count >= photoLimit ? `${count} photos, as many as one entry holds` : count ? `Add photos. ${count} added.` : "Add photos"
+            : count ? `Add a photo or file. ${count} added.` : "Add a photo or file"} />
         {roomy
           ? <PressTarget accessibilityRole="button" accessibilityLabel={`Date and time, ${when}`} onPress={pickDate} style={{ flexShrink: 1, minHeight: 44, justifyContent: "center" }}>
             <View style={{ minHeight: 32, paddingHorizontal: 12, borderRadius: 16, justifyContent: "center", backgroundColor: c.soft }}>

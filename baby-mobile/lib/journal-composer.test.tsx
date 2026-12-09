@@ -1276,7 +1276,7 @@ describe("D1: one Photo editor and one Note editor", () => {
     expect(shown()).toBe("Shared");
     expect(control("Save photo")).toBeDefined();
     // More from the dock: photos or the camera, never a file.
-    await act(async () => control("Add a photo or file. 3 added.").props.onPress());
+    await act(async () => control("Add photos. 3 added.").props.onPress());
     expect(scope.sheet.mock.calls[0][0].options).toEqual(["Cancel", "Photo library", "Take a photo"]);
     // The next pick asks for only as many as are left.
     picks("d");
@@ -1419,6 +1419,103 @@ describe("D1: one Photo editor and one Note editor", () => {
     expect(scope.toast).toHaveBeenLastCalledWith("Saved", expect.objectContaining({ label: "See in Journal" }));
     expect(scope.back).toHaveBeenCalled();
     expect(account.state.drafts["new:note"]).toBeUndefined();
+  });
+  describe("Neon round: drafts reopened from Journal, and which baby a first is for", () => {
+    const ana = { id: "ana", name: "Ana", revision: 1, space_id: "me", birth_date: "2026-11-20" } as never;
+    const kept = (over: Partial<EditorDraft>): EditorDraft => ({ id: "kept", kind: "journal", title: "", body: "", child_id: "mia", occurred_at: "2026-12-09T09:30:00.000Z",
+      data: { moment: true }, files: [{ id: "a", uri: "file:///kept/a.jpg", name: "a.jpg", mime_type: "image/jpeg", size: 1 }], on_today: true, ...over });
+    const strip = () => renderer!.root.findAll((node) => node.props.testID === "photo-strip" && String(node.type) === "ScrollView")[0];
+    it.each(["new:photo-mode", "new:photo-mode:born"])("reopens %s from Journal as a Photo, its hidden First on the page, and never opens her library again", async (slot) => {
+      const account = family([mia]);
+      account.state.drafts[slot] = kept({ first: true, shared: false, space_id: "me", generation: 1 });
+      scope.params = { draft: slot, kind: "journal" };
+      await open();
+      await settle();
+      expect(scope.pickPhotos).not.toHaveBeenCalled();
+      expect(strip()).toBeDefined();
+      expect(isOn("First")).toBe(true);
+      expect(lines()).toContain("Shared with family, like all of Mia’s firsts");
+      expect(isOn("Show on Today")).toBe(true);
+      // An unnamed first asks for its name, and the switch is right there to fix it either way.
+      await act(async () => control("Save photo").props.onPress());
+      expect(account.state.outbox).toHaveLength(0);
+      await type("What happened", "First bath");
+      const saved = await saveAs("Save photo");
+      expect(saved).toMatchObject({ space_id: "fam", record: { kind: "milestone", title: "First bath", child_id: "mia" } });
+    });
+    it("reopens a Note from Journal as a Note, Worried and all", async () => {
+      const account = family([mia]);
+      account.state.drafts["new:note"] = kept({ data: { concern: true }, files: [], body: "Fever since lunch", on_today: undefined });
+      scope.params = { draft: "new:note", kind: "journal" };
+      await open();
+      expect(isOn("Worried about this")).toBe(true);
+      expect(about().props.value).toBe("mia");
+      expect((await saveAs("Save note")).record).toMatchObject({ kind: "journal", data: { concern: true } });
+      expect(scope.back).toHaveBeenCalled();
+    });
+    it("keeps a first for a baby who's only hers with that baby, in her own space, even from a draft kept Shared", async () => {
+      const account = family([mia, ana]);
+      account.state.drafts["new:photo-mode"] = kept({ child_id: "ana", first: true, title: "First step", shared: true });
+      scope.params = { draft: "new:photo-mode", kind: "journal", mode: "photo" };
+      await open();
+      await settle();
+      expect(about().props.value).toBe("ana");
+      expect(lines()).toContain("Just me, like all of Ana’s firsts");
+      const saved = await saveAs("Save photo");
+      expect(saved).toMatchObject({ space_id: "me", record: { kind: "milestone", child_id: "ana", title: "First step" } });
+    });
+    it("places a Shared draft afresh when it's opened for a baby who's only hers: Just me, First off, and saved for that baby", async () => {
+      const account = family([mia, ana]);
+      account.state.drafts["new:photo-mode"] = kept({ first: true, title: "First step", shared: true, space_id: "fam", generation: 3, data: { moment: true, caregivers: true } });
+      scope.params = { draft: "new:photo-mode", kind: "journal", mode: "photo", child: "ana" };
+      await open();
+      await settle();
+      expect(about().props.value).toBe("ana");
+      expect(isOn("First")).toBe(false);
+      expect(shown()).toBe("Just me");
+      await toggle("First");
+      expect(lines()).toContain("Just me, like all of Ana’s firsts");
+      const saved = await saveAs("Save photo");
+      expect(saved).toMatchObject({ space_id: "me", record: { kind: "milestone", child_id: "ana" } });
+      expect(saved.record.data.caregivers).toBeFalsy();
+    });
+    it("lets a draft kept as a first for one baby be saved for a baby on the way, as the moment it now is", async () => {
+      const account = family([mia, bump]);
+      account.state.drafts["new:photo-mode"] = kept({ first: true, title: "Kicks", shared: true });
+      scope.params = { draft: "new:photo-mode", kind: "journal", mode: "photo", child: "bump" };
+      await open();
+      await settle();
+      expect(control("First")).toBeUndefined();
+      expect(lines()).toContain("Firsts start once Bump is here");
+      const saved = await saveAs("Save photo");
+      expect(saved).toMatchObject({ space_id: "fam", record: { kind: "journal", child_id: "bump", data: { moment: true } } });
+    });
+    it("takes First off when About moves to another baby", async () => {
+      family([mia, { ...(ana as object), space_id: "fam" } as never]);
+      photoMode();
+      scope.pickPhotos.mockResolvedValueOnce({ canceled: true, assets: [] });
+      await open();
+      await settle();
+      await toggle("First");
+      await act(async () => about().props.onChange("ana"));
+      expect(isOn("First")).toBe(false);
+    });
+    it("holds ten photos at most: the dock says so and opens nothing, from the library or the camera", async () => {
+      const account = family([mia]);
+      photoMode();
+      picks(..."abcdefghij".split(""));
+      await open();
+      await settle();
+      expect(account.state.drafts["new:photo-mode"].files).toHaveLength(10);
+      expect(control("Add photos")).toBeUndefined();
+      const dock = control("10 photos, as many as one entry holds");
+      expect(dock.props.disabled).toBe(true);
+      await act(async () => { await renderer!.root.findAll((node) => typeof node.props.onAttach === "function")[0].props.onAttach("camera"); });
+      await act(async () => { await renderer!.root.findAll((node) => typeof node.props.onAttach === "function")[0].props.onAttach("photo"); });
+      expect(scope.pickPhotos).toHaveBeenCalledTimes(1);
+      expect(renderer!.root.findAll((node) => String(node.type) === "Notice")).toHaveLength(0);
+      expect(account.state.drafts["new:photo-mode"].files).toHaveLength(10);
+    });
   });
   it.each(["photo", "note"])("%s: starts where her setting says, Just me when she's chosen that (#989)", async (mode) => {
     const account = family([mia]);

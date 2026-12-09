@@ -15,6 +15,9 @@ export const photoLimit = 10;
  * old Journal photo door keeps its drafts there until D2 retires it.
  */
 export const modeSlot = (mode: EntryMode, born = false) => (mode === "photo" ? (born ? "new:photo-mode:born" : "new:photo-mode") : "new:note");
+/** The mode a draft was kept in, from its slot alone, so a draft reopened from Journal's list opens as it was written. */
+export const slotMode = (slot: string): EntryMode | undefined =>
+  slot === "new:photo-mode" || slot === "new:photo-mode:born" ? "photo" : slot === "new:note" ? "note" : undefined;
 
 /** A baby who's here. A first comes after the birth, and a milestone needs its baby. */
 export const isBorn = (child?: Pick<Child, "birth_date"> | null) => !!child?.birth_date;
@@ -31,6 +34,16 @@ export function startingAbout(mode: EntryMode, children: readonly Pick<Child, "i
 
 /** First is offered only while About is a born baby. */
 export const firstOffered = (bootstrap: Pick<Bootstrap, "children"> | null | undefined, draft: Pick<EditorDraft, "child_id">) => isBorn(babyOf(bootstrap, draft.child_id));
+
+/** First as it stands: on only while she turned it on and About is a born baby. Anything else is a moment. */
+export const firstHeld = (bootstrap: Pick<Bootstrap, "children"> | null | undefined, draft: Pick<EditorDraft, "first" | "child_id" | "kind" | "existing">) =>
+  !!draft.first && draft.kind === "journal" && !draft.existing && firstOffered(bootstrap, draft);
+/**
+ * The draft in the shape Save will send it, for choosing which baby it can be for: a first is a milestone, which goes with
+ * its baby wherever that baby lives, so a baby who's only hers stays its baby even while the moment would have been shared.
+ */
+export const savedShape = <T extends Pick<EditorDraft, "first" | "child_id" | "kind" | "existing" | "space_id" | "shared">>(bootstrap: Pick<Bootstrap, "children"> | null | undefined, draft: T): T =>
+  firstHeld(bootstrap, draft) ? { ...draft, kind: "milestone", space_id: undefined, shared: undefined } : draft;
 
 /** Why the First row is a line instead of a switch, or why Save can't send a first. Empty when First can be on. */
 export function noFirstReason(bootstrap: Pick<Bootstrap, "children"> | null | undefined, draft: Pick<EditorDraft, "child_id">) {
@@ -53,7 +66,8 @@ export function firstProblem(bootstrap: Pick<Bootstrap, "children"> | null | und
  */
 export function settleKind(draft: EditorDraft, timeZone?: string | null): EditorDraft {
   const { first, ...rest } = draft;
-  if (!first || draft.kind !== "journal" || draft.existing) return rest;
+  // A milestone always has its baby: with none, it stays the moment it was.
+  if (!first || draft.kind !== "journal" || draft.existing || !draft.child_id) return rest;
   const { attachment_ids, caregivers } = draft.data;
   return { ...rest, kind: "milestone", title: draft.title.trim(), body: "", shared: undefined,
     occurred_at: milestoneInstant(recordDay(draft.occurred_at, timeZone), timeZone).toISOString(),
