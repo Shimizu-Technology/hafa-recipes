@@ -561,6 +561,10 @@ export interface EditorDraft {
   /** What she's typed into a log's fields, kept even while it can't be saved. Never sent to the API. */
   log_form?: LogFormDraft;
   event_edit?: EventEdit;
+  /** A new Photo she's marked as a first. It stays a journal draft while she edits, and Save sends a milestone (lib/entry-shape.ts). Never sent. */
+  first?: boolean;
+  /** A new Photo's "Show on Today", on unless she turns it off. Never sent. */
+  on_today?: boolean;
 }
 export type Mutation = {
   /** Recovery content from an editor, without Save intent. Never eligible for delivery. */
