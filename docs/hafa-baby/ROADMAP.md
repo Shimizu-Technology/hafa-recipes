@@ -838,12 +838,14 @@ D0 is one API PR, merged and deployed before the mobile slices that need it (D3b
 **No migration.** These are JSON fields in `data`.
 
 **Built (D0, Dec 9).** A's link is `own_event_id`, which the API stored but never checked or followed. D0 made it the API rule above, under that name, rather than adding a second link:
-- **Her link:** a personal note or her own log (`her_log` labels) may hold `own_event_id`. When it's new or changed, it must name a live event in a family where she's an active parent. A caregiver's or another person's is refused with a 422 that isn't the related-space one, so A's builds save the note again without it. `readable_visit_events` drops a link that no longer holds on `/records` (and its `event_id` filter), `/changes`, `/export`, `/search`, the 409 moved answer and both Ask paths, and her next edit clears it.
+- **Her link:** a personal note or her own log (`her_log` labels) may hold `own_event_id`. When it's new or changed, it must name a live event in a family she's an active member of, with a matching generation. A note may link while she's a parent or a caregiver there, which keeps #1027's caregiver notes: the caregiver can already read that event, and the note is theirs. Her own logs may link only while she's a parent there. Anything else is refused with a 422 that isn't the related-space one, so A's builds save the note again without it.
+- **Reads:** `readable_visit_events` applies the same rule on `/records`, `/changes`, `/export`, `/search`, the 409 moved answer and both Ask paths. A link that no longer holds reads as absent, and her next edit clears it.
+- **`/records?event_id=`:** lists her own notes from the visit while she's in its family, and her own logs from it only while she's a parent there. It never lists rows in a family where the caller is a caregiver by their `event_id`.
 - **Any event, not only appointments:** A lets her keep a private note from any family event, so the rule doesn't require `category: "appointment"`.
 - **create_family** turns her staying notes' and logs' `event_id` for a moving visit into `own_event_id`.
-- **`for_member` and `from_visit`** are as specified. A caregiver sending either, on a POST or a PATCH, gets a 403, and their edits keep the stored values.
+- **`for_member` and `from_visit`** are as specified. A caregiver sending either, on a POST, a PATCH or a series split, gets a 403, and their edits keep the stored values. A split checks `for_member` as an edit does, and keeps both when a build that doesn't know them sends neither.
 - **Caregivers** also never read `event_id` (on growth, shots or any row) or `for_member` on any event, in the API or in search.
-- Tests: `api/tests/test_baby_visit_links.py`. Two of A's tests now expect D0's rules: a caregiver's link is refused, and a deleted visit's link goes inert.
+- Tests: `api/tests/test_baby_visit_links.py`. One of A's tests now expects D0's rule that a deleted visit's link goes inert.
 
 ### Slices and build order
 

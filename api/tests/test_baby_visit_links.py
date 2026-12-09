@@ -102,10 +102,17 @@ async def test_caregivers_never_read_or_set_visit_links(baby_api, family):
     plain = await saved(c, h, category="other")
     growth = shared.payload("growth", child_id=child, data={"weight": 4.1, "weight_unit": "kg", "event_id": visit})
     assert (await c.post(f"{API}/records", headers=h, json=growth)).status_code == 200
+    shot = shared.payload("custom", title="MMR", child_id=child, data={"label": "Shot", "event_id": visit})
+    assert (await c.post(f"{API}/records", headers=h, json=shot)).status_code == 200
     found = await c.get(f"{API}/search?q={visit}", headers=OWNER)
-    assert {row["id"] for row in found.json()["items"]} == {follow, growth["id"]}
+    assert {row["id"] for row in found.json()["items"]} == {follow, growth["id"], shot["id"]}
+    on_visit = f"{API}/records?event_id={visit}"
+    assert {row["id"] for row in (await c.get(on_visit, headers=h)).json()["items"]} == {growth["id"], shot["id"]}
     await set_member(baby_api, family, "other", role="caregiver")
     helper = records.headers(family, "other")
+    # Nor listed by the visit, which would say the same thing.
+    by_visit = await c.get(on_visit, headers=helper)
+    assert by_visit.status_code == 200 and by_visit.json()["items"] == [], by_visit.text
     reads = {
         "records": await c.get(f"{API}/records", headers=helper),
         "one": await c.get(f"{API}/records/{follow}", headers=helper),
@@ -151,6 +158,12 @@ async def test_her_own_link_needs_an_active_parent_of_the_visits_family(baby_api
     weight = await saved(c, mine, "custom", label="My weight", value=61, unit="kg", own_event_id=ours)
     assert (await c.get(f"{API}/records/{weight}", headers=mine)).json()["data"]["own_event_id"] == ours
     assert (await post(c, mine, "custom", label="Note", own_event_id=ours))[1].status_code == 422
+    # Helping in the family, her own note may still keep its event (#1027), and her own numbers from it may not.
+    await set_member(baby_api, family, "owner", role="caregiver")
+    note = await saved(c, mine, "journal", just_me=True, own_event_id=ours)
+    assert (await c.get(f"{API}/records/{note}", headers=mine)).json()["data"]["own_event_id"] == ours
+    _, refused = await post(c, mine, "custom", label="My weight", value=61, unit="kg", own_event_id=ours)
+    assert refused.status_code == 422 and "same Baby space" not in refused.text
 
 
 @pytest.mark.parametrize("change", ["caregiver", "left", "deleted"])
@@ -193,14 +206,19 @@ async def test_her_link_goes_inert_on_every_read_path(baby_api, family, change):
     else:
         await set_member(baby_api, family, "owner", **({"role": "caregiver"} if change == "caregiver" else {"status": "left"}))
     after = await reads()
-    assert after["visit"] == []
+    # A caregiver still reads her own note's event (#1027), never her own numbers' visit.
+    kept = {note} if change == "caregiver" else set()
+    assert {row["id"] for row in after["visit"]} == kept
     for name, result in after.items():
-        assert "own_event_id" not in str(result), name
+        assert str(result).count("own_event_id") == (0 if name == "ask" else len(kept)), name
     assert all(visit not in str(item["excerpt"]) for item in after["ask"])
-    # Read as absent, and cleared by her next edit rather than refused.
+    # Read as absent, and cleared by her next edit rather than refused, even one that makes it a log that can't keep one.
     edited = await c.patch(f"{API}/records/{note}", headers=mine, json={"revision": 1, "body": "Still mine"})
     assert edited.status_code == 200, edited.text
-    assert "own_event_id" not in await stored(baby_api, note)
+    assert ("own_event_id" in await stored(baby_api, note)) == (change == "caregiver")
+    relabelled = await c.patch(f"{API}/records/{weight}", headers=mine, json={"revision": 1, "data": {"label": "Note", "value": 61, "unit": "kg"}})
+    assert relabelled.status_code == 200, relabelled.text
+    assert "own_event_id" not in await stored(baby_api, weight)
 
 
 async def test_create_family_keeps_her_notes_and_logs_on_her_visit(baby_api, enabled):
@@ -240,3 +258,53 @@ async def test_create_family_or_deleting_the_visit_drops_a_follow_ups_visit(baby
     assert (await c.delete(f"{API}/records/{visit}?revision=1", headers=h)).status_code == 204
     data = await stored(baby_api, follow)
     assert "from_visit" not in data and data["medical_visit"] is True
+
+
+async def test_the_moved_answer_reads_as_every_other_answer(baby_api, family):
+    baby_api.settings.baby_new_kinds_enabled = True
+    c, h = baby_api.client, records.headers(family)
+    child = str(uuid4())
+    assert (await c.post(f"{API}/children", headers=h, json={"id": child, "name": "Kai"})).status_code == 200
+    visit = await saved(c, h, category="appointment", for_member="owner")
+    growth = shared.payload("growth", child_id=child, data={"weight": 4.1, "weight_unit": "kg", "event_id": visit})
+    assert (await c.post(f"{API}/records", headers=h, json=growth)).status_code == 200
+    mine = records.headers(await personal_of(baby_api, "owner"), generation=1)
+    weight = await saved(c, mine, "custom", label="My weight", value=61, unit="kg", own_event_id=visit)
+    await set_member(baby_api, family, "other", role="caregiver")
+    await set_member(baby_api, family, "owner", role="caregiver")
+    edit = {"revision": 1, "body": "Elsewhere"}
+    # A write sent to the wrong space answers with the record as this reader reads it.
+    for identifier, headers in ((growth["id"], records.headers(await personal_of(baby_api, "other"), "other", 1)),
+                                (visit, records.headers(await personal_of(baby_api, "other"), "other", 1)),
+                                (weight, h)):
+        moved = await c.patch(f"{API}/records/{identifier}", headers=headers, json=edit)
+        assert moved.status_code == 409 and moved.json()["code"] == "moved", moved.text
+        data = moved.json()["record"]["data"]
+        assert not {"event_id", "for_member", "own_event_id"} & data.keys(), (identifier, data)
+
+
+async def test_a_split_keeps_whose_visit_it_is_and_only_a_parent_changes_it(baby_api, family):
+    baby_api.settings.baby_new_kinds_enabled = True
+    c, h = baby_api.client, records.headers(family)
+    repeat = {"timezone": "Pacific/Guam", "category": "other", "recurrence": {"frequency": "daily"}}
+    series = await saved(c, h, **repeat, for_member="owner")
+
+    def split(revision, **data):
+        start = f"2026-10-{20 + revision}T12:00:00+10:00"
+        event = shared.payload("event", occurred_at=start, data={**repeat, **data})
+        return event["id"], {"revision": revision, "from_start": start, "event": event}
+
+    # A parent naming someone who isn't a parent there is refused, as on an edit.
+    _, body = split(1, for_member="stranger")
+    assert (await c.post(f"{API}/events/{series}/split", headers=h, json=body)).status_code == 422
+    await set_member(baby_api, family, "other", role="caregiver")
+    helper = records.headers(family, "other")
+    for sent in ({"for_member": "other"}, {"from_visit": series}):
+        _, body = split(1, **sent)
+        refused = await c.post(f"{API}/events/{series}/split", headers=helper, json=body)
+        assert refused.status_code == 403, refused.text
+    # Sending neither, a caregiver's split (or an older build's) keeps whose visit the new dates are.
+    identifier, body = split(1)
+    result = await c.post(f"{API}/events/{series}/split", headers=helper, json=body)
+    assert result.status_code == 200, result.text
+    assert (await stored(baby_api, identifier))["for_member"] == "owner"

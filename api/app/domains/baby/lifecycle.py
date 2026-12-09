@@ -227,45 +227,53 @@ async def readable_journal_children(db, rows, access):
         BabyChild.id.in_(ids), access.condition(BabyChild), BabyChild.deleted_at.is_(None))))
 
 
-async def linkable_visits(db, access, links):
-    """Of these event ids, the ones her own link may point at: a live event in a family she's an active parent of."""
+async def visit_roles(db, access, links):
+    """Of these event ids, the live events in a family she's an active member of, with her role there."""
     if not getattr(access, "enabled", False):
-        return set()
-    parents = {grant.id: grant.generation for grant in access.member_spaces or access.spaces
-               if grant.role == "parent" and grant.space.kind == "family"}
+        return {}
+    families = {grant.id: (grant.generation, grant.role) for grant in access.member_spaces or access.spaces
+                if grant.space.kind == "family"}
     identifiers = set()
     for link in links:
         try:
             identifiers.add(UUID(str(link)))
         except ValueError:
             continue
-    if not parents or not identifiers:
-        return set()
-    return {str(identifier) for identifier, space_id, generation in await db.execute(
+    if not families or not identifiers:
+        return {}
+    return {str(identifier): families[space_id][1] for identifier, space_id, generation in await db.execute(
         select(BabyRecord.id, BabyRecord.space_id, BabyRecord.generation).where(
             BabyRecord.id.in_(identifiers), BabyRecord.kind == "event", BabyRecord.deleted_at.is_(None)))
-        if parents.get(space_id) == generation}
+        if space_id in families and families[space_id][0] == generation}
+
+
+def may_link(kind, role):
+    """Her own note may keep an event of a family she helps in, which she already reads (#1027). Her own logs, her
+    numbers from a visit, only an active parent's."""
+    return role == "parent" or (role == "caregiver" and kind == "journal")
 
 
 async def readable_visit_events(db, rows, access):
-    """The rows whose own link to a family visit this reader still reads: her own, while she's an active parent there
-    and the visit is still there. Any other link reads as absent, never as an error, and nobody else's read follows it."""
+    """The rows whose own link to a family visit this reader still reads: her own, while `may_link` holds for her role
+    there and the visit is still there. Any other link reads as absent, never as an error, and nobody else's read
+    follows it."""
     if not getattr(access, "enabled", False):
         return set()
-    links = {row.id: str(row.data["own_event_id"]) for row in rows
+    links = {row.id: (row.kind, str(row.data["own_event_id"])) for row in rows
              if isinstance(row.data, dict) and row.data.get("own_event_id")
              and row.app_user_id == access.actor and row.space_id == access.personal_space_id}
     if not links:
         return set()
-    kept = await linkable_visits(db, access, set(links.values()))
-    return {identifier for identifier, link in links.items() if link in kept}
+    roles = await visit_roles(db, access, {link for _, link in links.values()})
+    return {identifier for identifier, (kind, link) in links.items() if may_link(kind, roles.get(link))}
 
 
-async def own_visit(db, access, data, stored=None):
-    """Her own link to a family visit, checked when it's new or changed: only an active parent there keeps one. One that
-    no longer holds (she left, or the visit went) is cleared by the next edit rather than refusing it."""
+async def own_visit(db, access, data, stored=None, *, kind):
+    """Her own link to a family visit, checked when it's new or changed against `may_link`. One that no longer holds
+    (she left, or the visit went) is cleared by the next edit rather than refusing it. The refusal isn't the
+    related-space one, so a build from #1027 saves the note again without the link."""
     link = data.get("own_event_id")
-    if not link or not getattr(access, "enabled", False) or str(link) in await linkable_visits(db, access, {link}):
+    if not link or not getattr(access, "enabled", False) or may_link(kind, (await visit_roles(db, access, {link})).get(str(link))):
         return data
     if str(link) == str(stored):
         return {key: value for key, value in data.items() if key != "own_event_id"}

@@ -53,7 +53,6 @@ from app.domains.baby.imports import router as imports_router
 from app.domains.baby.lifecycle import (
     digest,
     erase_product_data,
-    linkable_visits,
     lock_owner,
     membership_for,
     now,
@@ -65,6 +64,7 @@ from app.domains.baby.lifecycle import (
     settle_running_feeds,
     source_creation_hashes,
     validate_relations,
+    visit_roles,
 )
 from app.domains.baby.models import (
     BabyAttachment,
@@ -1097,10 +1097,18 @@ async def records(
     if files:
         conditions.extend(with_files(access))
     if event_id is not None:
-        # And her own private notes and logs from it, which only she reads, while she's a parent of its family.
-        mine = await linkable_visits(db, access, {event_id}) if access.enabled else set()
-        conditions.append(or_(BabyRecord.data["event_id"].as_string() == str(event_id),
-                              *((BabyRecord.data["own_event_id"].as_string() == str(event_id),) if mine else ())))
+        # What's on it in the spaces she's a parent of: a caregiver never reads a row's visit link, so no list of
+        # them by visit either.
+        helping = [grant.id for grant in access.spaces if grant.role == "caregiver"] if access.enabled else []
+        linked = and_(BabyRecord.data["event_id"].as_string() == str(event_id),
+                      *((BabyRecord.space_id.not_in(helping),) if helping else ()))
+        # And her own private notes and logs from it, which only she reads: her notes while she's in its family, her
+        # logs while she's a parent there (`may_link`).
+        role = (await visit_roles(db, access, {event_id})).get(str(event_id))
+        own_kinds = ["journal", "custom"] if role == "parent" else ["journal"] if role == "caregiver" else []
+        own = and_(BabyRecord.data["own_event_id"].as_string() == str(event_id), BabyRecord.kind.in_(own_kinds),
+                   BabyRecord.space_id == access.personal_space_id, BabyRecord.app_user_id == access.actor)
+        conditions.append(or_(linked, *((own,) if own_kinds else ())))
     if stage is not None:
         conditions.append(stage_filter(stage))
     if timing == "now" and within_weeks is not None:
@@ -1350,7 +1358,7 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     child_id = await personal_child_link(db, access, body.child_id, body.kind, body.data.get("attachment_ids", []))
     await validate_relations(db, access, generation, child_id, body.data, record_id=body.id, kind=body.kind)
     await check_for_member(db, access, body.data)
-    body.data = await own_visit(db, access, body.data)
+    body.data = await own_visit(db, access, body.data, kind=body.kind)
     if body.kind == "event":
         await check_series_cap(db, access, generation, body.data, record_id=body.id)
     # This request is the original save, before space rewrites or later reading.
@@ -1485,6 +1493,8 @@ async def patch_record(
         if row.child_id not in await readable_journal_children(db, [row], access):
             valid.child_id = None
     valid.child_id = await personal_child_link(db, access, valid.child_id, row.kind, valid.data.get("attachment_ids", []))
+    # Before relations, so a link that no longer holds, kept by PATCH_ADDITIONS, is cleared rather than refused.
+    valid.data = await own_visit(db, access, valid.data, row.data.get("own_event_id"), kind=row.kind)
     # The parents' photos a caregiver keeps unseen were checked when a parent saved them, and aren't theirs to open.
     checked = ({**valid.data, "attachment_ids": [value for value in valid.data.get("attachment_ids", [])
                                                  if str(value) in access.own_assets]}
@@ -1493,7 +1503,6 @@ async def patch_record(
                              record_id=row.id, kind=row.kind)
     if row.kind == "event":
         await check_for_member(db, access, valid.data, row.data.get("for_member"))
-    valid.data = await own_visit(db, access, valid.data, row.data.get("own_event_id"))
     if row.kind == "event":
         await check_series_cap(db, access, generation, valid.data, record_id=row.id)
     removed_attachments = set(row.data.get("attachment_ids", [])) - set(

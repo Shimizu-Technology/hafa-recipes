@@ -98,9 +98,7 @@ async def test_no_one_else_reads_it_anywhere(baby_api, family, role):
     assert exported[note["id"]]["data"]["own_event_id"] == visit["id"]
 
 
-async def test_a_caregiver_keeps_her_note_but_not_a_link_to_a_family_visit(baby_api, family):
-    # Only an active parent links a note to a family visit (D0). A build from before it saves the note again without
-    # the link when this is refused, as long as the refusal isn't the related-space one.
+async def test_a_caregiver_keeps_her_own_note_from_a_family_visit(baby_api, family):
     c = baby_api.client
     _, visit, _ = await visit_and_note(baby_api, family)
     async with baby_api.sessions() as db:
@@ -108,12 +106,11 @@ async def test_a_caregiver_keeps_her_note_but_not_a_link_to_a_family_visit(baby_
         theirs = (await db.get(BabyMembership, "other")).personal_space_id
         await db.commit()
     note = shared.payload("journal", data={"just_me": True, "own_event_id": visit["id"]})
-    refused = await c.post(f"{API}/records", headers=records.headers(theirs, "other", 1), json=note)
-    assert refused.status_code == 422 and "same Baby space" not in refused.text
-    bare = {**note, "data": {"just_me": True}}
-    assert (await c.post(f"{API}/records", headers=records.headers(theirs, "other", 1), json=bare)).status_code == 200
+    assert (await c.post(f"{API}/records", headers=records.headers(theirs, "other", 1), json=note)).status_code == 200
     # Never in the family, even from a caregiver.
     assert (await c.post(f"{API}/records", headers=records.headers(family, "other"), json=shared.payload("journal", data={"own_event_id": visit["id"]}))).status_code in {403, 422}
+    found = await c.get(f"{API}/records?kinds=journal&event_id={visit['id']}", headers=records.headers(theirs, "other", 1))
+    assert ids(found.json()["items"]) == {note["id"]}
 
 
 async def test_it_stays_hers_and_editable_after_the_visit_is_deleted(baby_api, family):
