@@ -37,6 +37,7 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 import EventDetail from "../app/event/[id]";
+import { openEvent } from "@/components/event-row";
 import { EventFields } from "../components/event-fields";
 import Edit from "../app/edit";
 import { expectNothingAboveMoves } from "./expect-ui07";
@@ -1260,6 +1261,32 @@ describe("Me visits (D3b)", () => {
     await press("Button", "Save changes");
     expect(b.state.outbox[0].record).toMatchObject({ child_id: null, data: { for_member: "o" } });
   });
+  it("Me on a visit whose maker has left makes it hers, and Me on an ordinary family event names nobody (CodeRabbit)", async () => {
+    const b = setup([{ ...visit(), space_id: "fam", created_by: null }]);
+    family(b);
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    await act(async () => forWho().props.onChange(""));
+    await press("Button", "Save changes");
+    expect(b.state.outbox[0].record).toMatchObject({ child_id: null, data: { for_member: "o" } });
+    await act(async () => renderer!.unmount());
+    const party = setup([{ ...event({ recurrence: null, category: "celebration" }), child_id: "baby", space_id: "fam", created_by: "kami" }]);
+    family(party);
+    await mount(Edit);
+    await act(async () => forWho().props.onChange(""));
+    await press("Button", "Save changes");
+    expect(party.state.outbox[0].record.data).not.toHaveProperty("for_member");
+  });
+  it("tells the visit row when a question draft is one she's reopened, so who it's for stays hers (CodeRabbit)", async () => {
+    const b = setup([]);
+    mock.params = { kind: "question" };
+    await mount(Edit);
+    expect(found("QuestionVisit", () => true).props.restored).toBe(false);
+    await act(async () => renderer!.unmount());
+    b.state.drafts = { "new:question": { id: "q", kind: "question", title: "", body: "Is this rash normal?", child_id: "baby", occurred_at: "2026-11-08T00:00:00.000Z", files: [], data: {} } };
+    await mount(Edit);
+    expect(found("QuestionVisit", () => true).props).toMatchObject({ restored: true, draft: { child_id: "baby" } });
+  });
   it("names the other parent from what the phone holds, offline, on Edit and Book next as on Add → Visit", async () => {
     for (const params of [{ kind: "event", id: "class" }, { kind: "event", from: "class", at: "2026-11-02T00:00:00.000Z" }] as Record<string, string>[]) {
       const b = setup([{ ...visit(), child_id: "baby", space_id: "fam", created_by: "o" }], false);
@@ -1380,6 +1407,7 @@ describe("Me visits (D3b)", () => {
     const order = renderer!.root.findAll((n) => ["Row", "Button"].includes(String(n.type))).map((n) => n.props.title);
     expect(order.indexOf("Follow up sooner")).toBeGreaterThan(order.indexOf("Add a follow-up"));
     await act(async () => rows[0].props.onPress());
-    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/event/[id]", params: { id: "sooner" } });
+    // Opened on the date it shows, as any event row opens one.
+    expect(vi.mocked(openEvent)).toHaveBeenLastCalledWith(expect.objectContaining({ event_id: "sooner", original_start: expect.any(String) }));
   });
 });

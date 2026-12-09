@@ -147,8 +147,8 @@ export default function EventDetail() {
       {booked && <Row numericDetail title="Next visit" detail={eventWhen(booked, today, timezone)} icon="calendar-outline" onPress={() => openEvent(booked)} />}
       {holdsSpace(b.state.bootstrap, row.space_id, row.generation) && <Button secondary size="lg" icon="arrow-redo-outline" title="Add a follow-up" onPress={() => void followUp(row).catch((e) => toast(messageFor(e)))} />}
       {/* Under the button, so a new one adds a row below her finger. */}
-      {followUps.length > 0 && <Grouped>{followUps.map((item) => <Row key={item.id} numericDetail title={item.title} detail={eventWhen(occurrenceAt(item), today, timezone)} icon="arrow-redo-outline"
-        onPress={() => router.push({ pathname: "/event/[id]", params: { id: item.id } })} />)}</Grouped>}
+      {followUps.length > 0 && <Grouped>{followUps.map((item) => <Row key={item.event_id} numericDetail title={item.title} detail={eventWhen(item, today, timezone)} icon="arrow-redo-outline"
+        onPress={() => openEvent(item)} />)}</Grouped>}
     </View>}
   </Screen>;
 }

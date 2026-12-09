@@ -193,8 +193,11 @@ function redactCaregiverVisit<T extends { kind: Kind; body: string; data: Record
   space?: string | null,
 ): T {
   const inCaregiver = (id?: string | null) => !!id && caregiverSpaces.has(id);
-  if ((!inCaregiver(space) && !inCaregiver(row.space_id)) || row.kind !== "event" || !medicalVisit(row.data)) return row;
-  return { ...row, body: "", data: stripVisitData(row.data) };
+  if (!inCaregiver(space) && !inCaregiver(row.space_id)) return row;
+  // Whose visit it is, on any event, as the API hides it from her (`CAREGIVER_HIDDEN_LINKS`), so no save of hers sends it.
+  const { for_member: _, ...data } = row.data, unnamed = "for_member" in row.data ? { ...row, data } : row;
+  if (row.kind !== "event" || !medicalVisit(row.data)) return unnamed;
+  return { ...unnamed, body: "", data: stripVisitData(unnamed.data) };
 }
 
 /**

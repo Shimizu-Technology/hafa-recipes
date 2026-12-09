@@ -86,8 +86,9 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
     parents = useParents(b, appointment ? family : undefined),
     others = family ? visitPeople(parents, b.owner, whose, bootstrap.people) : [],
     forWho = (value: string) => value.startsWith("member:") ? change({ child_id: null, data: { ...data, for_member: value.slice(7) } })
-      // Me is said out loud only over someone else, such as the other parent who made a baby's visit she's now taking.
-      : !value ? change({ child_id: null, ...(parentOf && parentOf !== b.owner ? { data: { ...data, for_member: b.owner } } : {}) })
+      // Me is said out loud only over someone else, such as the other parent who made a baby's visit she's now taking, or
+      // nobody at all, when whoever made it has left. Only on a visit in a family she's a parent of.
+      : !value ? change({ child_id: null, ...(appointment && family && parentOf !== b.owner ? { data: { ...data, for_member: b.owner } } : {}) })
       : change({ child_id: value, ...(data.for_member ? { data: { ...data, for_member: null } } : {}) });
   // What an appointment held before the form stopped asking (D3b): shown, and editable, only while it has words or had
   // them as she opened it, so emptying a box never takes it away under her. Builds 61 to 71 keep theirs and nothing is

@@ -1,4 +1,4 @@
-import { nextEvent } from "./events";
+import { nextEvent, occurrenceAt } from "./events";
 import { withoutFollowedVisit } from "./outbox";
 import type { FamilyMember } from "./family";
 import type { BabyRecord, BabySpace, Child, DeviceState, EditorDraft, EventOccurrence, Kind, RecordData, RecordWrite } from "./models";
@@ -52,18 +52,24 @@ export const parentsFrom = (members: readonly Pick<FamilyMember, "app_user_id" |
   members.filter((one) => one.role === "parent" && one.status === "active").map((one) => ({ id: one.app_user_id, name: one.display_name.trim() }));
 /** Where a family's parents are held: by its generation too, so a family begun again starts with none. */
 export const parentsKey = (family: Pick<BabySpace, "id" | "generation">) => `${family.id}:${family.generation}`;
+/** The newest read of each family's parents, by key: an older one answering late never replaces a newer one's list. */
+const parentReads = new Map<string, number>();
 /**
  * Reads a family's parents into the phone's state, for the next "Who is it for?" row. Only for the account and family it
- * was asked for, and only while she's still a parent there; anything else leaves what's held as it was.
+ * was asked for, only while she's still a parent there, and only if no read began after it; anything else leaves what's
+ * held as it was.
  */
 export async function readParents(b: { api: { lease: () => unknown; assertLease: (lease: never) => void; familyMembers?: (space: string) => Promise<{ items: FamilyMember[] }> };
   commit: (change: (state: DeviceState) => DeviceState) => Promise<void> }, family: Pick<BabySpace, "id" | "generation">) {
   if (!b.api.familyMembers) return;
+  const key = parentsKey(family), read = (parentReads.get(key) ?? 0) + 1;
+  parentReads.set(key, read);
   const lease = b.api.lease(), { items } = await b.api.familyMembers(family.id);
   await b.commit((state) => {
     b.api.assertLease(lease as never);
+    if (parentReads.get(key) !== read) return state;
     const now = state.bootstrap?.spaces?.find((space) => space.id === family.id);
-    return now?.role === "parent" && now.generation === family.generation ? { ...state, familyParents: { ...state.familyParents, [parentsKey(family)]: parentsFrom(items) } } : state;
+    return now?.role === "parent" && now.generation === family.generation ? { ...state, familyParents: { ...state.familyParents, [key]: parentsFrom(items) } } : state;
   });
 }
 /**
@@ -173,9 +179,13 @@ export function questionVisits(items: readonly EventOccurrence[], rows: readonly
 }
 /** Where a new question starts: the asker's own next visit, else a baby's next. */
 export const questionDefault = (visits: readonly EventOccurrence[]) => visits.find((item) => !item.child_id) ?? visits[0];
-/** The follow-ups made from a visit (D0's `from_visit`), soonest first. A caregiver's copy never carries the link. */
+/**
+ * The follow-ups made from a visit (D0's `from_visit`), as each shows: a first date moved with "Just this one" shows, and
+ * opens, where it went. Soonest first. A caregiver's copy never carries the link.
+ */
 export const visitFollowUps = (rows: readonly BabyRecord[], id: string) =>
-  rows.filter((row) => row.kind === "event" && row.data.from_visit === id).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+  rows.filter((row) => row.kind === "event" && row.data.from_visit === id).map((row) => occurrenceAt(row, row.occurred_at))
+    .sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start));
 /** The appointment after this one, for "when's your next". */
 export function visitAfter(items: readonly EventOccurrence[], shown: EventOccurrence) {
   return items.find((item) => item.category === "appointment" && new Date(item.occurrence_start).getTime() > new Date(shown.occurrence_start).getTime());

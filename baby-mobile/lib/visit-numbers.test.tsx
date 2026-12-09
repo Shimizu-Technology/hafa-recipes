@@ -1,6 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type Mutation } from "./models";
 import { addMutation, pendingRecords } from "./outbox";
 import { postpartumBloodPressureLine } from "./medical-wording";
@@ -129,4 +129,34 @@ it("lists her numbers on her visit, each saying only she can see it, and waits f
   await mount(<VisitNumbers visit={later} at={later.occurred_at} adding />);
   expect(all("Notice")).toHaveLength(1);
   expect(all("Field")).toHaveLength(0);
+});
+
+it("on a repeating visit, lists only that date's numbers (CodeRabbit)", async () => {
+  const series = { ...visit, data: { ...visit.data, recurrence: { frequency: "weekly" as const, interval: 1 } } } as BabyRecord;
+  const weight = (id: string, at: string) => optimisticRecord({ id, kind: "custom", title: "My weight", body: "", child_id: null, occurred_at: at, data: { label: "My weight", value: 140, unit: "lb", own_event_id: "visit" } as unknown as BabyRecord["data"] });
+  setup("kami", [series, weight("this", "2026-12-08T01:00:00Z"), weight("last-week", "2026-12-01T01:00:00Z")]);
+  await mount(<VisitNumbers visit={series} at={series.occurred_at} />);
+  expect(all("Row")).toHaveLength(1);
+  await act(async () => all("Row")[0].props.onPress());
+  expect(scope.push).toHaveBeenLastCalledWith(expect.objectContaining({ params: expect.objectContaining({ id: "this" }) }));
+});
+
+describe("when her numbers are dated (CodeRabbit)", () => {
+  const on = (at: string) => ({ ...visit, occurred_at: at }) as BabyRecord;
+  const panel = () => renderer!.root.findAll((n) => typeof n.props.onTime === "function")[0];
+  it("follows the visit if it moves while the sheet is open", async () => {
+    const b = setup("kami", [on("2026-12-06T00:00:00Z")]);
+    await mount(<VisitNumbers visit={on("2026-12-06T00:00:00Z")} at="2026-12-06T00:00:00Z" adding />);
+    await act(async () => renderer!.update(<VisitNumbers visit={on("2026-12-05T00:00:00Z")} at="2026-12-06T00:00:00Z" adding />));
+    await enter({ Weight: "142" }, "Save my weight");
+    expect(saved(b)[0].occurred_at).toBe("2026-12-05T00:00:00.000Z");
+  });
+  it("keeps a time she chose herself", async () => {
+    const b = setup("kami", [on("2026-12-06T00:00:00Z")]);
+    await mount(<VisitNumbers visit={on("2026-12-06T00:00:00Z")} at="2026-12-06T00:00:00Z" adding />);
+    await act(async () => panel().props.onTime("2026-12-06T03:30:00.000Z"));
+    await act(async () => renderer!.update(<VisitNumbers visit={on("2026-12-05T00:00:00Z")} at="2026-12-06T00:00:00Z" adding />));
+    await enter({ Weight: "142" }, "Save my weight");
+    expect(saved(b)[0].occurred_at).toBe("2026-12-06T03:30:00.000Z");
+  });
 });

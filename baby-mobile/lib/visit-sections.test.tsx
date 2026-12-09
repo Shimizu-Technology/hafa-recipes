@@ -738,10 +738,10 @@ describe("questions and the visits they're for (D3b review)", () => {
   });
   describe("Add → Question's visit row", () => {
     const draft = (extra: Partial<EditorDraft> = {}): EditorDraft => ({ id: "new", kind: "question", title: "", body: "", child_id: null, occurred_at: later(0), files: [], data: {}, ...extra });
-    const show = async (d: EditorDraft, child?: string) => {
-      const change = vi.fn((value: Partial<EditorDraft>) => { current = { ...current, ...value }; renderer!.update(<QuestionVisit draft={current} change={change} child={child} />); });
+    const show = async (d: EditorDraft, child?: string, restored?: boolean) => {
+      const change = vi.fn((value: Partial<EditorDraft>) => { current = { ...current, ...value }; renderer!.update(<QuestionVisit draft={current} change={change} child={child} restored={restored} />); });
       let current = d;
-      await mount(<QuestionVisit draft={current} change={change} child={child} />);
+      await mount(<QuestionVisit draft={current} change={change} child={child} restored={restored} />);
       return { change, now: () => current };
     };
     const chips = () => all("FilterChips")[0].props;
@@ -768,6 +768,18 @@ describe("questions and the visits they're for (D3b review)", () => {
       const { now } = await show(draft());
       expect(chips().options.map((o: { value: string }) => o.value)).toEqual([""]);
       expect(now().data.event_id).toBeUndefined();
+    });
+    it("keeps who a reopened draft is for, starting on that person's visit, never her own over it (CodeRabbit)", async () => {
+      const b = setup([leons, kamis, noas]); family(b);
+      mock.upcoming = upcoming();
+      const reopened = await show(draft({ child_id: "noa", body: "Is this rash normal?" }), undefined, true);
+      expect(reopened.now()).toMatchObject({ child_id: "noa", data: { event_id: "noas" } });
+      await act(async () => renderer!.unmount());
+      // With no visit of that person's, nothing's chosen for her.
+      mock.upcoming = upcoming().filter((item) => item.event_id !== "noas");
+      const none = await show(draft({ child_id: "noa" }), undefined, true);
+      expect(none.now()).toMatchObject({ child_id: "noa" });
+      expect(none.now().data.event_id).toBeUndefined();
     });
     it("keeps the baby a link named, starting on that baby's visit, and never changes a baby she picked", async () => {
       const b = setup([leons, kamis, noas]); family(b);

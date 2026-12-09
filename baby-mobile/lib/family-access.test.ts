@@ -695,3 +695,13 @@ describe("whose visit it is, and the family's parents (D3b review)", () => {
     expect(backupState(before)).not.toHaveProperty("familyParents");
   });
 });
+
+it("takes for_member off a caregiver's copy of any event, as the API hides it from her, not only a medical visit's (D3b review)", () => {
+  const caregiver = { ...family, role: "caregiver" } as const;
+  const party = { ...record("party", "f", 2), kind: "event" as const, data: { category: "celebration" as const, location: "Home", for_member: "kami" } };
+  const before = { ...phone([personal, family]), records: [own, party], drafts: { party: { ...party, files: [] } }, outbox: [mutation("party", party)] };
+  const result = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, caregiver] } }, { previous: before });
+  expect(result.records.find((row) => row.id === "party")!.data).toEqual({ category: "celebration", location: "Home" });
+  expect(result.drafts.party.data).toEqual({ category: "celebration", location: "Home" });
+  expect((result.outbox.find((m) => m.id === "party") as Extract<Mutation, { type: "save" }>).record.data).toEqual({ category: "celebration", location: "Home" });
+});

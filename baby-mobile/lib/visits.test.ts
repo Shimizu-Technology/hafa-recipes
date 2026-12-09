@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { FamilyMember } from "./family";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type EventOccurrence, type RecordData } from "./models";
 import { visitReturn, visitCapture, fitsVisit, heldDrafts, holdDraft, looseQuestions, newQuestion, newVisitNote, nextAppointment, nextFitting, nextVisitDraft, numbersLink, parentsFrom, questionDefault, readParents, questionFits, questionVisits, questionWords, visitAfter, visitFollowUps, visitMember, visitNumbers, visitPeople, visitBaby, visitNotes, visitQuestions, withFittingVisit, withVisitLink, withVisitRows } from "./visits";
 
@@ -236,7 +237,7 @@ describe("whose a visit and a question are (D3b)", () => {
       row("shot", "custom", { label: "Shot", event_id: "v" }), { ...row("other", "custom", { label: "My weight", event_id: "v" }), child_id: "noa" },
       row("later", "event", { from_visit: "v" }, "2026-12-20T00:00:00Z"), row("sooner", "event", { from_visit: "v" }, "2026-12-10T00:00:00Z"), row("else", "event", { from_visit: "x" })];
     expect(visitNumbers(rows, "v").map((item) => item.id)).toEqual(["w", "bp"]);
-    expect(visitFollowUps(rows, "v").map((item) => item.id)).toEqual(["sooner", "later"]);
+    expect(visitFollowUps(rows, "v").map((item) => item.event_id)).toEqual(["sooner", "later"]);
   });
   it("links her numbers directly to a visit in her own space, and by her own link to a family's", () => {
     expect(numbersLink({ id: "v", space_id: "me" }, "me")).toEqual({ event_id: "v" });
@@ -256,6 +257,26 @@ describe("whose a visit and a question are (D3b)", () => {
     expect(visitPeople(parentsFrom(members), "kami", "kami", { leon: "Leon S" })).toEqual([{ id: "leon", name: "Leon S" }]);
     // Before the family is read, a visit for Leon still shows his chip by the name the bootstrap holds.
     expect(visitPeople([], "kami", "leon", { leon: "Leon" })).toEqual([{ id: "leon", name: "Leon" }]);
+  });
+  it("shows a follow-up whose first date moved with Just this one where it went, and opens that date (CodeRabbit)", () => {
+    const moved = row("f", "event", { from_visit: "v", timezone: guam, all_day: true, recurrence: { frequency: "weekly", interval: 1 },
+      exceptions: [{ original_start: "2026-12-09T14:00:00Z", overrides: { start: "2026-12-11T14:00:00Z" } }] }, "2026-12-09T14:00:00Z"),
+      other = row("g", "event", { from_visit: "v", timezone: guam, all_day: true }, "2026-12-10T14:00:00Z");
+    const [first, second] = visitFollowUps([moved, other], "v");
+    expect([first.event_id, second.event_id]).toEqual(["g", "f"]);
+    expect(second).toMatchObject({ original_start: expect.stringMatching(/^2026-12-09T14:00:00/), occurrence_start: expect.stringMatching(/^2026-12-1[12]/) });
+  });
+  it("keeps the newest read of a family's parents when an older one answers late (CodeRabbit)", async () => {
+    let state = { ...emptyState(), bootstrap: { spaces: [{ id: "fam", kind: "family", role: "parent", generation: 2, access_version: 1 }] } } as unknown as DeviceState;
+    const answers: ((names: string[]) => void)[] = [],
+      b = { api: { lease: () => 1, assertLease: () => undefined,
+        familyMembers: () => new Promise<{ items: FamilyMember[] }>((done) => { answers.push((names) => done({ items: names.map((id) => ({ app_user_id: id, role: "parent", status: "active", access_version: 1, display_name: id })) })); }) },
+        commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); } };
+    const older = readParents(b, { id: "fam", generation: 2 }), newer = readParents(b, { id: "fam", generation: 2 });
+    // Leon was a parent when the first read began, and removed by the second.
+    answers[1](["kami"]); await newer;
+    answers[0](["kami", "leon"]); await older;
+    expect(state.familyParents).toEqual({ "fam:2": [{ id: "kami", name: "kami" }] });
   });
   it("matches no asker who has left to a visit nobody is named on", () => {
     const visit = { ...row("v", "event"), space_id: "fam", created_by: null }, question = { ...row("q", "question"), space_id: "fam", created_by: null };

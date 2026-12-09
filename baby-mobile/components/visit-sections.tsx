@@ -248,17 +248,19 @@ export function LinkQuestions({ rows }: { rows: readonly BabyRecord[] }) {
 }
 /**
  * Add → Question: which upcoming visit it's for. It starts on the asker's own next visit, else a baby's next, once, and
- * choosing one makes the question that person's. A baby from the link (`child`) keeps it: it starts on that baby's next
- * visit. A person she's picked herself is never changed for her. Only visits in the space the question goes to are
+ * choosing one makes the question that person's. A baby from the link (`child`), or whoever a draft she reopened is for,
+ * stays: it starts on that person's next visit. A person she's picked herself is never changed for her. Only visits in the space the question goes to are
  * offered. The row is there from the first draw with Not yet.
  */
-export function QuestionVisit({ draft, change, child }: { draft: EditorDraft; change: (value: Partial<EditorDraft>) => void; child?: string }) {
+export function QuestionVisit({ draft, change, child, restored = false }: { draft: EditorDraft; change: (value: Partial<EditorDraft>) => void; child?: string;
+  /** A draft she left and came back to: who it's for is hers already, so only that person's next visit is offered as the start. */ restored?: boolean }) {
   const b = useBaby(), today = useToday(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(null, today), boot = b.state.bootstrap!,
     lands = (one: string | null) => choiceFor(boot, { ...draft, child_id: one })?.space_id ?? spaceForNew(b.state, { kind: "question", child_id: one, data: {} }),
     visits = questionVisits(items, b.records, b.owner).filter((item) => b.records.find((row) => row.id === item.event_id)?.space_id === lands(item.child_id)),
     children = boot.children, chosen = draft.data.event_id, choose = (item: EventOccurrence) => change({ child_id: item.child_id, data: { ...draft.data, event_id: item.event_id } }),
     opened = useRef(draft.child_id).current, defaulted = useRef(false),
-    first = draft.child_id !== opened ? undefined : child && child === draft.child_id ? visits.find((item) => item.child_id === child) : questionDefault(visits);
+    kept = restored || (!!child && child === draft.child_id),
+    first = draft.child_id !== opened ? undefined : kept ? visits.find((item) => (item.child_id ?? null) === (draft.child_id ?? null)) : questionDefault(visits);
   // Until she chooses, the default is chosen for her, once, when it's known. Not yet is a choice too (null).
   useEffect(() => {
     if (defaulted.current || chosen !== undefined || !first) return;
