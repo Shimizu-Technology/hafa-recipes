@@ -3,8 +3,8 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type Kind } from "../lib/models";
 import { entryRoute, sourceWords, type GallerySource } from "../lib/gallery";
-import { canShow, chosenFor, roomOnToday, todayFull, withChosen } from "../lib/today-photos";
-import { saveTodayPhotos } from "../lib/use-today-photos";
+import { canShow, chosenFor, listWith, roomOnToday, todayFull } from "../lib/today-photos";
+import { changeTodayPhotos } from "../lib/use-today-photos";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { Grouped, Row, Screen, useToast } from "@/components/ui";
 
@@ -19,12 +19,15 @@ export default function Photo() {
     on = !!id && !!child && chosenFor(b.state.bootstrap, child).includes(id);
   async function toggle() {
     if (working.current || !id || !child) return;
-    const chosen = chosenFor(b.state.bootstrap, child);
     if (!on && !roomOnToday(b.latest())) return toast(todayFull);
     working.current = true;
     setBusy(true);
     try {
-      await saveTodayPhotos(b, withChosen(b.state.bootstrap, child, on ? chosen.filter((one) => one !== id) : [id, ...chosen]));
+      // From her list as it is when it's sent, so a choice that landed meanwhile stays.
+      await changeTodayPhotos(b, (list) => {
+        const chosen = list.filter((one) => one.child === child).map((one) => one.id);
+        return listWith(list, child, on ? chosen.filter((one) => one !== id) : [id, ...chosen]);
+      });
       toast(on ? "Taken off Today." : "On Today.");
     } catch (e) {
       toast(messageFor(e));

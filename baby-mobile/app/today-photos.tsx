@@ -9,8 +9,8 @@ import { knownNotPhoto } from "../lib/concerns";
 import { recordDay } from "../lib/tracker";
 import { sourceWords } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { canShow, chosenPhotos, landedIds, maxTodayPhotos, withChosen } from "../lib/today-photos";
-import { saveTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
+import { canShow, chosenPhotos, listWith, maxTodayPhotos, pendingStatus, waitingFor } from "../lib/today-photos";
+import { changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { SavedThumb } from "@/components/saved-thumb";
 import { Button, Copy, Icon, Loading, Notice, PressTarget, Row, Screen, useColors, useToast } from "@/components/ui";
@@ -33,13 +33,15 @@ export default function TodayPhotos() {
     // Once the whole list is read, a choice that's gone (deleted, or no longer hers to see) isn't counted or kept.
     settled = !!rows && !failed, ids = new Set(photos.map((item) => item.id)),
     keep = (list: string[]) => settled ? list.filter((id) => ids.has(id)) : list, kept = keep(picked),
-    room = maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId).length,
+    // What the other babies hold, counting theirs on the way, is what this one can't have.
+    room = maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId).length - (waitingFor(b.state).length - waiting.length),
     full = kept.length + waiting.length >= room;
   // New ones she added from here land in her list while this is open: they join what's ticked, and nothing she changed is undone.
   useEffect(() => {
     const fresh = onToday.filter((id) => !had.current.includes(id));
     had.current = onToday;
-    if (fresh.length) setPicked((now) => [...fresh.filter((id) => !now.includes(id)), ...now]);
+    // Only as many as there's room for, so none she'd ticked is pushed off.
+    if (fresh.length) setPicked((now) => [...fresh.filter((id) => !now.includes(id)).slice(0, Math.max(0, room - keep(now).length - waiting.length)), ...now]);
   }, [onToday.join()]);
   // Counted from the list as it is at the tap, so two quick taps can't pass the limit. One whose file won't open isn't offered.
   const toggle = (id: string) => setPicked((now) => now.includes(id) ? now.filter((one) => one !== id)
@@ -49,9 +51,10 @@ export default function TodayPhotos() {
     working.current = true;
     setBusy(true);
     try {
-      await saveTodayPhotos(b, withChosen(b.state.bootstrap, childId, kept));
-      // New ones that had landed were on this page to untick, so what she saved decides them.
-      await b.commit((s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => one.child !== childId || !landedIds(s, one)) }));
+      // New ones that had landed were on this page to untick, so what she saves decides them, not a settle after it.
+      await b.commit((s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => { const now = one.child === childId && pendingStatus(s, one); return !now || now === "drop" || !("landed" in now); }) }));
+      // The other babies' choices are as this phone holds them when it's sent; this one's are what she ticked.
+      await changeTodayPhotos(b, (list) => listWith(list, childId, kept));
       router.back();
     } catch (e) {
       toast(messageFor(e));

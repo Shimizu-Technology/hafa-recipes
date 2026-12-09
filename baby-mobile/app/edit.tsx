@@ -637,7 +637,8 @@ export default function Edit() {
           : full ?? (b.online
             ? "Saved. Your changes are syncing."
             : "Saved privately on this device."),
-        onToday ? undefined : photos ? { label: "Show on Today", onPress: async () => { toast((await showOnToday(d.id, child!)) ?? "On Today."); } }
+        // Offered only while there's room, so a full Today never gets a button that can only say no.
+        onToday ? undefined : photos && roomOnToday(b.latest()) ? { label: "Show on Today", onPress: async () => { toast((await showOnToday(d.id, child!)) ?? "On Today."); } }
         // Something new, written from Add, has no list behind it to go back to.
         : !d.existing && (d.kind === "journal" || d.kind === "question") ? { label: "See journal", onPress: () => openJournal(d.kind) } : undefined
       );

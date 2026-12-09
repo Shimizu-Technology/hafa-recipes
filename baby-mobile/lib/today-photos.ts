@@ -1,6 +1,8 @@
 import type { Bootstrap, DeviceState, LocalFile, TodayPhoto } from "./models";
 import { isPaper, type GalleryItem } from "./gallery";
 import { knownNotPhoto } from "./concerns";
+import { mutationRecordIds } from "./mutation-chain";
+import { inheritedFiles, pendingRecords } from "./outbox";
 
 /** As many as the API keeps, across every baby. */
 export const maxTodayPhotos = 12;
@@ -34,8 +36,9 @@ export function stripItems(items: readonly GalleryItem[], chosen: readonly strin
  * past the limit is kept.
  */
 export const withChosen = (bootstrap: Pick<Bootstrap, "profile"> | null | undefined, childId: string, ids: readonly string[]) =>
-  replaced(chosenPhotos(bootstrap), childId, ids);
-const replaced = (list: readonly TodayPhoto[], childId: string, ids: readonly string[]): TodayPhoto[] =>
+  listWith(chosenPhotos(bootstrap), childId, ids);
+/** `list` with one baby's choices replaced by `ids`. */
+export const listWith = (list: readonly TodayPhoto[], childId: string, ids: readonly string[]): TodayPhoto[] =>
   [...list.filter((one) => one.child !== childId), ...[...new Set(ids)].map((id) => ({ id, child: childId }))].slice(0, maxTodayPhotos);
 
 /**
@@ -43,22 +46,26 @@ const replaced = (list: readonly TodayPhoto[], childId: string, ids: readonly st
  * the outbox, so its photos are only on this phone: they show from there, and join her choices once the save has gone.
  */
 export type PendingToday = NonNullable<DeviceState["todayPending"]>[number];
-type Queue = Pick<DeviceState, "outbox" | "records" | "todayPending">;
-
-/** Its photos still waiting on this phone, or undefined once its save has gone. */
-export function waitingPhotos(state: Pick<DeviceState, "outbox">, pending: PendingToday): LocalFile[] | undefined {
-  const saves = state.outbox.filter((m) => m.type === "save" && m.record.id === pending.record);
-  return saves.length ? saves.flatMap((m) => ("files" in m ? m.files : [])).filter((file) => file.mime_type.startsWith("image/")) : undefined;
-}
-/** Once its save has gone, the ids it holds that can be on Today; none if the entry's gone. Undefined while it waits. */
-export function landedIds(state: Queue, pending: PendingToday) {
-  if (waitingPhotos(state, pending)) return undefined;
-  const row = state.records.find((one) => one.id === pending.record);
-  return (row?.data.attachment_ids ?? []).filter((id) => !knownNotPhoto(id));
+type Queue = Pick<DeviceState, "outbox" | "records" | "todayPending" | "fileUploads">;
+/**
+ * Where one stands. `waiting`: its changes are still queued, with the photos this phone holds (none if its save failed
+ * or a delete is queued, which counts as deleted). `landed`: nothing is queued for it any more, with the ids it holds as
+ * this phone has it, none if it's gone. `drop`: it left her family or the API said it's gone, so it never will land.
+ */
+export function pendingStatus(state: Queue, pending: PendingToday):
+  { waiting: LocalFile[] } | { landed: string[] } | "drop" {
+  const queued = state.outbox.filter((m) => mutationRecordIds(m).includes(pending.record));
+  if (queued.some((m) => !!m.left_space || (m.type === "save" && m.gone))) return "drop";
+  if (queued.length) {
+    const last = [...queued].reverse().find((m) => m.type === "save"), stuck = !last || ("error" in last && !!last.error) || ("conflict" in last && !!last.conflict);
+    return { waiting: stuck || queued.some((m) => m.type === "delete") ? [] : inheritedFiles(state, pending.record).filter((file) => file.mime_type.startsWith("image/")) };
+  }
+  const row = pendingRecords(state as DeviceState).find((one) => one.id === pending.record);
+  return { landed: (row?.data.attachment_ids ?? []).filter((id) => !knownNotPhoto(id)) };
 }
 /** Photos still on their way to Today, for one baby or for all of them. */
 export const waitingFor = (state: Queue, childId?: string) => (state.todayPending ?? [])
-  .filter((one) => !childId || one.child === childId).flatMap((one) => waitingPhotos(state, one) ?? []);
+  .filter((one) => !childId || one.child === childId).flatMap((one) => { const now = pendingStatus(state, one); return now !== "drop" && "waiting" in now ? now.waiting : []; });
 /** How many more fit on Today, across every baby, counting those on their way. */
 export const roomOnToday = (state: Queue & Pick<DeviceState, "bootstrap">) =>
   Math.max(0, maxTodayPhotos - chosenPhotos(state.bootstrap).length - waitingFor(state).length);
@@ -67,12 +74,12 @@ export const roomOnToday = (state: Queue & Pick<DeviceState, "bootstrap">) =>
  * Her list once some that were on their way have landed: newest first, ahead of what she'd chosen for that baby. Only as
  * many as there's room for, so nothing she already chose is pushed off.
  */
-export function withLanded(bootstrap: Pick<Bootstrap, "profile"> | null | undefined, landed: readonly { child: string; ids: readonly string[] }[]) {
-  let list = chosenPhotos(bootstrap);
+export function withLanded(from: readonly TodayPhoto[], landed: readonly { child: string; ids: readonly string[] }[]) {
+  let list = [...from];
   for (const { child, ids } of landed) {
     const had = list.filter((one) => one.child === child).map((one) => one.id), room = maxTodayPhotos - list.length,
       fresh = ids.filter((id) => !had.includes(id)).slice(0, Math.max(0, room));
-    list = replaced(list, child, [...fresh, ...had]);
+    list = listWith(list, child, [...fresh, ...had]);
   }
   return list;
 }

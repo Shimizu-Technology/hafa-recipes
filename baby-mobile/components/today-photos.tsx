@@ -88,7 +88,7 @@ function Strip({ childId, chosen, waiting }: { childId: string; chosen: string[]
   }, [reduced, focused, showing.length, turn]);
   // Never cached, like every private file in Baby, so a photo taken back can't keep showing from memory.
   // One still on this phone is its own copy there.
-  const photo = (one: Shown, fade: boolean) => <Image accessibilityIgnoresInvertColors cachePolicy="none" contentFit="cover"
+  const photo = (one: Shown, fade: boolean) => !one.file && !token ? null : <Image accessibilityIgnoresInvertColors cachePolicy="none" contentFit="cover"
     source={one.file ? { uri: one.file.uri } : { uri: b.api.attachmentUrl(one.key), headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } }}
     transition={fade ? { duration: 800, effect: "cross-dissolve" } : 0} style={{ flex: 1 }}
     onError={() => setBroken((now) => now.includes(one.key) ? now : [...now, one.key])} />;
@@ -98,7 +98,8 @@ function Strip({ childId, chosen, waiting }: { childId: string; chosen: string[]
   return <View testID="today-photos" onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
     style={{ height, borderRadius: radii.tile, overflow: "hidden", backgroundColor: c.soft }}>
     {/* Nothing until Reduce Motion is known, so a reduced phone never sees a fade first. */}
-    {!token || reduced === null ? null : reduced ? <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
+    {/* A saved photo waits for a token; one still on this phone doesn't need it. */}
+    {(!token && !showing.some((one) => one.file)) || reduced === null ? null : reduced ? <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
       {showing.map((one, at) => <PressTarget key={one.key} accessibilityRole="button" accessibilityLabel={label(one, at)} accessibilityHint="Opens the photo"
         onPress={() => tap(one)} style={{ width, height }}>{photo(one, false)}</PressTarget>)}
     </ScrollView> : current ? <PressTarget accessibilityRole="button" accessibilityLabel={label(current, turn % showing.length)} accessibilityHint="Opens the photo"

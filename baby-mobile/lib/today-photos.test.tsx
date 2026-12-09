@@ -26,7 +26,8 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import { TodayPhotoStrip, turnMs } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
-import { maxTodayPhotos, roomOnToday, withChosen, withLanded } from "./today-photos";
+import { maxTodayPhotos, pendingStatus, roomOnToday, waitingFor, withChosen, withLanded } from "./today-photos";
+import { changeTodayPhotos } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
 const stillThereForTest = (read: BabyRecord[], state: any) => stillThere(read, new Set(), state);
 
@@ -43,6 +44,7 @@ function setup(role: "parent" | "caregiver", chosen: TodayPhoto[], read: BabyRec
     spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role, generation: 1, access_version: 1 }] } } as any;
   mock.read = async () => read;
   const account: any = { owner: "owner", state, records: [], current: () => true, latest: () => account.state, getToken: vi.fn(async () => "token"),
+    online: true, syncing: false, changeTick: 0, bootstrapFresh: () => true,
     commit: vi.fn(async (change: (s: any) => any) => { account.state = change(account.state); }),
     api: { records: vi.fn(), lease: () => 1, assertLease: () => undefined, attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}),
       profile: vi.fn(async (change: any) => ({ ...account.state.bootstrap.profile, ...change })) } };
@@ -305,8 +307,8 @@ describe("Photos you can find", () => {
   });
   it("never pushes off one she chose to make room, and counts those on their way", () => {
     const full = { profile: { today_photos: Array.from({ length: 11 }, (_, n) => ({ id: `p${n}`, child: "mia" })) } } as any;
-    expect(withLanded(full, [{ child: "mia", ids: ["a", "b"] }]).map((one) => one.id)).toEqual(["a", ...full.profile.today_photos.map((one: TodayPhoto) => one.id)]);
-    expect(roomOnToday({ bootstrap: full, records: [], todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] } as any)).toBe(0);
+    expect(withLanded(full.profile.today_photos, [{ child: "mia", ids: ["a", "b"] }]).map((one) => one.id)).toEqual(["a", ...full.profile.today_photos.map((one: TodayPhoto) => one.id)]);
+    expect(roomOnToday({ bootstrap: full, records: [], fileUploads: {}, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] } as any)).toBe(0);
   });
   it("keeps diaper and health-concern photos off Today, while Photos & papers still has them", async () => {
     setup("parent", pick("diaper", "concern", "moment"), [row("diaper", "diaper", { type: "dirty" }), row("concern", "journal", { concern: true }), ...rows]);
@@ -349,5 +351,128 @@ describe("Photos you can find", () => {
     setup("caregiver", pick("moment"));
     await mount(<ChooseTodayPhotos />);
     expect(all("Row")).toHaveLength(0);
+  });
+});
+
+describe("Today photos fix round: settling safely", () => {
+  const file = (id: string) => ({ id, uri: `file:///kept/${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg" });
+  const saving = (record: string, files: object[], extra: object = {}) => ({ id: `save-${record}`, type: "save", generation: 1, record: { ...row(record, "journal", { moment: true }), data: { moment: true } }, files, ...extra });
+  const landed = (id: string) => ({ ...row(id, "journal", { moment: true }), occurred_at: "2026-12-05T00:00:00Z" });
+  const flush = () => act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+
+  it("waits for a bootstrap read since launch or reconnect, so another phone's choices aren't written over", async () => {
+    const account = setup("parent", pick("milestone"), [landed("new"), ...rows]);
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], records: [landed("new")] };
+    let fresh = false;
+    account.bootstrapFresh = () => fresh;
+    await mount(<Today />);
+    await flush();
+    expect(account.api.profile).not.toHaveBeenCalled();
+    // The fresh bootstrap lands, with a choice the other phone made meanwhile.
+    fresh = true;
+    account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile, today_photos: [{ id: "leo-file", child: "leo" }, ...pick("milestone")] } } };
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.api.profile).toHaveBeenCalledTimes(1);
+    expect(account.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "leo-file", child: "leo" }, ...pick("new", "milestone")] }, 1);
+  });
+  it("sends writes of her list one at a time, each built on the one before", async () => {
+    const account = setup("parent", []);
+    const answers: ((value: unknown) => void)[] = [];
+    account.api.profile = vi.fn((change: any) => new Promise((resolve) => answers.push(() => resolve({ ...account.state.bootstrap.profile, ...change }))));
+    const add = (id: string) => (list: TodayPhoto[]) => [...list, { id, child: "mia" }];
+    const first = changeTodayPhotos(account, add("a")), second = changeTodayPhotos(account, add("b"));
+    await flush();
+    expect(account.api.profile).toHaveBeenCalledTimes(1);
+    answers[0](undefined);
+    await flush();
+    answers[1](undefined);
+    await Promise.all([first, second]);
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("a", "b").map((one) => ({ ...one, id: one.id.replace("-file", "") })) }, 1);
+  });
+  it("treats a queued delete as deleted: nothing shows, nothing settles, and the entry goes once the delete has", async () => {
+    const row1 = landed("new");
+    const account = setup("parent", []);
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], records: [row1],
+      outbox: [{ id: "d", type: "delete", generation: 1, record: row1 }] };
+    expect(pendingStatus(account.state, { record: "new", child: "mia" })).toEqual({ waiting: [] });
+    // Saved and then deleted before either went: its photos don't show as on their way either.
+    expect(pendingStatus({ ...account.state, outbox: [saving("new", [file("f1")]), ...account.state.outbox] }, { record: "new", child: "mia" })).toEqual({ waiting: [] });
+    await mount(<Today />);
+    await flush();
+    expect(account.api.profile).not.toHaveBeenCalled();
+    expect(all("Image")).toHaveLength(0);
+    account.state = { ...account.state, outbox: [], records: [] };
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.api.profile).not.toHaveBeenCalled();
+    expect(account.state.todayPending).toEqual([]);
+  });
+  it("doesn't count a refused save as uploading, and lets go of one that left her family", async () => {
+    const account = setup("parent", []);
+    account.state = { ...account.state, todayPending: [{ record: "stuck", child: "mia" }, { record: "moved", child: "mia" }],
+      outbox: [saving("stuck", [file("f1")], { error: "Refused" }), { ...saving("moved", [file("f2")]), id: "save-moved", left_space: "fam" }] };
+    expect(roomOnToday(account.state)).toBe(maxTodayPhotos);
+    await mount(<Today />);
+    await flush();
+    // No stuck "uploading" photo: the tile is back.
+    expect(all("Image")).toHaveLength(0);
+    expect(all("Copy")[0].props.children).toBe("Add photos of Mia to show here");
+    expect(account.state.todayPending).toEqual([{ record: "stuck", child: "mia" }]);
+  });
+  it("shows a queued entry's photos once when it was edited again offline", () => {
+    const state = { ...emptyState(), todayPending: [{ record: "new", child: "mia" }],
+      outbox: [saving("new", [file("f1")]), { ...saving("new", [file("f1")]), id: "save-new-2" }] } as any;
+    expect(waitingFor(state, "mia")).toHaveLength(1);
+  });
+  it("runs again for an entry that landed while it was writing", async () => {
+    const account = setup("parent", [], [landed("a"), landed("b"), ...rows]);
+    const answers: (() => void)[] = [];
+    account.api.profile = vi.fn((change: any) => new Promise((resolve) => answers.push(() => resolve({ ...account.state.bootstrap.profile, ...change }))));
+    account.state = { ...account.state, todayPending: [{ record: "a", child: "mia" }, { record: "b", child: "mia" }], records: [landed("a")],
+      outbox: [saving("b", [file("f1")])] };
+    await mount(<Today />);
+    await flush();
+    expect(account.api.profile).toHaveBeenCalledTimes(1);
+    // b lands while a's write is out; nothing on screen changes after, so only the run after it can pick b up.
+    account.state = { ...account.state, outbox: [], records: [landed("a"), landed("b")] };
+    await act(async () => { renderer!.update(<Today />); });
+    answers[0]();
+    await flush();
+    expect(account.api.profile).toHaveBeenCalledTimes(2);
+    answers[1]();
+    await flush();
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("b", "a") }, 1);
+    expect(account.state.todayPending).toEqual([]);
+  });
+  it("keeps one that failed to send, and tries again on the next sync", async () => {
+    const account = setup("parent", [], [landed("a"), ...rows]);
+    account.api.profile.mockRejectedValueOnce(new Error("offline"));
+    account.state = { ...account.state, todayPending: [{ record: "a", child: "mia" }], records: [landed("a")] };
+    await mount(<Today />);
+    await flush();
+    expect(account.api.profile).toHaveBeenCalledTimes(1);
+    expect(account.state.todayPending).toEqual([{ record: "a", child: "mia" }]);
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.api.profile).toHaveBeenCalledTimes(1);
+    account.syncing = true;
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("a") }, 1);
+    expect(account.state.todayPending).toEqual([]);
+  });
+  it("shows photos still on this phone before a token arrives", async () => {
+    const account = setup("parent", []);
+    account.getToken = vi.fn(() => new Promise(() => undefined));
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] };
+    await mount(<Today />);
+    expect(all("Image").map((n) => n.props.source)).toEqual([{ uri: "file:///kept/f1.jpg" }]);
+  });
+  it("in the chooser, counts the other babies' photos on their way against the room", async () => {
+    const account = setup("parent", Array.from({ length: 10 }, (_, n) => ({ id: `p${n}`, child: "leo" })));
+    account.state = { ...account.state, todayPending: [{ record: "twins", child: "leo" }], outbox: [saving("twins", [file("f1"), file("f2")])] };
+    await mount(<ChooseTodayPhotos />);
+    expect(all("Copy")[1].props.children).toBe("0 of 0 chosen");
   });
 });

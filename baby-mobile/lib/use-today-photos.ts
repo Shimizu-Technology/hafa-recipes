@@ -2,20 +2,38 @@ import { useEffect } from "react";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import type { TodayPhoto } from "./models";
-import { chosenFor, landedIds, roomOnToday, todayFull, waitingFor, withLanded } from "./today-photos";
+import { chosenFor, chosenPhotos, pendingStatus, roomOnToday, todayFull, waitingFor, withLanded } from "./today-photos";
 
 type Baby = ReturnType<typeof useBaby>;
 
-/** Her whole list, kept in her own profile, so each person chooses their own. */
-export async function saveTodayPhotos(b: Baby, list: TodayPhoto[]) {
-  const result = await b.api.profile({ today_photos: list }, b.state.bootstrap!.generation);
-  await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
+/** Each account's writes of her list, one after another, so two never race and the later one builds on the earlier's answer. */
+const queues = new WeakMap<object, Promise<unknown>>();
+function serial<T>(b: Baby, run: () => Promise<T>) {
+  const next = (queues.get(b.api) ?? Promise.resolve()).catch(() => undefined).then(run);
+  queues.set(b.api, next);
+  return next;
+}
+const same = (a: readonly TodayPhoto[], b: readonly TodayPhoto[]) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Changes her list, kept in her own profile so each person chooses their own. `change` gets the list this phone holds the
+ * moment it's sent, never one a screen read earlier, so a choice that landed meanwhile isn't written over. Every write of
+ * `today_photos` goes through here.
+ */
+export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[]) => TodayPhoto[]) {
+  return serial(b, async () => {
+    const state = b.latest(), result = await b.api.profile({ today_photos: change(chosenPhotos(state.bootstrap)) }, state.bootstrap!.generation);
+    await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
+  });
 }
 
 /** One baby's photos as Today shows them: those she chose, then those on their way, by id once they've landed. */
 export function useTodayPhotos(childId: string) {
-  const b = useBaby(), state = b.state, pending = (state.todayPending ?? []).filter((one) => one.child === childId),
-    landed = pending.flatMap((one) => landedIds(state, one) ?? []);
+  const b = useBaby(), state = b.state, landed: string[] = [];
+  for (const one of state.todayPending ?? []) {
+    const now = one.child === childId ? pendingStatus(state, one) : "drop";
+    if (now !== "drop" && "landed" in now) landed.push(...now.landed);
+  }
   return { chosen: [...new Set([...landed, ...chosenFor(state.bootstrap, childId)])], waiting: waitingFor(state, childId) };
 }
 
@@ -32,24 +50,43 @@ export function useShowOnToday() {
   };
 }
 
-let settling = false;
+/** Per account: a settle under way, and whether something changed while it ran, so it runs once more after. */
+const settles = new WeakMap<object, { running: boolean; again: boolean }>();
+function settle(b: Baby) {
+  const mine = settles.get(b.api) ?? { running: false, again: false };
+  settles.set(b.api, mine);
+  if (mine.running) { mine.again = true; return; }
+  mine.running = true;
+  void serial(b, async () => {
+    // Built on a bootstrap read since the app opened and since it was last offline, so another phone's choices are in it.
+    if (!b.bootstrapFresh()) return;
+    const state = b.latest(), done: string[] = [], ready: { child: string; ids: string[] }[] = [];
+    for (const one of state.todayPending ?? []) {
+      const now = pendingStatus(state, one);
+      if (now === "drop" || "landed" in now) { done.push(one.record); if (now !== "drop") ready.push({ child: one.child, ids: now.landed }); }
+    }
+    if (!done.length) return;
+    const now = chosenPhotos(state.bootstrap), next = withLanded(now, ready);
+    if (!same(next, now)) {
+      const result = await b.api.profile({ today_photos: next }, state.bootstrap!.generation);
+      await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result }, todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
+    } else await b.commit((s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
+  // A failure keeps them waiting: the next sync, refresh or reconnect tries again.
+  }).catch(() => undefined).finally(() => {
+    mine.running = false;
+    if (mine.again) { mine.again = false; settle(b); }
+  });
+}
 /**
  * Once an entry she asked for has saved, its photos go into her list in one profile write, and it's done. One whose entry
- * has gone is let go. Offline it waits, and tries again when anything changes.
+ * has gone, left her family or been refused for good is let go. It waits for a fresh bootstrap, and runs again after
+ * each sync, so a failure is retried.
  */
 export function useSettleTodayPhotos() {
   const b = useBaby(), state = b.state;
   useEffect(() => {
-    if (!state.todayPending?.length || settling || !state.bootstrap) return;
-    const ready = state.todayPending.flatMap((one) => { const ids = landedIds(state, one); return ids ? [{ ...one, ids }] : []; });
-    if (!ready.length) return;
-    const list = withLanded(state.bootstrap, ready), done = (s: typeof state) =>
-      ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => !ready.some((r) => r.record === one.record)) });
-    settling = true;
-    const same = JSON.stringify(list) === JSON.stringify(state.bootstrap.profile.today_photos ?? []);
-    void (same ? Promise.resolve() : saveTodayPhotos(b, list)).then(() => b.commit(done)).catch(() => undefined)
-      .finally(() => { settling = false; });
-  }, [state.todayPending, state.outbox, state.records, b.online]);
+    if (state.todayPending?.length && state.bootstrap) settle(b);
+  }, [state.todayPending, state.outbox, state.records, state.bootstrap, b.online, b.syncing, b.changeTick, b.api]);
 }
 
 /**

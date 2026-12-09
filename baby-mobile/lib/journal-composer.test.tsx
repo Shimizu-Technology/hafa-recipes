@@ -1041,15 +1041,12 @@ describe("Photos you can find: a moment of new photos, and Today", () => {
     expect(scope.back).toHaveBeenCalled();
     expect(scope.dismiss).not.toHaveBeenCalled();
   });
-  it("from Add, a moment with photos offers Show on Today on its toast, which says when Today is full", async () => {
+  it("from Add, a moment with photos offers Show on Today on its toast, which says if Today filled up since", async () => {
     const account = setup([], {}, [kid]);
     family(account);
     scope.params = { kind: "journal", moment: "1", child: "baby" };
     await open();
     await type("What happened", "First smile");
-    await act(async () => { await (renderer!.root.findAll((n) => typeof n.props.onAttach === "function")[0].props.onAttach("photo")); });
-    await settle();
-    account.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "baby" }));
     scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///p.jpg", fileName: "p.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
     files.preserveFile.mockResolvedValue(photo("c"));
     await act(async () => { await (renderer!.root.findAll((n) => typeof n.props.onAttach === "function")[0].props.onAttach("photo")); });
@@ -1058,6 +1055,8 @@ describe("Photos you can find: a moment of new photos, and Today", () => {
     await act(async () => { await account.drain(); });
     const [, action] = scope.toast.mock.calls.at(-1)!;
     expect(action.label).toBe("Show on Today");
+    // Filled from another screen while the toast showed.
+    account.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "baby" }));
     await act(async () => { await action.onPress(); });
     expect(scope.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
     expect(account.state.todayPending).toBeUndefined();
@@ -1066,6 +1065,21 @@ describe("Photos you can find: a moment of new photos, and Today", () => {
     await act(async () => { await action.onPress(); });
     expect(account.state.todayPending).toEqual([{ record: account.state.outbox.at(-1).record.id, child: "baby" }]);
     expect(scope.dismiss).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: account.state.outbox.at(-1).record.id } });
+  });
+  it("with Today already full, the save toast doesn't offer Show on Today", async () => {
+    const account = setup([], {}, [kid]);
+    family(account);
+    account.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "baby" }));
+    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    await open();
+    await type("What happened", "First smile");
+    scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///p.jpg", fileName: "p.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
+    files.preserveFile.mockResolvedValue(photo("d"));
+    await act(async () => { await (renderer!.root.findAll((n) => typeof n.props.onAttach === "function")[0].props.onAttach("photo")); });
+    await settle();
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    expect(scope.toast.mock.calls.at(-1)![1]?.label).not.toBe("Show on Today");
   });
 });
 
