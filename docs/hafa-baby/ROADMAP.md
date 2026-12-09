@@ -877,7 +877,7 @@ D0 is one API PR, merged and deployed before the mobile slices that need it (D3b
 - **`/records?event_id=`:** lists her own notes from the visit while she's in its family, and her own logs from it only while she's a parent there. It never lists rows in a family where the caller is a caregiver by their `event_id`.
 - **Any event, not only appointments:** A lets her keep a private note from any family event, so the rule doesn't require `category: "appointment"`.
 - **create_family** turns her staying notes' and logs' `event_id` for a moving visit into `own_event_id`.
-- **`for_member` and `from_visit`** are as specified. A caregiver sending either, on a POST, a PATCH or a series split, gets a 403, and their edits keep the stored values. A split checks `for_member` as an edit does, and keeps both when a build that doesn't know them sends neither.
+- **`for_member` and `from_visit`** are as specified. A caregiver sending either, on a POST, a PATCH or a series split, gets a 403, and their edits keep the stored values. A split checks `for_member` as an edit does. A parent's split states the new dates' data in full: older builds keep both by copying the series' stored data into the request, and one that leaves either out clears it. A caregiver's split keeps the stored values.
 - **Caregivers** also never read `event_id` (on growth, shots or any row) or `for_member` on any event, in the API or in search.
 - Tests: `api/tests/test_baby_visit_links.py`. One of A's tests now expects D0's rule that a deleted visit's link goes inert.
 

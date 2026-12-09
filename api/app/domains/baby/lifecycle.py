@@ -141,20 +141,14 @@ async def validate_relations(db, owner, generation, child_id, data, *, record_id
     if child_id:
         await owned(db, BabyChild, owner, generation, child_id)
     for identifier in data.get("attachment_ids", []):
-        from uuid import UUID
-
         row = await owned(db, BabyAttachment, owner, generation, UUID(str(identifier)))
         if row.state != "ready":
             raise HTTPException(409, "Attachment is not ready")
     if data.get("event_id"):
-        from uuid import UUID
-
         check_visit_link(await owned(db, BabyRecord, owner, generation, UUID(str(data["event_id"]))), child_id)
     if data.get("from_visit"):
         check_follow_up(await owned(db, BabyRecord, owner, generation, UUID(str(data["from_visit"]))), record_id)
     for identifier in data.get("record_ids", []):
-        from uuid import UUID
-
         if str(identifier) == str(record_id):
             raise HTTPException(422, "A collection cannot contain itself")
         await owned(db, BabyRecord, owner, generation, UUID(str(identifier)))
@@ -268,11 +262,13 @@ async def readable_visit_events(db, rows, access):
     return {identifier for identifier, (kind, link) in links.items() if may_link(kind, roles.get(link))}
 
 
-async def own_visit(db, access, data, stored=None, *, kind):
+async def own_visit(db, access, data, stored=None, *, kind, child_id=None, edited=False):
     """Her own link to a family visit, checked when it's new or changed against `may_link`. One that no longer holds
-    (she left, or the visit went) is cleared by the next edit rather than refusing it. The refusal isn't the
-    related-space one, so a build from #1027 saves the note again without the link."""
+    (she left, the visit went, or an edit made the entry one that can't keep it) is cleared by the next edit rather
+    than refusing it. The refusal isn't the related-space one, so a build from #1027 saves the note again without it."""
     link = data.get("own_event_id")
+    if edited and link and str(link) == str(stored) and not keeps_own_visit(kind, child_id, data):
+        return {key: value for key, value in data.items() if key != "own_event_id"}
     if not link or not getattr(access, "enabled", False) or may_link(kind, (await visit_roles(db, access, {link})).get(str(link))):
         return data
     if str(link) == str(stored):

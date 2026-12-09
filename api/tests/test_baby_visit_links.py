@@ -316,3 +316,19 @@ async def test_a_split_keeps_whose_visit_it_is_and_only_a_parent_changes_it(baby
     cleared = await c.post(f"{API}/events/{identifier}/split", headers=h, json=body)
     assert cleared.status_code == 200, cleared.text
     assert "for_member" not in await stored(baby_api, later)
+
+
+async def test_relabelling_her_log_so_it_cant_keep_the_link_clears_it(baby_api, family):
+    # An edit that turns her weight into an entry that can't keep a visit link drops the link instead of being refused.
+    baby_api.settings.baby_new_kinds_enabled = True
+    c = baby_api.client
+    personal = await personal_of(baby_api, "owner")
+    mine = records.headers(personal, generation=1)
+    visit = await saved(c, records.headers(family), category="appointment")
+    weight = await saved(c, mine, "custom", label="My weight", value=61, unit="kg", own_event_id=visit)
+    current = (await c.get(f"{API}/records/{weight}", headers=mine)).json()
+    data = {key: value for key, value in current["data"].items() if key != "own_event_id"}
+    edited = await c.patch(f"{API}/records/{weight}", headers=mine,
+                           json={"revision": current["revision"], "data": {**data, "label": "Note"}})
+    assert edited.status_code == 200, edited.text
+    assert "own_event_id" not in await stored(baby_api, weight)

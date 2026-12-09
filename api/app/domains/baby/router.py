@@ -1494,7 +1494,8 @@ async def patch_record(
             valid.child_id = None
     valid.child_id = await personal_child_link(db, access, valid.child_id, row.kind, valid.data.get("attachment_ids", []))
     # Before relations, so a link that no longer holds, kept by PATCH_ADDITIONS, is cleared rather than refused.
-    valid.data = await own_visit(db, access, valid.data, row.data.get("own_event_id"), kind=row.kind)
+    valid.data = await own_visit(db, access, valid.data, row.data.get("own_event_id"), kind=row.kind,
+                                 child_id=valid.child_id, edited=True)
     # The parents' photos a caregiver keeps unseen were checked when a parent saved them, and aren't theirs to open.
     checked = ({**valid.data, "attachment_ids": [value for value in valid.data.get("attachment_ids", [])
                                                  if str(value) in access.own_assets]}
