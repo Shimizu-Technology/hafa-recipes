@@ -36,6 +36,7 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/components/event-fields", () => ({ EventFields: "EventFields" }));
+vi.mock("@/components/visit-sections", () => ({ QuestionVisit: "QuestionVisit" }));
 vi.mock("../lib/stock-share-scope", () => ({ stockShareScope: { allow: () => true } }));
 vi.mock("@/lib/use-share-session", () => ({ useShareSession: vi.fn() }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));

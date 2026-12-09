@@ -334,6 +334,15 @@ describe("from the review of #543: when the queue meets a failure", () => {
       expect(baby.state.outbox).toEqual([]);
       expect(mock.api.save.mock.calls.filter(([value]: any) => !("own_event_id" in value.data)).map(([value]: any) => value.body)).toEqual(["words", "more words"]);
     });
+    it("goes again without her own link for her numbers from a visit too, so a refused one never sticks (D3b review)", async () => {
+      const bp = { ...note, id: "m-bp", record: { ...note.record, id: "bp", kind: "custom" as const, title: "118/76", body: "", data: { label: "Blood pressure", own_event_id: "visit" } } };
+      mock.api = { ...base(), save: vi.fn(async (value: any) => { if ("own_event_id" in value.data) throw new ApiError("Unprocessable", 422); return { ...optimisticRecord(value), revision: 1 }; }) };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [bp] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(baby.state.outbox).toEqual([]);
+      expect(mock.api.save.mock.calls.at(-1)![0]).toMatchObject({ id: "bp", data: { label: "Blood pressure" } });
+      expect("own_event_id" in mock.api.save.mock.calls.at(-1)![0].data).toBe(false);
+    });
     it("keeps her link queued when the retry without it can't reach the API, so it goes once it can", async () => {
       mock.api = { ...base(), save: vi.fn(async (value: any) => { if ("own_event_id" in value.data) throw new ApiError("Unprocessable", 422); throw new ApiError("Offline", 0, true); }) };
       mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [note, later] } as unknown as DeviceState;
@@ -1105,6 +1114,13 @@ describe("a log that leaves its space while this phone holds or asks about its d
     mock.api = { ...mock.api, bootstrap: vi.fn(async () => live), changes: vi.fn(async () => quiet),
       remove: vi.fn(async () => { throw new ApiError("Changed", 409); }), record: vi.fn(async () => ({ ...row, revision: 4, data: { type: "both" } })) };
     mock.saved = { ...emptyState(), bootstrap: live, records: [row] } as unknown as DeviceState;
+  });
+  it("reads the parents of a family she's a parent of, so any visit form names them offline later (D3b review)", async () => {
+    mock.api.familyMembers = vi.fn(async () => ({ items: [{ app_user_id: "leon", role: "parent", status: "active", access_version: 1, display_name: "Leon" },
+      { app_user_id: "lola", role: "caregiver", status: "active", access_version: 1, display_name: "Lola" }] }));
+    await mount(); await flush();
+    expect(mock.api.familyMembers).toHaveBeenCalledWith("f");
+    expect(baby.state.familyParents).toEqual({ "f:2": [{ id: "leon", name: "Leon" }] });
   });
   it("leaves a delete still in its Undo window alone when the marker arrives, and sends it as usual", async () => {
     mock.api.remove = vi.fn(async () => {});

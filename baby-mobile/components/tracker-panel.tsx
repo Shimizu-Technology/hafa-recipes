@@ -27,9 +27,9 @@ type PanelProps = Omit<React.ComponentProps<typeof Panel>, "title" | "detail" | 
 /**
  * What a sheet tells the panel in it. `arrived` is false while it slides up, so no field takes focus (and raises the
  * keyboard) under a sheet that's still moving. `typed` hears whether there's anything she'd lose by closing it.
- * Anywhere else the panel has already arrived, and nothing asks.
+ * Anywhere else the panel has already arrived, and nothing asks. `link` goes on what's saved: a visit's, from her Numbers.
  */
-export const InSheet = createContext<{ arrived: boolean; typed?: (some: boolean) => void }>({ arrived: true });
+export const InSheet = createContext<{ arrived: boolean; typed?: (some: boolean) => void; link?: RecordData }>({ arrived: true });
 
 /** Focus on opening, or once the sheet is still, unless she's already tapped into a field by then. */
 function useOpeningFocus(wanted: boolean) {
@@ -138,7 +138,7 @@ function OnThisPhone() {
 
 const Choices = ({ children }: { children: React.ReactNode }) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{children}</View>;
 
-type TrackerPanelProps = { tracker: Tracker; child: Child; now: Date; pastDay?: PastDay; flow: Flow };
+type TrackerPanelProps = { tracker: Tracker; /** Only her own logs go without a baby, as before her baby has a profile. */ child?: Child; now: Date; pastDay?: PastDay; flow: Flow };
 /**
  * One tracker's form, as quick as a diaper: the time defaults to now, nothing goes back anywhere, and it works offline.
  * It opens only in the log sheet (`/log/[tracker]`), whichever page's tile opened it, and that sheet owns Save, Close and
@@ -148,7 +148,7 @@ type TrackerPanelProps = { tracker: Tracker; child: Child; now: Date; pastDay?: 
  * land on the other baby. A log about her isn't either baby's, so it carries on.
  */
 export function TrackerPanel(props: TrackerPanelProps) {
-  const owner = props.tracker.about === "her" ? "her" : props.child.id, was = useRef(owner);
+  const owner = props.tracker.about === "her" ? "her" : props.child?.id, was = useRef(owner);
   useEffect(() => {
     if (was.current !== owner) { was.current = owner; props.flow.change(null); }
   }, [owner]);
@@ -156,14 +156,14 @@ export function TrackerPanel(props: TrackerPanelProps) {
 }
 
 function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
-  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, id = tracker.id,
+  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, id = tracker.id, { link } = useContext(InSheet),
     // What she logs about herself has no baby on it, and stays with her.
-    childId = tracker.about === "her" ? null : child.id,
+    childId = tracker.about === "her" ? null : child?.id ?? null,
     // Only this kind, so another kind's logs can't push a dose out of reach, and it keeps looking while the panel is open.
-    care = useTodayCare({ kinds: [tracker.kind], poll: true, child: child.id }), rows = care.all,
+    care = useTodayCare({ kinds: [tracker.kind], poll: true, child: child?.id ?? null }), rows = care.all,
     behind = !!care.error || !!care.stale || b.online === false,
     // A dose on the wrong baby would make both babies' Last wrong, so with two she can see which this is.
-    baby = tracker.about === "baby" && b.state.bootstrap!.children.length > 1 ? babyLabel(child, b.state.bootstrap) : "",
+    baby = tracker.about === "baby" && child && b.state.bootstrap!.children.length > 1 ? babyLabel(child, b.state.bootstrap) : "",
     who = baby ? `For ${baby}` : undefined,
     panelProps = { at: flow.at, now, day: pastDay, timeZone, needTime: flow.needTime, onTime: (iso: string | null) => flow.change(notAhead(iso)) },
     // Kept whole, so a narrow chip can't leave "3" on one line and "h ago" on the next.
@@ -171,7 +171,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
   function log(data: RecordData, title: string, label: string, body = "") {
     const time = flow.when();
     if (!time) return;
-    const record = { ...careWrite(tracker.kind, childId, data, time), title, body },
+    const record = { ...careWrite(tracker.kind, childId, { ...data, ...link }, time), title, body },
       reading = data as { value?: unknown; unit?: unknown },
       temperature = id === "temperature" && childId ? { childId, value: reading.value, unit: reading.unit } : undefined;
     return flow.save(baby ? `${label}, for ${baby}` : label, () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at, ...(body ? {} : { follow: "note" as const }), ...(temperature ? { temperature } : {}) });
@@ -202,7 +202,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
     {(id === "medicine" || id === "vitamins") && <Copy kind="small" tone="muted">Past entries are records, not instructions. Check the current medicine and dose with your doctor or pharmacist.</Copy>}
     {id === "pumping" ? <PumpPanel start={pumpStart(rows, childId, lastAmountUnit(pendingRecords(b.state)))} detail={who} panelProps={panelProps} onSave={(side, amount) =>
       void log({ side, amount: amount.amount, unit: amount.unit }, "Pumping", `Pumping, ${sideWords[side]}, ${amount.amount} ${amount.unit === "oz" ? "oz" : "mL"}`)} />
-    : id === "note" ? <NotePanel detail={who} where={noteWhere(child, b.state.bootstrap)} panelProps={panelProps} onSave={(text) => void log({ label: noteLabel }, noteLabel, noteLabel, text)} />
+    : id === "note" ? <NotePanel detail={who} where={child ? noteWhere(child, b.state.bootstrap) : ""} panelProps={panelProps} onSave={(text) => void log({ label: noteLabel }, noteLabel, noteLabel, text)} />
     : id === "feeling" ? <Panel title={tracker.label} {...panelProps}>
       <WhereItGoes>{feelingWhere}</WhereItGoes>
       <Choices>{feelingWords.map((word) => <Option key={word} height={64} wraps label={word} onPress={() => void log(dataFrom(id, { ...start, name: word }), word, word)} />)}</Choices>

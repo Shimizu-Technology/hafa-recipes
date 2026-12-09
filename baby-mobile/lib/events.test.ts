@@ -444,3 +444,10 @@ describe("her own category on a repeating event", () => {
     expect(eventWrite({ ...draft, title: "x", data: { ...draft.data, category_label: "   " } }).data.category_label).toBeNull();
   });
 });
+
+it("clears whose visit an event was once it stops being a visit, and keeps it on one (D3b review)", () => {
+  const draft = (category: "appointment" | "reminder", extra: RecordData = {}): EditorDraft => ({ ...newEvent("e", null, "2026-12-10", "Pacific/Guam"), title: "Checkup", data: { ...newEvent("e", null, "2026-12-10", "Pacific/Guam").data, category, for_member: "kami", ...extra } });
+  expect(eventWrite(draft("appointment")).data.for_member).toBe("kami");
+  expect(eventWrite(draft("reminder")).data.for_member).toBeNull();
+  expect(eventWrite({ ...draft("reminder"), data: { ...draft("reminder").data, for_member: undefined } }).data).not.toHaveProperty("for_member", null);
+});

@@ -15,6 +15,7 @@ vi.mock("@/lib/events", () => import("./events"));
 vi.mock("@/components/ui", () => ({ Copy: "Copy", Notice: "Notice", TopBar: "TopBar", space: {}, useColors: () => ({}) }));
 vi.mock("@/components/visit-measurements", () => ({ VisitMeasurements: "VisitMeasurements" }));
 vi.mock("@/components/visit-shots", () => ({ VisitShots: "VisitShots" }));
+vi.mock("@/components/visit-numbers", () => ({ VisitNumbers: "VisitNumbers" }));
 vi.mock("@/components/visit-sections", () => ({ VisitSaid: "VisitSaid" }));
 import VisitSheet from "../app/visit/[part]";
 
@@ -35,6 +36,16 @@ it("opens each button's form on the date shown, and closes once on Save", async 
   const numbers = all("VisitMeasurements")[0];
   expect(numbers.props).toMatchObject({ visit: { id: "visit", occurred_at: "2026-12-01T00:00:00.000Z" }, at: "2026-12-01T00:00:00Z", adding: true });
   await act(async () => { numbers.props.onSaved(); numbers.props.onSaved(); });
+  expect(m.goBack).toHaveBeenCalledTimes(1);
+});
+it("opens her own numbers on a parent's visit, and the baby's measurements on a baby's", async () => {
+  await open("numbers", "parent", { ...visit, child_id: null });
+  expect(all("VisitMeasurements")).toHaveLength(0);
+  const hers = all("VisitNumbers")[0];
+  expect(hers.props).toMatchObject({ visit: { id: "visit", child_id: null }, adding: true, arrived: false });
+  await act(async () => { m.arrive.forEach((arrived) => arrived()); });
+  expect(all("VisitNumbers")[0].props.arrived).toBe(true);
+  await act(async () => { all("VisitNumbers")[0].props.onSaved(); });
   expect(m.goBack).toHaveBeenCalledTimes(1);
 });
 it("tells Shots when the sheet is still, so the box can take the keyboard then", async () => {

@@ -666,3 +666,42 @@ describe("#988 round 5: a queued save sends the whole list it was made with", ()
     expect((await withUploads({ id: "m", revision: 4, data: { milestone_id: "x", attachment_ids: undefined } }, ["C3"], read)).attachment_ids).toEqual(["P", "C1", "C3"]);
   });
 });
+
+describe("whose visit it is, and the family's parents (D3b review)", () => {
+  const caregiver = { ...family, role: "caregiver" } as const;
+  const visit = { ...record("fam-visit", "f", 2), kind: "event" as const, data: { category: "appointment" as const, location: "Clinic A", for_member: "kami" } };
+  const draft = { ...visit, files: [] };
+  const held = (spaces: Bootstrap["spaces"]): DeviceState => ({ ...phone(spaces), records: [own, visit], drafts: { visit: draft }, heldDrafts: [{ id: "h", draft }],
+    outbox: [mutation("visit", visit)], familyParents: { "f:2": [{ id: "kami", name: "Kami" }, { id: "leon", name: "Leon" }], "gone:1": [] } });
+  it("takes for_member off a parent made a caregiver, everywhere a queued save could send it from", () => {
+    const before = held([personal, family]);
+    const result = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, caregiver] } }, { previous: before });
+    expect(result.records.find((row) => row.id === "fam-visit")!.data).toEqual({ category: "appointment", location: "Clinic A" });
+    expect(result.drafts.visit.data).toEqual({ category: "appointment", location: "Clinic A" });
+    expect(result.heldDrafts?.find((row) => row.id === "h")?.draft.data).toEqual({ category: "appointment", location: "Clinic A" });
+    expect((result.outbox[0] as Extract<Mutation, { type: "save" }>).record.data).toEqual({ category: "appointment", location: "Clinic A" });
+    expect(JSON.stringify(backupState(result))).not.toContain("for_member");
+    // A parent's stay.
+    expect(sanitizeFamilyAccess(before, { previous: before }).outbox[0]).toMatchObject({ record: { data: { for_member: "kami" } } });
+  });
+  it("keeps a family's parents only while she's a parent there, in the generation they were read in", () => {
+    const before = held([personal, family]);
+    expect(sanitizeFamilyAccess(before, { previous: before }).familyParents).toEqual({ "f:2": before.familyParents!["f:2"] });
+    expect(sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, caregiver] } }, { previous: before }).familyParents).toEqual({});
+    expect(sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, { ...family, generation: 3 }] } }, { previous: before }).familyParents).toEqual({});
+    expect(withoutFamily(before, "f", () => "id").familyParents).toEqual({ "gone:1": [] });
+    expect(fencedState(before, { generation: 1, spaces: [personal, { ...family, generation: 9 }] }).familyParents).toEqual({ "gone:1": [] });
+    expect(fencedState(before, { generation: 5, spaces: [personal] }).familyParents).toEqual({});
+    expect(backupState(before)).not.toHaveProperty("familyParents");
+  });
+});
+
+it("takes for_member off a caregiver's copy of any event, as the API hides it from her, not only a medical visit's (D3b review)", () => {
+  const caregiver = { ...family, role: "caregiver" } as const;
+  const party = { ...record("party", "f", 2), kind: "event" as const, data: { category: "celebration" as const, location: "Home", for_member: "kami" } };
+  const before = { ...phone([personal, family]), records: [own, party], drafts: { party: { ...party, files: [] } }, outbox: [mutation("party", party)] };
+  const result = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, caregiver] } }, { previous: before });
+  expect(result.records.find((row) => row.id === "party")!.data).toEqual({ category: "celebration", location: "Home" });
+  expect(result.drafts.party.data).toEqual({ category: "celebration", location: "Home" });
+  expect((result.outbox.find((m) => m.id === "party") as Extract<Mutation, { type: "save" }>).record.data).toEqual({ category: "celebration", location: "Home" });
+});

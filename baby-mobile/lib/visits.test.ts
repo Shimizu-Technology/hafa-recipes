@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { FamilyMember } from "./family";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type EventOccurrence, type RecordData } from "./models";
-import { visitReturn, visitCapture, fitsVisit, heldDrafts, holdDraft, looseQuestions, newQuestion, newVisitNote, nextAppointment, nextVisitDraft, questionWords, visitAfter, visitBaby, visitNotes, visitQuestions, withFittingVisit, withVisitLink, withVisitRows } from "./visits";
+import { visitReturn, visitCapture, fitsVisit, heldDrafts, holdDraft, looseQuestions, newQuestion, newVisitNote, nextAppointment, nextFitting, nextVisitDraft, numbersLink, parentsFrom, questionDefault, readParents, questionFits, questionVisits, questionWords, visitAfter, visitFollowUps, visitMember, visitNumbers, visitPeople, visitBaby, visitNotes, visitQuestions, withFittingVisit, withVisitLink, withVisitRows } from "./visits";
 
 const guam = "Pacific/Guam", isQuestion = (item: BabyRecord) => item.kind === "question";
 const row = (id: string, kind: BabyRecord["kind"], data: RecordData = {}, occurred_at = "2026-11-01T00:00:00Z", body = "") => optimisticRecord({ id, kind, title: id, body, child_id: null, occurred_at, data });
@@ -30,20 +31,33 @@ describe("what belongs to a visit", () => {
     expect(visitNotes(rows, "visit").map((item) => item.id)).toEqual(["said"]);
   });
   it("offers only questions on no visit to link", () => {
-    expect(looseQuestions(rows).map((item) => item.id)).toEqual(["loose"]);
+    expect(looseQuestions(rows, "kami").map((item) => item.id)).toEqual(["loose"]);
   });
-  it("offers a child's visit that child's questions and general ones, and a family visit any", () => {
+  it("offers a child's visit only that child's questions, and a parent's visit only that parent's own", () => {
     const person = (id: string, child: string | null) => ({ ...row(id, "question"), child_id: child }), mixed = [person("noas", "noa"), person("kais", "kai"), person("general", null)];
-    expect(looseQuestions(mixed, { child_id: "noa" }).map((item) => item.id).sort()).toEqual(["general", "noas"]);
-    expect(looseQuestions(mixed, { child_id: null })).toHaveLength(3);
+    expect(looseQuestions(mixed, "kami", { child_id: "noa" }).map((item) => item.id)).toEqual(["noas"]);
+    expect(looseQuestions(mixed, "kami", { child_id: null }).map((item) => item.id)).toEqual(["general"]);
   });
   it("lets go of a visit when the question moves to a baby it doesn't fit", () => {
     const visit = { ...row("visit", "event"), child_id: "noa" }, draft = { ...row("q", "question", { event_id: "visit" }), child_id: "kai", files: [], existing: true };
-    expect(withFittingVisit(draft, [visit]).data.event_id).toBeNull();
-    expect(withFittingVisit({ ...draft, child_id: "noa" }, [visit]).data.event_id).toBe("visit");
-    expect(withFittingVisit({ ...draft, child_id: null }, [visit]).data.event_id).toBe("visit");
-    expect(withFittingVisit(draft, [{ ...visit, child_id: null }]).data.event_id).toBe("visit");
-    expect(withFittingVisit(draft, []).data.event_id).toBe("visit");
+    expect(withFittingVisit(draft, [visit], "kami").data.event_id).toBeNull();
+    expect(withFittingVisit({ ...draft, child_id: "noa" }, [visit], "kami").data.event_id).toBe("visit");
+    expect(withFittingVisit(draft, [], "kami").data.event_id).toBe("visit");
+    // A note keeps the API's looser rule: one about no baby fits any visit.
+    expect(withFittingVisit({ ...draft, kind: "journal" as const, child_id: null }, [visit], "kami").data.event_id).toBe("visit");
+  });
+  it("lets go of another person's visit when a question's person changes, either way (D3b review)", () => {
+    const noas = { ...row("noas", "event"), child_id: "noa" }, kamis = { ...row("kamis", "event", { for_member: "kami" }), created_by: "leon" },
+      asked = (child: string | null, visit: string) => ({ ...row("q", "question", { event_id: visit }), child_id: child, created_by: "kami", files: [] });
+    // Picked the baby's visit, then made it a question for Me: not hers to bring to the baby's checkup.
+    expect(withFittingVisit(asked(null, "noas"), [noas, kamis], "kami").data.event_id).toBeNull();
+    // Picked her own visit, then made it about the baby.
+    expect(withFittingVisit(asked("noa", "kamis"), [noas, kamis], "kami").data.event_id).toBeNull();
+    expect(withFittingVisit(asked(null, "kamis"), [noas, kamis], "kami").data.event_id).toBe("kamis");
+    // Leon's question, asked on Kami's visit page, keeps its link while he edits only its words.
+    const leons = { ...row("q", "question", { event_id: "kamis" }), created_by: "leon" };
+    expect(withFittingVisit({ ...leons, body: "Reworded", files: [], existing: true }, [kamis, leons], "leon").data.event_id).toBe("kamis");
+    expect(withFittingVisit({ ...leons, child_id: "noa", files: [], existing: true }, [kamis, leons], "leon").data.event_id).toBeNull();
   });
   it("reads a question in her whole words", () => {
     expect(questionWords(row("short", "question", {}, undefined, "All of it, however long"))).toBe("All of it, however long");
@@ -104,7 +118,7 @@ describe("the phone's copy", () => {
   });
   it("picks up a link the API took off when its event was deleted", () => {
     const linked = { ...row("q", "question", { event_id: "visit" }), revision: 1 }, cleared = { ...row("q", "question"), revision: 2 };
-    expect(looseQuestions(withVisitRows(state([linked]), isQuestion, [cleared], true).records).map((item) => item.id)).toEqual(["q"]);
+    expect(looseQuestions(withVisitRows(state([linked]), isQuestion, [cleared], true).records, "kami").map((item) => item.id)).toEqual(["q"]);
   });
 });
 describe("reading one visit's records", () => {
@@ -118,7 +132,7 @@ describe("reading one visit's records", () => {
 
 it("does not offer a private question for a family visit even when its baby fits", () => {
   expect(fitsVisit({ child_id: "baby", space_id: "p" }, { child_id: "baby", space_id: "f" })).toBe(false);
-  expect(looseQuestions([{ ...row("q", "question"), space_id: "p" }], { child_id: null, space_id: "f" })).toEqual([]);
+  expect(looseQuestions([{ ...row("q", "question"), space_id: "p" }], "kami", { child_id: null, space_id: "f" })).toEqual([]);
 });
 
 it("refuses caregiver family questions and shared notes inside the capture commit; refuses removed/unknown visits", () => {
@@ -181,4 +195,114 @@ it("does not invent an occurrence for old series-only links or a different visit
   expect(visitReturn("visit")).toEqual({ id: "visit" });
   expect(visitReturn("visit", "other", "2026-11-15T00:00:00Z")).toEqual({ id: "visit" });
   expect(visitReturn("visit", "visit", "bad-date")).toEqual({ id: "visit" });
+});
+
+describe("whose a visit and a question are (D3b)", () => {
+  const visit = (id: string, extra: Partial<BabyRecord> = {}, data: RecordData = {}) => ({ ...row(id, "event", { category: "appointment", ...data }), space_id: "fam", ...extra });
+  const asked = (id: string, by: string | undefined, child: string | null = null) => ({ ...row(id, "question"), space_id: "fam", child_id: child, created_by: by });
+  it("a parent's visit is the parent it names, else whoever booked it, and a baby's is no parent's", () => {
+    expect(visitMember(visit("v", { created_by: "leon" }, { for_member: "kami" }), "leon")).toBe("kami");
+    expect(visitMember(visit("v", { created_by: "kami" }), "leon")).toBe("kami");
+    // Not synced yet: this phone's own.
+    expect(visitMember(visit("v", { created_by: undefined }), "kami")).toBe("kami");
+    expect(visitMember(visit("v", { child_id: "noa", created_by: "kami" }), "kami")).toBeUndefined();
+  });
+  it("a question asked as Me fits only its asker's visit, and a baby's only that baby's", () => {
+    const kamis = visit("kv", { created_by: "leon" }, { for_member: "kami" }), leons = visit("lv", { created_by: "leon" }), noas = visit("nv", { child_id: "noa", created_by: "kami" });
+    expect(questionFits(asked("q", "kami"), kamis, "kami")).toBe(true);
+    // Leon's question never lands on the visit he booked for Kami.
+    expect(questionFits(asked("q", "leon"), kamis, "leon")).toBe(false);
+    expect(questionFits(asked("q", "leon"), leons, "leon")).toBe(true);
+    // Her pregnancy question doesn't show up on the newborn's checkup, nor the baby's on hers.
+    expect(questionFits(asked("q", "kami"), noas, "kami")).toBe(false);
+    expect(questionFits(asked("q", "kami", "noa"), kamis, "kami")).toBe(false);
+    expect(questionFits(asked("q", "kami", "noa"), noas, "kami")).toBe(true);
+    // A private question never fits the family's visit.
+    expect(questionFits({ ...asked("q", "kami"), space_id: "me" }, kamis, "kami")).toBe(false);
+  });
+  it("Add → Question offers the asker's own visits and the babies', never the other parent's, and starts on the asker's", () => {
+    const rows = [visit("kv", { created_by: "leon" }, { for_member: "kami" }), visit("lv", { created_by: "leon" }), visit("nv", { child_id: "noa", created_by: "kami" })],
+      items = [{ ...when("nv", "2026-12-12T00:00:00Z"), child_id: "noa" }, when("lv", "2026-12-13T00:00:00Z"), when("kv", "2026-12-14T00:00:00Z"), when("kv", "2026-12-21T00:00:00Z"), when("class", "2026-12-11T00:00:00Z", "other")];
+    const kamis = questionVisits(items, rows, "kami");
+    expect(kamis.map((item) => item.event_id)).toEqual(["nv", "kv"]);
+    expect(questionDefault(kamis)?.event_id).toBe("kv");
+    const leons = questionVisits(items, rows, "leon");
+    expect(leons.map((item) => item.event_id)).toEqual(["nv", "lv"]);
+    expect(questionDefault(leons)?.event_id).toBe("lv");
+    // With no visit of her own, the baby's next one.
+    expect(questionDefault(questionVisits(items.filter((item) => item.event_id !== "kv"), rows, "kami"))?.event_id).toBe("nv");
+  });
+  it("lists her numbers from the visit, by its own link or her link to the family's, and the follow-ups made from it", () => {
+    const rows = [{ ...row("bp", "custom", { label: "Blood pressure", own_event_id: "v" }, "2026-12-02T00:00:00Z") }, row("w", "custom", { label: "My weight", event_id: "v" }, "2026-12-01T00:00:00Z"),
+      row("shot", "custom", { label: "Shot", event_id: "v" }), { ...row("other", "custom", { label: "My weight", event_id: "v" }), child_id: "noa" },
+      row("later", "event", { from_visit: "v" }, "2026-12-20T00:00:00Z"), row("sooner", "event", { from_visit: "v" }, "2026-12-10T00:00:00Z"), row("else", "event", { from_visit: "x" })];
+    expect(visitNumbers(rows, "v").map((item) => item.id)).toEqual(["w", "bp"]);
+    expect(visitFollowUps(rows, "v").map((item) => item.event_id)).toEqual(["sooner", "later"]);
+  });
+  it("links her numbers directly to a visit in her own space, and by her own link to a family's", () => {
+    expect(numbersLink({ id: "v", space_id: "me" }, "me")).toEqual({ event_id: "v" });
+    expect(numbersLink({ id: "v" }, undefined)).toEqual({ event_id: "v" });
+    expect(numbersLink({ id: "v", space_id: "fam" }, "me")).toEqual({ own_event_id: "v" });
+  });
+  it("books the next visit for the same parent", () => {
+    const shown = { ...when("v", "2026-12-01T00:00:00Z"), all_day: false };
+    expect(nextVisitDraft("n", { ...visit("v", { created_by: "leon" }, { for_member: "kami", timezone: guam }) }, shown).data.for_member).toBe("kami");
+    expect(nextVisitDraft("n", { ...visit("v", { created_by: "kami" }, { timezone: guam }) }, shown).data.for_member).toBe("kami");
+    expect(nextVisitDraft("n", { ...visit("v", { child_id: "noa", created_by: "kami" }, { timezone: guam }) }, shown).data).not.toHaveProperty("for_member");
+  });
+  it("names the family's other active parents, and whoever the visit is for already, from the first draw", () => {
+    const members = [{ app_user_id: "kami", role: "parent", status: "active", display_name: "Kami" }, { app_user_id: "leon", role: "parent", status: "active", display_name: " " },
+      { app_user_id: "lola", role: "caregiver", status: "active", display_name: "Lola" }, { app_user_id: "ex", role: "parent", status: "left", display_name: "Ex" }] as const;
+    expect(parentsFrom(members)).toEqual([{ id: "kami", name: "Kami" }, { id: "leon", name: "" }]);
+    expect(visitPeople(parentsFrom(members), "kami", "kami", { leon: "Leon S" })).toEqual([{ id: "leon", name: "Leon S" }]);
+    // Before the family is read, a visit for Leon still shows his chip by the name the bootstrap holds.
+    expect(visitPeople([], "kami", "leon", { leon: "Leon" })).toEqual([{ id: "leon", name: "Leon" }]);
+  });
+  it("shows a follow-up whose first date moved with Just this one where it went, and opens that date (CodeRabbit)", () => {
+    const moved = row("f", "event", { from_visit: "v", timezone: guam, all_day: true, recurrence: { frequency: "weekly", interval: 1 },
+      exceptions: [{ original_start: "2026-12-09T14:00:00Z", overrides: { start: "2026-12-11T14:00:00Z" } }] }, "2026-12-09T14:00:00Z"),
+      other = row("g", "event", { from_visit: "v", timezone: guam, all_day: true }, "2026-12-10T14:00:00Z");
+    const [first, second] = visitFollowUps([moved, other], "v");
+    expect([first.event_id, second.event_id]).toEqual(["g", "f"]);
+    expect(second).toMatchObject({ original_start: expect.stringMatching(/^2026-12-09T14:00:00/), occurrence_start: expect.stringMatching(/^2026-12-1[12]/) });
+  });
+  it("keeps the newest read of a family's parents when an older one answers late (CodeRabbit)", async () => {
+    let state = { ...emptyState(), bootstrap: { spaces: [{ id: "fam", kind: "family", role: "parent", generation: 2, access_version: 1 }] } } as unknown as DeviceState;
+    const answers: ((names: string[]) => void)[] = [],
+      b = { api: { lease: () => 1, assertLease: () => undefined,
+        familyMembers: () => new Promise<{ items: FamilyMember[] }>((done) => { answers.push((names) => done({ items: names.map((id) => ({ app_user_id: id, role: "parent", status: "active", access_version: 1, display_name: id })) })); }) },
+        commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); } };
+    const older = readParents(b, { id: "fam", generation: 2 }), newer = readParents(b, { id: "fam", generation: 2 });
+    // Leon was a parent when the first read began, and removed by the second.
+    answers[1](["kami"]); await newer;
+    answers[0](["kami", "leon"]); await older;
+    expect(state.familyParents).toEqual({ "fam:2": [{ id: "kami", name: "kami" }] });
+  });
+  it("matches no asker who has left to a visit nobody is named on", () => {
+    const visit = { ...row("v", "event"), space_id: "fam", created_by: null }, question = { ...row("q", "question"), space_id: "fam", created_by: null };
+    expect(questionFits(question, visit, "kami")).toBe(false);
+  });
+  it("offers the next visit that fits, not the soonest of anyone's", () => {
+    const rows = [{ ...row("leons", "event"), created_by: "leon" }, { ...row("kamis", "event", { for_member: "kami" }), created_by: "leon" }],
+      items = [when("leons", "2026-12-12T00:00:00Z"), when("unheld", "2026-12-13T00:00:00Z"), when("kamis", "2026-12-14T00:00:00Z")],
+      mine = (visit: BabyRecord) => visitMember(visit, "kami") === "kami";
+    // One this phone doesn't hold yet is read before anything is offered for it.
+    expect(nextFitting(items, rows, new Date("2026-12-10T00:00:00Z"), guam, mine)?.event_id).toBe("unheld");
+    expect(nextFitting(items.filter((item) => item.event_id !== "unheld"), rows, new Date("2026-12-10T00:00:00Z"), guam, mine)?.event_id).toBe("kamis");
+  });
+  it("reads a family's parents for the account and family it was asked for, only while she's still a parent there", async () => {
+    let state = { ...emptyState(), bootstrap: { spaces: [{ id: "fam", kind: "family", role: "parent", generation: 2, access_version: 1 }] } } as unknown as DeviceState, lease = 1;
+    const b = { api: { lease: () => lease, assertLease: (held: never) => { if (held !== lease) throw Error("Your account changed."); },
+      familyMembers: async () => ({ items: [{ app_user_id: "leon", role: "parent" as const, status: "active" as const, access_version: 1, display_name: "Leon" }] }) },
+      commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); } };
+    await readParents(b, { id: "fam", generation: 2 });
+    expect(state.familyParents).toEqual({ "fam:2": [{ id: "leon", name: "Leon" }] });
+    // Demoted while it was read: nothing's kept.
+    state = { ...state, familyParents: undefined, bootstrap: { spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 2, access_version: 2 }] } } as unknown as DeviceState;
+    await readParents(b, { id: "fam", generation: 2 });
+    expect(state.familyParents).toBeUndefined();
+    // Another account by the time it answers.
+    const slow = { ...b, api: { ...b.api, familyMembers: async () => { lease = 2; return { items: [] }; } } };
+    await expect(readParents(slow, { id: "fam", generation: 2 })).rejects.toThrow("Your account changed.");
+  });
 });

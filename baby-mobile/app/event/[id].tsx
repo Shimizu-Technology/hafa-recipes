@@ -10,12 +10,12 @@ import { messageFor, type BabyRecord } from "@/lib/models";
 import { inheritedFiles, mutationRecordIds, replaceRecord } from "@/lib/outbox";
 import { dayKey, recordDay, zonedInstant } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
-import { Button, Card, Copy, Loading, Notice, Row, Screen, useToast } from "@/components/ui";
+import { Button, Card, Copy, Grouped, Loading, Notice, Row, Screen, useToast } from "@/components/ui";
 import { CategoryTile, openEvent } from "@/components/event-row";
 import { EventNotes, VisitLinks, VisitSections } from "@/components/visit-sections";
 import { VisitPapers } from "@/components/visit-papers";
 import { useUpcomingEvents } from "@/lib/use-events";
-import { visitAfter, visitNotes, visitQuestions } from "@/lib/visits";
+import { visitAfter, visitFollowUps, visitMember, visitNotes, visitQuestions } from "@/lib/visits";
 import { familySpaces, generationOf, isCaregiver } from "../../lib/spaces";
 import { askV2Active } from "../../lib/ask-sources";
 import { headerActions } from "../../components/tab-stack";
@@ -44,7 +44,10 @@ export default function EventDetail() {
   const family = familySpaces(b.state.bootstrap)[0], inFamily = !!family && !!row.space_id, justMe = inFamily && row.space_id !== family.id;
   const pregnancy = pregnancyForVisit(row, children, row.space_id ?? b.state.bootstrap!.personal_space_id);
   const medical = !medicalVisit(row.data) || familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role !== "caregiver";
-  const appointment = shown.category === "appointment", booked = appointment ? visitAfter(upcoming.items, shown) : undefined;
+  const appointment = shown.category === "appointment", booked = appointment ? visitAfter(upcoming.items, shown) : undefined,
+    followUps = appointment ? visitFollowUps(b.records, row.id) : [],
+    // Whose visit it is: the parent it names, or whoever booked one from before visits named anyone.
+    whose = visitMember(row, b.owner);
   const edit = (scope?: "one" | "future") => router.push({ pathname: "/edit", params: { kind: "event", id: row.id, ...(scope ? { scope, at: original } : {}) } });
   async function save(record: BabyRecord) {
     // Papers still on their way go along, so ending or skipping a date never drops or retires one (#987).
@@ -120,25 +123,32 @@ export default function EventDetail() {
       <Copy numeric>{when}</Copy>
       {!!shown.location && <Copy>{shown.location}</Copy>}
       {shown.attendees.length > 0 && <Copy>With {shown.attendees.join(", ")}</Copy>}
-      <Copy kind="small" tone="muted">{[child?.name ?? (appointment ? (row.created_by === undefined || row.created_by === b.owner ? "For you" : "For a parent") : inFamily && !justMe ? "Whole family" : "Personal"), repeating && repeatName(row.data.recurrence), inFamily && (justMe ? "Just me" : "Shared with family")].filter(Boolean).join(" · ")}</Copy>
+      <Copy kind="small" tone="muted">{[child?.name ?? (appointment ? (whose === b.owner ? "For you" : `For ${b.state.bootstrap!.people?.[whose ?? ""]?.trim() || "a parent"}`) : inFamily && !justMe ? "Whole family" : "Personal"), repeating && repeatName(row.data.recurrence), inFamily && (justMe ? "Just me" : "Shared with family")].filter(Boolean).join(" · ")}</Copy>
       {medical && appointment && !!estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date)}</Copy>}
       {medical && pregnancyVisit(recordDay(shown.occurrence_start, shown.timezone), pregnancy?.birth_date) && !!row.data.clinician_age && <Copy>Clinic’s stated week: {row.data.clinician_age}</Copy>}
       {medical && !!row.data.doctor && <Copy>Doctor: {row.data.doctor}</Copy>}
-      {medical && (!!row.data.results || !!row.data.result_status) && <Copy>Results ({row.data.result_status ?? "unknown"}){row.data.results ? `: ${row.data.results}` : ""}</Copy>}
-      {medical && !!row.data.follow_up && <Copy>Follow up: {row.data.follow_up}</Copy>}
+      {/* A visit's old Results, Follow up and Note have their own places on the page below (D3b). */}
+      {medical && !appointment && (!!row.data.results || !!row.data.result_status) && <Copy>Results ({row.data.result_status ?? "unknown"}){row.data.results ? `: ${row.data.results}` : ""}</Copy>}
+      {medical && !appointment && !!row.data.follow_up && <Copy>Follow up: {row.data.follow_up}</Copy>}
       {medical && !!row.data.paste_origin && <><Copy kind="small" tone="muted">Original words</Copy><Copy>{row.data.paste_origin.text}</Copy></>}
-      {(!medicalVisit(row.data) || medical) && !!row.body && <Copy>{row.body}</Copy>}
+      {(!medicalVisit(row.data) || medical) && !appointment && !!row.body && <Copy>{row.body}</Copy>}
       {!!b.state.bootstrap!.reminders?.push && !!row.data.reminder_minutes?.length && <Copy kind="small" tone="muted">{`Reminder: ${row.data.reminder_minutes.map((minutes) => reminderName(minutes, shown.all_day)).join(", ")}`}</Copy>}
     </Card>
+    {/* A visit's note from before the form stopped asking for one: read here, and changed from Edit while it has words. */}
+    {medical && appointment && !!row.body.trim() && <View style={{ gap: 4 }}><Copy kind="label">Note</Copy><Copy>{row.body}</Copy></View>}
     {/* The birth record's papers, from the calendar too. A caregiver never sees them (VisitPapers). */}
     {row.data.birth_record === true && <VisitPapers event={row} on="birth" />}
     {medical && (appointment ? <VisitSections visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} /> : familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver" ? <EventNotes event={row} /> : <VisitLinks visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} />)}
     {/* After the visit, last on the page. */}
     {appointment && medical && <View style={{ gap: 10 }}>
       <Copy kind="heading">Next steps</Copy>
+      {!!row.data.follow_up?.trim() && <Card tone="soft" style={{ gap: 4 }}><Copy kind="label">Follow up</Copy><Copy>{row.data.follow_up}</Copy></Card>}
       <Button size="lg" icon="calendar-outline" title="Book next" onPress={() => router.push({ pathname: "/edit", params: { kind: "event", from: row.id, at: original } })} />
       {booked && <Row numericDetail title="Next visit" detail={eventWhen(booked, today, timezone)} icon="calendar-outline" onPress={() => openEvent(booked)} />}
       {holdsSpace(b.state.bootstrap, row.space_id, row.generation) && <Button secondary size="lg" icon="arrow-redo-outline" title="Add a follow-up" onPress={() => void followUp(row).catch((e) => toast(messageFor(e)))} />}
+      {/* Under the button, so a new one adds a row below her finger. */}
+      {followUps.length > 0 && <Grouped>{followUps.map((item) => <Row key={item.event_id} numericDetail title={item.title} detail={eventWhen(item, today, timezone)} icon="arrow-redo-outline"
+        onPress={() => openEvent(item)} />)}</Grouped>}
     </View>}
   </Screen>;
 }

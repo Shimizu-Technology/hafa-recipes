@@ -13,7 +13,8 @@ import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
-import { eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
+import { QuestionVisit } from "@/components/visit-sections";
+import { doctorVisit, eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, quickEvent, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
 import { nextVisitDraft, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
@@ -77,7 +78,7 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
@@ -134,8 +135,9 @@ export default function Edit() {
     });
     return stop;
   }, []);
-  /** A journal entry opened and left as it was is no unfinished draft. */
-  const keeps = (d: EditorDraft) => keepDraft(d, changed.current) && (d.kind !== "journal" || !d.existing || changed.current || restored.current);
+  /** A journal entry opened and left as it was is no unfinished draft. Nor is Add → Visit's, whose name comes filled in. */
+  const keeps = (d: EditorDraft) => keepDraft(d, changed.current) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
+    (slotRef.current !== "new:visit" || changed.current || restored.current);
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -199,6 +201,8 @@ export default function Edit() {
           : entryMode ? { ...fresh(kind, startingAbout(entryMode, b.state.bootstrap!.children, linkedBaby ?? b.state.selectedChild), entryMode === "photo" ? { moment: true } : door.concern ? { concern: true } : {}),
             ...(entryMode === "photo" ? { on_today: true } : {}), ...(door.first ? { first: true } : {}) }
           : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : params.moment ? { moment: true } : {});
+        // Add → Visit is the event form as a doctor's appointment, as its suggestion makes one.
+        if (made && d.kind === "event" && params.category === "appointment") d = { ...d, ...quickEvent(d, doctorVisit) };
         // A first she can't keep here (a baby on the way, or Me) is a moment again, so nothing hidden decides what Save sends.
         if (d.first && !firstHeld(b.state.bootstrap, d)) d = { ...d, first: undefined };
         // Photos of the baby from Today's welcome or the birth record go on the birth day, so they stay with the birth.
@@ -520,7 +524,9 @@ export default function Edit() {
           // Read before the cross-space link is cleared: a draft reopened after switching to Just me still holds the family's.
           visitLink = fitted.kind === "journal" ? fitted.data.event_id ?? fitted.data.own_event_id : undefined,
           // Fenced by the held draft, then placed afresh only if Save changes its kind (a Photo marked as a first).
-          stamped = placedAtSave(state, state.drafts[slotRef.current], fitted.kind === "event" ? eventWrite(fitted) : withFittingVisit(fitted, records), timezone),
+          // Fitted to its visit once it's placed, so a new question's visit is checked against the space it goes to.
+          placed = placedAtSave(state, state.drafts[slotRef.current], fitted.kind === "event" ? eventWrite(fitted) : fitted, timezone),
+          stamped = placed && (placed.kind === "event" ? placed : withFittingVisit(placed, records, b.owner)),
           // Kept to herself, a note from a family visit still shows there on her phone.
           // A follow-up placed in another space than its visit's leaves the visit's link behind, as the API asks.
           from = stamped && withVisitLink(withFollowedVisit(stamped, records), records, boot.personal_space_id, visitLink);
@@ -785,7 +791,7 @@ export default function Edit() {
       </Screen>
     );
   if (draft.kind === "event") return (
-    <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : "Add to the calendar"} back
+    <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
       footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
       <EventFields draft={draft} change={change} quick={!params.from} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
@@ -893,6 +899,7 @@ export default function Edit() {
         onChange={(url) => data({ url })} placeholder="https://…" />}
       {writing && notesField}
       {sharing}
+      {draft.kind === "question" && !draft.existing && <QuestionVisit draft={draft} change={change} child={params.child} restored={restored.current} />}
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
       {detailsOnly && showDetails && whoShown}
       {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title)} onChange={(form) => logForm(form, draft.data)} />}
