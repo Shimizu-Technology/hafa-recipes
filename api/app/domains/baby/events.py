@@ -515,7 +515,12 @@ async def split_series(
 
     Sending it again changes nothing and gets the same answer, so a phone can retry for as long as it takes.
     """
-    from app.domains.baby.router import can_create, record_response, revision_matches
+    from app.domains.baby.router import (
+        can_create,
+        check_for_member,
+        record_response,
+        revision_matches,
+    )
 
     only_current_clients(client)
     access.check_generation(generation)
@@ -529,7 +534,22 @@ async def split_series(
     can_create("event", client)
     row = await series_for_edit(db, access, generation, identifier, client)
     event, zone = repeating(row)
-    from app.domains.baby.access import VISIT_PRIVATE_FIELDS, caregiver_visit, medical_visit
+    from app.domains.baby.access import (
+        VISIT_LINKS,
+        VISIT_PRIVATE_FIELDS,
+        caregiver_visit,
+        caregiving,
+        medical_visit,
+    )
+    if caregiving(row, access):
+        # As on an edit: whose visit it is and what it follows up are a parent's to say, whatever the event is.
+        if any(new.data.get(key) is not None for key in VISIT_LINKS):
+            raise HTTPException(403, "Only a parent can say whose visit this is or what it follows up")
+        new.data = {key: value for key, value in new.data.items() if key not in VISIT_LINKS}
+        new.data.update({key: value for key, value in row.data.items() if key in VISIT_LINKS})
+    # A parent's split says the new dates in full: the body has already dropped a null, so an omitted link can't be
+    # told from one she cleared, and keeping the old one would bring back a choice she took away. Older builds send
+    # the series' own data back, links included.
     if caregiver_visit(row, access):
         if new.data.get("category") != row.data.get("category"):
             raise HTTPException(403, "Only a parent can change a visit category")
@@ -559,6 +579,7 @@ async def split_series(
     if new.occurred_at.astimezone(ZoneInfo(new.data["timezone"])).date() <= last:
         raise HTTPException(422, "The new dates can't start before the date being changed")
     await validate_relations(db, access, generation, new.child_id, new.data, record_id=new.id, kind="event")
+    await check_for_member(db, access, new.data, row.data.get("for_member"))
     await check_series_cap(db, access, generation, new.data, record_id=new.id)
     resaved(row, ending_before(event, zone, last))
     await touch(row, access.target)

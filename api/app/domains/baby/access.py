@@ -41,9 +41,14 @@ def shown_condition(model):
                and_(model.kind == "journal", model.data.contains({"moment": True, "caregivers": True})))
 
 
-VISIT_PRIVATE_FIELDS = frozenset({"results", "result_status", "follow_up", "paste_origin", "clinician_age", "due_date_snapshot", "doctor", "provider_default", "provider_default_at"})
+VISIT_PRIVATE_FIELDS = frozenset({"results", "result_status", "follow_up", "paste_origin", "clinician_age", "due_date_snapshot", "doctor", "provider_default", "provider_default_at", "for_member", "from_visit"})
 
-VISIT_SIGNAL_FIELDS = ("results", "result_status", "follow_up", "clinician_age", "due_date_snapshot", "provider_default_at")
+# A follow-up is a reminder, not an appointment, so the visit it came from marks it as one.
+VISIT_SIGNAL_FIELDS = ("results", "result_status", "follow_up", "clinician_age", "due_date_snapshot", "provider_default_at", "from_visit")
+# Links a caregiver never reads on any row: which visit a number or shot was taken at, and whose visit it is. Only a
+# parent sets them.
+CAREGIVER_HIDDEN_LINKS = frozenset({"event_id", "for_member"})
+VISIT_LINKS = ("for_member", "from_visit")
 
 
 def medical_visit(data):
@@ -64,9 +69,16 @@ def caregiver_hidden_photos(row, access):
             and not shown_to_caregivers(row) and access.grant(row).role == "caregiver")
 
 
+def caregiving(row, access):
+    return getattr(access, "enabled", False) and access.grant(row, kinds=False).role == "caregiver"
+
+
 def visit_response(row, result, access):
     if caregiver_visit(row, access):
         result = {**result, "body": "", "data": {key: value for key, value in result["data"].items() if key not in VISIT_PRIVATE_FIELDS}}
+    if (isinstance(result.get("data"), dict) and CAREGIVER_HIDDEN_LINKS & result["data"].keys()
+            and getattr(row, "kind", None) and caregiving(row, access)):
+        result = {**result, "data": {key: value for key, value in result["data"].items() if key not in CAREGIVER_HIDDEN_LINKS}}
     if caregiver_hidden_photos(row, access) and isinstance(result.get("data"), dict):
         # A caregiver still sees the photos they added themselves; the parents' stay theirs until shown.
         data = {key: value for key, value in result["data"].items() if key != "attachment_ids"}
@@ -83,8 +95,12 @@ def visit_response(row, result, access):
     return result
 
 
-def visit_for_reader(row, access):
-    if not (caregiver_visit(row, access) or caregiver_hidden_photos(row, access)):
+def visit_for_reader(row, access, visit_links=frozenset()):
+    """The row as Ask reads it. Her own link to a family visit stays only where `readable_visit_events` kept it."""
+    if isinstance(row.data, dict) and "own_event_id" in row.data and row.id not in visit_links:
+        row = SimpleNamespace(**{**row.__dict__, "data": {key: value for key, value in row.data.items() if key != "own_event_id"}})
+    hidden = isinstance(row.data, dict) and CAREGIVER_HIDDEN_LINKS & row.data.keys() and caregiving(row, access)
+    if not (hidden or caregiver_visit(row, access) or caregiver_hidden_photos(row, access)):
         return row
     return SimpleNamespace(**{**row.__dict__, **visit_response(row, {"body": row.body, "data": row.data}, access)})
 
@@ -193,10 +209,14 @@ class BabyAccess:
                     caregiving = True
                 if caregiving:
                     details["record"]["details"] = {key: value for key, value in details["record"]["details"].items() if key != "hospital"}
-            if getattr(row, "kind", None) == "event" or getattr(row, "kind", None) in HIDDEN_PHOTO_KINDS:
-                # The same reader's view as any other answer: a caregiver's visit without its private fields, and a
-                # caregiver's diaper or unshown milestone without its photos.
+            if hasattr(row, "kind"):
+                # The same reader's view as any other answer: a caregiver's visit without its private fields or a
+                # number's visit link, and a caregiver's diaper or unshown milestone without its photos.
                 details["record"] = visit_response(row, details["record"], self)
+                from app.domains.baby.lifecycle import readable_visit_events
+
+                if isinstance(details["record"].get("data"), dict) and "own_event_id" in details["record"]["data"] and row.id not in await readable_visit_events(db, [row], self):
+                    details["record"]["data"] = {key: value for key, value in details["record"]["data"].items() if key != "own_event_id"}
             if getattr(row, "kind", None) == "journal" and row.child_id:
                 from app.domains.baby.models import BabyChild
 

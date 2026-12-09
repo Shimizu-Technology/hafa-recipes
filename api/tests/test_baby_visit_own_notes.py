@@ -118,11 +118,12 @@ async def test_it_stays_hers_and_editable_after_the_visit_is_deleted(baby_api, f
     personal, visit, note = await visit_and_note(baby_api, family)
     gone = await c.delete(f"{API}/records/{visit['id']}?revision=1", headers=records.headers(family))
     assert gone.status_code == 204, gone.text
+    # The link goes inert with the visit (D0): read as absent, and cleared by her next edit.
     edited = await c.patch(f"{API}/records/{note['id']}", headers=records.headers(personal, generation=1), json={"revision": 1, "body": "Still mine"})
     assert edited.status_code == 200, edited.text
-    assert edited.json()["data"]["own_event_id"] == visit["id"]
+    assert edited.json()["body"] == "Still mine" and "own_event_id" not in edited.json()["data"]
     found = await c.get(f"{API}/records?kinds=journal&event_id={visit['id']}", headers=records.headers(personal, generation=1))
-    assert ids(found.json()["items"]) == {note["id"]}
+    assert ids(found.json()["items"]) == set()
 
 
 async def test_only_a_note_keeps_one(baby_api, family):

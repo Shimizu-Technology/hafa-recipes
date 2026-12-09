@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import array
 from app.domains.baby.access import (
     CAREGIVER_KINDS,
     HIDDEN_PHOTO_KINDS,
+    VISIT_LINKS,
     access_for,
     family_enabled,
     family_open_to,
@@ -55,12 +56,15 @@ from app.domains.baby.lifecycle import (
     lock_owner,
     membership_for,
     now,
+    own_visit,
     owned,
     personal_child_link,
     readable_journal_children,
+    readable_visit_events,
     settle_running_feeds,
     source_creation_hashes,
     validate_relations,
+    visit_roles,
 )
 from app.domains.baby.models import (
     BabyAttachment,
@@ -223,10 +227,27 @@ async def check_expecting(db, sent, space_id, user_id, personal_space_id):
         raise HTTPException(422, CHILD_DETAIL_ERRORS["expecting_member"])
 
 
+async def check_for_member(db, access, data, stored=None):
+    """Whose visit it is: an active parent of the visit's family, or the caller in her personal space. Checked only when
+    it's sent or changed, as check_expecting is, so a parent leaving later doesn't make the visit unsavable."""
+    who = data.get("for_member")
+    if who is None or who == stored:
+        return
+    if access.enabled and access.target.space.kind == "family":
+        role = await db.scalar(select(BabySpaceMember.role).where(
+            BabySpaceMember.space_id == access.target.id, BabySpaceMember.app_user_id == who,
+            BabySpaceMember.status == "active"))
+        if role == "parent" and access.target.role == "parent":
+            return
+    elif who == access.actor:
+        return
+    raise HTTPException(422, "Choose a parent in this family")
+
+
 DIAPER_TEXTURE_FIELDS = ("texture", "texture_note")
 
 
-def record_response(row, access=None, child_ids=None):
+def record_response(row, access=None, child_ids=None, visit_links=frozenset()):
     result = {
         key: getattr(row, key)
         for key in (
@@ -250,6 +271,9 @@ def record_response(row, access=None, child_ids=None):
         result["data"] = {key: value for key, value in row.data.items() if key not in DIAPER_TEXTURE_FIELDS}
     if child_ids is not None and row.kind == "journal" and row.child_id not in child_ids:
         result["child_id"] = None
+    if isinstance(result["data"], dict) and "own_event_id" in result["data"] and row.id not in visit_links:
+        # Her own link to a family visit, read only where `readable_visit_events` keeps it.
+        result["data"] = {key: value for key, value in result["data"].items() if key != "own_event_id"}
     from app.domains.baby.access import visit_response
 
     return visit_response(row, result, access)
@@ -257,19 +281,19 @@ def record_response(row, access=None, child_ids=None):
 
 async def record_reply(db, row, access):
     readable = await readable_journal_children(db, [row], access)
-    return record_response(row, access, readable)
+    return record_response(row, access, readable, await readable_visit_events(db, [row], access))
 
 
 # Clients that predate these fields omit them; only an explicit null clears one.
 SOURCE_ADDITIONS = ("relevance", "suggested_category", "just_me", "user_text", "legacy_saved_text")
 PATCH_ADDITIONS = {
-    "event": ("medical_visit", "just_me", "provider_default_at", "provider_default", "paste_origin", "clinician_age", "doctor", "due_date_snapshot", "results", "result_status", "follow_up"),
+    "event": ("medical_visit", "just_me", "provider_default_at", "provider_default", "paste_origin", "clinician_age", "doctor", "due_date_snapshot", "results", "result_status", "follow_up", "for_member", "from_visit"),
     "diaper": ("color", *DIAPER_TEXTURE_FIELDS, "attachment_ids"),
     "journal": ("event_id", "own_event_id", "just_me", "paste_origin", "concern", "moment", "caregivers", "birth_step"),
     "collection": ("just_me",),
     "question": ("event_id",),
     "growth": ("event_id",),
-    "custom": ("event_id",),
+    "custom": ("event_id", "own_event_id"),
     "milestone": ("caregivers",),
 }
 
@@ -333,19 +357,21 @@ def visible_to(row, client):
     return row
 
 
-async def let_go_of_visit(db, access, event, generation, *also):
-    """A question or note about a visit stays; only its link to the event goes."""
+async def let_go_of_visit(db, access, event, generation, *also, keys=("event_id",)):
+    """A question or note about a visit stays, and so does a follow-up; only its link to the event goes."""
     for linked in await db.scalars(
         select(BabyRecord).where(
             (BabyRecord.space_id == event.space_id) if access.enabled else (
                 (BabyRecord.app_user_id == event.app_user_id) & (BabyRecord.generation == generation)
             ),
             BabyRecord.deleted_at.is_(None),
-            BabyRecord.data["event_id"].as_string() == str(event.id),
+            or_(*(BabyRecord.data[key].as_string() == str(event.id) for key in keys)),
             *also,
         )
     ):
-        linked.data = {key: value for key, value in linked.data.items() if key != "event_id"}
+        data = {key: value for key, value in linked.data.items() if key not in keys or value != str(event.id)}
+        # A follow-up stays a medical visit without the visit it came from, as a category edit can't declassify one.
+        linked.data = {**data, "medical_visit": True} if "from_visit" in linked.data.keys() - data.keys() else data
         linked.revision, linked.updated_at = linked.revision + 1, now()
         await touch(linked, access.grant(linked, kinds=False) if access.enabled else None)
 
@@ -979,8 +1005,9 @@ async def record_list(
     )
     rows = list(rows)
     readable = await readable_journal_children(db, rows, owner)
+    links = await readable_visit_events(db, rows, owner)
     return {
-        "items": [record_response(row, owner, readable) for row in rows],
+        "items": [record_response(row, owner, readable, links) for row in rows],
         "total": total,
         "has_more": offset + limit < total,
         **(extra or {}),
@@ -1070,9 +1097,18 @@ async def records(
     if files:
         conditions.extend(with_files(access))
     if event_id is not None:
-        # And her own private notes from it, which only she can read.
-        conditions.append(or_(BabyRecord.data["event_id"].as_string() == str(event_id),
-                              BabyRecord.data["own_event_id"].as_string() == str(event_id)))
+        # What's on it in the spaces she's a parent of: a caregiver never reads a row's visit link, so no list of
+        # them by visit either.
+        helping = [grant.id for grant in access.spaces if grant.role == "caregiver"] if access.enabled else []
+        linked = and_(BabyRecord.data["event_id"].as_string() == str(event_id),
+                      *((BabyRecord.space_id.not_in(helping),) if helping else ()))
+        # And her own private notes and logs from it, which only she reads: her notes while she's in its family, her
+        # logs while she's a parent there (`may_link`).
+        role = (await visit_roles(db, access, {event_id})).get(str(event_id))
+        own_kinds = ["journal", "custom"] if role == "parent" else ["journal"] if role == "caregiver" else []
+        own = and_(BabyRecord.data["own_event_id"].as_string() == str(event_id), BabyRecord.kind.in_(own_kinds),
+                   BabyRecord.space_id == access.personal_space_id, BabyRecord.app_user_id == access.actor)
+        conditions.append(or_(linked, *((own,) if own_kinds else ())))
     if stage is not None:
         conditions.append(stage_filter(stage))
     if timing == "now" and within_weeks is not None:
@@ -1287,6 +1323,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
         raise HTTPException(403, "A caregiver can add only their own photos")
     if caregiving and body.data.get("caregivers"):
         raise HTTPException(403, "Only a parent can choose what caregivers see")
+    if caregiving and body.kind == "event" and any(body.data.get(key) is not None for key in VISIT_LINKS):
+        raise HTTPException(403, "Only a parent can say whose visit this is or what it follows up")
     if caregiving and body.kind == "event" and body.data.get("birth_record"):
         raise HTTPException(403, "Only a parent can add the birth record")
     if body.kind == "event" and body.data.get("birth_record") and body.data.get("recurrence"):
@@ -1319,6 +1357,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     access.check_generation(generation)
     child_id = await personal_child_link(db, access, body.child_id, body.kind, body.data.get("attachment_ids", []))
     await validate_relations(db, access, generation, child_id, body.data, record_id=body.id, kind=body.kind)
+    await check_for_member(db, access, body.data)
+    body.data = await own_visit(db, access, body.data, kind=body.kind)
     if body.kind == "event":
         await check_series_cap(db, access, generation, body.data, record_id=body.id)
     # This request is the original save, before space rewrites or later reading.
@@ -1398,10 +1438,17 @@ async def patch_record(
         VISIT_PRIVATE_FIELDS,
         caregiver_hidden_photos,
         caregiver_visit,
+        caregiving,
     )
 
     if row.kind in ("event", "journal") and isinstance(body.data, dict) and "paste_origin" in body.data and body.data["paste_origin"] != row.data.get("paste_origin") and row.app_user_id != access.actor:
         raise HTTPException(403, "Only the person who added the original words can remove or change them")
+    if row.kind == "event" and caregiving(row, access) and isinstance(values["data"], dict):
+        # Whose visit it is and what it follows up are a parent's to say: a caregiver's edit neither sets nor clears them.
+        if isinstance(body.data, dict) and any(body.data.get(key) is not None for key in VISIT_LINKS):
+            raise HTTPException(403, "Only a parent can say whose visit this is or what it follows up")
+        values["data"] = {key: value for key, value in values["data"].items() if key not in VISIT_LINKS}
+        values["data"].update({key: value for key, value in row.data.items() if key in VISIT_LINKS})
     if caregiver_visit(row, access):
         if values["data"].get("category") != row.data.get("category"):
             raise HTTPException(403, "Only a parent can change a visit category")
@@ -1446,12 +1493,17 @@ async def patch_record(
         if row.child_id not in await readable_journal_children(db, [row], access):
             valid.child_id = None
     valid.child_id = await personal_child_link(db, access, valid.child_id, row.kind, valid.data.get("attachment_ids", []))
+    # Before relations, so a link that no longer holds, kept by PATCH_ADDITIONS, is cleared rather than refused.
+    valid.data = await own_visit(db, access, valid.data, row.data.get("own_event_id"), kind=row.kind,
+                                 child_id=valid.child_id, edited=True)
     # The parents' photos a caregiver keeps unseen were checked when a parent saved them, and aren't theirs to open.
     checked = ({**valid.data, "attachment_ids": [value for value in valid.data.get("attachment_ids", [])
                                                  if str(value) in access.own_assets]}
                if caregiver_hidden_photos(row, access) else valid.data)
     await validate_relations(db, access, generation, valid.child_id, checked,
                              record_id=row.id, kind=row.kind)
+    if row.kind == "event":
+        await check_for_member(db, access, valid.data, row.data.get("for_member"))
     if row.kind == "event":
         await check_series_cap(db, access, generation, valid.data, record_id=row.id)
     removed_attachments = set(row.data.get("attachment_ids", [])) - set(
@@ -1646,7 +1698,7 @@ async def delete_record(
     if row.kind == "event" and row.data.get("birth_record") and access.enabled and access.grant(row).role == "caregiver":
         raise HTTPException(403, "Only a parent can remove the birth record")
     if row.kind == "event":
-        await let_go_of_visit(db, access, row, generation)
+        await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
     removed_attachments = row.data.get("attachment_ids", [])
     child_id = row.child_id
     row.deleted_at, row.title, row.body, row.data, row.child_id = now(), "", "", {}, None
@@ -1683,6 +1735,7 @@ async def export(user: User, db: Database, client: Client = None):
                if row.deleted_at is None and not (legacy_client(client) and row.kind not in V1_KINDS)]
     family = await contacts_for(db, member)
     readable = await readable_journal_children(db, records, access)
+    links = await readable_visit_events(db, records, access)
     return {
         "format": "hafa-baby-v1",
         "exported_at": now(),
@@ -1692,7 +1745,7 @@ async def export(user: User, db: Database, client: Client = None):
         # The family's while she's one of its parents (contacts_for), whatever the build: an older one's save goes there too.
         **({"family_contacts": family.contacts} if family.space_id and any(g.id == family.space_id for g in access.member_spaces) else {}),
         "children": [child_response(row, access) for row in await rows(BabyChild) if row.deleted_at is None],
-        "records": [record_response(row, access, readable) for row in records],
+        "records": [record_response(row, access, readable, links) for row in records],
         "attachments": [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"],
         "conversations": [conversation_response(row) for row in await rows(BabyConversation)],
         "messages": [message_response(row, legacy=legacy_client(client)) for row in await rows(BabyMessage)],

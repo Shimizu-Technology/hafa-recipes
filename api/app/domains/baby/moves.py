@@ -144,6 +144,10 @@ async def clean_links(db, access, row, source, batch_ids):
             data.pop("suggested_category", None)
         if data.get("event_id") == str(row.id):
             data.pop("event_id", None)
+        if data.get("from_visit") == str(row.id):
+            # Still a medical visit without it, as on any other way a follow-up loses its visit.
+            data.pop("from_visit")
+            data["medical_visit"] = True
         if data != related.data:
             related.data, related.revision, related.updated_at = data, related.revision + 1, now()
             await touch(related, source)
@@ -211,12 +215,14 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
                 BabyRecord.id.in_([UUID(value) for value in data[key]]),
                 BabyRecord.space_id == destination.id, BabyRecord.deleted_at.is_(None)))) | set(batch_ids)
             data[key] = [value for value in data[key] if UUID(value) in readable]
-    for key, identifier in (("event_id", data.get("event_id")),
+    for key, identifier in (("event_id", data.get("event_id")), ("from_visit", data.get("from_visit")),
                             ("suggested_category", (data.get("suggested_category") or {}).get("collection_id"))):
         if identifier and UUID(identifier) not in batch_ids:
             related = await db.get(BabyRecord, UUID(identifier))
             if related is None or related.space_id != destination.id or related.deleted_at is not None:
                 data.pop(key, None)
+                if key == "from_visit":
+                    data["medical_visit"] = True
     await clean_links(db, access, row, source, batch_ids)
     replacements = {key: value for key, value in file_map.items() if key in attachment_ids}
     for asset in sorted(assets, key=lambda item: item.id):
@@ -307,6 +313,15 @@ async def create_family(db, access):
         if row not in moving and row.kind != "journal" and row.child_id in moved_children:
             # Just me posts stay private; only journals retain a family child link.
             row.child_id, row.revision, row.updated_at = None, row.revision + 1, now()
+            await touch(row, personal)
+    visits = {str(row.id) for row in moving if row.kind == "event"}
+    for row in rows:
+        if (row not in moving and (row.kind == "journal" or her_log(row)) and row.app_user_id == access.actor
+                and row.data.get("event_id") in visits):
+            # Her notes and her own logs stay hers while her visit goes to the family she's now a parent of: the
+            # link becomes her own, as one made after it would be, rather than going as any other crossing link does.
+            data = {key: value for key, value in row.data.items() if key != "event_id"}
+            row.data, row.revision, row.updated_at = {**data, "own_event_id": row.data["event_id"]}, row.revision + 1, now()
             await touch(row, personal)
     ids = frozenset(row.id for row in moving)
     file_map = {}

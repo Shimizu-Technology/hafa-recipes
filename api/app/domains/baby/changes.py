@@ -11,7 +11,7 @@ from app.domains.baby.attachments import attachment_visibility, metadata
 from app.domains.baby.chat import conversation_response, conversation_scope, message_response
 from app.domains.baby.dependencies import Database, User
 from app.domains.baby.imports import import_response
-from app.domains.baby.lifecycle import readable_journal_children
+from app.domains.baby.lifecycle import readable_journal_children, readable_visit_events
 from app.domains.baby.models import (
     BabyAttachment,
     BabyChild,
@@ -92,7 +92,9 @@ async def changes(db: Database, access: ChangesAccess,
         candidates.extend((row.seq, "removed", row) for row in tombstones)
         candidates.sort(key=lambda item: item[0])
         selected = candidates[:limit]
-        journal_children = await readable_journal_children(db, [row for _, entity, row in selected if entity == "record"], access)
+        records = [row for _, entity, row in selected if entity == "record"]
+        journal_children = await readable_journal_children(db, records, access)
+        visit_links = await readable_visit_events(db, records, access)
         child_ids = {row.child_id for _, entity, row in selected if entity == "conversation" and row.child_id}
         readable_children = set(await db.scalars(select(BabyChild.id).where(BabyChild.id.in_(child_ids),
             access.condition(BabyChild), BabyChild.deleted_at.is_(None)))) if child_ids else set()
@@ -103,7 +105,7 @@ async def changes(db: Database, access: ChangesAccess,
             if removed:
                 payload = {"id": str(row.record_id if entity == "removed" else row.id), "removed": True}
             elif entity == "record":
-                payload = record_response(row, access, journal_children)
+                payload = record_response(row, access, journal_children, visit_links)
             elif entity == "child":
                 payload = child_response(row, access)
             elif entity == "attachment":

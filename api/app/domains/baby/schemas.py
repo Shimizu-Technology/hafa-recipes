@@ -672,7 +672,7 @@ class JournalData(DomainModel):
     # A question for a visit, or a note after it. Checked against the owner's events on save.
     event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     # A note she kept to herself from a family visit: the visit it was written on, so her own phone still shows it there.
-    # Only her personal space holds one, and nothing on the server follows it.
+    # Only her personal space holds one, and it's read only while she's an active member (parent or caregiver) of that visit's family.
     own_event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     # A step of the birth day, timed as it happens ("Left for the hospital"). The title says it; "other" is her own.
     birth_step: Literal["left_home", "checked_in", "labor", "other"] | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -826,6 +826,11 @@ class EventData(DomainModel):
     results: str | None = Field(default=None, max_length=10000, exclude_if=lambda value: value is None)
     result_status: Literal["unknown", "pending", "received"] | None = Field(default=None, exclude_if=lambda value: value is None)
     follow_up: str | None = Field(default=None, max_length=2000, exclude_if=lambda value: value is None)
+    # Whose visit this is when it's for a parent, not a baby: their application user id. Checked only when it's sent or
+    # changed, so a parent leaving later doesn't make the visit unsavable.
+    for_member: str | None = Field(default=None, min_length=1, max_length=64, exclude_if=lambda value: value is None)
+    # The visit a follow-up came from, in the same space. Let go of when that visit is deleted or moves away.
+    from_visit: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     end: AwareDatetime | None = None
     all_day: StrictBool = False
     timezone: str = Field(max_length=80)
@@ -1073,6 +1078,8 @@ class CustomData(DomainModel):
     unit: str | None = Field(default=None, max_length=20)
     # A shot given at a checkup. Checked against the owner's events on save, as a visit's measurements are (#987).
     event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Her own log (her weight, BP) taken at a family visit: the visit, kept in her personal space as a note's is.
+    own_event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 DATA_MODELS = {

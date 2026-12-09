@@ -3,6 +3,7 @@
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select, text
@@ -19,7 +20,7 @@ from app.domains.baby.models import (
     BabyPushDevice,
     BabyRecord,
 )
-from app.domains.baby.stats import care_query
+from app.domains.baby.stats import HER_LOG_LABELS, care_query
 from app.models.identity import AppUser
 
 
@@ -114,6 +115,11 @@ async def owned(db, model, owner, generation, identifier):
     return row
 
 
+def check_follow_up(event, record_id):
+    if event.kind != "event" or str(event.id) == str(record_id):
+        raise HTTPException(422, "Choose the visit this follows up")
+
+
 def check_visit_link(event, child_id):
     """A question or note about one baby can't sit on another's visit. General ones fit any, and any fits a family one."""
     if event.kind != "event":
@@ -122,26 +128,27 @@ def check_visit_link(event, child_id):
         raise HTTPException(422, "Choose a visit for the same baby")
 
 
+def keeps_own_visit(kind, child_id, data):
+    """Only a note, or one of her own logs (her weight, her BP), keeps her own link to a family visit."""
+    return kind in (None, "journal") or (kind == "custom" and child_id is None and data.get("label") in HER_LOG_LABELS)
+
+
 async def validate_relations(db, owner, generation, child_id, data, *, record_id=None, kind=None):
     if getattr(owner, "enabled", False):
         return await space_relations(db, owner, child_id, data, record_id=record_id, kind=kind)
-    if data.get("own_event_id") and kind is not None and kind != "journal":
+    if data.get("own_event_id") and not keeps_own_visit(kind, child_id, data):
         raise HTTPException(422, "Only a private note keeps its own visit")
     if child_id:
         await owned(db, BabyChild, owner, generation, child_id)
     for identifier in data.get("attachment_ids", []):
-        from uuid import UUID
-
         row = await owned(db, BabyAttachment, owner, generation, UUID(str(identifier)))
         if row.state != "ready":
             raise HTTPException(409, "Attachment is not ready")
     if data.get("event_id"):
-        from uuid import UUID
-
         check_visit_link(await owned(db, BabyRecord, owner, generation, UUID(str(data["event_id"]))), child_id)
+    if data.get("from_visit"):
+        check_follow_up(await owned(db, BabyRecord, owner, generation, UUID(str(data["from_visit"]))), record_id)
     for identifier in data.get("record_ids", []):
-        from uuid import UUID
-
         if str(identifier) == str(record_id):
             raise HTTPException(422, "A collection cannot contain itself")
         await owned(db, BabyRecord, owner, generation, UUID(str(identifier)))
@@ -193,8 +200,11 @@ async def space_relations(db, access, child_id, data, *, record_id, kind):
         await same_space(BabyRecord, identifier)
     if data.get("event_id"):
         check_visit_link(await same_space(BabyRecord, data["event_id"]), child_id)
-    if data.get("own_event_id") and (target.space.kind != "personal" or (kind is not None and kind != "journal")):
-        # Her own link to a family visit is for her phone only, so the family never holds one, and only a note has one.
+    if data.get("from_visit"):
+        check_follow_up(await same_space(BabyRecord, data["from_visit"]), record_id)
+    if data.get("own_event_id") and (target.space.kind != "personal" or not keeps_own_visit(kind, child_id, data)):
+        # Her own link to a family visit stays in her personal space, so the family never holds one, and only a note
+        # or her own log has one.
         raise HTTPException(422, "Only a private note keeps its own visit")
     suggestion = data.get("suggested_category") or {}
     if suggestion.get("collection_id"):
@@ -209,6 +219,61 @@ async def readable_journal_children(db, rows, access):
         return ids
     return set(await db.scalars(select(BabyChild.id).where(
         BabyChild.id.in_(ids), access.condition(BabyChild), BabyChild.deleted_at.is_(None))))
+
+
+async def visit_roles(db, access, links):
+    """Of these event ids, the live events in a family she's an active member of, with her role there."""
+    if not getattr(access, "enabled", False):
+        return {}
+    families = {grant.id: (grant.generation, grant.role) for grant in access.member_spaces or access.spaces
+                if grant.space.kind == "family"}
+    identifiers = set()
+    for link in links:
+        try:
+            identifiers.add(UUID(str(link)))
+        except ValueError:
+            continue
+    if not families or not identifiers:
+        return {}
+    return {str(identifier): families[space_id][1] for identifier, space_id, generation in await db.execute(
+        select(BabyRecord.id, BabyRecord.space_id, BabyRecord.generation).where(
+            BabyRecord.id.in_(identifiers), BabyRecord.kind == "event", BabyRecord.deleted_at.is_(None)))
+        if space_id in families and families[space_id][0] == generation}
+
+
+def may_link(kind, role):
+    """Her own note may keep an event of a family she helps in, which she already reads (#1027). Her own logs, her
+    numbers from a visit, only an active parent's."""
+    return role == "parent" or (role == "caregiver" and kind == "journal")
+
+
+async def readable_visit_events(db, rows, access):
+    """The rows whose own link to a family visit this reader still reads: her own, while `may_link` holds for her role
+    there and the visit is still there. Any other link reads as absent, never as an error, and nobody else's read
+    follows it."""
+    if not getattr(access, "enabled", False):
+        return set()
+    links = {row.id: (row.kind, str(row.data["own_event_id"])) for row in rows
+             if isinstance(row.data, dict) and row.data.get("own_event_id")
+             and row.app_user_id == access.actor and row.space_id == access.personal_space_id}
+    if not links:
+        return set()
+    roles = await visit_roles(db, access, {link for _, link in links.values()})
+    return {identifier for identifier, (kind, link) in links.items() if may_link(kind, roles.get(link))}
+
+
+async def own_visit(db, access, data, stored=None, *, kind, child_id=None, edited=False):
+    """Her own link to a family visit, checked when it's new or changed against `may_link`. One that no longer holds
+    (she left, the visit went, or an edit made the entry one that can't keep it) is cleared by the next edit rather
+    than refusing it. The refusal isn't the related-space one, so a build from #1027 saves the note again without it."""
+    link = data.get("own_event_id")
+    if edited and link and str(link) == str(stored) and not keeps_own_visit(kind, child_id, data):
+        return {key: value for key, value in data.items() if key != "own_event_id"}
+    if not link or not getattr(access, "enabled", False) or may_link(kind, (await visit_roles(db, access, {link})).get(str(link))):
+        return data
+    if str(link) == str(stored):
+        return {key: value for key, value in data.items() if key != "own_event_id"}
+    raise HTTPException(422, "Only a parent in this visit's family can keep a note on it")
 
 
 # A phone's clock can run a little ahead. Further ahead is a plan or a typo, not a feed under way.
