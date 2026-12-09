@@ -672,7 +672,7 @@ class JournalData(DomainModel):
     # A question for a visit, or a note after it. Checked against the owner's events on save.
     event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     # A note she kept to herself from a family visit: the visit it was written on, so her own phone still shows it there.
-    # Only her personal space holds one, and it's read only while she's an active parent of that visit's family.
+    # Only her personal space holds one, and it's read only while she's an active member (parent or caregiver) of that visit's family.
     own_event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     # A step of the birth day, timed as it happens ("Left for the hospital"). The title says it; "other" is her own.
     birth_step: Literal["left_home", "checked_in", "labor", "other"] | None = Field(default=None, exclude_if=lambda value: value is None)

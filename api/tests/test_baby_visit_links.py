@@ -308,3 +308,11 @@ async def test_a_split_keeps_whose_visit_it_is_and_only_a_parent_changes_it(baby
     result = await c.post(f"{API}/events/{series}/split", headers=helper, json=body)
     assert result.status_code == 200, result.text
     assert (await stored(baby_api, identifier))["for_member"] == "owner"
+    # A parent's split that leaves it out clears it: a visit made the baby's from here on isn't hers any more.
+    async with baby_api.sessions() as db:
+        revision = (await db.get(BabyRecord, identifier)).revision
+    later, body = split(3)
+    body["revision"] = revision
+    cleared = await c.post(f"{API}/events/{identifier}/split", headers=h, json=body)
+    assert cleared.status_code == 200, cleared.text
+    assert "for_member" not in await stored(baby_api, later)

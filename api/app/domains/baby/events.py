@@ -518,7 +518,6 @@ async def split_series(
     from app.domains.baby.router import (
         can_create,
         check_for_member,
-        kept_additions,
         record_response,
         revision_matches,
     )
@@ -548,9 +547,9 @@ async def split_series(
             raise HTTPException(403, "Only a parent can say whose visit this is or what it follows up")
         new.data = {key: value for key, value in new.data.items() if key not in VISIT_LINKS}
         new.data.update({key: value for key, value in row.data.items() if key in VISIT_LINKS})
-    else:
-        # A build that never knew them sends neither, and the new dates are still that visit's.
-        new.data = kept_additions(row.data, new.data, VISIT_LINKS)
+    # A parent's split says the new dates in full: the body has already dropped a null, so an omitted link can't be
+    # told from one she cleared, and keeping the old one would bring back a choice she took away. Older builds send
+    # the series' own data back, links included.
     if caregiver_visit(row, access):
         if new.data.get("category") != row.data.get("category"):
             raise HTTPException(403, "Only a parent can change a visit category")
