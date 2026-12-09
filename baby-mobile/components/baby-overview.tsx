@@ -1,4 +1,4 @@
-import { Text, View } from "react-native";
+import { Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "../lib/context";
 import { useTodayCare } from "../lib/today-care";
@@ -60,7 +60,11 @@ export const latestPhoto = (items: readonly GalleryItem[]) => items.find((item) 
 const counted = (rows: readonly BabyRecord[], one: string, many: string, today: string, timeZone?: string | null) => rows.length
   ? `${rows.length} ${rows.length === 1 ? one : many} · latest ${rows[0].title.trim() || one}, ${shortDay(recordDay(rows[0].occurred_at, timeZone), today)}` : null;
 
-interface Line { key: string; title: string; detail: string; icon: IconName; open: () => void }
+/**
+ * `lines` is how many the detail always has, so a row is one height from the first draw. A visit's name and its time each
+ * get one. At large text the rows stack and the words wrap instead, since a cut-off line there says nothing.
+ */
+interface Line { key: string; title: string; detail: string; lines?: number; icon: IconName; open: () => void }
 
 /**
  * A baby's page (D7): the newest photo, the next visit, the last growth, shots and firsts so far, and the Birth record,
@@ -69,7 +73,7 @@ interface Line { key: string; title: string; detail: string; icon: IconName; ope
  * sees what they can open already: no Edit details, no Birth record, and only the photos a parent showed them.
  */
 export function BabyOverview({ child }: { child: Child }) {
-  const b = useBaby(), c = useColors(), bootstrap = b.state.bootstrap!, timeZone = bootstrap.profile.timezone, now = new Date(),
+  const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), bootstrap = b.state.bootstrap!, timeZone = bootstrap.profile.timezone, now = new Date(),
     today = profileToday(now, timeZone), todayKey = dayKey(today), parent = canChangeBaby(bootstrap, child),
     born = todayStage(child, today) === "baby", name = child.name.trim() || "your baby",
     { items: gallery } = useGallery(child.id),
@@ -88,7 +92,8 @@ export function BabyOverview({ child }: { child: Child }) {
     open();
   };
   const lines: Line[] = [
-    { key: "visit", title: "Next visit", icon: "medkit-outline", detail: visit ? `${visit.title} · ${eventWhen(visit, todayKey, timeZone)}` : "No visit booked · Add a visit",
+    { key: "visit", title: "Next visit", icon: "medkit-outline", lines: 2,
+      detail: visit ? `${visit.title}\n${eventWhen(visit, todayKey, timeZone)}` : "No visit booked\nAdd a visit",
       open: () => visit ? openEvent(visit) : router.push({ pathname: "/edit", params: { kind: "event", day: todayKey, child: child.id } }) },
     { key: "growth", title: "Last growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitTitle) ?? "Nothing measured yet" : later,
       open: () => router.push({ pathname: "/growth", params: { child: child.id } }) },
@@ -120,7 +125,7 @@ export function BabyOverview({ child }: { child: Child }) {
       </View>}
     </PressTarget>
     <Grouped>
-      {lines.map((line) => <Row key={line.key} title={line.title} detail={line.detail} detailLines={1} numericDetail icon={line.icon} onPress={line.open} />)}
+      {lines.map((line) => <Row key={line.key} title={line.title} detail={line.detail} detailLines={fontScale >= 1.3 ? undefined : line.lines ?? 1} numericDetail icon={line.icon} onPress={line.open} />)}
     </Grouped>
   </Screen>;
 }

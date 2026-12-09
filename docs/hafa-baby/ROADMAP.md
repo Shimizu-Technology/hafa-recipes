@@ -818,7 +818,7 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
 - Simulator on iOS 18.5 and 26.5.
 
 **Built (D7, Dec 9):**
-- `components/baby-overview.tsx` is the page: the newest photo in a fixed 220-point frame, then Next visit, Last growth, Shots, Firsts and, for a parent of a born baby, the Birth record, as one-line rows drawn from the first frame.
+- `components/baby-overview.tsx` is the page: the newest photo in a fixed 220-point frame, then Next visit, Last growth, Shots, Firsts and, for a parent of a born baby, the Birth record, as rows drawn from the first frame. Each row's detail has a fixed number of lines (two for the visit: its name, then when). At 1.3× text and above the rows stack and the words wrap instead, since a cut-off line says nothing there.
 - `app/child.tsx` opens it for a saved baby. The form is Edit details (`edit=1`, titled "Edit details"), a new baby, a stage chosen on Today, and a parent's baby with no date yet, which has only its setup to show (so Add's "Is [name] here yet?" and Tracker's "Add a date" still reach the form).
 - **Where it reads:**
   - the photo from `useGallery`, so a caregiver's comes from what a parent showed them;
@@ -828,7 +828,7 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
 - **Before the birth,** Growth, Shots and Firsts say "Starts once [name] is here".
 - **Links:**
   - Well visits and Milestones show the selected baby, so opening one of them from another baby's page selects that baby first.
-  - Today's age card has "[name]’s page" under its facts.
+  - Today's age card has "[name]’s page" right under its "Week 3" heading, above the facts.
   - Tracker's Day view has the baby's name as a quiet row above Care logs.
   - Settings lists every baby, a caregiver's too.
 

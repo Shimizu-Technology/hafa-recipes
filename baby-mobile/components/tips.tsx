@@ -108,12 +108,13 @@ export function BabyAgeCard({ child, now, tips = [], onOpen }: { child: Child; n
           <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>Milestones</Text>
         </PressTarget>
       </View>
-      <AgeFacts age={age} />
+      {/* Right under the age, so her page is one tap from Today whatever the facts below run to. */}
       {onOpen && <PressTarget accessibilityRole="button" accessibilityLabel={`${child.name.trim() || "Your baby"}’s page`} accessibilityHint="Photos, visits, growth, shots and firsts" onPress={onOpen}
         style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <View style={{ flexShrink: 1 }}><Copy kind="label" tone="accent">{`${child.name.trim() || "Your baby"}’s page`}</Copy></View>
         <Icon name="chevron-forward" size={17} color={c.accentText} />
       </PressTarget>}
+      <AgeFacts age={age} />
       <View style={{ height: 1, backgroundColor: c.border }} />
       <View style={{ gap: 4 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>

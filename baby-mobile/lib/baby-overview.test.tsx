@@ -5,8 +5,8 @@ import type { BabyRecord, Child, EventOccurrence, RecordData } from "./models";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), open: vi.fn(), gallery: [] as unknown[], upcoming: [] as unknown[], care: {} as Record<string, unknown[]>,
-  titles: {} as Record<string, string> }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions: () => ({ fontScale: 1 }) }));
+  titles: {} as Record<string, string>, fontScale: 1 }));
+vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("./context", () => ({ useBaby: () => m.baby }));
 vi.mock("./use-gallery", () => ({ useGallery: () => ({ items: m.gallery }) }));
@@ -52,7 +52,7 @@ function filled() {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ now: new Date("2026-12-09T02:00:00Z"), toFake: ["Date"] });
-  m.gallery = []; m.upcoming = []; m.care = {}; m.titles = {}; m.push.mockReset(); m.open.mockReset();
+  m.gallery = []; m.upcoming = []; m.care = {}; m.titles = {}; m.fontScale = 1; m.push.mockReset(); m.open.mockReset();
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -63,7 +63,7 @@ it("shows a born baby's photo, next visit, last growth, shots, firsts and Birth 
   expect(renderer!.root.findAll((n) => String(n.type) === "SavedThumb").map((n) => n.props.id)).toEqual(["photo-1"]);
   expect(rows().map((row) => [row.title, row.detail])).toEqual([
     // Her own visit on no baby isn't the baby's.
-    ["Next visit", expect.stringMatching(/^2-week checkup · /)],
+    ["Next visit", expect.stringMatching(/^2-week checkup\n/)],
     ["Last growth", "7 lb 4 oz · 1-week checkup, Dec 5"],
     ["Shots", "1 shot · latest Hep B, Dec 1"],
     ["Firsts", "1 first · latest First smile, Dec 7"],
@@ -85,7 +85,7 @@ it("says what's missing on each card rather than leaving one out, and Add a visi
   setup(mia({ details: {} }));
   await mount(mia({ details: {} }));
   expect(renderer!.root.findByProps({ accessibilityHint: "Opens Photos & papers" }).props.accessibilityLabel).toBe("No photos yet");
-  expect(rows().map((row) => row.detail)).toEqual(["No visit booked · Add a visit", "Nothing measured yet", "None recorded yet", "None yet", "Born Dec 1"]);
+  expect(rows().map((row) => row.detail)).toEqual(["No visit booked\nAdd a visit", "Nothing measured yet", "None recorded yet", "None yet", "Born Dec 1"]);
   await act(async () => rows()[0].onPress());
   expect(m.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "event", day: "2026-12-09", child: "mia" } });
 });
@@ -105,7 +105,7 @@ it("before the birth, keeps every card with a line saying when it starts", async
   setup(expecting);
   await mount(expecting);
   expect(rows().map((row) => [row.title, row.detail])).toEqual([
-    ["Next visit", "No visit booked · Add a visit"], ["Last growth", "Starts once Mia is here"], ["Shots", "Starts once Mia is here"], ["Firsts", "Starts once Mia is here"]]);
+    ["Next visit", "No visit booked\nAdd a visit"], ["Last growth", "Starts once Mia is here"], ["Shots", "Starts once Mia is here"], ["Firsts", "Starts once Mia is here"]]);
   expect(renderer!.root.findByType("Screen" as never).props.subtitle).toBeUndefined();
 });
 
@@ -162,6 +162,17 @@ it("draws every card from the start, so what arrives later moves nothing (UI-07)
   const birth = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Row" && n.props.title === "Birth record")[0],
     frame = (node: ReactTestInstance) => String(node.type) === "PressTarget" && node.props.accessibilityHint === "Opens Photos & papers";
   expect([renderer!.root.find(frame).props.style].flat()[0].height).toBe(photoHeight);
+  // Each row keeps its number of detail lines, empty or filled: the visit's name and time get one each.
+  const lines = () => rows().map((row) => [row.detailLines, row.detail.split("\n").length]);
+  const empty = lines();
+  expect(empty).toEqual([[2, 2], [1, 1], [1, 1], [1, 1], [1, 1]]);
   await expectNothingAboveMoves(renderer!, birth, () => { filled(); renderer!.update(<BabyOverview child={mia()} />); }, { fixed: frame });
   expect(renderer!.root.findAll((n) => String(n.type) === "SavedThumb")).toHaveLength(1);
+  expect(lines()).toEqual(empty);
+});
+
+it("lets every line wrap at large text, where the rows stack, rather than cut a visit's time off", async () => {
+  setup(mia()); filled(); m.fontScale = 2;
+  await mount(mia());
+  expect(rows().map((row) => row.detailLines)).toEqual([undefined, undefined, undefined, undefined, undefined]);
 });
