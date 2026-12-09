@@ -399,7 +399,7 @@ it("starts Just me when she's set that in Settings, and Shared is still a tap (#
   await act(async () => { await account.drain(); });
   expect(account.state.outbox.at(-1)).toMatchObject({ space_id: "fam", record: { data: {} } });
 });
-it.each([["shared", "fam", { event_id: "v", own_event_id: null }], ["just_me", "me", { event_id: null, own_event_id: "v" }]] as const)(
+it.each([["shared", "fam", { event_id: "v" }], ["just_me", "me", { event_id: null, own_event_id: "v" }]] as const)(
   "puts a note from a family visit back on it when Shared, and keeps her own link when Just me (%s)", async (choice, space, link) => {
     const visit = entry({ id: "v", kind: "event", title: "Checkup", space_id: "fam", data: { category: "appointment" } }),
       draft = { ...entry({ id: "note", title: "", body: "Feed every 3 hours", revision: undefined }), files: [], ...(choice === "shared"
@@ -414,6 +414,8 @@ it.each([["shared", "fam", { event_id: "v", own_event_id: null }], ["just_me", "
     await act(async () => control("Save journal entry").props.onPress());
     await act(async () => { await account.drain(); });
     expect(account.state.outbox.at(-1)).toMatchObject({ space_id: space, record: { data: link } });
+    // A family copy has no key at all: an API from before it refuses one even as null.
+    expect("own_event_id" in account.state.outbox.at(-1).record.data).toBe(choice === "just_me");
   });
 it("trusts the saved row over a draft kept from before the entry moved", async () => {
   const account = setup([entry({ space_id: "fam" })], { "record:old": { ...entry({ space_id: "me" }), files: [], existing: true } });

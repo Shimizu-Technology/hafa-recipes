@@ -297,6 +297,16 @@ describe("from the review of #543: when the queue meets a failure", () => {
     expect(baby.state.outbox).toEqual([]);
     expect(baby.state.records.map((row) => row.id)).toEqual(["next"]);
   });
+  it("sends a private visit note again without her own visit link when the API refuses the field, and the queue goes on", async () => {
+    const note = { id: "m-note", generation: 1, type: "save" as const, files: [], record: { id: "note", kind: "journal" as const, title: "Note", body: "words", child_id: null, occurred_at: "2026-11-04T02:00:00.000Z",
+      data: { provenance: "clinician_instruction", just_me: true, own_event_id: "visit" } } };
+    const later = { ...note, id: "m-later", record: { ...note.record, body: "more words" } };
+    mock.api = { ...base(), save: vi.fn(async (value: any) => { if ("own_event_id" in value.data) throw new ApiError("Unprocessable", 422); return { ...optimisticRecord(value), revision: 1 }; }) };
+    mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [note, later] } as unknown as DeviceState;
+    await mount(); await flush();
+    expect(baby.state.outbox).toEqual([]);
+    expect(mock.api.save.mock.calls.filter(([value]: any) => !("own_event_id" in value.data)).map(([value]: any) => value.body)).toEqual(["words", "more words"]);
+  });
   it.each(["matching save", "different note", "newer revision"] as const)("checks a diaper retry conflict against the %s", async (scenario) => {
     const diaper = { ...optimisticRecord({
       id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: "baby",

@@ -92,6 +92,7 @@ import {
   heldAsBefore,
   rereadHeld,
   withEndReread,
+  withoutOwnVisit,
 } from "./outbox";
 import { keepTakenOff } from "./visit-papers";
 import { revokeShareSession } from "./share-session-state";
@@ -910,6 +911,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
             continue;
           }
           const status = e instanceof ApiError ? e.status : -1;
+          // Her own visit link is refused by an API from before it, and by a family space. The note goes again without it,
+          // with this record's later saves, rather than stopping the queue.
+          if (status === 422 && next.type === "save" && next.record.kind === "journal" && "own_event_id" in next.record.data) {
+            await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.type === "save" && m.record.id === next.record.id ? { ...m, record: withoutOwnVisit(m.record) } : m)) }));
+            rerun.current = true;
+            continue;
+          }
           // A replayed save whose entry was removed elsewhere. It would refuse every pass, and hold everything behind it. With a file, the upload may be what expired.
           if (status === 410 && next.type === "save" && !next.files.length) {
             await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id), records: s.records.filter((r) => r.id !== next.record.id) }));

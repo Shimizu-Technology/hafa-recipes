@@ -118,7 +118,7 @@ export default function EventDetail() {
       <Copy numeric>{when}</Copy>
       {!!shown.location && <Copy>{shown.location}</Copy>}
       {shown.attendees.length > 0 && <Copy>With {shown.attendees.join(", ")}</Copy>}
-      <Copy kind="small" tone="muted">{[child?.name ?? (appointment ? (!row.created_by || row.created_by === b.owner ? "For you" : "For a parent") : inFamily && !justMe ? "Whole family" : "Personal"), repeating && repeatName(row.data.recurrence), inFamily && (justMe ? "Just me" : "Shared with family")].filter(Boolean).join(" · ")}</Copy>
+      <Copy kind="small" tone="muted">{[child?.name ?? (appointment ? (row.created_by === undefined || row.created_by === b.owner ? "For you" : "For a parent") : inFamily && !justMe ? "Whole family" : "Personal"), repeating && repeatName(row.data.recurrence), inFamily && (justMe ? "Just me" : "Shared with family")].filter(Boolean).join(" · ")}</Copy>
       {medical && appointment && !!estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date)}</Copy>}
       {medical && pregnancyVisit(recordDay(shown.occurrence_start, shown.timezone), pregnancy?.birth_date) && !!row.data.clinician_age && <Copy>Clinic’s stated week: {row.data.clinician_age}</Copy>}
       {medical && !!row.data.doctor && <Copy>Doctor: {row.data.doctor}</Copy>}

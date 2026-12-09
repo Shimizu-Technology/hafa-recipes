@@ -37,7 +37,8 @@ export default function WellVisits() {
     [preview, setPreview] = useState(false), visible = visitsVisible(preview),
     [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState(""),
     // The first-week checkup's date is the one her doctor gives, so she picks it. Until she does, the last day it's due.
-    [firstWeek, setFirstWeek] = useState<string | null>(null);
+    [picked, setPicked] = useState<{ child: string; day: string } | null>(null),
+    firstWeek = picked && picked.child === childId ? picked.day : null;
   const previewing = visible && !wellVisits.approved;
   async function saveShot() {
     if (!childId) return;
@@ -73,7 +74,7 @@ export default function WellVisits() {
   const visitRow = ({ visit, day: visitDay }: { visit: WellVisit; day: string }) => <View key={visit.id} style={{ backgroundColor: c.surface, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
     <Copy kind="label">{visit.title}</Copy>
     <Copy numeric kind="small" tone="muted">{visit.id === "3-5-days" ? "3 to 5 days after birth. Ask your baby’s doctor for the date." : `Around ${dayName(visitDay)}`}</Copy>
-    {visit.id === "3-5-days" && <DateField dateOnly label="Checkup date" value={firstWeek ?? visitDay} onChange={setFirstWeek} />}
+    {visit.id === "3-5-days" && <DateField dateOnly label="Checkup date" value={firstWeek ?? visitDay} onChange={(day) => childId && setPicked({ child: childId, day })} />}
     {visitOnCalendar(pendingRecords(b.state), visit, childId)
       // A button's height either way, so adding one never pulls the visits under it up.
       ? <Button secondary disabled icon="checkmark" title="On your calendar" onPress={() => undefined} />

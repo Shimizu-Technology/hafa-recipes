@@ -631,3 +631,36 @@ describe("#988: an entry moved to her own space", () => {
     expect(toFamily.outbox[0].type === "save" && toFamily.outbox[0].record.data.caregivers).toBe(true);
   });
 });
+
+describe("her own visit link (own_event_id) never reaches a family write or a recovered copy", () => {
+  const own = { own_event_id: "visit", just_me: true, provenance: "clinician_instruction" as const };
+  it("Save privately in Journal makes a copy without it, so an API from before it takes the copy", () => {
+    const note = { ...edit("n", 1), record: write("n", "journal", null, own), error: "Couldn't save" } as Mutation;
+    const kept = keepVisitInPersonal(state({ outbox: [note] }), note, uuid);
+    expect(kept.outbox).toHaveLength(1);
+    expect("own_event_id" in (kept.outbox[0] as any).record.data).toBe(false);
+    expect(keepInPersonal(state({ outbox: [note] }), note, uuid).outbox.every((m: any) => !("own_event_id" in m.record.data))).toBe(true);
+  });
+  it("keeps a held draft privately without it", () => {
+    const draft = { ...write("h", "journal", null, own), files: [], space_id: personal, generation: 2 } as EditorDraft;
+    const kept = keepHeldDraft(state({ heldDrafts: [{ id: "held", slot: "s", draft }] }), "held", uuid);
+    expect(kept.outbox).toHaveLength(1);
+    expect("own_event_id" in (kept.outbox[0] as any).record.data).toBe(false);
+  });
+  it("follows a note moved to the family by the other phone without it", () => {
+    const note = { ...edit("n", 2), record: { ...write("n", "journal", null, own), revision: 2 } } as Mutation;
+    const next = retargeted(state({ outbox: [note], records: [row("n", 2, personal, { kind: "journal", data: own })] }), note,
+      moved({ record: { ...row("n", 3, family, { kind: "journal", data: { provenance: "clinician_instruction" } }) }, revision: 3 }), uuid);
+    expect(next.outbox[0]).toMatchObject({ space_id: family });
+    expect("own_event_id" in (next.outbox[0] as any).record.data).toBe(false);
+    // Moved back to her own space, it keeps it.
+    const back = retargeted(state({ outbox: [{ ...note, space_id: family }] }), { ...note, space_id: family }, moved({ space_id: personal, generation: 2, record: { ...row("n", 3, personal) } }), uuid);
+    expect((back.outbox[0] as any).record.data.own_event_id).toBe("visit");
+  });
+  it("sends a held family draft without it", () => {
+    const draft = { ...write("h", "journal", null, own), files: [], space_id: family, generation: 1 } as EditorDraft;
+    const sent = sendHeldToFamily(state({ heldDrafts: [{ id: "held", slot: "s", draft, uncertain: true }] }), "held");
+    expect(sent.outbox).toHaveLength(1);
+    expect("own_event_id" in (sent.outbox[0] as any).record.data).toBe(false);
+  });
+});

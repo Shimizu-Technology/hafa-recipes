@@ -153,17 +153,21 @@ describe("a note she keeps to herself from a family visit", () => {
     const mine = row("mine", "journal", { own_event_id: "visit", event_id: null, provenance: "clinician_instruction" });
     expect(visitNotes([mine, row("other", "journal", { own_event_id: "elsewhere", provenance: "clinician_instruction" })], "visit").map((item) => item.id)).toEqual(["mine"]);
   });
-  it("follows where Journal's editor puts it: on the visit in its space, her own link in hers, neither anywhere else", () => {
+  it("follows where Journal's editor puts it: on the visit in its space, her own link in hers, never on a family copy", () => {
     const note = (space_id: string, data: RecordData, child_id: string | null = "baby") => ({ kind: "journal" as const, child_id, space_id, data });
-    expect(withVisitLink(note("f", { event_id: null, own_event_id: "visit" }), [event], "p").data).toEqual({ event_id: "visit", own_event_id: null });
+    expect(withVisitLink(note("f", { event_id: null, own_event_id: "visit" }), [event], "p").data).toEqual({ event_id: "visit" });
     expect(withVisitLink(note("p", { event_id: "visit" }), [event], "p").data).toEqual({ event_id: null, own_event_id: "visit" });
     expect(withVisitLink(note("p", { own_event_id: "visit" }), [event], "p").data).toEqual({ event_id: null, own_event_id: "visit" });
-    expect(withVisitLink(note("other", { own_event_id: "visit" }), [event], "p").data).toEqual({ event_id: null, own_event_id: null });
+    expect(withVisitLink(note("other", { own_event_id: "visit" }), [event], "p").data).toEqual({ event_id: null });
     // On another baby it comes off the visit, as a question does.
     expect(withVisitLink(note("p", { own_event_id: "visit" }, "kai"), [event], "p").data).toEqual({ event_id: null, own_event_id: null });
-    // Nothing to follow, or a visit this phone doesn't hold: left as it is.
+    // Nothing to follow, or a visit this phone doesn't hold: left as it is in her space.
     expect(withVisitLink(note("p", { just_me: true }), [event], "p").data).toEqual({ just_me: true });
     expect(withVisitLink(note("p", { own_event_id: "gone" }), [event], "p").data).toEqual({ own_event_id: "gone" });
+  });
+  it("drops her link from a family copy even when the visit was deleted or isn't on this phone", () => {
+    const shared = { kind: "journal" as const, child_id: null, space_id: "f", data: { event_id: null, own_event_id: "gone", provenance: "clinician_instruction" as const } };
+    expect(withVisitLink(shared, [], "p").data).toEqual({ event_id: null, provenance: "clinician_instruction" });
   });
 });
 it("takes a baby's numbers only on a visit for a born baby in its space", () => {

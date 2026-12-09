@@ -174,7 +174,7 @@ export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<
     </View>}
     {notes.length > 0 && <View style={{ gap: 10 }}>
       <Copy kind="heading">What the doctor said</Copy>
-      <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>
+      <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} detail={justMe(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>
     </View>}
     <VisitMeasurements visit={{ ...visit, child_id: visit.child_id ?? null }} at={at} adding={false} />
     {/* On the date shown, which a moved date of a repeating visit changes; `at` stays the one to come back to (#996). */}
@@ -231,13 +231,16 @@ export function RecordVisit({ record }: { record: BabyRecord }) {
 export function EventNotes({ event, visit }: { event: BabyRecord; visit?: boolean }) {
   const b = useBaby(), toast = useToast(), [shared, setShared] = useState(() => startsShared(b.state.bootstrap));
   useVisitRecords(event.id, true);
-  const notes = b.records.filter((row) => onVisit(row, event.id) && row.data.provenance !== "clinician_instruction");
+  const notes = b.records.filter((row) => onVisit(row, event.id) && row.data.provenance !== "clinician_instruction"),
+    // Only a parent in the event's family can share a note there; a caregiver's is always her own (#994, #999).
+    canShare = (state: typeof b.state) => !!state.bootstrap?.spaces?.some((space) => space.id === event.space_id && space.kind === "family" && space.role === "parent");
   async function write() {
     const id = Crypto.randomUUID(), slot = `event-note:${id}`;
     try {
       await b.commit((state) => {
-        const record = visitCapture(state, id, "journal", "", event, shared), space = record.data.just_me ? state.bootstrap!.personal_space_id : event.space_id;
-        return { ...state, drafts: { ...state.drafts, [slot]: { ...record, files: [], shared, ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation } : {}), data: { ...record.data, provenance: "caregiver_observation" as const } } } };
+        const share = canShare(state) && shared,
+          record = visitCapture(state, id, "journal", "", event, share), space = record.data.just_me ? state.bootstrap!.personal_space_id : event.space_id;
+        return { ...state, drafts: { ...state.drafts, [slot]: { ...record, files: [], shared: share, ...(space ? { space_id: space, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation } : {}), data: { ...record.data, provenance: "caregiver_observation" as const } } } };
       });
       router.push({ pathname: "/edit", params: { draft: slot, kind: "journal" } });
     } catch (e) { toast(messageFor(e)); }
@@ -245,7 +248,7 @@ export function EventNotes({ event, visit }: { event: BabyRecord; visit?: boolea
   return <View style={{ gap: 10 }}>
     <Copy kind="heading">{visit ? "Your own notes" : "Notes & handouts"}</Copy>
     <Copy kind="small" tone="muted">{visit ? "Your words and photos in Journal. A note you keep to yourself shows here only to you." : "Your words and photos in Journal. Class material is saved by you, without creating instructions or reminders. A note you keep to yourself shows here only to you."}</Copy>
-    {b.state.bootstrap?.spaces?.some((space) => space.id === event.space_id && space.kind === "family" && space.role === "parent") && <Choice label="Share this new note with the family on this event" selected={shared} onPress={() => setShared(!shared)} />}
+    {canShare(b.state) && <Choice label="Share this new note with the family on this event" selected={shared} onPress={() => setShared(!shared)} />}
     <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} detail={justMe(row)} icon="document-text-outline" onPress={() => openRecord(row, event, event.occurred_at)} />)}
       <Row title="Write a note or add photos" icon="add-outline" onPress={() => void write()} /></Grouped>
   </View>;

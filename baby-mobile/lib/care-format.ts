@@ -160,7 +160,9 @@ export function isCare(kind: Kind) {
 export function defaultChild(kind: Kind, selected: string | null, children: Pick<Child, "id" | "birth_date">[]) {
   if (kind === "event") {
     const born = children.filter((child) => !!child.birth_date);
-    return born.find((child) => child.id === selected)?.id ?? (born.length === 1 ? born[0].id : null);
+    // A selected baby still on the way means her own visit, even with an older one born.
+    if (selected && children.some((child) => child.id === selected)) return born.find((child) => child.id === selected)?.id ?? null;
+    return born.length === 1 ? born[0].id : null;
   }
   if (selected && children.some((child) => child.id === selected)) return selected;
   return isCare(kind) && children.length === 1 ? children[0].id : null;

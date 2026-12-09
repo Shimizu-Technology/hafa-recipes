@@ -8,7 +8,7 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/lib/models";
-import { canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport } from "@/lib/outbox";
+import { canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport, withoutOwnVisit } from "@/lib/outbox";
 import { exportDeviceBackup } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { savedDetails } from "../lib/saved-details";
@@ -27,7 +27,8 @@ export function rebase(row: Mutation, saved: BabyRecord): Mutation {
     const { session_actions, end_at, end_set } = saved.data, { end_set: _, ...data } = row.record.data;
     return { ...retryMutation(row), record: { ...row.record, revision, occurred_at: saved.occurred_at, data: { ...data, session_actions, end_at, ...(end_set ? { end_set } : {}) } } };
   }
-  return { ...retryMutation(row), record: { ...row.record, revision } };
+  // Her own visit link stays only where the saved row keeps one, in her personal space. Moved to the family, it goes.
+  return { ...retryMutation(row), record: { ...(saved.data.own_event_id ? row.record : withoutOwnVisit(row.record)), revision } };
 }
 export default function Sync() {
   // "Everything is caught up" only when no widget tap waits either (null: the queue couldn't be checked).

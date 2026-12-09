@@ -142,6 +142,16 @@ it("adds the first-week checkup on the date her doctor gives, as an appointment 
   expect(button(renderer!.root).props).toMatchObject({ title: "On your calendar", disabled: true });
 });
 
+it("keeps a picked first-week date with its own baby", async () => {
+  await mount();
+  const date = () => renderer!.root.findAll((n) => String(n.type) === "DateField").find((n) => n.props.label === "Checkup date")!;
+  await act(async () => date().props.onChange("2027-01-23"));
+  expect(date().props.value).toBe("2027-01-23");
+  m.child = { id: "twin", name: "Noa", birth_date: "2027-01-20", due_date: null };
+  await act(async () => renderer!.update(<WellVisits />));
+  expect(date().props.value).toBe("2027-01-25");
+});
+
 it("names the visit a shot was given at, beside its day", async () => {
   m.rows = [
     { id: "visit", kind: "event", title: "2 month checkup", body: "", child_id: "kid", occurred_at: "2027-03-01T02:00:00Z", data: { category: "appointment" } },

@@ -336,6 +336,15 @@ export function retryVisitLinks(state: DeviceState, before: DeviceState): Device
   });
   return changed ? { ...state, outbox } : state;
 }
+/**
+ * A record without her own link to a family visit (`own_event_id`). The key goes, not just its value: a family write
+ * never carries one, and an API from before it refuses the key even as null.
+ */
+export function withoutOwnVisit<T extends { data: RecordData }>(record: T): T {
+  if (!("own_event_id" in record.data)) return record;
+  const { own_event_id: _, ...data } = record.data;
+  return { ...record, data };
+}
 /** Only personal-space writes can be recovered as private copies. */
 export function personalRecovery(state: DeviceState, change: Mutation) {
   const personal = (space?: string) => !space || space === state.bootstrap?.personal_space_id;
@@ -410,7 +419,9 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     // An import's files are the moved source's now. An id from the old space is one the new space would refuse.
     if (next.type === "import") return { ...next, files, ...(m.space_id !== moved.space_id ? { attachment_ids: isRow ? (moved.record.data?.attachment_ids ?? []) : [] } : {}) };
     // A personal space has no caregivers: what was shown to the family's isn't sent there (#988).
-    const record = restamp(follow(next.record)), personal = moved.space_id === state.bootstrap?.personal_space_id;
+    const restamped = restamp(follow(next.record)), personal = moved.space_id === state.bootstrap?.personal_space_id,
+      // A family never holds her own visit link: the API refuses one there.
+      record = personal ? restamped : withoutOwnVisit(restamped);
     return { ...next, record: personal && record.data.caregivers ? { ...record, data: { ...record.data, caregivers: false } } : record, files };
   });
   return { ...state, outbox, fileUploads: outbox.some((m) => chain.has(m.id) && (m.type === "save" || m.type === "import") && m.files.length) ? fileUploads : state.fileUploads,
@@ -476,7 +487,8 @@ export const promotedInFamily = (before: Pick<Bootstrap, "spaces"> | undefined, 
 export function keepInPersonal(state: DeviceState, change: Mutation, uuid: () => string): DeviceState {
   const chain = queuedChain(state.outbox, change), last = [...chain].reverse().find((m): m is Extract<Mutation, { type: "save" }> => m.type === "save"), bootstrap = state.bootstrap;
   if (!last || !bootstrap || !personalRecovery(state, change) || chain.some((m) => !personalRecovery(state, m))) return state;
-  const { attachment_ids, event_id: _, record_ids: __, suggested_category: ___, just_me: ____, ...data } = last.record.data,
+  // Her own visit link goes too: the copy is new, and an API from before it would refuse the field.
+  const { attachment_ids, event_id: _, own_event_id: _own, record_ids: __, suggested_category: ___, just_me: ____, ...data } = last.record.data,
     held = new Set(last.files.map((file) => file.uploaded_id ?? state.fileUploads[file.id])),
     missing = (attachment_ids ?? []).filter((id) => !held.has(id)).length,
     fileUploads = { ...state.fileUploads },
@@ -567,7 +579,7 @@ export function sendHeldToFamily(state: DeviceState, id: string): DeviceState {
   if (!held || !canSendHeldToFamily(state, held)) return state;
   const { kind, title, body, child_id, occurred_at, data, revision } = held.draft;
   const save: Mutation = { id: held.id, type: "save", base: { after: [] }, space_id: space, generation: held.draft.generation!,
-    record: { id: held.draft.id, kind, title, body, child_id, occurred_at, data, ...(revision ? { revision } : {}) }, files: held.draft.files };
+    record: withoutOwnVisit({ id: held.draft.id, kind, title, body, child_id, occurred_at, data, ...(revision ? { revision } : {}) }), files: held.draft.files };
   return { ...state, heldDrafts: state.heldDrafts!.filter((one) => one.id !== id), outbox: [...state.outbox, save, ...(held.followups ?? []).map(retryMutation)] };
 }
 export const deviceWorkCount = (state: Pick<DeviceState, "outbox" | "heldDrafts">) => state.outbox.length + (state.heldDrafts?.length ?? 0);

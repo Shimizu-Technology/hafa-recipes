@@ -110,14 +110,17 @@ export function visitCapture(state: DeviceState, id: string, kind: "question" | 
 
 /**
  * Where a journal entry from a visit ends up once its space is settled: on the visit when it's in the visit's space, and
- * kept by her own link when it's in her personal space, so her phone still shows it there. A family copy keeps neither.
+ * kept by her own link when it's in her personal space, so her phone still shows it there. A family copy never carries
+ * her link, even when the visit is gone or this phone doesn't hold it: the API refuses one there.
  */
 export function withVisitLink<T extends Pick<BabyRecord, "kind" | "child_id" | "data"> & { space_id?: string }>(record: T, rows: readonly BabyRecord[], personal?: string): T {
-  const link = record.data.event_id ?? record.data.own_event_id, visit = link ? rows.find((row) => row.id === link && row.kind === "event") : undefined;
-  if (record.kind !== "journal" || !link || !visit || !record.space_id) return record;
-  const fits = !record.child_id || !visit.child_id || record.child_id === visit.child_id,
-    on = fits && record.space_id === visit.space_id, own = fits && !on && record.space_id === personal;
-  return { ...record, data: { ...record.data, event_id: on ? link : null, ...(own ? { own_event_id: link } : record.data.own_event_id ? { own_event_id: null } : {}) } };
+  if (record.kind !== "journal" || !record.space_id) return record;
+  const { own_event_id: own, ...rest } = record.data, mine = record.space_id === personal, link = record.data.event_id ?? own,
+    visit = link ? rows.find((row) => row.id === link && row.kind === "event") : undefined;
+  if (!visit) return mine || !("own_event_id" in record.data) ? record : { ...record, data: rest };
+  const fits = !record.child_id || !visit.child_id || record.child_id === visit.child_id, on = fits && record.space_id === visit.space_id;
+  if (!mine) return { ...record, data: { ...rest, event_id: on ? link : null } };
+  return { ...record, data: { ...rest, event_id: on ? link : null, ...(!on && fits ? { own_event_id: link } : own ? { own_event_id: null } : {}) } };
 }
 
 /** All-day dates belong to the event zone; noon in the profile zone puts the private journal on that same day. */

@@ -505,6 +505,23 @@ describe("family visit capture", () => {
     await add("Add a question for the doctor", "Add question", "For my own visit");
     expect(b.state.outbox[0]).toMatchObject({ space_id: "p", record: { kind: "question", data: { event_id: personal.id } } });
   });
+  it.each(["caregiver", "demoted"])("lets a %s write her own note on the event, kept to herself, when new entries start Shared", async (who) => {
+    const b = family(who === "caregiver" ? "caregiver" : "parent", true); await mount(<VisitSections visit={visit} />);
+    if (who === "demoted") {
+      b.state.bootstrap.spaces.find((space: any) => space.id === "f").role = "caregiver";
+      await act(async () => renderer!.update(<VisitSections visit={visit} />));
+    }
+    expect(all("Choice").some((n) => n.props.label === "Share this new note with the family on this event")).toBe(false);
+    await act(async () => { await row("Write a note or add photos").props.onPress(); });
+    expect(mock.toast).not.toHaveBeenCalled();
+    expect(Object.values(b.state.drafts)[0]).toMatchObject({ space_id: "p", shared: false, data: { event_id: null, own_event_id: visit.id } });
+  });
+  it("marks her own doctor's note Just me on an event that's no longer an appointment too", async () => {
+    const b = family();
+    b.state.records.push({ ...record("mine", "journal", { just_me: true, own_event_id: visit.id, provenance: "clinician_instruction" }), space_id: "p" });
+    await mount(<VisitLinks visit={visit} />);
+    expect(row("mine").props.detail).toBe("Just me");
+  });
   it("doesn't offer a caregiver shared writing or doctor-question capture", async () => {
     const b = family("caregiver"); await mount(<VisitSections visit={visit} />);
     expect(all("Choice")).toHaveLength(0);

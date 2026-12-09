@@ -65,6 +65,8 @@ it("puts a new event on the baby once born, and on the parent while expecting", 
   const twin = { id: "noa", birth_date: "2026-12-10" };
   expect(defaultChild("event", "noa", [born, twin])).toBe("noa");
   expect(defaultChild("event", null, [born, twin])).toBeNull();
+  // An older one born and the next on the way, with the pregnancy selected: her own visit.
+  expect(defaultChild("event", "bump", [born, bump])).toBeNull();
 });
 it("files care under a baby by default while general notes stay general", () => {
   const kids = [{ id: "a" }, { id: "b" }];

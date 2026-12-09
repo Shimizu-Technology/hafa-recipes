@@ -280,6 +280,11 @@ it("says a visit for no baby is a parent's own, not the whole family's", async (
   setup([{ ...visit(), child_id: null, created_by: "partner" }]);
   await mount(EventDetail);
   expect(copy()).toContain("For a parent");
+  // A former member's: not hers.
+  await act(async () => renderer!.unmount());
+  setup([{ ...visit(), child_id: null, created_by: null }]);
+  await mount(EventDetail);
+  expect(copy()).toContain("For a parent");
 });
 it("tells her what stays when she deletes an appointment", async () => {
   setup([visit()]);
