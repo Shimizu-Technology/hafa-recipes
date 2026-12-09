@@ -473,8 +473,9 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
   - So a family parent on Just me, or a caregiver, who turns First on would send a milestone with photos to her personal space. The API refuses that as a cross-space link to the family baby (`lifecycle.py:171-176`), and the save sits in the outbox.
 - **The change:**
   - D1 adds `settleKind(draft)` in `lib/entry-shape.ts`, which returns the kind and data Save sends.
-  - When the kind it returns differs from the draft's (journal to milestone), Save calls `stampedDraft(state, undefined, converted)`, without the held draft, so the space comes from `spaceForNew` (a milestone goes to its baby's space).
-  - Membership fencing stays: `stampedDraft` still returns null for a space or generation the phone no longer holds, and Save then stops with the existing "no longer in this family" message.
+  - Save first fences against the held draft as today: `if (!stampedDraft(state, state.drafts[slot], fitted)) return null`. A draft for a family she has left or a generation the phone no longer holds stops there with the existing "no longer in this family" message.
+  - Only then, when the kind it returns differs from the draft's (journal to milestone), Save calls `stampedDraft(state, undefined, { ...converted, space_id: undefined, generation: undefined })`. With no held draft and no space on the draft, `lib/spaces.ts:126` can't keep the personal space, so the space comes from `spaceForNew` (a milestone goes to its baby's space).
+  - Clearing `space_id` alone would skip the fence (`lib/spaces.ts:122-123`) and keeping it would keep the personal space, which is why the fence runs first on the held draft.
   - When the kind doesn't change, the call is unchanged.
   - Photos picked while it was a Just me moment are uploaded only at sync, into the record's space, so nothing has to be re-uploaded.
   - `stampedDraft`, `choiceFor` and `settledChoice` themselves don't change.
@@ -667,12 +668,14 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
   - The marker is its fixed id, so no new data field is needed.
   - `birthEntries`, the chart's birth dedupe, the profile's "At birth" row and the doctor summary's birth line all skip it, even if a discharge date is later moved onto the birth date.
 - **Fixed ids, without getting stuck:**
-  - The id is a SHA-256 of the child id plus `birth:hep_b` or `birth:discharge_weight`, made with `expo-crypto`'s `digestStringAsync` (already an app dependency) and formatted as a UUID with version-4 and variant bits. `uuid` isn't a dependency (it appears only in npm overrides), so D4 doesn't add it.
+  - The id is a SHA-256 of the child id plus `birth:hep_b` or `birth:discharge_weight`, formatted as a UUID with version-4 and variant bits. `uuid` isn't a dependency (it appears only in npm overrides), so D4 doesn't add it.
+  - It must be computed synchronously: `birthEntries`, `birthWords` and `measuredOn` (`growth-chart.ts:96,103,122`), `child.tsx:39`, `growth.tsx:36` and the doctor summary's `entriesIn`/`localEntries` (`doctor-summary.ts:57-63`) are all synchronous, and `expo-crypto`'s digests are async only. Resolving it in an effect would draw the wrong "At birth" row first and shift it (UI-07). So `lib/birth-sync.ts` carries a small pure-JS SHA-256 (no new dependency), and a test pins its output byte-for-byte against `expo-crypto`'s SHA-256.
   - Two parents' phones, or a retry, send the same create, and the API returns the existing row.
 - **Answers that don't stay in the outbox:**
   - **A 409 conflict** (an older payload, a hand edit) or **a 410** (that id was deleted: `router.py:1304-1315` answers 410 for good) settles the queued create. It drops from the outbox with no error shown, and the phone marks that id done on this device.
   - **No re-creating a deleted record.** Once she has deleted the derived shot or weight, the reconcile never makes it again from the same details. Ticking Hep B again on the Birth record is her explicit action, so it creates a fresh shot with a random id. Changing the going-home weight edits the existing growth row (PATCH), or creates a fresh random-id one if it was deleted.
   - These rules live in a small `reconcileBirth()` with a "settled" set on the device, so nothing retries in the background.
+  - Today a 409 save stays in the outbox with `error`/`conflict` (`lib/context.tsx:959-960`; 410 without files is already dropped at `:914-917`), so D4 also touches `lib/context.tsx` (the quiet settle for these ids) and `lib/models.ts` (the persisted settled set).
 - **No doubles:** Well visits & shots and the Growth chart count records only, never the details booleans. Before making a Hep B shot, the reconcile looks for any shot named Hep B on the birth date and makes none if one exists.
 - **Changes:**
   - Changing the going-home weight on the Birth record edits that growth record too, and still writes `details.hospital`, so older builds and the doctor summary keep reading it.
@@ -807,6 +810,7 @@ D0 is one API PR, merged and deployed before the mobile slices that need it (D3b
 - A stale build's edit keeps them.
 - `for_member` is refused for a non-parent only when it's sent or changed.
 - `from_visit` is absent for a caregiver on `/records`, `/changes`, `/export` and `/search`, and a caregiver's PATCH can't change it.
+- A caregiver can't set `from_visit` either: a POST, or a PATCH of a non-medical event, that sends it is refused, since `caregiver_visit` (`router.py:1403`) only protects rows that are already medical.
 - The cross-space link is refused for a caregiver, a non-member and another person's space.
 - The link goes inert after demotion to caregiver, after leaving, and after the visit is deleted, on every read path including Ask.
 - create_family keeps her logs' `event_id`.
@@ -825,7 +829,7 @@ Each slice is about 500 lines of real code or less, its own PR, and based on `ma
 | **D2** | Doors: Add shows Photo and Note; retire Journal, Moment, Journal photo, Health concern, Note and Custom from Add, and Today's "Keep a moment" row; Today, Milestones "Add a first", Welcome and Photos & papers open Photo; the old Note tile opens Note; Me concerns off the baby's summary | `app/add.tsx`, `lib/trackers.ts`, `app/milestones.tsx`, `components/this-week.tsx`, Today index, `app/photos.tsx`, `app/what-shows.tsx`, `lib/doctor-summary.ts` | D1 | ~350 |
 | **D3a** | Visit page: Questions, the four buttons and their sheets, saved rows, Next steps with Book next and follow-up; vaccine-card button and Your own notes retired on appointments; baby Numbers; Shots from recorded names | `components/visit-sections.tsx`, new `components/visit-actions.tsx`, `components/visit-shots.tsx`, `app/event/[id].tsx` (page body), new sheet routes, `app/_layout.tsx` | A | ~500, tight |
 | **D3b** | Me visits: her Numbers sheet, questions by person, Add → Visit, Results/Follow up/Note retired on the form (legacy read-only), follow-ups listed, the hero card's legacy lines | `components/event-fields.tsx`, `lib/visits.ts`, new `components/visit-numbers.tsx`, `app/add.tsx` (one tile), `app/edit.tsx` (the `category` param), `app/event/[id].tsx` (hero card) | D0, D1, D2, D3a | ~450 |
-| **D4** | Birth record to Shots and Growth | new `lib/birth-sync.ts`, `app/birth-record.tsx`, `components/hospital-fields.tsx` (optional props only), `lib/well-visits.ts`, `lib/growth-chart.ts`, `app/child.tsx` (the At birth row's filter), `lib/doctor-summary.ts` (birth line) | A, B, C | ~400 |
+| **D4** | Birth record to Shots and Growth | new `lib/birth-sync.ts` (with a sync SHA-256), `lib/context.tsx` (quiet 409/410 settle), `lib/models.ts` (settled set), `app/birth-record.tsx`, `components/hospital-fields.tsx` (optional props only), `lib/well-visits.ts`, `lib/growth-chart.ts`, `app/child.tsx` (the At birth row's filter), `lib/doctor-summary.ts` (birth line) | A, B, C | ~400 |
 | **D5** | Journal is writing only; the Care logs page and redirects | `app/journal.tsx`, new `app/care-logs.tsx`, `app/care-history.tsx`, `lib/use-open-journal.ts`, `app/_layout.tsx` | C | ~350 |
 | **D6** | One search on Tracker | new `app/search.tsx`, new `lib/search.ts`, `app/(tabs)/tracker/index.tsx` (header only), `app/_layout.tsx` | A, B, C | ~400 |
 | **D7** | The baby overview | new `components/baby-overview.tsx`, `app/child.tsx`, `app/settings.tsx` row, Today baby card link, `app/(tabs)/tracker/index.tsx` (the baby's name) | B, C, D4, D6 | ~450 |
