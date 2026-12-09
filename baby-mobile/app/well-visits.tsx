@@ -2,7 +2,7 @@ import { HealthNote } from "../components/health-note";
 import { bodyLimit, overBy, tooLongWords } from "../lib/text-limits";
 import { useState } from "react";
 import { View } from "react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { acceptableDay, dayOfRecord, milestoneInstant, milestones } from "@/lib/milestones";
 import { messageFor } from "@/lib/models";
@@ -31,7 +31,9 @@ const dayName = (key: string) => keyDate(key).toLocaleDateString(undefined, { mo
 export default function WellVisits() {
   const b = useBaby(), c = useColors(), toast = useToast(), minute = useMinuteClock(),
     timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(minute, timeZone), todayKey = dayKey(today),
-    child = timingChild(b.state, today), childId = child?.id ?? null,
+    // Opened from a baby's page, it's that baby's, whoever Today shows, and the choice stays on this screen (D7).
+    params = useLocalSearchParams<{ child?: string }>(),
+    child = b.state.bootstrap!.children.find((one) => one.id === params.child) ?? timingChild(b.state, today), childId = child?.id ?? null,
     // Notes and other custom logs share this kind, so every page is read: a shot must not fall off behind months of them.
     care = useTodayCare({ kinds: ["custom"], pages: 50, limit: 5000, poll: false, child: childId }),
     shots = recordedShots(care.all, childId, timeZone),
@@ -87,7 +89,7 @@ export default function WellVisits() {
       : <Button secondary title="Add to calendar" onPress={() => void addVisit(visit, visit.id === "3-5-days" ? firstWeek ?? visitDay : visitDay)} />}
   </View>;
   return <Screen title="Well visits & shots" subtitle={child?.name} back>
-    <ChildFilter only={childId ?? undefined} />
+    <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
     {notBorn ? <Empty icon="medkit-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       <Section title="Well visits">
         {canPreview() && !wellVisits.approved && <PressTarget accessibilityRole="button" onPress={() => setPreview(!preview)}

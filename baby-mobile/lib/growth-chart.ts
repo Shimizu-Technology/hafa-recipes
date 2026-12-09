@@ -91,8 +91,12 @@ function birthText(metric: number, measure: Measure, unit: ChartUnit) {
   if (measure !== "weight") return `${Math.round(fromMetric(metric, unit) * 10) / 10} ${unit}`;
   return weightText(unit === "lb" ? fromMetric(metric, unit) : Math.round(metric * 100 + 1e-6) / 100, unit);
 }
-/** A logged measure on the birth day is the same moment, so the page and the chart have it once. The going-home weight never is. */
-const birthDay = (child: { birth_date?: string | null }, day: string, row?: BabyRecord) => child.birth_date === day && !(row && isGoingHome(row));
+/**
+ * A logged measure on the birth day is the same moment, so the page and the chart have it once. The going-home weight
+ * never is, nor one taken at a checkup that day, which is that checkup's (D7): every "At birth" reads this one rule.
+ */
+export const isVisitMeasure = (row: Pick<BabyRecord, "data">) => !!row.data.event_id;
+const birthDay = (child: { birth_date?: string | null }, day: string, row?: BabyRecord) => child.birth_date === day && !(row && (isGoingHome(row) || isVisitMeasure(row)));
 /** Growth entries on the birth day: what the hospital measured. A measure in one stands for that measure at birth, on Growth and in Settings. */
 export const birthEntries = (rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null }, timeZone?: string | null) =>
   rows.filter((row) => row.kind === "growth" && row.child_id === child.id && birthDay(child, recordDay(row.occurred_at, timeZone), row)).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
@@ -131,7 +135,7 @@ export function measuredOn(rows: readonly BabyRecord[], child: { id: string; bir
   }
   points.sort((a, b) => a.months - b.months || a.record!.occurred_at.localeCompare(b.record!.occurred_at));
   const metric = birthMetric(child.details, measure);
-  if (metric && child.birth_date && !points.some((point) => point.day === child.birth_date && !point.goingHome)) {
+  if (metric && child.birth_date && !points.some((point) => point.day === child.birth_date && !point.goingHome && !(point.record && isVisitMeasure(point.record)))) {
     const unit = points[points.length - 1]?.unit ?? (measure === "weight" ? "lb" : "in");
     points.unshift({ record: null, atBirth: true, day: child.birth_date, months: 0, metric, shown: fromMetric(metric, unit), unit, onChart: true,
       text: birthText(metric, measure, unit), percentile: sex ? percentile(sex, measure, 0, metric) : null });

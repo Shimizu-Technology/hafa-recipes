@@ -51,7 +51,8 @@ export default function Settings() {
   // Ask's "Review AI permission" and any older link. Replaced, so Back returns to where it came from.
   if (section === "ai") return <Redirect href="/privacy-data" />;
   const name = profile.display_name.trim(), letters = initials(name),
-    babies = b.state.bootstrap!.children.filter((child) => canChangeBaby(b.state.bootstrap, child)),
+    // Each opens their overview, which a caregiver may read too; only a parent's has Edit details.
+    babies = b.state.bootstrap!.children,
     addable = canAddBaby(b.state.bootstrap);
   return (
     <Screen title="Settings" back>
@@ -67,7 +68,7 @@ export default function Settings() {
             key={child.id}
             title={babyLabel(child, b.state.bootstrap)}
             numericDetail
-            detail={babyDetailLine(child)}
+            detail={babyDetailLine(child, canChangeBaby(b.state.bootstrap, child))}
             icon="person-outline"
             onPress={() => router.push({ pathname: "/child", params: { id: child.id } })}
           />

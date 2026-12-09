@@ -2,7 +2,7 @@ import { HealthNote } from "../components/health-note";
 import { useEffect, useState } from "react";
 import { Modal, Platform, View, useColorScheme, useWindowDimensions } from "react-native";
 import DateTimePicker from "@react-native-community/datetimepicker";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { acceptableDay, checkedMilestones, customFirsts, dayOfRecord, keepsakes, milestoneInstant, milestones, openingAge, type Milestone } from "@/lib/milestones";
 import { photoWords, waitingFiles } from "../lib/concerns";
@@ -71,7 +71,9 @@ function DayPicker({ day, earliest, latest, onPick, onClose }: { day: string; ea
 export default function Milestones() {
   const b = useBaby(), toast = useToast(), minute = useMinuteClock(), largeText = useWindowDimensions().fontScale >= 1.5,
     timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(minute, timeZone), todayKey = dayKey(today),
-    child = timingChild(b.state, today), childId = child?.id ?? null,
+    // Opened from a baby's page, it's that baby's, whoever Today shows, and the choice stays on this screen (D7).
+    params = useLocalSearchParams<{ child?: string }>(),
+    child = b.state.bootstrap!.children.find((one) => one.id === params.child) ?? timingChild(b.state, today), childId = child?.id ?? null,
     care = useTodayCare({ kinds: ["milestone"], limit: 500, pages: 2, poll: false, child: childId }),
     checked = checkedMilestones(care.all, childId), kept = keepsakes(checked, customFirsts(care.all, childId)),
     [view, setView] = useState("age"), [ageId, setAgeId] = useState<string | null>(null), [openId, setOpenId] = useState<string | null>(null), [menu, setMenu] = useState(false), [dating, setDating] = useState<string | null>(null),
@@ -112,7 +114,7 @@ export default function Milestones() {
     <MedicalSource source={`CDC, milestones by ${age.label}`} url={age.url} />
   </View>;
   return <Screen title="Milestones" subtitle={child?.name} back>
-    <ChildFilter only={childId ?? undefined} />
+    <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
     {notBorn ? <Empty icon="ribbon-outline" title="Milestones start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       {/* Both views in sight and whole at every text size: "Photos and firsts" is wider than the screen at the largest. */}
       <FilterChips label="View" wrap maxFontSizeMultiplier={2} value={view} onChange={setView} options={[{ label: "By age", value: "age" }, { label: "Photos and firsts", value: "kept" }]} />
