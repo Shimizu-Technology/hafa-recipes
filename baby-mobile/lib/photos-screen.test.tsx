@@ -2,17 +2,31 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type RecordData } from "./models";
+import { expectNothingAboveMoves } from "./expect-ui07";
 
-const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>, thumbs: [] as string[] }));
-vi.mock("react-native", () => ({ View: "View" }));
+const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>, thumbs: [] as string[],
+  alert: vi.fn(), share: vi.fn(async () => undefined), uuid: 0 }));
+vi.mock("react-native", () => {
+  class Value { constructor(public value: number) {} setValue(value: number) { this.value = value; } interpolate() { return this; } }
+  return { View: "View", Text: "Text", ScrollView: "ScrollView", FlatList: "FlatList", Modal: "Modal", StatusBar: "StatusBar", Alert: { alert: mock.alert },
+    AccessibilityInfo: { isScreenReaderEnabled: async () => false }, Animated: { View: "AnimatedView", Value }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) };
+});
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
+vi.mock("expo-image", () => ({ Image: "Image" }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => `m${++mock.uuid}` }));
+vi.mock("../lib/files", () => ({ openAttachment: mock.share }));
 vi.mock("expo-router", () => ({ router: { push: mock.push }, useLocalSearchParams: () => mock.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
+vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
 vi.mock("../lib/use-events", () => ({ allPages: async (read: (page: object) => Promise<{ items: unknown[] }>) => (await read({ limit: 100 })).items }));
 vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => new Set<string>() }));
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Grouped: "Grouped", useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }) }));
+const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
+  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, typeScale: { subhead: {}, headline: {}, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }) }));
+vi.mock("@/components/ui", () => ui);
+vi.mock("../components/ui", () => ui);
 import Photos from "../app/photos";
 import Photo from "../app/photo";
 
@@ -38,7 +52,7 @@ function revoke() {
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
 const tiles = () => all("SavedThumb").map((n) => n.props.id);
 async function mount() { await act(async () => { renderer = create(<Photos />); }); }
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.params = { child: "mia" }; mock.thumbs = []; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.params = { child: "mia" }; mock.thumbs = []; mock.uuid = 0; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("asks only for this baby's entries with files, and shows a parent every one", async () => {
@@ -61,8 +75,10 @@ it("filters Photos, Papers and places, and opens an item with a way to its entry
   await act(async () => { all("FilterChips")[0].props.onChange("photos"); });
   await act(async () => { all("FilterChips")[1].props.onChange("diaper"); });
   expect(tiles()).toEqual(["diaper-file"]);
+  // A paper opens on its own page, where it can be read or shared.
+  await act(async () => { all("FilterChips")[0].props.onChange("papers"); all("FilterChips")[1].props.onChange("all"); });
   await act(async () => { all("PressTarget")[0].props.onPress(); });
-  expect(mock.push).toHaveBeenCalledWith({ pathname: "/photo", params: { id: "diaper-file", record: "diaper", kind: "diaper", source: "diaper", child: "mia" } });
+  expect(mock.push).toHaveBeenCalledWith({ pathname: "/photo", params: { id: "visit-file", record: "visit", kind: "event", source: "visit", child: "mia" } });
   mock.params = { id: "visit-file", record: "visit", kind: "event", source: "visit" };
   await act(async () => { renderer!.update(<Photo />); });
   expect(all("PrivateAttachment")[0].props.id).toBe("visit-file");
@@ -182,5 +198,141 @@ describe("Photos you can find", () => {
       await act(async () => { renderer?.unmount(); renderer = create(<Photo />); });
       expect(all("Row").map((n) => n.props.title)).toEqual(["Go to the entry"]);
     }
+  });
+});
+
+describe("The album (Leon, Dec 9)", () => {
+  /** A parent's account that saves to this phone and its profile. */
+  function parent(role: "parent" | "caregiver" = "parent", items = read) {
+    const records = setup(role, vi.fn(async () => ({ items, total: items.length, has_more: false })));
+    const account = mock.baby;
+    account.records = items;
+    Object.assign(account, { getToken: async () => "token", owner: "owner", online: true, sync: vi.fn(async () => undefined), bootstrapFresh: () => true,
+      fileHeaders: () => ({}), commit: vi.fn(async (change: (s: any) => any) => { account.state = change(account.state); account.records = pendingFor(account.state, items); }) });
+    account.state = { ...account.state, records: items };
+    account.api = { ...account.api, attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}),
+      profile: vi.fn(async (change: any) => ({ ...account.state.bootstrap.profile, ...change })) };
+    return records;
+  }
+  /** This phone's view: what's read, with its own queued saves over it. */
+  const pendingFor = (state: any, items: BabyRecord[]) => items.map((row) => state.outbox.filter((m: any) => m.type === "save" && m.record.id === row.id).at(-1)?.record ?? row);
+  const tile = (id: string) => all("PressTarget").find((n) => n.findAllByType("SavedThumb" as any)[0]?.props.id === id)!;
+  const header = () => all("Screen")[0].props.action;
+  const footer = () => all("Screen")[0].props.footer;
+  const grid = (root: any) => root.findAll((n: any) => n.props.testID === "album")[0];
+  const viewerButton = (title: string) => all("PressTarget").find((n) => n.props.accessibilityLabel === title);
+
+  it("is a square grid, three across, newest first, with Add photos above it", async () => {
+    parent();
+    await mount();
+    expect(grid(renderer!.root).props.style).toMatchObject({ flexDirection: "row", flexWrap: "wrap" });
+    expect(all("View").filter((n) => n.props.style?.width === "33.333%" && n.props.style?.aspectRatio === 1)).toHaveLength(read.length);
+    expect(all("Row")[0].props.title).toBe("Add photos");
+  });
+  it("opens a photo full screen over the album's photos, and swipes through them", async () => {
+    parent();
+    await mount();
+    await act(async () => { tile("moment-file").props.onPress(); });
+    const list = all("FlatList")[0];
+    // Papers stay on their own page; every photo in the album is in the viewer, in the album's order.
+    expect(list.props.data.map((one: { key: string }) => one.key)).toEqual(["diaper-file", "concern-file", "journal-file", "moment-file", "milestone-file"]);
+    expect(list.props.initialScrollIndex).toBe(3);
+    expect(["Remove from Today", "Show on Today", "Share", "Remove photo", "Open entry"].filter((title) => viewerButton(title))).toEqual(["Show on Today", "Share", "Remove photo", "Open entry"]);
+    await act(async () => { viewerButton("Share")!.props.onPress(); });
+    expect(mock.share).toHaveBeenCalledWith(mock.baby.api, "moment-file", mock.baby.getToken, "owner", mock.baby.current);
+  });
+  it("puts the photo on Today from the viewer, says so in place, and tells her in the viewer when Today is full", async () => {
+    parent();
+    await mount();
+    await act(async () => { tile("moment-file").props.onPress(); });
+    await act(async () => { viewerButton("Show on Today")!.props.onPress(); });
+    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "moment-file", child: "mia" }] }, 1);
+    await act(async () => { renderer!.update(<Photos />); });
+    expect(viewerButton("Remove from Today")).toBeDefined();
+    mock.baby.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
+    await act(async () => { renderer!.update(<Photos />); });
+    await act(async () => { all("FlatList")[0].props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 390 * 4 } } }); });
+    await act(async () => { viewerButton("Show on Today")!.props.onPress(); });
+    expect(all("Text").map((n) => n.props.children)).toContain("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    // No diaper's photo goes on Today.
+    await act(async () => { all("FlatList")[0].props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 0 } } }); });
+    expect(viewerButton("Show on Today")).toBeUndefined();
+  });
+  it("Select picks several without moving anything, and shows them on Today in one go, or none past the limit", async () => {
+    parent();
+    await mount();
+    await expectNothingAboveMoves(renderer!, grid, async () => { header().props.onPress(); });
+    expect(header().props.title).toBe("Done");
+    // A paper can't be picked: it's dimmed where it is.
+    expect(tile("visit-file").props.accessibilityState).toMatchObject({ disabled: true });
+    await expectNothingAboveMoves(renderer!, grid, async () => { tile("moment-file").props.onPress(); tile("milestone-file").props.onPress(); });
+    expect(tile("moment-file").props.accessibilityState).toMatchObject({ checked: true });
+    expect(footer().props.children[0].props.children).toBe("2 selected");
+    mock.baby.state.bootstrap.profile.today_photos = Array.from({ length: 11 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
+    await act(async () => { renderer!.update(<Photos />); });
+    const showOnToday = () => footer().props.children[1].props.children[0].props.children;
+    await act(async () => { await showOnToday().props.onPress(); });
+    expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    expect(mock.baby.api.profile).not.toHaveBeenCalled();
+    mock.baby.state.bootstrap.profile.today_photos = [];
+    await act(async () => { renderer!.update(<Photos />); });
+    await act(async () => { await showOnToday().props.onPress(); });
+    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "moment-file", child: "mia" }, { id: "milestone-file", child: "mia" }] }, 1);
+    expect(mock.toast).toHaveBeenLastCalledWith("2 photos on Today.");
+    expect(header().props.title).toBe("Select");
+  });
+  it("removes a photo from its entry after asking, keeps the entry, and Undo takes it back before anything is sent", async () => {
+    parent();
+    await mount();
+    await act(async () => { tile("moment-file").props.onPress(); });
+    await act(async () => { viewerButton("Remove photo")!.props.onPress(); });
+    const [title, , buttons] = mock.alert.mock.calls[0];
+    expect(title).toBe("Remove this photo?");
+    await act(async () => { buttons[1].onPress(); });
+    await act(async () => undefined);
+    // One save for the entry, with no photos and nothing else changed, held on this phone while Undo shows.
+    const save = mock.baby.state.outbox[0];
+    expect(save).toMatchObject({ type: "save", record: { id: "moment", title: "moment", data: { moment: true, caregivers: true, attachment_ids: [] } } });
+    expect(new Date(save.hold_until).getTime()).toBeGreaterThan(Date.now() + 7000);
+    expect(mock.baby.state.outbox.some((m: any) => m.type === "delete")).toBe(false);
+    await act(async () => { renderer!.update(<Photos />); });
+    expect(tiles()).not.toContain("moment-file");
+    expect(all("Modal")).toHaveLength(0);
+    const [words, undo] = mock.toast.mock.calls.at(-1)!;
+    expect(words).toBe("Photo removed.");
+    await act(async () => { await undo.onPress(); });
+    expect(mock.baby.state.outbox).toEqual([]);
+    await act(async () => { renderer!.update(<Photos />); });
+    expect(tiles()).toContain("moment-file");
+  });
+  it("removes several at once from Select, one save per entry", async () => {
+    const two = { ...row("two", "journal", { moment: true }), data: { moment: true, attachment_ids: ["two-a", "two-b", "two-c"] } };
+    parent("parent", [two, ...read]);
+    await mount();
+    await act(async () => { header().props.onPress(); });
+    await act(async () => { tile("two-a").props.onPress(); tile("two-b").props.onPress(); tile("journal-file").props.onPress(); });
+    await act(async () => { footer().props.children[1].props.children[1].props.children.props.onPress(); });
+    expect(mock.alert.mock.calls[0][0]).toBe("Remove 3 photos?");
+    await act(async () => { mock.alert.mock.calls[0][2][1].onPress(); });
+    await act(async () => undefined);
+    expect(mock.baby.state.outbox.map((m: any) => [m.record.id, m.record.data.attachment_ids])).toEqual([["two", ["two-c"]], ["journal", []]]);
+    expect(mock.toast.mock.calls.at(-1)![0]).toBe("3 photos removed.");
+  });
+  it("never lets a caregiver remove a parent's photo, only their own on a milestone", async () => {
+    const mine = { ...row("first", "milestone", {}), own_attachment_ids: ["first-file"] };
+    parent("caregiver", [mine, ...read]);
+    await mount();
+    expect(tiles()).toEqual(["first-file", "moment-file"]);
+    await act(async () => { tile("moment-file").props.onPress(); });
+    expect(viewerButton("Remove photo")).toBeUndefined();
+    await act(async () => { all("FlatList")[0].props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 0 } } }); });
+    expect(viewerButton("Remove photo")).toBeDefined();
+  });
+  it("opens as Photos for Today to choose, from the old link too", async () => {
+    parent();
+    mock.params = { child: "mia", today: "1" };
+    await mount();
+    expect(all("Screen")[0].props.title).toBe("Photos for Today");
+    expect(all("PressTarget").every((n) => n.props.accessibilityRole === "checkbox")).toBe(true);
   });
 });

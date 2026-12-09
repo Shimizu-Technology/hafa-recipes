@@ -47,8 +47,8 @@ export const dismissPull = 72;
  * list is live: one taken back, moved to Just me or deleted leaves at once, and with none left the viewer closes.
  * `actions` adds a photo's own buttons under its caption.
  */
-export function PhotoViewer({ photos, start, onClose, actions }: { photos: readonly ViewerPhoto[]; start: string; onClose: () => void;
-  actions?: (photo: ViewerPhoto) => ReactNode }) {
+export function PhotoViewer({ photos, start, onClose, actions, notice }: { photos: readonly ViewerPhoto[]; start: string; onClose: () => void;
+  actions?: (photo: ViewerPhoto) => ReactNode; /** What an action needs to say, here because the viewer covers the page's toasts. */ notice?: string }) {
   const b = useBaby(), { width, height } = useWindowDimensions(), insets = useSafeAreaInsets(), { token } = useFileToken(),
     [at, setAt] = useState(() => Math.max(0, photos.findIndex((one) => one.key === start))), [key, setKey] = useState(start),
     pull = useRef(new Animated.Value(0)).current;
@@ -92,6 +92,7 @@ export function PhotoViewer({ photos, start, onClose, actions }: { photos: reado
           <Text numberOfLines={2} maxFontSizeMultiplier={1.4} style={{ ...typeScale.headline, color: "#fff" }}>{current.caption}</Text>
           {!!current.detail && <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ ...typeScale.footnote, color: "rgba(255,255,255,0.75)" }}>{current.detail}</Text>}
         </View>
+        {!!notice && <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.4} style={{ ...typeScale.footnote, color: "#fff" }}>{notice}</Text>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {current.entry && <ViewerButton icon="document-text-outline" title="Open entry" onPress={() => { onClose(); current.entry!(); }} />}
           {actions?.(current)}
