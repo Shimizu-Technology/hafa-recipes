@@ -93,3 +93,27 @@ export function firstsWhere(state: Pick<DeviceState, "bootstrap">, draft: Pick<E
     family = familySpaces(state.bootstrap)[0]?.id, space = spaceForNew(state, { kind: "milestone", child_id: draft.child_id, data: {} });
   return family && space === family ? `Shared with family, like all of ${name}’s firsts` : `Just me, like all of ${name}’s firsts`;
 }
+
+/** What a route to `/edit` says, as far as choosing its draft goes. */
+export interface EditRoute { kind?: string; id?: string; draft?: string; from?: string; scope?: string; at?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; mode?: EntryMode }
+/** Where a route kept its new draft before D2. Those slots still hold what she left in them. */
+export const oldSlot = (route: EditRoute) =>
+  "new:" + (route.concern ? `concern:${route.child ?? ""}` : route.moment ? (route.born ? "moment:born" : route.photo ? "moment:photos" : "moment") : route.photo ? "photo" : route.kind ?? "journal");
+/**
+ * Which draft a route opens, and in which mode (D2). Add's old Moment, Journal photo and Health concern tiles, Today's
+ * Keep a moment and Milestones' Add a first are retired, but their routes still come from links and older pages: a new
+ * one is a Photo (a first, from Add a first) or a Note (a worry, from a concern). A draft already kept in the old slot
+ * opens there as it was, so nothing she started is stranded. A plain journal route still opens the journal composer.
+ */
+export function doorFor(route: EditRoute, drafts: Readonly<Record<string, unknown>>): { slot: string; mode?: EntryMode; first?: true; concern?: true } {
+  if (route.draft) return { slot: route.draft, mode: route.mode ?? slotMode(route.draft) };
+  if (route.from) return { slot: "book:" + route.from };
+  if (route.scope) return { slot: `event:${route.id}:${route.scope}:${route.at}` };
+  if (route.id) return { slot: "record:" + route.id };
+  if (route.mode) return { slot: modeSlot(route.mode, !!route.born), mode: route.mode };
+  const kind = route.kind ?? "journal", old = oldSlot(route),
+    retired = kind === "milestone" || (kind === "journal" && !!(route.concern || route.moment || route.photo));
+  if (!retired || drafts[old]) return { slot: old };
+  const mode: EntryMode = route.concern ? "note" : "photo";
+  return { slot: modeSlot(mode, mode === "photo" && !!route.born), mode, ...(kind === "milestone" ? { first: true as const } : {}), ...(route.concern ? { concern: true as const } : {}) };
+}

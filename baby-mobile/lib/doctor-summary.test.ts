@@ -472,6 +472,18 @@ describe("health concerns and photos (#977)", () => {
     expect(html).not.toContain(photo);
     expect(html.indexOf("Health concerns")).toBeGreaterThan(html.indexOf("Day by day"));
   });
+  it("D2: keeps a worry about herself off the baby's page, and on her own visit's, while her plain notes stay as they were", () => {
+    const mine = row("me", "journal", "2026-11-04T03:00:00.000Z", "Headaches", { child_id: null, data: { concern: true } }),
+      onVisit = row("mv", "journal", "2026-11-04T04:00:00.000Z", "Ask at the checkup", { child_id: null, data: { concern: true, event_id: "visit" } }),
+      note = row("n", "journal", "2026-11-04T05:00:00.000Z", "Tired today", { child_id: null }),
+      held = { ...emptyState(), records: [mine, onVisit, note, yellow] };
+    const baby = localEntries(held, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam");
+    expect(baby.concerns.map((item) => item.id)).toEqual(["c1"]);
+    expect(baby.journal.map((item) => item.id)).toEqual(["n"]);
+    // Written on this visit, it's this visit's, whoever it was about.
+    expect(localEntries(held, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam", "visit").concerns.map((item) => item.id)).toEqual(["mv", "c1"]);
+    expect(localEntries(held, null, "2026-11-03", "2026-11-05", "Pacific/Guam").concerns.map((item) => item.id)).toEqual(["mv", "me"]);
+  });
   it("has no section when there are none", () => {
     expect(summaryHtml(page())).not.toContain("Health concerns");
   });

@@ -4,7 +4,7 @@ import type { BabyRecord } from "./models";
 import { careSummary, weightText } from "./care-format";
 import { changeWeightUnit, dataFrom, formFrom, lastDose, lastLog, logTitle, moreKinds, noteLabel, recentCustomLabels, recentMedicines, recentVitamins, startForm } from "./more-logs";
 import { retriedSave } from "./outbox";
-import { keepItems, moreKinds as panelKinds, panelTrackers, shotLabel, trackedKinds, trackerById, trackerFor, trackerOn, trackers, trackersFor, whoseLog } from "./trackers";
+import { inAdd, keepItems, listedWhileOn, moreKinds as panelKinds, panelTrackers, shotLabel, trackedKinds, trackerById, trackerFor, trackerOn, trackerRoute, trackers, trackersFor, whoseLog } from "./trackers";
 import { historyKinds } from "./history";
 import { datedOnly } from "./well-visits";
 import { timelineKinds } from "./tracker";
@@ -49,6 +49,24 @@ describe("the one list of trackers", () => {
     expect(trackerFor(row("custom", { label: "Bath" }))?.id).toBe("custom");
     expect(trackerFor(row("pumping", {}))?.id).toBe("pumping");
     expect(trackerFor(row("feeding", { method: "bottle" }))?.id).toBe("bottle");
+  });
+});
+
+describe("D2: Note and Custom leave Add", () => {
+  const note = trackerById("note")!, custom = trackerById("custom")!;
+  it("leaves both out of Add, keeps Custom in What shows, and Note there only while it's on", () => {
+    expect(trackers.filter((tracker) => !inAdd(tracker)).map((tracker) => tracker.id)).toEqual(["note", "custom"]);
+    expect(listedWhileOn(custom, false)).toBe(true);
+    expect(listedWhileOn(note, false)).toBe(false);
+    expect(listedWhileOn(note, true)).toBe(true);
+    expect(trackers.filter((tracker) => !listedWhileOn(tracker, false)).map((tracker) => tracker.id)).toEqual(["note"]);
+  });
+  it("opens the Note editor about the baby from Note's tile, and Custom's form as before", () => {
+    expect(trackerRoute(note, { child: "baby", day: "2026-12-01" })).toEqual({ pathname: "/edit", params: { kind: "journal", mode: "note", child: "baby" } });
+    expect(trackerRoute(custom, { child: "baby" })).toEqual({ pathname: "/log/[tracker]", params: { tracker: "custom", child: "baby" } });
+    // Saved Note logs are still Note logs, editing in their own sheet.
+    expect(trackerFor({ kind: "custom", data: { label: "Note" } } as never)?.id).toBe("note");
+    expect(note.opens).toBe("panel");
   });
 });
 
@@ -239,7 +257,8 @@ describe("from the review of #543", () => {
     expect(trackerById("kicks")).toMatchObject({ opens: "/kicks", detail: "A tap for each movement, and your history" });
     expect(trackerById("contractions")).toMatchObject({ opens: "/contractions", detail: "Start, stop, and this session" });
     expect(new Set(historyKinds("care"))).toEqual(new Set(trackedKinds.filter((kind) => kind !== "milestone")));
-    expect(keepItems.map((item) => item.kind)).toEqual(["source", "journal", "event", "question", "routine"]);
+    // Add puts its Photo and Note ahead of these (D2), so a journal entry has no tile of its own.
+    expect(keepItems.map((item) => item.kind)).toEqual(["source", "event", "question", "routine"]);
     expect(trackerFor(row("custom", { label: shotLabel }))?.id).toBe("shot");
     for (const kind of ["kick_session", "contraction", "pumping", "medicine", "temperature", "growth", "milestone", "custom"] as const)
       expect(retriedSave({ id: "m", generation: 1, type: "save", files: [], record: row(kind, {}) })).toBe(true);

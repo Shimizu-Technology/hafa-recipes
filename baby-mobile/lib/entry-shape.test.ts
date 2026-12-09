@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bootstrap, EditorDraft } from "./models";
-import { firstHeld, firstProblem, firstsWhere, placedAtSave, savedShape, settleKind, slotMode, startingAbout } from "./entry-shape";
+import { doorFor, firstHeld, firstProblem, firstsWhere, oldSlot, placedAtSave, savedShape, settleKind, slotMode, startingAbout } from "./entry-shape";
 import { stampedDraft } from "./spaces";
 
 const born = { id: "mia", name: "Mia", revision: 1, space_id: "fam", birth_date: "2026-12-01" },
@@ -109,5 +109,38 @@ describe("placedAtSave", () => {
     const state = { bootstrap: { ...boot(null).bootstrap, spaces: undefined } };
     expect(placedAtSave(state, undefined, photo({ first: true }))).toMatchObject({ kind: "milestone" });
     expect(placedAtSave(state, undefined, photo({ first: true }))?.space_id).toBeUndefined();
+  });
+});
+
+describe("doorFor (D2)", () => {
+  const none = {};
+  it("sends the retired doors' routes to Photo and Note, with First on from Add a first and Worried on from a concern", () => {
+    expect(doorFor({ kind: "journal", moment: "1", child: "mia" }, none)).toEqual({ slot: "new:photo-mode", mode: "photo" });
+    expect(doorFor({ kind: "journal", moment: "1", photo: "many", child: "mia" }, none)).toEqual({ slot: "new:photo-mode", mode: "photo" });
+    expect(doorFor({ kind: "journal", photo: "1" }, none)).toEqual({ slot: "new:photo-mode", mode: "photo" });
+    expect(doorFor({ kind: "journal", moment: "1", photo: "1", born: "1", child: "mia" }, none)).toEqual({ slot: "new:photo-mode:born", mode: "photo" });
+    expect(doorFor({ kind: "milestone", child: "mia" }, none)).toEqual({ slot: "new:photo-mode", mode: "photo", first: true });
+    expect(doorFor({ kind: "journal", concern: "1", child: "mia" }, none)).toEqual({ slot: "new:note", mode: "note", concern: true });
+  });
+  it("opens a draft already kept in a retired slot there, in the editor it was written in", () => {
+    for (const [route, slot] of [[{ kind: "journal", moment: "1", child: "mia" }, "new:moment"], [{ kind: "journal", moment: "1", photo: "many", child: "mia" }, "new:moment:photos"],
+      [{ kind: "journal", moment: "1", photo: "1", born: "1", child: "mia" }, "new:moment:born"], [{ kind: "journal", photo: "1" }, "new:photo"],
+      [{ kind: "journal", concern: "1", child: "mia" }, "new:concern:mia"], [{ kind: "milestone", child: "mia" }, "new:milestone"]] as const) {
+      expect(oldSlot(route)).toBe(slot);
+      expect(doorFor(route, { [slot]: photo() })).toEqual({ slot });
+    }
+    // Another baby's concern draft is that baby's, so this one starts a Note.
+    expect(doorFor({ kind: "journal", concern: "1", child: "mia" }, { "new:concern:ana": photo() })).toMatchObject({ mode: "note" });
+  });
+  it("leaves every other route as it was", () => {
+    expect(doorFor({ kind: "journal" }, none)).toEqual({ slot: "new:journal" });
+    expect(doorFor({ kind: "event" }, none)).toEqual({ slot: "new:event" });
+    expect(doorFor({ kind: "journal", mode: "note" }, none)).toEqual({ slot: "new:note", mode: "note" });
+    expect(doorFor({ kind: "journal", mode: "photo", born: "1" }, none)).toEqual({ slot: "new:photo-mode:born", mode: "photo" });
+    expect(doorFor({ draft: "new:photo-mode", kind: "journal" }, none)).toEqual({ slot: "new:photo-mode", mode: "photo" });
+    expect(doorFor({ draft: "new:moment", kind: "journal" }, none)).toEqual({ slot: "new:moment", mode: undefined });
+    expect(doorFor({ id: "r", kind: "journal", moment: "1" }, none)).toEqual({ slot: "record:r" });
+    expect(doorFor({ from: "v" }, none)).toEqual({ slot: "book:v" });
+    expect(doorFor({ id: "e", scope: "one", at: "x" }, none)).toEqual({ slot: "event:e:one:x" });
   });
 });

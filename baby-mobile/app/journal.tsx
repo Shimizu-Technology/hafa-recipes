@@ -29,7 +29,7 @@ export function JournalContent() {
   const { records, loading, historyError, refresh, more, retry, loadMore } = useHistoryPage(filter, q);
   // With one baby there's nothing else she could be looking at.
   const shownBaby = (b.state.bootstrap?.children.length ?? 0) > 1 ? b.state.bootstrap!.children.find((child) => child.id === b.state.selectedChild) : undefined;
-  const write = <HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: { kind: filter === "question" ? "question" : "journal" } })} />;
+  const write = <HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: filter === "question" ? { kind: "question" } : { kind: "journal", mode: "note" } })} />;
   return (
     <Screen
       title="Journal"

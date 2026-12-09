@@ -47,8 +47,9 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     questions: all.filter((row) => row.kind === "question" && ((eventId ? row.data.event_id === eventId : forBaby(row) || !!visitId && row.data.event_id === visitId) || !!visitDay && !!row.data.just_me && forBaby(row) && recordDay(row.occurred_at, timezone) === visitDay)).sort(newest),
     // A log with no baby isn't this baby's, unlike a general note. A diaper with photos is worth a line too.
     logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "diaper" && photoCount(row, waitingFiles(queue, row)) > 0))).sort(newest),
-    // What she noticed about this baby, each a line of text, found the way her journal is: by the visit, or these dates.
-    concerns: all.filter((row) => isConcern(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
+    // What she noticed about this baby, each a line of text, found the way her journal is: by the visit, or these dates. A
+    // worry about herself (no baby) is for her own visit's page, or one opened with no baby, never the baby's.
+    concerns: all.filter((row) => isConcern(row) && (visitId && row.data.event_id === visitId || (row.child_id ?? null) === childId && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
     // A good moment is the family's keepsake, never something for the doctor (#988).
     journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && !isMoment(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.

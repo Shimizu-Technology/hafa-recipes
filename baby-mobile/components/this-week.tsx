@@ -96,7 +96,7 @@ export function BirthWelcome({ child, today, family }: { child: Child; today: Da
     <Grouped>
       <Row wrap wrapDetail numericDetail title={`Photos of ${name || "your baby"}`} icon="camera-outline"
         detail={count ? `${count} photo${count === 1 ? "" : "s"} · Add more` : family ? "Of the baby and what’s going on. Shared with your family; caregivers only if you choose." : "Of the baby and what’s going on. Kept as a moment."}
-        onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "1", born: "1", child: child.id } })} />
+        onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", mode: "photo", born: "1", child: child.id } })} />
       <Row wrap wrapDetail title="Hospital papers" icon="document-text-outline" detail={family ? "Photos and PDFs of the papers. Only parents see them." : "Photos and PDFs of the papers, on the birth record."}
         onPress={() => router.push({ pathname: "/birth-record", params: { id: child.id } })} />
     </Grouped>

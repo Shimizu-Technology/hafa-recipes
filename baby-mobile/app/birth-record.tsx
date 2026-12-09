@@ -111,7 +111,7 @@ export default function BirthRecord() {
       <Copy kind="small" tone="muted">{family ? "Kept as moments on the birth day. Shared with your family; caregivers see them only if you choose." : "Kept as moments on the birth day."}</Copy>
       {!!moments.length && <Grouped>{moments.map((row) => <RecordRow key={row.id} record={row} />)}</Grouped>}
       <Button secondary size="lg" icon="camera-outline" title={`Add photos of ${babyName}`}
-        onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "1", born: "1", child: child.id } })} />
+        onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", mode: "photo", born: "1", child: child.id } })} />
     </View>
     {/* When they left, checked in and labor started, then the birth: logged on the day, fixed here. */}
     <View style={{ gap: 10 }}>

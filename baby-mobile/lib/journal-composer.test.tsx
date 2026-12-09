@@ -59,6 +59,10 @@ import Edit from "../app/edit";
 import { doctorNote, doctorNoteTitle } from "./contractions";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import { stripHeight } from "../components/journal-composer";
+import { oldSlot, type EditRoute } from "./entry-shape";
+
+/** A retired door's route (D2), opened on its old slot: the editor a draft already kept there still opens in. */
+const legacy = (route: EditRoute & Record<string, string>) => ({ ...route, draft: oldSlot(route) });
 
 let renderer: ReactTestRenderer | undefined;
 const entry = (over: Partial<BabyRecord> = {}): BabyRecord => ({ id: "old", kind: "journal", title: "First day felt good", body: "First day felt good", child_id: null,
@@ -488,7 +492,7 @@ it("#977: opens a health concern for the baby, shared with the family, in its ow
     [{ id: "baby", name: "Mia", revision: 1, space_id: "fam" } as never]);
   account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
     { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
-  scope.params = { kind: "journal", concern: "1", child: "baby" };
+  scope.params = legacy({ kind: "journal", concern: "1", child: "baby" });
   await open();
   expect(input("What you noticed").props.placeholder).toBe("What did you notice?");
   expect(input("What you noticed").props.autoFocus).toBe(true);
@@ -532,13 +536,13 @@ it("#977: keeps a new diaper's photo behind its details, shows an existing one's
 it("#977: keeps a concern's draft with its baby, so another baby's starts empty", async () => {
   const twins = [{ id: "a", name: "Ana", revision: 1 }, { id: "b", name: "Bea", revision: 1 }];
   const account = setup([], {}, twins);
-  scope.params = { kind: "journal", concern: "1", child: "a" };
+  scope.params = legacy({ kind: "journal", concern: "1", child: "a" });
   await open();
   await type("What you noticed", "Ana looks yellow");
   await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
   await act(async () => renderer!.unmount());
   renderer = undefined;
-  scope.params = { kind: "journal", concern: "1", child: "b" };
+  scope.params = legacy({ kind: "journal", concern: "1", child: "b" });
   await open();
   expect(input("What you noticed").props.value).toBe("");
   await act(async () => { await account.drain(); });
@@ -647,7 +651,7 @@ describe("#977 round 1: a concern's draft follows its baby", () => {
   }
   it("moves to the chosen baby's slot, so what she wrote is kept with that baby", async () => {
     const account = setup([], {}, twins);
-    scope.params = { kind: "journal", concern: "1", child: "a" };
+    scope.params = legacy({ kind: "journal", concern: "1", child: "a" });
     await open();
     await type("What you noticed", "Bea has a rash");
     await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
@@ -664,7 +668,7 @@ describe("#977 round 1: a concern's draft follows its baby", () => {
   it("never overwrites the other baby's unfinished concern", async () => {
     const theirs: EditorDraft = { id: "held", kind: "journal", title: "Bea's cough", body: "", child_id: "b", occurred_at: "2026-11-04T09:52:00.000Z", data: { concern: true }, files: [] };
     const account = setup([], { "new:concern:b": theirs }, twins);
-    scope.params = { kind: "journal", concern: "1", child: "a" };
+    scope.params = legacy({ kind: "journal", concern: "1", child: "a" });
     await open();
     await type("What you noticed", "Ana looks yellow");
     await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
@@ -681,7 +685,7 @@ describe("#977 round 1: a concern's draft follows its baby", () => {
     const account = setup([], {}, [{ id: "a", name: "Ana", revision: 1, space_id: "me" } as never, { id: "b", name: "Bea", revision: 1, space_id: "fam" } as never]);
     account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
       { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
-    scope.params = { kind: "journal", concern: "1", child: "a" };
+    scope.params = legacy({ kind: "journal", concern: "1", child: "a" });
     await open();
     expect(shown()).toBe("Just me");
     await type("What you noticed", "Bea looks yellow");
@@ -699,7 +703,7 @@ describe("#977 round 1: a concern's draft follows its baby", () => {
     const account = setup([], { "new:concern:a": before }, [{ id: "a", name: "Ana", revision: 1, space_id: "fam" } as never, { id: "b", name: "Bea", revision: 1, space_id: "fam" } as never]);
     account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
       { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
-    scope.params = { kind: "journal", concern: "1", child: "a" };
+    scope.params = legacy({ kind: "journal", concern: "1", child: "a" });
     await open();
     expect(shown()).toBe("Just me");
     await choose("b");
@@ -714,7 +718,7 @@ describe("#977 round 1: a concern's draft follows its baby", () => {
   });
   it("stores no blank draft while moving one she hasn't written in", async () => {
     const account = setup([], {}, twins);
-    scope.params = { kind: "journal", concern: "1", child: "a" };
+    scope.params = legacy({ kind: "journal", concern: "1", child: "a" });
     await open();
     await choose("b");
     await act(async () => { await account.drain(); });
@@ -724,7 +728,7 @@ describe("#977 round 1: a concern's draft follows its baby", () => {
     const account = setup([], {}, [{ id: "a", name: "Ana", revision: 1, space_id: "fam" } as never, { id: "b", name: "Bea", revision: 1, space_id: "fam" } as never]);
     account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
       { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
-    scope.params = { kind: "journal", concern: "1", child: "a" };
+    scope.params = legacy({ kind: "journal", concern: "1", child: "a" });
     await open();
     await type("What you noticed", "Just between us");
     await share("just_me");
@@ -815,14 +819,14 @@ describe("#988: good moments and firsts", () => {
   it("a moment opened for its photos raises no keyboard behind the photo picker", async () => {
     setup([], {}, [kid]);
     family(scope.account);
-    scope.params = { kind: "journal", moment: "1", photo: "1", child: "baby" };
+    scope.params = legacy({ kind: "journal", moment: "1", photo: "1", child: "baby" });
     await open();
     expect(input("What happened").props.autoFocus).toBe(false);
   });
   it("opens a moment asking what happened, shared with both parents, with caregivers a plain choice on the page", async () => {
     const account = setup([], {}, [kid]);
     family(account);
-    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    scope.params = legacy({ kind: "journal", moment: "1", child: "baby" });
     await open();
     expect(input("What happened").props.placeholder).toBe("What happened?");
     expect(input("What happened").props.autoFocus).toBe(true);
@@ -843,7 +847,7 @@ describe("#988: good moments and firsts", () => {
   });
   it("keeps a moment in its own draft, apart from a half-written journal entry and a concern", async () => {
     const account = setup([], { "new:journal": { id: "half", kind: "journal", title: "", body: "Half a diary entry", child_id: null, occurred_at: "2026-11-04T09:52:00.000Z", data: {}, files: [] } }, [kid]);
-    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    scope.params = legacy({ kind: "journal", moment: "1", child: "baby" });
     await open();
     await type("What happened", "First swim");
     await act(async () => { vi.advanceTimersByTime(500); await account.drain(); });
@@ -855,7 +859,7 @@ describe("#988: good moments and firsts", () => {
     const account = setup([], { "new:moment": { id: "half", kind: "journal", title: "", body: "Yesterday's smile", child_id: "baby", occurred_at: "2026-12-09T09:52:00.000Z", data: { moment: true }, files: [] } },
       [{ ...(kid as object), birth_date: "2026-12-08", details: { birth_time: "23:40" } } as never]);
     family(account);
-    scope.params = { kind: "journal", moment: "1", born: "1", child: "baby" };
+    scope.params = legacy({ kind: "journal", moment: "1", born: "1", child: "baby" });
     await open();
     // Not the everyday moment she left half-written: that one waits where it was.
     expect(input("What happened").props.value).toBe("");
@@ -873,7 +877,7 @@ describe("#988: good moments and firsts", () => {
   });
   it("asks nobody about caregivers without a family, and never calls a moment a clinician's instruction", async () => {
     setup([], {}, [{ id: "baby", name: "Mia", revision: 1 }]);
-    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    scope.params = legacy({ kind: "journal", moment: "1", child: "baby" });
     await open();
     expect(choices("Also show to caregivers")).toHaveLength(0);
     await act(async () => control("Details").props.onPress());
@@ -882,7 +886,7 @@ describe("#988: good moments and firsts", () => {
   it("adds a first with a name, a day and photos, and asks about caregivers beside the photos", async () => {
     const account = setup([], {}, [kid]);
     family(account);
-    scope.params = { kind: "milestone", child: "baby" };
+    scope.params = legacy({ kind: "milestone", child: "baby" });
     await open();
     const screen = renderer!.root.findAll((node) => String(node.type) === "Screen")[0];
     expect(screen.props.title).toBe("Add a first");
@@ -917,7 +921,7 @@ describe("#988: good moments and firsts", () => {
   it("round 2: Just me takes the caregiver choice off, since only the family's entries have caregivers", async () => {
     const account = setup([], {}, [kid]);
     family(account);
-    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    scope.params = legacy({ kind: "journal", moment: "1", child: "baby" });
     await open();
     await type("What happened", "First swim");
     await act(async () => choices("Also show to caregivers")[0].props.onPress());
@@ -932,7 +936,7 @@ describe("#988: good moments and firsts", () => {
   it("round 2: a first moved to a baby who's only hers starts unshown again", async () => {
     const account = setup([], {}, [kid, { id: "solo", name: "Ana", revision: 1, space_id: "me" } as never]);
     family(account);
-    scope.params = { kind: "milestone", child: "baby" };
+    scope.params = legacy({ kind: "milestone", child: "baby" });
     await open();
     await name("First bath");
     await act(async () => choices("Also show to caregivers")[0].props.onPress());
@@ -942,7 +946,7 @@ describe("#988: good moments and firsts", () => {
   });
   it("round 2: a first starts at noon today, refuses a day ahead, and says so without moving the fields (UI-07)", async () => {
     const account = setup([], {}, [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-01-01" } as never]);
-    scope.params = { kind: "milestone", child: "baby" };
+    scope.params = legacy({ kind: "milestone", child: "baby" });
     await open();
     const day = renderer!.root.findAll((node) => String(node.type) === "DateField")[0];
     await name("First tooth");
@@ -955,7 +959,7 @@ describe("#988: good moments and firsts", () => {
   });
   it("round 2: refuses a photo too big to save before it waits on this phone, and lets the copy go", async () => {
     setup([], {}, [kid]);
-    scope.params = { kind: "milestone", child: "baby" };
+    scope.params = legacy({ kind: "milestone", child: "baby" });
     scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///big.jpg", fileName: "big.jpg", mimeType: "image/jpeg", fileSize: 9 * 1024 * 1024 }] });
     files.preserveFile.mockResolvedValue({ id: "big", uri: "file:///kept/big.jpg", name: "big.jpg", mime_type: "image/jpeg", size: 9 * 1024 * 1024 });
     await open();
@@ -967,7 +971,7 @@ describe("#988: good moments and firsts", () => {
   it("round 3: a moment begun for a baby who's only hers goes Shared when moved to the family's baby", async () => {
     const account = setup([], {}, [{ id: "solo", name: "Ana", revision: 1, space_id: "me" } as never, kid]);
     family(account);
-    scope.params = { kind: "journal", moment: "1", child: "solo" };
+    scope.params = legacy({ kind: "journal", moment: "1", child: "solo" });
     await open();
     const status = shown;
     expect(status()).toMatch(/Just me$/);
@@ -987,7 +991,7 @@ describe("#989: a journal photo from Add", () => {
   it("opens her photos for one photo straight away, with no keyboard behind them, and Save keeps it Shared with family", async () => {
     const account = setup();
     family(account);
-    scope.params = { kind: "journal", photo: "1" };
+    scope.params = legacy({ kind: "journal", photo: "1" });
     scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///p1.jpg", fileName: "p1.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
     files.preserveFile.mockResolvedValue(kept);
     await open();
@@ -1005,7 +1009,7 @@ describe("#989: a journal photo from Add", () => {
   it("opens her photos only once the page has arrived, since iOS drops a picker over a page still sliding in", async () => {
     setup();
     scope.holdArrival = true;
-    scope.params = { kind: "journal", photo: "1" };
+    scope.params = legacy({ kind: "journal", photo: "1" });
     scope.pickPhotos.mockResolvedValue({ canceled: true, assets: [] });
     await open();
     await act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
@@ -1016,7 +1020,7 @@ describe("#989: a journal photo from Add", () => {
   it("still opens them if the page never says it arrived", async () => {
     setup();
     scope.holdArrival = true;
-    scope.params = { kind: "journal", photo: "1" };
+    scope.params = legacy({ kind: "journal", photo: "1" });
     scope.pickPhotos.mockResolvedValue({ canceled: true, assets: [] });
     await open();
     await settle();
@@ -1026,7 +1030,7 @@ describe("#989: a journal photo from Add", () => {
   });
   it("leaves a blank page to write on if she closes her photos", async () => {
     setup();
-    scope.params = { kind: "journal", photo: "1" };
+    scope.params = legacy({ kind: "journal", photo: "1" });
     scope.pickPhotos.mockResolvedValue({ canceled: true, assets: [] });
     await open();
     await settle();
@@ -1036,14 +1040,14 @@ describe("#989: a journal photo from Add", () => {
   });
   it("opens a photo draft she left as it was, without asking for another", async () => {
     setup([], { "new:photo": { id: "left", kind: "journal", title: "", body: "", child_id: null, occurred_at: "2026-11-04T09:52:00.000Z", data: {}, files: [kept] } });
-    scope.params = { kind: "journal", photo: "1" };
+    scope.params = legacy({ kind: "journal", photo: "1" });
     await open();
     await settle();
     expect(scope.pickPhotos).not.toHaveBeenCalled();
   });
   it("refuses a journal photo too big to save before it waits on this phone, and lets the copy go", async () => {
     setup();
-    scope.params = { kind: "journal", photo: "1" };
+    scope.params = legacy({ kind: "journal", photo: "1" });
     scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///big.jpg", fileName: "big.jpg", mimeType: "image/jpeg", fileSize: 9 * 1024 * 1024 }] });
     files.preserveFile.mockResolvedValue({ ...kept, id: "big", uri: "file:///kept/big.jpg", size: 9 * 1024 * 1024 });
     await open();
@@ -1064,7 +1068,7 @@ describe("Photos you can find: a moment of new photos, and Today", () => {
     const account = setup([], {}, [kid]);
     family(account);
     account.state.bootstrap.profile.today_photos = Array.from({ length: 9 }, (_, n) => ({ id: `p${n}`, child: "baby" }));
-    scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "baby" };
+    scope.params = legacy({ kind: "journal", moment: "1", photo: "many", today: "1", child: "baby" });
     scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [1, 2].map((n) => ({ uri: `file:///p${n}.jpg`, fileName: `p${n}.jpg`, mimeType: "image/jpeg", fileSize: 1024 })) });
     files.preserveFile.mockResolvedValueOnce(photo("a")).mockResolvedValueOnce(photo("b"));
     await open();
@@ -1089,7 +1093,7 @@ describe("Photos you can find: a moment of new photos, and Today", () => {
   it("from Add, a moment with photos offers Show on Today on its toast, which says if Today filled up since", async () => {
     const account = setup([], {}, [kid]);
     family(account);
-    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    scope.params = legacy({ kind: "journal", moment: "1", child: "baby" });
     await open();
     await type("What happened", "First smile");
     scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///p.jpg", fileName: "p.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
@@ -1115,7 +1119,7 @@ describe("Photos you can find: a moment of new photos, and Today", () => {
     const account = setup([], {}, [kid]);
     family(account);
     account.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "baby" }));
-    scope.params = { kind: "journal", moment: "1", child: "baby" };
+    scope.params = legacy({ kind: "journal", moment: "1", child: "baby" });
     await open();
     await type("What happened", "First smile");
     scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///p.jpg", fileName: "p.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
@@ -1192,7 +1196,7 @@ describe("#989 round 2: what the page shows is what Save sends", () => {
   it.each([["moment", { moment: "1" }], ["concern", { concern: "1" }]])("#1001: a %s she made Just me stays Just me after switching babies and back", async (_, kind) => {
     const account = setup([], {}, babies);
     place(account);
-    scope.params = { kind: "journal", child: "b", ...kind };
+    scope.params = legacy({ kind: "journal", child: "b", ...kind });
     await open();
     expect(shown()).toBe("Shared");
     await share("just_me");
@@ -1206,7 +1210,7 @@ describe("#989 round 2: what the page shows is what Save sends", () => {
   it("#1001: a moment she made Just me and left as a draft stays Just me after switching babies and back", async () => {
     const account = setup([], {}, babies);
     place(account);
-    scope.params = { kind: "journal", child: "b", moment: "1" };
+    scope.params = legacy({ kind: "journal", child: "b", moment: "1" });
     await open();
     await share("just_me");
     await type("What happened", "Laughed at the dog");
@@ -1626,5 +1630,80 @@ describe("D1: one Photo editor and one Note editor", () => {
     await type("Your entry", "Rash on her arm");
     const saved = await saveAs("Save note");
     expect(saved).toMatchObject({ space_id: "me", record: { kind: "journal", child_id: "mia", data: { concern: true } } });
+  });
+  describe("D2: the retired doors' routes", () => {
+    // A pick queued for a page that never asked (a Note) isn't this page's.
+    beforeEach(() => { scope.pickPhotos.mockReset(); });
+    const held = (data: EditorDraft["data"]): EditorDraft => ({ id: "kept", kind: "journal", title: "Beach day", body: "Beach day with Mia", child_id: "mia",
+      occurred_at: "2026-12-09T09:30:00.000Z", data, files: [] });
+    it("Today's strip and Photos & papers' Add photos open Photo, on Today, for up to 10", async () => {
+      const account = family([mia]);
+      scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "mia" };
+      picks("a");
+      await open();
+      await settle();
+      expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], selectionLimit: 10 });
+      expect(isOn("Show on Today")).toBe(true);
+      expect(account.state.drafts["new:photo-mode"].files).toHaveLength(1);
+      expect(account.state.drafts["new:moment:photos"]).toBeUndefined();
+    });
+    it("Milestones' Add a first opens Photo with First on, and Save sends a first and goes back", async () => {
+      family([mia]);
+      scope.params = { kind: "milestone", child: "mia" };
+      picks("a");
+      await open();
+      await settle();
+      expect(isOn("First")).toBe(true);
+      await type("What happened", "First smile");
+      const saved = await saveAs("Save photo");
+      expect(saved).toMatchObject({ space_id: "fam", record: { kind: "milestone", title: "First smile", child_id: "mia" } });
+      expect(scope.back).toHaveBeenCalled();
+    });
+    it("the Welcome card's old link is a Photo on the birth day, in its own draft", async () => {
+      const account = family([mia]);
+      scope.params = { kind: "journal", moment: "1", photo: "1", born: "1", child: "mia" };
+      picks("a");
+      await open();
+      await settle();
+      expect(account.state.drafts["new:photo-mode:born"]).toMatchObject({ child_id: "mia", data: { moment: true } });
+      expect(account.state.drafts["new:photo-mode:born"].occurred_at.slice(0, 10)).toBe("2026-12-01");
+      expect(isOn("First")).toBe(false);
+    });
+    it("an old Health concern link opens a Note about that baby with Worried on", async () => {
+      family([mia]);
+      scope.params = { kind: "journal", concern: "1", child: "mia" };
+      await open();
+      expect(about().props.value).toBe("mia");
+      expect(isOn("Worried about this")).toBe(true);
+      expect(scope.pickPhotos).not.toHaveBeenCalled();
+    });
+    it.each([
+      ["a moment", { kind: "journal", moment: "1", child: "mia" }, "new:moment", { moment: true }],
+      ["a journal photo", { kind: "journal", photo: "1" }, "new:photo", {}],
+      ["a health concern", { kind: "journal", concern: "1", child: "mia" }, "new:concern:mia", { concern: true }],
+    ])("%s she left in its old slot opens as it was, from its old route or Journal's list, and saves", async (_, route, slot, data) => {
+      for (const params of [route, { draft: slot, kind: "journal" }]) {
+        const account = family([mia]);
+        account.state.drafts = { [slot]: held(data) };
+        scope.pickPhotos.mockClear();
+        scope.params = params as Record<string, string>;
+        await open();
+        await settle();
+        // The editor it was written in: no About row, no picker opened over it.
+        expect(about()).toBeUndefined();
+        expect(scope.pickPhotos).not.toHaveBeenCalled();
+        const saved = await saveAs("Save journal entry");
+        expect(saved).toMatchObject({ type: "save", record: { id: "kept", kind: "journal", data } });
+        // Drawn again once the old slot is empty, as the app is when its state changes.
+        await act(async () => renderer!.update(<Edit />));
+        await settle();
+        // Saved and gone, and the page on its way out didn't turn into a new Photo or Note.
+        expect(Object.keys(account.state.drafts)).toEqual([]);
+        expect(about()).toBeUndefined();
+        expect(scope.pickPhotos).not.toHaveBeenCalled();
+        act(() => renderer!.unmount());
+        renderer = undefined;
+      }
+    });
   });
 });
