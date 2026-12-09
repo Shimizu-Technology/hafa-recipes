@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type Child, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 import { keepItems, trackerById, trackersFor } from "./trackers";
+import { expectNothingAboveMoves } from "./expect-ui07";
 
 const scope = vi.hoisted(() => ({ params: {} as Record<string, string>, account: null as any, toast: vi.fn(), replace: vi.fn(), push: vi.fn(), back: vi.fn(), care: [] as any[], fontScale: 1 }));
 vi.mock("react-native", () => ({
@@ -96,8 +97,8 @@ describe("Add", () => {
     setup([newborn]);
     await mount();
     expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones",
-      "Keep", ...keepItems.map((item) => item.label), "Something I’m worried about", "Moment", "Journal photo",
-      "For Mia", "Medicine", "Temperature", "Note", "Custom", "Shots",
+      "Keep", "Photo", "Note", ...keepItems.map((item) => item.label),
+      "For Mia", "Medicine", "Temperature", "Shots",
       "For you", "Pumping", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "What shows"]);
   });
   it("lists Pumping under For you, as hers to do, and still logs it for the baby", async () => {
@@ -117,51 +118,44 @@ describe("Add", () => {
     await press(keepItems[0].label);
     expect(scope.replace).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: keepItems[0].kind } });
   });
-  it("puts a journal photo with the only baby, so it's in their Photos & papers", async () => {
+  it("D2: Photo opens the Photo editor about this baby, and Note the Note editor, ahead of what she keeps", async () => {
     setup([newborn]);
     await mount();
-    await press("Journal photo");
-    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", photo: "1", child: "baby" } });
-  });
-  it("keeps Journal one tap from writing, with past entries right under it", async () => {
-    setup([newborn]);
-    await mount();
-    await press("Journal");
-    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal" } });
+    const labels = shown(), keep = labels.indexOf("Keep");
+    expect(labels.slice(keep + 1, keep + 3)).toEqual(["Photo", "Note"]);
+    await press("Photo");
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", mode: "photo", child: "baby" } });
+    // A Note starts About where Note says (the baby once born), so a draft about herself isn't moved to the baby.
+    await press("Note");
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", mode: "note" } });
     const past = renderer!.root.findByType("QuietRow" as React.ElementType);
     expect(past.props.title).toBe("Your journal");
     await act(async () => past.props.onPress());
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/journal", params: { filter: "all", at: expect.any(String) } });
   });
-  it("starts a health concern for this baby in one tap from Add, after the tiles she already knows", async () => {
-    setup([newborn]);
-    await mount();
-    const labels = shown(), keep = labels.indexOf("Keep");
-    expect(labels.slice(keep + 1, keep + keepItems.length + 2)).toEqual([...keepItems.map((item) => item.label), "Something I’m worried about"]);
-    await press("Something I’m worried about");
-    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", concern: "1", child: "baby" } });
+  it("D2: retires Journal, Moment, Journal photo, Health concern, Note and Custom from Add, at every stage", async () => {
+    const retired = ["Journal", "Moment", "Journal photo", "Something I’m worried about", "Custom"];
+    for (const children of [[newborn], [{ ...newborn, details: { tracking: { note: true, custom: true } } }], [expected], []]) {
+      setup(children);
+      await mount();
+      for (const label of retired) expect(tile(label), label).toBeUndefined();
+      // Note's only tile is Keep's, even with the Note tracker switched on.
+      expect(tiles().filter((n) => n.props.accessibilityLabel?.startsWith("Note"))).toHaveLength(1);
+      expect(shown().filter((label: string) => label === "Custom")).toEqual([]);
+      act(() => renderer!.unmount());
+    }
   });
-  it("offers a health concern only for a baby who's here, and never to a caregiver", async () => {
-    setup([expected]);
-    await mount();
-    expect(tile("Something I’m worried about")).toBeUndefined();
-    act(() => renderer!.unmount());
+  it("D2: a caregiver gets Photo and Note too, and a role that changes underneath never moves them (UI-07)", async () => {
     const b = setup([{ ...newborn, space_id: "fam" }]);
-    b.state.bootstrap = { ...b.state.bootstrap!, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] } as DeviceState["bootstrap"];
+    const spaces = (role: string) => ({ ...b.state.bootstrap!, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role, generation: 1 }] }) as DeviceState["bootstrap"];
+    b.state.bootstrap = spaces("parent");
     await mount();
-    expect(tile("Something I’m worried about")).toBeUndefined();
-  });
-  it("#988: starts a moment for this baby in one tap, last in Keep so no tile she knows moves, and not for a caregiver", async () => {
-    setup([newborn]);
-    await mount();
-    expect(tile("Moment")!.props.accessibilityHint).toBe("A photo and a line, shared with family");
-    await press("Moment");
-    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", moment: "1", child: "baby" } });
-    act(() => renderer!.unmount());
-    const b = setup([{ ...newborn, space_id: "fam" }]);
-    b.state.bootstrap = { ...b.state.bootstrap!, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] } as DeviceState["bootstrap"];
-    await mount();
-    expect(tile("Moment")).toBeUndefined();
+    for (const label of ["Photo", "Note"]) await expectNothingAboveMoves(renderer!, () => tile(label), async () => {
+      b.state = { ...b.state, bootstrap: spaces(b.state.bootstrap!.spaces!.find((space) => space.id === "fam")!.role === "parent" ? "caregiver" : "parent") };
+      await act(async () => renderer!.update(<Add />));
+    });
+    expect(tile("Photo")).toBeDefined();
+    expect(tile("Note")).toBeDefined();
   });
   it("still logs a diaper in two taps, with no photo step on the way", async () => {
     setup([newborn]);
@@ -183,7 +177,7 @@ describe("Add", () => {
     setup([expected]);
     await mount();
     expect(shown()).toEqual(["Track", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine",
-      "Keep", ...keepItems.map((item) => item.label), "Moment", "Journal photo", "What shows"]);
+      "Keep", "Photo", "Note", ...keepItems.map((item) => item.label), "What shows"]);
   });
   it("brings in a tracker from another stage only when it's on, and What shows still has it", async () => {
     setup([{ ...expected, details: { tracking: { expecting_diaper: true } } }]);
@@ -359,7 +353,7 @@ describe("Add", () => {
     expect(seen[0]).toBe("Set up your baby");
     expect(seen).not.toContain("Track");
     expect(seen).not.toContain("Breastfeed");
-    expect(shown().slice(1)).toEqual(["Keep", ...keepItems.map((item) => item.label), "Moment", "Journal photo"]);
+    expect(shown().slice(1)).toEqual(["Keep", "Photo", "Note", ...keepItems.map((item) => item.label)]);
     await act(async () => rows()[0].props.onPress());
     expect(scope.replace).toHaveBeenCalledWith("/child");
   });

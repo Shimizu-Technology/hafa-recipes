@@ -21,7 +21,7 @@ import { SyncStatus } from "@/components/sync-status";
 import { useMinuteClock } from "@/components/care-glance";
 import { QuickLog } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
-import { loggableWords, panelTrackers, trackerOn, trackersFor, trackingKey } from "../../../lib/trackers";
+import { listedWhileOn, loggableWords, panelTrackers, trackerOn, trackersFor, trackingKey } from "../../../lib/trackers";
 import { LegacyTimer } from "@/components/feed-timer";
 import { OrderToggle, TimelineRow, WeekStrip, dayTitle } from "@/components/tracker-day";
 import { waitingFiles } from "../../../lib/concerns";
@@ -70,7 +70,7 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
     // A link can show a baby other than the selected one. A screen a tile opens goes by the selected one, so those wait until she switches.
     elsewhere = pushed && !!scope && scope !== timingChild(b.state, keyDate(today))?.id,
     // Add logs today, so another day keeps a way to log the rest, short of what she's turned off.
-    moreShown = (day !== today ? panelTrackers(stage).filter((tracker) => child?.details?.tracking?.[trackingKey(tracker.id, stage)] !== false)
+    moreShown = (day !== today ? panelTrackers(stage).filter((tracker) => child?.details?.tracking?.[trackingKey(tracker.id, stage)] !== false && listedWhileOn(tracker, trackerOn(tracker, stage, child?.details)))
       : onNow.filter((tracker) => tracker.opens !== "quick-log" || !logging)).filter((tracker) => !elsewhere || tracker.opens === "panel"),
     // Before the birth she lands on the calendar. Day has what she can log, Today and Add have it too.
     view = chosenView ?? (expecting ? "month" : "day"),

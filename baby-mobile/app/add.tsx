@@ -11,13 +11,11 @@ import { kindIcon } from "@/components/record-row";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { journalHome } from "../lib/use-open-journal";
-import { canAddBaby, canChangeBaby, isCaregiver } from "../lib/spaces";
+import { canAddBaby, canChangeBaby } from "../lib/spaces";
 import { profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { messageFor, type Child } from "@/lib/models";
-import { keepItems, listedFor, otherStage, trackerById, trackerOn, trackerRoute, trackersFor, type Tracker } from "../lib/trackers";
+import { inAdd, keepItems, listedFor, otherStage, trackerById, trackerOn, trackerRoute, trackersFor, type Tracker } from "../lib/trackers";
 import { babyLabel } from "../lib/spaces";
-import { concernLabel } from "../lib/concerns";
-import { momentLabel } from "../lib/moments";
 
 const tileRow = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
@@ -43,7 +41,8 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
       if (current) close();
     },
     quick = useQuickLog({ child, rows: care.all, now, who, afterSave }),
-    listed = trackersFor(stage),
+    // Note and Custom aren't here: Keep has Note, and Custom is switched on in What shows.
+    listed = trackersFor(stage).filter(inAdd),
     panel = quick.flow.panel;
   function open(tracker: Tracker) {
     if (tracker.opens === "quick-log") return quick.toggle(tracker.id as Parameters<typeof quick.toggle>[0]);
@@ -82,8 +81,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
       {(quick.flow.saved || quick.running || quick.openSleep) && <View onTouchStart={quick.flow.track} style={{ gap: 8 }}><QuickPanels quick={quick} section="status" /></View>}
       {tiles(on, true)}
     </View>
-    {/* A caregiver can't share a journal entry with the family, so a concern would only be hers. */}
-    <Keep concernFor={stage === "born" && !isCaregiver(b.state.bootstrap) ? child : undefined} child={child} />
+    <Keep child={child} />
     {group(`For ${babyLabel(child, b.state.bootstrap)}`, rest.filter((tracker) => listedFor(tracker) === "baby"))}
     {group("For you", rest.filter((tracker) => listedFor(tracker) === "her"))}
     {canChangeBaby(b.state.bootstrap, child) && <Row title="What shows" detail="Choose the buttons on Today and Tracker" icon="options-outline" onPress={() => router.replace({ pathname: "/what-shows", params: { child: child.id } })} />}
@@ -91,25 +89,22 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
 }
 
 /**
- * What to keep. A baby who's here also gets a health concern: what she noticed, with photos, shared with the family. Then
- * a moment, a photo and a line the family shares, and a journal photo. Each comes after the tiles she knows, so none of them moves.
+ * What to keep: a Photo and a Note first (Batch D), then the rest, each after the tiles she knows so none of them moves.
+ * A caregiver gets both too: a photo or a note is their own, and a first goes to the family with its baby.
  */
-function Keep({ concernFor, child }: { concernFor?: Child; child?: Child }) {
-  const b = useBaby();
+function Keep({ child }: { child?: Child }) {
   return <View style={{ gap: 8 }}>
     <Copy kind="heading">Keep</Copy>
-    <View style={tileRow}>{keepItems.map((item) => <LogTile key={item.kind} icon={kindIcon[item.kind]} label={item.label} hint={item.detail}
-      onPress={() => router.replace({ pathname: "/edit", params: { kind: item.kind } })} />)}
-      {concernFor && <LogTile icon="medical-outline" label={concernLabel} hint="Something you noticed, with photos for the doctor"
-        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", concern: "1", child: concernFor.id } })} />}
-      {/* A caregiver's journal is only theirs, so a moment, which is for the family, isn't offered. */}
-      {!isCaregiver(b.state.bootstrap) && <LogTile icon="sparkles-outline" label={momentLabel} hint="A photo and a line, shared with family"
-        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", moment: "1", ...(child ? { child: child.id } : {}) } })} />}
-      {/* Last, so nothing above moves: her photos open straight away, then one tap on a photo and Save (#989). With one
-          baby it's theirs, so it's in their Photos & papers. */}
-      <LogTile icon="image-outline" label="Journal photo" hint="Opens your photos. Pick one, then Save."
-        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", photo: "1", ...(child && b.state.bootstrap!.children.length === 1 ? { child: child.id } : {}) } })} /></View>
-    {/* Quiet, under the tiles: writing stays one tap, and what she's already written is right beside it. */}
+    <View style={tileRow}>
+      {/* Her photos open straight away, then Save. The baby here is who it's about. */}
+      <LogTile icon="image-outline" label="Photo" hint="Pick photos, add a line if you like"
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", mode: "photo", ...(child ? { child: child.id } : {}) } })} />
+      {/* About starts where a Note does (the baby once born, else her), so a note she left about herself stays hers. */}
+      <LogTile icon="create-outline" label="Note" hint="A thought, a memory, or something you’re worried about"
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", mode: "note" } })} />
+      {keepItems.map((item) => <LogTile key={item.kind} icon={kindIcon[item.kind]} label={item.label} hint={item.detail}
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: item.kind } })} />)}</View>
+    {/* Quiet, under the tiles: what she's already written is right beside them. */}
     <QuietRow title="Your journal" detail="Past entries and doctor questions" onPress={() => router.replace(journalHome())} />
   </View>;
 }

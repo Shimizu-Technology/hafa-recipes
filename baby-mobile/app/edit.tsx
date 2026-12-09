@@ -1,5 +1,5 @@
 import { snapshotVisit, pregnancyForVisit } from "../lib/prenatal";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, AppState, Image, View } from "react-native";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Crypto from "expo-crypto";
@@ -39,7 +39,7 @@ import { paperTooBig, withoutTakenOff } from "../lib/visit-papers";
 import { LogFields } from "../components/log-fields";
 import { isGoingHome } from "../lib/birth-sync";
 import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow, rowChipLimit } from "../components/journal-composer";
-import { firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, slotMode, startingAbout, type EntryMode } from "../lib/entry-shape";
+import { doorFor, firstHeld, firstProblem, firstsWhere, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, startingAbout, type EntryMode } from "../lib/entry-shape";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
 import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
@@ -82,9 +82,11 @@ export default function Edit() {
     toast = useToast(),
     openJournal = useOpenJournal(),
     showOnToday = useShowOnToday(),
-    openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : params.mode ? modeSlot(params.mode, !!params.born) : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.moment ? (params.born ? "moment:born" : params.photo ? "moment:photos" : "moment") : params.photo ? "photo" : params.kind ?? "journal"));
+    // Fixed for this route, so a draft that Save or Discard clears from an old slot doesn't send the page to another.
+    door = useMemo(() => doorFor(params, b.state.drafts), [JSON.stringify(params)]),
+    openedSlot = door.slot;
   // A Photo or a Note reopened from Journal's drafts comes with only its slot, and opens as the mode it was kept in.
-  const entryMode = params.mode ?? slotMode(openedSlot);
+  const entryMode = door.mode;
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
     // Said where she chose the baby, which can be the details sheet over the page.
@@ -167,7 +169,7 @@ export default function Edit() {
           const keptPrivate = d.shared === false || choiceFor(boot, d)?.shared === false;
           d = { ...moved, shared: keptPrivate ? false : choiceFor(boot, { ...moved, shared: undefined })?.shared };
         }
-        const kind = params.kind ?? "journal",
+        const kind = entryMode ? "journal" : params.kind ?? "journal",
           child = linkedBaby ?? defaultChild(kind, b.state.selectedChild, b.state.bootstrap!.children, dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))),
           lastFeed = b.records
             .filter((r) => r.kind === "feeding" && r.child_id === child)
@@ -193,7 +195,9 @@ export default function Edit() {
         const made = !d;
         d ??= kind === "event" ? newEvent(Crypto.randomUUID(), child, params.day ?? dayKey(profileToday(new Date(), timezone)), timezone)
           // A Photo or a Note says who it's About from the start, and a Photo goes on Today unless she says not.
-          : entryMode ? { ...fresh(kind, startingAbout(entryMode, b.state.bootstrap!.children, linkedBaby ?? b.state.selectedChild), entryMode === "photo" ? { moment: true } : {}), ...(entryMode === "photo" ? { on_today: true } : {}) }
+          // Add a first starts with First on, and a link to the old Health concern with Worried on.
+          : entryMode ? { ...fresh(kind, startingAbout(entryMode, b.state.bootstrap!.children, linkedBaby ?? b.state.selectedChild), entryMode === "photo" ? { moment: true } : door.concern ? { concern: true } : {}),
+            ...(entryMode === "photo" ? { on_today: true } : {}), ...(door.first ? { first: true } : {}) }
           : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : params.moment ? { moment: true } : {});
         // A first she can't keep here (a baby on the way, or Me) is a moment again, so nothing hidden decides what Save sends.
         if (d.first && !firstHeld(b.state.bootstrap, d)) d = { ...d, first: undefined };
@@ -772,7 +776,7 @@ export default function Edit() {
           placeholder="Write anything you want to keep with this entry."
         />
       ));
-  if (!draft && !error && (params.kind ?? b.state.drafts[openedSlot]?.kind ?? b.records.find((r) => r.id === params.id)?.kind) === "journal") return <ComposerOpening />;
+  if (!draft && !error && (entryMode ? "journal" : params.kind ?? b.state.drafts[openedSlot]?.kind ?? b.records.find((r) => r.id === params.id)?.kind) === "journal") return <ComposerOpening />;
   if (!draft)
     return (
       <Screen title="Your draft" back>
