@@ -6,7 +6,7 @@ import { stampedDraft } from "./spaces";
 import { pendingRecords, privateBabyMessage } from "./outbox";
 import { sanitizeFamilyAccess } from "./family-access";
 const scope = vi.hoisted(() => ({
-  account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), back: vi.fn(), toast: vi.fn(),
+  account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), back: vi.fn(), push: vi.fn(), toast: vi.fn(),
   arrive: null as null | (() => void), holdArrival: false,
   sheet: vi.fn(), pickPhotos: vi.fn(), alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[],
 }));
@@ -22,7 +22,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView", useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
-vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { scope.arrive = arrive; if (!scope.holdArrival) queueMicrotask(arrive); return () => {}; } }), useLocalSearchParams: () => scope.params, Stack: { Screen: () => null }, router: { push: vi.fn(), dismissTo: scope.dismiss, back: scope.back, canGoBack: () => true } }));
+vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { scope.arrive = arrive; if (!scope.holdArrival) queueMicrotask(arrive); return () => {}; } }), useLocalSearchParams: () => scope.params, Stack: { Screen: () => null }, router: { push: scope.push, dismissTo: scope.dismiss, back: scope.back, canGoBack: () => true } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `fixture-${++id}` }; });
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: (...args: unknown[]) => scope.pickPhotos(...args) }));
@@ -1328,7 +1328,7 @@ describe("D1: one Photo editor and one Note editor", () => {
     expect(saved.record.data.milestone_id).toBeUndefined();
     expect("first" in saved.record || "on_today" in saved.record).toBe(false);
     expect(account.state.todayPending).toEqual([{ record: saved.record.id, child: "mia" }]);
-    expect(scope.toast).toHaveBeenLastCalledWith("Saved · on Today", expect.objectContaining({ label: "Undo" }));
+    expect(scope.toast).toHaveBeenLastCalledWith("Saved · on Today", expect.objectContaining({ label: "Open album" }));
     expect(scope.back).toHaveBeenCalled();
     expect(scope.dismiss).not.toHaveBeenCalled();
   });
@@ -1401,7 +1401,7 @@ describe("D1: one Photo editor and one Note editor", () => {
       renderer = undefined;
     }
   });
-  it("Photo: with Show on Today off it saves without Today, and Undo takes it back", async () => {
+  it("Photo: with Show on Today off it saves without Today, and its toast opens the album it's in (Leon, Dec 10)", async () => {
     const account = family([mia]);
     photoMode();
     picks("a");
@@ -1414,8 +1414,11 @@ describe("D1: one Photo editor and one Note editor", () => {
     expect(account.state.todayPending).toBeUndefined();
     const [message, action] = scope.toast.mock.calls.at(-1)!;
     expect(message).toBe("Saved");
+    expect(action.label).toBe("Open album");
     await act(async () => { await action.onPress(); });
-    expect(account.state.outbox.some((m: { type: string }) => m.type === "delete") || !account.state.outbox.some((m: { record?: { id: string } }) => m.record?.id === saved.record.id)).toBe(true);
+    expect(scope.push).toHaveBeenCalledWith({ pathname: "/photos", params: { child: "mia" } });
+    // The album is where it's kept, so the save stays.
+    expect(account.state.outbox.some((m: { record?: { id: string } }) => m.record?.id === saved.record.id)).toBe(true);
   });
   it("Note: about Me while expecting, Worried makes it a concern without moving anything, and Save goes back with See in Journal", async () => {
     const account = family([bump]);
@@ -1577,7 +1580,7 @@ describe("D1: one Photo editor and one Note editor", () => {
       expect(writes).toBe(1);
       expect(saved.record).toMatchObject({ kind: "journal", data: { moment: true } });
       expect(account.state.todayPending).toEqual([{ record: saved.record.id, child: "mia" }]);
-      expect(scope.toast).toHaveBeenLastCalledWith("Saved · on Today", expect.objectContaining({ label: "Undo" }));
+      expect(scope.toast).toHaveBeenLastCalledWith("Saved · on Today", expect.objectContaining({ label: "Open album" }));
       expect(scope.back).toHaveBeenCalled();
     });
     it("says Today is full and still saves when it is", async () => {
@@ -1589,7 +1592,7 @@ describe("D1: one Photo editor and one Note editor", () => {
       await settle();
       await saveAs("Save photo");
       expect(account.state.todayPending).toBeUndefined();
-      expect(scope.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.", expect.objectContaining({ label: "Undo" }));
+      expect(scope.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.", expect.objectContaining({ label: "Open album" }));
       expect(scope.back).toHaveBeenCalled();
     });
     it("gives every row one room at any text size, so a long line in a switch's place moves nothing under it (UI-07)", async () => {

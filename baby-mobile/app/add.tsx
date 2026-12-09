@@ -104,6 +104,8 @@ function Keep({ child }: { child?: Child }) {
         onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", mode: "note" } })} />
       {keepItems.map((item) => <LogTile key={item.kind} icon={kindIcon[item.kind]} label={item.label} hint={item.detail}
         onPress={() => router.replace({ pathname: "/edit", params: { kind: item.kind } })} />)}</View>
+    {/* Quiet, under the tiles, so none of them moves: every photo she's kept, in one album. */}
+    {child && <QuietRow title="See all photos" onPress={() => router.replace({ pathname: "/photos", params: { child: child.id } })} />}
     {/* Quiet, under the tiles: what she's already written is right beside them. */}
     <QuietRow title="Your journal" detail="Past entries and doctor questions" onPress={() => router.replace(journalHome())} />
   </View>;

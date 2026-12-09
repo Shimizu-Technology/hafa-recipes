@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { Modal, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FLOATING_HEIGHT, Icon, PressTarget, fonts, radii, tap, typeScale, useColors, type IconName } from "./ui";
@@ -13,15 +13,19 @@ const ASK_BUTTON_HEIGHT = FLOATING_HEIGHT;
 /**
  * Choices as a sheet the app draws itself: the same Soft surface on iOS 18, iOS 26 and Android, instead of
  * the system action sheet, which changes look between iOS versions. A choice runs once the sheet has gone,
- * so a confirmation alert or the next screen never collides with it closing.
+ * so a confirmation alert or the next screen never collides with it closing. With a `preview`, it's a long-press peek:
+ * the picture large above the choices, and a tap on it opens it.
  */
-export function ActionSheet({ visible, title, message, actions, onClose, cancelTitle = "Cancel" }: {
+export function ActionSheet({ visible, title, message, actions, onClose, cancelTitle = "Cancel", preview }: {
   visible: boolean; title?: string; message?: string; actions: MenuAction[]; onClose: () => void; cancelTitle?: string;
+  preview?: { content: ReactNode; label: string; onPress: () => void };
 }) {
-  const c = useColors(), { bottom } = useSafeAreaInsets(), { fontScale, height } = useWindowDimensions(),
+  const c = useColors(), { bottom } = useSafeAreaInsets(), { fontScale, height, width } = useWindowDimensions(),
+    // Square, and never so tall that the choices under it scroll on a small phone.
+    side = Math.min(width - 16, 560, height * 0.42),
     pending = useRef<(() => void) | null>(null);
   function flush() { const run = pending.current; pending.current = null; run?.(); }
-  function choose(action: MenuAction) {
+  function choose(action: Pick<MenuAction, "onPress">) {
     tap();
     pending.current = action.onPress;
     onClose();
@@ -33,6 +37,10 @@ export function ActionSheet({ visible, title, message, actions, onClose, cancelT
       <Pressable accessibilityRole="button" accessibilityLabel="Close menu" onPress={onClose}
         style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: c.scrim }} />
       <View accessibilityViewIsModal style={{ width: "100%", maxWidth: 560, alignSelf: "center", gap: 8 }}>
+        {preview && <PressTarget accessibilityRole="imagebutton" accessibilityLabel={preview.label} onPress={() => choose(preview)}
+          style={{ width: side, height: side, alignSelf: "center", marginBottom: 4, borderRadius: radii.grouped, overflow: "hidden", backgroundColor: c.surface }}>
+          {preview.content}
+        </PressTarget>}
         <View style={{ borderRadius: radii.grouped, backgroundColor: c.surface, overflow: "hidden", maxHeight: height * 0.75 }}>
           <ScrollView bounces={false} keyboardShouldPersistTaps="handled">
             {(!!title || !!message) && <View style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8, gap: 4 }}>

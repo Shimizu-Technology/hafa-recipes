@@ -5,16 +5,17 @@ import { emptyState, type BabyRecord, type RecordData } from "./models";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>, thumbs: [] as string[],
-  alert: vi.fn(), share: vi.fn(async () => undefined), uuid: 0 }));
+  alert: vi.fn(), share: vi.fn(async () => undefined), uuid: 0, tap: vi.fn() }));
 vi.mock("react-native", () => {
   class Value { constructor(public value: number) {} setValue(value: number) { this.value = value; } interpolate() { return this; } }
-  return { View: "View", Text: "Text", ScrollView: "ScrollView", FlatList: "FlatList", Modal: "Modal", StatusBar: "StatusBar", Alert: { alert: mock.alert },
+  return { View: "View", Text: "Text", ScrollView: "ScrollView", FlatList: "FlatList", Modal: "Modal", StatusBar: "StatusBar", Pressable: "Pressable", Platform: { OS: "ios" }, Alert: { alert: mock.alert },
     AccessibilityInfo: { isScreenReaderEnabled: async () => false }, Animated: { View: "AnimatedView", Value }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) };
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `m${++mock.uuid}` }));
 vi.mock("../lib/files", () => ({ openAttachment: mock.share }));
+vi.mock("../components/tab-stack", () => ({ HeaderIconButton: "HeaderIconButton" }));
 vi.mock("expo-router", () => ({ router: { push: mock.push }, useLocalSearchParams: () => mock.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/models", () => import("./models"));
@@ -24,7 +25,8 @@ vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => new Set<string>() 
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
-  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, typeScale: { subhead: {}, headline: {}, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }) }));
+  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FLOATING_HEIGHT: 52, typeScale: { subhead: {}, headline: {}, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
+  tap: mock.tap }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import Photos from "../app/photos";
@@ -162,14 +164,14 @@ describe("Photos you can find", () => {
     setup("parent");
     await mount();
     const rows = all("Row");
-    expect(rows.map((n) => n.props.title)).toEqual(["Add photos", "Choose photos for Today"]);
+    expect(rows.map((n) => n.props.title)).toEqual(["Add photos", "Choose for Today"]);
     await act(async () => { rows[0].props.onPress(); });
     expect(mock.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "many", child: "mia" } });
     // A caregiver in the baby's family keeps no moments.
     setup("caregiver");
     mock.baby.state.bootstrap.children[0].space_id = "fam";
     await act(async () => { renderer!.update(<Photos />); });
-    expect(all("Row").map((n) => n.props.title)).toEqual(["Choose photos for Today"]);
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Choose for Today"]);
   });
   it("puts a photo on Today from its own page, takes it off again, and says when Today is full", async () => {
     setup("parent");
@@ -302,7 +304,7 @@ describe("The album (Leon, Dec 9)", () => {
     expect(mock.baby.state.outbox.some((m: any) => m.type === "delete")).toBe(false);
     await act(async () => { renderer!.update(<Photos />); });
     expect(tiles()).not.toContain("moment-file");
-    expect(all("Modal")).toHaveLength(0);
+    expect(all("Modal").filter((n) => n.props.visible)).toHaveLength(0);
     const [words, undo] = mock.toast.mock.calls.at(-1)!;
     expect(words).toBe("Photo removed.");
     await act(async () => { await undo.onPress(); });
@@ -392,6 +394,111 @@ describe("The album (Leon, Dec 9)", () => {
     expect(mock.baby.api.profile).toHaveBeenCalledTimes(1);
     expect(mock.baby.state.bootstrap.profile.today_photos).toEqual(others);
     expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+  });
+  /** The long-press menu, once open. */
+  const sheet = () => all("Modal").find((n) => n.props.onDismiss)!;
+  const menu = () => sheet().findAll((n) => String(n.type) === "PressTarget" && n.props.accessibilityRole === "button").map((n) => n.props.accessibilityLabel);
+  /** A menu choice runs once the menu has gone, as on the phone. */
+  async function choose(title: string) {
+    await act(async () => { sheet().findAll((n) => n.props.accessibilityLabel === title)[0].props.onPress(); });
+    await act(async () => { sheet().props.onDismiss(); });
+  }
+  const hold = (id: string) => act(async () => { tile(id).props.onLongPress(); });
+
+  it("has Choose for Today at the top, which opens the album with Today's photos ticked (Leon, Dec 10)", async () => {
+    parent();
+    mock.baby.state.bootstrap.profile.today_photos = [{ id: "milestone-file", child: "mia" }];
+    await mount();
+    const row = all("Row").find((n) => n.props.title === "Choose for Today")!;
+    // Above the chips and the grid, so it's there from the first draw.
+    expect(all("Row").indexOf(row)).toBeLessThan(2);
+    await act(async () => { row.props.onPress(); });
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: "mia", today: "1" } });
+    mock.params = { child: "mia", today: "1" };
+    await act(async () => { renderer!.update(<Photos />); });
+    expect(tile("milestone-file").props.accessibilityState).toMatchObject({ checked: true });
+    expect(tile("moment-file").props.accessibilityState).toMatchObject({ checked: false });
+  });
+  it("a long press peeks at a photo, large, with the viewer's actions; tapping the picture opens it", async () => {
+    parent();
+    await mount();
+    expect(all("Modal").filter((n) => n.props.visible)).toHaveLength(0);
+    await hold("moment-file");
+    expect(mock.tap).toHaveBeenCalled();
+    expect(sheet().props.visible).toBe(true);
+    expect(sheet().findAllByType("SavedThumb" as any)[0].props.id).toBe("moment-file");
+    expect(menu()).toEqual(["Show on Today", "Share", "Remove photo", "Cancel"]);
+    await choose("Open this photo");
+    expect(sheet().props.visible).toBe(false);
+    expect(all("FlatList")[0].props.data[all("FlatList")[0].props.initialScrollIndex].key).toBe("moment-file");
+  });
+  it("runs the peek's Show on Today, Share and Remove through the viewer's own code, with its rules", async () => {
+    parent();
+    await mount();
+    await hold("moment-file");
+    await choose("Show on Today");
+    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "moment-file", child: "mia" }] }, 1);
+    expect(mock.toast).toHaveBeenLastCalledWith("On Today.");
+    await act(async () => { renderer!.update(<Photos />); });
+    await hold("moment-file");
+    expect(menu()[0]).toBe("Remove from Today");
+    await choose("Share");
+    expect(mock.share).toHaveBeenCalledWith(mock.baby.api, "moment-file", mock.baby.getToken, "owner", mock.baby.current);
+    // Today full past 12: nothing is written, and she's told.
+    mock.baby.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
+    await act(async () => { renderer!.update(<Photos />); });
+    await hold("milestone-file");
+    await choose("Show on Today");
+    expect(mock.baby.api.profile).toHaveBeenCalledTimes(1);
+    expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    // Remove asks first, holds one save, and offers Undo.
+    await hold("journal-file");
+    await choose("Remove photo");
+    expect(mock.alert.mock.calls[0][0]).toBe("Remove this photo?");
+    await act(async () => { mock.alert.mock.calls[0][2][1].onPress(); });
+    await act(async () => undefined);
+    expect(mock.baby.state.outbox).toHaveLength(1);
+    expect(mock.baby.state.outbox[0]).toMatchObject({ type: "save", photo_removal: ["journal-file"], record: { id: "journal", data: { attachment_ids: [] } } });
+    const [words, undo] = mock.toast.mock.calls.at(-1)!;
+    expect([words, undo.label]).toEqual(["Photo removed.", "Undo"]);
+    await act(async () => { await undo.onPress(); });
+    expect(mock.baby.state.outbox).toEqual([]);
+  });
+  it("never offers Remove in the peek for a file whose type isn't known, and a paper only opens (Neon, #1038)", async () => {
+    // Never read on this phone: offline, or before its thumbnail loads.
+    const unread = { ...row("unread", "journal", {}), data: { attachment_ids: ["unread-x"] } };
+    parent("parent", [unread, ...read], { typed: false });
+    await mount();
+    await hold("unread-x");
+    expect(menu()).toEqual(["Show on Today", "Share", "Cancel"]);
+    await act(async () => { sheet().props.onRequestClose(); });
+    await hold("visit-file");
+    expect(menu()).toEqual(["Open", "Cancel"]);
+    await choose("Open");
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/photo", params: { id: "visit-file", record: "visit", kind: "event", source: "visit", child: "mia" } });
+    // A diaper's photo, read as one, can be shared or removed, never put on Today, as in the viewer.
+    rememberAttachmentType("diaper-file", "image/jpeg");
+    await hold("diaper-file");
+    expect(menu()).toEqual(["Share", "Remove photo", "Cancel"]);
+  });
+  it("gives VoiceOver the same actions on each tile, and none while Select is on", async () => {
+    parent();
+    await mount();
+    const actions = (id: string) => tile(id).props.accessibilityActions?.map((one: { label: string }) => one.label);
+    expect(actions("moment-file")).toEqual(["Show on Today", "Share", "Remove photo"]);
+    expect(actions("visit-file")).toEqual(["Open"]);
+    await act(async () => { tile("moment-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Show on Today" } }); });
+    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "moment-file", child: "mia" }] }, 1);
+    await act(async () => { tile("journal-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Remove photo" } }); });
+    expect(mock.alert.mock.calls[0][0]).toBe("Remove this photo?");
+    // A caregiver's tile on a parent's photo has no Remove.
+    await act(async () => { renderer?.unmount(); });
+    parent("caregiver");
+    await mount();
+    expect(actions("moment-file")).toEqual(["Show on Today", "Share"]);
+    await act(async () => { header().props.onPress(); });
+    expect(tile("moment-file").props.accessibilityActions).toBeUndefined();
+    expect(tile("moment-file").props.onLongPress).toBeUndefined();
   });
   it("opens as Photos for Today to choose, from the old link too", async () => {
     parent();

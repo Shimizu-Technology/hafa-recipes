@@ -18,7 +18,9 @@ import { openAttachment } from "../lib/files";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { AlbumTile } from "../components/album-tile";
 import { PhotoViewer, ViewerButton } from "../components/photo-viewer";
-import { Button, Copy, FilterChips, Grouped, HeaderAction, Loading, Notice, Row, Screen, useToast } from "@/components/ui";
+import { ActionSheet, type MenuAction } from "../components/detail-chrome";
+import { SavedThumb } from "@/components/saved-thumb";
+import { Button, Copy, FilterChips, Grouped, HeaderAction, Loading, Notice, Row, Screen, tap, useToast } from "@/components/ui";
 import TodayPhotos from "./today-photos";
 
 /** Enough to fill a small phone's screen a few times over. More load only when she asks, so no tile below is fetched. */
@@ -32,14 +34,15 @@ export default function Photos() {
 
 /**
  * Photos & papers (#990) as an album, like Photos on the iPhone (Leon, Dec 9): a square grid, newest first; a photo opens
- * full screen to swipe through, with its own actions; Select picks several to show on Today or take off their entries.
+ * full screen to swipe through, with its own actions; a long press peeks at one with the same actions (Dec 10); Select
+ * picks several to show on Today or take off their entries.
  * Every item comes from `useGallery`, so each keeps its own entry's access, and one taken back leaves at once.
  */
 function Album({ childId }: { childId?: string }) {
   const b = useBaby(), toast = useToast(), add = useAddPhotos(), bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
     timeZone = bootstrap?.profile.timezone, { rows, failed, items, retry } = useGallery(childId),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
-    [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null),
+    [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null), [peek, setPeek] = useState<string | null>(null),
     [notice, setNotice] = useState<{ text: string; at: number }>(), [busy, setBusy] = useState(false), working = useRef(false);
   const sources = (Object.keys(sourceWords) as GallerySource[]).filter((one) => items.some((item) => item.source === one)),
     // A place that's gone (its last item deleted or taken back) shows everything again rather than an empty choice.
@@ -104,6 +107,23 @@ function Album({ childId }: { childId?: string }) {
       }) },
     ]);
   }
+  const openPaper = (item: GalleryItem) => router.push({ pathname: "/photo", params: { id: item.id, record: item.record.id, kind: item.record.kind, source: item.source, child: child.id } });
+  const toggleToday = (item: GalleryItem) => void run(() => onToday.has(item.id) ? offToday(item) : showOnToday([item]));
+  const share = (item: GalleryItem) => void run(() => openAttachment(b.api, item.id, b.getToken, b.owner, b.current));
+  /**
+   * One item's own actions, as the long-press menu and VoiceOver offer them: the viewer's, through the same calls and the
+   * same rules. A paper only opens.
+   */
+  function actionsFor(item: GalleryItem): MenuAction[] {
+    if (isPaper(item)) return [{ title: "Open", icon: "document-text-outline", onPress: () => openPaper(item) }];
+    const on = onToday.has(item.id);
+    return [
+      ...canShow(item) ? [{ title: on ? "Remove from Today" : "Show on Today", icon: on ? "remove-circle-outline" as const : "sunny-outline" as const, onPress: () => toggleToday(item) }] : [],
+      { title: "Share", icon: "share-outline", onPress: () => share(item) },
+      ...canRemove(item, bootstrap, own) ? [{ title: "Remove photo", icon: "trash-outline" as const, destructive: true, onPress: () => remove([item]) }] : [],
+    ];
+  }
+  const peeking = peek ? byId.get(peek) : undefined;
   const pick = (id: string) => setPicking((now) => now && (now.includes(id) ? now.filter((one) => one !== id) : [...now, id]));
   const label = (item: GalleryItem) => `${isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
   return <Screen title="Photos & papers" subtitle={child.name} back
@@ -119,7 +139,7 @@ function Album({ childId }: { childId?: string }) {
     <Grouped>
       {canChangeBaby(bootstrap, child) && <Row title="Add photos" detail="Pick a few, add a line if you like, and Save" icon="camera-outline"
         onPress={() => add(child.id, false, toast)} />}
-      <Row title="Choose photos for Today" detail="A few to show under the date" icon="albums-outline"
+      <Row title="Choose for Today" detail="Tick a few to show under the date" icon="sunny-outline"
         onPress={() => router.push({ pathname: "/photos", params: { child: child.id, today: "1" } })} />
     </Grouped>
     <View style={{ gap: 8 }}>
@@ -137,14 +157,16 @@ function Album({ childId }: { childId?: string }) {
       : !showing.length ? <Copy tone="muted">{items.length ? "Nothing here with this choice." : "No photos or papers yet. Photos on moments, milestones, diapers, concerns and the journal show here, with visit and hospital papers."}</Copy>
       : <View testID="album" style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
         {showing.slice(0, shown).map((item) => {
-          const paper = isPaper(item), on = !!picking?.includes(item.id);
+          const paper = isPaper(item), on = !!picking?.includes(item.id), actions = picking ? [] : actionsFor(item);
           // While choosing, a paper stays where it is, dimmed: Today and Remove are for photos.
           return <AlbumTile key={item.id} id={item.id} accessibilityRole={picking ? "checkbox" : "button"} accessibilityLabel={label(item)}
             accessibilityState={picking ? { checked: on, disabled: paper } : undefined} picked={picking && !paper ? on : undefined} dim={!!picking && paper}
             onToday={onToday.has(item.id)} onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); else setTyped((n) => n + 1); }}
-            onPress={() => picking ? !paper && pick(item.id) : paper
-              ? router.push({ pathname: "/photo", params: { id: item.id, record: item.record.id, kind: item.record.kind, source: item.source, child: child.id } })
-              : (setNotice(undefined), setViewing(item.id))} />;
+            onPress={() => picking ? !paper && pick(item.id) : paper ? openPaper(item) : (setNotice(undefined), setViewing(item.id))}
+            // Held, as in Photos: a large look and its actions. VoiceOver has the same actions on the tile.
+            onLongPress={picking ? undefined : () => { tap(); setPeek(item.id); }}
+            accessibilityActions={actions.length ? actions.map((one) => ({ name: one.title, label: one.title })) : undefined}
+            onAccessibilityAction={(e) => actions.find((one) => one.title === e.nativeEvent.actionName)?.onPress()} />;
         })}
       </View>}
     {showing.length > shown && <Button secondary title="Show more" onPress={() => setShown((n) => n + pageSize)} />}
@@ -156,11 +178,15 @@ function Album({ childId }: { childId?: string }) {
         const on = onToday.has(item.id);
         return <>
           {canShow(item) && <ViewerButton icon={on ? "remove-circle-outline" : "sunny-outline"} title={on ? "Remove from Today" : "Show on Today"} busy={busy}
-            onPress={() => { setNotice(undefined); void run(() => on ? offToday(item) : showOnToday([item])); }} />}
-          <ViewerButton icon="share-outline" title="Share" busy={busy} onPress={() => void run(() => openAttachment(b.api, item.id, b.getToken, b.owner, b.current))} />
+            onPress={() => { setNotice(undefined); toggleToday(item); }} />}
+          <ViewerButton icon="share-outline" title="Share" busy={busy} onPress={() => share(item)} />
           <RemoveButton item={item} may={canRemove(item, bootstrap, own)} busy={busy} onPress={() => remove([item])} onKnown={() => setTyped((n) => n + 1)} />
         </>;
       }} />}
+    {/* Its picture reads its type as it loads, so Remove can come once it's known to be a photo. */}
+    <ActionSheet visible={!!peeking} onClose={() => setPeek(null)} title={peeking && captionFor(peeking.record, timeZone)} actions={peeking ? actionsFor(peeking) : []}
+      preview={peeking && { label: `Open ${isPaper(peeking) ? "this paper" : "this photo"}`, onPress: () => isPaper(peeking) ? openPaper(peeking) : (setNotice(undefined), setViewing(peeking.id)),
+        content: <SavedThumb key={peeking.id} id={peeking.id} onKnown={() => setTyped((n) => n + 1)} /> }} />
   </Screen>;
 }
 
