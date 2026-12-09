@@ -54,6 +54,9 @@ function Album({ childId }: { childId?: string }) {
     photos = showing.filter((item) => !isPaper(item)),
     // Only those still here count, so one taken back while she's choosing drops out of the count and the actions.
     picked = (picking ?? []).flatMap((id) => byId.get(id) ?? []), showable = picked.filter(canShow), removable = picked.filter((item) => canRemove(item, bootstrap, own));
+  // A photo taken back or moved to Just me while its menu is open is let go, so if it's shared again the menu doesn't open by itself.
+  const gone = !!peek && !byId.has(peek.id);
+  useEffect(() => { if (gone) setPeek(undefined); }, [gone]);
   if (!child) return <Screen title="Photos & papers" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
 
   /** One action at a time, however quick the taps. */

@@ -908,6 +908,36 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
     expect(undo).toHaveBeenCalledOnce();
     expect(album).toHaveBeenCalledOnce();
   });
+  it("runs one action for a double tap or two fingers in the same turn, and keeps the toast that action shows (Neon, #1046)", async () => {
+    vi.useFakeTimers();
+    // As the real Undo does: it waits on its write before it says so.
+    const album = vi.fn(), undo = vi.fn(async () => { await Promise.resolve(); show("Undone."); });
+    await open("Saved", { label: "Undo", onPress: undo }, { label: "Open album", onPress: album });
+    await act(async () => { vi.advanceTimersByTime(350); });
+    // All three land before React draws again, each holding this toast's own handlers.
+    const [first, again, other] = [button("Undo")!, button("Undo")!, button("Open album")!];
+    await act(async () => { first.props.onPress(); again.props.onPress(); other.props.onPress(); });
+    expect(undo).toHaveBeenCalledOnce();
+    expect(album).not.toHaveBeenCalled();
+    expect(renderer!.root.findAllByType("Text" as React.ElementType).map(n => n.props.children)).toContain("Undone.");
+  });
+  it("runs nothing for a tap that lands after the toast was taken away (Neon, #1046)", async () => {
+    vi.useFakeTimers();
+    const undo = vi.fn();
+    await mount(<ToastProvider><Host /></ToastProvider>);
+    let dismiss!: () => void;
+    await act(async () => { dismiss = show("Diaper deleted.", { label: "Undo", onPress: undo }); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { vi.advanceTimersByTime(350); });
+    const late = button("Undo")!;
+    await act(async () => { dismiss(); late.props.onPress(); });
+    expect(undo).not.toHaveBeenCalled();
+    // A message tap that closes it is the same: Undo's tap in that turn does nothing.
+    await act(async () => { show("Diaper deleted.", { label: "Undo", onPress: undo }); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { vi.advanceTimersByTime(350); });
+    const [words, tap] = [message(), button("Undo")!];
+    await act(async () => { words.props.onPress(); tap.props.onPress(); });
+    expect(undo).not.toHaveBeenCalled();
+  });
   it("takes Undo away at its expiry or when leaving sends the held change, leaving Open album where it was", async () => {
     vi.useFakeTimers();
     await open("Saved", { label: "Undo", onPress: vi.fn(), until: Date.now() + 3000 }, { label: "Open album", onPress: vi.fn() });

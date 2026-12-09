@@ -557,6 +557,24 @@ describe("The album (Leon, Dec 9)", () => {
     expect(sheet().findAllByType("SavedThumb" as any)).toHaveLength(0);
     expect(tiles()).not.toContain("moment-file");
   });
+  it("doesn't open the menu by itself when a photo taken back while it was open is shared again (Neon, #1046)", async () => {
+    parent("caregiver");
+    await mount();
+    await hold("moment-file");
+    const shared = mock.baby.state, records = mock.baby.records;
+    mock.baby.state = { ...shared, removed: ["fam:moment"] };
+    mock.baby.records = [];
+    await act(async () => { renderer!.update(<Photos />); });
+    expect(sheet().props.visible).toBe(false);
+    // The parent shares it again: it's back in the album, and the menu stays shut until she holds it.
+    mock.baby.state = shared;
+    mock.baby.records = records;
+    mock.baby.changeTick = 1;
+    await act(async () => { renderer!.update(<Photos />); });
+    expect(tiles()).toContain("moment-file");
+    expect(sheet().props.visible).toBe(false);
+    expect(sheet().findAllByType("SavedThumb" as any)).toHaveLength(0);
+  });
   it("gives VoiceOver the same actions on each tile, and none while Select is on", async () => {
     parent();
     await mount();

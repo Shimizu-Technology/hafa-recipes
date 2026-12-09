@@ -1147,11 +1147,20 @@ export function ToastProvider({ children }: PropsWithChildren) {
     [spent, setSpent] = useState<string[]>([]),
     shown = useRef(0),
     appeared = useRef(0),
+    // The toast showing now, known at once: two taps in one turn (a double tap, or two fingers on Undo and Open album)
+    // see the first one's effect here before React draws again, so only one action runs.
+    open = useRef<number | null>(null),
+    /** Takes toast `key` away, if it's still the one showing; a toast shown since stays. */
+    close = (key: number) => {
+      if (open.current === key) open.current = null;
+      setToast((current) => (current?.key === key ? null : current));
+    },
     show = useRef<ShowToast>((message, action, second) => {
       const key = ++shown.current;
       appeared.current = Date.now();
+      open.current = message ? key : null;
       setToast(message ? { message, actions: [action, second].filter((one): one is ToastAction => !!one), key } : null);
-      return () => setToast((current) => (current?.key === key ? null : current));
+      return () => close(key);
     }),
     spend = (key: number, at: number) => setSpent((now) => [...now.filter((one) => one.startsWith(`${key}:`)), `${key}:${at}`]),
     live = (toast?.actions ?? []).map((one, at) => !spent.includes(`${toast!.key}:${at}`) && !(one.until && one.until <= Date.now()) ? one : undefined),
@@ -1180,7 +1189,7 @@ export function ToastProvider({ children }: PropsWithChildren) {
         timer = setTimeout(
           () =>
             Animated.timing(enter, { toValue: 0, duration: 150, easing: easeOut, useNativeDriver: true }).start(
-              () => setToast((current) => (current?.key === toast.key ? null : current))
+              () => close(toast.key)
             ),
           // Leave time to reach Undo; plain confirmations clear sooner.
           toast.actions.length ? (reader ? 20000 : 8000) : 4500
@@ -1194,10 +1203,10 @@ export function ToastProvider({ children }: PropsWithChildren) {
   }, [toast]);
   function press(at: number) {
     const action = live[at];
-    if (!toast || !action || Date.now() - appeared.current < undoSettle) return;
+    if (!toast || !action || open.current !== toast.key || Date.now() - appeared.current < undoSettle) return;
     // A tap already on its way when the time came.
     if (action.until && action.until <= Date.now()) return spend(toast.key, at);
-    setToast(null);
+    close(toast.key);
     void action.onPress();
   }
   return (
@@ -1230,7 +1239,7 @@ export function ToastProvider({ children }: PropsWithChildren) {
             elevation: 6,
           }}
         >
-          <PressTarget style={two ? { paddingVertical: 9, paddingRight: 9 } : { flex: 1, paddingVertical: 9 }} onPress={() => setToast(null)}>
+          <PressTarget style={two ? { paddingVertical: 9, paddingRight: 9 } : { flex: 1, paddingVertical: 9 }} onPress={() => close(toast.key)}>
             <Text key={fontScale} maxFontSizeMultiplier={2} style={{ color: c.background, fontFamily: fonts.regular, fontSize: 15, lineHeight: 20 }}>
               {toast.message}
             </Text>
