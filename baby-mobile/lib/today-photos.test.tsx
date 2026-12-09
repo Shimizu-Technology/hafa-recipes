@@ -1,12 +1,12 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type RecordData, type TodayPhoto } from "./models";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), back: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>,
   reduced: false as boolean | null, read: null as null | (() => Promise<unknown[]>) }));
-vi.mock("react-native", () => ({ View: "View", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: 1 }) }));
+vi.mock("react-native", () => ({ View: "View", ScrollView: "ScrollView", Text: "Text", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-router", async () => {
   const { useEffect } = await import("react");
@@ -19,13 +19,14 @@ vi.mock("./use-events", () => ({ allPages: async (read: (page: object) => unknow
 vi.mock("./use-care-summary", () => ({ useDeleted: () => new Set<string>() }));
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => mock.reduced }));
-const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Screen: "Screen",
-  radii: { tile: 22 }, useColors: () => ({ surface: "#fff", soft: "#eee", addFill: "#a55", scrim: "#0006" }), useToast: () => mock.toast }));
+const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Screen: "Screen", Row: "Row",
+  radii: { tile: 22 }, fonts: {}, typeScale: { subhead: {} }, useColors: () => ({ surface: "#fff", soft: "#eee", addFill: "#a55", scrim: "#0006", muted: "#777", accentText: "#a55" }),
+  useToast: () => mock.toast }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import { TodayPhotoStrip, turnMs } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
-import { maxTodayPhotos, withChosen } from "./today-photos";
+import { maxTodayPhotos, roomOnToday, withChosen, withLanded } from "./today-photos";
 import { stillThere } from "./use-gallery";
 const stillThereForTest = (read: BabyRecord[], state: any) => stillThere(read, new Set(), state);
 
@@ -38,7 +39,7 @@ const rows = [row("moment", "journal", { moment: true, caregivers: true }), row(
 const pick = (...ids: string[]): TodayPhoto[] => ids.map((id) => ({ id: `${id}-file`, child: "mia" }));
 function setup(role: "parent" | "caregiver", chosen: TodayPhoto[], read: BabyRecord[] = rows) {
   const state = { ...emptyState(), bootstrap: { generation: 1, profile: { timezone: "Pacific/Guam", display_name: "", ai_consent: false, today_photos: chosen },
-    children: [{ id: "mia", name: "Mia" }],
+    children: [{ id: "mia", name: "Mia", space_id: "fam" }],
     spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role, generation: 1, access_version: 1 }] } } as any;
   mock.read = async () => read;
   const account: any = { owner: "owner", state, records: [], current: () => true, latest: () => account.state, getToken: vi.fn(async () => "token"),
@@ -56,8 +57,8 @@ async function mount(node: React.ReactElement) { await act(async () => { rendere
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.params = { child: "mia" }; mock.reduced = false; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("isn't there at all until she chooses some", async () => {
-  setup("parent", []);
+it("with none chosen, a caregiver sees nothing, and nothing is read", async () => {
+  setup("caregiver", []);
   await mount(<Today />);
   expect(renderer!.root.findAll((n) => n.props.testID === "today-photos")).toHaveLength(0);
   expect(mock.baby.api.records).not.toHaveBeenCalled();
@@ -84,7 +85,7 @@ it("cross-fades through them in her order, and opens the one showing with its en
   await act(async () => { await vi.advanceTimersByTimeAsync(turnMs); });
   expect(shown()).toEqual(["moment-file"]);
   await act(async () => { all("PressTarget")[0].props.onPress(); });
-  expect(mock.push).toHaveBeenCalledWith({ pathname: "/photo", params: { id: "moment-file", record: "moment", kind: "journal", source: "moment" } });
+  expect(mock.push).toHaveBeenCalledWith({ pathname: "/photo", params: { id: "moment-file", record: "moment", kind: "journal", source: "moment", child: "mia" } });
 });
 it("under Reduce Motion never turns by itself: she swipes through them instead", async () => {
   vi.useFakeTimers();
@@ -239,4 +240,114 @@ it("shows 24 at a time, and keeps a choice further down when she saves", async (
   expect(account.api.profile).toHaveBeenCalledWith({ today_photos: pick("p29") }, 1);
   await act(async () => { all("Button").find((n) => n.props.title === "Show more")!.props.onPress(); });
   expect(all("PressTarget")).toHaveLength(30);
+});
+
+describe("Photos you can find", () => {
+  const tile = () => renderer!.root.findAll((n) => n.props.testID === "today-photos")[0];
+  const file = (id: string) => ({ id, uri: `file:///kept/${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg" });
+  const saving = (record: string, files: object[]) => ({ id: `save-${record}`, type: "save", generation: 1, record: { ...row(record, "journal", { moment: true }), data: { moment: true } }, files });
+  const below = (root: any) => root.findAll((n: any) => String(n.type) === "Below")[0];
+
+  it("gives a parent a quiet tile in the strip's room, from the first draw, that opens her photos for Today", async () => {
+    setup("parent", []);
+    act(() => { renderer = create(<Today />); });
+    expect(tile().props.style.height).toBe(128);
+    const open = all("PressTarget").find((n) => n.props.accessibilityLabel === "Add photos of Mia to show here")!;
+    await act(async () => { open.props.onPress(); });
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "many", child: "mia", today: "1" } });
+    // Nothing is read for an empty tile.
+    expect(mock.baby.api.records).not.toHaveBeenCalled();
+    // While she's expecting, it's for the bump.
+    await act(async () => { renderer!.update(<View><TodayPhotoStrip childId="mia" expecting /><Below /></View>); });
+    expect(all("Copy")[0].props.children).toBe("Add bump photos to show here");
+  });
+  it("tells her when Today is already full, rather than opening her photos", async () => {
+    setup("parent", Array.from({ length: maxTodayPhotos }, (_, n) => ({ id: `p${n}`, child: "leo" })));
+    await mount(<Today />);
+    await act(async () => { all("PressTarget")[0].props.onPress(); });
+    expect(mock.push).not.toHaveBeenCalled();
+    expect(mock.toast).toHaveBeenCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+  });
+  it("hides for this person with Undo", async () => {
+    const account = setup("parent", []);
+    await mount(<Today />);
+    await act(async () => { all("PressTarget").find((n) => n.props.accessibilityLabel === "Hide the photo space on Today")!.props.onPress(); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(account.state.hiddenToday).toEqual(["photos:mia"]);
+    expect(tile()).toBeUndefined();
+    const [, undo] = mock.toast.mock.calls.at(-1)!;
+    await act(async () => { undo.onPress(); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(tile()).toBeDefined();
+  });
+  it("swaps the tile for the strip in the same room, with her new photos from this phone while they upload", async () => {
+    const account = setup("parent", []);
+    act(() => { renderer = create(<Today />); });
+    await expectNothingAboveMoves(renderer!, below, async () => {
+      account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1"), file("f2")])] };
+      renderer!.update(<Today />);
+    }, { ignore: ["Image", "PressTarget", "Icon", "Copy", "ScrollView", "Text"] });
+    expect(tile().props.style.height).toBe(128);
+    expect(all("Image")[0].props.source).toEqual({ uri: "file:///kept/f1.jpg" });
+    expect(all("Image")[0].props.cachePolicy).toBe("none");
+  });
+  it("puts them in her list once the save has gone, newest first, and lets the entry go", async () => {
+    const landed = { ...row("new", "journal", { moment: true }), occurred_at: "2026-12-05T00:00:00Z" };
+    const account = setup("parent", pick("milestone"), [landed, ...rows]);
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], records: [landed] };
+    account.records = [landed];
+    await mount(<Today />);
+    await act(async () => undefined);
+    expect(account.api.profile).toHaveBeenCalledWith({ today_photos: pick("new", "milestone") }, 1);
+    expect(account.state.todayPending).toEqual([]);
+    await act(async () => { renderer!.update(<Today />); });
+    expect(shown()).toEqual(["new-file"]);
+  });
+  it("never pushes off one she chose to make room, and counts those on their way", () => {
+    const full = { profile: { today_photos: Array.from({ length: 11 }, (_, n) => ({ id: `p${n}`, child: "mia" })) } } as any;
+    expect(withLanded(full, [{ child: "mia", ids: ["a", "b"] }]).map((one) => one.id)).toEqual(["a", ...full.profile.today_photos.map((one: TodayPhoto) => one.id)]);
+    expect(roomOnToday({ bootstrap: full, records: [], todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] } as any)).toBe(0);
+  });
+  it("keeps diaper and health-concern photos off Today, while Photos & papers still has them", async () => {
+    setup("parent", pick("diaper", "concern", "moment"), [row("diaper", "diaper", { type: "dirty" }), row("concern", "journal", { concern: true }), ...rows]);
+    await mount(<Today />);
+    expect(shown()).toEqual(["moment-file"]);
+    await act(async () => { renderer!.update(<ChooseTodayPhotos />); });
+    await act(async () => undefined);
+    expect(all("SavedThumb").map((n) => n.props.id)).toEqual(["moment-file", "milestone-file", "journal-file"]);
+  });
+  it("lists a photo saved on two entries once", async () => {
+    const both = { ...row("first", "milestone", {}), data: { attachment_ids: ["moment-file"] } } as BabyRecord;
+    setup("parent", [], [both, ...rows]);
+    await mount(<ChooseTodayPhotos />);
+    expect(all("SavedThumb").map((n) => n.props.id)).toEqual(["moment-file", "milestone-file", "journal-file"]);
+  });
+  it("in the chooser, Add photos stays put, and new ones come back ticked while they upload", async () => {
+    const account = setup("parent", pick("moment"));
+    await mount(<ChooseTodayPhotos />);
+    const add = (root: any) => root.findAll((n: any) => String(n.type) === "Row" && n.props.title === "Add photos")[0];
+    await act(async () => { add(renderer!.root).props.onPress(); });
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "many", child: "mia", today: "1" } });
+    await expectNothingAboveMoves(renderer!, add, async () => {
+      account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] };
+      renderer!.update(<ChooseTodayPhotos />);
+    });
+    const waiting = all("View").find((n) => n.props.accessibilityLabel === "New photo, uploading. It’s on Today.")!;
+    expect(waiting.props.accessibilityState).toEqual({ checked: true, disabled: true });
+    expect(all("Copy")[1].props.children).toBe("2 of 12 chosen");
+    // Landed: it's a tile like the others, still ticked, and Save keeps it.
+    const landed = row("new", "journal", { moment: true });
+    account.state = { ...account.state, outbox: [], records: [landed] };
+    account.records = [landed];
+    await act(async () => { renderer!.update(<ChooseTodayPhotos />); });
+    expect(all("PressTarget").filter((n) => n.props.accessibilityState.checked).map((n) => n.findByType("SavedThumb" as any).props.id).sort()).toEqual(["moment-file", "new-file"]);
+    await act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("new", "moment") }, 1);
+    expect(account.state.todayPending).toEqual([]);
+  });
+  it("offers Add photos only to a parent", async () => {
+    setup("caregiver", pick("moment"));
+    await mount(<ChooseTodayPhotos />);
+    expect(all("Row")).toHaveLength(0);
+  });
 });

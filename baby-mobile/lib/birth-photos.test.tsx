@@ -88,6 +88,12 @@ describe("Today's welcome after the birth", () => {
     await act(async () => all("Row")[1].props.onPress());
     expect(m.push).toHaveBeenLastCalledWith({ pathname: "/birth-record", params: { id: "c" } });
   });
+  it("says how many photos she's added, counting those still uploading, and Add more opens several at once", async () => {
+    m.baby.records = [row("moment", "journal", { moment: true }), row("other-day", "journal", { moment: true }, "2026-12-12T05:00:00.000Z")];
+    m.baby.state.outbox = [{ id: "s", type: "save", generation: 1, record: { ...row("moment", "journal", { moment: true }) }, files: [{ id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg" }] }] as never;
+    await mount();
+    expect(all("Row")[0].props).toMatchObject({ title: "Photos of Mia", detail: "2 photos · Add more" });
+  });
   it("says nothing about family or caregivers for a baby who's only hers, and names no one when there's no name", async () => {
     await mount({ ...mia, name: " " }, undefined, false);
     expect(all("Section")[0].props.title).toBe("Welcome, little one");

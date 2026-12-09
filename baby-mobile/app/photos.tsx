@@ -7,15 +7,17 @@ import { knownNotPhoto } from "../lib/concerns";
 import { recordDay } from "../lib/tracker";
 import { filterItems, isPaper, sourceWords, type GallerySource, type GalleryType } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
+import { useAddPhotos } from "../lib/use-today-photos";
+import { canChangeBaby } from "../lib/spaces";
 import { SavedThumb } from "@/components/saved-thumb";
-import { Button, Copy, FilterChips, Loading, Notice, PressTarget, Row, Screen, useColors } from "@/components/ui";
+import { Button, Copy, FilterChips, Grouped, Loading, Notice, PressTarget, Row, Screen, useColors, useToast } from "@/components/ui";
 
 /** Enough to fill a small phone's screen a few times over. More load only when she asks, so no tile below is fetched. */
 const pageSize = 24;
 
 /** One baby's Photos & papers (#990): what's saved on their entries, in one place, read only (`useGallery`). */
 export default function Photos() {
-  const b = useBaby(), c = useColors(), { child: childId } = useLocalSearchParams<{ child?: string }>(),
+  const b = useBaby(), c = useColors(), toast = useToast(), add = useAddPhotos(), { child: childId } = useLocalSearchParams<{ child?: string }>(),
     bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
     { rows, failed, items, retry } = useGallery(childId),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
@@ -27,9 +29,13 @@ export default function Photos() {
   const showing = useMemo(() => filterItems(items, type, source), [items, type, source, known]);
   if (!child) return <Screen title="Photos & papers" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
   return <Screen title="Photos & papers" subtitle={child.name} back>
-    {/* Always here, so nothing above the grid arrives once photos load. */}
-    <Row title="Choose photos for Today" detail="A few to show under the date" icon="albums-outline"
-      onPress={() => router.push({ pathname: "/today-photos", params: { child: child.id } })} />
+    {/* Always here, so nothing above the grid arrives once photos load. A moment is a parent's to keep, so only they add. */}
+    <Grouped>
+      {canChangeBaby(bootstrap, child) && <Row title="Add photos" detail="Pick a few, add a line if you like, and Save" icon="camera-outline"
+        onPress={() => add(child.id, false, toast)} />}
+      <Row title="Choose photos for Today" detail="A few to show under the date" icon="albums-outline"
+        onPress={() => router.push({ pathname: "/today-photos", params: { child: child.id } })} />
+    </Grouped>
     <View style={{ gap: 8 }}>
       {/* Capped, so at the largest text the grid still starts on a small phone's first screen. */}
       <FilterChips wrap maxFontSizeMultiplier={1.5} label="Show" value={type} onChange={(value) => { setType(value as GalleryType); setShown(pageSize); }} options={[
@@ -46,7 +52,7 @@ export default function Photos() {
       : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         {showing.slice(0, shown).map((item) => <PressTarget key={item.id} accessibilityRole="button"
           accessibilityLabel={`${isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, bootstrap?.profile.timezone))}`}
-          onPress={() => router.push({ pathname: "/photo", params: { id: item.id, record: item.record.id, kind: item.record.kind, source: item.source } })}
+          onPress={() => router.push({ pathname: "/photo", params: { id: item.id, record: item.record.id, kind: item.record.kind, source: item.source, child: child.id } })}
           style={{ width: "32%", aspectRatio: 1, borderRadius: 10, overflow: "hidden", backgroundColor: c.surface }}>
           <SavedThumb id={item.id} onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); }} />
         </PressTarget>)}

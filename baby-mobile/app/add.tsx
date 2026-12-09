@@ -105,9 +105,10 @@ function Keep({ concernFor, child }: { concernFor?: Child; child?: Child }) {
       {/* A caregiver's journal is only theirs, so a moment, which is for the family, isn't offered. */}
       {!isCaregiver(b.state.bootstrap) && <LogTile icon="sparkles-outline" label={momentLabel} hint="A photo and a line, shared with family"
         onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", moment: "1", ...(child ? { child: child.id } : {}) } })} />}
-      {/* Last, so nothing above moves: her photos open straight away, then one tap on a photo and Save (#989). */}
+      {/* Last, so nothing above moves: her photos open straight away, then one tap on a photo and Save (#989). With one
+          baby it's theirs, so it's in their Photos & papers. */}
       <LogTile icon="image-outline" label="Journal photo" hint="Opens your photos. Pick one, then Save."
-        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", photo: "1" } })} /></View>
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", photo: "1", ...(child && b.state.bootstrap!.children.length === 1 ? { child: child.id } : {}) } })} /></View>
     {/* Quiet, under the tiles: writing stays one tap, and what she's already written is right beside it. */}
     <QuietRow title="Your journal" detail="Past entries and doctor questions" onPress={() => router.replace(journalHome())} />
   </View>;

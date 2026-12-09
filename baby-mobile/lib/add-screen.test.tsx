@@ -107,6 +107,12 @@ describe("Add", () => {
     await press(keepItems[0].label);
     expect(scope.replace).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: keepItems[0].kind } });
   });
+  it("puts a journal photo with the only baby, so it's in their Photos & papers", async () => {
+    setup([newborn]);
+    await mount();
+    await press("Journal photo");
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", photo: "1", child: "baby" } });
+  });
   it("keeps Journal one tap from writing, with past entries right under it", async () => {
     setup([newborn]);
     await mount();
