@@ -309,6 +309,13 @@ describe("from the review of #543: when the queue meets a failure", () => {
       expect(baby.state.outbox).toEqual([]);
       expect(mock.api.save.mock.calls.filter(([value]: any) => !("own_event_id" in value.data)).map(([value]: any) => value.body)).toEqual(["words", "more words"]);
     });
+    it("keeps her link queued when the retry without it can't reach the API, so it goes once it can", async () => {
+      mock.api = { ...base(), save: vi.fn(async (value: any) => { if ("own_event_id" in value.data) throw new ApiError("Unprocessable", 422); throw new ApiError("Offline", 0, true); }) };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [note, later] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(kept()).toEqual(["visit", "visit"]);
+      expect(baby.state.outbox[0].error).toBeFalsy();
+    });
     it.each([["another refusal", new ApiError("Unprocessable", 422)], ["a related item in another space", new ApiError("Related", 422, false, "related_space")]])(
       "keeps her link when %s is the problem, and says so", async (_, refusal) => {
         mock.api = { ...base(), save: vi.fn(async () => { throw refusal; }) };

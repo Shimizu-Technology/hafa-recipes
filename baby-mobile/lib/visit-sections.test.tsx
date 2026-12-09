@@ -392,6 +392,18 @@ describe("family visit capture", () => {
     expect(all("Choice").filter((n) => n.props.label === "Keep to myself")[1].props.selected).toBe(true);
     expect(all("Choice").find((n) => n.props.label === "Share this new note with the family on this event")!.props.selected).toBe(false);
   });
+  it("follows a change to where her new entries start until she taps the note's own choice", async () => {
+    const b = family("parent", false); await mount(<VisitSections visit={visit} />);
+    const choice = () => all("Choice").find((n) => n.props.label === "Share this new note with the family on this event")!;
+    expect(choice().props.selected).toBe(false);
+    b.state.bootstrap.profile = { ...b.state.bootstrap.profile, new_entries_shared: true };
+    await act(async () => renderer!.update(<VisitSections visit={visit} />));
+    expect(choice().props.selected).toBe(true);
+    await act(async () => choice().props.onPress());
+    b.state.bootstrap.profile = { ...b.state.bootstrap.profile, new_entries_shared: true };
+    await act(async () => renderer!.update(<VisitSections visit={visit} />));
+    expect(choice().props.selected).toBe(false);
+  });
   it("lists her own notes kept from this visit only, and takes Write a note's draft there privately", async () => {
     const b = family();
     b.state.records.push({ ...record("mine", "journal", { just_me: true, own_event_id: visit.id }), space_id: "p" },

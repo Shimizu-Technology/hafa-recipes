@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, View } from "react-native";
 import { Image } from "expo-image";
 import * as Crypto from "expo-crypto";
@@ -62,12 +62,14 @@ function paperHolder(state: DeviceState, event: BabyRecord, on: PaperHolder) {
 
 /** Adding and taking off a visit's papers, from its Papers & photos or from Shots for the vaccine card. */
 export function useVisitPapers(event: BabyRecord, on: PaperHolder = "visit") {
-  const b = useBaby(), toast = useToast(), [busy, setBusy] = useState(false), [error, setError] = useState(""),
+  const b = useBaby(), toast = useToast(), [busy, setBusy] = useState(false), [error, setError] = useState(""), online = useRef(b.online),
     space = b.state.bootstrap?.spaces?.find((one) => one.id === event.space_id), family = space?.kind === "family",
     // A caregiver never handles a visit's papers, whatever the visit's category says (#987).
     caregiver = space?.role === "caregiver", words = holders[on];
   const dropCopies = (files?: LocalFile[]) => Promise.all((files ?? []).map((file) => removeLocal(b.owner, file.uri))).catch(() => undefined);
-  async function change(work: () => Promise<{ add?: LocalFile[]; remove?: string } | undefined>, message: string, adding: boolean) {
+  // The connection as the toast shows, after the picker, not as it was when she opened it.
+  online.current = b.online;
+  async function change(work: () => Promise<{ add?: LocalFile[]; remove?: string } | undefined>, message: string | (() => string), adding: boolean) {
     setError("");
     setBusy(true);
     const stuck = adding ? `A paper on ${words.the} couldn’t be saved. Remove it first, then add this one.` : `A paper on ${words.the} couldn’t be saved. Remove that one first.`;
@@ -95,13 +97,13 @@ export function useVisitPapers(event: BabyRecord, on: PaperHolder = "visit") {
       if (!queued) throw Error(`${words.subject} can’t be changed from this account right now.`);
       void b.sync();
       tap("success");
-      toast(message);
+      toast(typeof message === "function" ? message() : message);
     } catch (e) { setError(messageFor(e)); } finally { setBusy(false); }
   }
   const add = (kind: PaperKind, name?: string) => void change(async () => {
     const files = await pickPapers(b.owner, kind, name);
     return files.length ? { add: files } : undefined;
-  }, b.online ? "Saved." : `Added to ${words.the}. It will sync when a connection is available.`, true);
+  }, () => online.current ? "Saved." : `Added to ${words.the}. It will sync when a connection is available.`, true);
   /** A waiting paper comes out of every queued save of the visit, so the visit's other changes go on without it. Saved while she was deciding, it's taken off the visit. */
   const dropWaiting = (id: string) => void b.commit((state) => takeOffWaiting(state, event.id, id, Crypto.randomUUID()))
     .then(() => { toast(`Removed from ${words.the}.`); void b.sync(); }, (e) => setError(messageFor(e)));

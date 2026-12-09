@@ -21,6 +21,7 @@ vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { m.car
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/weekly-content", () => import("./weekly-content"));
 vi.mock("@/lib/well-visits", () => import("./well-visits"));
+vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Field: "Field", Grouped: "Grouped", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section",
   tap: () => undefined, useColors: () => ({}), useToast: () => m.toast,
@@ -140,6 +141,8 @@ it("adds the first-week checkup on the date her doctor gives, as an appointment 
   expect(m.logged[0]).toMatchObject({ kind: "event", title: "First-week well visit", child_id: "kid", data: { category: "appointment", all_day: true } });
   expect(m.logged[0].occurred_at).toBe("2027-01-22T14:00:00.000Z");
   expect(button(renderer!.root).props).toMatchObject({ title: "On your calendar", disabled: true });
+  // Its saved date, read only, where the picker was.
+  expect(date().props).toMatchObject({ value: "2027-01-23", disabled: true });
 });
 
 it("keeps a picked first-week date with its own baby", async () => {

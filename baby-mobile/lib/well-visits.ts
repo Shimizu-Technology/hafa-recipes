@@ -33,8 +33,10 @@ export function visitsFrom(birthDate: string, todayKey: string, visits: readonly
 export const visitEvent = (visit: Pick<WellVisit, "title">, childId: string, day: string, timeZone: string) =>
   ({ title: visit.title, child_id: childId, occurred_at: new Date(midnight(day, timeZone)), data: { all_day: true, timezone: timeZone, category: "appointment" as const, attendees: [] } });
 /** Whether this visit is on this child's calendar already, so a second tap can't add it twice. */
-export const visitOnCalendar = (rows: readonly BabyRecord[], visit: Pick<WellVisit, "title">, childId: string | null) =>
-  rows.some((row) => row.kind === "event" && row.child_id === childId && row.title === visit.title);
+export const visitOnCalendar = (rows: readonly BabyRecord[], visit: Pick<WellVisit, "title">, childId: string | null) => !!calendarVisit(rows, visit, childId);
+/** The appointment this visit already is on this child's calendar, if it is. */
+export const calendarVisit = (rows: readonly BabyRecord[], visit: Pick<WellVisit, "title">, childId: string | null) =>
+  rows.find((row) => row.kind === "event" && row.child_id === childId && row.title === visit.title);
 
 /** A milestone or a shot only means something for its baby: as "general" it would drop off that baby's lists and look lost. */
 export const staysWithBaby = ({ kind, data }: Pick<BabyRecord, "kind" | "data">) => kind === "milestone" || (kind === "custom" && data.label === shotLabel);

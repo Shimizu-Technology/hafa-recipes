@@ -125,6 +125,8 @@ def check_visit_link(event, child_id):
 async def validate_relations(db, owner, generation, child_id, data, *, record_id=None, kind=None):
     if getattr(owner, "enabled", False):
         return await space_relations(db, owner, child_id, data, record_id=record_id, kind=kind)
+    if data.get("own_event_id") and kind is not None and kind != "journal":
+        raise HTTPException(422, "Only a private note keeps its own visit")
     if child_id:
         await owned(db, BabyChild, owner, generation, child_id)
     for identifier in data.get("attachment_ids", []):
@@ -191,8 +193,8 @@ async def space_relations(db, access, child_id, data, *, record_id, kind):
         await same_space(BabyRecord, identifier)
     if data.get("event_id"):
         check_visit_link(await same_space(BabyRecord, data["event_id"]), child_id)
-    if data.get("own_event_id") and target.space.kind != "personal":
-        # Her own link to a family visit is for her phone only, so the family never holds one.
+    if data.get("own_event_id") and (target.space.kind != "personal" or (kind is not None and kind != "journal")):
+        # Her own link to a family visit is for her phone only, so the family never holds one, and only a note has one.
         raise HTTPException(422, "Only a private note keeps its own visit")
     suggestion = data.get("suggested_category") or {}
     if suggestion.get("collection_id"):

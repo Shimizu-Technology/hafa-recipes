@@ -48,6 +48,19 @@ it("says Saved when it's online, and only offline that it will sync", async () =
   await choose("Take a photo");
   expect(mock.toast).toHaveBeenCalledWith("Saved.");
 });
+it("says Saved when the connection came back while the picker was open", async () => {
+  let shoot!: (value: unknown) => void;
+  mock.camera.mockImplementation(() => new Promise((done) => { shoot = done; }));
+  const b = setup(); b.online = false;
+  await act(async () => { renderer = create(<VisitPapers event={visit()} />); });
+  await act(async () => { button("Add a paper or photo").props.onPress(); });
+  let picking!: Promise<void>;
+  await act(async () => { picking = all("ActionSheet")[0].props.actions.find((a: { title: string }) => a.title === "Take a photo").onPress(); });
+  b.online = true;
+  await act(async () => renderer!.update(<VisitPapers event={visit()} />));
+  await act(async () => { shoot({ canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "summary.jpg", mimeType: "image/jpeg" }] }); await picking; });
+  expect(mock.toast).toHaveBeenCalledWith("Saved.");
+});
 it("adds a photo of a paper in two taps, onto the visit in its family space, and says both parents see it", async () => {
   mock.camera.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "summary.jpg", mimeType: "image/jpeg" }] });
   const b = await mount(["earlier"]);

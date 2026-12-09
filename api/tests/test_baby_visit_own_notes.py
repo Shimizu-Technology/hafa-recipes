@@ -123,3 +123,15 @@ async def test_it_stays_hers_and_editable_after_the_visit_is_deleted(baby_api, f
     assert edited.json()["data"]["own_event_id"] == visit["id"]
     found = await c.get(f"{API}/records?kinds=journal&event_id={visit['id']}", headers=records.headers(personal, generation=1))
     assert ids(found.json()["items"]) == {note["id"]}
+
+
+async def test_only_a_note_keeps_one(baby_api, family):
+    c = baby_api.client
+    personal, visit, note = await visit_and_note(baby_api, family)
+    # A question shares a note's fields, and still can't hold her own visit link, made or edited.
+    question = shared.payload("question", data={"own_event_id": visit["id"]})
+    assert (await c.post(API + "/records", headers=records.headers(personal, generation=1), json=question)).status_code == 422
+    plain = shared.payload("question", data={})
+    assert (await c.post(API + "/records", headers=records.headers(personal, generation=1), json=plain)).status_code == 200
+    edited = await c.patch(f"{API}/records/{plain['id']}", headers=records.headers(personal, generation=1), json={"revision": 1, "data": {"own_event_id": visit["id"]}})
+    assert edited.status_code == 422

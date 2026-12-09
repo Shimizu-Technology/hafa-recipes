@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { optimisticRecord, type BabyRecord } from "./models";
+import { emptyState, optimisticRecord, type BabyRecord, type DeviceState } from "./models";
 
 vi.mock("expo-router", () => ({ useFocusEffect: () => undefined }));
 vi.mock("./context", () => ({ useBaby: () => null }));
@@ -31,9 +31,12 @@ it("tells what each read is the whole of", () => {
   expect(questions.belongs(row(4, {}))).toBe(true);
   expect(questions.belongs(row(5, {}, "journal"))).toBe(false);
 });
-it("keeps her own private notes from the visit with it, and only journal entries", () => {
-  const [linked] = visitReads("visit", true);
-  expect(linked.belongs(row(1, { own_event_id: "visit" }, "journal"))).toBe(true);
-  expect(linked.belongs(row(2, { own_event_id: "other" }, "journal"))).toBe(false);
-  expect(linked.belongs(row(3, { own_event_id: "visit" }, "question"))).toBe(false);
+it("keeps her own private notes when a complete answer from an older API leaves them out", async () => {
+  const { withVisitRows } = await import("./visits");
+  const own = row(1, { own_event_id: "visit" }, "journal"), linked = row(2, { event_id: "visit" }, "journal"), [read] = visitReads("visit", true);
+  const state = { ...emptyState(), records: [own, linked] } as DeviceState;
+  // The old API sends only what's linked by event_id.
+  expect(withVisitRows(state, read.belongs, [linked], true).records.map((r) => r.id).sort()).toEqual([own.id, linked.id]);
+  // A note no longer linked is still let go of.
+  expect(withVisitRows(state, read.belongs, [], true).records.map((r) => r.id)).toEqual([own.id]);
 });

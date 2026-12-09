@@ -76,6 +76,9 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
     {data.all_day
       ? <DateField label="When" dateOnly value={key} onChange={(day) => change({ occurred_at: zonedInstant(day, 0, 0, zone).toISOString() })} trailing={<AllDay on onPress={() => change(allDayChanged(draft, false))} />} />
       : <DateField label="When" timeZone={zone} value={draft.occurred_at} onChange={(start) => change(startingAt(draft, start))} trailing={<AllDay on={false} onPress={() => change(allDayChanged(draft, true))} />} />}
+    {/* One date of a series and the birth record keep their baby; it's still said, where the choice would be. */}
+    {(one || record) && !!draft.child_id && children.some((child) => child.id === draft.child_id) &&
+      <Copy kind="small" tone="muted">{`For ${babyLabel(children.find((child) => child.id === draft.child_id)!, bootstrap)}`}</Copy>}
     {/* Who it's for leads, since a visit for her and a baby's checkup are different pages. There from the first draw. */}
     {!one && !record && children.length > 0 && <Copy kind="small">Who is it for?</Copy>}
     {!one && !record && children.length > 0 && <FilterChips label="Who is it for?" value={fittingChild(bootstrap, draft, b.records.find((row) => row.id === draft.id)) ?? ""}

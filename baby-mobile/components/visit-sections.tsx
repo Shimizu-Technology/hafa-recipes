@@ -229,7 +229,8 @@ export function RecordVisit({ record }: { record: BabyRecord }) {
 
 /** Ordinary event notes use Journal's existing photo editor and never imply clinician instructions. */
 export function EventNotes({ event, visit }: { event: BabyRecord; visit?: boolean }) {
-  const b = useBaby(), toast = useToast(), [shared, setShared] = useState(() => startsShared(b.state.bootstrap));
+  // Only her own tap is held. Until then it follows where her new entries start, as Settings says now.
+  const b = useBaby(), toast = useToast(), [chosen, setShared] = useState<boolean>(), shared = chosen ?? startsShared(b.state.bootstrap);
   useVisitRecords(event.id, true);
   const notes = b.records.filter((row) => onVisit(row, event.id) && row.data.provenance !== "clinician_instruction"),
     // Only a parent in the event's family can share a note there; a caregiver's is always her own (#994, #999).

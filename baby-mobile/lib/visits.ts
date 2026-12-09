@@ -113,9 +113,10 @@ export function visitCapture(state: DeviceState, id: string, kind: "question" | 
  * kept by her own link when it's in her personal space, so her phone still shows it there. A family copy never carries
  * her link, even when the visit is gone or this phone doesn't hold it: the API refuses one there.
  */
-export function withVisitLink<T extends Pick<BabyRecord, "kind" | "child_id" | "data"> & { space_id?: string }>(record: T, rows: readonly BabyRecord[], personal?: string): T {
+export function withVisitLink<T extends Pick<BabyRecord, "kind" | "child_id" | "data"> & { space_id?: string }>(record: T, rows: readonly BabyRecord[], personal?: string,
+  /** The link it had before anything cleared one that crossed spaces. */ given?: unknown): T {
   if (record.kind !== "journal" || !record.space_id) return record;
-  const { own_event_id: own, ...rest } = record.data, mine = record.space_id === personal, link = record.data.event_id ?? own,
+  const { own_event_id: own, ...rest } = record.data, mine = record.space_id === personal, link = given ?? record.data.event_id ?? own,
     visit = link ? rows.find((row) => row.id === link && row.kind === "event") : undefined;
   if (!visit) return mine || !("own_event_id" in record.data) ? record : { ...record, data: rest };
   const fits = !record.child_id || !visit.child_id || record.child_id === visit.child_id, on = fits && record.space_id === visit.space_id;

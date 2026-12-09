@@ -246,6 +246,13 @@ it("All future can't start before the date it changes from, which the old series
   expect(b.state.outbox).toEqual([]);
   expect(mock.toast.mock.calls[0][0]).toContain("can’t start before the date you’re changing");
 });
+it("still says which baby one date of a series is for, where the choice would be", async () => {
+  setup([{ ...event(), child_id: "baby" }]);
+  mock.params = { kind: "event", id: "class", scope: "one", at: "2026-11-09T00:00:00.000Z" };
+  await mount(Edit);
+  expect(renderer!.root.findAll((n) => String(n.type) === "FilterChips").map((n) => n.props.label)).not.toContain("Who is it for?");
+  expect(renderer!.root.findAll((n) => String(n.type) === "Copy").flatMap((n) => n.children)).toContain("For Noa");
+});
 it("edits just one date as a change on the series, and offers only what one date can hold", async () => {
   const b = setup([event()]);
   mock.params = { kind: "event", id: "class", scope: "one", at: "2026-11-09T00:00:00.000Z" };

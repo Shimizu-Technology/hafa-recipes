@@ -839,10 +839,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 result = await api.save(feedEdit(value), fenceOf(next));
               } catch (failure) {
                 // Her own visit link is refused by an API from before it, and by a family space. Tried once more without it,
-                // here only: just if that goes in do this record's queued saves drop it too. Otherwise the first refusal stands.
+                // here only: just if that goes in do this record's queued saves drop it too. Refused again, the first refusal
+                // stands. Anything else (no connection, say) goes to the usual recovery with the link still queued.
                 const bare = value.kind === "journal" && "own_event_id" in value.data && failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) &&
                   failure.status === 422 && failure.reason !== "related_space" && current()
-                  ? await api.save(feedEdit(withoutOwnVisit(value)), fenceOf(next)).catch(() => undefined) : undefined;
+                  ? await api.save(feedEdit(withoutOwnVisit(value)), fenceOf(next)).catch((again) => {
+                    throw again instanceof ApiError && !again.local && !(again instanceof MovedError) && again.status === 422 ? failure : again;
+                  }) : undefined;
                 if (bare) {
                   result = bare;
                   await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.type === "save" && m.record.id === value.id ? { ...m, record: withoutOwnVisit(m.record) } : m)) }));
