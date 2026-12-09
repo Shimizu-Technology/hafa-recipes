@@ -1,5 +1,6 @@
 import { purgeUnheldContacts } from "./contacts";
 import type { Bootstrap, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordData } from "./models";
+import { birthSyncedFor } from "./models";
 import { mutationRecordIds } from "./mutation-chain";
 import type { OrganizeRun } from "./organize-waiting";
 import { medicalVisit } from "./prenatal";
@@ -56,7 +57,7 @@ export function accessFence(readState: () => DeviceState, shown: DeviceState = r
 export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptions): DeviceState {
   // A reset mark means something only with spaces listed: without them (the feature off) nothing is coming back, so it goes.
   if ((state.changes?.resync || state.changes?.more) && !spacesLive(state.bootstrap)) { const { resync: _, more: __, moreSpaces: ___, ...changes } = state.changes; state = { ...state, changes }; }
-  const { bootstrap, feedTimer, organizeRun, laborAlerts, ...rest } = state;
+  const { bootstrap, feedTimer, organizeRun, laborAlerts, birthSynced: _birth, ...rest } = state;
   if (!options?.strict && !accessConfirmed(bootstrap)) return state;
   const previous = options?.previous?.bootstrap;
   const previousRecords = options?.previous?.records ?? [];
@@ -164,6 +165,8 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(feedTimer && keepsChild(feedTimer.child_id) ? { feedTimer } : {}),
     // Her baby's "rule met" alerts go with the baby, or the family it's in.
     ...(laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => keepsChild(id) || midReset(id))) } : {}),
+    // What the Birth record made for a baby goes with the baby, as its alerts do.
+    ...birthSyncedFor(state, (id) => keepsChild(id) || midReset(id)),
     // Only for a family still held: a mark for one that isn't would pause reconciling for nothing.
     ...(state.changes?.resync || state.changes?.moreSpaces ? { changes: (({ resync: _, moreSpaces: __, ...others }) => ({ ...others,
       // The same for the families whose pages are still to come; an empty list stays a list (none), not the older mark that means every family. In the order `applyChanges` writes them.

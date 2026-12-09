@@ -101,8 +101,11 @@ import { addMutation, changedEndNotice, refusedEndNotice } from "./outbox";
 import { withoutWaitingPaper } from "./visit-papers";
 import { endSetKnows, withSessionAction } from "./session-actions";
 import type { SessionAction } from "./models";
+import { removePhotos, undoRemoval } from "./album";
+import { rememberAttachmentType } from "./concerns";
 import { reminderNotificationData } from "./notification-route";
 import { routineSchedule } from "./routine-report";
+import { goingHomeWrite, hepBWrite } from "./birth-sync";
 let baby!: ReturnType<typeof useBaby>, renderer: ReactTestRenderer | undefined;
 function Probe() {
   baby = useBaby();
@@ -357,6 +360,33 @@ describe("from the review of #543: when the queue meets a failure", () => {
       expect(baby.state.outbox[0]).toMatchObject({ id: "color", conflict: true });
       expect(baby.state.outbox[1]).toMatchObject({ id: "note", record: { revision: 1 } });
     }
+  });
+  it.each([409, 410])("D4: the Birth record's own write of a shot or weight that the API answers %s settles quietly, and what's after it still goes", async (status) => {
+    const hep = hepBWrite({ id: "baby" }, "2026-12-08", "UTC"), weight = goingHomeWrite({ id: "baby" }, { discharge_weight_g: 3300, discharge_date: "2026-12-10" }, "UTC"),
+      other = { id: "m-other", generation: 1, type: "save" as const, files: [], record: { id: "plain", kind: "medicine" as const, title: "plain", body: "", child_id: "baby", occurred_at: "2026-11-04T02:00:00.000Z", data: {} } };
+    mock.api = { ...base(), save: vi.fn(async (value: any) => { if (value.id !== "plain") throw new ApiError("Refused", status); return { ...optimisticRecord(value), revision: 1 }; }) };
+    mock.saved = { ...emptyState(), bootstrap, records: [], birthSynced: { [hep.id]: { id: hep.id, child: "baby" }, [weight.id]: { id: weight.id, child: "baby", applied: "3300@2026-12-10" } },
+      outbox: [{ id: "m-hep", generation: 1, type: "save", files: [], record: hep, birth_sync: true }, { id: "m-weight", generation: 1, type: "save", files: [], record: weight, birth_sync: true }, other] } as unknown as DeviceState;
+    await mount(); await flush();
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.state.records.map((row) => row.id)).toEqual(["plain"]);
+    // Still done on this phone, so it's never made again from the same details.
+    expect(Object.keys(baby.state.birthSynced!)).toEqual([hep.id, weight.id]);
+  });
+  it("D4: her own edit to the Birth record's shot that meets a 409 goes to review, not away (review #3)", async () => {
+    const hep = { ...hepBWrite({ id: "baby" }, "2026-12-08", "UTC"), title: "Hep B (Engerix)", revision: 1 };
+    mock.api = { ...base(), save: vi.fn(async () => { throw new ApiError("Changed", 409); }) };
+    mock.saved = { ...emptyState(), bootstrap, records: [], birthSynced: { [hep.id]: { id: hep.id, child: "baby" } },
+      outbox: [{ id: "m-edit", generation: 1, type: "save", files: [], record: hep }] } as unknown as DeviceState;
+    await mount(); await flush();
+    expect(baby.state.outbox[0]).toMatchObject({ id: "m-edit", conflict: true });
+  });
+  it("D4: any other entry's 409 still waits in Sync for her", async () => {
+    const write = { id: "m", generation: 1, type: "save" as const, files: [], record: { id: "p", kind: "medicine" as const, title: "p", body: "", child_id: "baby", occurred_at: "2026-11-04T02:00:00.000Z", data: {} } };
+    mock.api = { ...base(), save: vi.fn(async () => { throw new ApiError("Changed", 409); }) };
+    mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [write] } as unknown as DeviceState;
+    await mount(); await flush();
+    expect(baby.state.outbox[0]).toMatchObject({ id: "m", conflict: true });
   });
   it("16: still stops at a 410 for a save with a file, where the upload may be what expired", async () => {
     const file = { id: "f", uri: "file://x", name: "x", mime_type: "image/png", uploaded_id: "up" };
@@ -3622,5 +3652,33 @@ describe("a family made while a pass is in flight never wipes a dismissed alert 
     expect(errors.slice(1)).toEqual(Array(4).fill("Couldn’t sync — retrying"));
     // It asked the bootstrap again each time it was held (once per pull), never spinning.
     expect(mock.api.bootstrap.mock.calls.length).toBeLessThan(40);
+  });
+});
+
+describe("a photo taken off in the album, held while its Undo shows (Neon, #1038)", () => {
+  const walk = { ...optimisticRecord({ id: "walk", kind: "journal", title: "Walk", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z",
+    data: { moment: true, attachment_ids: ["p1", "p2"] } }), revision: 2, space_id: undefined };
+  const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap, records: [walk] } as DeviceState;
+    rememberAttachmentType("p1", "image/jpeg");
+  });
+  it("is marked sent before its request, so a late Undo says it's too late rather than Undone", async () => {
+    let finish!: () => void;
+    const save = mock.api.save;
+    mock.api.save = vi.fn((r: BabyRecord) => new Promise((done) => { finish = () => done(save(r)); }));
+    await mount(); await flush();
+    let ids: string[] | null = null;
+    await act(async () => { ids = await removePhotos(baby, [{ id: "p1", record: walk, source: "moment" }], 6500, undefined); await settle(); });
+    expect(ids).toHaveLength(1);
+    expect(mock.api.save).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(6600); await settle(); });
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(baby.state.outbox[0]).toMatchObject({ type: "save", photo_removal: ["p1"], sent: true });
+    expect(await undoRemoval(baby, ids!)).toBe(false);
+    await act(async () => { finish(); await settle(); });
+    await flush();
+    expect(baby.state.outbox).toEqual([]);
   });
 });

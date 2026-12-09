@@ -47,14 +47,18 @@ export const dismissPull = 72;
  * list is live: one taken back, moved to Just me or deleted leaves at once, and with none left the viewer closes.
  * `actions` adds a photo's own buttons under its caption.
  */
-export function PhotoViewer({ photos, start, onClose, actions }: { photos: readonly ViewerPhoto[]; start: string; onClose: () => void;
-  actions?: (photo: ViewerPhoto) => ReactNode }) {
+export function PhotoViewer({ photos, start, onClose, actions, notice }: { photos: readonly ViewerPhoto[]; start: string; onClose: () => void;
+  actions?: (photo: ViewerPhoto) => ReactNode;
+  /** What an action needs to say, here because the viewer covers the page's toasts. A new `at` says it again. */ notice?: { text: string; at: number } }) {
   const b = useBaby(), { width, height } = useWindowDimensions(), insets = useSafeAreaInsets(), { token } = useFileToken(),
     [at, setAt] = useState(() => Math.max(0, photos.findIndex((one) => one.key === start))), [key, setKey] = useState(start),
-    pull = useRef(new Animated.Value(0)).current;
+    pull = useRef(new Animated.Value(0)).current,
+    // A notice is about the photo it was said on, so it goes when she swipes to another.
+    [noticeOn, setNoticeOn] = useState<string | null>(null);
   // The one she was on has gone: the next takes its place, or the one before at the end.
   const found = photos.findIndex((one) => one.key === key), index = found >= 0 ? found : Math.min(at, photos.length - 1), current = photos[index];
   useEffect(() => { if (!photos.length) onClose(); }, [photos.length]);
+  useEffect(() => { setNoticeOn(notice?.text ? key : null); }, [notice?.at]);
   useEffect(() => { if (current && current.key !== key) { setKey(current.key); setAt(index); } }, [current?.key]);
   if (!current) return null;
   const turnTo = (page: number) => { const one = photos[Math.max(0, Math.min(photos.length - 1, page))]; if (one) { setAt(photos.indexOf(one)); setKey(one.key); } };
@@ -92,6 +96,7 @@ export function PhotoViewer({ photos, start, onClose, actions }: { photos: reado
           <Text numberOfLines={2} maxFontSizeMultiplier={1.4} style={{ ...typeScale.headline, color: "#fff" }}>{current.caption}</Text>
           {!!current.detail && <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ ...typeScale.footnote, color: "rgba(255,255,255,0.75)" }}>{current.detail}</Text>}
         </View>
+        {!!notice?.text && noticeOn === current.key && <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.4} style={{ ...typeScale.footnote, color: "#fff" }}>{notice.text}</Text>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {current.entry && <ViewerButton icon="document-text-outline" title="Open entry" onPress={() => { onClose(); current.entry!(); }} />}
           {actions?.(current)}

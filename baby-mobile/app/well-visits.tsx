@@ -34,7 +34,7 @@ export default function WellVisits() {
     child = timingChild(b.state, today), childId = child?.id ?? null,
     // Notes and other custom logs share this kind, so every page is read: a shot must not fall off behind months of them.
     care = useTodayCare({ kinds: ["custom"], pages: 50, limit: 5000, poll: false, child: childId }),
-    shots = recordedShots(care.all, childId),
+    shots = recordedShots(care.all, childId, timeZone),
     [preview, setPreview] = useState(false), visible = visitsVisible(preview),
     [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState(""),
     // The first-week checkup's date is the one her doctor gives, so she picks it. Until she does, the last day it's due.

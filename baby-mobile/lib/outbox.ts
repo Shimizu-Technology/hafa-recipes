@@ -4,7 +4,7 @@ import { importFinished } from "./import-status";
 import { instant, reduceFeed, withRecordAction } from "./feed-reducer";
 import { endSetKnows, withSessionAction } from "./session-actions";
 import { endFollowsStops, withTimerEnd } from "./contractions";
-import { deviceVersion, careKinds, pendingChanges } from "./models";
+import { birthSyncedFor, deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
 import { purgeFamilyContacts } from "./contacts";
@@ -178,7 +178,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
     (state.bootstrap && state.bootstrap.generation !== generation) ||
     (state.routine_sync && state.routine_sync.generation !== generation)
   ) {
-    const { routine_sync: _, feedTimer, laborAlerts, feedNotices: ___, settled, childDrafts, contactDraft: _contacts, peopleDraft: _people, doctorDrafts: _doctors, changes, dueReminders: ____, dismissing: _____, upcomingReminders: ______, heldDrafts: _______, organizeRun: _run, ...rest } = state,
+    const { routine_sync: _, feedTimer, laborAlerts, feedNotices: ___, settled, birthSynced: _birth, childDrafts, contactDraft: _contacts, peopleDraft: _people, doctorDrafts: _doctors, changes, dueReminders: ____, dismissing: _____, upcomingReminders: ______, heldDrafts: _______, organizeRun: _run, ...rest } = state,
       kept = (id?: string) => !!id && surviving.has(id),
       familyBaby = (id?: string | null) => kept(state.bootstrap?.children?.find((child) => child.id === id)?.space_id),
       outbox = state.outbox.filter((m) => kept(m.space_id)),
@@ -201,6 +201,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...(feedTimer && familyBaby(feedTimer.child_id) ? { feedTimer } : {}),
       ...(laborAlerts && Object.keys(laborAlerts).some((id) => familyBaby(id) || midReset(id)) ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => familyBaby(id) || midReset(id))) } : {}),
       ...(settled && surviving.size ? { settled } : {}),
+      ...birthSyncedFor(state, familyBaby),
       ...(babyDrafts.length ? { childDrafts: Object.fromEntries(babyDrafts) } : {}),
       ...(changes && surviving.size ? { changes: { cursor: Object.fromEntries(Object.entries(changes.cursor).filter(([id]) => kept(id))), access: Object.fromEntries(Object.entries(changes.access).filter(([id]) => kept(id))),
         ...(changes.more ? { more: true, ...(changes.moreSpaces ? { moreSpaces: changes.moreSpaces.filter(kept) } : {}) } : {}), ...(changes.resync?.some(kept) ? { resync: changes.resync.filter(kept) } : {}) } } : {}),
@@ -208,12 +209,13 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
   }
   if (retired.size) {
     // A family erased and begun again under the same id is another family: none of its contacts stay either.
-    const { heldDrafts, ...rest } = [...retired].reduce(purgeFamilyContacts, state);
+    const { heldDrafts, birthSynced: _birth, ...rest } = [...retired].reduce(purgeFamilyContacts, state);
     const gone = (id?: string) => !!id && retired.has(id),
       goneBaby = (id: string) => gone(state.bootstrap?.children?.find((child) => child.id === id)?.space_id);
     return {
       ...rest,
       ...(rest.laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(rest.laborAlerts).filter(([id]) => !goneBaby(id))) } : {}),
+      ...birthSyncedFor(state, (id) => !goneBaby(id)),
       records: state.records.filter((row) => !gone(row.space_id)),
       ...(heldDrafts ? { heldDrafts: heldDrafts.filter((held) => !gone(held.draft.space_id)) } : {}),
       drafts: Object.fromEntries(Object.entries(state.drafts).filter(([, draft]) => !gone(draft.space_id))),
@@ -455,7 +457,8 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
   // (`leftFamilies`), so if it comes back as another generation, what's queued for this one still retires.
   const was = generationOf(state.bootstrap, space);
   state = { ...purgeFamilyContacts(state, space), ...(was !== undefined ? { leftFamilies: { ...state.leftFamilies, [space]: was } } : {}) };
-  return withNotice({ ...state, version: deviceVersion, drafts, heldDrafts,
+  const { birthSynced: _birth, ...kept } = state;
+  return withNotice({ ...kept, ...birthSyncedFor(state, (id) => !lost.has(id)), version: deviceVersion, drafts, heldDrafts,
     ...(state.bootstrap ? { bootstrap: { ...state.bootstrap, children: state.bootstrap.children.filter((child) => child.space_id !== space),
       ...(state.bootstrap.spaces ? { spaces: state.bootstrap.spaces.filter((one) => one.id !== space) } : {}) } } : {}),
     records: state.records.filter((row) => row.space_id !== space),

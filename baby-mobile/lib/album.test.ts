@@ -1,0 +1,103 @@
+import { describe, expect, it, vi } from "vitest";
+import { emptyState, type BabyRecord, type DeviceState, type RecordData } from "./models";
+
+const ids = vi.hoisted(() => ({ n: 0 }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => `m${++ids.n}` }));
+import { canRemove, releaseRemoval, removePhotos, undoRemoval } from "./album";
+import { rememberAttachmentType } from "./concerns";
+import { pendingRecords } from "./outbox";
+
+const row = (id: string, data: RecordData, extra: Partial<BabyRecord> = {}): BabyRecord => ({ id, kind: "journal", title: id, body: "Her words", child_id: "mia",
+  occurred_at: "2026-12-01T00:00:00Z", data, revision: 1, created_at: "", updated_at: "", space_id: "fam", ...extra });
+const spaces = [{ id: "mine", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }];
+const walk = row("walk", { moment: true, attachment_ids: ["a", "b"] });
+const item = (id: string, record: BabyRecord = walk) => ({ id, record, source: "moment" as const });
+
+/** A phone holding `records`, with the API's own copies in `server`. */
+function phone(records: BabyRecord[], server: BabyRecord[] = records) {
+  const account: any = {
+    state: { ...emptyState(), records, bootstrap: { generation: 1, active: true, personal_space_id: "mine", spaces: structuredClone(spaces), children: [] } } as unknown as DeviceState,
+    latest: () => account.state, sync: vi.fn(async () => undefined),
+    commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
+    api: { record: vi.fn(async (id: string) => server.find((one) => one.id === id)) },
+  };
+  return account;
+}
+const before = () => structuredClone(spaces) as any;
+
+describe("Remove photo only takes off what it's sure of (Neon, #1038)", () => {
+  it("never removes a file whose type isn't known yet, so a PDF that looks like a photo stays on its entry", async () => {
+    // Nothing has read "doc" yet: offline, or before its thumbnail loaded. A paper read as a PDF isn't a photo either.
+    rememberAttachmentType("a", "image/jpeg");
+    rememberAttachmentType("pdf", "application/pdf");
+    const entry = row("entry", { attachment_ids: ["doc", "pdf", "a"] }), b = phone([entry]);
+    expect(canRemove(item("doc", entry), b.state.bootstrap, new Set())).toBe(false);
+    expect(canRemove(item("pdf", entry), b.state.bootstrap, new Set())).toBe(false);
+    expect(canRemove(item("a", entry), b.state.bootstrap, new Set())).toBe(true);
+    expect(await removePhotos(b, [item("doc", entry)], 8000, before())).toBeNull();
+    expect(b.state.outbox).toEqual([]);
+  });
+  it("builds the save from the whole entry, read from the API, when this phone holds only part of it", async () => {
+    rememberAttachmentType("a", "image/jpeg");
+    // A partial copy (from a feed, say) has no words; the API's copy has them.
+    const partial = { ...walk, body: "", cache_partial: true }, b = phone([partial], [walk]);
+    const saved = await removePhotos(b, [item("a")], 8000, before());
+    expect(saved).toHaveLength(1);
+    expect(b.api.record).toHaveBeenCalledWith("walk");
+    const save = b.state.outbox[0];
+    expect(save.record).toMatchObject({ body: "Her words", data: { moment: true, attachment_ids: ["b"] } });
+    expect(save.record.cache_partial).toBeUndefined();
+  });
+  it("removes nothing from a partial copy with a change still queued for it", async () => {
+    rememberAttachmentType("a", "image/jpeg");
+    const partial = { ...walk, body: "", cache_partial: true }, b = phone([partial]);
+    b.state.outbox = [{ id: "edit", generation: 1, type: "save", record: partial, files: [] }];
+    expect(await removePhotos(b, [item("a")], 8000, before())).toBeNull();
+    expect(b.state.outbox.map((m: any) => m.id)).toEqual(["edit"]);
+  });
+  it("removes nothing if her place in the family changed while she was asked", async () => {
+    rememberAttachmentType("a", "image/jpeg");
+    const b = phone([walk]), tapped = before();
+    // Her access in the family moved while the confirm was open (a role change or a rejoin bumps it).
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, spaces: [spaces[0], { ...spaces[1], access_version: 2 }] } } as DeviceState;
+    expect(await removePhotos(b, [item("a")], 8000, tapped)).toBeNull();
+    expect(b.state.outbox).toEqual([]);
+  });
+});
+
+describe("Undo of Remove photo tells the truth (Neon, #1038)", () => {
+  it("marks the held save as a photo removal, and Undo puts the photos back into a save queued on the entry since", async () => {
+    rememberAttachmentType("a", "image/jpeg");
+    rememberAttachmentType("b", "image/jpeg");
+    const b = phone([walk]);
+    const first = (await removePhotos(b, [item("a")], 8000, before()))!;
+    expect(b.state.outbox[0]).toMatchObject({ photo_removal: ["a"] });
+    // A second removal on the same entry is built on the copy without "a".
+    const second = (await removePhotos(b, [item("b", pendingRecords(b.state)[0])], 8000, before()))!;
+    expect(b.state.outbox[1].record.data.attachment_ids).toEqual([]);
+    expect(await undoRemoval(b, first)).toBe(true);
+    // "a" is back, and only "b" is still coming off.
+    expect(b.state.outbox.map((m: any) => m.id)).toEqual(second);
+    expect(b.state.outbox[0].record.data.attachment_ids).toEqual(["a"]);
+    expect(pendingRecords(b.state)[0].data.attachment_ids).toEqual(["a"]);
+  });
+  it("goes as soon as Edit opens on the entry, so Undo then says it's too late instead of Undone", async () => {
+    rememberAttachmentType("a", "image/jpeg");
+    const b = phone([walk]);
+    const saved = (await removePhotos(b, [item("a")], 8000, before()))!;
+    expect(await releaseRemoval(b, "walk")).toBe(true);
+    expect(b.sync).toHaveBeenCalled();
+    expect(new Date(b.state.outbox[0].hold_until).getTime()).toBeLessThanOrEqual(Date.now());
+    expect(await undoRemoval(b, saved)).toBe(false);
+    expect(b.state.outbox.map((m: any) => m.id)).toEqual(saved);
+    // Nothing held for another entry.
+    expect(await releaseRemoval(b, "other")).toBe(false);
+  });
+  it("can't be taken back once its request has begun", async () => {
+    rememberAttachmentType("a", "image/jpeg");
+    const b = phone([walk]);
+    const saved = (await removePhotos(b, [item("a")], 8000, before()))!;
+    b.state = { ...b.state, outbox: b.state.outbox.map((m: any) => ({ ...m, sent: true })) };
+    expect(await undoRemoval(b, saved)).toBe(false);
+  });
+});

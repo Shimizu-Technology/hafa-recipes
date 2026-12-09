@@ -184,6 +184,6 @@ export const addsDiaperPhotos = (bootstrap: Pick<Bootstrap, "spaces"> | null | u
 /** Helping in a family, not running it. The API refuses them the rest: this is so she's never offered what it'd refuse. */
 export const isCaregiver = (bootstrap?: Pick<Bootstrap, "spaces"> | null) => familySpaces(bootstrap)[0]?.role === "caregiver";
 export const canAddBaby = (bootstrap?: Pick<Bootstrap, "spaces"> | null) => !isCaregiver(bootstrap);
-/** Changing a profile takes a parent of the space that baby lives in. */
+/** Changing a profile takes a parent of the space that baby lives in: with spaces listed, one this phone holds as a parent. */
 export const canChangeBaby = (bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, child: { space_id?: string }) =>
-  !child.space_id || bootstrap?.spaces?.find((space) => space.id === child.space_id)?.role !== "caregiver";
+  !child.space_id || !spacesLive(bootstrap) || ((space) => !!space && (space.kind === "personal" || space.role === "parent"))(bootstrap?.spaces?.find((one) => one.id === child.space_id));

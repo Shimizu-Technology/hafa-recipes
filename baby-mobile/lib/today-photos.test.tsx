@@ -409,6 +409,15 @@ describe("Photos you can find", () => {
     expect(withLanded(full.profile.today_photos, [{ child: "mia", ids: ["a", "b"] }]).map((one) => one.id)).toEqual(["a", ...full.profile.today_photos.map((one: TodayPhoto) => one.id)]);
     expect(roomOnToday({ bootstrap: full, records: [], fileUploads: {}, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] } as any)).toBe(0);
   });
+  it("counts photos that have landed but aren't in her list yet against the room (Neon, #1038)", () => {
+    const full = { profile: { today_photos: Array.from({ length: 11 }, (_, n) => ({ id: `p${n}`, child: "mia" })) } } as any,
+      landed = { ...row("new", "journal", { moment: true }), data: { moment: true, attachment_ids: ["x"] } };
+    // Its save has gone, so nothing is queued, and the next settle will put "x" in her list.
+    expect(roomOnToday({ bootstrap: full, records: [landed], fileUploads: {}, todayPending: [{ record: "new", child: "mia" }], outbox: [] } as any)).toBe(0);
+    // Once it's in her list, it isn't counted twice.
+    const settled = { profile: { today_photos: [...full.profile.today_photos.slice(1), { id: "x", child: "mia" }] } } as any;
+    expect(roomOnToday({ bootstrap: settled, records: [landed], fileUploads: {}, todayPending: [{ record: "new", child: "mia" }], outbox: [] } as any)).toBe(1);
+  });
   it("keeps diaper and health-concern photos off Today, while Photos & papers still has them", async () => {
     setup("parent", pick("diaper", "concern", "moment"), [row("diaper", "diaper", { type: "dirty" }), row("concern", "journal", { concern: true }), ...rows]);
     await mount(<Today />);

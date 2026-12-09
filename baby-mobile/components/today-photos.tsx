@@ -62,7 +62,7 @@ function AddTile({ childId, words }: { childId: string; words: string }) {
   </View>;
 }
 
-const choose = (childId: string) => router.push({ pathname: "/today-photos", params: { child: childId } });
+const choose = (childId: string) => router.push({ pathname: "/photos", params: { child: childId, today: "1" } });
 /** One photo in the stack: a saved one, or one still on this phone on its way. */
 type Shown = ViewerPhoto & { item?: GalleryItem };
 

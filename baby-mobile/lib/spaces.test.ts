@@ -378,6 +378,10 @@ describe("who can change a baby's profile", () => {
   it("a caregiver's own earlier baby is still theirs", () => {
     expect(canChangeBaby(helper, helper.children[1])).toBe(true);
   });
+  it("with spaces listed, takes a family this phone holds as a parent: not one it doesn't list (D4 review)", () => {
+    expect(canChangeBaby(boot([own]), { space_id: "unlisted" })).toBe(false);
+    expect(canChangeBaby(off(), { space_id: "unlisted" })).toBe(true);
+  });
   it("isn't a caregiver as a parent", () => expect(isCaregiver(boot())).toBe(false));
 });
 
