@@ -168,3 +168,40 @@ it("takes a baby's numbers only on that baby's visit, from its day: never her ow
   await mount({ id: "later", child_id: "isla" }, "2026-12-20T23:00:00.000Z");
   refused();
 });
+
+it("keeps what she typed for one baby off another's: an appointment changed to another baby starts clean", async () => {
+  const noa = { ...isla, id: "noa", name: "Noa" } as Child;
+  setup([isla, noa]);
+  await mount({ id: "visit", child_id: "isla" });
+  await act(async () => { field("Pounds").props.onChange("11"); });
+  await act(async () => renderer!.unmount());
+  await mount({ id: "visit", child_id: "noa" });
+  expect(field("Pounds").props.value).toBe("");
+  await act(async () => renderer!.unmount());
+  await mount({ id: "visit", child_id: "isla" });
+  expect(field("Pounds").props.value).toBe("11");
+});
+it("keeps numbers typed while the last Save was on its way, for next time", async () => {
+  const b = setup([isla]);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; }), queue = b.queue;
+  b.queue = vi.fn(async (change: Mutation) => { await gate; return queue(change); });
+  await mount({ id: "visit", child_id: "isla" });
+  await act(async () => { field("Pounds").props.onChange("11"); });
+  let saving!: Promise<void>;
+  await act(async () => { saving = button("Save measurements")!.props.onPress(); });
+  await act(async () => { field("Pounds").props.onChange("12"); });
+  await act(async () => { release(); await saving; });
+  expect(b.state.outbox[0].record.data.weight).toBe(11);
+  await act(async () => renderer!.unmount());
+  await mount({ id: "visit", child_id: "isla" });
+  expect(field("Pounds").props.value).toBe("12");
+});
+it("on a date of a series moved to today, saves on the day shown, not the one it was opened by", async () => {
+  const b = setup([isla]);
+  // The Dec 3 date moved to today, Dec 10: the page shows Dec 10, and `at` is still Dec 3.
+  await mount({ id: "series", child_id: "isla", occurred_at: visitAt, data: { recurrence: { frequency: "weekly" } } as never }, "2026-12-02T23:00:00.000Z");
+  await act(async () => { field("Pounds").props.onChange("11"); });
+  await act(async () => { await button("Save measurements")!.props.onPress(); });
+  expect(b.state.outbox[0].record.occurred_at).toBe(visitAt);
+});

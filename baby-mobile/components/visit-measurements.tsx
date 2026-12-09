@@ -24,11 +24,13 @@ const heldForms = new Map<string, { form: LogForm; note: string }>();
  */
 export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visit: Visit & { repeats?: boolean }; at?: string; adding?: boolean; onSaved?: () => void }) {
   const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), timeZone)),
-    visitDay = at ? visitDayOf(at, visit.data, timeZone) : today,
+    // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
+    when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
     child = adding ? measuredBaby(b.state.bootstrap?.children ?? [], visit, visitDay, today) : undefined,
     series = visitIsSeries(visit, b.records),
     rows = visitMeasurements(b.records, visit.id).filter((row) => !series || recordDay(row.occurred_at, timeZone) === visitDay),
-    key = `${b.owner}:${visit.id}`, held = heldForms.get(key),
+    // By baby too: an appointment changed to another baby never brings back what was typed for the first.
+    key = `${b.owner}:${visit.id}:${visit.child_id ?? ""}`, held = heldForms.get(key),
     [form, setTyped] = useState<LogForm | null>(() => held?.form ?? (child ? startForm("growth", b.records, child.id) : null)), [note, setWords] = useState(held?.note ?? ""),
     setForm = (next: LogForm) => { setTyped(next); heldForms.set(key, { form: next, note }); }, setNote = (next: string) => { setWords(next); if (form) heldForms.set(key, { form, note: next }); },
     [problem, setProblem] = useState(""), [busy, setBusy] = useState(false);
@@ -39,12 +41,14 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     let data;
     try { data = dataFrom("growth", form); } catch (e) { return setProblem(messageFor(e)); }
     if (overBy(note, bodyLimit)) return setProblem(tooLongWords("note", overBy(note, bodyLimit)));
-    const record = { ...careWrite("growth", child.id, { ...data, event_id: visit.id }, at ? measuredAt(at, visit.data, timeZone) : new Date()), body: note.trim() };
+    const record = { ...careWrite("growth", child.id, { ...data, event_id: visit.id }, when ? measuredAt(when, visit.data, timeZone) : new Date()), body: note.trim() },
+      sent = heldForms.get(key);
     setBusy(true); setProblem("");
     try {
       const undo = await logCare(b, record);
       tap("success");
-      heldForms.delete(key);
+      // Only what was sent goes: anything typed while it saved stays for next time.
+      if (heldForms.get(key) === sent) heldForms.delete(key);
       toast("Measurements saved, and on the Growth chart.", { label: "Undo", onPress: async () => {
         try { await undo(); } catch (e) { toast(messageFor(e)); }
       } });

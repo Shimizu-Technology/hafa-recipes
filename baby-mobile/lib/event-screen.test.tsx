@@ -37,6 +37,7 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 import EventDetail from "../app/event/[id]";
+import { EventFields } from "../components/event-fields";
 import Edit from "../app/edit";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
@@ -1130,6 +1131,56 @@ describe("Next steps on a visit (D3a)", () => {
     await mount(EventDetail);
     await press("Button", "Add a follow-up");
     expect(Object.values(on.state.drafts)[0]).toMatchObject({ data: { reminder_minutes: [0], from_visit: "checkup" } });
+  });
+  describe("a follow-up whose sharing changes before its first Save", () => {
+    const family = (b: any) => {
+      b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "owner", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }],
+        children: [{ id: "baby", name: "Noa", revision: 1, space_id: "fam", generation: 1 }] };
+    };
+    const checkup = { ...event({ category: "appointment", recurrence: null }, "checkup"), title: "Checkup", child_id: "baby", space_id: "fam", generation: 1 };
+    const open = async () => {
+      const b = setup([checkup]); family(b);
+      mock.params = { id: "checkup" };
+      await mount(EventDetail);
+      await press("Button", "Add a follow-up");
+      const target = mock.push.mock.calls.at(-1)![0];
+      await act(async () => renderer!.unmount()); mock.params = target.params; await mount(Edit);
+      return b;
+    };
+    const who = () => found("FilterChips", (p) => p.label === "Who can see this");
+    const form = () => renderer!.root.findByType(EventFields).props.draft as EditorDraft;
+    it("leaves the visit behind on Just me, still a medical item, and saves in her own space; Shared again links it back", async () => {
+      const b = await open();
+      // More details opens for it, or is a tap away.
+      if (!renderer!.root.findAll((n) => String(n.type) === "FilterChips" && n.props.label === "Who can see this").length)
+        await act(async () => renderer!.root.findAll((n) => String(n.props.accessibilityLabel).startsWith("More details"))[0].props.onPress());
+      await act(async () => who().props.onChange("just_me"));
+      expect(form().data.from_visit).toBeUndefined();
+      expect(form().data.medical_visit).toBe(true);
+      await act(async () => who().props.onChange("shared"));
+      expect(form().data.from_visit).toBe("checkup");
+      await act(async () => who().props.onChange("just_me"));
+      await press("Button", "Save event");
+      expect(b.state.outbox[0]).toMatchObject({ space_id: "me", record: { data: { category: "reminder", medical_visit: true } } });
+      expect(b.state.outbox[0].record.data.from_visit).toBeUndefined();
+    });
+    it("keeps the link when it stays in the visit's space", async () => {
+      const b = await open();
+      await press("Button", "Save event");
+      expect(b.state.outbox[0]).toMatchObject({ space_id: "fam", record: { data: { from_visit: "checkup" } } });
+      expect(b.state.outbox[0].record.data.medical_visit).toBeUndefined();
+    });
+    it("checks again at Save, whatever moved the draft to the other space", async () => {
+      const b = await open();
+      // Held as Just me without the form's switch, the way a restored or older draft can be.
+      const [slot, draft] = Object.entries(b.state.drafts)[0] as [string, EditorDraft];
+      await act(async () => renderer!.unmount());
+      b.state = { ...b.state, drafts: { [slot]: { ...draft, shared: false } } };
+      await mount(Edit);
+      await press("Button", "Save event");
+      expect(b.state.outbox[0]).toMatchObject({ space_id: "me", record: { data: { medical_visit: true } } });
+      expect(b.state.outbox[0].record.data.from_visit).toBeUndefined();
+    });
   });
   it("leaves an event that's no longer a visit its old follow-up item, which links to no visit", async () => {
     const row = event({ category: "family", recurrence: null, medical_visit: true, follow_up: "Call the clinic" }, "was-visit");

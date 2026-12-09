@@ -16,7 +16,7 @@ vi.mock("@/lib/files", () => ({ removeLocal: mock.removeLocal, preserveFile: vi.
 vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("../components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", tap: vi.fn(), useToast: () => mock.toast }));
-import { VisitPapers } from "../components/visit-papers";
+import { useVisitPapers, VisitPapers } from "../components/visit-papers";
 import { newBirthRecord } from "./birth";
 
 let renderer: ReactTestRenderer | undefined;
@@ -291,5 +291,35 @@ describe("on the baby's birth record (#986)", () => {
     expect(all("Notice").map((n) => n.props.children)).toContain("Couldn’t save this paper. Choose a PDF up to 2 MiB");
     await act(async () => { await button("Remove from the birth record").props.onPress(); });
     expect(b.state.outbox[0]).toMatchObject({ id: "m1", files: [], error: undefined });
+  });
+});
+
+describe("Photo of a paper's camera, from the visit's grid (D3a)", () => {
+  let papers: ReturnType<typeof useVisitPapers>;
+  const Grid = () => { papers = useVisitPapers(visit()); return null; };
+  const shoot = async (none: () => void) => { setup(); await act(async () => { renderer = create(<Grid />); }); await act(async () => { papers.add("camera", undefined, none); await new Promise((done) => setTimeout(done, 0)); }); };
+  it.each([
+    ["she cancels the camera", () => mock.camera.mockResolvedValueOnce({ canceled: true, assets: null }), ""],
+    ["the phone has no camera", () => mock.camera.mockRejectedValueOnce(Error("Camera not available on simulator")), ""],
+    ["camera access is off", () => mock.permission.mockResolvedValueOnce({ granted: false }), "Camera access is off. You can turn it on in Settings, or choose a photo you already took."],
+  ])("offers photos and files when %s", async (_, given, said) => {
+    given();
+    const none = vi.fn();
+    await shoot(none);
+    expect(none).toHaveBeenCalledTimes(1);
+    expect(papers.error).toBe(said);
+  });
+  it.each([
+    ["the photo is too big", () => mock.camera.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///big.jpg", fileName: "big.jpg", mimeType: "image/jpeg", fileSize: 9 * 1024 * 1024 }] })],
+    ["this phone couldn't keep it", async () => {
+      mock.camera.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///a.jpg", fileName: "a.jpg", mimeType: "image/jpeg", fileSize: 1000 }] });
+      vi.mocked((await import("@/lib/files")).preserveFile).mockRejectedValueOnce(Error("Storage is full."));
+    }],
+  ])("only says why, and offers nothing more, when %s", async (_, given) => {
+    await given();
+    const none = vi.fn();
+    await shoot(none);
+    expect(none).not.toHaveBeenCalled();
+    expect(papers.error).toBeTruthy();
   });
 });

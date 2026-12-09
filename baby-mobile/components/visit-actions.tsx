@@ -17,14 +17,14 @@ const buttons: Record<VisitPart, { title: string; icon: IconName }> = {
   paper: { title: "Photo of a paper", icon: "camera-outline" },
 };
 
-/** One of the visit's sheets, for the date shown (`on`), coming back to the date it was opened from (`at`). */
+/** One of the visit's sheets, for the date the page was opened by (`at`), which the sheet shows as the page does. */
 export const openVisitSheet = (part: Exclude<VisitPart, "paper">, visit: Visit, at?: string) =>
-  router.push({ pathname: "/visit/[part]", params: { part, id: visit.id, ...(at ? { at } : {}), ...(visit.occurred_at ? { on: visit.occurred_at } : {}) } });
+  router.push({ pathname: "/visit/[part]", params: { part, id: visit.id, ...(at ? { at } : {}) } });
 
 /**
  * The visit's buttons in the order things happen at one, as a fixed grid: two across, or one under another at large
  * text. Which ones show depends on whom the visit is for, never on what's saved, so a save never moves them; what's
- * saved is listed below. A baby's checkup still to come says when they open, in the grid's place and at its height.
+ * saved is listed below. A baby's checkup still to come says when Numbers and Shots open, in their row's place and at its height.
  * Photo of a paper opens the camera; without a photo from it, photos and files are offered. A caregiver gets none.
  */
 export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRecord; at?: string }) {
@@ -33,22 +33,23 @@ export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRe
     when = visit.occurred_at ?? at, { ahead, parts } = visitParts(b.state.bootstrap?.children ?? [], visit, when ? visitDayOf(when, visit.data, timeZone) : today, today),
     stacked = fontScale >= 1.5;
   if (papers.caregiver) return null;
-  const grid = <View style={{ gap: 10 }}>
-    {[parts.slice(0, 2), parts.slice(2)].filter((pair) => pair.length).map((pair) => <View key={pair.join()} style={{ flexDirection: stacked ? "column" : "row", gap: 10 }}>
-      {pair.map((part) => <View key={part} style={stacked ? undefined : { flex: 1 }}>
-        <Button secondary size="lg" icon={buttons[part].icon} title={buttons[part].title} busy={part === "paper" && papers.busy}
-          onPress={() => part === "paper" ? papers.add("camera", undefined, () => setSheet(true)) : openVisitSheet(part, visit, at)} />
-      </View>)}
+  const row = (pair: VisitPart[]) => <View style={{ flexDirection: stacked ? "column" : "row", gap: 10 }}>
+    {pair.map((part) => <View key={part} style={stacked ? undefined : { flex: 1 }}>
+      <Button secondary size="lg" icon={buttons[part].icon} title={buttons[part].title} busy={part === "paper" && papers.busy}
+        onPress={() => part === "paper" ? papers.add("camera", undefined, () => setSheet(true)) : openVisitSheet(part, visit, at)} />
     </View>)}
   </View>;
   return <View style={{ gap: 10 }}>
-    {/* A visit still to come keeps the grid's room unseen, with its line over it, so the day it opens nothing moves. */}
-    <View>
-      <View accessibilityElementsHidden={ahead} importantForAccessibility={ahead ? "no-hide-descendants" : "auto"} pointerEvents={ahead ? "none" : "auto"} style={{ opacity: ahead ? 0 : 1 }}>{grid}</View>
-      <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, justifyContent: "center" }}>
-        {ahead && <Copy kind="small" tone="muted">Measurements and shots open on the day of the visit.</Copy>}
+    {[parts.slice(0, 2), parts.slice(2)].filter((pair) => pair.length).map((pair, index) => index === 0
+      // A baby's checkup still to come keeps Numbers and Shots' row unseen, with A's line over it, so the day they open
+      // nothing moves. What they said and Photo of a paper stay usable under it.
+      ? <View key={pair.join()}>
+        <View accessibilityElementsHidden={ahead} importantForAccessibility={ahead ? "no-hide-descendants" : "auto"} pointerEvents={ahead ? "none" : "auto"} style={{ opacity: ahead ? 0 : 1 }}>{row(pair)}</View>
+        <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, justifyContent: "center" }}>
+          {ahead && <Copy kind="small" tone="muted" limit={2}>Measurements and shots open on the day of the visit.</Copy>}
+        </View>
       </View>
-    </View>
+      : <View key={pair.join()}>{row(pair)}</View>)}
     {/* Under the grid, so no button moves when it shows or goes. */}
     {!!papers.error && <Notice error>{papers.error}</Notice>}
     <ActionSheet visible={sheet} title="Add a paper" message="A summary, handout or the vaccine card. It goes with this visit." onClose={() => setSheet(false)} actions={[

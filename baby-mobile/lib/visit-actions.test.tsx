@@ -51,7 +51,7 @@ it("shows a baby's checkup four buttons in the order things happen, two across, 
   const rows = all("View").filter((n) => n.props.style?.flexDirection);
   expect(rows.map((n) => [n.props.style.flexDirection, n.findAll((child) => String(child.type) === "Button").length])).toEqual([["row", 2], ["row", 2]]);
   await act(async () => { all("Button")[1].props.onPress(); });
-  expect(m.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "shots", id: "visit", at: checkup.occurred_at, on: checkup.occurred_at } });
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "shots", id: "visit", at: checkup.occurred_at } });
 });
 it("stacks them one under another at large text", async () => {
   m.fontScale = 1.5;
@@ -81,15 +81,30 @@ it("gives a caregiver none of them", async () => {
   expect(all("Copy")).toHaveLength(0);
 });
 
-it("puts a baby's checkup still to come in the grid's place, unseen at its height, with the line over it (UI-07)", async () => {
+it.each([1, 1.5])("on a baby's checkup still to come, puts A's line in Numbers and Shots' place only, and the day comes moving nothing (UI-07, text %s)", async (scale) => {
+  m.fontScale = scale;
   const later = { ...checkup, occurred_at: "2026-12-20T00:00:00Z" };
   await mount(later);
-  const hidden = all("View").find((n) => n.props.style?.opacity === 0)!;
-  expect(hidden.props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants", pointerEvents: "none" });
-  expect(hidden.findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).toEqual(["Numbers", "Shots", "What they said", "Photo of a paper"]);
-  expect(all("Copy").map((n) => n.props.children)).toEqual(["Measurements and shots open on the day of the visit."]);
-  // The day comes: the grid shows where it was, and the line over it goes. The line takes no room, so nothing under it moves.
-  await expectNothingAboveMoves(renderer!, below, () => { vi.setSystemTime(new Date("2026-12-20T01:00:00Z")); renderer!.update(page(later)); }, { ignore: ["Copy"] });
+  const hidden = all("View").filter((n) => n.props.style?.opacity === 0);
+  expect(hidden).toHaveLength(1);
+  expect(hidden[0].props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants", pointerEvents: "none" });
+  expect(hidden[0].findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).toEqual(["Numbers", "Shots"]);
+  const line = all("Copy");
+  expect(line.map((n) => [n.props.children, n.props.limit])).toEqual([["Measurements and shots open on the day of the visit.", 2]]);
+  // What they said and Photo of a paper are there to use before the day, laid out as on any other day.
+  const usable = (title: string) => all("Button").find((n) => n.props.title === title)!;
+  await act(async () => { usable("What they said").props.onPress(); });
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "said", id: "visit", at: later.occurred_at } });
+  await act(async () => { usable("Photo of a paper").props.onPress(); });
+  expect(m.add).toHaveBeenCalledWith("camera", undefined, expect.any(Function));
+  const rows = all("View").filter((n) => n.props.style?.flexDirection).map((n) => n.props.style.flexDirection);
+  expect(rows).toEqual(scale >= 1.5 ? ["column", "column"] : ["row", "row"]);
+  // The day comes: Numbers and Shots show where they were, and nothing on the second row or under the grid moves.
+  const second = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Button" && n.props.title === "What they said")[0];
+  const arrive = () => { vi.setSystemTime(new Date("2026-12-20T01:00:00Z")); renderer!.update(page(later)); };
+  await expectNothingAboveMoves(renderer!, second, arrive, { ignore: ["Copy"] });
+  vi.setSystemTime(new Date("2026-12-08T00:00:00Z")); await act(async () => { renderer!.update(page(later)); });
+  await expectNothingAboveMoves(renderer!, below, arrive, { ignore: ["Copy"] });
   expect(all("View").filter((n) => n.props.style?.opacity === 0)).toHaveLength(0);
   expect(all("Copy")).toHaveLength(0);
 });

@@ -4,7 +4,7 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { eventWhen } from "@/lib/events";
-import { messageFor, type BabyRecord, type EventOccurrence } from "@/lib/models";
+import { messageFor, type BabyRecord, type EventOccurrence, type RecordWrite } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { useVisitEvent, useVisitRecords } from "@/lib/use-visit";
 import { fitsVisit, heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, onVisit, questionWords, visitNotes, visitQuestions, visitCapture, visitIsSeries, visitReturn } from "@/lib/visits";
@@ -22,6 +22,7 @@ const openRecord = (row: BabyRecord, visit: { id: string }, at?: string) => rout
 /** Her own note kept from the family's visit says so, since it's on a page the family shares. */
 const justMe = (row: BabyRecord) => row.data.own_event_id && !row.data.event_id ? "Just me" : undefined;
 import { addMutation } from "../lib/outbox";
+import { undoSaved } from "../lib/quick-care";
 import { generationOf, startsShared } from "../lib/spaces";
 const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useLocalSearchParams<{ at?: string }>().at ?? visit.return_at ?? visit.occurred_at;
 
@@ -106,14 +107,19 @@ function VisitCapture({ visit, kind, drafts, onSaved, open }: { visit: Visit; ki
       action={kind === "journal" ? "Save this note" : "Add question"}
       placeholder={kind === "journal" ? "Write it here" : "What do you want to ask?"}
       save={async (text) => {
-        const id = Crypto.randomUUID(), change = Crypto.randomUUID(); let privateNote = false;
+        const id = Crypto.randomUUID(), change = Crypto.randomUUID(); let privateNote = false, saved: RecordWrite | undefined;
         await b.commit((state) => {
           const record = visitCapture(state, id, kind, text, visit, shared),
             space = record.data.just_me ? state.bootstrap!.personal_space_id : (state.records.find((row) => row.id === visit.id)?.space_id ?? visit.space_id);
           privateNote = !!record.data.just_me;
+          saved = record;
           return addMutation(state, { id: change, generation: generationOf(state.bootstrap, space) ?? state.bootstrap!.generation, space_id: space, type: "save", record, files: [] });
         });
-        toast(privateNote ? (kind === "journal" ? "Saved. Only you can see it, here and in Journal." : `Saved on this phone in Journal. Not attached to the shared ${series ? "series" : "visit"}.`) : "Saved on this phone. Waiting to sync.");
+        // What the doctor said can be taken back from the toast, as Numbers and Shots can.
+        const undo = kind === "journal" && saved ? undoSaved(b, saved) : undefined;
+        const said = privateNote ? (kind === "journal" ? "Saved. Only you can see it, here and in Journal." : `Saved on this phone in Journal. Not attached to the shared ${series ? "series" : "visit"}.`) : "Saved on this phone. Waiting to sync.";
+        if (undo) toast(said, { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } });
+        else toast(said);
         void b.sync();
         onSaved?.();
       }} />

@@ -300,6 +300,28 @@ describe("from the review of #543: when the queue meets a failure", () => {
     expect(baby.state.outbox).toEqual([]);
     expect(baby.state.records.map((row) => row.id)).toEqual(["next"]);
   });
+  describe("a follow-up whose visit is gone or moved before it syncs (D3a)", () => {
+    const followUp = { id: "m-follow", generation: 1, type: "save" as const, files: [], record: { id: "follow", kind: "event" as const, title: "Follow up: Checkup", body: "", child_id: null,
+      occurred_at: "2026-11-04T00:00:00.000Z", data: { category: "reminder", all_day: true, from_visit: "visit" } } };
+    const later = { ...followUp, id: "m-follow-2", record: { ...followUp.record, title: "Follow up: Checkup, again" } };
+    it.each([["moved to the other space", new ApiError("Related", 422, false, "related_space")], ["deleted", new ApiError("Item unavailable", 404)]])(
+      "goes again without the visit's link when its visit was %s, still a medical item, and the queue goes on", async (_, refusal) => {
+        mock.api = { ...base(), save: vi.fn(async (value: any) => { if ("from_visit" in value.data) throw refusal; return { ...optimisticRecord(value), revision: 1 }; }) };
+        mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [followUp, later] } as unknown as DeviceState;
+        await mount(); await flush();
+        expect(baby.state.outbox).toEqual([]);
+        const sent = mock.api.save.mock.calls.filter(([value]: any) => !("from_visit" in value.data)).map(([value]: any) => value);
+        expect(sent.map((value: any) => [value.title, value.data.medical_visit])).toEqual([["Follow up: Checkup", true], ["Follow up: Checkup, again", true]]);
+      });
+    it("keeps the link, and says so, for any other refusal", async () => {
+      mock.api = { ...base(), save: vi.fn(async () => { throw new ApiError("Unprocessable", 422); }) };
+      mock.saved = { ...emptyState(), bootstrap, records: [], outbox: [followUp] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(baby.state.outbox.map((m) => (m as any).record.data.from_visit)).toEqual(["visit"]);
+      expect(baby.state.outbox[0].error).toBeTruthy();
+      expect(mock.api.save.mock.calls.every(([value]: any) => "from_visit" in value.data)).toBe(true);
+    });
+  });
   describe("a private visit note the API refuses", () => {
     const note = { id: "m-note", generation: 1, type: "save" as const, files: [], record: { id: "note", kind: "journal" as const, title: "Note", body: "words", child_id: null, occurred_at: "2026-11-04T02:00:00.000Z",
       data: { provenance: "clinician_instruction", just_me: true, own_event_id: "visit" } } };

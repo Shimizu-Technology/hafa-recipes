@@ -1,4 +1,5 @@
 import { nextEvent } from "./events";
+import { withoutFollowedVisit } from "./outbox";
 import type { BabyRecord, Child, DeviceState, EditorDraft, EventOccurrence, Kind, RecordData, RecordWrite } from "./models";
 import { addDays, recordDay, zonedInstant, zoneParts } from "./tracker";
 
@@ -43,6 +44,15 @@ export const looseQuestions = (rows: readonly BabyRecord[], visit?: Pick<BabyRec
 export function withFittingVisit<T extends Pick<BabyRecord, "child_id" | "data" | "space_id">>(draft: T, rows: readonly BabyRecord[]): T {
   const visit = draft.data.event_id ? rows.find((row) => row.id === draft.data.event_id) : undefined;
   return visit && !fitsVisit(draft, visit) ? { ...draft, data: { ...draft.data, event_id: null } } : draft;
+}
+/**
+ * A follow-up stays linked to its visit only in the visit's space, as the API asks. Moved to the other space, the link
+ * comes off and the reminder stays, still a medical item, as the API keeps it when its visit is deleted. A visit this
+ * phone doesn't hold keeps its link; the API decides then.
+ */
+export function withFollowedVisit<T extends Pick<BabyRecord, "data"> & { space_id?: string }>(draft: T, rows: readonly BabyRecord[]): T {
+  const visit = draft.data.from_visit ? rows.find((row) => row.id === draft.data.from_visit) : undefined;
+  return !visit || !draft.space_id || visit.space_id === draft.space_id ? draft : withoutFollowedVisit(draft);
 }
 export const questionWords = (row: Pick<BabyRecord, "title" | "body">) => row.body.trim() || row.title;
 

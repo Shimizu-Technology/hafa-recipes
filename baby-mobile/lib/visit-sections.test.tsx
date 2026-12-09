@@ -371,7 +371,7 @@ describe("family visit capture", () => {
     const b = family(); await mount(<Page visit={visit} />);
     await add("In your words", "Save this note", "My own words");
     expect(b.state.outbox[0]).toMatchObject({ space_id: "p", record: { kind: "journal", child_id: "baby", occurred_at: visit.occurred_at, data: { event_id: null, own_event_id: visit.id, just_me: true } } });
-    expect(mock.toast).toHaveBeenCalledWith("Saved. Only you can see it, here and in Journal.");
+    expect(mock.toast).toHaveBeenCalledWith("Saved. Only you can see it, here and in Journal.", expect.objectContaining({ label: "Undo" }));
   });
   it("still shows her a note she kept to herself on the visit, and says so, under the box (UI-07)", async () => {
     const b = family(), sheet = <VisitSaid visit={visit} onSaved={mock.saved} open={(go) => go()} />; await mount(sheet);
@@ -662,4 +662,21 @@ describe("the visit page (D3a)", () => {
     });
     expect(row("said")).toBeDefined();
   });
+});
+
+it("offers Undo for what they said, as Numbers and Shots do, and Undo takes the note back", async () => {
+  const b = setup([]);
+  await mount(<VisitSaid visit={{ id: "visit", child_id: null }} onSaved={mock.saved} open={(go) => go()} />);
+  await add("In your words", "Save this note", "Come back in a week");
+  const saved = b.state.outbox[0].record;
+  expect(mock.toast).toHaveBeenCalledWith("Saved on this phone. Waiting to sync.", expect.objectContaining({ label: "Undo" }));
+  await act(async () => { await mock.toast.mock.calls[0][1].onPress(); });
+  expect(b.state.outbox.at(-1)).toMatchObject({ type: "delete", record: { id: saved.id } });
+  expect(mock.toast).toHaveBeenLastCalledWith("Undone.");
+  // A question added on the page has no Undo to offer.
+  mock.toast.mockClear();
+  await act(async () => renderer!.unmount());
+  await mount(<VisitQuestions visit={{ id: "visit", child_id: null }} />);
+  await add("Add a question for the doctor", "Add question", "When is tummy time?");
+  expect(mock.toast).toHaveBeenCalledWith("Saved on this phone. Waiting to sync.");
 });

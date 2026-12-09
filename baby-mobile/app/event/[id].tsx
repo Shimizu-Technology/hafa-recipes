@@ -87,7 +87,7 @@ export default function EventDetail() {
         space_id: row.space_id, generation: row.generation ?? generationOf(state.bootstrap, row.space_id), shared: !!row.space_id && row.space_id !== state.bootstrap?.personal_space_id,
         occurred_at: zonedInstant(today, 0, 0, timezone).toISOString(), files: [],
         // From a visit, which D0 keeps and hides from caregivers. That morning, once reminders are on.
-        data: { timezone, category: "reminder", all_day: true, reminder_minutes: b.state.bootstrap?.reminders?.push ? [0] : [], ...(appointment ? { from_visit: row.id } : {}) },
+        data: { timezone, category: "reminder", all_day: true, reminder_minutes: state.bootstrap?.reminders?.push ? [0] : [], ...(appointment ? { from_visit: row.id } : {}) },
       } } };
     });
     if (!b.latest().drafts[slot]) return;

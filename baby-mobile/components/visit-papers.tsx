@@ -16,6 +16,7 @@ import { PrivateAttachment } from "./private-attachment";
 import { Button, Card, Copy, Notice, tap, useToast } from "./ui";
 
 type PaperKind = "camera" | "photo" | "document";
+const cameraOff = "Camera access is off. You can turn it on in Settings, or choose a photo you already took.";
 
 /**
  * A camera shot, photos or files, kept on this phone until they upload. Papers are pictures or PDFs the API will take.
@@ -27,8 +28,7 @@ async function pickPapers(owner: string, kind: PaperKind, name?: string, quiet =
     const result = await DocumentPicker.getDocumentAsync({ type: ["image/*", "application/pdf"], multiple: true, copyToCacheDirectory: true });
     if (!result.canceled) files = await Promise.all(result.assets.map((asset) => preserveFile(owner, asset)));
   } else {
-    if (kind === "camera" && !(await ImagePicker.requestCameraPermissionsAsync()).granted)
-      throw Error("Camera access is off. You can turn it on in Settings, or choose a photo you already took.");
+    if (kind === "camera" && !(await ImagePicker.requestCameraPermissionsAsync()).granted) throw Error(cameraOff);
     const result = kind === "camera" ? await ImagePicker.launchCameraAsync({ quality: 0.8 }).catch((e) => { if (quiet) return { canceled: true as const, assets: null }; throw e; })
       : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsMultipleSelection: true, quality: 0.8, selectionLimit: 4 });
     if (!result.canceled) files = await Promise.all(result.assets.map((asset) =>
@@ -103,9 +103,12 @@ export function useVisitPapers(event: BabyRecord, on: PaperHolder = "visit") {
       toast(typeof message === "function" ? message() : message);
     } catch (e) { setError(messageFor(e)); } finally { setBusy(false); }
   }
-  /** `none` hears that nothing was picked, or the camera wasn't allowed, so the visit can offer its photos and files. */
+  /**
+   * `none` hears that the camera brought nothing back (cancelled or unavailable) or wasn't allowed, so the visit can offer
+   * its photos and files. A photo too big, or one this phone couldn't keep, says so and offers nothing more.
+   */
   const add = (kind: PaperKind, name?: string, none?: () => void) => void change(async () => {
-    const files = await pickPapers(b.owner, kind, name, !!none).catch((e) => { none?.(); throw e; });
+    const files = await pickPapers(b.owner, kind, name, !!none).catch((e) => { if (e instanceof Error && e.message === cameraOff) none?.(); throw e; });
     if (!files.length) none?.();
     return files.length ? { add: files } : undefined;
   }, () => online.current ? "Saved." : `Added to ${words.the}. It will sync when a connection is available.`, true);
