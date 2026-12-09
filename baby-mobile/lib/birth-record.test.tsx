@@ -4,14 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type Child, type DeviceState } from "./models";
 import { withPendingBirths, withoutBirth } from "./outbox";
 
-const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), params: {} as Record<string, string>, keep: vi.fn(async (): Promise<void> => undefined) }));
+const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, keep: vi.fn(async (): Promise<void> => undefined) }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}` }));
-vi.mock("expo-router", () => ({ router: { back: m.back }, useLocalSearchParams: () => m.params }));
+vi.mock("expo-router", () => ({ router: { back: m.back, push: m.push }, useLocalSearchParams: () => m.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/components/hospital-fields", () => ({ HospitalFields: "HospitalFields" }));
 vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
+vi.mock("@/components/birth-day", () => ({ BirthTimeline: "BirthTimeline" }));
 vi.mock("@/lib/use-events", () => ({ keepEvents: m.keep }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
 import BirthRecord from "../app/birth-record";
@@ -150,7 +151,14 @@ describe("the birth record (#986)", () => {
     setup("caregiver");
     await mount();
     expect(all("HospitalFields")).toHaveLength(0);
+    expect(all("BirthTimeline")).toHaveLength(0);
     expect(all("Notice")[0].props.children).toBe("Only a parent can see and change the birth record.");
+  });
+  it("shows the birth day's timeline, and opens it to add or change a time (Kami, Dec 9)", async () => {
+    await mount();
+    expect(all("BirthTimeline")[0].props.child).toMatchObject({ id: "c" });
+    await act(async () => { all("Button").find((node) => node.props.title === "Add or change the birth day")!.props.onPress(); });
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/birth-day", params: { child: "c" } });
   });
   it("needs the birth first", async () => {
     setup("parent", { ...born, birth_date: null } as Child);

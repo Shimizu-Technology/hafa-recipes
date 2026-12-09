@@ -41,6 +41,7 @@ import { hiddenOnToday, weekPlan } from "../../../lib/this-week";
 import { BirthWelcome, DayOfLife, ThisWeek } from "../../../components/this-week";
 import { useTimingTips } from "@/lib/use-timing-tips";
 import { careLogs, journalHome } from "../../../lib/use-open-journal";
+import { birthDayDetail, birthDayDue, birthSteps } from "../../../lib/birth-day";
 
 /** Medicine has its own read, so a few days of feeds and diapers can't push the last dose of Vitamin D out of the care page. */
 const medicineKind = ["medicine" as const];
@@ -155,6 +156,9 @@ export default function Today() {
       {/* Right under the tiles, so in labour she needn't scroll for it. */}
       {pregnant && parentHere && <Row title="Baby’s here?" wrapDetail detail="Add the day and time, tell your family, and start the care logs" icon="heart-outline"
         hint="Opens one short screen" onPress={() => router.push({ pathname: "/birth", params: { id: child.id } })} />}
+      {/* From 37 weeks, under Baby's here?: when they left, checked in and labor started, for remembering later. */}
+      {pregnant && parentHere && birthDayDue(child, pregnancyProgress(child.due_date!, today)?.week) && <Row title="Birth day" numericDetail detailLines={1}
+        detail={birthDayDetail(birthSteps(b.records, child.id), now, timezone)} icon="time-outline" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />}
       {/* Cards that arrive after the page has drawn go under the week and the tiles, so one showing up never moves them. */}
       <NewsAsk />
       <NotifyPrompt />

@@ -45,6 +45,7 @@ vi.mock("@/components/feed-timer", async () => {
 vi.mock("@/components/doctor-note", () => import("../components/doctor-note"));
 vi.mock("@/components/medical-source", () => import("../components/medical-source"));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
+vi.mock("@/components/birth-day", () => ({ BirthDaySteps: "BirthDaySteps" }));
 const effects = vi.hoisted(() => ({ buzz: vi.fn(), lockScreen: vi.fn(async (_owner: string, _child: string) => undefined), announce: vi.fn(), clearLockScreen: vi.fn(async (_owner: string, _child: string) => undefined), reconcile: vi.fn(async (_owner: string, _expecting: readonly string[]) => undefined) }));
 vi.mock("../lib/labor-alert-effects", () => ({ alertEffects: effects }));
 import Contractions from "../app/contractions";
@@ -1898,4 +1899,19 @@ describe("when her rule is met (#979)", () => {
       expect(titled("Change to what Kami’s doctor said")).toHaveLength(1);
     });
   });
+});
+
+it("from 37 weeks, offers the birth day's steps under this session, never above the timer (Kami, Dec 9)", async () => {
+  const b = setup(), steps = () => renderer!.root.findAll((n) => String(n.type) === "BirthDaySteps");
+  await mount();
+  expect(steps()).toHaveLength(0);
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [{ ...b.state.bootstrap!.children[0], due_date: "2026-11-20" }] } };
+  await refresh();
+  expect(steps()[0].props.child).toMatchObject({ id: "baby" });
+  const text = json();
+  expect(text.indexOf("Spacing is measured")).toBeLessThan(text.indexOf("BirthDaySteps"));
+  steps()[0].props.onEdit({ id: "left" });
+  expect(scope.push).toHaveBeenCalledWith({ pathname: "/birth-day", params: { child: "baby", edit: "left" } });
+  await act(async () => renderer!.root.findAll((n) => String(n.type) === "QuietRow" && n.props.title === "Add another moment")[0].props.onPress());
+  expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/birth-day", params: { child: "baby" } });
 });
