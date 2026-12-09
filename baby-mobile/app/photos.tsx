@@ -42,7 +42,7 @@ function Album({ childId }: { childId?: string }) {
   const b = useBaby(), toast = useToast(), add = useAddPhotos(), bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
     timeZone = bootstrap?.profile.timezone, { rows, failed, items, retry } = useGallery(childId),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
-    [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null), [peek, setPeek] = useState<string | null>(null),
+    [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null), [peek, setPeek] = useState<{ id: string; open: boolean }>(),
     [notice, setNotice] = useState<{ text: string; at: number }>(), [busy, setBusy] = useState(false), working = useRef(false);
   const sources = (Object.keys(sourceWords) as GallerySource[]).filter((one) => items.some((item) => item.source === one)),
     // A place that's gone (its last item deleted or taken back) shows everything again rather than an empty choice.
@@ -123,7 +123,8 @@ function Album({ childId }: { childId?: string }) {
       ...canRemove(item, bootstrap, own) ? [{ title: "Remove photo", icon: "trash-outline" as const, destructive: true, onPress: () => remove([item]) }] : [],
     ];
   }
-  const peeking = peek ? byId.get(peek) : undefined;
+  // The last one stays drawn while the menu fades out, so it doesn't empty as it goes.
+  const peeking = peek && byId.get(peek.id);
   const pick = (id: string) => setPicking((now) => now && (now.includes(id) ? now.filter((one) => one !== id) : [...now, id]));
   const label = (item: GalleryItem) => `${isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
   return <Screen title="Photos & papers" subtitle={child.name} back
@@ -164,7 +165,7 @@ function Album({ childId }: { childId?: string }) {
             onToday={onToday.has(item.id)} onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); else setTyped((n) => n + 1); }}
             onPress={() => picking ? !paper && pick(item.id) : paper ? openPaper(item) : (setNotice(undefined), setViewing(item.id))}
             // Held, as in Photos: a large look and its actions. VoiceOver has the same actions on the tile.
-            onLongPress={picking ? undefined : () => { tap(); setPeek(item.id); }}
+            onLongPress={picking ? undefined : () => { tap(); setPeek({ id: item.id, open: true }); }}
             accessibilityActions={actions.length ? actions.map((one) => ({ name: one.title, label: one.title })) : undefined}
             onAccessibilityAction={(e) => actions.find((one) => one.title === e.nativeEvent.actionName)?.onPress()} />;
         })}
@@ -184,7 +185,7 @@ function Album({ childId }: { childId?: string }) {
         </>;
       }} />}
     {/* Its picture reads its type as it loads, so Remove can come once it's known to be a photo. */}
-    <ActionSheet visible={!!peeking} onClose={() => setPeek(null)} title={peeking && captionFor(peeking.record, timeZone)} actions={peeking ? actionsFor(peeking) : []}
+    <ActionSheet visible={!!peeking && peek.open} onClose={() => setPeek((now) => now && { ...now, open: false })} title={peeking && captionFor(peeking.record, timeZone)} actions={peeking ? actionsFor(peeking) : []}
       preview={peeking && { label: `Open ${isPaper(peeking) ? "this paper" : "this photo"}`, onPress: () => isPaper(peeking) ? openPaper(peeking) : (setNotice(undefined), setViewing(peeking.id)),
         content: <SavedThumb key={peeking.id} id={peeking.id} onKnown={() => setTyped((n) => n + 1)} /> }} />
   </Screen>;
