@@ -1341,8 +1341,8 @@ describe("D1: one Photo editor and one Note editor", () => {
     await act(async () => about().props.onChange("mia"));
     await toggle("First");
     expect(isOn("First")).toBe(true);
-    // The sharing row's own room: About, then First, then it.
-    const sharingRow = (root: ReactTestInstance) => root.findAll((node) => node.props.testID === "entry-row" && String(node.type) === "View")[2];
+    // The sharing row's own room: First, then it.
+    const sharingRow = (root: ReactTestInstance) => root.findAll((node) => node.props.testID === "entry-row" && String(node.type) === "View")[1];
     await expectNothingAboveMoves(renderer!, sharingRow, () => about().props.onChange(""), { fixed });
     expect(about().props.value).toBe("");
     expect(control("First")).toBeUndefined();
@@ -1515,6 +1515,72 @@ describe("D1: one Photo editor and one Note editor", () => {
       expect(scope.pickPhotos).toHaveBeenCalledTimes(1);
       expect(renderer!.root.findAll((node) => String(node.type) === "Notice")).toHaveLength(0);
       expect(account.state.drafts["new:photo-mode"].files).toHaveLength(10);
+    });
+  });
+  describe("CodeRabbit round", () => {
+    it("keeps the last of ten slots usable, counts saved photos toward them, and keeps no more than fit", async () => {
+      const account = family([mia]);
+      // Their thumbnails load on their own time.
+      account.api.attachment = vi.fn(() => new Promise(() => {}));
+      // Eight already saved on the draft, one new one waiting to upload: room for one more.
+      account.state.drafts["new:photo-mode"] = { id: "kept", kind: "journal", title: "", body: "", child_id: "mia", occurred_at: "2026-12-09T09:30:00.000Z", on_today: true,
+        data: { moment: true, attachment_ids: "12345678".split("").map((n) => `saved-${n}`) }, files: [{ id: "w", uri: "file:///kept/w.jpg", name: "w.jpg", mime_type: "image/jpeg", size: 1 }] };
+      scope.params = { draft: "new:photo-mode", kind: "journal" };
+      await open();
+      await settle();
+      expect(control("Add photos. 9 added.")?.props.disabled).toBeFalsy();
+      picks("x", "y");
+      await act(async () => { await control("Add photos").props.onPress(); for (let i = 0; i < 5; i++) await Promise.resolve(); });
+      expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ selectionLimit: 1 });
+      expect(files.preserveFile).toHaveBeenCalledTimes(1);
+      await settle();
+      expect(account.state.drafts["new:photo-mode"].files.map((file: { id: string }) => file.id)).toEqual(["w", "x"]);
+      expect(control("10 photos, as many as one entry holds").props.disabled).toBe(true);
+    });
+    it("confirms the save and leaves even if Today can't be written separately: Show on Today goes in the same write as the entry", async () => {
+      const account = family([mia]);
+      photoMode();
+      picks("a");
+      await open();
+      await settle();
+      const write = account.commit.getMockImplementation();
+      let writes = 0;
+      account.commit.mockImplementation((update: (state: DeviceState) => DeviceState) => (++writes > 1 ? Promise.reject(Error("disk full")) : write(update)));
+      const saved = await saveAs("Save photo");
+      expect(writes).toBe(1);
+      expect(saved.record).toMatchObject({ kind: "journal", data: { moment: true } });
+      expect(account.state.todayPending).toEqual([{ record: saved.record.id, child: "mia" }]);
+      expect(scope.toast).toHaveBeenLastCalledWith("Saved · on Today", expect.objectContaining({ label: "Undo" }));
+      expect(scope.back).toHaveBeenCalled();
+    });
+    it("says Today is full and still saves when it is", async () => {
+      const account = family([mia]);
+      account.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "mia" }));
+      photoMode();
+      picks("a");
+      await open();
+      await settle();
+      await saveAs("Save photo");
+      expect(account.state.todayPending).toBeUndefined();
+      expect(scope.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.", expect.objectContaining({ label: "Undo" }));
+      expect(scope.back).toHaveBeenCalled();
+    });
+    it("gives every row one room at any text size, so a long line in a switch's place moves nothing under it (UI-07)", async () => {
+      family([{ ...(mia as object), name: "Maria Josefina de los Santos" } as never]);
+      scope.fontScale = 3;
+      photoMode();
+      scope.pickPhotos.mockResolvedValueOnce({ canceled: true, assets: [] });
+      await open();
+      await settle();
+      const rows = () => renderer!.root.findAll((node) => node.props.testID === "entry-row" && String(node.type) === "View");
+      expect(new Set(rows().map((row) => row.props.style.height))).toEqual(new Set([76]));
+      const today = (root: ReactTestInstance) => root.findAll((node) => node.props.accessibilityLabel === "Show on Today" && node.props.accessibilityRole === "switch")[0];
+      await expectNothingAboveMoves(renderer!, today, () => control("First").props.onPress(), { fixed });
+      const line = rows()[1].findAll((node) => String(node.type) === "Copy")[0];
+      expect(line.props).toMatchObject({ children: "Shared with family, like all of Maria Josefina de los Santos’s firsts", lines: 2, limit: 1.4 });
+      expect(rows().every((row) => row.props.style.height === 76)).toBe(true);
+      expect(renderer!.root.findAll((node) => node.props.accessibilityRole === "switch").flatMap((node) => node.findAll((inner) => String(inner.type) === "Text"))
+        .every((text) => text.props.numberOfLines === 2 && text.props.maxFontSizeMultiplier === 1.4)).toBe(true);
     });
   });
   it.each(["photo", "note"])("%s: starts where her setting says, Just me when she's chosen that (#989)", async (mode) => {

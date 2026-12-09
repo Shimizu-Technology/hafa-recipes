@@ -21,8 +21,15 @@ const pageInk = { fontSize: 18, lineHeight: 27, fontFamily: fonts.regular };
 const titleTextLimit = 1.6;
 /** From this size the date's words don't fit beside Save, so it's a calendar that says them when tapped. */
 const dateWordsFit = 1.35;
-/** Each row above the writing is at least this tall, and a row that can't be used is a line of the same height (UI-07). */
+/** The Photo editor's one line is at least this tall. */
 const rowHeight = 52;
+/** Row words grow this far with text size, and wrap to two lines at most, so they always fit their row's room. */
+const rowTextLimit = 1.4;
+/**
+ * Each row's room above the writing: two lines of its largest words at her text size. A row that can't be used is a line
+ * in the same room, so swapping one for the other never moves the rows under it (UI-07).
+ */
+export const rowRoom = (fontScale: number) => Math.ceil(8 + 2 * 24 * Math.min(Math.max(fontScale, 1), rowTextLimit));
 /** The Photo editor's strip: this tall from the first draw, so photos arriving never push the rows under it. */
 export const stripHeight = 116;
 
@@ -44,20 +51,25 @@ function Tile({ label, onRemove, children }: { label: string; onRemove: () => vo
   </View>;
 }
 /** One row above the writing. Its room is the same whatever it holds, so swapping what's in it moves nothing under it. */
-export const Row = ({ children }: { children: React.ReactNode }) => <View testID="entry-row" style={{ minHeight: rowHeight, justifyContent: "center" }}>{children}</View>;
+export function Row({ children }: { children: React.ReactNode }) {
+  const { fontScale } = useWindowDimensions();
+  return <View testID="entry-row" style={{ height: rowRoom(fontScale), justifyContent: "center" }}>{children}</View>;
+}
+/** Chips for a row, capped so they fit its room. */
+export const rowChipLimit = rowTextLimit;
 /** A switch drawn by the app, so it looks the same on iOS 18 and 26. VoiceOver reads its name and whether it's on. */
 export function SwitchRow({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
   const c = useColors();
   return <Row><PressTarget accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: on }} onPress={() => { tap(); onPress(); }}
     style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 12 }}>
-    <Text maxFontSizeMultiplier={titleTextLimit} style={{ ...typeScale.body, flex: 1, color: c.text }}>{label}</Text>
+    <Text numberOfLines={2} maxFontSizeMultiplier={rowTextLimit} style={{ ...typeScale.body, flex: 1, color: c.text }}>{label}</Text>
     <View style={{ width: 51, height: 31, borderRadius: 16, padding: 2, alignItems: on ? "flex-end" : "flex-start", backgroundColor: on ? c.action : c.soft }}>
       <View style={{ width: 27, height: 27, borderRadius: 14, backgroundColor: c.background }} />
     </View>
   </PressTarget></Row>;
 }
 /** What a row says when its control isn't there, in the same room. */
-export const RowLine = ({ children }: { children: string }) => <Row><Copy kind="small" tone="muted">{children}</Copy></Row>;
+export const RowLine = ({ children }: { children: string }) => <Row><Copy kind="small" tone="muted" lines={2} limit={rowTextLimit}>{children}</Copy></Row>;
 function DockButton({ icon, label, badge, disabled, onPress }: { icon: IconName; label: string; badge?: number; disabled?: boolean; onPress: () => void }) {
   const c = useColors();
   return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", opacity: disabled ? 0.4 : 1 }}>

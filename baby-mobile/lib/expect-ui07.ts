@@ -13,10 +13,15 @@ export function drawnAbove(root: ReactTestInstance, target: ReactTestInstance, i
   const above: string[] = [];
   const walk = (node: ReactTestInstance): boolean => {
     if (node === target) return true;
-    if (typeof node.type === "string" && !ignore.includes(node.type))
+    const box = fixed?.(node);
+    if (box) {
+      // A box drawn at a fixed height moves nothing when what's inside it changes, so its height is what's compared.
+      const height = [node.props.style].flat(Infinity).reduce((found, style) => style?.height ?? found, undefined);
+      if (typeof height !== "number") throw new Error("A fixed box needs a fixed height.");
+      above.push(`${String(node.type)}:${height}`);
+      if (!node.findAll((inner) => inner === target).length) return false;
+    } else if (typeof node.type === "string" && !ignore.includes(node.type))
       above.push(node.type);
-    // A box that keeps its size whatever it holds (a fixed-height strip) moves nothing when what's inside it changes.
-    if (fixed?.(node) && !node.findAll((inner) => inner === target).length) return false;
     return node.children.some((child) => typeof child !== "string" && walk(child));
   };
   if (!walk(root)) throw new Error("The target isn't in the tree.");
@@ -26,7 +31,7 @@ export function drawnAbove(root: ReactTestInstance, target: ReactTestInstance, i
 /**
  * Runs `action` (a tap, a save, a text size change) and expects the same things above `find`'s target as before, and,
  * given a `scrollTo` spy, that nothing scrolled the page. `ignore` names overlays (a Modal) that cover the page without
- * moving it. `fixed` says which box is drawn at a fixed size, whose contents may change without moving anything.
+ * moving it. `fixed` says which box is drawn at a fixed height, whose contents may change without moving anything; its height is compared instead.
  */
 export async function expectNothingAboveMoves(renderer: ReactTestRenderer, find: Find, action: () => unknown,
   { scrollTo, ignore = [], fixed }: { scrollTo?: Mock; ignore?: readonly string[]; fixed?: (node: ReactTestInstance) => boolean } = {}) {

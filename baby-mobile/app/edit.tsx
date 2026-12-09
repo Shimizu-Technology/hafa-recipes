@@ -31,12 +31,12 @@ import { dataFrom, formFrom, logTitle, moreKinds, type LogForm } from "../lib/mo
 import { trackerFor, type Tracker } from "../lib/trackers";
 import { isConcern } from "../lib/concerns";
 import { caregiverChoice, isMoment, offersCaregivers } from "../lib/moments";
-import { roomOnToday } from "../lib/today-photos";
+import { roomOnToday, todayFull } from "../lib/today-photos";
 import { useShowOnToday } from "../lib/use-today-photos";
 import { acceptableDay, milestoneInstant } from "../lib/milestones";
 import { paperTooBig, withoutTakenOff } from "../lib/visit-papers";
 import { LogFields } from "../components/log-fields";
-import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow } from "../components/journal-composer";
+import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow, rowChipLimit } from "../components/journal-composer";
 import { firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, slotMode, startingAbout, type EntryMode } from "../lib/entry-shape";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
@@ -287,14 +287,19 @@ export default function Edit() {
       setBusy(false);
     }
   }
+  /** How many more photos a Photo has room for: its new files and the saved ones its uploads aren't already counted as. */
+  function photoRoom(d: EditorDraft) {
+    const uploaded = new Set(d.files.map((file) => file.uploaded_id ?? b.state.fileUploads?.[file.id]));
+    return photoLimit - d.files.length - (d.data.attachment_ids ?? []).filter((id) => !uploaded.has(id)).length;
+  }
   /**
    * `first` is the picker opening by itself, for photos only. A limit of one hands back the first tap, so a journal photo
    * is a tap from Save.
    */
   async function choose(type: "photo" | "camera" | "document", first?: { limit: number }) {
-    const photoMode = entryMode === "photo";
-    // A Photo holds up to ten, from the library or the camera alike.
-    if (photoMode && latest.current!.files.length >= photoLimit) return;
+    const photoMode = entryMode === "photo", room = photoMode ? photoRoom(latest.current!) : Infinity;
+    // A Photo holds up to ten, from the library or the camera alike, counting what's already saved on it.
+    if (room <= 0) return;
     await run(async () => {
       const files: EditorDraft["files"] = [];
       if (type === "document") {
@@ -319,10 +324,11 @@ export default function Edit() {
                 mediaTypes: first || photoMode || latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
                 allowsMultipleSelection: first?.limit !== 1,
                 quality: 0.8,
-                selectionLimit: first?.limit ?? (photoMode ? photoLimit - latest.current!.files.length : 4),
+                selectionLimit: Math.min(first?.limit ?? (photoMode ? room : 4), room),
               });
         if (result.canceled) return;
-        for (const asset of result.assets)
+        // Never more than there's room for, whatever the picker hands back.
+        for (const asset of result.assets.slice(0, room))
           files.push(
             await preserveFile(b.owner, {
               uri: asset.uri,
@@ -553,7 +559,9 @@ export default function Edit() {
       // A timed contraction's new end, held while its Undo shows. VoiceOver needs longer to reach Undo.
       const newEnd = d.kind === "contraction" && d.existing ? chosenEnd(d) : undefined, endId = Crypto.randomUUID(),
         reader = newEnd ? await (async () => AccessibilityInfo.isScreenReaderEnabled())().catch(() => false) : false;
-      let ended = false;
+      let ended = false,
+        // A Photo's "Show on Today", written with the entry itself, so there's no second write that could fail after it saved.
+        today: "on" | "full" | undefined;
       retired.current = true;
       let dropped = false;
       try {
@@ -594,7 +602,11 @@ export default function Edit() {
           ended = saved.outbox.some((m) => m.id === endId);
           // What she took off goes from the earlier saves this edit was built on, now that it's saved (#996).
           const kept = d.existing && targetMutation.type === "save" ? withoutTakenOff(saved, targetMutation) : saved;
-          return queueRemovedUploads(s, { ...(importMutation ? addMutation(kept, importMutation) : kept), drafts });
+          const child = settled.record.child_id;
+          today = entryMode === "photo" && targetMutation.type === "save" && !!child && d.on_today !== false && d.files.some((file) => file.mime_type.startsWith("image/"))
+            ? roomOnToday(s) ? "on" : "full" : undefined;
+          return queueRemovedUploads(s, { ...(importMutation ? addMutation(kept, importMutation) : kept), drafts,
+            ...(today === "on" ? { todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== d.id), { record: d.id, child: child! }] } : {}) });
         });
       } catch (failure) {
         retired.current = false;
@@ -657,10 +669,8 @@ export default function Edit() {
       }
       if (entryMode && mutation.type === "save") {
         // A Photo or a Note goes back where she started. A Photo's pictures go on Today once uploaded, unless she said not.
-        const child = mutation.record.child_id, undo = undoSaved(b, mutation.record),
-          today = entryMode === "photo" && !!child && d.on_today !== false && d.files.some((file) => file.mime_type.startsWith("image/")),
-          full = today ? await showOnToday(d.id, child!) : undefined;
-        toast(entryMode === "note" ? "Saved" : full ?? (today ? (b.online ? "Saved · on Today" : "Saved · on Today once it’s synced") : "Saved"),
+        const undo = undoSaved(b, mutation.record);
+        toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "on" ? (b.online ? "Saved · on Today" : "Saved · on Today once it’s synced") : "Saved",
           entryMode === "note" ? { label: "See in Journal", onPress: () => openJournal("journal") }
           : { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } });
         void b.sync();
@@ -802,7 +812,7 @@ export default function Edit() {
     />;
     const boot = b.state.bootstrap!, choice = choiceFor(boot, draft), row = b.records.find((r) => r.id === draft.id), babies = boot.children,
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(boot, draft, row)) : undefined, mode = draft.existing ? undefined : entryMode,
-      sharingChips = choice && <FilterChips label="Who can see this" wrap maxFontSizeMultiplier={1.6} value={choice.shared ? "shared" : "just_me"} options={[{ label: "Family", value: "shared" }, { label: "Just me", value: "just_me" }]}
+      sharingChips = choice && <FilterChips label="Who can see this" wrap maxFontSizeMultiplier={mode ? rowChipLimit : 1.6} value={choice.shared ? "shared" : "just_me"} options={[{ label: "Family", value: "shared" }, { label: "Just me", value: "just_me" }]}
         onChange={(value) => { sharingChosen.current = true; change({ shared: value === "shared" }); }} />;
     // A Photo's and a Note's rows, each there from the first draw. One that can't be used says why in its place (UI-07).
     // One baby for every row and for Save: the one this entry can really be for, as Save sends it.
@@ -815,11 +825,12 @@ export default function Edit() {
         ? <SwitchRow label={caregiverChoice.label} on={!!draft.data.caregivers} onPress={() => data({ caregivers: !draft.data.caregivers })} />
         : <RowLine>Caregivers don’t see this</RowLine>),
       rows = mode && <>
-        <Row><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => {
+        {/* Its chips never change with a tap below it, and a family with several babies may need a second line. */}
+        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => {
           // A first was the other baby's, so choosing someone else takes First off.
           if (latest.current?.first && (id || null) !== latest.current.child_id) change({ first: false });
           chooseBaby(id || null);
-        }} options={[...babiesFor(boot, draft, row).map((baby) => ({ label: babyLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></Row>
+        }} options={[...babiesFor(boot, draft, row).map((baby) => ({ label: babyLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
         {mode === "photo" ? noFirstReason(boot, view) ? <RowLine>{noFirstReason(boot, view)}</RowLine>
           : <SwitchRow label="First" on={first} onPress={() => change({ first: !first })} />
           : <SwitchRow label="Worried about this" on={isConcern(draft)} onPress={() => data({ concern: !isConcern(draft) })} />}
