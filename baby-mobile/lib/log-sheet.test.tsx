@@ -2,6 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
+vi.mock("../components/today-photos", () => ({ TodayPhotoStrip: "TodayPhotoStrip" }));
 import { emptyState, type Child, type DeviceState, type Mutation } from "./models";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import { pendingRecords } from "./outbox";

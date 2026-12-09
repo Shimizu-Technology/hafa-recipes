@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { withPendingBirths } from "./outbox";
+import { expectNothingAboveMoves } from "./expect-ui07";
 
 const scope = vi.hoisted(() => ({
   careError: "",
@@ -90,6 +91,11 @@ vi.mock("@/lib/api", () => ({ sendsCareDetails: false }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 vi.mock("../components/this-week", () => ({ ThisWeek: "ThisWeek", DayOfLife: "DayOfLife", BirthWelcome: "BirthWelcome" }));
+// As the real strip: there only for a baby she chose photos for ("baby" here), so switching babies brings it or takes it.
+vi.mock("../components/today-photos", async () => {
+  const { createElement } = await import("react");
+  return { TodayPhotoStrip: ({ childId }: { childId: string }) => childId === "baby" ? createElement("TodayPhotoStrip") : null };
+});
 vi.mock("@/components/tips", () => ({ BabyAgeCard: "BabyAgeCard", PregnancyHero: "PregnancyHero", TipSection: "TipSection", WeekDetails: "WeekDetails" }));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/components/event-row", () => ({ NextEvent: "NextEvent" }));
@@ -231,6 +237,18 @@ it("keeps the sync line's room under the date, so a quick log's \"syncing\" neve
   // In the date's own group, not a line of its own that comes and goes.
   expect(String(status[0].parent!.type)).toBe("View");
   expect(status[0].parent!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toHaveLength(1);
+});
+for (const stage of ["born", "expecting"] as const) it(`keeps the baby switch above the photos, so switching babies never moves it (${stage}, UI-07)`, async () => {
+  const account = setup(), dates = stage === "born" ? { birth_date: "2026-08-20" } : { due_date: "2027-01-20" };
+  account.state.bootstrap!.children = [{ id: "baby", name: "Mia", revision: 1, ...dates }, { id: "leo", name: "Leo", revision: 1, ...dates }] as never;
+  account.state = { ...account.state, selectedChild: "leo" };
+  await render();
+  expect(find("TodayPhotoStrip", () => true)).toHaveLength(0);
+  await expectNothingAboveMoves(renderer!, () => find("ChildFilter", () => true)[0], async () => {
+    account.state = { ...account.state, selectedChild: "baby" };
+    await render();
+  });
+  expect(find("TodayPhotoStrip", () => true)).toHaveLength(1);
 });
 it("renders the initial empty care state without raw text in the screen layout", async () => {
   setup();

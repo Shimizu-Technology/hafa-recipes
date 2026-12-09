@@ -87,6 +87,7 @@ function Routes() {
         <Stack.Screen name="more" />
         <Stack.Screen name="photos" />
         <Stack.Screen name="photo" />
+        <Stack.Screen name="today-photos" />
       </Stack.Protected>
     </Stack>
   );

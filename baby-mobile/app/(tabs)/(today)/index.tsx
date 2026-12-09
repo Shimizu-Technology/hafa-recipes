@@ -41,6 +41,7 @@ import { hiddenOnToday, weekPlan } from "../../../lib/this-week";
 import { BirthWelcome, DayOfLife, ThisWeek } from "../../../components/this-week";
 import { useTimingTips } from "@/lib/use-timing-tips";
 import { careLogs, journalHome } from "../../../lib/use-open-journal";
+import { TodayPhotoStrip } from "../../../components/today-photos";
 import { birthDayDetail, birthDayDue, birthSteps } from "../../../lib/birth-day";
 
 /** Medicine has its own read, so a few days of feeds and diapers can't push the last dose of Vitamin D out of the care page. */
@@ -96,7 +97,9 @@ export default function Today() {
       <Row key="journal" title="Journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => router.navigate(journalHome())} />,
     ];
   const titleText = child?.name.trim() || "Today";
-  const dateLine = <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>;
+  const dateLine = <Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy>,
+    // Her chosen photos, under the date (and the sync line's room). From 37 weeks the contraction timer stays above them.
+    photoStrip = child && <TodayPhotoStrip childId={child.id} />;
   // One birth path: the same short screen as "Baby's here?".
   const addBirth = () => child && router.push({ pathname: "/birth", params: { id: child.id } });
   const [, setContractionExpiry] = useState(0);
@@ -140,9 +143,11 @@ export default function Today() {
         {dateLine}
         <SyncStatus reserve />
       </View>}
+      {/* The baby switch goes above the photos, so switching babies never moves it. */}
+      {children.length > 1 && <ChildFilter />}
+      {photoStrip}
       <DeleteQuestions />
       <DueReminders />
-      {children.length > 1 && <ChildFilter />}
       <LegacyTimer />
       {!timerFirst && timingRow}
       {pregnant ? <PregnancyHero child={child} now={today} /> : <Card tone="hero" style={{ gap: 12 }}>
@@ -191,9 +196,11 @@ export default function Today() {
         {dateLine}
         <SyncStatus reserve />
       </View>
+      {/* The baby switch goes above the photos, so switching babies never moves it. */}
+      {children.length > 1 && <ChildFilter />}
+      {photoStrip}
       <DeleteQuestions />
       <DueReminders />
-      {children.length > 1 && <ChildFilter />}
       {stage === "none" && (parentHere ? <BabySetupCard child={child} /> : <Notice>A parent adds the baby’s details, and Today fills in.</Notice>)}
       {timer ? <LegacyTimer />
         : child && showCare ? (!feedsShow && !running ? null : <CareGlance child={child} rows={latestCare.all} now={now} running={running} timeZone={timezone} sides={showing("breast")}

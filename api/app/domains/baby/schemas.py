@@ -191,6 +191,17 @@ class CareContactsChange(DomainModel):
         return self
 
 
+MAX_TODAY_PHOTOS = 12
+
+
+class TodayPhoto(BaseModel):
+    """One photo on Today's strip: a saved file's id and the baby it's for. Stored with the profile, so read back loosely."""
+
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    child: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class Profile(DomainModel):
     # Read back from stored JSON, so a release rolled back to must still open what a later one saved.
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
@@ -215,6 +226,9 @@ class Profile(DomainModel):
     # Where her new entries start: shared with the family (the default) or Just me. Only the starting choice on the write
     # screen, so nothing saved moves when it changes, and caregivers are never shown anything because of it.
     new_entries_shared: StrictBool = True
+    # The photos she chose for the strip on Today, in her order: only ids, each with the baby it's for. The app checks each
+    # one against what she may see now, so one deleted or taken back is skipped, and none of it is a file.
+    today_photos: list[TodayPhoto] = Field(default_factory=list, max_length=MAX_TODAY_PHOTOS)
 
     @field_validator("timezone")
     @classmethod
@@ -240,6 +254,7 @@ class ProfilePatch(DomainModel):
     ai_consent: StrictBool | None = None
     auto_process_shares: StrictBool | None = None
     new_entries_shared: StrictBool | None = None
+    today_photos: list[TodayPhoto] | None = Field(default=None, max_length=MAX_TODAY_PHOTOS)
     # Apps send their whole cached profile back, so this field never changes anything.
     ai_consent_version: Annotated[int, Field(strict=True, ge=0)] | None = None
     acknowledge_ai_consent_version: Annotated[int, Field(strict=True, ge=1)] | None = None
