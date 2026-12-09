@@ -5,7 +5,7 @@ import { emptyState, type BabyRecord, type RecordData } from "./models";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>, thumbs: [] as string[],
-  alert: vi.fn(), share: vi.fn(async () => undefined), uuid: 0, tap: vi.fn() }));
+  alert: vi.fn(), share: vi.fn(async () => undefined), uuid: 0, tap: vi.fn(), deleted: new Set<string>() }));
 vi.mock("react-native", () => {
   class Value { constructor(public value: number) {} setValue(value: number) { this.value = value; } interpolate() { return this; } }
   return { View: "View", Text: "Text", ScrollView: "ScrollView", FlatList: "FlatList", Modal: "Modal", StatusBar: "StatusBar", Pressable: "Pressable", Platform: { OS: "ios" }, Alert: { alert: mock.alert },
@@ -21,7 +21,8 @@ vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
 vi.mock("../lib/use-events", () => ({ allPages: async (read: (page: object) => Promise<{ items: unknown[] }>) => (await read({ limit: 100 })).items }));
-vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => new Set<string>() }));
+// One set, as the real hook keeps, so a memo built on it holds between draws.
+vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => mock.deleted }));
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",

@@ -35,7 +35,8 @@ export function ActionSheet({ visible, title, message, actions, onClose, cancelT
   preview?: { content: ReactNode; label: string; onPress: () => void };
 }) {
   const c = useColors(), { bottom, top } = useSafeAreaInsets(), { fontScale, height, width } = useWindowDimensions(),
-    { side, choices } = peekRoom({ width, height, top, bottom, fontScale }),
+    // Only a peek is laid out from the top down; every other sheet keeps its own room.
+    peek = preview ? peekRoom({ width, height, top, bottom, fontScale }) : undefined,
     pending = useRef<(() => void) | null>(null);
   function flush() { const run = pending.current; pending.current = null; run?.(); }
   function choose(action: Pick<MenuAction, "onPress">) {
@@ -51,10 +52,10 @@ export function ActionSheet({ visible, title, message, actions, onClose, cancelT
         style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: c.scrim }} />
       <View accessibilityViewIsModal style={{ width: "100%", maxWidth: 560, alignSelf: "center", gap: 8 }}>
         {preview && <PressTarget accessibilityRole="imagebutton" accessibilityLabel={preview.label} onPress={() => choose(preview)}
-          style={{ width: side, height: side, alignSelf: "center", marginBottom: 4, borderRadius: radii.grouped, overflow: "hidden", backgroundColor: c.surface }}>
+          style={{ width: peek!.side, height: peek!.side, alignSelf: "center", marginBottom: 4, borderRadius: radii.grouped, overflow: "hidden", backgroundColor: c.surface }}>
           {preview.content}
         </PressTarget>}
-        <View style={{ borderRadius: radii.grouped, backgroundColor: c.surface, overflow: "hidden", maxHeight: preview ? choices : height * 0.75 }}>
+        <View style={{ borderRadius: radii.grouped, backgroundColor: c.surface, overflow: "hidden", maxHeight: peek?.choices ?? height * 0.75 }}>
           <ScrollView bounces={false} keyboardShouldPersistTaps="handled">
             {(!!title || !!message) && <View style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8, gap: 4 }}>
               {!!title && <Text key={fontScale} accessibilityRole="header" maxFontSizeMultiplier={2}
