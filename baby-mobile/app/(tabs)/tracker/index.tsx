@@ -168,6 +168,8 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
         {/* Ask goes by the selected baby, so it can't be offered about a different one on screen. */}
         {!future && askV2Active(b.state.bootstrap) && (!pushed || scope === b.state.selectedChild) && <QuietRow title="Ask about this day" onPress={() => router.push({ pathname: "/ask-entry", params: { date: day } })} />}
         {elsewhere && <QuietRow title={`Switch to ${child!.name} for timers and more`} onPress={() => void b.commit((s) => ({ ...s, selectedChild: scope }))} />}
+        {/* The baby's name opens their overview (D7). */}
+        {!!child && <QuietRow title={child.name.trim() || "Baby"} detail="Photos, visits, growth, shots and firsts" onPress={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
         <QuietRow title="Care logs" onPress={() => router.push(careLogs)} />
         {!!child && canChangeBaby(b.state.bootstrap, child) && <QuietRow title="What shows" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
       </View>

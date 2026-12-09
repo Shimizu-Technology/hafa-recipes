@@ -296,6 +296,10 @@ describe("Your little ones", () => {
     expect(babyDetailLine(child({ due_date: "2026-12-10" }))).toBe("Due December 10, 2026");
     expect(babyDetailLine(child())).toBe("Add a due date or birth date");
   });
+  it("doesn't ask a caregiver to add the dates only a parent can (D7)", () => {
+    expect(babyDetailLine(child(), false)).toBe("A parent adds the dates");
+    expect(babyDetailLine(child({ birth_date: "2026-11-01" }), false)).toBe("Born November 1, 2026");
+  });
 });
 
 describe("the baby's doctor, retired from this screen (#913)", () => {

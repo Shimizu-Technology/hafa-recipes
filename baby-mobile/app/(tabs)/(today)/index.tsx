@@ -233,7 +233,7 @@ export default function Today() {
         <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading} onPress={() => void Promise.all([latestCare.refresh(), medicineCare.refresh()])} />
       </View>}
       {stage === "baby" && child && <DayOfLife child={child} today={today} />}
-      {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} />}
+      {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
       <Grouped>
         {showCare && showing("sleep") && <Row title={sleepTitle} detail={sleepDetail} numericDetail icon={kindIcon.sleep}
           onPress={() => router.push(sleepEntry ? { pathname: "/record/[id]", params: { id: sleepEntry.id } } : careLogs)} />}

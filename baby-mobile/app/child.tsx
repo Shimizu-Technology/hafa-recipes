@@ -20,6 +20,7 @@ import { DateField } from "@/components/date-field";
 import { ExpectingProfile } from "@/components/expecting-ask";
 import { Disclosure } from "@/components/disclosure";
 import { StageOptions } from "@/components/stage-options";
+import { BabyOverview } from "@/components/baby-overview";
 
 function Pair({ children }: { children: React.ReactNode }) {
   const { fontScale } = useWindowDimensions();
@@ -47,7 +48,18 @@ function AtBirth({ child, children }: { child: Child; children: (taken: AtBirthT
   </>;
 }
 
-export default function ChildEditor() {
+/**
+ * A saved baby opens on their overview (D7). The form is Edit details (`edit=1`), a new baby, a stage chosen on Today, and a
+ * parent's baby with no date yet, which has nothing to show but its setup.
+ */
+export default function ChildScreen() {
+  const { id, stage, edit } = useLocalSearchParams<{ id?: string; stage?: string; edit?: string }>(), b = useBaby(),
+    child = b.state.bootstrap!.children.find((one) => one.id === id),
+    setup = !!child && !child.birth_date && !child.due_date && canChangeBaby(b.state.bootstrap, child);
+  return child && !edit && !stage && !setup ? <BabyOverview child={child} /> : <ChildEditor />;
+}
+
+function ChildEditor() {
   const { id, stage: param } = useLocalSearchParams<{ id?: string; stage?: string }>(),
     b = useBaby(),
     toast = useToast(),
@@ -219,7 +231,7 @@ export default function ChildEditor() {
         options={[{ label: "Girl", value: "girl" }, { label: "Boy", value: "boy" }]} />}
   </View>;
   return (
-    <Screen title={child ? "Baby profile" : "Add your baby"} subtitle="Only a name is needed. Everything else can wait." back scrollRef={scroller}>
+    <Screen title={child ? "Edit details" : "Add your baby"} subtitle="Only a name is needed. Everything else can wait." back scrollRef={scroller}>
       {kept && <View style={{ gap: 8 }}>
         {fromEarlier && <Notice>Restored what you typed earlier.</Notice>}
         <Button variant="ghost" title="Discard what you typed" onPress={discard} />

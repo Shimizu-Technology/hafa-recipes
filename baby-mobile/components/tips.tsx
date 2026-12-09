@@ -93,7 +93,7 @@ export function WeekDetails({ child, now, tips = [] }: { child: Child; now: Date
  * Today's card after birth: "Week 3" or "5 months", what's typically happening then, and the tips she saved for this age
  * beside it. Past 24 months there's no card for the age, so only her tips remain.
  */
-export function BabyAgeCard({ child, now, tips = [] }: { child: Child; now: Date; tips?: BabyRecord[] }) {
+export function BabyAgeCard({ child, now, tips = [], onOpen }: { child: Child; now: Date; tips?: BabyRecord[]; /** Opens the baby's overview (D7). */ onOpen?: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), collections = useBaby().records.filter((row) => row.kind === "collection"),
     age = babyAgeCard(child.birth_date!, now);
   if (!age) return <TipSection title="For this age" view="now" rows={tips} />;
@@ -108,6 +108,12 @@ export function BabyAgeCard({ child, now, tips = [] }: { child: Child; now: Date
           <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>Milestones</Text>
         </PressTarget>
       </View>
+      {/* Right under the age, so her page is one tap from Today whatever the facts below run to. */}
+      {onOpen && <PressTarget accessibilityRole="button" accessibilityLabel={`${child.name.trim() || "Your baby"}’s page`} accessibilityHint="Photos, visits, growth, shots and firsts" onPress={onOpen}
+        style={{ minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <View style={{ flexShrink: 1 }}><Copy kind="label" tone="accent">{`${child.name.trim() || "Your baby"}’s page`}</Copy></View>
+        <Icon name="chevron-forward" size={17} color={c.accentText} />
+      </PressTarget>}
       <AgeFacts age={age} />
       <View style={{ height: 1, backgroundColor: c.border }} />
       <View style={{ gap: 4 }}>

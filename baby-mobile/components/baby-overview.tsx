@@ -1,0 +1,135 @@
+import { useState } from "react";
+import { Text, View, useWindowDimensions } from "react-native";
+import { router } from "expo-router";
+import { useBaby } from "../lib/context";
+import { useTodayCare } from "../lib/today-care";
+import { useUpcomingEvents } from "../lib/use-events";
+import { useGallery } from "../lib/use-gallery";
+import { useVisitTitles } from "../lib/visit-titles";
+import { eventWhen, nextEvent } from "../lib/events";
+import { profileToday, todayStage } from "../lib/timing";
+import { babyAge } from "../lib/care-glance";
+import { growthWords } from "../lib/care-format";
+import { dayKey, keyDate, recordDay } from "../lib/tracker";
+import { birthEntries, birthWords } from "../lib/growth-chart";
+import { isGoingHome } from "../lib/birth-sync";
+import { recordedShots } from "../lib/well-visits";
+import { checkedMilestones, customFirsts, keepsakes } from "../lib/milestones";
+import { isPaper, type GalleryItem } from "../lib/gallery";
+import { canChangeBaby } from "../lib/spaces";
+import type { BabyRecord, Child, EventOccurrence } from "../lib/models";
+import { openEvent } from "./event-row";
+import { SavedThumb } from "./saved-thumb";
+import { Copy, Grouped, HeaderAction, Icon, PressTarget, Row, Screen, radii, typeScale, useColors, type IconName } from "./ui";
+
+/** The photo's frame: the same height empty, loading or drawn, so nothing under it moves (UI-07). */
+export const photoHeight = 220;
+
+/** "Dec 20", with the year once it isn't this one. */
+export function shortDay(key: string, today: string) {
+  return keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(key.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }) });
+}
+
+/**
+ * The birth's measurements in words, from the birth day's entries and then setup's answers, which read in the unit of
+ * her latest measurement as the Growth chart's do. The birth day's own entries aren't passed as logs, or they'd be left out.
+ */
+export function atBirthWords(rows: readonly BabyRecord[], child: Child, timeZone?: string | null) {
+  const entries = birthEntries(rows, child, timeZone),
+    later = rows.filter((row) => row.kind === "growth" && row.child_id === child.id && !entries.includes(row)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  return birthWords(child, later, timeZone, entries);
+}
+
+/**
+ * The newest measurement and where it's from: the birth, going home, the checkup it was taken at, or only its day. With
+ * none logged, what setup says the baby measured at birth.
+ */
+export function lastGrowth(rows: readonly BabyRecord[], child: Child, today: string, timeZone?: string | null, visitTitle: (id: string) => string | undefined = () => undefined) {
+  const latest = rows.filter((row) => row.kind === "growth" && row.child_id === child.id && growthWords(row.data))
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0];
+  if (!latest) {
+    const words = atBirthWords(rows, child, timeZone);
+    return words.length && child.birth_date ? `${words.join(", ")} · At birth, ${shortDay(child.birth_date, today)}` : null;
+  }
+  const visit = latest.data.event_id as string | undefined,
+    from = isGoingHome(latest) ? "Going home" : visit ? visitTitle(visit) ?? "At a visit"
+      : birthEntries(rows, child, timeZone).some((row) => row.id === latest.id) ? "At birth" : "";
+  return `${growthWords(latest.data)} · ${[from, shortDay(recordDay(latest.occurred_at, timeZone), today)].filter(Boolean).join(", ")}`;
+}
+
+/** The baby's next visit: an appointment on their calendar, never one of hers on no baby. */
+export const nextVisit = (items: readonly EventOccurrence[], child: Pick<Child, "id">, now: Date, timeZone?: string | null) =>
+  nextEvent(items.filter((item) => item.category === "appointment" && item.child_id === child.id), now, timeZone);
+
+/** The newest photo she may see. Papers have their own page. */
+export const latestPhoto = (items: readonly GalleryItem[]) => items.find((item) => !isPaper(item));
+
+const counted = (rows: readonly BabyRecord[], one: string, many: string, today: string, timeZone?: string | null) => rows.length
+  ? `${rows.length} ${rows.length === 1 ? one : many} · latest ${rows[0].title.trim() || one}, ${shortDay(recordDay(rows[0].occurred_at, timeZone), today)}` : null;
+
+/**
+ * `lines` is how many the detail always has, so a row is one height from the first draw. A visit's name and its time each
+ * get one. At large text the rows stack and the words wrap instead, since a cut-off line there says nothing.
+ */
+interface Line { key: string; title: string; detail: string; lines?: number; icon: IconName; open: () => void }
+
+/**
+ * A baby's page (D7): the newest photo, the next visit, the last growth, shots and firsts so far, and the Birth record,
+ * each opening its list. Read only, from what the lists already read, so with no signal it shows what's on this phone.
+ * Every card is there from the first draw at its height, with an empty line until it has something (UI-07). A caregiver
+ * sees what they can open already: no Edit details, no Birth record, and only the photos a parent showed them.
+ */
+export function BabyOverview({ child }: { child: Child }) {
+  const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), bootstrap = b.state.bootstrap!, timeZone = bootstrap.profile.timezone, now = new Date(),
+    today = profileToday(now, timeZone), todayKey = dayKey(today), parent = canChangeBaby(bootstrap, child),
+    born = todayStage(child, today) === "baby", name = child.name.trim() || "your baby",
+    { items: gallery } = useGallery(child.id),
+    { items: upcoming } = useUpcomingEvents(child.id, todayKey),
+    growth = useTodayCare({ kinds: ["growth"], pages: 5, limit: 500, poll: false, child: child.id }),
+    // Notes share this kind, so every page is read, as Well visits & shots does: a shot mustn't fall off behind them.
+    custom = useTodayCare({ kinds: ["custom"], pages: 50, limit: 5000, poll: false, child: child.id }),
+    milestone = useTodayCare({ kinds: ["milestone"], limit: 500, pages: 2, poll: false, child: child.id }),
+    visitTitle = useVisitTitles(b, growth.all.map((row) => row.data.event_id as string | undefined)),
+    // A file that turns out not to be a photo (a PDF on a journal entry) drops out, and the next photo takes the frame.
+    [, setKnown] = useState(0),
+    photo = latestPhoto(gallery), visit = nextVisit(upcoming, child, now, timeZone),
+    firsts = keepsakes(checkedMilestones(milestone.all, child.id), customFirsts(milestone.all, child.id)),
+    later = `Starts once ${name} is here`;
+  const lines: Line[] = [
+    { key: "visit", title: "Next visit", icon: "medkit-outline", lines: 2,
+      detail: visit ? `${visit.title}\n${eventWhen(visit, todayKey, timeZone)}` : "No visit booked\nAdd a visit",
+      open: () => visit ? openEvent(visit) : router.push({ pathname: "/edit", params: { kind: "event", day: todayKey, child: child.id } }) },
+    { key: "growth", title: "Last growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitTitle) ?? "Nothing measured yet" : later,
+      open: () => router.push({ pathname: "/growth", params: { child: child.id } }) },
+    { key: "shots", title: "Shots", icon: "bandage-outline", detail: born ? counted(recordedShots(custom.all, child.id, timeZone), "shot", "shots", todayKey, timeZone) ?? "None recorded yet" : later,
+      open: () => router.push({ pathname: "/well-visits", params: { child: child.id } }) },
+    { key: "firsts", title: "Firsts", icon: "ribbon-outline", detail: born ? counted(firsts, "first", "firsts", todayKey, timeZone) ?? "None yet" : later,
+      open: () => router.push({ pathname: "/milestones", params: { child: child.id } }) },
+    // Parents only: the hospital's papers aren't a caregiver's to open.
+    ...(parent && born && child.birth_date ? [{ key: "birth", title: "Birth record", icon: "document-text-outline" as const,
+      detail: [`Born ${shortDay(child.birth_date, todayKey)}`, ...atBirthWords(growth.all, child, timeZone)].join(" · "),
+      open: () => router.push({ pathname: "/birth-record", params: { id: child.id } }) }] : []),
+  ];
+  const photoDay = photo && shortDay(recordDay(photo.record.occurred_at, timeZone), todayKey);
+  return <Screen title={child.name.trim() || "Baby"} subtitle={born ? babyAge(child, today) : undefined} numericSubtitle back
+    action={parent ? <HeaderAction title="Edit details" onPress={() => router.push({ pathname: "/child", params: { id: child.id, edit: "1" } })} /> : undefined}>
+    <PressTarget accessibilityRole="button" accessibilityLabel={photo ? `Latest photo, ${photoDay}` : "No photos yet"} accessibilityHint="Opens Photos & papers"
+      onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })}
+      style={{ height: photoHeight, borderRadius: radii.card, overflow: "hidden", backgroundColor: c.surface }}>
+      {photo ? <>
+        <SavedThumb key={photo.id} id={photo.id} onKnown={() => setKnown((n) => n + 1)} />
+        <View style={{ position: "absolute", left: 12, bottom: 12, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: "rgba(0,0,0,0.45)" }}>
+          <Icon name="images-outline" size={14} color="#fff" />
+          <Text maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: "#fff", fontVariant: ["tabular-nums"] }}>{photoDay}</Text>
+        </View>
+      </> : <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 6, padding: 16 }}>
+        <Icon name="images-outline" size={28} color={c.muted} />
+        <Copy kind="label" align="center" limit={1.5}>No photos yet</Copy>
+        <Copy kind="small" tone="muted" align="center" limit={1.5}>Photos & papers</Copy>
+      </View>}
+    </PressTarget>
+    <Grouped>
+      {lines.map((line) => <Row key={line.key} title={line.title} detail={line.detail} detailLines={fontScale >= 1.3 ? undefined : line.lines ?? 1} numericDetail icon={line.icon} onPress={line.open} />)}
+    </Grouped>
+  </Screen>;
+}
