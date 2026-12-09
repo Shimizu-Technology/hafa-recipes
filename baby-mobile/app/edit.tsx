@@ -159,7 +159,9 @@ export default function Edit() {
           // baby's start, so a baby who's only hers isn't sent to the family.
           const boot = b.state.bootstrap!, moved = { ...d, child_id: linkedBaby, space_id: undefined, generation: undefined, first: undefined,
             ...(d.data.caregivers ? { data: { ...d.data, caregivers: false } } : {}) };
-          d = { ...moved, shared: d.shared === false ? false : choiceFor(boot, { ...moved, shared: undefined })?.shared };
+          // A draft kept before there was a family has no choice of its own: where it was kept (Just me) is its choice (#999).
+          const keptPrivate = d.shared === false || choiceFor(boot, d)?.shared === false;
+          d = { ...moved, shared: keptPrivate ? false : choiceFor(boot, { ...moved, shared: undefined })?.shared };
         }
         const kind = params.kind ?? "journal",
           child = linkedBaby ?? defaultChild(kind, b.state.selectedChild, b.state.bootstrap!.children, dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))),

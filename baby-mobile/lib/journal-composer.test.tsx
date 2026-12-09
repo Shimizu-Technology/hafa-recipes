@@ -1479,6 +1479,18 @@ describe("D1: one Photo editor and one Note editor", () => {
       expect(saved).toMatchObject({ space_id: "me", record: { kind: "milestone", child_id: "ana" } });
       expect(saved.record.data.caregivers).toBeFalsy();
     });
+    it("keeps a draft from before the family Just me when it's opened for a family baby", async () => {
+      const account = family([mia, ana]);
+      // Kept before there was a family: in her own space, with no choice of its own (#999).
+      account.state.drafts["new:photo-mode"] = kept({ child_id: "ana", title: "Before the family", space_id: "me", generation: 1 });
+      scope.params = { draft: "new:photo-mode", kind: "journal", mode: "photo", child: "mia" };
+      await open();
+      await settle();
+      expect(about().props.value).toBe("mia");
+      expect(shown()).toBe("Just me");
+      const saved = await saveAs("Save photo");
+      expect(saved).toMatchObject({ space_id: "me", record: { kind: "journal", child_id: "mia" } });
+    });
     it("lets a draft kept as a first for one baby be saved for a baby on the way, as the moment it now is", async () => {
       const account = family([mia, bump]);
       account.state.drafts["new:photo-mode"] = kept({ first: true, title: "Kicks", shared: true });
