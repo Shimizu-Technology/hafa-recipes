@@ -859,14 +859,14 @@ export const emptyState = (): DeviceState => ({
   selectedChild: null,
 });
 export const kindName: Record<Kind, string> = {
-  source: "Saved source",
+  source: "Saved post",
   journal: "Journal entry",
   feeding: "Feeding",
   sleep: "Sleep",
   diaper: "Diaper",
   routine: "Routine",
   question: "Doctor question",
-  collection: "Collection",
+  collection: "Category",
   contraction: "Contraction",
   kick_session: "Kick count",
   pumping: "Pumping",

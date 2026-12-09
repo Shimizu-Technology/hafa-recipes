@@ -27,7 +27,7 @@ afterEach(async () => { await act(async () => view?.unmount()); view = undefined
 it("shows where a post lives, and warns about Ask before making it private", async () => {
   const b = setup(), shared = row();
   await open(shared);
-  expect(choice("Shared with family")!.props.selected).toBe(true);
+  expect(choice("Family")!.props.selected).toBe(true);
   await act(async () => choice("Just me")!.props.onPress());
   expect(f.alerts[0].message).toMatch(/Answers Ask already gave in other chats may still mention this/);
   expect(b.api.moveRecord).not.toHaveBeenCalled();
@@ -40,7 +40,7 @@ it("shares a private entry on one tap, with the fence of where it lives", async 
   const mine = row({ kind: "journal", space_id: "p" });
   await open(mine);
   expect(choice("Just me")!.props.selected).toBe(true);
-  await act(async () => { await choice("Shared with family")!.props.onPress(); });
+  await act(async () => { await choice("Family")!.props.onPress(); });
   expect(b.api.moveRecord).toHaveBeenCalledWith(mine, "f", { generation: 1, space_id: "p" });
 });
 it("isn't offered with no family, for a caregiver, or for what can't move", async () => {
@@ -74,7 +74,7 @@ it("still offers the writer both, and says who reads what's shared", async () =>
   Object.assign(b, { owner: "me" });
   await open(row({ kind: "journal", created_by: "me" }));
   expect(choice("Just me")).toBeDefined();
-  expect(choice("Shared with family")!.props.detail).toBe("The parents in your family can read it.");
+  expect(choice("Family")!.props.detail).toBe("The parents in your family can read it.");
 });
 it("says a visit link comes off before it does, each way, and moves nothing until she agrees", async () => {
   const b = setup();
@@ -85,7 +85,7 @@ it("says a visit link comes off before it does, each way, and moves nothing unti
   f.alerts = [];
   const mine = row({ kind: "journal", space_id: "p", data: { event_id: "visit" } });
   await open(mine);
-  await act(async () => { await choice("Shared with family")!.props.onPress(); });
+  await act(async () => { await choice("Family")!.props.onPress(); });
   expect(f.alerts[0].message).toBe("It comes off its visit, which is just for you.");
   expect(b.api.moveRecord).not.toHaveBeenCalled();
   await act(async () => { await f.alerts[0].buttons.find((x) => x.style !== "cancel")!.onPress!(); });
@@ -107,7 +107,7 @@ it("does not offer another parent controls over the writer's shared journal", as
 it("warns before sharing removes the link to a personal visit", async () => {
   const b = setup(), mine = row({ kind: "journal", space_id: "p", data: { event_id: "personal-visit" } });
   await open(mine);
-  await act(async () => choice("Shared with family")!.props.onPress());
+  await act(async () => choice("Family")!.props.onPress());
   expect(b.api.moveRecord).not.toHaveBeenCalled(); expect(f.alerts[0].message).toContain("comes off its visit");
   await act(async () => { await f.alerts[0].buttons.find((b) => b.text === "Share")!.onPress!(); });
   expect(b.api.moveRecord).toHaveBeenCalled();

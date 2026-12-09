@@ -40,8 +40,8 @@ export function CollectionSources({
   const candidates = choices.rows.filter((row) => query.trim() || !selected.includes(row.id));
   return (
     <>
-      <Section title={`In this collection · ${selected.length}`}>
-        <Copy tone="muted">Your selection stays here while you search. Tap a selected source to remove it.</Copy>
+      <Section title={`In this category · ${selected.length}`}>
+        <Copy tone="muted">Your selection stays here while you search. Tap a selected post to remove it.</Copy>
         {selectedRows.slice(0, shown).map((row) => (
           <Choice
             key={row.id}
@@ -52,55 +52,55 @@ export function CollectionSources({
             onPress={() => toggle(row.id)}
           />
         ))}
-        {!selected.length && <Copy tone="muted">Choose sources below to begin.</Copy>}
+        {!selected.length && <Copy tone="muted">Choose posts below to begin.</Copy>}
         {selectedRows.length > shown && (
           <Button
             secondary
-            title={`Show more selected sources (${selectedRows.length - shown} remaining)`}
+            title={`Show more selected posts (${selectedRows.length - shown} remaining)`}
             onPress={() => setShown((value) => value + 20)}
           />
         )}
         {members.loading && (
           <Copy kind="small" tone="muted">
-            Loading selected source titles…
+            Loading selected post titles…
           </Copy>
         )}
         {!!members.error && (
           <>
-            <Notice error>Could not load all selected source titles. Your selections are still kept.</Notice>
-            <Button secondary title="Retry selected source titles" onPress={members.refresh} busy={members.loading} />
+            <Notice error>Could not load all selected post titles. Your selections are still kept.</Notice>
+            <Button secondary title="Retry selected post titles" onPress={members.refresh} busy={members.loading} />
           </>
         )}
       </Section>
-      <Section title="Choose saved sources">
+      <Section title="Choose saved posts">
         <Field
-          label="Find a saved source"
+          label="Find a saved post"
           clearable
           value={query}
           onChange={setQuery}
           placeholder="Search titles, notes, and transcripts"
         />
         {selected.length >= 500 && (
-          <Notice>This collection has 500 sources. Remove a source before adding another.</Notice>
+          <Notice>This category has 500 posts. Remove a post before adding another.</Notice>
         )}
         {!!choices.error && (
           <>
             <Notice error>{choices.error} Sources already on this device are shown below.</Notice>
             <Button
               secondary
-              title="Try loading sources again"
+              title="Try loading posts again"
               onPress={() => void choices.loadMore()}
               busy={choices.loading}
             />
           </>
         )}
         {choices.loading && !candidates.length ? (
-          <Loading label="Finding your saved sources…" />
+          <Loading label="Finding your saved posts…" />
         ) : (
           candidates.map((row) => (
             <Choice
               key={row.id}
-              label={row.title || "Saved source"}
+              label={row.title || "Saved post"}
               detail={
                 selected.includes(row.id)
                   ? "Selected · tap to remove"
@@ -116,13 +116,13 @@ export function CollectionSources({
           <Copy tone="muted">
             {query.trim()
               ? "No more matches here. Try another phrase."
-              : "All sources shown here are already selected, or your library is empty."}
+              : "All posts shown here are already selected, or nothing is saved yet."}
           </Copy>
         )}
         {choices.more && !choices.error && (
           <Button
             secondary
-            title={query.trim() ? "Load more matching sources" : "Load older sources"}
+            title={query.trim() ? "Load more matching posts" : "Load older posts"}
             busy={choices.loading}
             onPress={() => void choices.loadMore()}
           />

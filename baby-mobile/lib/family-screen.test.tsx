@@ -320,7 +320,7 @@ describe("a personal baby in a family", () => {
     const b = withOwn();
     await open();
     expect(text()).toMatch(/your own profile/i);
-    expect(text()).toMatch(/Mia · Personal/);
+    expect(text()).toMatch(/Mia · Just me/);
     expect(b.api.deleteChild).toBeUndefined();
     await press("Keep it separate");
     expect(b.commit).toHaveBeenCalled();

@@ -377,6 +377,31 @@ describe("the log sheet", () => {
     expect(all("Field").find((n) => n.props.label === "Temperature")).toBeUndefined();
   });
 
+  it("offers the growth chart under the growth form from its first draw, for this baby, and only there", async () => {
+    setup([newborn]);
+    await sheet("growth", newborn);
+    const link = () => all("QuietRow").find((n) => n.props.title === "Growth chart");
+    expect(link()).toBeDefined();
+    await act(async () => link()!.props.onPress());
+    // The sheet closes first, then the chart opens on the page.
+    expect(scope.back).toHaveBeenCalledOnce();
+    expect(scope.push).toHaveBeenCalledWith({ pathname: "/growth", params: { child: "baby" } });
+    expect(scope.back.mock.invocationCallOrder[0]).toBeLessThan(scope.push.mock.invocationCallOrder[0]);
+    await act(async () => renderer!.unmount());
+    // With something typed it asks first, and Keep it stays put.
+    scope.back.mockReset(); scope.push.mockReset();
+    await sheet("growth", newborn);
+    await type("Pounds", "7");
+    await act(async () => link()!.props.onPress());
+    expect(scope.alerts.at(-1)?.title).toBe("Discard this?");
+    expect(scope.push).not.toHaveBeenCalled();
+    await act(async () => scope.alerts.at(-1)!.buttons.find((button) => button.text === "Discard")!.onPress!());
+    expect(scope.push).toHaveBeenCalledWith({ pathname: "/growth", params: { child: "baby" } });
+    await act(async () => renderer!.unmount());
+    await sheet("temperature", newborn);
+    expect(link()).toBeUndefined();
+  });
+
   it("decides a fever by the birth date when the save finishes, not when she tapped Save", async () => {
     // August 1 makes Mia 18 weeks old on December 6; corrected to November 1 while the save is pending, she's 5 weeks.
     const b = setup([{ ...newborn, birth_date: "2026-08-01" }]);

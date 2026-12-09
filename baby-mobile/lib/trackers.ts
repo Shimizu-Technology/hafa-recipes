@@ -15,6 +15,8 @@ export interface Tracker {
   offeredIn: readonly Stage[];
   /** A log about her isn't about the baby, so it has no `child_id`. */
   about: "baby" | "her";
+  /** Where Add and "What shows" list it, when that isn't who it's about. Pumping is hers to do, and still logged for the baby. */
+  listed?: "her";
   /** What tapping it reaches: its `TrackerPanel`, a panel inside `QuickLog`, or its own screen. */
   opens: "panel" | "quick-log" | "/kicks" | "/contractions" | "/well-visits" | "/milestones";
   /** A line for where it's listed with room to say what it does. */
@@ -31,7 +33,7 @@ export const trackers: readonly Tracker[] = [
   { id: "sleep", label: "Sleep", icon: "moon-outline", kind: "sleep", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Starts a sleep" },
   { id: "kicks", label: "Kick counter", icon: "footsteps-outline", kind: "kick_session", defaultOn: expecting, offeredIn: both, about: "baby", opens: "/kicks", detail: "A tap for each movement, and your history" },
   { id: "contractions", label: "Contraction timer", icon: "pulse-outline", kind: "contraction", defaultOn: expecting, offeredIn: both, about: "baby", opens: "/contractions", detail: "Start, stop, and this session" },
-  { id: "pumping", label: "Pumping", icon: "water-outline", kind: "pumping", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
+  { id: "pumping", label: "Pumping", icon: "water-outline", kind: "pumping", defaultOn: none, offeredIn: born, about: "baby", listed: "her", opens: "panel" },
   { id: "medicine", label: "Medicine", icon: "bandage-outline", kind: "medicine", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
   { id: "temperature", label: "Temperature", icon: "thermometer-outline", kind: "temperature", defaultOn: none, offeredIn: born, about: "baby", opens: "panel" },
   // On from the birth, so the hospital's measurements and every checkup's land on one chart (#978). Off stays off.
@@ -64,6 +66,8 @@ export const trackedKinds: readonly Kind[] = unique(trackers.map((tracker) => tr
 export const moreKinds: readonly Kind[] = unique(trackers.filter((tracker) => tracker.opens === "panel").map((tracker) => tracker.kind));
 
 export const trackerById = (id: string) => trackers.find((tracker) => tracker.id === id);
+/** Which group Add and "What shows" put it in: "For [baby]" or "For you". */
+export const listedFor = (tracker: Tracker) => tracker.listed ?? tracker.about;
 export const trackersFor = (stage: Stage) => trackers.filter((tracker) => tracker.offeredIn.includes(stage));
 /** The ones with a `TrackerPanel` of their own, for a stage. */
 export const panelTrackers = (stage: Stage) => trackersFor(stage).filter((tracker) => tracker.opens === "panel");

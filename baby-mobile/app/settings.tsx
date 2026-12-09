@@ -78,7 +78,7 @@ export default function Settings() {
       {familySpaces(b.state.bootstrap)[0]?.role === "parent" && <View accessibilityRole="radiogroup" style={{ gap: 10 }}>
         <Copy kind="heading" limit={sectionHeadingLimit}>Sharing</Copy>
         <Copy kind="small">New entries start as</Copy>
-        {[true, false].map((shared) => <Choice key={String(shared)} radio label={shared ? "Shared with family" : "Just me"} detail={shared ? "The parents in your family can read them." : "Only you can read them."}
+        {[true, false].map((shared) => <Choice key={String(shared)} radio label={shared ? "Family" : "Just me"} detail={shared ? "The parents in your family can read them." : "Only you can read them."}
           selected={startsShared(b.state.bootstrap) === shared} disabled={busy} onPress={() => startsShared(b.state.bootstrap) !== shared && void run(async () => {
             const result = await b.api.profile({ new_entries_shared: shared }, b.state.bootstrap!.generation);
             await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
