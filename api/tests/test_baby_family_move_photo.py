@@ -1,5 +1,5 @@
 """Moving an entry with a photo the other parent supplied."""
-from app.domains.baby.models import BabyAttachment, BabyRecord, BabySpace
+from app.domains.baby.models import BabyAttachment, BabyRecord, BabySpace, BabySpaceMember
 from tests import test_baby_family_recheck as recheck
 from tests import test_baby_integration as shared
 
@@ -25,6 +25,34 @@ async def test_just_me_works_when_the_other_parent_supplied_the_photo(fam):
     opened = await fam.c.get(f"{API}/attachments/{photo}/metadata", headers=fam.h)
     assert opened.status_code == 200, opened.text
     assert (await fam.c.get(f"{API}/attachments/{photo}/metadata", headers=fam.ho)).status_code == 404
+
+
+async def test_each_move_of_a_photo_entry_to_just_me_tells_the_other_parent_to_read_again(fam):
+    """#1019: a move keeps the entry's id, so the other parent's phone can't tell a second move to Just me from one it read past."""
+    async def version():
+        async with fam.api.sessions() as db:
+            return (await db.get(BabySpaceMember, (fam.family, "other"))).access_version
+
+    photo = await recheck.upload(fam.api, fam.family)
+    post = await fam.c.post(API + "/records", headers=fam.h, json=shared.payload(
+        "journal", title="First bath", data={"moment": True, "attachment_ids": [photo]}))
+    assert post.status_code == 200, post.text
+    identifier, own, revision = post.json()["id"], {**fam.h, "X-Baby-Space": str(fam.personal)}, 1
+    for _ in range(2):
+        before = await version()
+        out = await fam.c.post(f"{API}/records/{identifier}/move", headers=fam.h, json={"space_id": str(fam.personal), "revision": revision})
+        assert out.status_code == 200, out.text
+        assert await version() == before + 1
+        back = await fam.c.post(f"{API}/records/{identifier}/move", headers=own, json={"space_id": str(fam.family), "revision": out.json()["revision"]})
+        assert back.status_code == 200 and back.json()["id"] == identifier, back.text
+        assert back.json()["data"]["attachment_ids"] == [photo]
+        revision = back.json()["revision"]
+    # An entry with no photos moves without one.
+    plain = await fam.c.post(API + "/records", headers=fam.h, json=shared.payload("journal", title="Slept", data={"moment": True}))
+    before = await version()
+    out = await fam.c.post(f"{API}/records/{plain.json()['id']}/move", headers=fam.h, json={"space_id": str(fam.personal), "revision": 1})
+    assert out.status_code == 200, out.text
+    assert await version() == before
 
 
 async def test_a_move_that_fails_validation_leaves_nothing_moved(fam):
