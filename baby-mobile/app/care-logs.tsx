@@ -1,0 +1,66 @@
+import { useEffect, useState } from "react";
+import { Stack, useLocalSearchParams } from "expo-router";
+import { View } from "react-native";
+import { useBaby } from "@/lib/context";
+import { useHistoryPage } from "../lib/use-history-page";
+import { careFilters } from "../lib/use-open-journal";
+import { Button, FilterChips, Grouped, Empty, Loading, Notice, Screen } from "@/components/ui";
+import { HeaderSearch } from "@/components/header-search";
+import { RecordRow } from "@/components/record-row";
+import { ChildFilter } from "@/components/child-filter";
+import { SyncStatus } from "@/components/sync-status";
+import { CareActions, headerActions } from "@/components/tab-stack";
+
+const empty: Record<string, string> = {
+  feeding: "No feeds logged yet", diaper: "No diapers logged yet", sleep: "No sleep logged yet", contraction: "No contractions logged yet",
+};
+/** Every care log, newest first, with its own chips and search. Today and Tracker open it; Journal is her writing only (D5). */
+export default function CareLogs() {
+  const params = useLocalSearchParams<{ filter?: string }>();
+  const b = useBaby(),
+    [filter, setFilter] = useState(params.filter && careFilters.includes(params.filter) ? params.filter : "care"),
+    [q, setQ] = useState("");
+  useEffect(() => { if (params.filter && careFilters.includes(params.filter)) setFilter(params.filter); }, [params.filter]);
+  const { records, loading, historyError, refresh, more, retry, loadMore } = useHistoryPage(filter, q);
+  return (
+    <Screen title="Care logs" onRefresh={refresh} back>
+      <Stack.Screen options={headerActions(<CareActions />)} />
+      <HeaderSearch value={q} onChange={setQ} placeholder="Search care logs" />
+      <SyncStatus reserve />
+      <ChildFilter scroll />
+      <FilterChips
+        value={filter}
+        label="Show"
+        options={[
+          { label: "All care", value: "care" },
+          { label: "Feeds", value: "feeding" },
+          { label: "Diapers", value: "diaper" },
+          { label: "Sleep", value: "sleep" },
+          { label: "Contractions", value: "contraction" },
+        ]}
+        onChange={setFilter}
+      />
+      {!!historyError && <>
+        <Notice error>{historyError} Logs already on this device are shown below.</Notice>
+        <Button secondary title="Try loading again" busy={loading} onPress={retry} />
+      </>}
+      {loading && !records.length ? <Loading label="Loading care logs…" /> : records.length ? (
+        <Grouped separatorInset={72}>
+          {records.map((r) => (
+            <RecordRow key={r.id} record={r} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === r.id)} />
+          ))}
+        </Grouped>
+      ) : (
+        <Empty
+          icon="time-outline"
+          title={q.trim() ? "No matching logs" : empty[filter] ?? "No care logged yet"}
+          body={q.trim() ? "Try a different phrase or clear your search." : "Log a feed, sleep or diaper from Today. Your care logs will be here."}
+          action={q.trim() ? <Button secondary title="Clear search" onPress={() => setQ("")} />
+            : filter !== "care" ? <Button secondary title="Show all care" onPress={() => setFilter("care")} /> : undefined}
+        />
+      )}
+      {more && <Button secondary title={q.trim() ? "Load more matches" : "Load older logs"} busy={loading} onPress={loadMore} />}
+      <View style={{ height: 55 }} />
+    </Screen>
+  );
+}
