@@ -597,6 +597,8 @@ export type Mutation = {
       rebased?: number;
       /** An edit the API answered 404: its log was deleted, or this account can't see it now. It waits in Sync, and its copy isn't shown (`pendingRecords`). */
       gone?: boolean;
+      /** Written by the Birth record's reconcile (`lib/birth-sync.ts`), not typed by her: a 409 or 410 settles quietly. */
+      birth_sync?: boolean;
     }
   | { id: string; generation: number; type: "delete"; record: BabyRecord; hold_until?: string; attempts?: number; error?: string; conflict?: boolean;
       /** Its request has begun, so the API may have it and Undo can no longer take it back. */
@@ -828,7 +830,7 @@ export interface DeviceState {
    * the row standing for it (a fresh one if she deleted it and changed the weight) and the details last applied to it.
    * Kept so a row she deleted is never made again from the same details.
    */
-  birthSynced?: Record<string, { id: string; applied?: string }>;
+  birthSynced?: Record<string, { id: string; child: string; applied?: string }>;
   drafts: Record<string, EditorDraft>;
   heldDrafts?: HeldDraft[];
   /** By child id, or `new` for a profile not saved yet. Not in `drafts`: those are all records. */
@@ -859,6 +861,11 @@ export interface DeviceState {
   /** `resync`: families whose snapshot was reset and isn't all in yet. Their babies and rows are being brought back, so nothing is concluded from them being missing (#979). */
   changes?: { cursor: Record<string, number>; access: Record<string, number>; resync?: string[]; /** Pages of a pass are still to come: a baby missing now (moving between spaces, say) may be on a later one. */ more?: boolean; /** Which families' pages are still to come (a family's pages move when one of its rows is edited or deleted, so a half pass is no earlier state of it). Absent on a phone that last wrote `more` before this: then it means every family. */ moreSpaces?: string[] };
 }
+/** `birthSynced` for the babies `keeps` still holds, or nothing when none are left. */
+export const birthSyncedFor = (state: Pick<DeviceState, "birthSynced">, keeps: (childId: string) => boolean) => {
+  const kept = Object.entries(state.birthSynced ?? {}).filter(([, done]) => keeps(done.child));
+  return kept.length ? { birthSynced: Object.fromEntries(kept) } : {};
+};
 export const emptyState = (): DeviceState => ({
   version: deviceVersion,
   fileUploads: {},

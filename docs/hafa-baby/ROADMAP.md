@@ -694,22 +694,28 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
   - An older build unticking it leaves the shot, which is a known limit.
 - **Older builds:** builds 61 to 69 see an ordinary shot and growth entry. No API change. This is a phone-side write of the user's own data, so it follows the guardrail's spirit: it only creates, uses fixed ids, runs only for a parent of that baby, never deletes on its own, and settles every 409 and 410.
 
-**Built (D4, Dec 9):**
-- `lib/birth-sync.ts` holds the synchronous SHA-256 (pinned against expo-crypto's digest), the fixed ids, the canonical payloads and `reconcileBirth()`.
-- `components/birth-sync-runner.tsx`, mounted beside the other runners in `app/_layout.tsx`, runs it on a parent's phone once the profile is fresh.
-- The Birth record's Save runs it in the same write as the birth change.
-- `DeviceState.birthSynced` is the settled set. Each fixed id maps to the row standing for it and the details last applied to it:
-  - a weight changed in Growth stays;
-  - an older build's change is PATCHed once.
-- `lib/context.tsx` drops a 409 or 410 for those ids quietly.
-- Shots counts same-name, same-day shots once (`recordedShots` now takes the zone).
-- Growth labels the going-home point "Going home".
+**Built (D4, Dec 9, with the review round):**
+- `lib/birth-sync.ts` holds:
+  - the synchronous SHA-256, pinned against expo-crypto's digest;
+  - the fixed ids;
+  - the canonical payloads: kg from grams, the going-home entry titled "Going home", at noon of the day on the profile's clock as milestones are;
+  - `reconcileBirth()`.
+- Its saves carry `birth_sync`, and `lib/context.tsx` settles a 409 or 410 quietly only for those. Her own edits still go to review.
+- `components/birth-sync-runner.tsx` (mounted in `app/_layout.tsx`) runs it in the background only:
+  - after a whole sync pass since the profile was read;
+  - online, with no pages or reset still to come;
+  - never for a baby with a birth change queued, birth news or measurements held for Undo, or a birth change seen in the last Undo window. A birth saved with papers and then undone leaves nothing behind.
+  - It reads the babies as the API has them. Only the Birth record's own Save reads its pending change.
+- `DeviceState.birthSynced` is the settled set: fixed id to the row standing for it, its baby, and the details last applied. It's pruned with the baby in `fencedState`, `withoutFamily` and `sanitizeFamilyAccess`.
+- A going-home entry is moved to new details only when this phone applied other details before, or nobody has edited it since it was made. An edit she made in Growth stays on every phone.
+- The Hep B row's "In Shots" counts any Hep B on the birth day. Only the Birth record's own shot (fixed id, or the one a re-tick made) comes off with "Take it off".
+- "At birth" skips the going-home entry everywhere: the chart, the profile, the doctor summary and Today's birth-day welcome (`bornMeasures`). Growth labels it "Going home", and Tracker shows it without a clock time.
+- Shots and the doctor summary count same-name, same-day shots once, with "Hepatitis B" read as "Hep B".
+- `canChangeBaby` now needs a space this phone holds as a parent once spaces are listed.
 - Differences from the plan:
-  - `weightNote` is a `ReactNode`, so "Still on the Growth chart" can carry its Remove button.
-  - The Hep B row is the tick with a fixed one-line status ("In Shots", "Goes in Shots when you save") and an Open button beside it, rather than one tappable row.
-- Known limits:
-  - A going-home weight re-made after she deleted it gets a random id, so only the fixed id marks it as going-home on the chart.
-  - UTC noon lands on the next day in zones at UTC+12 and east.
+  - `weightNote` is a `ReactNode`, so "Still on the Growth chart" can carry Remove.
+  - The Hep B row is the tick with a one-line status and an Open button.
+  - Parents whose profiles are set to different time zones send different creates. The second create then settles quietly as a 409 (lead's call).
 
 **UI-07:** the row replaces the tick at the same height. The note under the weight box is drawn from the start, and is empty on the birth screen.
 

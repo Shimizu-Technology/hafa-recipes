@@ -271,6 +271,11 @@ describe("the extra logs on the page", () => {
     expect(html).toMatch(/Note\.<\/b> Spit up/);
     expect(html).not.toContain("Entry");
   });
+  it("lists a Hep B made by the Birth record and one typed on another phone the same day once (D4 review)", () => {
+    const typed = log("typed", "custom", 3, "hepatitis B", { label: "Shot" }), other = log("other", "custom", 4, "Vitamin K", { label: "Shot" });
+    const html = summaryHtml(page({ logs: [shot, typed, other] }));
+    expect(html.match(/<li><b>[^<]*<\/b> November 3, 2026<\/li>/g)).toHaveLength(2);
+  });
   it("keeps a custom entry's numbers, with or without a title of its own", () => {
     const html = summaryHtml(page({ logs: [log("a", "custom", 2, "Tummy time", { label: "Tummy time", value: 5, unit: "min" }), log("b", "custom", 3, "First bath", { label: "Bath", value: 2, unit: "min" }), log("c", "custom", 4, "Walk", { label: "Walk", value: 3 })] }));
     expect(html).toContain("Tummy time: 5 min");

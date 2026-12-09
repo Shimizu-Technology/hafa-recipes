@@ -175,9 +175,9 @@ describe("the birth record (#986)", () => {
       { const tick = part("hepBRow").findByType("Choice" as never).props; await act(async () => { tick.onPress(); }); }
       expect(hepLine()).toBe("Goes in Shots when you save");
       await save();
-      expect(queued()).toEqual(["child_birth", hepBWrite(born, "2026-12-08")]);
+      expect(queued()).toEqual(["child_birth", { ...hepBWrite(born, "2026-12-08", "Pacific/Guam") }]);
       setup("parent", { ...born, details: { hospital: { hep_b: true } } } as unknown as Child);
-      m.baby.records = [optimisticRecord(hepBWrite(born, "2026-12-08"))];
+      m.baby.records = [optimisticRecord(hepBWrite(born, "2026-12-08", "Pacific/Guam"))];
       await mount();
       expect(hepLine()).toBe("In Shots");
       { const open = part("hepBRow").findByType("Button" as never).props; await act(async () => { open.onPress(); }); }
@@ -185,7 +185,7 @@ describe("the birth record (#986)", () => {
     });
     it("unticking Hep B asks whether to take it off Shots, and only Take it off deletes it, with Undo", async () => {
       setup("parent", { ...born, details: { hospital: { hep_b: true } } } as unknown as Child);
-      const shot = optimisticRecord(hepBWrite(born, "2026-12-08"));
+      const shot = optimisticRecord(hepBWrite(born, "2026-12-08", "Pacific/Guam"));
       m.baby.records = [shot];
       await mount();
       { const tick = part("hepBRow").findByType("Choice" as never).props; await act(async () => { tick.onPress(); }); }
@@ -198,9 +198,19 @@ describe("the birth record (#986)", () => {
       expect(m.remove).toHaveBeenCalledWith(m.baby, m.toast, [shot], "Hep B shot");
       expect(m.baby.state.outbox[0].details).toEqual({ hospital: { hep_b: null } });
     });
+    it("unticking with only a Hep B she typed herself asks nothing and takes nothing off (review #5)", async () => {
+      setup("parent", { ...born, details: { hospital: { hep_b: true } } } as unknown as Child);
+      m.baby.records = [optimisticRecord({ id: "typed", kind: "custom", title: "Hep B", body: "", child_id: "c", occurred_at: "2026-12-08T03:00:00.000Z", data: { label: "Shot" } })];
+      await mount();
+      expect(hepLine()).toBe("In Shots");
+      { const tick = part("hepBRow").findByType("Choice" as never).props; await act(async () => { tick.onPress(); }); }
+      expect(m.alert).not.toHaveBeenCalled();
+      await save();
+      expect(m.remove).not.toHaveBeenCalled();
+    });
     it("keeping it in Shots deletes nothing", async () => {
       setup("parent", { ...born, details: { hospital: { hep_b: true } } } as unknown as Child);
-      m.baby.records = [optimisticRecord(hepBWrite(born, "2026-12-08"))];
+      m.baby.records = [optimisticRecord(hepBWrite(born, "2026-12-08", "Pacific/Guam"))];
       await mount();
       { const tick = part("hepBRow").findByType("Choice" as never).props; await act(async () => { tick.onPress(); }); }
       await act(async () => { m.alert.mock.calls[0][2][0].onPress(); });
@@ -216,12 +226,12 @@ describe("the birth record (#986)", () => {
       await act(async () => { all("HospitalFields")[0].props.onChange({ home: "2026-12-10" }); });
       expect(note()).toBe("Also on the Growth chart");
       await save();
-      expect(queued()).toEqual(["child_birth", goingHomeWrite(born, { discharge_weight_g: 3203, discharge_date: "2026-12-10" })]);
+      expect(queued()).toEqual(["child_birth", goingHomeWrite(born, { discharge_weight_g: 3203, discharge_date: "2026-12-10" }, "Pacific/Guam")]);
     });
     it("a changed going-home weight edits its entry, and one left after the details were cleared can be removed", async () => {
-      const entry = { ...optimisticRecord(goingHomeWrite(born, { discharge_weight_g: 3200, discharge_date: "2026-12-10" })), revision: 2 };
+      const entry = { ...optimisticRecord(goingHomeWrite(born, { discharge_weight_g: 3200, discharge_date: "2026-12-10" }, "Pacific/Guam")), revision: 2 };
       setup("parent", { ...born, details: { hospital: { discharge_weight_g: 3200, discharge_date: "2026-12-10" } } } as unknown as Child);
-      m.baby.state.birthSynced = { [entry.id]: { id: entry.id, applied: "3200@2026-12-10" } };
+      m.baby.state.birthSynced = { [entry.id]: { id: entry.id, child: "c", applied: "3200@2026-12-10" } };
       m.baby.state.records = m.baby.records = [entry];
       await mount();
       await act(async () => { all("HospitalFields")[0].props.onChange({ lb: "7", oz: "4", grams: null }); });

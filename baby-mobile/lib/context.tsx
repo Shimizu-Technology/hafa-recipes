@@ -111,7 +111,6 @@ import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
 import { rememberAttachmentType } from "./concerns";
-import { isBirthSynced } from "./birth-sync";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
 const webMemory = new Map<string, string>();
@@ -933,8 +932,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
             continue;
           }
           const status = e instanceof ApiError ? e.status : -1;
-          // A Birth record's shot or going-home weight another phone made differently, or she deleted: it stays as it is, with no error (D4).
-          if ((status === 409 || status === 410) && next.type === "save" && !next.files.length && isBirthSynced(ref.current, next.record.id)) {
+          // The Birth record's own write of a shot or going-home weight that another phone made differently, or she deleted: it stays as it is, with
+          // no error (D4). Her own edit to that entry isn't one of these, and goes to review like any other.
+          if ((status === 409 || status === 410) && next.type === "save" && next.birth_sync && !next.files.length) {
             await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id), ...(status === 410 ? { records: s.records.filter((r) => r.id !== next.record.id) } : {}) }));
             continue;
           }

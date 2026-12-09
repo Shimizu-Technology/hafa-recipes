@@ -13,7 +13,7 @@ import { VisitPapers } from "@/components/visit-papers";
 import { keepEvents } from "@/lib/use-events";
 import { RecordRow } from "@/components/record-row";
 import { BirthTimeline } from "@/components/birth-day";
-import { goingHomeRow, hepBShot, reconcileBirth } from "../lib/birth-sync";
+import { goingHomeRow, hepBShot, ownHepB, reconcileBirth } from "../lib/birth-sync";
 import { deleteWithUndo } from "../components/record-menu";
 import { Button, Choice, Copy, Grouped, Loading, Notice, Screen, tap, useToast } from "@/components/ui";
 
@@ -48,7 +48,9 @@ export default function BirthRecord() {
     <Notice>This baby’s birth isn’t on this phone. Add the birth from Today first.</Notice>
   </Screen>;
   const babyName = child.name.trim() || "your baby", moments = birthMoments(b.records ?? [], child, bootstrap.profile.timezone),
-    shot = hepBShot(b.records ?? [], child, bootstrap.profile.timezone), goingHome = goingHomeRow(b.state, b.records ?? [], child.id);
+    // Any Hep B in Shots says "In Shots"; only the Birth record's own can come off with the tick, never one she typed.
+    shot = hepBShot(b.records ?? [], child, bootstrap.profile.timezone), own = ownHepB(b.state, b.records ?? [], child.id),
+    goingHome = goingHomeRow(b.state, b.records ?? [], child.id);
   if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth record" back><Notice>Only a parent can see and change the birth record.</Notice></Screen>;
   async function save() {
     if (saved.current || !child?.birth_date) return;
@@ -67,7 +69,7 @@ export default function BirthRecord() {
         child.id, Crypto.randomUUID, changed));
       void b.sync();
       tap("success");
-      if (dropShot && change.hep_b === null && shot) await deleteWithUndo(b, toast, [shot], "Hep B shot");
+      if (dropShot && change.hep_b === null && own) await deleteWithUndo(b, toast, [own], "Hep B shot");
       else toast("Birth record saved.");
       router.back();
     } catch (failure) {
@@ -78,7 +80,7 @@ export default function BirthRecord() {
   function toggleHepB() {
     if (!form.hepB) { setDropShot(false); return setForm((current) => ({ ...current, hepB: true })); }
     const untick = (drop: boolean) => { setDropShot(drop); setForm((current) => ({ ...current, hepB: false })); };
-    if (!shot) return untick(false);
+    if (!own) return untick(false);
     Alert.alert("Also take it off Shots?", "The Hep B shot stays in Shots unless you take it off.", [
       { text: "Keep in Shots", style: "cancel", onPress: () => untick(false) },
       { text: "Take it off", style: "destructive", onPress: () => untick(true) },

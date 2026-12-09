@@ -4,6 +4,7 @@ import { birthInstant } from "./birth";
 import { friendlyTime, growthWords, weightText } from "./care-format";
 import { ownContractions, sessions } from "./contractions";
 import { recordDay } from "./tracker";
+import { birthEntries } from "./growth-chart";
 
 /**
  * The birth day, timed as it happens (Kami, Dec 9): when they left, checked in and labor started, then the birth itself,
@@ -69,8 +70,8 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** What the hospital measured, as she gave it at the birth: the birth's own growth entry, or the baby's details. */
 export function bornMeasures(records: readonly BabyRecord[], child: Pick<Child, "id" | "birth_date" | "details">, timeZone: string | null | undefined) {
-  const growth = records.filter((row) => row.kind === "growth" && row.child_id === child.id && recordDay(row.occurred_at, timeZone) === child.birth_date)
-    .sort((a, b) => a.occurred_at.localeCompare(b.occurred_at))[0];
+  // The birth day's growth entries, never the going-home weight on that day (`birthEntries`).
+  const growth = birthEntries(records, child, timeZone)[0];
   if (growth) return growthWords(growth.data);
   const grams = child.details?.weight_at_birth_g, cm = child.details?.length_at_birth_cm;
   return [grams && weightText(grams / 453.59237, "lb"), cm && `${Math.round((cm / 2.54) * 10) / 10} in`].filter(Boolean).join(" · ");

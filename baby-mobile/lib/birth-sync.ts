@@ -1,15 +1,15 @@
-import type { BabyRecord, Child, DeviceState, HospitalDetails, RecordWrite } from "./models";
-import { kindName } from "./models";
+import type { BabyRecord, Child, DeviceState, HospitalDetails, Mutation, RecordWrite } from "./models";
 import { addMutation, pendingRecords, withPendingBirths } from "./outbox";
 import { canChangeBaby } from "./spaces";
-import { recordDay } from "./tracker";
+import { recordDay, zonedInstant } from "./tracker";
 import { shotLabel } from "./trackers";
 
 /**
  * The Birth record feeds Shots and the Growth chart (D4): a Hep B tick becomes a shot, and a going-home weight with its
  * day becomes a Growth entry. A parent's phone makes them, with fixed ids and one canonical payload, so two phones (or a
- * retry) send the same create and the API keeps one row. It only creates or edits, never deletes, and a 409 or 410
- * settles quietly (`lib/context.tsx`). What this phone has done is in `birthSynced`, so it never makes one twice.
+ * retry) send the same create and the API keeps one row. It only creates or edits, never deletes, and a 409 or 410 to
+ * one of its own saves (`birth_sync`) settles quietly (`lib/context.tsx`). What this phone has done is in `birthSynced`,
+ * so it never makes one twice. It never touches a birth still being saved or inside its Undo (`birthSettling`).
  */
 
 const k = [
@@ -70,70 +70,109 @@ export function birthSyncId(childId: string, key: BirthKey) {
   ids.set(name, id);
   return id;
 }
-/** The going-home weight, which is never the measurement at birth, even on the birth day. Its fixed id is the mark. */
-export const isGoingHome = (row: Pick<BabyRecord, "id" | "kind" | "child_id">) =>
-  row.kind === "growth" && !!row.child_id && row.id === birthSyncId(row.child_id, "discharge_weight");
+/** The going-home weight's title, which no screen lets her change: with the fixed id, it's what marks one made again. */
+export const goingHomeTitle = "Going home";
+/** The going-home weight, which is never the measurement at birth, even on the birth day. */
+export const isGoingHome = (row: Partial<Pick<BabyRecord, "id" | "child_id" | "title">> & Pick<BabyRecord, "kind">) =>
+  row.kind === "growth" && (row.title === goingHomeTitle || (!!row.child_id && row.id === birthSyncId(row.child_id, "discharge_weight")));
 
-/** Built only from the stored details, at UTC noon of its day, so units and time zones on two phones can't make it differ. */
-const noon = (day: string) => `${day}T12:00:00.000Z`;
-export const hepBWrite = (child: Pick<Child, "id">, day: string, id = birthSyncId(child.id, "hep_b")): RecordWrite =>
-  ({ id, kind: "custom", title: "Hep B", body: "", child_id: child.id, occurred_at: noon(day), data: { label: shotLabel } });
-export const goingHomeWrite = (child: Pick<Child, "id">, h: Required<Pick<HospitalDetails, "discharge_weight_g" | "discharge_date">>, id = birthSyncId(child.id, "discharge_weight")): RecordWrite =>
-  ({ id, kind: "growth", title: kindName.growth, body: "", child_id: child.id, occurred_at: noon(h.discharge_date), data: { weight: h.discharge_weight_g / 1000, weight_unit: "kg" } });
+/**
+ * Built only from the stored details, at noon of its day on the profile's clock, as a milestone or a birth is dated:
+ * every phone on that profile sends the same bytes, and the day reads the same in any zone.
+ */
+const noon = (day: string, timeZone?: string | null) => zonedInstant(day, 12, 0, timeZone).toISOString();
+export const hepBWrite = (child: Pick<Child, "id">, day: string, timeZone?: string | null, id = birthSyncId(child.id, "hep_b")): RecordWrite =>
+  ({ id, kind: "custom", title: "Hep B", body: "", child_id: child.id, occurred_at: noon(day, timeZone), data: { label: shotLabel } });
+export const goingHomeWrite = (child: Pick<Child, "id">, h: Required<Pick<HospitalDetails, "discharge_weight_g" | "discharge_date">>, timeZone?: string | null,
+  id = birthSyncId(child.id, "discharge_weight")): RecordWrite =>
+  ({ id, kind: "growth", title: goingHomeTitle, body: "", child_id: child.id, occurred_at: noon(h.discharge_date, timeZone), data: { weight: h.discharge_weight_g / 1000, weight_unit: "kg" } });
 /** What the going-home weight has to say, or null with no weight or no day: without the day it isn't made. */
 export const goingHomeOf = (h: HospitalDetails | null | undefined) =>
   h?.discharge_weight_g != null && h.discharge_date ? { discharge_weight_g: h.discharge_weight_g, discharge_date: h.discharge_date } : null;
 
-/** Shot names compared as she'd say them: "Hep B" and "hep  b" are the same shot. */
-export const shotName = (title: string) => title.trim().toLowerCase().replace(/\s+/g, " ");
-const isHepB = (title: string) => ["hep b", "hepatitis b"].includes(shotName(title));
-/** The newest Hep B shot for this baby on the birth day, whichever phone made it. */
+/** Shot names compared as she'd say them: "Hep B", "hep  b" and "Hepatitis B" are the same shot. */
+export const shotName = (title: string) => title.trim().toLowerCase().replace(/\s+/g, " ").replace(/^hepatitis /, "hep ");
+/** Any Hep B shot for this baby on the birth day, newest first, whichever phone made it, by hand or from the Birth record. */
 export const hepBShot = (rows: readonly BabyRecord[], child: Pick<Child, "id" | "birth_date">, timeZone?: string | null) =>
-  rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.child_id === child.id && isHepB(row.title) && recordDay(row.occurred_at, timeZone) === child.birth_date)
+  rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.child_id === child.id && shotName(row.title) === "hep b" && recordDay(row.occurred_at, timeZone) === child.birth_date)
     .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.created_at.localeCompare(a.created_at))[0];
+/** The Birth record's own Hep B shot: the fixed one, or the one a tick made again. Only this one can come off with the tick. */
+export const ownHepB = (state: DeviceState, rows: readonly BabyRecord[], childId: string) => {
+  const fixed = birthSyncId(childId, "hep_b"), again = state.birthSynced?.[fixed]?.id;
+  return rows.find((row) => row.kind === "custom" && (row.id === fixed || row.id === again));
+};
 /** The going-home Growth entry this phone knows: the fixed one, or the one made again after she deleted it. */
 export const goingHomeRow = (state: DeviceState, rows: readonly BabyRecord[], childId: string) => {
   const fixed = birthSyncId(childId, "discharge_weight"), id = state.birthSynced?.[fixed]?.id ?? fixed;
   return rows.find((row) => row.id === id && row.kind === "growth");
 };
-/** A birth-synced id this phone sent: its 409 or 410 settles quietly. */
-export const isBirthSynced = (state: DeviceState, id: string) =>
-  Object.entries(state.birthSynced ?? {}).some(([fixed, done]) => fixed === id || done.id === id);
+
+/**
+ * A birth this phone is still saving, or one inside its Undo: a birth change queued for the baby, birth news or the
+ * birth's measurements held for Undo, or a birth change seen here less than `window` ago (`seenAt`). Nothing is made
+ * from its papers until it's settled, so Undo never leaves a shot or a weight on a baby who isn't born.
+ */
+export function birthSettling(state: DeviceState, childId: string, now: number, seenAt?: number, window = 0) {
+  const holding = (until?: string) => !!until && Date.parse(until) > now;
+  return state.outbox.some((m) => (m.type === "child_birth" && m.child_id === childId) || (m.type === "save" && !!m.held_create && m.record.child_id === childId && holding(m.hold_until))) ||
+    (state.pendingNews ?? []).some((news) => news.news === "birth" && news.child_id === childId && holding(news.hold_until)) ||
+    (seenAt !== undefined && now - seenAt < window);
+}
 
 const weightSignature = (h: { discharge_weight_g: number; discharge_date: string }) => `${h.discharge_weight_g}@${h.discharge_date}`;
+const sameInstant = (a: string, b: string) => Date.parse(a) === Date.parse(b);
+/** A going-home entry as the reconcile made it: never edited, so details changed elsewhere may move it. */
+const untouched = (row: BabyRecord, timeZone?: string | null) => (row.revision ?? 0) <= 1 && row.title === goingHomeTitle && row.data.weight_unit === "kg" &&
+  row.data.length == null && row.data.head == null && sameInstant(row.occurred_at, noon(recordDay(row.occurred_at, timeZone), timeZone));
+export type BirthChange = { hep_b?: boolean; weight?: boolean };
 
 /**
  * What the birth details still need in Shots and Growth, queued on this phone, or the same state when nothing does.
  * Only a parent's phone, only for a born baby. Each fixed id is made once per phone: once it's here, made, refused or
- * deleted, it's never made again from the same details. `changed` is what her own Save on the Birth record changed: a
- * Hep B she ticked again, or a going-home weight she changed after deleting it, is made fresh with `random`'s id. A going-home
- * entry whose weight or day no longer matches the details is edited to match, once for each change of the details,
- * so an older build's change moves the chart point and an edit she makes in Growth stays.
+ * deleted, it's never made again from the same details.
+ *
+ * In the background (no `changed`) it reads the babies as the API has them, never a birth still queued here. `changed`
+ * is her own Save on the Birth record, read with that Save: a Hep B she ticked again, or a going-home weight she changed
+ * after deleting it, is made fresh with `random`'s id, and the weight is edited to what she saved.
+ *
+ * A going-home entry that no longer matches the details is edited to match only when this phone applied other details to
+ * it before, or nobody has edited it since it was made. An edit she made in Growth, on any phone, stays.
  */
-export function reconcileBirth(state: DeviceState, childId: string, random: () => string, changed: { hep_b?: boolean; weight?: boolean } = {}): DeviceState {
-  const held = withPendingBirths(state), child = held.bootstrap?.children.find((one) => one.id === childId), timeZone = held.bootstrap?.profile.timezone;
+export function reconcileBirth(state: DeviceState, childId: string, random: () => string, changed?: BirthChange): DeviceState {
+  const held = changed ? withPendingBirths(state) : state, child = held.bootstrap?.children.find((one) => one.id === childId), timeZone = held.bootstrap?.profile.timezone;
   if (!child?.birth_date || !canChangeBaby(held.bootstrap, child)) return state;
   const h = child.details?.hospital, rows = pendingRecords(state), generation = state.bootstrap!.generation;
   let next = state;
-  const mark = (fixed: string, done: { id: string; applied?: string }) => { next = { ...next, birthSynced: { ...next.birthSynced, [fixed]: done } }; };
-  const create = (record: RecordWrite) => { next = addMutation(next, { id: random(), generation, type: "save", record, files: [] }); return next.outbox.some((m) => m.type === "save" && m.record.id === record.id); };
+  const mark = (fixed: string, done: { id: string; applied?: string }) => { next = { ...next, birthSynced: { ...next.birthSynced, [fixed]: { ...done, child: child.id } } }; };
+  // Queued only if the outbox takes it, with the tag that lets its 409 or 410 settle quietly.
+  const queue = (record: RecordWrite) => {
+    const change: Mutation = { id: random(), generation, type: "save", record, files: [], birth_sync: true }, queued = addMutation(next, change);
+    if (!queued.outbox.some((m) => m.id === change.id)) return false;
+    next = queued;
+    return true;
+  };
 
   const hepId = birthSyncId(child.id, "hep_b");
   if (h?.hep_b && !hepBShot(rows, child, timeZone)) {
-    if (!state.birthSynced?.[hepId] && !rows.some((row) => row.id === hepId)) { if (create(hepBWrite(child, child.birth_date))) mark(hepId, { id: hepId }); }
-    else if (changed.hep_b) create(hepBWrite(child, child.birth_date, random()));
+    if (!state.birthSynced?.[hepId] && !rows.some((row) => row.id === hepId)) { if (queue(hepBWrite(child, child.birth_date, timeZone))) mark(hepId, { id: hepId }); }
+    else if (changed?.hep_b) { const fresh = hepBWrite(child, child.birth_date, timeZone, random()); if (queue(fresh)) mark(hepId, { id: fresh.id }); }
   } else if (h?.hep_b && !state.birthSynced?.[hepId]) mark(hepId, { id: hepId });
 
   const weightId = birthSyncId(child.id, "discharge_weight"), home = goingHomeOf(h), done = state.birthSynced?.[weightId];
   if (home) {
-    const signature = weightSignature(home), row = goingHomeRow(state, rows, child.id), wanted = goingHomeWrite(child, home, row?.id);
+    const signature = weightSignature(home), row = goingHomeRow(state, rows, child.id), wanted = goingHomeWrite(child, home, timeZone, row?.id);
     if (row) {
-      const differs = row.occurred_at !== wanted.occurred_at || row.data.weight !== wanted.data.weight || row.data.weight_unit !== "kg";
-      if (done?.applied !== signature && differs)
-        next = addMutation(next, { id: random(), generation, type: "save", record: { ...row, occurred_at: wanted.occurred_at, data: { ...row.data, ...wanted.data } }, files: [] });
-      if (done?.applied !== signature || done.id !== row.id) mark(weightId, { id: row.id, applied: signature });
-    } else if (!done) { if (create(wanted)) mark(weightId, { id: weightId, applied: signature }); }
-    else if (changed.weight) { const fresh = goingHomeWrite(child, home, random()); if (create(fresh)) mark(weightId, { id: fresh.id, applied: signature }); }
+      const differs = !sameInstant(row.occurred_at, wanted.occurred_at) || row.data.weight !== wanted.data.weight || row.data.weight_unit !== "kg",
+        mine = !!changed?.weight || (!!done?.applied && done.applied !== signature) || untouched(row, timeZone);
+      if (done?.applied === signature && done.id === row.id) return next;
+      if (differs && mine) { if (queue({ ...row, occurred_at: wanted.occurred_at, data: { ...row.data, ...wanted.data } })) mark(weightId, { id: row.id, applied: signature }); }
+      else mark(weightId, { id: row.id, applied: signature });
+    } else if (!done) { if (queue(wanted)) mark(weightId, { id: weightId, applied: signature }); }
+    else if (changed?.weight) { const fresh = goingHomeWrite(child, home, timeZone, random()); if (queue(fresh)) mark(weightId, { id: fresh.id, applied: signature }); }
   }
   return next;
 }
+
+/** The background pass over every baby on this phone, skipping a birth that's still settling. `seen` is when this phone last saw each baby's birth change queued. */
+export const reconcileBirths = (state: DeviceState, random: () => string, now: number, seen: ReadonlyMap<string, number> = new Map(), window = 0) =>
+  (state.bootstrap?.children ?? []).reduce((next, child) => birthSettling(next, child.id, now, seen.get(child.id), window) ? next : reconcileBirth(next, child.id, random), state);
