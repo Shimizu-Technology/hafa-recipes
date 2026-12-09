@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Text, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { allDayChanged, attendeesFrom, categoryChoices, categoryValue, chooseCategory, dayName, detailsLine, detailsSet, herCategories, quickEvent, quickEvents, reminderChoices, reminderValue, repeatName, selectedSuggestion, startingAt, usedEventNames } from "@/lib/events";
-import type { EditorDraft, EventRecurrence } from "@/lib/models";
+import type { BabyRecord, EditorDraft, EventRecurrence } from "@/lib/models";
 import { pendingRecords, withoutFollowedVisit } from "@/lib/outbox";
 import { recordDay, zonedInstant } from "@/lib/tracker";
 import { DateField } from "./date-field";
@@ -11,9 +11,22 @@ import { Disclosure } from "./disclosure";
 import { Button, Choice, Copy, Field, FilterChips, Icon, Notice, PressTarget, fonts, tap, typeScale, useColors } from "./ui";
 import { babiesFor, babyLabel, choiceFor, familySpaces, fittingChild, generationOf, spaceForNew } from "../lib/spaces";
 import { eventNoteWhere } from "../lib/writing-places";
+import { heldParents, readParents, visitMember, visitPeople } from "../lib/visits";
+import type { FamilyMember } from "../lib/family";
 
 const familyId = (bootstrap: NonNullable<ReturnType<typeof useBaby>["state"]["bootstrap"]>) => familySpaces(bootstrap)[0]?.id;
 const frequencies: EventRecurrence["frequency"][] = ["daily", "weekly", "monthly", "yearly"];
+/**
+ * The other parents a visit can be for, as held when the form first asks for a family's, and fixed from then on, so no
+ * chip comes in late above the fields (UI-07). Its read is for the next form; Add reads them as it opens, before Visit.
+ */
+function useParents(api: Parameters<typeof readParents>[0], owner: string, family: string | undefined) {
+  const held = useRef(new Map<string, FamilyMember[]>()).current, key = family && `${owner}:${family}`;
+  useEffect(() => { if (key) void readParents(api, key, family!).catch(() => {}); }, [key]);
+  if (!key) return [];
+  if (!held.has(key)) held.set(key, heldParents(key));
+  return held.get(key)!;
+}
 
 /** On the date's own row, the same height as it. A switch to VoiceOver, and a pill to the eye. */
 function AllDay({ on, onPress }: { on: boolean; onPress: () => void }) {
@@ -56,11 +69,29 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
       setAside.current = !shared && !keeps ? draft.child_id : null;
       setAsideVisit.current = follows ? null : followed;
       // Off its visit it stays a medical item, as the API keeps one whose visit goes.
-      change({ shared, child_id: keeps ? wanted : null, ...(followed && (follows !== !!data.from_visit) ? { data: follows ? { ...data, from_visit: followed } : withoutFollowedVisit({ data }).data } : {}) });
+      // A visit kept to herself is hers: one booked for the other parent comes back to her (the API asks that of her own space).
+      const mine = !shared && data.for_member && data.for_member !== b.owner ? { ...data, for_member: null } : data;
+      change({ shared, child_id: keeps ? wanted : null, ...(followed && (follows !== !!data.from_visit) ? { data: follows ? { ...mine, from_visit: followed } : withoutFollowedVisit({ data: mine }).data } : mine !== data ? { data: mine } : {}) });
     },
     // A private event can't be on a baby the family shares. Only said when there's one it could have been on.
     offFamilyBaby = !!choice && !choice.shared && children.some((child) => child.space_id !== bootstrap.personal_space_id);
   const pregnancy = pregnancyForVisit(draft, children, space);
+  // A visit for no baby is a parent's: hers, or, in a family she's a parent of, the other parent's by name (D0's
+  // `for_member`, which only a parent there may send). In her own space it's hers, with nothing to say.
+  const appointment = data.category === "appointment", row = b.records.find((one) => one.id === draft.id),
+    family = familySpaces(bootstrap).find((one) => one.id === space && one.role === "parent"),
+    whose = appointment && family && !draft.child_id ? visitMember({ child_id: null, data, created_by: draft.existing ? (row ?? draft as Pick<BabyRecord, "created_by">).created_by : undefined }, b.owner) : undefined,
+    members = useParents(b.api, b.owner, appointment ? family?.id : undefined),
+    others = family ? visitPeople(members, b.owner, whose, bootstrap.people) : [],
+    forWho = (value: string) => value.startsWith("member:") ? change({ child_id: null, data: { ...data, for_member: value.slice(7) } })
+      // Me is said out loud only over someone else; a visit she makes for herself is hers as its maker.
+      : !value ? change({ child_id: null, ...(whose && whose !== b.owner ? { data: { ...data, for_member: b.owner } } : {}) })
+      : change({ child_id: value, ...(data.for_member ? { data: { ...data, for_member: null } } : {}) });
+  // What an appointment held before the form stopped asking (D3b): shown, and editable, only while it has words or had
+  // them as she opened it, so emptying a box never takes it away under her. Builds 61 to 71 keep theirs and nothing is
+  // cleared. The visit page shows them read-only.
+  const kept = useRef({ results: !!data.results?.trim() || (!!data.result_status && data.result_status !== "unknown"), follow_up: !!data.follow_up?.trim(), note: !!draft.body.trim() }).current,
+    results = kept.results || !!data.results?.trim(), followUp = kept.follow_up || !!data.follow_up?.trim(), noted = !appointment || kept.note || !!draft.body.trim();
   const medical = !medicalVisit(data) || familySpaces(bootstrap).find((item) => item.id === (space ?? draft.space_id))?.role !== "caregiver";
   const [defaults, setDefaults] = useState<{ doctor: string | null; location: string | null } | null>(null);
   const defaultSpace = space ?? draft.space_id ?? bootstrap.personal_space_id;
@@ -85,9 +116,11 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
     {(one || record) && !!draft.child_id && children.some((child) => child.id === draft.child_id) &&
       <Copy kind="small" tone="muted">{`For ${babyLabel(children.find((child) => child.id === draft.child_id)!, bootstrap)}`}</Copy>}
     {/* Who it's for leads, since a visit for her and a baby's checkup are different pages. There from the first draw. */}
-    {!one && !record && children.length > 0 && <Copy kind="small">Who is it for?</Copy>}
-    {!one && !record && children.length > 0 && <FilterChips label="Who is it for?" value={fittingChild(bootstrap, draft, b.records.find((row) => row.id === draft.id)) ?? ""}
-      options={[{ label: data.category === "appointment" ? "Me" : choice && !choice.shared ? "Just me" : "Whole family", value: "" }, ...babies.map((child) => ({ label: babyLabel(child, b.state.bootstrap), value: child.id }))]} onChange={(id) => change({ child_id: id || null })} />}
+    {!one && !record && (children.length > 0 || others.length > 0) && <Copy kind="small">Who is it for?</Copy>}
+    {/* Then the other parent by name, held from the first draw, so no chip comes in late. */}
+    {!one && !record && (children.length > 0 || others.length > 0) && <FilterChips label="Who is it for?" value={fittingChild(bootstrap, draft, row) ?? (whose && whose !== b.owner ? `member:${whose}` : "")}
+      options={[{ label: appointment ? "Me" : choice && !choice.shared ? "Just me" : "Whole family", value: "" }, ...babies.map((child) => ({ label: babyLabel(child, b.state.bootstrap), value: child.id })),
+        ...others.map((one) => ({ label: one.name, value: `member:${one.id}` }))]} onChange={forWho} />}
     {medical && !!data.paste_origin && (!draft.existing || !b.records.find((row) => row.id === draft.id)?.created_by || b.records.find((row) => row.id === draft.id)?.created_by === b.owner) && <Button secondary title="Remove original pasted words" onPress={() => set({ paste_origin: null })} />}
     {medical && data.category === "appointment" && !one && <>
       {defaults && <Button secondary title="Use saved clinic and doctor" onPress={() => set(defaults)} />}
@@ -96,10 +129,10 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
       {!!estimatedAge(key, data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(key, data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date)}</Copy>}
       {pregnancyVisit(key, pregnancy?.birth_date) && <Field label="Clinic’s stated week (optional)" value={data.clinician_age ?? ""} maxLength={120} onChange={(clinician_age) => set({ clinician_age })} placeholder="Their words, for example 12w6d" />}
       <Field label="Doctor (optional)" value={data.doctor ?? ""} maxLength={240} onChange={(doctor) => set({ doctor })} />
-      <Field label="Results (optional)" multiline value={data.results ?? ""} maxLength={10000} onChange={(results) => set({ results })} placeholder="Keep the words you were given" />
-      <FilterChips label="Result status" value={data.result_status ?? "unknown"} options={[{ label: "Unknown", value: "unknown" }, { label: "Pending", value: "pending" }, { label: "Received", value: "received" }]} onChange={(result_status) => set({ result_status: result_status as "unknown" | "pending" | "received" })} />
-      <Field label="Follow up (optional)" multiline value={data.follow_up ?? ""} maxLength={2000} onChange={(follow_up) => set({ follow_up })} />
-      <Copy kind="small" tone="muted">Saving these words does not create a reminder.</Copy>
+      {results && <Field label="Results (optional)" multiline value={data.results ?? ""} maxLength={10000} onChange={(results) => set({ results })} placeholder="Keep the words you were given" />}
+      {results && <FilterChips label="Result status" value={data.result_status ?? "unknown"} options={[{ label: "Unknown", value: "unknown" }, { label: "Pending", value: "pending" }, { label: "Received", value: "received" }]} onChange={(result_status) => set({ result_status: result_status as "unknown" | "pending" | "received" })} />}
+      {followUp && <Field label="Follow up (optional)" multiline value={data.follow_up ?? ""} maxLength={2000} onChange={(follow_up) => set({ follow_up })} />}
+      {followUp && <Copy kind="small" tone="muted">Saving these words does not create a reminder.</Copy>}
     </>}
     {/* Book next carries over what the last visit had, and is still one tap from saving. */}
     <Disclosure title="More details" detail={[detailsLine(draft, remindersOn), place].filter(Boolean).join(" · ")} startOpen={(draft.existing || quick) && detailsSet(draft, remindersOn)}>
@@ -118,8 +151,8 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
       {!one && remindersOn && <Copy kind="small">Reminder</Copy>}
       {!one && remindersOn && <FilterChips label="Reminder" value={reminderValue(reminders)} options={reminderChoices(!!data.all_day, reminders)}
         onChange={(value) => { if (value !== "several") set({ reminder_minutes: value ? [Number(value)] : [] }); }} />}
-      {!one && medical && <Field label="Note (optional)" multiline value={draft.body} onChange={(body) => change({ body })} placeholder="Anything to remember about it" />}
-      {!one && <Copy kind="small" tone="muted">{eventNoteWhere(b.state, draft, b.records.find((row) => row.id === draft.id))}</Copy>}
+      {!one && medical && noted && <Field label="Note (optional)" multiline value={draft.body} onChange={(body) => change({ body })} placeholder="Anything to remember about it" />}
+      {!one && noted && <Copy kind="small" tone="muted">{eventNoteWhere(b.state, draft, row)}</Copy>}
       {!!choice && <Copy kind="small">Who can see this</Copy>}
       {!!choice && <FilterChips label="Who can see this" value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
         onChange={(value) => share(value === "shared")} />}

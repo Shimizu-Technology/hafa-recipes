@@ -95,7 +95,7 @@ export function firstsWhere(state: Pick<DeviceState, "bootstrap">, draft: Pick<E
 }
 
 /** What a route to `/edit` says, as far as choosing its draft goes. */
-export interface EditRoute { kind?: string; id?: string; draft?: string; from?: string; scope?: string; at?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; mode?: EntryMode }
+export interface EditRoute { kind?: string; id?: string; draft?: string; from?: string; scope?: string; at?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; mode?: EntryMode; category?: string }
 /** Where a route kept its new draft before D2. Those slots still hold what she left in them. */
 export const oldSlot = (route: EditRoute) =>
   "new:" + (route.concern ? `concern:${route.child ?? ""}` : route.moment ? (route.born ? "moment:born" : route.photo ? "moment:photos" : "moment") : route.photo ? "photo" : route.kind ?? "journal");
@@ -111,6 +111,8 @@ export function doorFor(route: EditRoute, drafts: Readonly<Record<string, unknow
   if (route.scope) return { slot: `event:${route.id}:${route.scope}:${route.at}` };
   if (route.id) return { slot: "record:" + route.id };
   if (route.mode) return { slot: modeSlot(route.mode, !!route.born), mode: route.mode };
+  // Add → Visit keeps its own draft, so a half-made calendar entry never opens as a visit.
+  if (route.kind === "event" && route.category === "appointment") return { slot: "new:visit" };
   const kind = route.kind ?? "journal", old = oldSlot(route),
     retired = kind === "milestone" || (kind === "journal" && !!(route.concern || route.moment || route.photo));
   if (!retired || drafts[old]) return { slot: old };

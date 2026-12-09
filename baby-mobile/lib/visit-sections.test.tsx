@@ -20,7 +20,7 @@ vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/use-visit", async () => ({ ...await vi.importActual<typeof import("./use-visit")>("./use-visit"), useVisitRecords: vi.fn() }));
 vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => ({ items: mock.upcoming }) }));
-const ui = vi.hoisted(() => ({ Button: "Button", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", tap: vi.fn(), useToast: () => mock.toast }));
+const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", FilterChips: "FilterChips", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", tap: vi.fn(), useToast: () => mock.toast }));
 vi.mock("./ui", () => ui);
 vi.mock("./record-row", () => ({ kindIcon: { question: "q", journal: "j" } }));
 vi.mock("../components/ui", () => ui);
@@ -28,6 +28,7 @@ vi.mock("../components/record-row", () => ({ kindIcon: { question: "q", journal:
 vi.mock("../components/visit-measurements", () => ({ VisitMeasurements: "VisitMeasurements" }));
 vi.mock("../components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("../components/visit-shots", () => ({ VisitShots: "VisitShots" }));
+vi.mock("../components/visit-numbers", () => ({ VisitNumbers: "VisitNumbers" }));
 vi.mock("../components/visit-actions", () => ({ VisitActions: "VisitActions" }));
 import { EventNotes, LinkQuestions, NextVisitQuestions, RecordVisit, useVisitDrafts, VisitLinks, VisitQuestions, VisitSaid, VisitSections } from "../components/visit-sections";
 import { useVisitRecords } from "@/lib/use-visit";
@@ -279,27 +280,39 @@ describe("which questions fit which visit", () => {
   const person = (id: string, child: string | null, data: BabyRecord["data"] = {}) => ({ ...record(id, "question", data), child_id: child });
   const children = [{ id: "noa", name: "Noa", revision: 1 }, { id: "kai", name: "Kai", revision: 1 }];
   const withChildren = (rows: BabyRecord[]) => { const b = setup(rows); b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children } }; return b; };
-  it("offers a child's appointment only that child's questions and general ones", async () => {
+  it("offers a baby's appointment only that baby's questions", async () => {
     withChildren([person("noas", "noa"), person("kais", "kai"), person("general", null)]);
     await mount(<Page visit={{ id: "visit", child_id: "noa" }} />);
     expect(row("noas")).toBeDefined();
-    expect(row("general")).toBeDefined();
+    expect(row("general")).toBeUndefined();
     expect(row("kais")).toBeUndefined();
   });
-  it("offers a family appointment every question and says whose each is", async () => {
-    withChildren([person("noas", "noa"), person("kais", "kai"), person("general", null), person("on-it", "kai", { event_id: "visit" })]);
+  it("offers a parent's visit only the questions that parent asked as Me, never the babies' or the other parent's", async () => {
+    const b = withChildren([person("noas", "noa"), person("mine", null), { ...person("leons", null), created_by: "leon" }, person("on-it", "kai", { event_id: "visit" })]);
+    b.owner = "kami";
     await mount(<Page visit={{ id: "visit", child_id: null }} />);
-    expect(row("noas").props.detail).toBe("For Noa · Tap to add to this visit");
-    expect(row("kais").props.detail).toBe("For Kai · Tap to add to this visit");
-    expect(row("general").props.detail).toBe("Tap to add to this visit");
+    expect(row("mine").props.detail).toBe("Tap to add to this visit");
+    expect(row("noas")).toBeUndefined();
+    expect(row("leons")).toBeUndefined();
+    // One already on it stays listed, whoever's it is.
     expect(row("on-it").props.detail).toBe("For Kai");
+  });
+  it("on Leon's phone, Kami's visit offers none of his questions, and his own visit takes them", async () => {
+    const b = withChildren([{ ...person("leons", null), created_by: "leon" }]);
+    b.owner = "leon";
+    await mount(<Page visit={{ id: "visit", child_id: null, data: { for_member: "kami" }, created_by: "leon" }} />);
+    expect(row("leons")).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    // Made before visits named whose they are: its maker's.
+    await mount(<Page visit={{ id: "visit", child_id: null, created_by: "leon" }} />);
+    expect(row("leons")).toBeDefined();
   });
   it("in Journal, links only what fits the next appointment", async () => {
     const b = withChildren([]);
     mock.upcoming = [{ ...appointment("v", new Date(Date.now() + 86_400_000).toISOString()), child_id: "noa" }];
     await mount(<LinkQuestions rows={[person("noas", "noa"), person("kais", "kai"), person("general", null)]} />);
-    await act(async () => { await row("Add these 2 questions to OB visit").props.onPress(); });
-    expect(b.state.outbox.map((m: any) => m.record.id)).toEqual(["noas", "general"]);
+    await act(async () => { await row("Add this question to OB visit").props.onPress(); });
+    expect(b.state.outbox.map((m: any) => m.record.id)).toEqual(["noas"]);
   });
   it("on a question, offers only a visit it fits", async () => {
     withChildren([]);
@@ -315,6 +328,26 @@ it("on a shot given at a visit that's gone, says it stays in Well visits & shots
   await mount(<RecordVisit record={record("s", "custom", { label: "Shot", event_id: "gone" })} />);
   await act(async () => { await Promise.resolve(); });
   expect(all("Copy").map((n) => n.props.children)).toContain("Appointment unavailable. This shot stays in Well visits & shots.");
+});
+
+it("on her numbers from a visit that's gone, says they stay in Tracker, by her own link to a family's visit too", async () => {
+  const gone = setup([]);
+  gone.api.record = vi.fn(async () => { throw Error("Item unavailable"); });
+  await mount(<RecordVisit record={record("w", "custom", { label: "My weight", own_event_id: "gone" })} />);
+  await act(async () => { await Promise.resolve(); });
+  expect(gone.api.record).toHaveBeenCalledWith("gone");
+  expect(all("Copy").map((n) => n.props.children)).toContain("Appointment unavailable. Your numbers stay in Tracker.");
+});
+it("shows an older visit's Results read-only under What they said, and nothing for one with none", async () => {
+  setup([record("visit", "event", { category: "appointment", results: "Iron is a little low", result_status: "received" })]);
+  await mount(<VisitSections visit={{ id: "visit", child_id: null }} />);
+  const words = () => all("Copy").map((n) => n.props.children);
+  expect(words()).toEqual(expect.arrayContaining(["What they said", "Results (received)", "Iron is a little low"]));
+  expect(all("Field").filter((n) => String(n.props.label).startsWith("Results"))).toHaveLength(0);
+  await act(async () => renderer!.unmount());
+  setup([record("visit", "event", { category: "appointment", results: " ", result_status: "unknown" })]);
+  await mount(<VisitSections visit={{ id: "visit", child_id: null }} />);
+  expect(words()).not.toContain("What they said");
 });
 
 describe("on an event that isn't an appointment any more", () => {

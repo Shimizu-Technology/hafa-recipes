@@ -27,9 +27,9 @@ type PanelProps = Omit<React.ComponentProps<typeof Panel>, "title" | "detail" | 
 /**
  * What a sheet tells the panel in it. `arrived` is false while it slides up, so no field takes focus (and raises the
  * keyboard) under a sheet that's still moving. `typed` hears whether there's anything she'd lose by closing it.
- * Anywhere else the panel has already arrived, and nothing asks.
+ * Anywhere else the panel has already arrived, and nothing asks. `link` goes on what's saved: a visit's, from her Numbers.
  */
-export const InSheet = createContext<{ arrived: boolean; typed?: (some: boolean) => void }>({ arrived: true });
+export const InSheet = createContext<{ arrived: boolean; typed?: (some: boolean) => void; link?: RecordData }>({ arrived: true });
 
 /** Focus on opening, or once the sheet is still, unless she's already tapped into a field by then. */
 function useOpeningFocus(wanted: boolean) {
@@ -156,7 +156,7 @@ export function TrackerPanel(props: TrackerPanelProps) {
 }
 
 function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
-  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, id = tracker.id,
+  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, id = tracker.id, { link } = useContext(InSheet),
     // What she logs about herself has no baby on it, and stays with her.
     childId = tracker.about === "her" ? null : child.id,
     // Only this kind, so another kind's logs can't push a dose out of reach, and it keeps looking while the panel is open.
@@ -171,7 +171,7 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
   function log(data: RecordData, title: string, label: string, body = "") {
     const time = flow.when();
     if (!time) return;
-    const record = { ...careWrite(tracker.kind, childId, data, time), title, body },
+    const record = { ...careWrite(tracker.kind, childId, { ...data, ...link }, time), title, body },
       reading = data as { value?: unknown; unit?: unknown },
       temperature = id === "temperature" && childId ? { childId, value: reading.value, unit: reading.unit } : undefined;
     return flow.save(baby ? `${label}, for ${baby}` : label, () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at, ...(body ? {} : { follow: "note" as const }), ...(temperature ? { temperature } : {}) });

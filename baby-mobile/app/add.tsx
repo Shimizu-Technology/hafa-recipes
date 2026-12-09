@@ -11,7 +11,8 @@ import { kindIcon } from "@/components/record-row";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { journalHome } from "../lib/use-open-journal";
-import { canAddBaby, canChangeBaby } from "../lib/spaces";
+import { canAddBaby, canChangeBaby, familySpaces } from "../lib/spaces";
+import { readParents } from "../lib/visits";
 import { profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { messageFor, type Child } from "@/lib/models";
 import { inAdd, keepItems, listedFor, otherStage, trackerById, trackerOn, trackerRoute, trackersFor, type Tracker } from "../lib/trackers";
@@ -89,7 +90,8 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
 }
 
 /**
- * What to keep: a Photo and a Note first (Batch D), then the rest, each after the tiles she knows so none of them moves.
+ * What to keep: a Photo and a Note first (Batch D), then the rest, each after the tiles she knows so none of them moves,
+ * and a Visit last (D3b).
  * A caregiver gets both too: a photo or a note is their own, and a first goes to the family with its baby.
  */
 function Keep({ child }: { child?: Child }) {
@@ -103,7 +105,10 @@ function Keep({ child }: { child?: Child }) {
       <LogTile icon="create-outline" label="Note" hint="A thought, a memory, or something you’re worried about"
         onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", mode: "note" } })} />
       {keepItems.map((item) => <LogTile key={item.kind} icon={kindIcon[item.kind]} label={item.label} hint={item.detail}
-        onPress={() => router.replace({ pathname: "/edit", params: { kind: item.kind } })} />)}</View>
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: item.kind } })} />)}
+      {/* Last, so no tile she knows moves: the calendar form as a doctor's visit, for her or a baby. */}
+      <LogTile icon="medkit-outline" label="Visit" hint="A doctor’s visit, for you or your baby"
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: "event", category: "appointment" } })} /></View>
     {/* Quiet, under the tiles: what she's already written is right beside them. */}
     <QuietRow title="Your journal" detail="Past entries and doctor questions" onPress={() => router.replace(journalHome())} />
   </View>;
@@ -113,6 +118,11 @@ export default function Add() {
   const b = useBaby(), now = useMinuteClock(), { open } = useLocalSearchParams<{ open?: string }>(),
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
     child = timingChild(b.state, today);
+  // Visit's "Who is it for?" names the other parent from its first draw, so they're read now, before it's tapped.
+  useEffect(() => {
+    const family = familySpaces(b.state.bootstrap).find((space) => space.role === "parent");
+    if (family) void readParents(b.api, `${b.owner}:${family.id}`, family.id).catch(() => {});
+  }, []);
   return (
     <Screen title="Add" close>
       {child ? <>

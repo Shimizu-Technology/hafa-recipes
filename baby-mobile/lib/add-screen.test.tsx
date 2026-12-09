@@ -5,6 +5,7 @@ import { emptyState, type BabyRecord, type Child, type DeviceState, type Mutatio
 import { pendingRecords } from "./outbox";
 import { keepItems, trackerById, trackersFor } from "./trackers";
 import { expectNothingAboveMoves } from "./expect-ui07";
+import { heldParents } from "./visits";
 
 const scope = vi.hoisted(() => ({ params: {} as Record<string, string>, account: null as any, toast: vi.fn(), replace: vi.fn(), push: vi.fn(), back: vi.fn(), care: [] as any[], fontScale: 1 }));
 vi.mock("react-native", () => ({
@@ -97,7 +98,7 @@ describe("Add", () => {
     setup([newborn]);
     await mount();
     expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones",
-      "Keep", "Photo", "Note", ...keepItems.map((item) => item.label),
+      "Keep", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit",
       "For Mia", "Medicine", "Temperature", "Shots",
       "For you", "Pumping", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "What shows"]);
   });
@@ -132,6 +133,18 @@ describe("Add", () => {
     expect(past.props.title).toBe("Your journal");
     await act(async () => past.props.onPress());
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/journal", params: { filter: "all", at: expect.any(String) } });
+  });
+  it("D3b: Visit, last in Keep, opens the event form as a doctor's visit, with the family's parents read as Add opens", async () => {
+    const b: any = setup([{ ...newborn, space_id: "fam" }]);
+    b.owner = "kami";
+    b.api = { familyMembers: vi.fn(async () => ({ items: [{ app_user_id: "leon", role: "parent", status: "active", access_version: 1, display_name: "Leon" }] })) };
+    b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
+    await mount();
+    expect(b.api.familyMembers).toHaveBeenCalledWith("fam");
+    expect(heldParents("kami:fam").map((one) => one.app_user_id)).toEqual(["leon"]);
+    expect(tile("Visit")!.props.accessibilityHint).toBe("A doctor’s visit, for you or your baby");
+    await press("Visit");
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "event", category: "appointment" } });
   });
   it("D2: retires Journal, Moment, Journal photo, Health concern, Note and Custom from Add, at every stage", async () => {
     const retired = ["Journal", "Moment", "Journal photo", "Something I’m worried about", "Custom"];
@@ -177,7 +190,7 @@ describe("Add", () => {
     setup([expected]);
     await mount();
     expect(shown()).toEqual(["Track", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine",
-      "Keep", "Photo", "Note", ...keepItems.map((item) => item.label), "What shows"]);
+      "Keep", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit", "What shows"]);
   });
   it("brings in a tracker from another stage only when it's on, and What shows still has it", async () => {
     setup([{ ...expected, details: { tracking: { expecting_diaper: true } } }]);
@@ -353,7 +366,7 @@ describe("Add", () => {
     expect(seen[0]).toBe("Set up your baby");
     expect(seen).not.toContain("Track");
     expect(seen).not.toContain("Breastfeed");
-    expect(shown().slice(1)).toEqual(["Keep", "Photo", "Note", ...keepItems.map((item) => item.label)]);
+    expect(shown().slice(1)).toEqual(["Keep", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit"]);
     await act(async () => rows()[0].props.onPress());
     expect(scope.replace).toHaveBeenCalledWith("/child");
   });

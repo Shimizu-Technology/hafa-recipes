@@ -335,6 +335,8 @@ export interface RecordData {
   follow_up?: string | null;
   /** A follow-up's visit, the one it came from (D0). Hidden from caregivers like the visit's other details. */
   from_visit?: string | null;
+  /** The parent a visit is for, when it's no baby's (D0): an application user id. Unset on older visits, which are their maker's. */
+  for_member?: string | null;
   /** Which of CDC's milestones this records. The title keeps the words she checked, even if CDC later rewords them. */
   milestone_id?: string;
   /** What a custom entry is, such as "Shot". */

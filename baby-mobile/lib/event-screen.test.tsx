@@ -25,7 +25,7 @@ vi.mock("@/components/collection-sources", () => ({ CollectionSources: "Collecti
 vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening" }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/event-row", () => ({ CategoryTile: "CategoryTile", openEvent: vi.fn() }));
-vi.mock("@/components/visit-sections", () => ({ VisitSections: "VisitSections", VisitLinks: "VisitLinks", EventNotes: "EventNotes" }));
+vi.mock("@/components/visit-sections", () => ({ VisitSections: "VisitSections", VisitLinks: "VisitLinks", EventNotes: "EventNotes", QuestionVisit: "QuestionVisit" }));
 vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => mock.upcoming }));
 vi.mock("@/lib/visits", () => import("./visits"));
@@ -40,6 +40,7 @@ import EventDetail from "../app/event/[id]";
 import { EventFields } from "../components/event-fields";
 import Edit from "../app/edit";
 import { expectNothingAboveMoves } from "./expect-ui07";
+import { readParents } from "./visits";
 
 const guam = "Pacific/Guam";
 let renderer: ReactTestRenderer | undefined;
@@ -293,6 +294,16 @@ it("says a visit for no baby is a parent's own, not the whole family's", async (
   setup([{ ...visit(), child_id: null, created_by: null }]);
   await mount(EventDetail);
   expect(copy()).toContain("For a parent");
+  // One booked for a parent by name says whose, on either phone (D3b).
+  await act(async () => renderer!.unmount());
+  const b = setup([{ ...visit({ for_member: "kami" }), child_id: null, created_by: "o" }]);
+  b.state.bootstrap.people = { kami: "Kami" };
+  await mount(EventDetail);
+  expect(copy()).toContain("For Kami");
+  await act(async () => renderer!.unmount());
+  setup([{ ...visit({ for_member: "o" }), child_id: null, created_by: "partner" }]);
+  await mount(EventDetail);
+  expect(copy()).toContain("For you");
 });
 it("tells her what stays when she deletes an appointment", async () => {
   setup([visit()]);
@@ -1190,5 +1201,109 @@ describe("Next steps on a visit (D3a)", () => {
     expect(renderer!.root.findAll((n) => n.props.title === "Add a follow-up" || n.props.title === "Book next")).toHaveLength(0);
     await menu("Make a follow-up calendar item");
     expect((Object.values(b.state.drafts)[0] as EditorDraft).data.from_visit).toBeUndefined();
+  });
+});
+
+describe("Me visits (D3b)", () => {
+  const more = () => renderer!.root.findAll((n) => String(n.props.accessibilityLabel).startsWith("More details"))[0];
+  const forWho = () => found("FilterChips", (p) => p.label === "Who is it for?");
+  const fields = () => renderer!.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label);
+  const family = (b: any) => {
+    b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "me", people: { o: "Kami", leon: "Leon" },
+      spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }],
+      children: [{ id: "baby", name: "Noa", revision: 1, space_id: "fam", generation: 1, birth_date: "2026-11-01" }] };
+  };
+  const members = (...ids: string[]) => ({ items: ids.map((id) => ({ app_user_id: id, role: "parent" as const, status: "active" as const, access_version: 1, display_name: "" })) });
+  it("Add → Visit opens the form as a doctor's visit, for Me, the other parent by name or each baby, with every chip there from the first draw (UI-07)", async () => {
+    const b = setup([]);
+    family(b);
+    // Add read the family as it opened.
+    await readParents({ familyMembers: async () => members("o", "leon") }, "o:fam", "fam");
+    let read!: (value: ReturnType<typeof members>) => void;
+    b.api.familyMembers = vi.fn(() => new Promise((resolve) => { read = resolve; }));
+    mock.params = { kind: "event", category: "appointment" };
+    await mount(Edit);
+    expect(mock.title).toBe("Book a visit");
+    expect(found("Field", (p) => p.label === "Name").props.value).toBe("Doctor’s appointment");
+    expect(forWho().props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa", "Leon"]);
+    // A newer read is for the next form: nothing joins this row, or anything above the fields, late.
+    await expectNothingAboveMoves(renderer!, (root) => root.findAll((n) => String(n.type) === "Field" && n.props.label === "Doctor (optional)")[0], () => read(members("o", "leon", "lani")));
+    expect(forWho().props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa", "Leon"]);
+    await act(async () => forWho().props.onChange("member:leon"));
+    expect(forWho().props.value).toBe("member:leon");
+    await press("Button", "Save event");
+    expect(b.state.outbox[0]).toMatchObject({ space_id: "fam", record: { child_id: null, data: { category: "appointment", for_member: "leon" } } });
+  });
+  it("names whose an existing visit is from the bootstrap, and Me takes it back to her", async () => {
+    const b = setup([{ ...visit({ for_member: "leon" }), space_id: "fam", created_by: "o" }]);
+    family(b);
+    await readParents({ familyMembers: async () => members("o", "leon") }, "o:fam", "fam");
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    expect(forWho().props.value).toBe("member:leon");
+    expect(forWho().props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa", "Leon"]);
+    await act(async () => forWho().props.onChange(""));
+    await press("Button", "Save changes");
+    expect(b.state.outbox[0].record.data.for_member).toBe("o");
+  });
+  it("never says whose a visit is for a caregiver, whom the API refuses it", async () => {
+    const b = setup([{ ...visit(), space_id: "fam", created_by: "kami" }]);
+    family(b);
+    b.state.bootstrap.spaces[1].role = "caregiver";
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    expect(forWho().props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa"]);
+    await act(async () => forWho().props.onChange(""));
+    await press("Button", "Save changes");
+    expect(b.state.outbox[0].record.data).not.toHaveProperty("for_member");
+  });
+  it("no longer asks for Results, Follow up or a Note on a visit", async () => {
+    setup([]);
+    mock.params = { kind: "event", category: "appointment" };
+    await mount(Edit);
+    await act(async () => more().props.onPress());
+    expect(fields()).not.toContain("Results (optional)");
+    expect(fields()).not.toContain("Follow up (optional)");
+    expect(fields()).not.toContain("Note (optional)");
+    expect(renderer!.root.findAll((n) => n.props.label === "Result status")).toHaveLength(0);
+  });
+  it("keeps an older visit's words editable while it has them, never takes the box away as it's emptied, and clears nothing", async () => {
+    const b = setup([{ ...visit({ results: "Iron is a little low", result_status: "received", follow_up: "" }), body: "Bring the card" }]);
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    if (!more().props.accessibilityState.expanded) await act(async () => more().props.onPress());
+    expect(fields()).toEqual(expect.arrayContaining(["Results (optional)", "Note (optional)"]));
+    expect(fields()).not.toContain("Follow up (optional)");
+    await act(async () => found("Field", (p) => p.label === "Results (optional)").props.onChange(""));
+    expect(fields()).toContain("Results (optional)");
+    await press("Button", "Save changes");
+    expect(b.state.outbox[0].record).toMatchObject({ body: "Bring the card", data: { results: "", result_status: "received", follow_up: "" } });
+  });
+  it("moves an older visit's Results, Follow up and Note out of the hero card: the Note under it, Follow up in Next steps", async () => {
+    setup([{ ...visit({ results: "Iron is a little low", result_status: "received", follow_up: "Recheck iron in 6 weeks" }), body: "Bring the card" }]);
+    mock.params = { id: "class" };
+    await mount(EventDetail);
+    const hero = renderer!.root.findAll((n) => String(n.type) === "Card")[0], heroWords = JSON.stringify(hero.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children));
+    for (const legacy of ["Iron is a little low", "Recheck iron", "Bring the card"]) expect(heroWords).not.toContain(legacy);
+    const order = renderer!.root.findAll((n) => ["Copy", "VisitSections", "Button"].includes(String(n.type))).map((n) => n.props.title ?? (String(n.type) === "Copy" ? [n.props.children].flat().join("") : String(n.type)));
+    const at = (item: string) => order.indexOf(item);
+    expect(at("Bring the card")).toBeGreaterThan(-1);
+    expect(at("Bring the card")).toBeLessThan(at("VisitSections"));
+    // Results are the visit's own section's, under What they said.
+    expect(found("VisitSections", () => true).props.visit.data).toMatchObject({ results: "Iron is a little low", result_status: "received" });
+    expect(at("Recheck iron in 6 weeks")).toBeGreaterThan(at("Next steps"));
+    expect(at("Recheck iron in 6 weeks")).toBeLessThan(at("Book next"));
+  });
+  it("lists the follow-ups made from the visit under Next steps, soonest first, each opening, under Add a follow-up", async () => {
+    const reminder = (id: string, at: string, from = "class") => ({ ...event({ recurrence: null, category: "reminder", all_day: true, from_visit: from }, id), title: `Follow up ${id}`, occurred_at: at });
+    setup([visit(), reminder("later", "2026-12-20T14:00:00.000Z"), reminder("sooner", "2026-11-20T14:00:00.000Z"), reminder("else", "2026-11-21T14:00:00.000Z", "other")]);
+    mock.params = { id: "class" };
+    await mount(EventDetail);
+    const rows = renderer!.root.findAll((n) => String(n.type) === "Row" && String(n.props.title).startsWith("Follow up"));
+    expect(rows.map((n) => n.props.title)).toEqual(["Follow up sooner", "Follow up later"]);
+    const order = renderer!.root.findAll((n) => ["Row", "Button"].includes(String(n.type))).map((n) => n.props.title);
+    expect(order.indexOf("Follow up sooner")).toBeGreaterThan(order.indexOf("Add a follow-up"));
+    await act(async () => rows[0].props.onPress());
+    expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/event/[id]", params: { id: "sooner" } });
   });
 });

@@ -25,12 +25,13 @@ export const openVisitSheet = (part: Exclude<VisitPart, "paper">, visit: Visit, 
  * The visit's buttons in the order things happen at one, as a fixed grid: two across, or one under another at large
  * text. Which ones show depends on whom the visit is for, never on what's saved, so a save never moves them; what's
  * saved is listed below. A baby's checkup still to come says when Numbers and Shots open, in their row's place and at its height.
- * Photo of a paper opens the camera; without a photo from it, photos and files are offered. A caregiver gets none.
+ * Her own visit has her Numbers, on her phone only. Photo of a paper opens the camera; without a photo from it, photos
+ * and files are offered. A caregiver gets none.
  */
 export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRecord; at?: string }) {
   const b = useBaby(), { fontScale } = useWindowDimensions(), [sheet, setSheet] = useState(false), papers = useVisitPapers(event),
     timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), timeZone)),
-    when = visit.occurred_at ?? at, { ahead, parts } = visitParts(b.state.bootstrap?.children ?? [], visit, when ? visitDayOf(when, visit.data, timeZone) : today, today),
+    when = visit.occurred_at ?? at, { ahead, parts } = visitParts(b.state.bootstrap?.children ?? [], visit, when ? visitDayOf(when, visit.data, timeZone) : today, today, b.owner),
     stacked = fontScale >= 1.5;
   if (papers.caregiver) return null;
   const row = (pair: VisitPart[]) => <View style={{ flexDirection: stacked ? "column" : "row", gap: 10 }}>
