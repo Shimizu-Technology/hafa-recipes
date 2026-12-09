@@ -94,6 +94,13 @@ it("keeps a fixed room from the first draw, so nothing under it moves as the pho
   expect(slot()).toBe(room);
   expect(shown()).toEqual(["moment-file", "milestone-file"]);
 });
+it("captions a card with its entry's title, or its day when it has none", async () => {
+  const { captionFor } = await import("./today-photos");
+  expect(captionFor({ kind: "journal", title: "Week 39 walk", occurred_at: "2026-12-09T00:00:00Z" }, "Pacific/Guam")).toBe("Week 39 walk");
+  // An untitled journal entry stores "Journal entry", which says nothing on a photo.
+  expect(captionFor({ kind: "journal", title: "Journal entry", occurred_at: "2026-12-09T00:00:00Z" }, "Pacific/Guam")).toBe("December 9, 2026");
+  expect(captionFor({ kind: "milestone", title: " ", occurred_at: "2026-12-09T00:00:00Z" }, "Pacific/Guam")).toBe("December 9, 2026");
+});
 it("is a whole square photo in a frame, smaller at the largest text, and always the same room", () => {
   expect(photoSide(1)).toBe(156);
   expect(photoSide(2)).toBe(116);
