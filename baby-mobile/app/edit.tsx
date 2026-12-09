@@ -686,10 +686,12 @@ export default function Edit() {
       }
       if (entryMode && mutation.type === "save") {
         // A Photo or a Note goes back where she started. A Photo's pictures go on Today once uploaded, unless she said not.
-        const undo = undoSaved(b, mutation.record);
+        // Its Undo stays (the album shows a photo only once it's uploaded), with Open album beside it (Leon, Dec 10).
+        const undo = undoSaved(b, mutation.record), album = entryMode === "photo" && mutation.record.child_id;
         toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "on" ? (b.online ? "Saved · on Today" : "Saved · on Today once it’s synced") : "Saved",
           entryMode === "note" ? { label: "See in Journal", onPress: () => openJournal("journal") }
-          : { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } });
+          : { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } },
+          ...album ? [{ label: "Open album", onPress: () => router.push({ pathname: "/photos", params: { child: album } }) }] : []);
         void b.sync();
         router.back();
         return;

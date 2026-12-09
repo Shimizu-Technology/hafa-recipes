@@ -128,10 +128,34 @@ describe("Add", () => {
     // A Note starts About where Note says (the baby once born), so a draft about herself isn't moved to the baby.
     await press("Note");
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", mode: "note" } });
-    const past = renderer!.root.findByType("QuietRow" as React.ElementType);
-    expect(past.props.title).toBe("Your journal");
+    const past = renderer!.root.findAllByType("QuietRow" as React.ElementType).find((n) => n.props.title === "Your journal")!;
+    expect(past).toBeDefined();
     await act(async () => past.props.onPress());
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/journal", params: { filter: "all", at: expect.any(String) } });
+  });
+  it("has a quiet See all photos under Keep's tiles that opens this baby's album, and moves no tile (Leon, Dec 10)", async () => {
+    const b = setup([{ ...newborn, space_id: "fam" }]);
+    const spaces = (role: string) => ({ ...b.state.bootstrap!, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role, generation: 1 }] }) as DeviceState["bootstrap"];
+    b.state.bootstrap = spaces("parent");
+    await mount();
+    const link = () => renderer!.root.findAllByType("QuietRow" as React.ElementType).find((n) => n.props.title === "See all photos");
+    // Drawn after every tile in Keep's row, so nothing above a tile is new.
+    const keep = ["Photo", "Note", ...keepItems.map((item) => item.label), "Visit"], drawn = renderer!.root.findAll((n) => ["Pressable", "QuietRow"].includes(String(n.type))),
+      at = drawn.findIndex((n) => n.props.title === "See all photos");
+    for (const label of keep) expect(drawn.indexOf(tile(label)!), label).toBeLessThan(at);
+    // Anyone who can open the album has it, so a role that changes underneath neither adds nor takes it away.
+    for (const label of keep) await expectNothingAboveMoves(renderer!, () => tile(label), async () => {
+      b.state = { ...b.state, bootstrap: spaces(b.state.bootstrap!.spaces!.find((space) => space.id === "fam")!.role === "parent" ? "caregiver" : "parent") };
+      await act(async () => renderer!.update(<Add />));
+    });
+    expect(link()).toBeDefined();
+    await expectNothingAboveMoves(renderer!, () => tile("Photo"), async () => { link()!.props.onPress(); });
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: "baby" } });
+  });
+  it("leaves See all photos out with no baby yet, since there's no album to open", async () => {
+    setup([]);
+    await mount();
+    expect(renderer!.root.findAllByType("QuietRow" as React.ElementType).map((n) => n.props.title)).toEqual(["Your journal"]);
   });
   it("D3b: Visit, last in Keep, opens the event form as a doctor's visit, with the family's parents read as Add opens", async () => {
     const b: any = setup([{ ...newborn, space_id: "fam" }]);

@@ -1123,8 +1123,11 @@ export interface ToastAction {
   /** It takes back a change held on this phone, so it goes when leaving the app sends that change (`onHeldReleased`). */
   held?: boolean;
 }
-/** Shows a toast, and returns what takes that one away early, say once its Undo has nothing left to undo. */
-type ShowToast = (value: string, action?: ToastAction) => () => void;
+/**
+ * Shows a toast, and returns what takes that one away early, say once its Undo has nothing left to undo. A `second`
+ * action (Open album beside Undo) puts both buttons on their own row under the words, so neither crowds them.
+ */
+type ShowToast = (value: string, action?: ToastAction, second?: ToastAction) => () => void;
 const ToastContext = createContext<ShowToast>(() => () => undefined);
 export function useToast() {
   return useContext(ToastContext);
@@ -1136,28 +1139,39 @@ export function ToastProvider({ children }: PropsWithChildren) {
   const footer = useDockedFooterHeight(), low = useLowOverlay();
   // Above the tab bar in tabs (Undo after a quick log) and any docked footer such as the Ask composer.
   const bottom = overlayBottom({ inTabs, tabInset, windowInset: insets.bottom, clearance: low ? OVERLAY_GAP : 88, footer });
-  const [toast, setToast] = useState<{ message: string; action?: ToastAction; key: number } | null>(null),
+  const [toast, setToast] = useState<{ message: string; actions: ToastAction[]; key: number } | null>(null),
     c = useColors(),
     enter = useRef(new Animated.Value(0)).current,
     [still, setStill] = useState(false),
-    [spent, setSpent] = useState<number | null>(null),
+    // Each action that can't work any more, as `key:index`: the other one on the same toast stays.
+    [spent, setSpent] = useState<string[]>([]),
     shown = useRef(0),
     appeared = useRef(0),
-    show = useRef<ShowToast>((message, action) => {
+    // The toast showing now, known at once: two taps in one turn (a double tap, or two fingers on Undo and Open album)
+    // see the first one's effect here before React draws again, so only one action runs.
+    open = useRef<number | null>(null),
+    /** Takes toast `key` away, if it's still the one showing; a toast shown since stays. */
+    close = (key: number) => {
+      if (open.current === key) open.current = null;
+      setToast((current) => (current?.key === key ? null : current));
+    },
+    show = useRef<ShowToast>((message, action, second) => {
       const key = ++shown.current;
       appeared.current = Date.now();
-      setToast(message ? { message, action, key } : null);
-      return () => setToast((current) => (current?.key === key ? null : current));
+      open.current = message ? key : null;
+      setToast(message ? { message, actions: [action, second].filter((one): one is ToastAction => !!one), key } : null);
+      return () => close(key);
     }),
-    action = toast?.action && spent !== toast.key && !(toast.action.until && toast.action.until <= Date.now()) ? toast.action : undefined;
+    spend = (key: number, at: number) => setSpent((now) => [...now.filter((one) => one.startsWith(`${key}:`)), `${key}:${at}`]),
+    live = (toast?.actions ?? []).map((one, at) => !spent.includes(`${toast!.key}:${at}`) && !(one.until && one.until <= Date.now()) ? one : undefined),
+    two = (toast?.actions.length ?? 0) > 1;
   const showing = useRef(toast);
   showing.current = toast;
-  useEffect(() => onHeldReleased(() => { if (showing.current?.action?.held) setSpent(showing.current.key); }), []);
+  useEffect(() => onHeldReleased(() => { showing.current?.actions.forEach((one, at) => { if (one.held) spend(showing.current!.key, at); }); }), []);
   useEffect(() => {
-    const until = toast?.action?.until;
-    if (!toast || !until) return;
-    const timer = setTimeout(() => setSpent(toast.key), Math.max(0, until - Date.now()));
-    return () => clearTimeout(timer);
+    if (!toast) return;
+    const timers = toast.actions.flatMap((one, at) => one.until ? [setTimeout(() => spend(toast.key, at), Math.max(0, one.until - Date.now()))] : []);
+    return () => timers.forEach(clearTimeout);
   }, [toast]);
   useEffect(() => {
     if (!toast) return;
@@ -1170,15 +1184,15 @@ export function ToastProvider({ children }: PropsWithChildren) {
       ([reduce, reader]) => {
         if (!active) return;
         setStill(reduce);
-        if (reader) AccessibilityInfo.announceForAccessibility(toast.action ? `${toast.message}. ${toast.action.label} available.` : toast.message);
+        if (reader) AccessibilityInfo.announceForAccessibility(toast.actions.length ? `${toast.message}. ${toast.actions.map((one) => one.label).join(" or ")} available.` : toast.message);
         Animated.timing(enter, { toValue: 1, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
         timer = setTimeout(
           () =>
             Animated.timing(enter, { toValue: 0, duration: 150, easing: easeOut, useNativeDriver: true }).start(
-              () => setToast((current) => (current?.key === toast.key ? null : current))
+              () => close(toast.key)
             ),
           // Leave time to reach Undo; plain confirmations clear sooner.
-          toast.action ? (reader ? 20000 : 8000) : 4500
+          toast.actions.length ? (reader ? 20000 : 8000) : 4500
         );
       }
     );
@@ -1187,6 +1201,14 @@ export function ToastProvider({ children }: PropsWithChildren) {
       if (timer) clearTimeout(timer);
     };
   }, [toast]);
+  function press(at: number) {
+    const action = live[at];
+    if (!toast || !action || open.current !== toast.key || Date.now() - appeared.current < undoSettle) return;
+    // A tap already on its way when the time came.
+    if (action.until && action.until <= Date.now()) return spend(toast.key, at);
+    close(toast.key);
+    void action.onPress();
+  }
   return (
     <ToastContext.Provider value={show.current}>
       {children}
@@ -1204,9 +1226,9 @@ export function ToastProvider({ children }: PropsWithChildren) {
             paddingLeft: 17,
             paddingRight: 8,
             borderRadius: radii.toast,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
+            flexDirection: two ? "column" : "row",
+            alignItems: two ? "stretch" : "center",
+            gap: two ? 0 : 8,
             minHeight: 56,
             opacity: enter,
             transform: still ? [] : [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }],
@@ -1217,41 +1239,37 @@ export function ToastProvider({ children }: PropsWithChildren) {
             elevation: 6,
           }}
         >
-          <PressTarget style={{ flex: 1, paddingVertical: 9 }} onPress={() => setToast(null)}>
+          <PressTarget style={two ? { paddingVertical: 9, paddingRight: 9 } : { flex: 1, paddingVertical: 9 }} onPress={() => close(toast.key)}>
             <Text key={fontScale} maxFontSizeMultiplier={2} style={{ color: c.background, fontFamily: fonts.regular, fontSize: 15, lineHeight: 20 }}>
               {toast.message}
             </Text>
           </PressTarget>
-          {action && (
-            <PressTarget
-              accessibilityRole="button"
-              accessibilityLabel={action.label}
-              onPress={() => {
-                if (Date.now() - appeared.current < undoSettle) return;
-                // A tap already on its way when the time came.
-                if (action.until && action.until <= Date.now()) return setSpent(toast.key);
-                setToast(null);
-                void action.onPress();
-              }}
-              style={({ pressed: on }) => ({
-                minHeight: 44,
-                minWidth: 64,
-                paddingHorizontal: 14,
-                borderRadius: 14,
-                alignItems: "center",
-                justifyContent: "center",
-                opacity: on ? 0.6 : 1,
-              })}
-            >
-              <Text key={fontScale} maxFontSizeMultiplier={2} style={{ color: c.background, fontFamily: fonts.bold, fontSize: 15, lineHeight: 20 }}>
-                {action.label}
-              </Text>
-            </PressTarget>
-          )}
+          {/* Two actions get their own row, end-aligned. One that stops working keeps its room there, so the other stays put. */}
+          {two ? <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 4 }}>
+            {toast.actions.map((one, at) => <ToastButton key={at} action={live[at]} placeholder={one} onPress={() => press(at)} />)}
+          </View> : live[0] && <ToastButton action={live[0]} onPress={() => press(0)} />}
         </Animated.View>
       )}
     </ToastContext.Provider>
   );
+}
+/** A toast's action. With no `action` it's an empty, hidden slot as wide as `placeholder`'s, for one gone from a row of two. */
+function ToastButton({ action, placeholder, onPress }: { action?: ToastAction; placeholder?: ToastAction; onPress: () => void }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(),
+    box = { minHeight: 44, minWidth: 64, paddingHorizontal: 14, borderRadius: 14, alignItems: "center", justifyContent: "center" } as const,
+    words = (label: string) => <Text key={fontScale} maxFontSizeMultiplier={2} style={{ color: c.background, fontFamily: fonts.bold, fontSize: 15, lineHeight: 20 }}>
+      {label}
+    </Text>;
+  if (!action) return <View testID="toast-slot" pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+    style={{ ...box, opacity: 0 }}>{words(placeholder!.label)}</View>;
+  return <PressTarget
+    accessibilityRole="button"
+    accessibilityLabel={action.label}
+    onPress={onPress}
+    style={({ pressed: on }) => ({ ...box, opacity: on ? 0.6 : 1 })}
+  >
+    {words(action.label)}
+  </PressTarget>;
 }
 export function Loading({ label = "Opening your private space…" }: { label?: string }) {
   const c = useColors();

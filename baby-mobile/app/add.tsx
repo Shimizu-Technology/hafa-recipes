@@ -109,6 +109,8 @@ function Keep({ child }: { child?: Child }) {
       {/* Last, so no tile she knows moves: the calendar form as a doctor's visit, for her or a baby. */}
       <LogTile icon="medkit-outline" label="Visit" hint="A doctor’s visit, for you or your baby"
         onPress={() => router.replace({ pathname: "/edit", params: { kind: "event", category: "appointment" } })} /></View>
+    {/* Quiet, under the tiles, so none of them moves: every photo she's kept, in one album. */}
+    {child && <QuietRow title="See all photos" onPress={() => router.replace({ pathname: "/photos", params: { child: child.id } })} />}
     {/* Quiet, under the tiles: what she's already written is right beside them. */}
     <QuietRow title="Your journal" detail="Past entries and doctor questions" onPress={() => router.replace(journalHome())} />
   </View>;

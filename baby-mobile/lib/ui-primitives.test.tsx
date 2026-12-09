@@ -1,6 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
   back: vi.fn(), replace: vi.fn(), canGoBack: false,
   options: [] as any[],
@@ -856,5 +856,101 @@ it("takes away an Undo for a held change once leaving the app has sent it, and l
   await act(async () => { heldReleased(); });
   expect(offered()).toHaveLength(0);
   vi.useRealTimers();
+});
+describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () => {
+  let show: ReturnType<typeof useToast>;
+  const Host = () => { show = useToast(); return null; };
+  const box = () => renderer!.root.findByType("AnimatedView" as React.ElementType);
+  const pressables = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
+  const button = (label: string) => pressables().find(n => n.props.accessibilityLabel === label);
+  /** The message's own tap target: the first pressable in the toast. */
+  const message = () => box().findAllByType("AnimatedPressable" as React.ElementType)[0];
+  /** What sits in the actions row, in order: a label, or "slot" for one that's gone. */
+  const labelOf = (child: ReactTestInstance | string) => typeof child === "string" ? child
+    : child.findAll(n => n.props.testID === "toast-slot").length ? "slot" : child.findAllByType("AnimatedPressable" as React.ElementType)[0]?.props.accessibilityLabel;
+  const row = () => box().findAll(n => String(n.type) === "View" && n.props.style?.justifyContent === "flex-end")[0]?.children.map(labelOf);
+  async function open(...actions: Parameters<ReturnType<typeof useToast>>) {
+    await mount(<ToastProvider><Host /></ToastProvider>);
+    await act(async () => { show(...actions); await Promise.resolve(); await Promise.resolve(); });
+  }
+  afterEach(() => { mock.fontScale = 1; vi.useRealTimers(); });
+
+  it("keeps a one-action toast exactly as it was: one row, the words filling it, the action beside them", async () => {
+    await open("Saved", { label: "Undo", onPress() {} });
+    expect(box().props.style).toMatchObject({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 56, paddingLeft: 17, paddingRight: 8 });
+    expect(message().props.style[0]).toEqual({ flex: 1, paddingVertical: 9 });
+    // The action is the toast's own child, with no row around it.
+    expect(box().children.map(labelOf)).toEqual([undefined, "Undo"]);
+    expect(button("Undo")!.props.style[0]).toEqual({ minHeight: 44, minWidth: 64, paddingHorizontal: 14, borderRadius: 14, alignItems: "center", justifyContent: "center", opacity: 1 });
+    expect(row()).toBeUndefined();
+  });
+  it("puts two actions on their own row under the words, so at 2x text on a small phone the words keep the width", async () => {
+    mock.fontScale = 2;
+    await open("Saved · on Today once it’s synced", { label: "Undo", onPress() {} }, { label: "Open album", onPress() {} });
+    expect(box().props.style).toMatchObject({ flexDirection: "column", alignItems: "stretch" });
+    expect(message().props.style[0]).not.toHaveProperty("flex");
+    expect(row()).toEqual(["Undo", "Open album"]);
+  });
+  it("runs each action on its own tap, after the same settle as Undo", async () => {
+    vi.useFakeTimers();
+    const undo = vi.fn(), album = vi.fn();
+    await open("Saved", { label: "Undo", onPress: undo }, { label: "Open album", onPress: album });
+    await act(async () => { button("Open album")!.props.onPress(); });
+    expect(album).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(350); });
+    await act(async () => { button("Open album")!.props.onPress(); });
+    expect(album).toHaveBeenCalledOnce();
+    expect(undo).not.toHaveBeenCalled();
+    expect(renderer!.root.findAllByType("AnimatedView" as React.ElementType)).toHaveLength(0);
+    await act(async () => { show("Saved", { label: "Undo", onPress: undo }, { label: "Open album", onPress: album }); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { vi.advanceTimersByTime(350); });
+    await act(async () => { button("Undo")!.props.onPress(); });
+    expect(undo).toHaveBeenCalledOnce();
+    expect(album).toHaveBeenCalledOnce();
+  });
+  it("runs one action for a double tap or two fingers in the same turn, and keeps the toast that action shows (Neon, #1046)", async () => {
+    vi.useFakeTimers();
+    // As the real Undo does: it waits on its write before it says so.
+    const album = vi.fn(), undo = vi.fn(async () => { await Promise.resolve(); show("Undone."); });
+    await open("Saved", { label: "Undo", onPress: undo }, { label: "Open album", onPress: album });
+    await act(async () => { vi.advanceTimersByTime(350); });
+    // All three land before React draws again, each holding this toast's own handlers.
+    const [first, again, other] = [button("Undo")!, button("Undo")!, button("Open album")!];
+    await act(async () => { first.props.onPress(); again.props.onPress(); other.props.onPress(); });
+    expect(undo).toHaveBeenCalledOnce();
+    expect(album).not.toHaveBeenCalled();
+    expect(renderer!.root.findAllByType("Text" as React.ElementType).map(n => n.props.children)).toContain("Undone.");
+  });
+  it("runs nothing for a tap that lands after the toast was taken away (Neon, #1046)", async () => {
+    vi.useFakeTimers();
+    const undo = vi.fn();
+    await mount(<ToastProvider><Host /></ToastProvider>);
+    let dismiss!: () => void;
+    await act(async () => { dismiss = show("Diaper deleted.", { label: "Undo", onPress: undo }); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { vi.advanceTimersByTime(350); });
+    const late = button("Undo")!;
+    await act(async () => { dismiss(); late.props.onPress(); });
+    expect(undo).not.toHaveBeenCalled();
+    // A message tap that closes it is the same: Undo's tap in that turn does nothing.
+    await act(async () => { show("Diaper deleted.", { label: "Undo", onPress: undo }); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { vi.advanceTimersByTime(350); });
+    const [words, tap] = [message(), button("Undo")!];
+    await act(async () => { words.props.onPress(); tap.props.onPress(); });
+    expect(undo).not.toHaveBeenCalled();
+  });
+  it("takes Undo away at its expiry or when leaving sends the held change, leaving Open album where it was", async () => {
+    vi.useFakeTimers();
+    await open("Saved", { label: "Undo", onPress: vi.fn(), until: Date.now() + 3000 }, { label: "Open album", onPress: vi.fn() });
+    await act(async () => { vi.advanceTimersByTime(3100); });
+    expect(button("Undo")).toBeUndefined();
+    expect(row()).toEqual(["slot", "Open album"]);
+    await act(async () => { show("Saved", { label: "Undo", held: true, onPress: vi.fn() }, { label: "Open album", onPress: vi.fn() }); await Promise.resolve(); });
+    expect(row()).toEqual(["Undo", "Open album"]);
+    await act(async () => { heldReleased(); });
+    expect(row()).toEqual(["slot", "Open album"]);
+    // The empty slot is hidden from sight and from VoiceOver.
+    const slot = box().findAll(n => n.props.testID === "toast-slot")[0];
+    expect(slot.props).toMatchObject({ pointerEvents: "none", accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants", style: expect.objectContaining({ opacity: 0 }) });
+  });
 });
 function TestTile({ id }: { id: string }) { return <View testID={id} style={{ width: 44, height: 44 }} />; }

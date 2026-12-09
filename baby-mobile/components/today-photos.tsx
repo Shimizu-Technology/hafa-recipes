@@ -4,14 +4,15 @@ import { Image } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
 import { useBaby } from "@/lib/context";
 import type { LocalFile } from "../lib/models";
-import { entryRoute, type GalleryItem } from "../lib/gallery";
+import type { GalleryItem } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { captionFor, depthOf, detailFor, stripItems } from "../lib/today-photos";
-import { useAddPhotos, useSettleTodayPhotos, useTodayPhotos } from "../lib/use-today-photos";
+import { canShow, captionFor, depthOf, stripItems } from "../lib/today-photos";
+import { useSettleTodayPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
 import { useAppActive, useReducedMotion } from "./motion";
-import { PhotoViewer, photoSource, useFileToken, type ViewerPhoto } from "./photo-viewer";
+import { photoSource, useFileToken, type ViewerPhoto } from "./photo-viewer";
+import { SavedThumb } from "./saved-thumb";
 import { Copy, Icon, PressTarget, easeOut, fonts, radii, typeScale, useColors, useToast } from "./ui";
 
 /** How long each photo stays on top before the next takes its place. */
@@ -32,44 +33,85 @@ const native = Platform.OS !== "web";
 /**
  * The photos she chose, as a small stack of Polaroids under the date on Today (Leon, Dec 9). The room is fixed from the
  * first draw, so nothing under it moves as they load, turn or go. The top card hands off to the next every few seconds
- * while Today is in front; under Reduce Motion they never move by themselves, and she swipes through them. With none
- * chosen, a parent gets a quiet tile in the same room that adds some, until she hides it; anyone else gets nothing.
+ * while Today is in front; under Reduce Motion they never move by themselves, and she swipes through them. The whole room
+ * is the door to her album (Leon, Dec 10): with none chosen, a parent gets a quiet card in the same room that says what's
+ * there, until she hides it; anyone else gets nothing.
  */
 export function TodayPhotoStrip({ childId, expecting = false }: { childId: string; expecting?: boolean }) {
   const b = useBaby(), { chosen, waiting } = useTodayPhotos(childId), child = b.state.bootstrap?.children.find((one) => one.id === childId);
   useSettleTodayPhotos();
   if (chosen.length || waiting.length) return <Stack childId={childId} chosen={chosen} waiting={waiting} />;
   return child && canChangeBaby(b.state.bootstrap, child) && !hiddenOnToday(b.state.hiddenToday, `photos:${childId}`)
-    ? <AddTile childId={childId} words={expecting ? "Add bump photos to show here" : `Add photos of ${child.name.trim() || "your baby"} to show here`} /> : null;
+    ? <AlbumDoor childId={childId} empty={expecting ? "Add bump photos to show here" : `Add photos of ${child.name.trim() || "your baby"} to show here`} /> : null;
 }
 
-/** The stack's room with nothing in it yet: one tap to her photos, and Hide (with Undo) for someone who'd rather not. */
-function AddTile({ childId, words }: { childId: string; words: string }) {
-  const b = useBaby(), c = useColors(), toast = useToast(), add = useAddPhotos(), { fontScale } = useWindowDimensions(), hidden = `photos:${childId}` as const,
+/** Opens her album for this baby: Photos & papers, where every photo lives. */
+export const openAlbum = (childId: string) => router.push({ pathname: "/photos", params: { child: childId } });
+
+/**
+ * What the card says with none on Today. Nothing until her photos are read, so it never says "add some" and then counts
+ * them; offline, what this phone has without a count, since it may not be all.
+ */
+export function doorWords({ read, failed, photos, empty }: { read: boolean; failed: boolean; photos: number; empty: string }) {
+  if (!read && !failed) return null;
+  if (!photos) return failed ? "Your photos need a connection." : empty;
+  return failed ? "Choose photos for Today" : `${photos} ${photos === 1 ? "photo" : "photos"} · Choose ${photos === 1 ? "it" : "some"} for Today`;
+}
+
+/** "Photos ›" in the room's corner, so the card reads as a way in. Over the room, so it never moves anything. */
+function PhotosLink({ childId }: { childId: string }) {
+  const c = useColors();
+  return <PressTarget accessibilityRole="button" accessibilityLabel="Photos" accessibilityHint="Opens your album" hitSlop={4} onPress={() => openAlbum(childId)}
+    style={{ position: "absolute", right: 0, bottom: 0, minWidth: 44, minHeight: 44, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 2 }}>
+    <Text maxFontSizeMultiplier={1.3} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>Photos</Text>
+    <Icon name="chevron-forward" size={14} color={c.accentText} />
+  </PressTarget>;
+}
+
+/** How many of her newest photos the card shows, small, above its words. */
+const doorThumbs = 3, thumbSide = 52;
+
+/**
+ * The stack's room with nothing on Today: her album's count and a few of its newest photos, or a way to add the first
+ * ones. One tap opens the album, never the composer, so it can't look as though her photos have gone. Hide (with Undo)
+ * for someone who'd rather not. The picture row and the words each keep their height from the first draw.
+ */
+function AlbumDoor({ childId, empty }: { childId: string; empty: string }) {
+  const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), hidden = `photos:${childId}` as const,
+    { rows, failed, items } = useGallery(childId), [, setKnown] = useState(0), photos = items.filter(canShow),
+    words = doorWords({ read: !!rows, failed, photos: photos.length, empty }),
     set = (hide: boolean) => b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, hidden, hide) }));
   const hide = () => void set(true).then(() => toast("Hidden. Photos & papers can still add them, and What shows brings this back.", { label: "Undo", onPress: () => void set(false) }));
   return <View testID="today-photos" style={{ height: stackHeight(fontScale), borderRadius: radii.tile, overflow: "hidden", backgroundColor: c.soft }}>
-    <PressTarget accessibilityRole="button" accessibilityLabel={words} accessibilityHint="Opens your photos" onPress={() => add(childId, true, toast)}
-      style={{ ...absoluteFill, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 56 }}>
-      <Icon name="camera-outline" size={24} color={c.muted} />
-      <Copy kind="small" tone="muted" align="center" lines={2} limit={1.3}>{words}</Copy>
+    <PressTarget accessibilityRole="button" accessibilityLabel={words ?? "Your photos"} accessibilityHint="Opens your album" onPress={() => openAlbum(childId)}
+      style={{ ...absoluteFill, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 56 }}>
+      <View style={{ height: thumbSide, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        {words && (photos.length && !failed ? photos.slice(0, doorThumbs).map((item) => <View key={item.id}
+          style={{ width: thumbSide, height: thumbSide, borderRadius: 8, overflow: "hidden", backgroundColor: c.surface }}><SavedThumb id={item.id}
+            // A file on a journal entry or a milestone can turn out to be a PDF: then it's neither counted nor shown.
+            onKnown={() => setKnown((n) => n + 1)} /></View>)
+          : <Icon name="camera-outline" size={24} color={c.muted} />)}
+      </View>
+      <View style={{ minHeight: typeScale.footnote.lineHeight * Math.min(fontScale, 1.3) * 2, justifyContent: "center" }}>
+        {!!words && <Copy kind="small" tone="muted" align="center" lines={2} limit={1.3}>{words}</Copy>}
+      </View>
     </PressTarget>
-    {/* In a corner of the same room, so it never moves anything. */}
+    {/* In corners of the same room, so they never move anything. */}
     <PressTarget accessibilityRole="button" accessibilityLabel="Hide the photo space on Today" hitSlop={8} onPress={hide}
       style={{ position: "absolute", top: 0, right: 0, minWidth: 44, minHeight: 44, paddingHorizontal: 12, alignItems: "flex-end", justifyContent: "center" }}>
       <Text maxFontSizeMultiplier={1.3} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>Hide</Text>
     </PressTarget>
+    <PhotosLink childId={childId} />
   </View>;
 }
 
-const choose = (childId: string) => router.push({ pathname: "/photos", params: { child: childId, today: "1" } });
 /** One photo in the stack: a saved one, or one still on this phone on its way. */
 type Shown = ViewerPhoto & { item?: GalleryItem };
 
 function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]; waiting: LocalFile[] }) {
   const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), reduced = useReducedMotion(), awake = useAppActive(),
     { rows, failed, items } = useGallery(childId), [broken, setBroken] = useState<string[]>([]), [focused, setFocused] = useState(true),
-    [turn, setTurn] = useState(0), [left, setLeft] = useState<string | null>(null), [viewing, setViewing] = useState<string | null>(null),
+    [turn, setTurn] = useState(0), [left, setLeft] = useState<string | null>(null),
     { token, refresh } = useFileToken(focused), timeZone = b.state.bootstrap?.profile.timezone,
     // A fresh value for each turn, so the cards' new places and a hand-off not yet begun reach the screen in the same frame.
     // Resetting one value instead left the native copy at its end on iOS, so the new top card stayed hidden.
@@ -77,8 +119,7 @@ function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]
     size = card(fontScale), height = stackHeight(fontScale),
     // Those on their way come first, as they'll be once they land, so a new one is what she sees on coming back.
     showing: Shown[] = [...waiting.map((file) => ({ key: file.id, file, caption: "New photo, uploading" })),
-      ...stripItems(items, chosen).map((item) => ({ key: item.id, item, caption: captionFor(item.record, timeZone), detail: detailFor(item, timeZone),
-        entry: () => router.push(entryRoute(item.record)) }))].filter((one) => !broken.includes(one.key)),
+      ...stripItems(items, chosen).map((item) => ({ key: item.id, item, caption: captionFor(item.record, timeZone) }))].filter((one) => !broken.includes(one.key)),
     count = showing.length, top = count ? showing[depthOf(turn, 0, count)] : undefined;
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
   // The one that just went to the back settles in behind the others.
@@ -93,8 +134,8 @@ function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]
       if (finished) { setLeft(leaving); setTurn((n) => n + 1); }
     });
   };
-  // Only while Today is in front, the app is open and she isn't looking at one full screen; never under Reduce Motion.
-  const moving = reduced === false && focused && awake && !viewing && count > 1;
+  // Only while Today is in front and the app is open; never under Reduce Motion.
+  const moving = reduced === false && focused && awake && count > 1;
   useTurnTimer(moving, advance, [turn, count]);
   // Sideways swipes go through them by hand: at once under Reduce Motion, with the same hand-off otherwise.
   const swiped = useRef((_: number) => undefined as void);
@@ -126,10 +167,10 @@ function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]
         importantForAccessibility={depth ? "no-hide-descendants" : "auto"}
         style={[{ position: "absolute", left: "50%", marginLeft: -size.width / 2, top: (height - size.height) / 2, width: size.width, height: size.height },
           pose(depth, !!one && one.key === left && depth === count - 1)]}>
-        <PressTarget accessibilityRole="button" accessibilityLabel={one ? label(one) : "Your photos, loading"} accessibilityHint={one ? "Opens it full screen" : undefined}
+        <PressTarget accessibilityRole="button" accessibilityLabel={one ? label(one) : "Your photos, loading"} accessibilityHint="Opens your album"
           accessibilityActions={count > 1 ? [{ name: "next", label: "Next photo" }, { name: "previous", label: "Previous photo" }] : undefined}
           onAccessibilityAction={(e) => step(e.nativeEvent.actionName === "next" ? 1 : -1)}
-          disabled={!one} onPress={() => one && setViewing(one.key)}
+          onPress={() => openAlbum(childId)}
           style={{ flex: 1, padding: frame, paddingBottom: 0, borderRadius: 4, backgroundColor: c.polaroid,
             shadowColor: "#000", shadowOpacity: 0.16, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } }}>
           <View style={{ width: photoSide(fontScale), height: photoSide(fontScale), backgroundColor: c.soft }}>
@@ -143,17 +184,13 @@ function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]
         </PressTarget>
       </Animated.View>;
     })}
-    {/* Every one she chose is gone (deleted, or no longer hers to see): the same room, with a way to choose again. */}
-    {!count && (!!rows || failed) && <PressTarget accessibilityRole="button" onPress={() => choose(childId)}
+    {/* Every one she chose is gone (deleted, or no longer hers to see): the same room, with her album to choose again. */}
+    {!count && (!!rows || failed) && <PressTarget accessibilityRole="button" onPress={() => openAlbum(childId)}
       style={{ ...absoluteFill, alignItems: "center", justifyContent: "center", padding: 12, borderRadius: radii.tile, backgroundColor: c.soft }}>
       <Copy kind="small" tone="muted" align="center" lines={2} limit={1.3}>{failed ? "Your photos need a connection." : "Choose photos for Today"}</Copy>
     </PressTarget>}
     {/* In the room's corner, clear of the cards, so it never moves anything. */}
-    {!!count && <PressTarget accessibilityRole="button" accessibilityLabel="Choose photos for Today" onPress={() => choose(childId)}
-      hitSlop={4} style={{ position: "absolute", right: 0, bottom: 4, width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: c.soft }}>
-      <Icon name="images-outline" size={18} color={c.text} />
-    </PressTarget>}
-    {!!viewing && <PhotoViewer photos={showing} start={viewing} onClose={() => setViewing(null)} />}
+    <PhotosLink childId={childId} />
   </View>;
 }
 
