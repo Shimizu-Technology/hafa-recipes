@@ -270,6 +270,17 @@ it("shows an appointment's visit sections and Book next, and leaves other events
   expect(renderer!.root.findAll((n) => String(n.type) === "VisitSections")).toHaveLength(0);
   expect(renderer!.root.findAll((n) => n.props.title === "Book next")).toHaveLength(0);
 });
+it("says a visit for no baby is a parent's own, not the whole family's", async () => {
+  const copy = () => renderer!.root.findAll((n) => String(n.type) === "Copy").flatMap((n) => n.children).join(" ");
+  setup([{ ...visit(), child_id: null, created_by: "o" }]);
+  mock.params = { id: "class" };
+  await mount(EventDetail);
+  expect(copy()).toContain("For you");
+  await act(async () => renderer!.unmount());
+  setup([{ ...visit(), child_id: null, created_by: "partner" }]);
+  await mount(EventDetail);
+  expect(copy()).toContain("For a parent");
+});
 it("tells her what stays when she deletes an appointment", async () => {
   setup([visit()]);
   mock.params = { id: "class" };
