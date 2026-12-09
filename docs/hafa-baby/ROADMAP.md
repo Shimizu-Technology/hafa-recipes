@@ -405,7 +405,7 @@ Under the contraction timer, "When it's time" gathers labor in one place: **Tell
 
 ## Batch D: five things to add, each with one name and one home (plan, Dec 9)
 
-Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D5 (Dec 9).
+Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D5, D1 and D6 (Dec 9).
 
 **What A, B and C already do, so D doesn't redo it** (from the lead's Dec 9 briefs):
 - **A, doctor visits:**
@@ -521,6 +521,12 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
 - Saved entries keep their kind.
 - The Today photos are added only after upload, and nothing past 12 is kept.
 - Simulator, iOS 18.5: pick 3 photos from Add, see them on Today in 4 taps plus picking, then mark a first and see it in Milestones.
+
+**Built (D1, Dec 9):** `lib/entry-shape.ts` holds the rules (`startingAbout`, `firstOffered`, `firstProblem`, `settleKind`, `placedAtSave`, `firstsWhere`), and the journal composer has a Photo mode and a Note mode, opened with `/edit?kind=journal&mode=photo|note` (`&child=`, `&born=1`). Photo has the fixed-height strip with an Add photos tile, What happened?, About, First, Who can see this, Also show to caregivers and Show on Today, each a fixed-height row that a line of the same height replaces when it can't be used. Note has About, Worried about this and Who can see this above the writing. First and Show on Today live on the draft (`first`, `on_today`) and are never sent. Save fences on the held draft and re-places only a kind that changed. Both return where she started; a Photo with Show on Today goes on Today through B's `todayPending`. Where it differs from the plan above:
+- The draft slots are `new:photo-mode` (`new:photo-mode:born` from the Welcome card) and `new:note`, not `new:photo`, because Add's old Journal photo door still keeps its drafts in `new:photo` until D2 retires it.
+- The date stays in the composer's dock, where it already was, rather than as a seventh row.
+- Today's 12-photo limit follows B's rule as merged: a full Today says so and nothing she chose is pushed off. The oldest-drops-off rule (decision 2) isn't built.
+- No door opens these modes yet (D2), and saved moments, journal photos and custom firsts keep their current editors until D2 sends them here.
 
 ### D-Note: one writing editor
 
@@ -734,6 +740,7 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
 - Partners' private journals never show, because the API only returns readable rows.
 - **Older builds** keep `/journal?filter=care` working on their own. Nothing is stored for this.
 - **Built (D5, Dec 9):** Journal's chips are Timeline, All writing, Notes and Doctor questions, and the Tracker footnote is gone. `/care-logs` is its own page with Help in its header. `/journal?filter=` any care chip and `/care-history` redirect there with the chip kept, and `careLogs` (Today, Tracker, While you slept) points at it. Journal and Care logs share one history hook, `lib/use-history-page.ts`. The one search on Tracker is D6.
+- **Built (D6, Dec 9):** Tracker's header has Search everything (a pushed Day's too), which opens `/search` with the field focused. It reads `GET /search` for every kind but Saved tips, across all babies, 30 rows a page. `lib/search.ts` drops a row whose words are only in a key, a flag or one of the app's own values (an id, a time, a zone, an enum such as `caregiver_observation`), and keeps reading pages until 20 rows count or `has_more` is false, at most 6 pages a step, then offers Load more. What's waiting to sync is merged over the API's rows with `mergeRows`. Offline or when the API can't be reached, it searches the phone's settled copy, and its one line under the field says so. Results are grouped by day, newest first, and each opens its record or event.
 
 **UI-07:** search is its own pushed screen, so no field appears over Tracker. The result list replaces the empty state in place. Journal's chips lose one chip and keep their row height.
 
@@ -839,13 +846,13 @@ Each slice is about 500 lines of real code or less, its own PR, and based on `ma
 | Slice | What | Main files | Needs merged first | Size |
 |---|---|---|---|---|
 | **D0** | API fields, caregiver privacy, the cross-space visit link on every read path, moves | `api/app/domains/baby/schemas.py`, `router.py`, `lifecycle.py`, `access.py`, `queries.py`, `changes.py`, `moves.py`, `chat.py`, `ask_tools.py`, tests | A | ~400 |
-| **D1** | Entry rules and the shared editor: Photo mode with its strip, About, First, Worried, Show on Today, kind and space settled at Save | new `lib/entry-shape.ts`, `components/journal-composer.tsx`, `app/edit.tsx` (journal branch and save) | A, B, C | ~500, tight |
+| **D1** (built Dec 9) | Entry rules and the shared editor: Photo mode with its strip, About, First, Worried, Show on Today, kind and space settled at Save | new `lib/entry-shape.ts`, `components/journal-composer.tsx`, `app/edit.tsx` (journal branch and save) | A, B, C | ~500, tight |
 | **D2** | Doors: Add shows Photo and Note; retire Journal, Moment, Journal photo, Health concern, Note and Custom from Add, and Today's "Keep a moment" row; Today, Milestones "Add a first", Welcome and Photos & papers open Photo; the old Note tile opens Note; Me concerns off the baby's summary | `app/add.tsx`, `lib/trackers.ts`, `app/milestones.tsx`, `components/this-week.tsx`, Today index, `app/photos.tsx`, `app/what-shows.tsx`, `lib/doctor-summary.ts` | D1 | ~350 |
 | **D3a** | Visit page: Questions, the four buttons and their sheets, saved rows, Next steps with Book next and follow-up; vaccine-card button and Your own notes retired on appointments; baby Numbers; Shots from recorded names | `components/visit-sections.tsx`, new `components/visit-actions.tsx`, `components/visit-shots.tsx`, `app/event/[id].tsx` (page body), new sheet routes, `app/_layout.tsx` | A | ~500, tight |
 | **D3b** | Me visits: her Numbers sheet, questions by person, Add → Visit, Results/Follow up/Note retired on the form (legacy read-only), follow-ups listed, the hero card's legacy lines | `components/event-fields.tsx`, `lib/visits.ts`, new `components/visit-numbers.tsx`, `app/add.tsx` (one tile), `app/edit.tsx` (the `category` param), `app/event/[id].tsx` (hero card) | D0, D1, D2, D3a | ~450 |
 | **D4** | Birth record to Shots and Growth | new `lib/birth-sync.ts` (with a sync SHA-256), `lib/context.tsx` (quiet 409/410 settle), `lib/models.ts` (settled set), `app/birth-record.tsx`, `components/hospital-fields.tsx` (optional props only), `lib/well-visits.ts`, `lib/growth-chart.ts`, `app/child.tsx` (the At birth row's filter), `lib/doctor-summary.ts` (birth line) | A, B, C | ~400 |
 | **D5** (built Dec 9) | Journal is writing only; the Care logs page and redirects | `app/journal.tsx`, new `app/care-logs.tsx`, `app/care-history.tsx`, `lib/use-open-journal.ts`, `app/_layout.tsx` | C | ~350 |
-| **D6** | One search on Tracker | new `app/search.tsx`, new `lib/search.ts`, `app/(tabs)/tracker/index.tsx` (header only), `app/_layout.tsx` | A, B, C | ~400 |
+| **D6** (built Dec 9) | One search on Tracker | new `app/search.tsx`, new `lib/search.ts`, `app/(tabs)/tracker/index.tsx` (header only), `app/_layout.tsx` | A, B, C | ~400 |
 | **D7** | The baby overview | new `components/baby-overview.tsx`, `app/child.tsx`, `app/settings.tsx` row, Today baby card link, `app/(tabs)/tracker/index.tsx` (the baby's name) | B, C, D4, D6 | ~450 |
 
 D1 and D3a are each close to 500 lines. If either runs over, it splits at a natural line and the split is noted in its PR:
