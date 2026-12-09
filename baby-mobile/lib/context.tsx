@@ -932,6 +932,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
             continue;
           }
           const status = e instanceof ApiError ? e.status : -1;
+          // The Birth record's own write of a shot or going-home weight that another phone made differently, or she deleted: it stays as it is, with
+          // no error (D4). Her own edit to that entry isn't one of these, and goes to review like any other.
+          if ((status === 409 || status === 410) && next.type === "save" && next.birth_sync && !next.files.length) {
+            await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id), ...(status === 410 ? { records: s.records.filter((r) => r.id !== next.record.id) } : {}) }));
+            continue;
+          }
           // A replayed save whose entry was removed elsewhere. It would refuse every pass, and hold everything behind it. With a file, the upload may be what expired.
           if (status === 410 && next.type === "save" && !next.files.length) {
             await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id), records: s.records.filter((r) => r.id !== next.record.id) }));

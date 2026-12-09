@@ -405,7 +405,7 @@ Under the contraction timer, "When it's time" gathers labor in one place: **Tell
 
 ## Batch D: five things to add, each with one name and one home (plan, Dec 9)
 
-Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D5, D1 and D6 (Dec 9).
+Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D1, D4, D5 and D6 (Dec 9).
 
 **What A, B and C already do, so D doesn't redo it** (from the lead's Dec 9 briefs):
 - **A, doctor visits:**
@@ -702,6 +702,32 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
   - An older build unticking it leaves the shot, which is a known limit.
 - **Older builds:** builds 61 to 69 see an ordinary shot and growth entry. No API change. This is a phone-side write of the user's own data, so it follows the guardrail's spirit: it only creates, uses fixed ids, runs only for a parent of that baby, never deletes on its own, and settles every 409 and 410.
 
+**Built (D4, Dec 9, with the review round):**
+- `lib/birth-sync.ts` holds:
+  - the synchronous SHA-256, pinned against expo-crypto's digest;
+  - the fixed ids;
+  - the canonical payloads: kg from grams, the going-home entry titled "Going home", at noon of the day on the profile's clock as milestones are;
+  - `reconcileBirth()`.
+- Its saves carry `birth_sync`, and `lib/context.tsx` settles a 409 or 410 quietly only for those. Her own edits still go to review.
+- `components/birth-sync-runner.tsx` (mounted in `app/_layout.tsx`) runs it in the background only:
+  - after a whole sync pass since the profile was read;
+  - online, with no pages or reset still to come;
+  - never for a baby with a birth change queued, birth news or measurements held for Undo, or a birth change seen in the last Undo window. A birth saved with papers and then undone leaves nothing behind.
+  - The Undo window runs on the monotonic clock (`performance.now()`), so a wall clock corrected forward or back while Undo shows neither ends it early nor stalls it. The runner never waits more than a minute before looking again.
+  - A pass that ended with a sync error, or with Håfa unreachable, doesn't count.
+  - It reads the babies as the API has them. Only the Birth record's own Save reads its pending change.
+- `DeviceState.birthSynced` is the settled set: fixed id to the row standing for it, its baby, and the details last applied. It's pruned with the baby in `fencedState`, `withoutFamily` and `sanitizeFamilyAccess`.
+- A going-home entry is moved to new details only when this phone applied other details before, or nobody has edited it since it was made. An edit she made in Growth stays on every phone.
+- The Hep B row's "In Shots" counts any Hep B on the birth day. Only the Birth record's own shot (fixed id, or the one a re-tick made) comes off with "Take it off".
+- Editing the going-home entry keeps its "Going home" title (`app/edit.tsx`), so one made again stays marked.
+- "At birth" skips the going-home entry everywhere: the chart, the profile, the doctor summary and Today's birth-day welcome (`bornMeasures`). Growth labels it "Going home", and Tracker shows it without a clock time.
+- Shots and the doctor summary count same-name, same-day shots once, with "Hepatitis B" read as "Hep B".
+- `canChangeBaby` now needs a space this phone holds as a parent once spaces are listed.
+- Differences from the plan:
+  - `weightNote` is a `ReactNode`, so "Still on the Growth chart" can carry Remove.
+  - The Hep B row is the tick with a one-line status and an Open button.
+  - Parents whose profiles are set to different time zones send different creates. The second create then settles quietly as a 409 (lead's call).
+
 **UI-07:** the row replaces the tick at the same height. The note under the weight box is drawn from the start, and is empty on the birth screen.
 
 **Tests:**
@@ -850,7 +876,7 @@ Each slice is about 500 lines of real code or less, its own PR, and based on `ma
 | **D2** | Doors: Add shows Photo and Note; retire Journal, Moment, Journal photo, Health concern, Note and Custom from Add, and Today's "Keep a moment" row; Today, Milestones "Add a first", Welcome and Photos & papers open Photo; the old Note tile opens Note; Me concerns off the baby's summary | `app/add.tsx`, `lib/trackers.ts`, `app/milestones.tsx`, `components/this-week.tsx`, Today index, `app/photos.tsx`, `app/what-shows.tsx`, `lib/doctor-summary.ts` | D1 | ~350 |
 | **D3a** | Visit page: Questions, the four buttons and their sheets, saved rows, Next steps with Book next and follow-up; vaccine-card button and Your own notes retired on appointments; baby Numbers; Shots from recorded names | `components/visit-sections.tsx`, new `components/visit-actions.tsx`, `components/visit-shots.tsx`, `app/event/[id].tsx` (page body), new sheet routes, `app/_layout.tsx` | A | ~500, tight |
 | **D3b** | Me visits: her Numbers sheet, questions by person, Add → Visit, Results/Follow up/Note retired on the form (legacy read-only), follow-ups listed, the hero card's legacy lines | `components/event-fields.tsx`, `lib/visits.ts`, new `components/visit-numbers.tsx`, `app/add.tsx` (one tile), `app/edit.tsx` (the `category` param), `app/event/[id].tsx` (hero card) | D0, D1, D2, D3a | ~450 |
-| **D4** | Birth record to Shots and Growth | new `lib/birth-sync.ts` (with a sync SHA-256), `lib/context.tsx` (quiet 409/410 settle), `lib/models.ts` (settled set), `app/birth-record.tsx`, `components/hospital-fields.tsx` (optional props only), `lib/well-visits.ts`, `lib/growth-chart.ts`, `app/child.tsx` (the At birth row's filter), `lib/doctor-summary.ts` (birth line) | A, B, C | ~400 |
+| **D4** (built Dec 9) | Birth record to Shots and Growth | new `lib/birth-sync.ts` (with a sync SHA-256), `lib/context.tsx` (quiet 409/410 settle), `lib/models.ts` (settled set), `app/birth-record.tsx`, `components/hospital-fields.tsx` (optional props only), `lib/well-visits.ts`, `lib/growth-chart.ts`, `app/child.tsx` (the At birth row's filter), `lib/doctor-summary.ts` (birth line) | A, B, C | ~400 |
 | **D5** (built Dec 9) | Journal is writing only; the Care logs page and redirects | `app/journal.tsx`, new `app/care-logs.tsx`, `app/care-history.tsx`, `lib/use-open-journal.ts`, `app/_layout.tsx` | C | ~350 |
 | **D6** (built Dec 9) | One search on Tracker | new `app/search.tsx`, new `lib/search.ts`, `app/(tabs)/tracker/index.tsx` (header only), `app/_layout.tsx` | A, B, C | ~400 |
 | **D7** | The baby overview | new `components/baby-overview.tsx`, `app/child.tsx`, `app/settings.tsx` row, Today baby card link, `app/(tabs)/tracker/index.tsx` (the baby's name) | B, C, D4, D6 | ~450 |

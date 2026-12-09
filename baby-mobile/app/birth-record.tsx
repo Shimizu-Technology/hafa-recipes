@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
@@ -13,7 +13,9 @@ import { VisitPapers } from "@/components/visit-papers";
 import { keepEvents } from "@/lib/use-events";
 import { RecordRow } from "@/components/record-row";
 import { BirthTimeline } from "@/components/birth-day";
-import { Button, Copy, Grouped, Loading, Notice, Screen, tap, useToast } from "@/components/ui";
+import { goingHomeRow, hepBShot, ownHepB, reconcileBirth } from "../lib/birth-sync";
+import { deleteWithUndo } from "../components/record-menu";
+import { Button, Choice, Copy, Grouped, Loading, Notice, Screen, tap, useToast } from "@/components/ui";
 
 /**
  * The birth record, from the baby's profile: what's on the hospital papers, to add or change after the birth screen.
@@ -28,6 +30,8 @@ export default function BirthRecord() {
     // What she opened: only the fields she changes from it are saved, and the API merges them over the other parent's.
     [opened] = useState(() => child?.details?.hospital ?? null),
     [error, setError] = useState(""), [saving, setSaving] = useState(false), saved = useRef(false),
+    // She unticked Hep B and said to take it off Shots too: done with Save, with Undo.
+    [dropShot, setDropShot] = useState(false),
     family = !!child && familySpaces(bootstrap).some((space) => space.id === child.space_id),
     // Made only when the first paper is added; until then this one, with the same id however often the screen draws.
     [fresh] = useState(() => Crypto.randomUUID()), records = child ? birthRecords(b.records ?? [], child.id) : [];
@@ -43,7 +47,10 @@ export default function BirthRecord() {
   if (!child?.birth_date) return <Screen title="Birth record" back>
     <Notice>This baby’s birth isn’t on this phone. Add the birth from Today first.</Notice>
   </Screen>;
-  const babyName = child.name.trim() || "your baby", moments = birthMoments(b.records ?? [], child, bootstrap.profile.timezone);
+  const babyName = child.name.trim() || "your baby", moments = birthMoments(b.records ?? [], child, bootstrap.profile.timezone),
+    // Any Hep B in Shots says "In Shots"; only the Birth record's own can come off with the tick, never one she typed.
+    shot = hepBShot(b.records ?? [], child, bootstrap.profile.timezone), own = ownHepB(b.state, b.records ?? [], child.id),
+    goingHome = goingHomeRow(b.state, b.records ?? [], child.id);
   if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth record" back><Notice>Only a parent can see and change the birth record.</Notice></Screen>;
   async function save() {
     if (saved.current || !child?.birth_date) return;
@@ -55,17 +62,44 @@ export default function BirthRecord() {
     saved.current = true; setSaving(true); setError("");
     try {
       // A birth change with the date it already has: only the hospital fields she changed go, merged on the API (#986).
-      await b.commit((s) => addMutation(s, { id: Crypto.randomUUID(), generation: bootstrap.generation, type: "child_birth", child_id: child.id,
-        birth_date: child.birth_date!, previous: child.birth_date!, details: { hospital: change }, previous_details: { hospital: hospitalReverse(change, child.details?.hospital) } }));
+      // With it, in the same write, the Hep B shot and going-home weight she just put on it (D4).
+      const changed = { hep_b: change.hep_b === true, weight: "discharge_weight_g" in change || "discharge_date" in change };
+      await b.commit((s) => reconcileBirth(addMutation(s, { id: Crypto.randomUUID(), generation: bootstrap.generation, type: "child_birth", child_id: child.id,
+        birth_date: child.birth_date!, previous: child.birth_date!, details: { hospital: change }, previous_details: { hospital: hospitalReverse(change, child.details?.hospital) } }),
+        child.id, Crypto.randomUUID, changed));
       void b.sync();
       tap("success");
-      toast("Birth record saved.");
+      if (dropShot && change.hep_b === null && own) await deleteWithUndo(b, toast, [own], "Hep B shot");
+      else toast("Birth record saved.");
       router.back();
     } catch (failure) {
       saved.current = false;
       setError(messageFor(failure));
     } finally { setSaving(false); }
   }
+  function toggleHepB() {
+    if (!form.hepB) { setDropShot(false); return setForm((current) => ({ ...current, hepB: true })); }
+    const untick = (drop: boolean) => { setDropShot(drop); setForm((current) => ({ ...current, hepB: false })); };
+    if (!own) return untick(false);
+    Alert.alert("Also take it off Shots?", "The Hep B shot stays in Shots unless you take it off.", [
+      { text: "Keep in Shots", style: "cancel", onPress: () => untick(false) },
+      { text: "Take it off", style: "destructive", onPress: () => untick(true) },
+    ]);
+  }
+  // In place of the tick, at its height: a line always under it, and Open beside it only once the shot is there.
+  const hepBRow = <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ flex: 1 }}><Choice label="Hep B shot" selected={form.hepB} onPress={toggleHepB}
+      detail={!form.hepB ? (dropShot ? "Comes off Shots when you save" : "Tick it to add it to Shots") : shot ? "In Shots" : opened?.hep_b ? "Not in Shots" : "Goes in Shots when you save"} /></View>
+    {form.hepB && shot && <Button variant="ghost" title="Open" accessibilityLabel="Open the Hep B shot in Shots" onPress={() => router.push({ pathname: "/record/[id]", params: { id: shot.id } })} />}
+  </View>;
+  const weighed = !!(form.lb.trim() || form.oz.trim() || form.kg.trim() || form.grams != null),
+    // Drawn from the start at a fixed height, so typing the weight never moves the day or the notes under it.
+    weightNote = <View style={{ minHeight: 50, flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flex: 1 }}><Copy kind="small" tone="muted">{weighed ? form.home ? "Also on the Growth chart" : "Add the day you went home to put this on the Growth chart"
+        : goingHome ? "Still on the Growth chart" : ""}</Copy></View>
+      {!weighed && goingHome && <Button variant="ghost" title="Remove" accessibilityLabel="Remove the going-home weight from the Growth chart"
+        onPress={() => void deleteWithUndo(b, toast, [goingHome], "Going-home weight")} />}
+    </View>;
   return <Screen title="Birth record" back footer={<Button size="lg" title="Save" busy={saving} onPress={() => void save()} />}>
     <Copy tone="muted">{`The hospital papers and your baby’s photos. Everything here is optional.${family ? " Both parents see the papers; caregivers don’t." : ""}`}</Copy>
     {!!error && <Notice error>{error}</Notice>}
@@ -86,6 +120,6 @@ export default function BirthRecord() {
       <Button secondary size="lg" icon="time-outline" title="Add or change the birth day" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
     </View>
     <Copy kind="heading">What the papers say</Copy>
-    <HospitalFields form={form} unit={unit} onChange={(change) => setForm((current) => ({ ...current, ...change }))} />
+    <HospitalFields form={form} unit={unit} onChange={(change) => setForm((current) => ({ ...current, ...change }))} hepBRow={hepBRow} weightNote={weightNote} />
   </Screen>;
 }

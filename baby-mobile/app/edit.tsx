@@ -37,6 +37,7 @@ import { useShowOnToday } from "../lib/use-today-photos";
 import { acceptableDay, milestoneInstant } from "../lib/milestones";
 import { paperTooBig, withoutTakenOff } from "../lib/visit-papers";
 import { LogFields } from "../components/log-fields";
+import { isGoingHome } from "../lib/birth-sync";
 import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow, rowChipLimit } from "../components/journal-composer";
 import { firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, slotMode, startingAbout, type EntryMode } from "../lib/entry-shape";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
@@ -731,7 +732,8 @@ export default function Edit() {
     try {
       const id = openedAs.current!.tracker!.id, made = dataFrom(id, form, base);
       logFormProblem.current = "";
-      change({ data: made, title: logTitle(id, form), log_form: form });
+      // The Birth record's going-home weight keeps its title, which is what marks one made again (lib/birth-sync.ts).
+      change({ data: made, title: draft && isGoingHome(draft) ? draft.title : logTitle(id, form), log_form: form });
     } catch (e) {
       // Kept with the draft, so a half-typed or cleared number comes back as she left it.
       logFormProblem.current = messageFor(e);

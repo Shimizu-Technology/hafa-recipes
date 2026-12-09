@@ -3,6 +3,7 @@ import notes from "../content/growth_notes.json";
 import { weightText } from "./care-format";
 import type { BabyRecord, ChildDetails } from "./models";
 import { keyDate, recordDay } from "./tracker";
+import { isGoingHome } from "./birth-sync";
 
 /**
  * WHO Child Growth Standards under 2 years, as CDC advises, from CDC's own files, bundled so they work with no signal
@@ -76,7 +77,7 @@ export function curve(sex: ChartSex, measure: Measure, line: (typeof percentileL
 /** Where a measurement sits on a chart reading in this unit, whatever unit it was saved in. */
 export const plottedIn = (point: Pick<GrowthPoint, "metric">, unit: ChartUnit) => fromMetric(point.metric, unit);
 
-export interface GrowthPoint { /** Null for the measurement at birth, which comes from her setup answers rather than an entry. */ record: BabyRecord | null; atBirth?: boolean; day: string; months: number; metric: number; shown: number; unit: ChartUnit; text: string; onChart: boolean; percentile: number | null }
+export interface GrowthPoint { /** Null for the measurement at birth, which comes from her setup answers rather than an entry. */ record: BabyRecord | null; atBirth?: boolean; /** The Birth record's going-home weight: never the birth measurement, even on the birth day. */ goingHome?: boolean; day: string; months: number; metric: number; shown: number; unit: ChartUnit; text: string; onChart: boolean; percentile: number | null }
 
 // The units the API allows. A record with anything else is left off rather than read as metric.
 const unitsFor: Record<Measure, readonly ChartUnit[]> = { weight: ["kg", "lb"], length: ["cm", "in"], head: ["cm", "in"] };
@@ -90,11 +91,11 @@ function birthText(metric: number, measure: Measure, unit: ChartUnit) {
   if (measure !== "weight") return `${Math.round(fromMetric(metric, unit) * 10) / 10} ${unit}`;
   return weightText(unit === "lb" ? fromMetric(metric, unit) : Math.round(metric * 100 + 1e-6) / 100, unit);
 }
-/** A logged measure on the birth day is the same moment, so the page and the chart have it once. */
-const birthDay = (child: { birth_date?: string | null }, day: string) => child.birth_date === day;
+/** A logged measure on the birth day is the same moment, so the page and the chart have it once. The going-home weight never is. */
+const birthDay = (child: { birth_date?: string | null }, day: string, row?: BabyRecord) => child.birth_date === day && !(row && isGoingHome(row));
 /** Growth entries on the birth day: what the hospital measured. A measure in one stands for that measure at birth, on Growth and in Settings. */
 export const birthEntries = (rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null }, timeZone?: string | null) =>
-  rows.filter((row) => row.kind === "growth" && row.child_id === child.id && birthDay(child, recordDay(row.occurred_at, timeZone))).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+  rows.filter((row) => row.kind === "growth" && row.child_id === child.id && birthDay(child, recordDay(row.occurred_at, timeZone), row)).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
 /**
  * The words for each measure at birth, less what's listed on the birth day already (`logs`). The birth's Growth entry
  * (`entries`, read for the birth day whatever the dates) is what she last said, so it comes first, in the units she gave;
@@ -104,7 +105,7 @@ export function birthWords(child: { birth_date?: string | null; details?: AtBirt
   const newest = (key: "weight_unit" | "length_unit") => logs.map((row) => (row.data as Record<string, unknown>)[key]).find(Boolean) as ChartUnit | undefined,
     measured = (rows: readonly BabyRecord[], measure: Measure) => rows.find((row) => {
       const data = row.data as Record<string, unknown>, value = data[measure];
-      return row.kind === "growth" && typeof value === "number" && value > 0 && unitsFor[measure].includes(data[`${measure}_unit`] as ChartUnit) && birthDay(child, recordDay(row.occurred_at, timeZone));
+      return row.kind === "growth" && typeof value === "number" && value > 0 && unitsFor[measure].includes(data[`${measure}_unit`] as ChartUnit) && birthDay(child, recordDay(row.occurred_at, timeZone), row);
     });
   return (["weight", "length", "head"] as const).flatMap((measure) => {
     if (!child.birth_date || measured(logs, measure)) return [];
@@ -125,12 +126,12 @@ export function measuredOn(rows: readonly BabyRecord[], child: { id: string; bir
     const data = record.data as Record<string, unknown>, value = data[measure], unit = data[`${measure}_unit`] as ChartUnit | undefined;
     if (record.kind !== "growth" || record.child_id !== child.id || typeof value !== "number" || !(value > 0) || !Number.isFinite(value) || !unit || !unitsFor[measure].includes(unit) || !child.birth_date) continue;
     const day = recordDay(record.occurred_at, timeZone), months = ageMonths(child.birth_date, day), metric = toMetric(value, unit), onChart = (!today || day <= today) && months >= 0 && months <= lastMonth;
-    points.push({ record, day, months, metric, shown: value, unit, onChart, text: measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
+    points.push({ record, ...(isGoingHome(record) ? { goingHome: true } : {}), day, months, metric, shown: value, unit, onChart, text: measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
       percentile: sex && onChart ? percentile(sex, measure, months, metric) : null });
   }
   points.sort((a, b) => a.months - b.months || a.record!.occurred_at.localeCompare(b.record!.occurred_at));
   const metric = birthMetric(child.details, measure);
-  if (metric && child.birth_date && !points.some((point) => point.day === child.birth_date)) {
+  if (metric && child.birth_date && !points.some((point) => point.day === child.birth_date && !point.goingHome)) {
     const unit = points[points.length - 1]?.unit ?? (measure === "weight" ? "lb" : "in");
     points.unshift({ record: null, atBirth: true, day: child.birth_date, months: 0, metric, shown: fromMetric(metric, unit), unit, onChart: true,
       text: birthText(metric, measure, unit), percentile: sex ? percentile(sex, measure, 0, metric) : null });
