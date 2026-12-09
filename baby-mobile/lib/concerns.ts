@@ -32,6 +32,8 @@ const knownTypes = new Map<string, string>();
 export const rememberAttachmentType = (id: string, mimeType: string) => void knownTypes.set(id, mimeType);
 /** Read as a file, not a photo, so a list's thumbnail passes it by. Unknown is a maybe. */
 export const knownNotPhoto = (id: string) => knownTypes.get(id)?.startsWith("image/") === false;
+/** Read as a photo. Unknown isn't one: what can't be undone (taking it off its entry) waits until this phone knows. */
+export const knownPhoto = (id: string) => knownTypes.get(id)?.startsWith("image/") === true;
 /**
  * What an entry holds, by type where that's known. A diaper or milestone takes photos only (Edit offers no files for one). A concern's
  * saved items can be either: once their metadata is read they're photos or files, and until then attachments. Waiting copies are known.

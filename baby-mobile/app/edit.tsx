@@ -21,6 +21,7 @@ import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
 import { careSummary, colorWords, contentWords, defaultChild, diaperWords, friendlyTime, hasPoo, isCare, textureNoteLimit, textureOptions, withDiaperTexture } from "@/lib/care-format";
 import { nextFeed } from "@/lib/care-glance";
 import { holdLonger, releaseEnd, undoSaved, undoSetEnd, withNewEnd } from "@/lib/quick-care";
+import { releaseRemoval } from "../lib/album";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { CollectionSources } from "@/components/collection-sources";
 import { keepDraft } from "../lib/draft-content";
@@ -139,6 +140,8 @@ export default function Edit() {
         // A new end still held for this entry goes now, and its Undo with it: what she edits here builds on that end. If it
         // can't be sent, Edit doesn't open, since an Undo of it would leave the draft built on an end that never was.
         if (params.id && (await releaseEnd(b, params.id)) && endUndo?.recordId === params.id) { endUndo.dismiss(); endUndo = undefined; }
+        // Photos taken off it in the album go now too, so her edit can't be built on a removal Undo would take back.
+        if (params.id) await releaseRemoval(b, params.id);
         if (!active) return;
         slotRef.current = openedSlot;
         let d = b.state.drafts[openedSlot] && settledDraft(b.state.drafts[openedSlot], b.state);

@@ -593,6 +593,8 @@ export type Mutation = {
       conflict?: boolean;
       /** Ends a running sleep, setting only `end_at`. If the other phone ended it first, theirs stands (`sleepEndRefused`). */
       sleep_end?: boolean;
+      /** Takes these photos off the entry, held on this phone while Undo shows (`lib/album.ts`). Edit opening on it sends it. */
+      photo_removal?: string[];
       /** A new log waiting on this phone while its Undo shows, so Undo takes it back before the other phone ever sees it. */
       held_create?: boolean;
       /** A held change whose request has begun, so the API may have it and Undo can no longer take it back. */

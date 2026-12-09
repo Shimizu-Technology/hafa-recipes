@@ -28,6 +28,8 @@ const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "Fil
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import Photos from "../app/photos";
+import { rememberAttachmentType } from "./concerns";
+import { changeTodayPhotos } from "./use-today-photos";
 import Photo from "../app/photo";
 
 let renderer: ReactTestRenderer | undefined;
@@ -38,7 +40,7 @@ const read = [row("diaper", "diaper", { type: "dirty" }), row("concern", "journa
   row("moment", "journal", { moment: true, caregivers: true }), row("milestone", "milestone", {}), row("visit", "event", { category: "appointment" }),
   row("birth", "event", { birth_record: true })];
 function setup(role: "parent" | "caregiver", records: any = vi.fn(async () => ({ items: read, total: read.length, has_more: false }))) {
-  const state = { ...emptyState(), bootstrap: { generation: 1, profile: { timezone: "Pacific/Guam" }, children: [{ id: "mia", name: "Mia" }],
+  const state = { ...emptyState(), bootstrap: { generation: 1, active: true, profile: { timezone: "Pacific/Guam" }, children: [{ id: "mia", name: "Mia" }],
     spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role, generation: 1, access_version: 1 }] } } as any;
   const account: any = { owner: "owner", state, records: [], current: () => true, latest: () => account.state, api: { records, lease: () => 1, assertLease: () => undefined } };
   mock.baby = account;
@@ -203,15 +205,18 @@ describe("Photos you can find", () => {
 
 describe("The album (Leon, Dec 9)", () => {
   /** A parent's account that saves to this phone and its profile. */
-  function parent(role: "parent" | "caregiver" = "parent", items = read) {
+  function parent(role: "parent" | "caregiver" = "parent", items = read, { typed = true }: { typed?: boolean } = {}) {
     const records = setup(role, vi.fn(async () => ({ items, total: items.length, has_more: false })));
+    // As if each tile's file had been read: photos are images. Left out, nothing about a file's type is known yet.
+    if (typed) for (const row of items) for (const id of row.data.attachment_ids ?? []) rememberAttachmentType(id, "image/jpeg");
     const account = mock.baby;
     account.records = items;
     Object.assign(account, { getToken: async () => "token", owner: "owner", online: true, sync: vi.fn(async () => undefined), bootstrapFresh: () => true,
       fileHeaders: () => ({}), commit: vi.fn(async (change: (s: any) => any) => { account.state = change(account.state); account.records = pendingFor(account.state, items); }) });
     account.state = { ...account.state, records: items };
     account.api = { ...account.api, attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}),
-      profile: vi.fn(async (change: any) => ({ ...account.state.bootstrap.profile, ...change })) };
+      profile: vi.fn(async (change: any) => ({ ...account.state.bootstrap.profile, ...change })),
+      attachment: vi.fn(async () => new Promise(() => undefined)), record: vi.fn(async (id: string) => items.find((row) => row.id === id)) };
     return records;
   }
   /** This phone's view: what's read, with its own queued saves over it. */
@@ -327,6 +332,66 @@ describe("The album (Leon, Dec 9)", () => {
     expect(viewerButton("Remove photo")).toBeUndefined();
     await act(async () => { all("FlatList")[0].props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 0 } } }); });
     expect(viewerButton("Remove photo")).toBeDefined();
+  });
+  it("offers Remove only for a file read as an image: never while its type is unknown, never for a PDF (Neon, #1038)", async () => {
+    const entry = { ...row("entry", "journal", {}), data: { attachment_ids: ["scan-x", "pic-x"] } };
+    parent("parent", [entry], { typed: false });
+    let answer!: (mime: string) => void;
+    mock.baby.api.attachment = vi.fn(() => new Promise((done) => { answer = (mime) => done({ mime_type: mime }); }));
+    await mount();
+    // Offline, or before any tile has loaded: both look like photos, and neither can be removed.
+    await act(async () => { header().props.onPress(); });
+    await act(async () => { tile("scan-x").props.onPress(); tile("pic-x").props.onPress(); });
+    expect(footer().props.children[1].props.children[1].props.children.props.disabled).toBe(true);
+    await act(async () => { header().props.onPress(); });
+    await act(async () => { tile("scan-x").props.onPress(); });
+    expect(viewerButton("Remove photo")).toBeUndefined();
+    // The viewer reads it: a PDF stays without Remove.
+    expect(mock.baby.api.attachment).toHaveBeenCalledWith("scan-x");
+    await act(async () => { answer("application/pdf"); });
+    expect(viewerButton("Remove photo")).toBeUndefined();
+    // An image gets it once read.
+    await act(async () => { all("FlatList")[0].props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 0 } } }); });
+    await act(async () => { renderer!.update(<Photos />); });
+    const key = all("FlatList")[0].props.data.map((one: { key: string }) => one.key);
+    expect(key).toEqual(["pic-x"]);
+    await act(async () => { answer("image/jpeg"); });
+    expect(viewerButton("Remove photo")).toBeDefined();
+  });
+  it("removes nothing if her place in the family changes while she's asked, and says so in the viewer", async () => {
+    parent();
+    await mount();
+    await act(async () => { tile("moment-file").props.onPress(); });
+    await act(async () => { viewerButton("Remove photo")!.props.onPress(); });
+    const fam = mock.baby.state.bootstrap.spaces[1];
+    mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, spaces: [mock.baby.state.bootstrap.spaces[0], { ...fam, access_version: 2 }] } };
+    await act(async () => { mock.alert.mock.calls[0][2][1].onPress(); });
+    await act(async () => undefined);
+    expect(mock.baby.state.outbox).toEqual([]);
+    expect(all("Text").map((n) => n.props.children)).toContain("This photo couldn’t be removed here. Open its entry to change it.");
+    // The words are about that photo: they go when she swipes to another.
+    await act(async () => { all("FlatList")[0].props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 0 } } }); });
+    expect(all("Text").map((n) => n.props.children)).not.toContain("This photo couldn’t be removed here. Open its entry to change it.");
+  });
+  it("never pushes another photo off Today, or drops one, when a write ahead of it fills Today (Neon, #1038)", async () => {
+    parent();
+    await mount();
+    await act(async () => { header().props.onPress(); });
+    await act(async () => { tile("moment-file").props.onPress(); tile("milestone-file").props.onPress(); });
+    // Another choice is on its way when she taps: by its turn, Today holds 11.
+    let land!: () => void;
+    const profile = mock.baby.api.profile;
+    mock.baby.api.profile = vi.fn((change: any) => new Promise((done) => { land = () => done(profile(change)); }));
+    const others = Array.from({ length: 11 }, (_, n) => ({ id: `p${n}`, child: "mia" }));
+    let first!: Promise<unknown>;
+    await act(async () => { first = changeTodayPhotos(mock.baby, () => others); });
+    let shown!: Promise<unknown>;
+    await act(async () => { shown = footer().props.children[1].props.children[0].props.children.props.onPress(); });
+    await act(async () => { land(); await first; await shown; });
+    // Only the first write went; hers would have needed 13, so nothing changed and she's told.
+    expect(mock.baby.api.profile).toHaveBeenCalledTimes(1);
+    expect(mock.baby.state.bootstrap.profile.today_photos).toEqual(others);
+    expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
   });
   it("opens as Photos for Today to choose, from the old link too", async () => {
     parent();

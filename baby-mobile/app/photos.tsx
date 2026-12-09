@@ -1,10 +1,10 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor } from "../lib/models";
-import { knownNotPhoto } from "../lib/concerns";
+import { knownNotPhoto, knownPhoto, rememberAttachmentType } from "../lib/concerns";
 import { recordDay } from "../lib/tracker";
 import { entryRoute, filterItems, isPaper, sourceWords, type GalleryItem, type GallerySource, type GalleryType } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
@@ -12,8 +12,8 @@ import { canShow, captionFor, chosenFor, detailFor, listWith, roomOnToday, today
 import { changeTodayPhotos, useAddPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { ownUploads } from "../lib/family-access";
-import { canRemove, removePhotos } from "../lib/album";
-import { holdLonger, takeBack } from "../lib/quick-care";
+import { canRemove, removePhotos, undoRemoval } from "../lib/album";
+import { holdLonger } from "../lib/quick-care";
 import { openAttachment } from "../lib/files";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { AlbumTile } from "../components/album-tile";
@@ -39,8 +39,8 @@ function Album({ childId }: { childId?: string }) {
   const b = useBaby(), toast = useToast(), add = useAddPhotos(), bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
     timeZone = bootstrap?.profile.timezone, { rows, failed, items, retry } = useGallery(childId),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
-    [known, setKnown] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null),
-    [notice, setNotice] = useState(""), [busy, setBusy] = useState(false), working = useRef(false);
+    [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null),
+    [notice, setNotice] = useState<{ text: string; at: number }>(), [busy, setBusy] = useState(false), working = useRef(false);
   const sources = (Object.keys(sourceWords) as GallerySource[]).filter((one) => items.some((item) => item.source === one)),
     // A place that's gone (its last item deleted or taken back) shows everything again rather than an empty choice.
     source = chosen === "all" || sources.includes(chosen) ? chosen : "all";
@@ -61,32 +61,46 @@ function Album({ childId }: { childId?: string }) {
     try { await action(); } catch (e) { say(messageFor(e)); } finally { working.current = false; setBusy(false); }
   }
   // The viewer covers the page's toasts, so what it needs to say goes on the viewer.
-  const say = (message: string) => viewing ? setNotice(message) : void toast(message);
-  /** On Today, newest first, or nothing at all if they don't all fit. */
+  const say = (message: string) => viewing ? setNotice({ text: message, at: Date.now() }) : void toast(message);
+  /**
+   * On Today, newest first, or nothing at all if they don't all fit. Decided in the write's own turn, from her list and
+   * what's on its way as this phone holds them then, so nothing she chose is pushed off and none is quietly dropped.
+   */
   async function showOnToday(list: readonly GalleryItem[]) {
-    const ids = list.map((item) => item.id).filter((id) => !onToday.has(id));
-    if (!ids.length) { setPicking(null); return say("Already on Today."); }
-    if (ids.length > roomOnToday(b.latest())) return say(todayFull);
-    await changeTodayPhotos(b, (now) => listWith(now, child!.id, [...ids, ...now.filter((one) => one.child === child!.id).map((one) => one.id)]));
-    if (!viewing) toast(ids.length > 1 ? `${ids.length} photos on Today.` : "On Today.");
+    let answer = "none" as "added" | "none" | "full", added = 0;
+    await changeTodayPhotos(b, (now, state) => {
+      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id), ids = [...new Set(list.map((item) => item.id))].filter((id) => !mine.includes(id)),
+        next = listWith(now, child!.id, [...ids, ...mine]);
+      if (!ids.length) return null;
+      if (ids.length > roomOnToday({ ...state, bootstrap: { ...state.bootstrap!, profile: { ...state.bootstrap!.profile, today_photos: now } } })
+        || next.length !== now.length + ids.length) { answer = "full"; return null; }
+      answer = "added"; added = ids.length;
+      return next;
+    });
+    if (answer === "full") return say(todayFull);
+    if (answer === "none") say("Already on Today.");
+    else if (!viewing) toast(added > 1 ? `${added} photos on Today.` : "On Today.");
     setPicking(null);
   }
   const offToday = (item: GalleryItem) => changeTodayPhotos(b, (now) =>
     listWith(now, child!.id, now.filter((one) => one.child === child!.id && one.id !== item.id).map((one) => one.id)));
   /** Asked first; then they're off their entries at once, held on this phone while Undo shows. */
   function remove(list: readonly GalleryItem[]) {
-    const many = list.length > 1;
+    // Her place in each family as it is when she taps: if it changes while she's asked, nothing is removed.
+    const many = list.length > 1, before = b.state.bootstrap?.spaces;
     Alert.alert(many ? `Remove ${list.length} photos?` : "Remove this photo?", `${many ? "They come" : "It comes"} off ${many ? "their entries" : "its entry"}. The ${many ? "entries stay" : "entry stays"}, with ${many ? "their" : "its"} words.`, [
       { text: "Keep", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: () => void run(async () => {
-        const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false), ids = await removePhotos(b, list, undoWindow(reader));
-        if (!ids) return toast("That photo has changed. Try again.");
+        const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false), ids = await removePhotos(b, list, undoWindow(reader), before);
+        if (!ids) return say(many ? "Those photos couldn’t be removed here. Open their entries to change them." : "This photo couldn’t be removed here. Open its entry to change it.");
         const until = Date.now() + undoShown(reader);
         await holdLonger(b, ids, until + undoGrace);
         setViewing(null);
         setPicking(null);
         toast(many ? `${list.length} photos removed.` : "Photo removed.", { label: "Undo", until, held: true,
-          onPress: async () => { toast(await takeBack(b, ids) ? "Undone." : "It was already removed."); } });
+          onPress: async () => {
+            try { toast(await undoRemoval(b, ids) ? "Undone." : "Too late to undo: it was already sent."); } catch (e) { toast(messageFor(e)); }
+          } });
       }) },
     ]);
   }
@@ -127,10 +141,10 @@ function Album({ childId }: { childId?: string }) {
           // While choosing, a paper stays where it is, dimmed: Today and Remove are for photos.
           return <AlbumTile key={item.id} id={item.id} accessibilityRole={picking ? "checkbox" : "button"} accessibilityLabel={label(item)}
             accessibilityState={picking ? { checked: on, disabled: paper } : undefined} picked={picking && !paper ? on : undefined} dim={!!picking && paper}
-            onToday={onToday.has(item.id)} onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); }}
+            onToday={onToday.has(item.id)} onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); else setTyped((n) => n + 1); }}
             onPress={() => picking ? !paper && pick(item.id) : paper
               ? router.push({ pathname: "/photo", params: { id: item.id, record: item.record.id, kind: item.record.kind, source: item.source, child: child.id } })
-              : (setNotice(""), setViewing(item.id))} />;
+              : (setNotice(undefined), setViewing(item.id))} />;
         })}
       </View>}
     {showing.length > shown && <Button secondary title="Show more" onPress={() => setShown((n) => n + pageSize)} />}
@@ -142,10 +156,25 @@ function Album({ childId }: { childId?: string }) {
         const on = onToday.has(item.id);
         return <>
           {canShow(item) && <ViewerButton icon={on ? "remove-circle-outline" : "sunny-outline"} title={on ? "Remove from Today" : "Show on Today"} busy={busy}
-            onPress={() => { setNotice(""); void run(() => on ? offToday(item) : showOnToday([item])); }} />}
+            onPress={() => { setNotice(undefined); void run(() => on ? offToday(item) : showOnToday([item])); }} />}
           <ViewerButton icon="share-outline" title="Share" busy={busy} onPress={() => void run(() => openAttachment(b.api, item.id, b.getToken, b.owner, b.current))} />
-          {canRemove(item, bootstrap, own) && <ViewerButton icon="trash-outline" title="Remove photo" busy={busy} onPress={() => remove([item])} />}
+          <RemoveButton item={item} may={canRemove(item, bootstrap, own)} busy={busy} onPress={() => remove([item])} onKnown={() => setTyped((n) => n + 1)} />
         </>;
       }} />}
   </Screen>;
+}
+
+/**
+ * Remove photo in the viewer: only once this phone has read the file as an image. One whose tile never loaded (further
+ * down the album) is looked up here, and until then there's no Remove.
+ */
+function RemoveButton({ item, may, busy, onPress, onKnown }: { item: GalleryItem; may: boolean; busy: boolean; onPress: () => void; onKnown: () => void }) {
+  const b = useBaby();
+  useEffect(() => {
+    if (knownPhoto(item.id) || knownNotPhoto(item.id)) return;
+    let active = true;
+    void b.api.attachment(item.id).then((one) => { rememberAttachmentType(item.id, one.mime_type); if (active) onKnown(); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [item.id]);
+  return may ? <ViewerButton icon="trash-outline" title="Remove photo" busy={busy} onPress={onPress} /> : null;
 }

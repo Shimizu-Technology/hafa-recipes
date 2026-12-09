@@ -101,6 +101,8 @@ import { addMutation, changedEndNotice, refusedEndNotice } from "./outbox";
 import { withoutWaitingPaper } from "./visit-papers";
 import { endSetKnows, withSessionAction } from "./session-actions";
 import type { SessionAction } from "./models";
+import { removePhotos, undoRemoval } from "./album";
+import { rememberAttachmentType } from "./concerns";
 import { reminderNotificationData } from "./notification-route";
 import { routineSchedule } from "./routine-report";
 let baby!: ReturnType<typeof useBaby>, renderer: ReactTestRenderer | undefined;
@@ -3622,5 +3624,33 @@ describe("a family made while a pass is in flight never wipes a dismissed alert 
     expect(errors.slice(1)).toEqual(Array(4).fill("Couldn’t sync — retrying"));
     // It asked the bootstrap again each time it was held (once per pull), never spinning.
     expect(mock.api.bootstrap.mock.calls.length).toBeLessThan(40);
+  });
+});
+
+describe("a photo taken off in the album, held while its Undo shows (Neon, #1038)", () => {
+  const walk = { ...optimisticRecord({ id: "walk", kind: "journal", title: "Walk", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z",
+    data: { moment: true, attachment_ids: ["p1", "p2"] } }), revision: 2, space_id: undefined };
+  const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); });
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    mock.saved = { ...emptyState(), bootstrap, records: [walk] } as DeviceState;
+    rememberAttachmentType("p1", "image/jpeg");
+  });
+  it("is marked sent before its request, so a late Undo says it's too late rather than Undone", async () => {
+    let finish!: () => void;
+    const save = mock.api.save;
+    mock.api.save = vi.fn((r: BabyRecord) => new Promise((done) => { finish = () => done(save(r)); }));
+    await mount(); await flush();
+    let ids: string[] | null = null;
+    await act(async () => { ids = await removePhotos(baby, [{ id: "p1", record: walk, source: "moment" }], 6500, undefined); await settle(); });
+    expect(ids).toHaveLength(1);
+    expect(mock.api.save).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(6600); await settle(); });
+    expect(mock.api.save).toHaveBeenCalledOnce();
+    expect(baby.state.outbox[0]).toMatchObject({ type: "save", photo_removal: ["p1"], sent: true });
+    expect(await undoRemoval(baby, ids!)).toBe(false);
+    await act(async () => { finish(); await settle(); });
+    await flush();
+    expect(baby.state.outbox).toEqual([]);
   });
 });

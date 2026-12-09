@@ -826,7 +826,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
             ];
             if (next.type === "save") {
               const value = { ...next.record, data: await withUploads(next.record, attachment_ids, (id) => api.record(id)) };
-              if (next.sleep_end || next.held_create) {
+              if (next.sleep_end || next.held_create || next.photo_removal) {
                 // As for a delete: once the request begins the API may have it, and Undo sees this before it can take it back.
                 let taken = false;
                 await commit((s) => {
