@@ -26,7 +26,7 @@ let renderer: ReactTestRenderer | undefined;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
-it("switching to Care logs moves nothing above the chips she tapped, and the sync line keeps its room (UI-07)", async () => {
+it("switching chips moves nothing above the chips she tapped, and the sync line keeps its room (UI-07)", async () => {
   await act(async () => { renderer = create(<JournalContent />); });
   const chips = () => renderer!.root.findAll((n) => String(n.type) === "FilterChips")[0];
   const above = () => {
@@ -34,13 +34,17 @@ it("switching to Care logs moves nothing above the chips she tapped, and the syn
     return nodes.slice(0, nodes.indexOf(chips())).map((n) => [n.type, n.props.title ?? n.props.placeholder ?? null]);
   };
   expect(renderer!.root.findAll((n) => String(n.type) === "SyncStatus").map((n) => n.props.reserve)).toEqual([true]);
+  // Journal is her writing only (D5): Care logs is its own page.
+  expect(chips().props.options.map((o: { label: string }) => o.label)).toEqual(["Timeline", "All writing", "Notes", "Doctor questions"]);
   const before = above();
   // Bring in pregnancy notes is offered, under the chips.
-  const offer = renderer!.root.findAll((n) => String(n.type) === "Row" && n.props.title === "Bring in pregnancy notes");
-  expect(offer).toHaveLength(1);
+  const offer = () => renderer!.root.findAll((n) => String(n.type) === "Row" && n.props.title === "Bring in pregnancy notes");
+  expect(offer()).toHaveLength(1);
   expect(before.map(([type]) => type)).not.toContain("Row");
-  await act(async () => chips().props.onChange("care"));
-  expect(chips().props.value).toBe("care");
-  expect(renderer!.root.findAll((n) => String(n.type) === "Row" && n.props.title === "Bring in pregnancy notes")).toHaveLength(0);
-  expect(above().map(([type]) => type)).toEqual(before.map(([type]) => type));
+  for (const value of ["question", "timeline", "writing", "journal"]) {
+    await act(async () => chips().props.onChange(value));
+    expect(chips().props.value).toBe(value);
+    expect(offer()).toHaveLength(1);
+    expect(above().map(([type]) => type)).toEqual(before.map(([type]) => type));
+  }
 });
