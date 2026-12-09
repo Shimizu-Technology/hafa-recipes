@@ -1,43 +1,54 @@
-import { useCallback, useEffect, useState } from "react";
-import { ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Animated, PanResponder, Platform, Text, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
 import { useBaby } from "@/lib/context";
 import type { LocalFile } from "../lib/models";
-import { sourceWords, type GalleryItem } from "../lib/gallery";
+import { entryRoute, type GalleryItem } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { stripItems } from "../lib/today-photos";
+import { captionFor, depthOf, detailFor, stripItems } from "../lib/today-photos";
 import { useAddPhotos, useSettleTodayPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
-import { useReducedMotion } from "./motion";
-import { Copy, Icon, PressTarget, fonts, radii, typeScale, useColors, useToast } from "./ui";
+import { useAppActive, useReducedMotion } from "./motion";
+import { PhotoViewer, photoSource, useFileToken, type ViewerPhoto } from "./photo-viewer";
+import { Copy, Icon, PressTarget, easeOut, fonts, radii, typeScale, useColors, useToast } from "./ui";
 
-/** How long each photo stays before the next fades in. */
+/** How long each photo stays on top before the next takes its place. */
 export const turnMs = 6000;
-/** "Not too big". At the largest text sizes it's smaller, so the tiles below still start on a small phone's first screen. */
-export const stripHeight = (fontScale: number) => fontScale >= 1.5 ? 88 : 128;
+/** How long the hand-off takes, and the one that went to the back takes to settle in. */
+const handOffMs = 700, settleMs = 300;
+/** A whole square photo, smaller at the largest text sizes so the tiles below still start on a small phone's first screen. */
+export const photoSide = (fontScale: number) => fontScale >= 1.5 ? 116 : 156;
+/** The frame round the photo, and the thicker strip under it that holds the caption. */
+const frame = 8, captionStrip = 32;
+const card = (fontScale: number) => ({ width: photoSide(fontScale) + frame * 2, height: photoSide(fontScale) + frame + captionStrip });
+/** The whole room, from the first draw: a card, with space for the ones behind it to lean. */
+export const stackHeight = (fontScale: number) => card(fontScale).height + 24;
+/** Where each card sits by how far back it is: the top one nearly straight, the two behind it leaning out either side. */
+const poses = [{ x: 0, y: 0, turn: -2, scale: 1 }, { x: 18, y: -3, turn: 5, scale: 0.96 }, { x: -18, y: -5, turn: -7, scale: 0.92 }];
+const native = Platform.OS !== "web";
 
 /**
- * The photos she chose, taking turns under the date on Today (Kami, Dec 8). Drawn from her profile with the page, at a
- * fixed height, so it never arrives later and pushes Today down. The slot stays once she's chosen some, even while they
- * load or if every one has gone, so the page never jumps. With none chosen, a parent gets a quiet tile in the same room
- * that adds some, until she hides it; anyone else gets nothing.
+ * The photos she chose, as a small stack of Polaroids under the date on Today (Leon, Dec 9). The room is fixed from the
+ * first draw, so nothing under it moves as they load, turn or go. The top card hands off to the next every few seconds
+ * while Today is in front; under Reduce Motion they never move by themselves, and she swipes through them. With none
+ * chosen, a parent gets a quiet tile in the same room that adds some, until she hides it; anyone else gets nothing.
  */
 export function TodayPhotoStrip({ childId, expecting = false }: { childId: string; expecting?: boolean }) {
   const b = useBaby(), { chosen, waiting } = useTodayPhotos(childId), child = b.state.bootstrap?.children.find((one) => one.id === childId);
   useSettleTodayPhotos();
-  if (chosen.length || waiting.length) return <Strip childId={childId} chosen={chosen} waiting={waiting} />;
+  if (chosen.length || waiting.length) return <Stack childId={childId} chosen={chosen} waiting={waiting} />;
   return child && canChangeBaby(b.state.bootstrap, child) && !hiddenOnToday(b.state.hiddenToday, `photos:${childId}`)
     ? <AddTile childId={childId} words={expecting ? "Add bump photos to show here" : `Add photos of ${child.name.trim() || "your baby"} to show here`} /> : null;
 }
 
-/** The strip's room with nothing in it yet: one tap to her photos, and Hide (with Undo) for someone who'd rather not. */
+/** The stack's room with nothing in it yet: one tap to her photos, and Hide (with Undo) for someone who'd rather not. */
 function AddTile({ childId, words }: { childId: string; words: string }) {
-  const b = useBaby(), c = useColors(), toast = useToast(), add = useAddPhotos(), { fontScale } = useWindowDimensions(), card = `photos:${childId}` as const,
-    set = (hide: boolean) => b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, card, hide) }));
+  const b = useBaby(), c = useColors(), toast = useToast(), add = useAddPhotos(), { fontScale } = useWindowDimensions(), hidden = `photos:${childId}` as const,
+    set = (hide: boolean) => b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, hidden, hide) }));
   const hide = () => void set(true).then(() => toast("Hidden. Photos & papers can still add them, and What shows brings this back.", { label: "Undo", onPress: () => void set(false) }));
-  return <View testID="today-photos" style={{ height: stripHeight(fontScale), borderRadius: radii.tile, overflow: "hidden", backgroundColor: c.soft }}>
+  return <View testID="today-photos" style={{ height: stackHeight(fontScale), borderRadius: radii.tile, overflow: "hidden", backgroundColor: c.soft }}>
     <PressTarget accessibilityRole="button" accessibilityLabel={words} accessibilityHint="Opens your photos" onPress={() => add(childId, true, toast)}
       style={{ ...absoluteFill, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 56 }}>
       <Icon name="camera-outline" size={24} color={c.muted} />
@@ -51,70 +62,110 @@ function AddTile({ childId, words }: { childId: string; words: string }) {
   </View>;
 }
 
-const choose = (childId: string) => router.push({ pathname: "/today-photos", params: { child: childId } });
-const open = (item: GalleryItem, child: string) =>
-  router.push({ pathname: "/photo", params: { id: item.id, record: item.record.id, kind: item.record.kind, source: item.source, child } });
-/** One photo on the strip: a saved one, or one still on this phone on its way. */
-type Shown = { key: string; item?: GalleryItem; file?: LocalFile };
+const choose = (childId: string) => router.push({ pathname: "/photos", params: { child: childId, today: "1" } });
+/** One photo in the stack: a saved one, or one still on this phone on its way. */
+type Shown = ViewerPhoto & { item?: GalleryItem };
 
-function Strip({ childId, chosen, waiting }: { childId: string; chosen: string[]; waiting: LocalFile[] }) {
-  const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), reduced = useReducedMotion(),
-    { rows, failed, items } = useGallery(childId), [broken, setBroken] = useState<string[]>([]),
-    [turn, setTurn] = useState(0), [token, setToken] = useState<string | null>(null), [focused, setFocused] = useState(true),
-    [width, setWidth] = useState(0),
+function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]; waiting: LocalFile[] }) {
+  const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), reduced = useReducedMotion(), awake = useAppActive(),
+    { rows, failed, items } = useGallery(childId), [broken, setBroken] = useState<string[]>([]), [focused, setFocused] = useState(true),
+    [turn, setTurn] = useState(0), [left, setLeft] = useState<string | null>(null), [viewing, setViewing] = useState<string | null>(null),
+    { token, refresh } = useFileToken(focused), timeZone = b.state.bootstrap?.profile.timezone,
+    // A fresh value for each turn, so the cards' new places and a hand-off not yet begun reach the screen in the same frame.
+    // Resetting one value instead left the native copy at its end on iOS, so the new top card stayed hidden.
+    handOff = useMemo(() => new Animated.Value(0), [turn]), settle = useMemo(() => new Animated.Value(left ? 0 : 1), [turn]),
+    size = card(fontScale), height = stackHeight(fontScale),
     // Those on their way come first, as they'll be once they land, so a new one is what she sees on coming back.
-    showing: Shown[] = [...waiting.map((file) => ({ key: file.id, file })),
-      ...stripItems(items, chosen).map((item) => ({ key: item.id, item }))].filter((one) => !broken.includes(one.key)),
-    current = showing[turn % Math.max(showing.length, 1)], height = stripHeight(fontScale);
+    showing: Shown[] = [...waiting.map((file) => ({ key: file.id, file, caption: "New photo, uploading" })),
+      ...stripItems(items, chosen).map((item) => ({ key: item.id, item, caption: captionFor(item.record, timeZone), detail: detailFor(item, timeZone),
+        entry: () => router.push(entryRoute(item.record)) }))].filter((one) => !broken.includes(one.key)),
+    count = showing.length, top = count ? showing[depthOf(turn, 0, count)] : undefined;
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
-  // The files need a signed-in request. A fresh token comes each time Today is back on screen or back online, and with
-  // each turn, so a photo shown later still opens; when a refresh fails, the last one stays.
-  useEffect(() => {
-    if (!focused) return;
-    let active = true;
-    void b.getToken().then((value) => { if (active && value) setToken(value); }).catch(() => undefined);
-    return () => { active = false; };
-  }, [b.owner, focused, b.online]);
-  // Only while Today is on screen, and never under Reduce Motion: then she swipes through them herself.
-  useEffect(() => {
-    if (reduced !== false || !focused || showing.length < 2) return;
-    let active = true;
-    const timer = setTimeout(() => void b.getToken().catch(() => null).then((value) => {
-      if (!active) return;
-      if (value) setToken(value);
-      setTurn((n) => n + 1);
-    }), turnMs);
-    return () => { active = false; clearTimeout(timer); };
-  }, [reduced, focused, showing.length, turn]);
-  // Never cached, like every private file in Baby, so a photo taken back can't keep showing from memory.
-  // One still on this phone is its own copy there.
-  const photo = (one: Shown, fade: boolean) => !one.file && !token ? null : <Image accessibilityIgnoresInvertColors cachePolicy="none" contentFit="cover"
-    source={one.file ? { uri: one.file.uri } : { uri: b.api.attachmentUrl(one.key), headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } }}
-    transition={fade ? { duration: 800, effect: "cross-dissolve" } : 0} style={{ flex: 1 }}
-    onError={() => setBroken((now) => now.includes(one.key) ? now : [...now, one.key])} />;
-  const label = (one: Shown, at: number) =>
-    `${one.item ? `Your photo from ${sourceWords[one.item.source]}` : "Your new photo, still uploading"}${showing.length > 1 ? `, ${at + 1} of ${showing.length}` : ""}`,
-    tap = (one: Shown) => one.item ? open(one.item, childId) : choose(childId);
-  return <View testID="today-photos" onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-    style={{ height, borderRadius: radii.tile, overflow: "hidden", backgroundColor: c.soft }}>
-    {/* Nothing until Reduce Motion is known, so a reduced phone never sees a fade first. */}
-    {/* A saved photo waits for a token; one still on this phone doesn't need it. */}
-    {(!token && !showing.some((one) => one.file)) || reduced === null ? null : reduced ? <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
-      {showing.map((one, at) => <PressTarget key={one.key} accessibilityRole="button" accessibilityLabel={label(one, at)} accessibilityHint="Opens the photo"
-        onPress={() => tap(one)} style={{ width, height }}>{photo(one, false)}</PressTarget>)}
-    </ScrollView> : current ? <PressTarget accessibilityRole="button" accessibilityLabel={label(current, turn % showing.length)} accessibilityHint="Opens the photo"
-      onPress={() => tap(current)} style={{ flex: 1 }}>{photo(current, true)}</PressTarget> : null}
+  // The one that just went to the back settles in behind the others.
+  useEffect(() => { if (left) Animated.timing(settle, { toValue: 1, duration: settleMs, easing: easeOut, useNativeDriver: native }).start(); }, [settle]);
+  const step = (by: number) => { setLeft(null); setTurn((n) => n + by); };
+  // The top card slides away and the next comes forward. A fresh token comes with each turn, so a photo shown later still opens.
+  const advance = () => {
+    if (count < 2) return;
+    const leaving = top?.key ?? null;
+    void refresh();
+    Animated.timing(handOff, { toValue: 1, duration: handOffMs, easing: easeOut, useNativeDriver: native }).start(({ finished }) => {
+      if (finished) { setLeft(leaving); setTurn((n) => n + 1); }
+    });
+  };
+  // Only while Today is in front, the app is open and she isn't looking at one full screen; never under Reduce Motion.
+  const moving = reduced === false && focused && awake && !viewing && count > 1;
+  useTurnTimer(moving, advance, [turn, count]);
+  // Sideways swipes go through them by hand: at once under Reduce Motion, with the same hand-off otherwise.
+  const swiped = useRef((_: number) => undefined as void);
+  swiped.current = (by) => by > 0 && reduced === false ? advance() : step(by);
+  const swipe = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderRelease: (_, g) => { if (Math.abs(g.dx) > 30) swiped.current(g.dx < 0 ? 1 : -1); },
+  })).current;
+  const label = (one: Shown) => `${one.caption}${count > 1 ? `, photo ${showing.indexOf(one) + 1} of ${count}` : ""}`;
+  // A card moves from its own pose to the one in front of it as the hand-off runs; the top one slides away to the left.
+  // The one coming into the back slot fades in where it is, and the one that just left settles in behind.
+  const pose = (depth: number, settling: boolean) => {
+    const incoming = depth === poses.length, from = poses[Math.min(depth, poses.length - 1)],
+      to = incoming ? from : depth ? poses[depth - 1] : { x: -size.width * 0.6, y: 10, turn: -14, scale: 1 },
+      at = (a: number | string, z: number | string) => handOff.interpolate({ inputRange: [0, 1], outputRange: [a, z] as number[] | string[] }),
+      fade = depth === 0 ? handOff.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0, 0] }) : incoming ? handOff : null;
+    return { opacity: settling ? fade ? Animated.multiply(fade, settle) : settle : fade ?? 1,
+      transform: [{ translateX: at(from.x, to.x) }, { translateY: at(from.y, to.y) }, { rotate: at(`${from.turn}deg`, `${to.turn}deg`) }, { scale: at(from.scale, to.scale) }] };
+  };
+  // At most the three that show and the one that's next in, the furthest back drawn first.
+  const cards = showing.map((one, at) => ({ one, depth: depthOf(at, turn, count) })).filter(({ depth }) => depth <= Math.min(poses.length, count - 1))
+    .sort((x, y) => y.depth - x.depth);
+  return <View testID="today-photos" {...swipe.panHandlers} style={{ height }}>
+    {/* Nothing until Reduce Motion is known, so a reduced phone never sees a turn first. Before her photos are read, one empty card holds the place. */}
+    {reduced !== null && (count ? cards : !rows && !failed ? [{ one: null, depth: 0 }] : []).map(({ one, depth }) => {
+      const source = one && photoSource(b, one, token);
+      return <Animated.View key={one?.key ?? "waiting"} pointerEvents={depth ? "none" : "auto"} accessibilityElementsHidden={!!depth}
+        importantForAccessibility={depth ? "no-hide-descendants" : "auto"}
+        style={[{ position: "absolute", left: "50%", marginLeft: -size.width / 2, top: (height - size.height) / 2, width: size.width, height: size.height },
+          pose(depth, !!one && one.key === left && depth === count - 1)]}>
+        <PressTarget accessibilityRole="button" accessibilityLabel={one ? label(one) : "Your photos, loading"} accessibilityHint={one ? "Opens it full screen" : undefined}
+          accessibilityActions={count > 1 ? [{ name: "next", label: "Next photo" }, { name: "previous", label: "Previous photo" }] : undefined}
+          onAccessibilityAction={(e) => step(e.nativeEvent.actionName === "next" ? 1 : -1)}
+          disabled={!one} onPress={() => one && setViewing(one.key)}
+          style={{ flex: 1, padding: frame, paddingBottom: 0, borderRadius: 4, backgroundColor: c.polaroid,
+            shadowColor: "#000", shadowOpacity: 0.16, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } }}>
+          <View style={{ width: photoSide(fontScale), height: photoSide(fontScale), backgroundColor: c.soft }}>
+            {source && <Image accessibilityIgnoresInvertColors cachePolicy="none" contentFit="cover" source={source} style={{ flex: 1 }}
+              onError={() => setBroken((now) => now.includes(one.key) ? now : [...now, one.key])} />}
+          </View>
+          <View style={{ height: captionStrip, justifyContent: "center", paddingHorizontal: 2 }}>
+            {!!one && <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={{ fontFamily: fonts.displayItalic, fontSize: 15, lineHeight: 19, color: c.polaroidInk, textAlign: "center" }}>
+              {one.caption}</Text>}
+          </View>
+        </PressTarget>
+      </Animated.View>;
+    })}
     {/* Every one she chose is gone (deleted, or no longer hers to see): the same room, with a way to choose again. */}
-    {!showing.length && (!!rows || failed) && <PressTarget accessibilityRole="button" onPress={() => choose(childId)}
-      style={{ ...absoluteFill, alignItems: "center", justifyContent: "center", padding: 12 }}>
+    {!count && (!!rows || failed) && <PressTarget accessibilityRole="button" onPress={() => choose(childId)}
+      style={{ ...absoluteFill, alignItems: "center", justifyContent: "center", padding: 12, borderRadius: radii.tile, backgroundColor: c.soft }}>
       <Copy kind="small" tone="muted" align="center" lines={2} limit={1.3}>{failed ? "Your photos need a connection." : "Choose photos for Today"}</Copy>
     </PressTarget>}
-    {/* Over the photo, so it never moves anything. */}
-    {!!showing.length && <PressTarget accessibilityRole="button" accessibilityLabel="Choose photos for Today" onPress={() => choose(childId)}
-      hitSlop={8} style={{ position: "absolute", right: 6, bottom: 6, width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: c.scrim }}>
-      <Icon name="images-outline" size={18} color="#fff" />
+    {/* In the room's corner, clear of the cards, so it never moves anything. */}
+    {!!count && <PressTarget accessibilityRole="button" accessibilityLabel="Choose photos for Today" onPress={() => choose(childId)}
+      hitSlop={4} style={{ position: "absolute", right: 0, bottom: 4, width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: c.soft }}>
+      <Icon name="images-outline" size={18} color={c.text} />
     </PressTarget>}
+    {!!viewing && <PhotoViewer photos={showing} start={viewing} onClose={() => setViewing(null)} />}
   </View>;
+}
+
+/** Runs `run` once `turnMs` after each change of `deps`, while `on`. */
+function useTurnTimer(on: boolean, run: () => void, deps: unknown[]) {
+  const latest = useRef(run);
+  latest.current = run;
+  useLayoutEffect(() => {
+    if (!on) return;
+    const timer = setTimeout(() => latest.current(), turnMs);
+    return () => clearTimeout(timer);
+  }, [on, ...deps]);
 }
 
 const absoluteFill = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } as const;

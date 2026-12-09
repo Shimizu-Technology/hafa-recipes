@@ -31,6 +31,31 @@ export function SyncStatus({ reserve = false, only }: { reserve?: boolean; only?
   </PressTarget>;
 }
 
+/**
+ * Today's quiet line, at the end of the date instead of on a row of its own, so Today keeps no empty line under the date
+ * (Leon, Dec 9). Its room is always kept, at the width of its longest words, so the date never rewraps when it shows.
+ * What needs her still goes in `<SyncStatus only="alerts" />`.
+ */
+export function SyncMark() {
+  const b = useBaby(), c = useColors(), said = !!syncAlert(b, c.muted), waiting = waitingToSend(b.state), offline = !b.online || b.unreachable,
+    message = said || (!offline && !waiting.length) ? null : offline ? waiting.length ? "Saved on this phone · offline" : "Offline · showing what’s on this phone"
+      : b.syncing ? "Saved on this phone · syncing" : "Saved on this phone",
+    words = !message ? "" : offline ? "Offline" : b.syncing ? "Syncing" : "Not sent yet",
+    mark = (text: string, hidden = false) => <View accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+      style={{ flexDirection: "row", alignItems: "center", gap: 4, opacity: hidden ? 0 : 1 }}>
+      <Icon name={offline ? "cloud-offline-outline" : "cloud-upload-outline"} size={14} color={c.muted} />
+      <Copy kind="small" tone="muted" lines={1} limit={1.3}>{text}</Copy>
+    </View>;
+  return <View testID="sync-mark">
+    {/* Unseen, it holds the room of the longest words. */}
+    {mark("Not sent yet", true)}
+    {!!message && <PressTarget accessibilityRole="button" accessibilityLabel={`${message}. Review sync status`} hitSlop={12}
+      onPress={() => router.push("/sync")} style={{ position: "absolute", top: 0, right: 0, bottom: 0, justifyContent: "center" }}>
+      {mark(words)}
+    </PressTarget>}
+  </View>;
+}
+
 /** What needs her, or null when sync is just quietly getting on with it. */
 function syncAlert(b: ReturnType<typeof useBaby>, muted: string) {
   if (b.needsSignIn)

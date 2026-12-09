@@ -12,12 +12,12 @@ import { useGallery } from "../lib/use-gallery";
 import { canShow, chosenPhotos, listWith, maxTodayPhotos, pendingStatus, waitingFor } from "../lib/today-photos";
 import { changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
-import { SavedThumb } from "@/components/saved-thumb";
-import { Button, Copy, Icon, Loading, Notice, PressTarget, Row, Screen, useColors, useToast } from "@/components/ui";
+import { AlbumTile, Tick, tileCell } from "../components/album-tile";
+import { Button, Copy, Loading, Notice, Row, Screen, useColors, useToast } from "@/components/ui";
 
 /**
- * Choose photos for Today: the photos saved for this baby that she can see (the same list as Photos & papers, so a
- * caregiver never sees a parent's own), tapped on or off. Kept in her own profile, so each person chooses their own. A
+ * Choose photos for Today: the album (Photos & papers) opened to choose, with what's on Today ticked. Only the photos
+ * saved for this baby that she can see (the same list as the album, so a caregiver never sees a parent's own), tapped on or off. Kept in her own profile, so each person chooses their own. A
  * parent can add new ones from here: they come back ticked, first, while they upload.
  */
 /** As Photos & papers loads them: more only when she asks, so no tile below is fetched. */
@@ -67,10 +67,6 @@ export default function TodayPhotos() {
       setBusy(false);
     }
   }
-  const mark = (on: boolean) => <View style={{ position: "absolute", top: 6, right: 6, width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center",
-    backgroundColor: on ? c.addFill : "rgba(0,0,0,0.35)", borderWidth: 2, borderColor: "#fff" }}>
-    {on && <Icon name="checkmark" size={16} color="#fff" />}
-  </View>;
   if (!child) return <Screen title="Photos for Today" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
   return <Screen title="Photos for Today" subtitle={child.name} back
     footer={<Button title="Save" busy={busy} onPress={() => void save()} />}>
@@ -82,26 +78,23 @@ export default function TodayPhotos() {
     {failed && <Notice>{photos.length ? "Showing what’s on this phone. Older photos need a connection." : "Photos need a connection to load."}</Notice>}
     {!rows && !failed && !photos.length && !waiting.length ? <Loading label="Looking for photos…" />
       : !photos.length && !waiting.length ? <Copy tone="muted">{failed ? "" : "No photos yet. Photos on moments, milestones and the journal can show here."}</Copy>
-      : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      : <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
         {/* Still uploading: ticked, and settled once they land, when each becomes the tile it'll stay. */}
         {waiting.map((file) => <View key={file.id} accessible accessibilityRole="checkbox" accessibilityState={{ checked: true, disabled: true }}
-          accessibilityLabel="New photo, uploading. It’s on Today."
-          style={{ width: "32%", aspectRatio: 1, borderRadius: 10, overflow: "hidden", backgroundColor: c.surface, borderWidth: 3, borderColor: c.addFill }}>
-          <Image accessibilityIgnoresInvertColors cachePolicy="none" contentFit="cover" source={{ uri: file.uri }} style={{ flex: 1 }} />
-          {mark(true)}
+          accessibilityLabel="New photo, uploading. It’s on Today." style={tileCell}>
+          <View style={{ flex: 1, overflow: "hidden", backgroundColor: c.surface }}>
+            <Image accessibilityIgnoresInvertColors cachePolicy="none" contentFit="cover" source={{ uri: file.uri }} style={{ flex: 1 }} />
+            <Tick on />
+          </View>
         </View>)}
         {photos.slice(0, shown).map((item) => {
           const on = kept.includes(item.id), off = broken.includes(item.id);
-          return <PressTarget key={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: !on && (full || off) }}
+          // A tile that won't open stays where it is, without a mark, so nothing around it moves. The mark is over the photo,
+          // so a tap changes only its own mark.
+          return <AlbumTile key={item.id} id={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: !on && (full || off) }}
             accessibilityLabel={`${off ? "Photo that won’t open" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, bootstrap?.profile.timezone))}`}
-            onPress={() => toggle(item.id)}
-            style={{ width: "32%", aspectRatio: 1, borderRadius: 10, overflow: "hidden", backgroundColor: c.surface, borderWidth: 3, borderColor: on ? c.addFill : "transparent" }}>
-            {/* A tile that won't open stays where it is, without a mark, so nothing around it moves. */}
-            <SavedThumb id={item.id} onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); }}
-              onError={() => setBroken((now) => now.includes(item.id) ? now : [...now, item.id])} />
-            {/* Over the photo, so a tap changes only its own mark. */}
-            {!off && mark(on)}
-          </PressTarget>;
+            onPress={() => toggle(item.id)} picked={off ? undefined : on}
+            onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); }} onError={() => setBroken((now) => now.includes(item.id) ? now : [...now, item.id])} />;
         })}
       </View>}
     {photos.length > shown && <Button secondary title="Show more" onPress={() => setShown((n) => n + pageSize)} />}

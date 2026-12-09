@@ -2,7 +2,8 @@ import schedule from "../content/aap_well_visits.json";
 import { canPreview } from "./weekly-content";
 import type { BabyRecord } from "./models";
 import { midnight } from "./events";
-import { dayKey } from "./tracker";
+import { dayKey, recordDay } from "./tracker";
+import { isGoingHome, shotName } from "./birth-sync";
 import { shotLabel } from "./trackers";
 
 export { shotLabel };
@@ -40,11 +41,22 @@ export const calendarVisit = (rows: readonly BabyRecord[], visit: Pick<WellVisit
 
 /** A milestone or a shot only means something for its baby: as "general" it would drop off that baby's lists and look lost. */
 export const staysWithBaby = ({ kind, data }: Pick<BabyRecord, "kind" | "data">) => kind === "milestone" || (kind === "custom" && data.label === shotLabel);
-/** A milestone or a shot is kept by its date, and its noon is only how the date is stored. A log has a real time. */
-export const datedOnly = ({ kind, data }: Pick<BabyRecord, "kind" | "data">) => kind === "milestone" || (kind === "custom" && data.label === shotLabel);
-/** Shots she recorded for this child, newest first. A custom entry labelled "Shot" is all a shot is. */
-export const recordedShots = (rows: readonly BabyRecord[], childId: string | null) =>
-  rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.child_id === childId).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+/** A milestone, a shot or the going-home weight is kept by its date, and its noon is only how the date is stored. A log has a real time. */
+export const datedOnly = (row: Pick<BabyRecord, "kind" | "data"> & Partial<Pick<BabyRecord, "id" | "child_id" | "title">>) =>
+  row.kind === "milestone" || (row.kind === "custom" && row.data.label === shotLabel) || isGoingHome(row);
+/**
+ * Shots she recorded for this child, newest first. A custom entry labelled "Shot" is all a shot is. The same shot on the
+ * same day counts once, the newest kept, whichever phones made it: the Birth record's Hep B and one typed on another
+ * phone before it synced. Nothing is deleted.
+ */
+export const recordedShots = (rows: readonly BabyRecord[], childId: string | null, timeZone?: string | null) =>
+  onceEachShot(rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.child_id === childId), timeZone);
+/** Shots newest first, each name once a day for each baby. */
+export function onceEachShot(shots: readonly BabyRecord[], timeZone?: string | null) {
+  const seen = new Set<string>();
+  return [...shots].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.created_at.localeCompare(a.created_at))
+    .filter((row) => { const key = `${row.child_id}:${shotName(row.title)}@${recordDay(row.occurred_at, timeZone)}`; return !seen.has(key) && !!seen.add(key); });
+}
 /** Shots given at one visit, oldest first, as she added them. */
 export const visitShots = (rows: readonly BabyRecord[], eventId: string) =>
   rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.data.event_id === eventId).sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.created_at.localeCompare(b.created_at));

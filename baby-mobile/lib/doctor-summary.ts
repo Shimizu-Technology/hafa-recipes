@@ -11,6 +11,7 @@ import { mutationRecordId, pendingRecords } from "./outbox";
 import { addDays, clockIn, dayRange, keyDate, recordDay } from "./tracker";
 import { moreKinds, trackerFor } from "./trackers";
 import { noTitle } from "./journal-title";
+import { onceEachShot } from "./well-visits";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
 import { holdsPhotos, inAppWords, isConcern, photoCount, waitingFiles } from "./concerns";
 import { isMoment } from "./moments";
@@ -278,7 +279,9 @@ function pumpingDays(rows: BabyRecord[], timezone: string) {
 }
 function logSections(logs: BabyRecord[], timezone: string, limit: { notes: number; letters: number }, birth: string[] = []) {
   const of = (kind: BabyRecord["kind"]) => logs.filter((row) => row.kind === kind),
-    custom = of("custom"), shots = custom.filter((row) => trackerFor(row)?.id === "shot"), others = custom.filter((row) => !shots.includes(row));
+    custom = of("custom"), recorded = custom.filter((row) => trackerFor(row)?.id === "shot"), others = custom.filter((row) => !recorded.includes(row)),
+    // The Birth record's Hep B and one typed on another phone are one shot.
+    shots = onceEachShot(recorded, timezone);
   return [
     listSection("Medicine", of("medicine"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [d.name, d.dose].filter(Boolean).join(", ")); }),
     listSection("Temperature", of("temperature"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [`${d.value} °${d.unit === "c" ? "C" : "F"}`, d.method].filter(Boolean).join(", ")); }),

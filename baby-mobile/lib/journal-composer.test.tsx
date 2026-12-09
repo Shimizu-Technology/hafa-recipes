@@ -433,6 +433,17 @@ it("keeps her own link when a shared visit note was switched to Just me, closed 
   await act(async () => { await account.drain(); });
   expect(account.state.outbox.at(-1)).toMatchObject({ space_id: "me", record: { data: { event_id: null, own_event_id: "v" } } });
 });
+it("sends a photo removal still held on the entry as Edit opens, so the edit can't be built on one Undo takes back (Neon, #1038)", async () => {
+  const withPhoto = entry({ data: { attachment_ids: ["p1"] } }), account = setup([withPhoto]);
+  account.api.attachment = vi.fn(() => new Promise(() => undefined));
+  account.state.outbox = [{ id: "off", generation: 1, type: "save", files: [], photo_removal: ["p1"], hold_until: new Date(Date.now() + 8000).toISOString(),
+    record: { ...withPhoto, data: { attachment_ids: [] } } }];
+  scope.params = { id: "old" };
+  await open();
+  await act(async () => { await account.drain(); });
+  expect(new Date(account.state.outbox[0].hold_until).getTime()).toBeLessThanOrEqual(Date.now());
+  expect(account.sync).toHaveBeenCalled();
+});
 it("trusts the saved row over a draft kept from before the entry moved", async () => {
   const account = setup([entry({ space_id: "fam" })], { "record:old": { ...entry({ space_id: "me" }), files: [], existing: true } });
   account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [

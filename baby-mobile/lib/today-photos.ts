@@ -1,5 +1,8 @@
-import type { Bootstrap, DeviceState, LocalFile, TodayPhoto } from "./models";
-import { isPaper, type GalleryItem } from "./gallery";
+import type { BabyRecord, Bootstrap, DeviceState, LocalFile, TodayPhoto } from "./models";
+import { isPaper, sourceWords, type GalleryItem } from "./gallery";
+import { friendlyDate } from "./care-format";
+import { recordDay } from "./tracker";
+import { noTitle } from "./journal-title";
 import { knownNotPhoto } from "./concerns";
 import { mutationRecordIds } from "./mutation-chain";
 import { inheritedFiles, pendingRecords } from "./outbox";
@@ -30,6 +33,17 @@ export function stripItems(items: readonly GalleryItem[], chosen: readonly strin
   const byId = new Map(items.filter(canShow).map((item) => [item.id, item]));
   return chosen.flatMap((id) => byId.get(id) ?? []);
 }
+
+/** An entry's own title, if it has one: a journal entry with none stores `noTitle`, which says nothing on a photo. */
+const titleOf = (record: Pick<BabyRecord, "kind" | "title">) => { const title = record.title?.trim(); return title && !(record.kind === "journal" && title === noTitle) ? title : ""; };
+/** A photo's caption on its card: its entry's title, or the day it's from. */
+export const captionFor = (record: Pick<BabyRecord, "kind" | "title" | "occurred_at">, timeZone?: string | null) =>
+  titleOf(record) || friendlyDate(recordDay(record.occurred_at, timeZone));
+/** The viewer's quieter line: where it's from, and the day when the caption is a title. */
+export const detailFor = (item: GalleryItem, timeZone?: string | null) =>
+  [sourceWords[item.source], titleOf(item.record) && friendlyDate(recordDay(item.record.occurred_at, timeZone))].filter(Boolean).join(" · ");
+/** How far behind the top card one is, counting on from `turn`, so the stack goes round. */
+export const depthOf = (index: number, turn: number, count: number) => ((index - turn) % count + count) % count;
 
 /**
  * The whole list to save after she picks for one baby: the other babies' choices stay, this one's become `ids`. Nothing
@@ -67,9 +81,15 @@ export function pendingStatus(state: Queue, pending: PendingToday):
 /** Photos still on their way to Today, for one baby or for all of them. */
 export const waitingFor = (state: Queue, childId?: string) => (state.todayPending ?? [])
   .filter((one) => !childId || one.child === childId).flatMap((one) => { const now = pendingStatus(state, one); return now !== "drop" && "waiting" in now ? now.waiting : []; });
-/** How many more fit on Today, across every baby, counting those on their way. */
+/** Landed photos not yet in her list: the next settle adds them, so they already take their room. */
+const landedFor = (state: Queue & Pick<DeviceState, "bootstrap">) => {
+  const chosen = new Set(chosenPhotos(state.bootstrap).map((one) => one.id));
+  return [...new Set((state.todayPending ?? []).flatMap((one) => { const now = pendingStatus(state, one); return now !== "drop" && "landed" in now ? now.landed : []; }))]
+    .filter((id) => !chosen.has(id));
+};
+/** How many more fit on Today, across every baby, counting those on their way and those landed but not yet in her list. */
 export const roomOnToday = (state: Queue & Pick<DeviceState, "bootstrap">) =>
-  Math.max(0, maxTodayPhotos - chosenPhotos(state.bootstrap).length - waitingFor(state).length);
+  Math.max(0, maxTodayPhotos - chosenPhotos(state.bootstrap).length - waitingFor(state).length - landedFor(state).length);
 
 /**
  * Her list once some that were on their way have landed: newest first, ahead of what she'd chosen for that baby. Only as
