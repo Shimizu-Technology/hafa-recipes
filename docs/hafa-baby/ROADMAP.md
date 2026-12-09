@@ -567,7 +567,8 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
 - **Before:** Today shows "Next visit · Thursday 9:00 · 2 questions" from the evening before. The visit page's question box is the one place to add a question.
 - **Add → Question for the doctor** asks which upcoming visit it's for, and defaults to the next one for the same person.
   - A question for Me is never offered on a baby's visit, and the other way round.
-  - Matching goes by `child_id`, `null` meaning the parent. This fixes the walkthrough's pregnancy question showing up on a newborn's checkup.
+  - Matching goes by `child_id` for a baby. For a parent (`child_id: null`) it goes by the visit's `for_member` (D0): a question asked as Me records the asker as its parent and only matches visits whose `for_member` is that parent, so Leon's question never lands on Kami's visit. A visit with no `for_member` (made before D0) matches its creator. This also fixes the walkthrough's pregnancy question showing up on a newborn's checkup.
+  - The default is the asker's own next visit, else the baby's next visit. When both parents have one, it's the asker's.
 - **The page, top to bottom:**
   1. The hero card.
   2. **Questions** (before).
@@ -575,6 +576,7 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
      - **Numbers.** For a baby: weight, length and head, as `growth` with `event_id`, the sheet A and #978 already have. For Me: her weight and blood pressure, as her own `custom` logs labelled "My weight" and "Blood pressure", linked to the visit, in the same sheet the Today tiles open.
        - The BP sheet keeps its reviewed medical text word for word.
        - Her sheet says "Only you can see this" under its title, because her numbers stay in her personal space (Leon's default, decision 3).
+       - Numbers for a parent is offered only to that parent (`for_member` is the reader). When Leon opens a visit he booked for Kami, he sees no Numbers button, since nothing may write into another person's personal space.
      - **Shots.** Baby only. The repo has no vaccine schedule: `content/aap_well_visits.json` holds visit ages and two links, and `lib/well-visits.ts:10-12` says "No vaccine schedule is copied". So the sheet works the way Medicine's recent names do (`recentMedicines` in `lib/more-logs.ts`):
        - one-tap chips for the shot names this family has already recorded for this baby, newest first;
        - a free-text "Which shot?" box under them.
@@ -608,7 +610,8 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
   - "Your own notes" entries show under What they said, marked as her notes, still opening in Journal.
 - **Older builds:** builds 61 to 69 still edit Results and Follow up, and the new page shows what they write. Their edits keep D0's fields through `PATCH_ADDITIONS`.
 - **Sharing:**
-  - Caregivers see the visit's calendar details, never notes, numbers, papers, results or follow-up (section 1). The four buttons aren't shown to them, and the API already strips those fields for them.
+  - Caregivers see the visit's calendar details, never notes, papers, results or follow-up (section 1). The four buttons aren't shown to them, and the API already strips those fields for them.
+  - A baby's weight, length and head from a visit is an ordinary family `growth` record, which caregivers can read today like any growth entry (`access.py:22-25,147-168`). That stays as it is: the visit link (`event_id`) is the only visit detail on it, and D0's caregiver view drops `event_id` from growth rows so a caregiver can't tie the number to the visit. Test: a caregiver reads the growth row without `event_id`. Kami's own numbers never reach a caregiver, since they're in her personal space.
   - A Just me visit stays personal. Book next starts in the visit's own space, as #616 has it.
   - Her numbers are private to her (see the decisions below).
 
@@ -677,8 +680,10 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
   - These rules live in a small `reconcileBirth()` with a "settled" set on the device, so nothing retries in the background.
   - Today a 409 save stays in the outbox with `error`/`conflict` (`lib/context.tsx:959-960`; 410 without files is already dropped at `:914-917`), so D4 also touches `lib/context.tsx` (the quiet settle for these ids) and `lib/models.ts` (the persisted settled set).
 - **No doubles:** Well visits & shots and the Growth chart count records only, never the details booleans. Before making a Hep B shot, the reconcile looks for any shot named Hep B on the birth date and makes none if one exists.
+  - That local scan can't see a hand-made Hep B shot another phone still has queued offline. So the Shots list and `recordedShots` count same-name, same-day shots for a baby once, newest kept, whichever phones made them. Nothing is deleted. Test: a fixed-id Hep B and a hand-made Hep B on the birth date from another phone show and count as one.
 - **Changes:**
   - Changing the going-home weight on the Birth record edits that growth record too, and still writes `details.hospital`, so older builds and the doctor summary keep reading it.
+  - **Edits from older builds:** builds 61 to 69 change only `details.hospital`. When a newer phone reconciles and the fixed-id growth record exists with a different weight or date, it PATCHes that record to match the details (the details are the source of truth for the going-home weight). When the details are cleared, the record stays and the Birth record shows "Still on the Growth chart · Remove", since the reconcile never deletes on its own. A growth record she deleted is never re-created (above). Test: an older-build change from 3200 g to 3300 g moves the chart point.
   - Unticking Hep B asks "Also take it off Shots?", with Undo, and never deletes on its own.
   - An older build unticking it leaves the shot, which is a known limit.
 - **Older builds:** builds 61 to 69 see an ordinary shot and growth entry. No API change. This is a phone-side write of the user's own data, so it follows the guardrail's spirit: it only creates, uses fixed ids, runs only for a parent of that baby, never deletes on its own, and settles every 409 and 410.
