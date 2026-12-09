@@ -82,7 +82,7 @@ vi.mock("@/components/tracker-panel", () => import("../components/tracker-panel"
 vi.mock("@/components/feed-timer", () => ({ LegacyTimer: "LegacyTimer" }));
 vi.mock("@/components/care-glance", () => ({ CareGlance: "CareGlance", useMinuteClock: () => new Date() }));
 vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
-for (const [path, names] of Object.entries({ "@/components/child-filter": ["ChildFilter"], "@/components/sync-status": ["SyncStatus"], "../components/record-menu": ["DeleteQuestions"],
+for (const [path, names] of Object.entries({ "@/components/child-filter": ["ChildFilter"], "@/components/sync-status": ["SyncStatus", "SyncMark"], "../components/record-menu": ["DeleteQuestions"],
   "@/components/waiting-shares": ["WaitingShares"], "@/components/due-reminders": ["DueReminders"], "@/components/news-ask": ["NewsAsk"], "@/components/notify-prompt": ["NotifyPrompt"],
   "@/components/stage-options": ["BabySetupCard"], "@/components/while-you-slept": ["WhileYouSlept"], "@/components/medicine-today": ["MedicineToday"],
   "@/components/tracker-suggestion": ["TrackerSuggestion"], "../components/this-week": ["ThisWeek", "DayOfLife", "BirthWelcome"], "@/components/event-row": ["NextEvent", "ComingUp", "EventRow"],
@@ -90,7 +90,7 @@ for (const [path, names] of Object.entries({ "@/components/child-filter": ["Chil
   "@/components/tracker-month": ["TrackerMonth"], "@/components/calendar-day": ["CalendarDay"], "@/components/tracker-stats": ["TrackerStats"] }))
   vi.doMock(path, () => Object.fromEntries(names.map((name) => [name, name])));
 vi.mock("@/components/visit-sections", () => ({ useVisitDrafts: () => ({ typed: {}, write() {} }) }));
-const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", headerActions: () => ({}) }));
+const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", TabActions: "TabActions", headerActions: () => ({}) }));
 vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("../components/tab-stack", () => tabStack);
 vi.mock("@/components/tracker-day", () => ({ OrderToggle: "OrderToggle", TimelineRow: "TimelineRow", WeekStrip: "WeekStrip", dayTitle: () => "Today" }));

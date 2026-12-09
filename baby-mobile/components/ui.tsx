@@ -46,6 +46,8 @@ const light = {
   // Tonal fill behind a selected text link; accentText on it stays ≥4.5:1.
   accentTint: "#F1DDD3",
   scrim: "rgba(45,36,32,0.42)",
+  // Today's photo cards: a white frame by day, a warm off-white one at night so it doesn't glare.
+  polaroid: "#FFFFFF", polaroidInk: "#5A4740",
   // JS-drawn chrome: the same solid bar and tonal header buttons on iOS 18, iOS 26 and Android.
   tabBar: "#FFFDFB", tabBarBorder: "#EADFD2", headerFill: "#EFE5DC",
   // The selected tab's blush pill, and the deep-clay Add: the one filled object in the bar.
@@ -63,6 +65,7 @@ const dark: typeof light = {
   accent: "#E0A894", accentText: "#E0A894", error: "#FF6B61", errorBg: "#3A1F1C",
   accentTint: "#3A2A23",
   scrim: "rgba(0,0,0,0.6)",
+  polaroid: "#E9DFD5", polaroidInk: "#3D302A",
   tabBar: "#1C1714", tabBarBorder: "#2E2622", headerFill: "#2A221F",
   tabIndicator: "#3A2A23", tabInk: "#F3E9E2", addFill: "#E0A894", onAdd: "#2A1B16",
   progressTrack: "rgba(224,168,148,0.2)", progressFill: "#E0A894", placeholder: "#33251F", placeholderInk: "#E0A894",

@@ -8,7 +8,11 @@ import { Icon, PressTarget, fonts, radii, useColors } from "./ui";
  * same everywhere and scales with text size. It scrolls with the list instead of sitting under the large title.
  * While typing, Cancel clears the search and closes the keyboard, as UIKit's search bar did.
  */
-export function HeaderSearch({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
+export function HeaderSearch({ value, onChange, placeholder, autoFocus = false }: {
+  value: string; onChange: (value: string) => void; placeholder: string;
+  /** For a page that is only a search (D6's), so the field is ready to type in as it opens. */
+  autoFocus?: boolean;
+}) {
   const c = useColors(), { fontScale } = useWindowDimensions(), input = useRef<TextInput>(null), [focused, setFocused] = useState(false);
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
   <View style={{ flex: 1, minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 14, paddingRight: value ? 4 : 14,
@@ -17,6 +21,7 @@ export function HeaderSearch({ value, onChange, placeholder }: { value: string; 
     <TextInput
       key={fontScale}
       ref={input}
+      autoFocus={autoFocus}
       accessibilityLabel={placeholder}
       value={value}
       onChangeText={onChange}

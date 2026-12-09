@@ -41,7 +41,7 @@ const ui = vi.hoisted(() => ({ undoSettle: 0,
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/record-row", () => ({ kindIcon: {}, recordIcon: () => "ellipse" }));
-const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
+const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", TabActions: "TabActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("../components/tab-stack", () => tabStack);
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
@@ -119,6 +119,24 @@ describe("one baby at a time", () => {
     expect(mock.summaries[0][0]).toBe("sister");
     expect(mock.requests.every((request) => request.child === "sister")).toBe(true);
     expect(lastQuick().child.id).toBe("sister");
+  });
+});
+
+describe("one search (D6)", () => {
+  it("puts Search everything in the header, beside Help and the account, and opens its own page", async () => {
+    await mount();
+    const actions = renderer!.root.findAll((n) => String(n.type) === "TabActions");
+    expect(actions).toHaveLength(1);
+    const search = actions[0].props.action;
+    expect(search.props).toMatchObject({ icon: "search", label: "Search everything" });
+    search.props.onPress();
+    expect(mock.push).toHaveBeenCalledWith("/search");
+  });
+  it("keeps it on a Tracker pushed for one day, after Help", async () => {
+    mock.params = { day: "2026-11-03" };
+    await act(async () => { renderer = create(<TrackerContent pushed />); });
+    const care = renderer!.root.findAll((n) => String(n.type) === "CareActions");
+    expect(care.map((n) => n.props.action.props.label)).toEqual(["Search everything"]);
   });
 });
 
