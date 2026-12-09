@@ -12,10 +12,10 @@ export function sharedSourceTitle(text?: string) {
 export function shortSourceTitle(value: string) {
   const text = value.trim().split(/[\r\n\u2028\u2029]/)[0].replace(/\s+/g, " ");
   const sentence = text.match(/^.*?[.!?。！？](?:\s|$)/u)?.[0].trim() || text;
-  if (Array.from(sentence).length <= 60) return sentence || "Saved source";
+  if (Array.from(sentence).length <= 60) return sentence || "Saved post";
   const prefix = Array.from(sentence).slice(0, 59).join("");
   const boundary = prefix.lastIndexOf(" ");
-  return boundary > 0 ? prefix.slice(0, boundary).trimEnd() + "…" : "Saved source";
+  return boundary > 0 ? prefix.slice(0, boundary).trimEnd() + "…" : "Saved post";
 }
 /** Display only: never mutate original share bytes or replace a user-edited title.
  * The server replaces its Saved source placeholder when processing completes. */

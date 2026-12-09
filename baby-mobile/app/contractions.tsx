@@ -234,7 +234,7 @@ function SessionRow({ gap: { record, seconds, apart }, at, now }: { gap: ReturnT
 /** Beside the phone: what labor and delivery will ask, ready to read out, copy or send, and who she chose to call. Measurements only. */
 function CallSheetCard({ sheet, calls }: { sheet: CallSheet; calls: CallLine[] }) {
   const toast = useToast(), [symptoms, setSymptoms] = useState(""), text = callSheetText(sheet, symptoms), { count, averageSeconds, averageApart } = sheet.stats;
-  return <Section title="L&D call sheet">
+  return <Section title="Hospital call sheet">
     <Card>
       {!!sheet.progress && <Copy numeric kind="label">{weeksDays(sheet.progress)}</Copy>}
       <Copy numeric kind="small">{sheet.partial ? coverage(count) : sheet.began ? `Timing began ${sheet.began}` : "Nothing timed in this session yet"}</Copy>

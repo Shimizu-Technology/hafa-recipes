@@ -94,8 +94,9 @@ export function journalPreview(row: Pick<BabyRecord, "title" | "body">) {
   let rest = text.slice(start.length);
   // A cut from an older build can have stopped mid-word, and the rest of that word means nothing alone.
   if (cut && /\S/.test(next ?? "") && !/[\s.!?,;:…)]/.test(next ?? "")) {
+    // When that word was her last, nothing's left to say: "dles." alone isn't a preview. Text with no spaces keeps the rest.
     const space = rest.indexOf(" ");
-    if (space >= 0) rest = rest.slice(space);
+    rest = space >= 0 ? rest.slice(space) : text.includes(" ") ? "" : rest;
   }
   // And one that stopped inside an emoji left the rest of it behind.
   const letters = [...rest.replace(/^[\s.!?,;:…]+/, "")];

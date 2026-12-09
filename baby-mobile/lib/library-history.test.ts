@@ -275,7 +275,7 @@ describe("pending membership and offline recovery", () => {
     const selected = ["old-unloaded", "deleted", "newly-added"];
     const rows = collectionMemberRows(selected, [source("newly-added")], ["old-unloaded", "deleted"], ["old-unloaded"]);
     expect(rows.map((row) => row.id)).toEqual(selected);
-    expect(rows[1]).toMatchObject({ title: "Unavailable source 2", detail: expect.stringContaining("remove") });
+    expect(rows[1]).toMatchObject({ title: "Unavailable post 2", detail: expect.stringContaining("remove") });
     expect(toggleCollectionMember(selected, "deleted")).toEqual(["old-unloaded", "newly-added"]);
     expect(selected).toEqual(["old-unloaded", "deleted", "newly-added"]);
     expect(toggleCollectionMember(selected, "another-old-source")).toEqual([...selected, "another-old-source"]);

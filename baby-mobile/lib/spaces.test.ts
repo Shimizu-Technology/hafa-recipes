@@ -192,10 +192,10 @@ describe("a draft from before the family, when she saves it", () => {
 });
 
 describe("saying which baby, when two could look the same", () => {
-  it("says Personal or Family when both kinds are on the account", () => {
+  it("says Just me or Family when both kinds are on the account", () => {
     const twins = boot([own, shared], { children: [{ id: "a", name: "Mia", revision: 1, space_id: family }, { id: "b", name: "Mia", revision: 1, space_id: personal }] });
     expect(babyLabel(twins.children[0], twins)).toBe("Mia · Family");
-    expect(babyLabel(twins.children[1], twins)).toBe("Mia · Personal");
+    expect(babyLabel(twins.children[1], twins)).toBe("Mia · Just me");
   });
   it("says nothing extra with only one kind, or the flag off", () => {
     const one = boot([own, shared], { children: [{ id: "a", name: "Mia", revision: 1, space_id: family }] });

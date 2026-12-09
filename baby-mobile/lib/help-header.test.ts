@@ -10,7 +10,7 @@ const helps = (text: string) => count(text, "CareActions") + count(text, "HelpBu
 
 it.each([
   ["an entry", "components/record-menu.tsx"],
-  ["Care history", "app/journal.tsx"],
+  ["Care logs", "app/care-logs.tsx"],
   ["Day", "app/(tabs)/tracker/index.tsx"],
   ["Doctor summary", "app/doctor-summary.tsx"],
   ["Medicine check", "app/medicine-check.tsx"],
@@ -19,8 +19,9 @@ it.each([
   expect(helps(text)).toBe(1);
   expect(count(text, "CareActions")).toBe(1);
 });
-it("shows it on Care history and a pushed Day only, so Journal and the Tracker tab keep theirs (Write, and the tab header's Help)", () => {
-  expect(source("app/journal.tsx")).toContain("<Stack.Screen options={headerActions(careHistory ? <CareActions action={write} /> : write)} />");
+it("shows it on Care logs and a pushed Day only, so Journal and the Tracker tab keep theirs (Write, and the tab header's Help)", () => {
+  expect(source("app/journal.tsx")).toContain("<Stack.Screen options={headerActions(write)} />");
+  expect(helps(source("app/journal.tsx"))).toBe(0);
   expect(source("app/(tabs)/tracker/index.tsx")).toMatch(/\.\.\.\(pushed \? headerActions\(<CareActions \/>\) : \{\}\)/);
 });
 it.each(["app/edit.tsx", "app/add.tsx", "app/child.tsx", "app/birth.tsx", "app/profile.tsx", "app/people.tsx"])("leaves Help off the form %s", (file) => {

@@ -12,7 +12,7 @@ import { addDays, clockIn, dayRange, keyDate, recordDay } from "./tracker";
 import { moreKinds, trackerFor } from "./trackers";
 import { noTitle } from "./journal-title";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
-import { concernLabel, holdsPhotos, inAppWords, isConcern, photoCount, waitingFiles } from "./concerns";
+import { holdsPhotos, inAppWords, isConcern, photoCount, waitingFiles } from "./concerns";
 import { isMoment } from "./moments";
 
 /** A page holds a month of daily rows and still has room for the rest. */
@@ -232,16 +232,18 @@ function photosLine(row: BabyRecord, before: string, waiting?: readonly Pick<Loc
   if (!holdsPhotos(row) || !photoCount(row, waiting)) return "";
   return `${before && !/[.!?…]$/.test(before.trim()) ? "." : ""} ${inAppWords(row, waiting)}`;
 }
+/** A concern on the doctor's page. The app says it in her words (`concernLabel`); a doctor reads a health concern. */
+const concernWord = "Health concern";
 /** What a concern goes by: what she noticed, or else its kind. */
 export const concernTitle = (row: Pick<BabyRecord, "title" | "body">) => {
   const title = summaryWords(row).title.trim();
-  return title && title !== noTitle ? title : concernLabel;
+  return title && title !== noTitle ? title : concernWord;
 };
 /** A concern as a dated line of text. Its photos stay in the app. */
 function concernLine(row: BabyRecord, timezone: string, letters: number, waiting?: readonly Pick<LocalFile, "mime_type">[]) {
   const title = repeatsTitle(row) || row.title.trim() === noTitle ? "" : row.title.trim(), body = clipped(row.body, letters),
     from = row.data.provenance === "clinician_instruction" ? " <i>Clinician instruction, labelled by the parent.</i>" : "";
-  return `<li><b>${escape(loggedAt(row, timezone))}, ${escape(title || concernLabel)}.</b>${body ? ` ${escape(body)}` : ""}${from}${photosLine(row, from ? "." : body, waiting)}</li>`;
+  return `<li><b>${escape(loggedAt(row, timezone))}, ${escape(title || concernWord)}.</b>${body ? ` ${escape(body)}` : ""}${from}${photosLine(row, from ? "." : body, waiting)}</li>`;
 }
 /** The question, then her notes on it. A title that ends in its own punctuation needs no colon. */
 function questionLine(row: BabyRecord, letters: number, children: SummaryPage["children"]) {

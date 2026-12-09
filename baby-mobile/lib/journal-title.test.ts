@@ -94,3 +94,11 @@ it("starts a preview at a word when an older title stopped inside one", () => {
   expect(journalPreview(journal("👶🏽".repeat(29) + "👶…", "👶🏽".repeat(40)))).toBe("👶🏽".repeat(10));
   expect(journalPreview(journal("🌸".repeat(59) + "…", "🌸".repeat(70)))).toBe("🌸".repeat(11));
 });
+it("leaves no stray letters when an older cut stopped inside the last word", () => {
+  const body = "Mia slept four hours in a row last night, then woke for cuddles.";
+  expect(olderCut(body)).toBe("Mia slept four hours in a row last night, then woke for cud…");
+  expect(journalPreview(journal(olderCut(body), body))).toBe("");
+  // What comes after the cut word still shows, on its line or the next.
+  expect(journalPreview(journal(olderCut(body), `${body}\nThen back to sleep.`))).toBe("Then back to sleep.");
+  expect(journalPreview(journal(olderCut(body), body.replace("cuddles.", "cuddles. Then back to sleep.")))).toBe("Then back to sleep.");
+});

@@ -17,7 +17,7 @@ describe("a moment (#988)", () => {
     expect(isMoment(row({ data: { moment: true } }))).toBe(true);
     expect(isMoment(row({ kind: "milestone", data: { moment: true } }))).toBe(false);
     expect(entryLabel(row({ data: { moment: true } }))).toBe("Moment");
-    expect(entryLabel(row({ data: { concern: true } }))).toBe("Health concern");
+    expect(entryLabel(row({ data: { concern: true } }))).toBe("Something I’m worried about");
     expect(entryLabel(row({}))).toBe("");
   });
   it("starts shared with both parents, as a concern does, and Just me stays a choice", () => {

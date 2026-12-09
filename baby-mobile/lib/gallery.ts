@@ -35,8 +35,14 @@ export function visibleIds(row: BabyRecord, caregiverSpaces: ReadonlySet<string>
 }
 
 /**
+ * The one rule for every photo screen: with a single baby, entries on no baby are theirs too (a journal photo saved before
+ * the baby had a profile, or one left on "For me"). With two or more nobody can tell whose they are, so they stay out.
+ */
+export const takesUnassigned = (bootstrap: Pick<Bootstrap, "children"> | undefined) => bootstrap?.children.length === 1;
+
+/**
  * Every item for one baby, newest entry first. An id on two entries shows once, with the newer. With `unassigned`, entries
- * on no baby count too (a journal written while she's expecting), for the photos she picks for Today.
+ * on no baby count too (`takesUnassigned`).
  */
 export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootstrap, "spaces"> | undefined, childId: string, own: ReadonlySet<string>,
   unassigned = false) {
@@ -66,7 +72,7 @@ export function mergeRows(read: readonly BabyRecord[], local: readonly BabyRecor
 }
 
 /** A paper is what a visit or the birth record holds, or any file known not to be a photo. Unknown types are photos. */
-export const isPaper = (item: GalleryItem) => item.source === "visit" || item.source === "birth" || knownNotPhoto(item.id);
+export const isPaper = (item: Pick<GalleryItem, "id" | "source">) => item.source === "visit" || item.source === "birth" || knownNotPhoto(item.id);
 export type GalleryType = "all" | "photos" | "papers";
 export function filterItems(items: readonly GalleryItem[], type: GalleryType, source: GallerySource | "all") {
   return items.filter((item) => (source === "all" || item.source === source) && (type === "all" || (type === "papers") === isPaper(item)));

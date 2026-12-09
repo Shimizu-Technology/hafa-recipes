@@ -14,7 +14,7 @@ import { journalHome } from "../lib/use-open-journal";
 import { canAddBaby, canChangeBaby, isCaregiver } from "../lib/spaces";
 import { profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
 import { messageFor, type Child } from "@/lib/models";
-import { keepItems, otherStage, trackerById, trackerOn, trackerRoute, trackersFor, type Tracker } from "../lib/trackers";
+import { keepItems, listedFor, otherStage, trackerById, trackerOn, trackerRoute, trackersFor, type Tracker } from "../lib/trackers";
 import { babyLabel } from "../lib/spaces";
 import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
@@ -84,8 +84,8 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
     </View>
     {/* A caregiver can't share a journal entry with the family, so a concern would only be hers. */}
     <Keep concernFor={stage === "born" && !isCaregiver(b.state.bootstrap) ? child : undefined} child={child} />
-    {group(`For ${babyLabel(child, b.state.bootstrap)}`, rest.filter((tracker) => tracker.about === "baby"))}
-    {group("For you", rest.filter((tracker) => tracker.about === "her"))}
+    {group(`For ${babyLabel(child, b.state.bootstrap)}`, rest.filter((tracker) => listedFor(tracker) === "baby"))}
+    {group("For you", rest.filter((tracker) => listedFor(tracker) === "her"))}
     {canChangeBaby(b.state.bootstrap, child) && <Row title="What shows" detail="Choose the buttons on Today and Tracker" icon="options-outline" onPress={() => router.replace({ pathname: "/what-shows", params: { child: child.id } })} />}
   </>;
 }
@@ -105,9 +105,10 @@ function Keep({ concernFor, child }: { concernFor?: Child; child?: Child }) {
       {/* A caregiver's journal is only theirs, so a moment, which is for the family, isn't offered. */}
       {!isCaregiver(b.state.bootstrap) && <LogTile icon="sparkles-outline" label={momentLabel} hint="A photo and a line, shared with family"
         onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", moment: "1", ...(child ? { child: child.id } : {}) } })} />}
-      {/* Last, so nothing above moves: her photos open straight away, then one tap on a photo and Save (#989). */}
+      {/* Last, so nothing above moves: her photos open straight away, then one tap on a photo and Save (#989). With one
+          baby it's theirs, so it's in their Photos & papers. */}
       <LogTile icon="image-outline" label="Journal photo" hint="Opens your photos. Pick one, then Save."
-        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", photo: "1" } })} /></View>
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: "journal", photo: "1", ...(child && b.state.bootstrap!.children.length === 1 ? { child: child.id } : {}) } })} /></View>
     {/* Quiet, under the tiles: writing stays one tap, and what she's already written is right beside it. */}
     <QuietRow title="Your journal" detail="Past entries and doctor questions" onPress={() => router.replace(journalHome())} />
   </View>;

@@ -157,12 +157,12 @@ export function collectionMemberRows(
       unavailable = live !== null && original.has(id) && !live.has(id);
     return {
       id,
-      title: row?.title || `${unavailable ? "Unavailable source" : "Saved source"} ${index + 1}`,
+      title: row?.title || `${unavailable ? "Unavailable post" : "Saved post"} ${index + 1}`,
       detail: unavailable
-        ? "Not available in the saved collection. You can remove it from this draft."
+        ? "Not available in your saved posts any more. You can remove it from this draft."
         : row
           ? "Selected · tap to remove"
-          : "Details are not on this device yet. You can still remove this source.",
+          : "Details are not on this device yet. You can still remove this post.",
     };
   });
 }

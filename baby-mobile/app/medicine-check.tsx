@@ -52,6 +52,6 @@ export default function MedicineCheck() {
         {!!opening && <Copy kind="small" tone="muted">{opening}</Copy>}
       </View>}
     </Section>}
-    <Copy kind="small" tone="muted">Kept on this phone for you. Turning it off hides nothing: every dose stays in your Journal’s Care logs and the doctor summary.</Copy>
+    <Copy kind="small" tone="muted">Kept on this phone for you. Turning it off hides nothing: every dose stays in Care logs and the doctor summary.</Copy>
   </Screen>;
 }

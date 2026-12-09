@@ -57,7 +57,7 @@ it("keeps a custom entry's own title beside its numbers", async () => {
   expect(await shown(row("custom", { label: "Bath", value: 2, unit: "min" }, "First bath with Dad"))).toEqual(expect.objectContaining({ title: "Bath · 2 min", detail: "First bath with Dad · 2:14 PM" }));
 });
 
-describe("Private or Shared, on writing", () => {
+describe("Family or Just me, on writing", () => {
   const family = (role: string) => { m.spaces = [{ id: "me", kind: "personal", role: "parent" }, { id: "fam", kind: "family", role }]; };
   afterEach(() => { m.spaces = undefined; });
   const words = async (kind: BabyRecord["kind"], space?: string) => {
@@ -75,19 +75,19 @@ describe("Private or Shared, on writing", () => {
   });
   it("tells a family's parent which is which, on an entry and a question", async () => {
     family("parent");
-    const says = (text: string, label: "Private" | "Shared") => { expect(text).toContain(label); expect(text).not.toContain(label === "Private" ? "Shared" : "Private"); };
-    says(await words("journal", "me"), "Private");
-    says(await words("journal", "fam"), "Shared");
-    says(await words("question", "fam"), "Shared");
-    says(await words("question", "me"), "Private");
+    const says = (text: string, label: "Just me" | "Family") => { expect(text).toContain(label); expect(text).not.toContain(label === "Just me" ? "Family" : "Just me"); };
+    says(await words("journal", "me"), "Just me");
+    says(await words("journal", "fam"), "Family");
+    says(await words("question", "fam"), "Family");
+    says(await words("question", "me"), "Just me");
     // From before there was a family, when everything was personal.
-    says(await words("journal"), "Private");
+    says(await words("journal"), "Just me");
   });
   it("says nothing to a caregiver, or with no family at all", async () => {
     family("caregiver");
-    expect(await words("journal", "me")).not.toMatch(/Private|Shared/);
+    expect(await words("journal", "me")).not.toMatch(/Just me|Family/);
     m.spaces = undefined;
-    expect(await words("journal", "me")).not.toMatch(/Private|Shared/);
+    expect(await words("journal", "me")).not.toMatch(/Just me|Family/);
   });
   it("names who wrote a shared entry, You for her own, and nobody on a private one", async () => {
     family("parent");
@@ -96,8 +96,8 @@ describe("Private or Shared, on writing", () => {
       await act(async () => renderer!.unmount());
       return seen.detail;
     };
-    expect(await by("fam", "leon")).toMatch(/^Journal entry · Leon · .* · Shared$/);
-    expect(await by("fam", "kami")).toMatch(/^Journal entry · You · .* · Shared$/);
+    expect(await by("fam", "leon")).toMatch(/^Journal entry · Leon · .* · Family$/);
+    expect(await by("fam", "kami")).toMatch(/^Journal entry · You · .* · Family$/);
     expect(await by("fam")).toMatch(/^Journal entry · You · /);
     expect(await by("me", "kami")).not.toMatch(/You|Kami|Leon/);
   });
@@ -117,7 +117,7 @@ describe("Private or Shared, on writing", () => {
   });
   it("keeps the word off everything that isn't writing", async () => {
     family("parent");
-    expect(await words("milestone", "fam")).not.toMatch(/Private|Shared/);
+    expect(await words("milestone", "fam")).not.toMatch(/Just me|Family/);
   });
 });
 it("never lists a journal entry's words twice, and shows what's under a title she chose", async () => {
@@ -136,7 +136,7 @@ it("#977: marks a diaper or concern with its photos, and leaves other rows as th
   await act(async () => renderer!.unmount());
   const concern = await shown(row("journal", { concern: true, attachment_ids: [photo, photo + "0"] }, "Looks yellow", "Eyes and chest"));
   expect(concern.title).toBe("Looks yellow");
-  expect(concern.detail).toMatch(/^Health concern · .*2 attachments/);
+  expect(concern.detail).toMatch(/^Something I’m worried about · .*2 attachments/);
   await act(async () => renderer!.unmount());
   expect((await shown(row("journal", { attachment_ids: [photo] }, "A walk", "In the park"))).detail).not.toContain("photo");
 });
@@ -147,9 +147,9 @@ it("#977: counts a photo still waiting to upload, and names a photo-only concern
   await act(async () => renderer!.unmount());
   m.outbox = [];
   const photoOnly = await shown(row("journal", { concern: true, attachment_ids: ["p"] }, "Journal entry", ""));
-  expect(photoOnly.title).toBe("Health concern");
+  expect(photoOnly.title).toBe("Something I’m worried about");
   // Said once: the title already says what it is.
-  expect(photoOnly.detail).not.toContain("Health concern");
+  expect(photoOnly.detail).not.toContain("Something I’m worried about");
   expect(photoOnly.detail).toContain("1 attachment");
 });
 

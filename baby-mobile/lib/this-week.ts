@@ -95,8 +95,8 @@ export function todoDone(item: Todo, bootstrap: Pick<Bootstrap, "contacts" | "ca
   return false;
 }
 
-/** A baby's "Welcome" card after the birth is hidden by its own key, `welcome:<child id>`. */
-export type TodayCard = "this_week" | "day_of_life" | `welcome:${string}`;
+/** A baby's "Welcome" card after the birth is hidden by its own key, `welcome:<child id>`, as is the add-photos tile, `photos:<child id>`. */
+export type TodayCard = "this_week" | "day_of_life" | `welcome:${string}` | `photos:${string}`;
 export const hiddenOnToday = (hidden: readonly string[] | undefined, card: TodayCard) => !!hidden?.includes(card);
 export const withHidden = (hidden: readonly string[] | undefined, card: TodayCard, hide: boolean) =>
   hide ? [...new Set([...(hidden ?? []), card])] : (hidden ?? []).filter((one) => one !== card);

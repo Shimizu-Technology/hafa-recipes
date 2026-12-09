@@ -148,10 +148,13 @@ describe("checking one off", () => {
     expect(m.logged).toHaveLength(1);
     expect(sheet().props.visible).toBe(false);
   });
-  it("lists kept moments in Keepsakes with their dates, opening the record", async () => {
+  it("lists kept moments in Photos and firsts with their dates, opening the record", async () => {
     m.rows = [saved()];
     await mount();
     const views = renderer!.root.findAll((n) => String(n.type) === "FilterChips")[0];
+    // Both views stay in sight and whole at the largest text sizes.
+    expect(views.props).toMatchObject({ wrap: true, maxFontSizeMultiplier: 2 });
+    expect(views.props.options.map((option: { label: string }) => option.label)).toEqual(["By age", "Photos and firsts"]);
     await act(async () => views.props.onChange("kept"));
     const kept = renderer!.root.findAll((n) => String(n.type) === "Row")[0];
     expect(kept.props.title).toBe(first.text);

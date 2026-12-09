@@ -94,6 +94,8 @@ vi.mock("@/lib/spaces", () => import("./spaces"));
 import Library from "../app/(tabs)/library";
 import Journal, { JournalContent } from "../app/journal";
 import CareHistory from "../app/care-history";
+import CareLogs from "../app/care-logs";
+import { expectNothingAboveMoves } from "./expect-ui07";
 import RecordDetail from "../app/record/[id]";
 import { Grouped, Screen } from "../components/ui";
 import AskEntry from "../app/ask-entry";
@@ -113,6 +115,9 @@ async function expand(label: string) {
   expect(target, label).toBeDefined();
   await act(async () => target!.props.onPress());
 }
+/** A chip, found again after each tap, for UI-07's expectNothingAboveMoves. */
+const chip = (label: string) => (root: ReactTestRenderer["root"]) =>
+  root.findAllByType("AnimatedPressable" as React.ElementType).find(n => n.props.accessibilityLabel === label);
 async function press(label: string) {
   const target = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType)
     .find(n => n.props.accessibilityLabel === label || n.props.accessibilityLabel?.startsWith(label + ". "));
@@ -141,6 +146,21 @@ it("reads a sleep's times on the family's clock, as Tracker does", async () => {
   const texts = renderer!.root.findAll((n) => n.props?.numeric === true).map((n) => [n.props.children].flat().join("")).join(" | ");
   expect(texts).toMatch(/Started.*2:00\sPM/);
   expect(texts).toMatch(/Ended.*3:00\sPM/);
+});
+it("opens a growth record's baby's chart from its page, and offers it nowhere else", async () => {
+  const growth = { ...row("weighed", "feeding"), kind: "growth" as const, title: "Growth", body: "", child_id: "mia", data: { weight: 7.5, weight_unit: "lb" } };
+  mock.baby.records = [growth];
+  mock.baby.state = { ...mock.baby.state, records: [growth], bootstrap: { ...mock.baby.state.bootstrap, children: [{ id: "mia", name: "Mia", birth_date: "2026-10-01" }] } };
+  mock.params = { id: "weighed" };
+  await mount(<RecordDetail />);
+  await press("Growth chart");
+  expect(mock.stack.at(-1)).toEqual({ pathname: "/growth", params: { child: "mia" } });
+  await act(async () => renderer!.unmount());
+  mock.params = { id: "nap" };
+  mock.baby.records = [row("nap", "sleep")];
+  mock.baby.state = { ...mock.baby.state, records: mock.baby.records };
+  await mount(<RecordDetail />);
+  expect(renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).some((n) => String(n.props.accessibilityLabel).startsWith("Growth chart"))).toBe(false);
 });
 it("finishes a running sleep from its page the same way as End on Today: held while Undo shows, and Undo takes it back", async () => {
   const sleep = { ...row("nap", "sleep"), occurred_at: "2026-10-30T00:00:00Z", data: {} };
@@ -202,7 +222,7 @@ it.each(["personal", "family"])("Ask says which Nora a %s conversation is for", 
   mock.ask = { context: { scope: "all", record_id: null, child_id: which } };
   await mount(<AskEntry />);
   const said = renderer!.root.findAllByType("Text" as React.ElementType).map((n) => [n.props.children].flat().join("")).join(" | ");
-  expect(said).toContain(which === "personal" ? "Nora · Personal" : "Nora · Family");
+  expect(said).toContain(which === "personal" ? "Nora · Just me" : "Nora · Family");
 });
 describe("signing out from the recovery screen", () => {
   it("says what it would clear before it does, and the screen stays if she says no", async () => {
@@ -407,31 +427,45 @@ it("opens Journal as a pushed screen with Back and Write, and old filtered links
   await press("Write");
   expect(mock.stack.at(-1)).toEqual({ pathname: "/edit", params: { kind: "question" } });
 });
-it("opens care logs as Journal, one name for one screen (#989), pushed with Back and its search in sight", async () => {
-  mock.stack = [{ pathname: "/(tabs)" }, { pathname: "/journal", params: { filter: "care" } }];
+it("opens Care logs as its own pushed page (D5), with Back, Help and its search in sight", async () => {
+  mock.stack = [{ pathname: "/(tabs)" }, { pathname: "/care-logs", params: { filter: "care" } }];
   mock.params = { filter: "care" };
-  await mount(<JournalContent />);
-  expect(renderer!.root.findByType(Screen).props.title).toBe("Journal");
+  await mount(<CareLogs />);
+  expect(renderer!.root.findByType(Screen).props.title).toBe("Care logs");
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map(n => n.props.record.kind)).toEqual(["feeding"]);
   expect(renderer!.root.findByType("TextInput" as React.ElementType).props.placeholder).toBe("Search care logs");
+  expect(renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).some(n => n.props.accessibilityLabel === "Help")).toBe(true);
   await press("Go back");
   expect(mock.stack.at(-1)).toEqual({ pathname: "/(tabs)" });
 });
-it("sends an old Care history link to Journal's care logs", async () => {
-  mock.params = { filter: "diaper" };
+it.each([[undefined, "care"], ["diaper", "diaper"]])("sends an old Care history link (filter=%s) to Care logs", async (filter, lands) => {
+  mock.params = filter ? { filter } : {};
   await mount(<CareHistory />);
-  expect(renderer!.root.findByType("Redirect" as React.ElementType).props.href).toEqual({ pathname: "/journal", params: { filter: "diaper" } });
+  expect(renderer!.root.findByType("Redirect" as React.ElementType).props.href).toEqual({ pathname: "/care-logs", params: { filter: lands } });
 });
-it("goes between writing and care logs in one Journal, with care's own choices only under Care logs", async () => {
+it.each(["care", "feeding", "contraction"])("sends Journal's old Care logs link (filter=%s) to Care logs", async (filter) => {
+  mock.params = { filter };
+  await mount(<Journal />);
+  expect(renderer!.root.findByType("Redirect" as React.ElementType).props.href).toEqual({ pathname: "/care-logs", params: { filter } });
+});
+it("keeps Journal to her writing: no care chips, no Tracker footnote, and switching never moves what's above the chips (D5, UI-07)", async () => {
   mock.params = { filter: "journal" };
-  await mount(<JournalContent />);
-  expect(renderer!.root.findAllByProps({ accessibilityLabel: "Feeds" })).toHaveLength(0);
-  await press("Care logs");
+  await mount(<Journal />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-  expect(renderer!.root.findAllByProps({ accessibilityLabel: "Feeds" }).length).toBeGreaterThan(0);
-  expect(renderer!.root.findByType(Screen).props.title).toBe("Journal");
-  await press("Journal");
-  expect(renderer!.root.findAllByProps({ accessibilityLabel: "Feeds" })).toHaveLength(0);
+  const chips = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).map(n => n.props.accessibilityLabel);
+  expect(chips()).toEqual(expect.arrayContaining(["Timeline", "All writing", "Notes", "Doctor questions"]));
+  for (const gone of ["Care logs", "Feeds", "Journal"]) expect(chips()).not.toContain(gone);
+  expect(renderer!.root.findAll(n => typeof n.props.children === "string").some(n => n.props.children.includes("are in Tracker"))).toBe(false);
+  expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map(n => n.props.record.kind)).toEqual(["journal"]);
+  for (const label of ["Doctor questions", "Timeline", "All writing", "Notes"])
+    await expectNothingAboveMoves(renderer!, chip(label), async () => { await press(label); await new Promise((resolve) => setTimeout(resolve, 10)); });
+});
+it("switches Care logs' chips without moving anything above them (UI-07)", async () => {
+  mock.params = { filter: "care" };
+  await mount(<CareLogs />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  for (const label of ["Feeds", "Diapers", "Sleep", "Contractions", "All care"])
+    await expectNothingAboveMoves(renderer!, chip(label), async () => { await press(label); await new Promise((resolve) => setTimeout(resolve, 10)); });
 });
 
 it("keeps Saved's sync line room tight under search, so organizing never moves the card under it (UI-07)", async () => {
@@ -662,7 +696,7 @@ it.each([false, true])("refreshes the scoped timeline from page zero after sync,
     synced = true;
     mock.baby.state = { ...mock.baby.state, records: [fresh, ...mock.baby.state.records] };
   });
-  await mount(<JournalContent />);
+  await mount(careHistory ? <CareLogs /> : <JournalContent />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   const search = renderer!.root.findByType("TextInput" as React.ElementType);
   await act(async () => search.props.onChangeText("matching"));
@@ -857,8 +891,8 @@ it("switches Journal's filter each time Today opens it, even to the same filter"
   mock.params = { filter: "question", at: "1" };
   await mount(<Journal />);
   expect(checked()).toEqual(["Doctor questions"]);
-  await press("Journal");
-  expect(checked()).toEqual(["Journal"]);
+  await press("Notes");
+  expect(checked()).toEqual(["Notes"]);
   mock.params = { filter: "question", at: "2" };
   await act(async () => renderer!.update(<Journal />));
   expect(checked()).toEqual(["Doctor questions"]);
@@ -1033,7 +1067,7 @@ it("filters care logs by Feeds, Diapers, Sleep and Contractions", async () => {
   mock.baby.records = records;
   mock.baby.state = { ...mock.baby.state, records };
   mock.baby.api.records = async ({ kinds }: any) => ({ items: records.filter((r) => kinds.includes(r.kind)), total: records.length, has_more: false });
-  await mount(<JournalContent />);
+  await mount(<CareLogs />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.kind)).toEqual(["contraction", "sleep", "diaper", "feeding"]);
   await press("Diapers");
@@ -1052,7 +1086,7 @@ it("filters care logs by Feeds, Diapers, Sleep and Contractions", async () => {
   mock.baby.records = noContractions;
   mock.baby.state = { ...mock.baby.state, records: noContractions };
   mock.baby.api.records = async ({ kinds }: any) => ({ items: noContractions.filter((r) => kinds.includes(r.kind)), total: noContractions.length, has_more: false });
-  await mount(<JournalContent />);
+  await mount(<CareLogs />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   await press("Contractions");
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
@@ -1082,7 +1116,7 @@ it("#977: a diaper's photo button counts one still waiting to upload, and a conc
   mock.baby.state = { ...mock.baby.state, records: [concern], outbox: [] };
   mock.params = { id: "yellow" };
   await mount(<RecordDetail />);
-  expect(JSON.stringify(renderer!.toJSON())).toContain("Health concern");
+  expect(JSON.stringify(renderer!.toJSON())).toContain("Something I’m worried about");
   expect(JSON.stringify(renderer!.toJSON())).not.toContain("Journal entry");
 });
 it("#977 round 1: never offers a caregiver a diaper photo, and a parent still gets the button", async () => {
@@ -1106,7 +1140,7 @@ it("#977 round 2: names a concern's unfinished draft by its baby, so two babies'
   await mount(<Journal />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
   const drafts = renderer!.root.findAll((n) => String(n.type) === "Row" || String(n.type) === "AnimatedPressable").map((n) => n.props.title ?? n.props.accessibilityLabel).filter(Boolean);
-  expect(drafts.some((t: string) => t.startsWith("Health concern · Ana"))).toBe(true);
-  expect(drafts.some((t: string) => t.startsWith("Health concern · Bea"))).toBe(true);
+  expect(drafts.some((t: string) => t.startsWith("Something I’m worried about · Ana"))).toBe(true);
+  expect(drafts.some((t: string) => t.startsWith("Something I’m worried about · Bea"))).toBe(true);
   expect(drafts.some((t: string) => t.startsWith("A thought"))).toBe(true);
 });

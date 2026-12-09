@@ -228,10 +228,11 @@ Everyone has one **personal space**. A **family space** is separate and is creat
 - Prenatal imports target an expecting child and ask which one only when more than one is available. Selected visits require an expecting profile; moments can be saved without one.
 - Private pasted visits stay personal when a family is first created.
 - The API advertises import support before confirmation; queued attributed writes wait through an API rollback. If a save races a rollback and returns 422, the client rechecks support: unavailable imports retry automatically, while validation errors on a supporting service still require review. Selected visits must match the chosen pregnancy’s personal/family destination; the review blocks mismatches without changing sharing. Editing a personal event cannot remove its existing private status.
-- The per-item toggle "Shared with family / Just me" (saved posts, categories, and one journal entry at a time) **moves the row** with one function, `move_record()`. A journal entry its writer shares is a family row like any other: every parent can read it, and each parent's Ask can use it. Un-sharing moves it back. Only the writer can share or un-share a journal entry.
-- **Sharing defaults (#989, Leon Dec 8):** everything a parent writes (journal entries, health concerns, moments, doctor questions, saved posts and events) starts "Shared with family", and each new entry shows its own Shared with family / Just me choice on the write screen. Each parent can change where their own new entries start in Settings → Sharing ("New entries start as"), stored per account as `profile.new_entries_shared` (default true, no migration). It changes only the starting choice: saved entries keep their sharing, "Also show to caregivers" stays off by default, and a draft from before the family still starts private. An entry for a baby who's only hers starts Just me, and a new Just me event drops a family baby rather than be moved to the family with it. Posts shared in from another app follow the same setting (the stock share sheet too), and choosing Just me stops every family share credential of hers, on every phone. **Categories are the exception:** a new category goes in the space of the post it's made for (same-space references only), not where the setting says. The choice is settled once on the draft when Edit opens or the family appears, and that's what the page shows and what Save sends, whatever a later bootstrap says. A queued Just me post, event, question or journal entry whose baby moved to the family stops for review in Sync, without the baby, rather than follow it there.
+- The per-item toggle "Family / Just me" (saved posts, categories, and one journal entry at a time) **moves the row** with one function, `move_record()`. A journal entry its writer shares is a family row like any other: every parent can read it, and each parent's Ask can use it. Un-sharing moves it back. Only the writer can share or un-share a journal entry.
+- **Sharing defaults (#989, Leon Dec 8):** everything a parent writes (journal entries, health concerns, moments, doctor questions, saved posts and events) starts shared with the family ("Family"), and each new entry shows its own Family / Just me choice on the write screen. Each parent can change where their own new entries start in Settings → Sharing ("New entries start as"), stored per account as `profile.new_entries_shared` (default true, no migration). It changes only the starting choice: saved entries keep their sharing, "Also show to caregivers" stays off by default, and a draft from before the family still starts private. An entry for a baby who's only hers starts Just me, and a new Just me event drops a family baby rather than be moved to the family with it. Posts shared in from another app follow the same setting (the stock share sheet too), and choosing Just me stops every family share credential of hers, on every phone. **Categories are the exception:** a new category goes in the space of the post it's made for (same-space references only), not where the setting says. The choice is settled once on the draft when Edit opens or the family appears, and that's what the page shows and what Save sends, whatever a later bootstrap says. A queued Just me post, event, question or journal entry whose baby moved to the family stops for review in Sync, without the baby, rather than follow it there.
 - **The join notice, version 3 (#1001, Leon Dec 9):** the words the API sends for an invite (`DISCLOSURES` in `invites.py`) now say a parent's new entries start shared with the family, that each parent can change that in Settings → Sharing → "New entries start as", that any note, post, question or event can be marked Just me when it's written (care logs follow the baby and have no such choice), and that Just me stays private. Version 2 said the joiner's own journal stays private, which stopped being true with #989 (build 62). A build asks for its words with `?disclosure_version=3` on the preview and on `POST /family/invites`, a query an older API ignores, so the body stays valid there; Accept takes 1, 2 or 3 in the body, and the app sends back the version its preview showed. Builds 61 to 66 don't ask, so they still get version 2's words, including 62 to 66, which already start entries shared. Create family shows the same words above "Share and get a code" (`familyNotice` in `lib/family.ts`, pinned to `DISCLOSURES[3]` by an API test), so what's recorded for the creator is what she saw; a later invite from an existing family records nothing. `family_disclosures` records the version each person was shown (1 counts as 2), and it's a record, never a gate: nobody who accepted 1 or 2 is asked again. No migration.
 - **Journal photos and one name (#989):** Add → Keep → Journal photo opens her photos straight away for one photo, then Save (three taps from Add). Any journal entry's photos get the same size checks and stuck-photo Remove as a moment's; a plain journal entry is never shown to caregivers. Journal rows show the entry's first photo in place of the chevron, the same size as the date block, so rows keep their height. Care history is now Journal's "Care logs" filter under the one name Journal; `/care-history` redirects there for older links.
+- **Photos you can find (flow audit batch B, Dec 9):** every photo screen (Photos & papers, Photos for Today and Today's strip) uses one gallery rule, `takesUnassigned`: with exactly one baby, entries on no baby count as theirs; with two or more they stay out. Add's Journal photo now names the only baby. With no photos chosen, a parent's Today shows a fixed-height tile in the strip's room ("Add photos of [name] to show here", or bump photos while expecting), hidden per person with Undo (`hiddenToday` key `photos:<child>`, back from What shows). The tile, and Add photos in Photos & papers and in Photos for Today, open the photo library for several photos at once and save them as one moment under the usual #988/#994 rules (shared with the family, caregivers off), then return to where she started. From the tile or the chooser they also go on Today: the entry is kept in `todayPending` on the phone, its photos show on the strip (and ticked in the chooser) from this phone's copy while they upload, and once its save has gone their ids join her `today_photos` in one profile write, newest first, only as many as fit, so nothing she chose is pushed off. That write waits for a bootstrap merged since the app opened and since it last came back online (`bootstrapFresh`), and every `today_photos` write (settling, Photos for Today's Save, a photo's Show/Remove) goes one at a time per account, built from what the phone holds when it's sent. An entry with any change still queued doesn't settle; a queued delete counts as deleted; a refused save isn't shown as uploading; an entry that left the family or was answered "gone" is dropped. A failed write is retried on the next sync. A photo's own page has Show on Today / Remove from Today, and the save toast for a new moment or first with photos offers Show on Today. Today's 12-photo limit is said in one message everywhere. Diaper and health-concern photos never go on Today; they stay in Photos & papers. The Welcome card says "N photos · Add more" and its picker takes several. No API or migration change.
 - Choosing "Just me" also sets `data.just_me: true`. This is not an access rule, which stays the space. It only tells Create family to leave that row in the personal space.
 - **Same-space references only.** A collection, its members, a suggested category, and a record's attachments must all be in the record's space, enforced in `validate_relations`. Care records live in their child's space. The one exception: a personal journal entry may point to a family child, and to a family visit through `own_event_id` (see Calendar events). If that child can't be read any more (the person left, or the child was deleted), the link is ignored on read and cleared on the next edit. Nothing ever writes into another person's personal space.
 - This removes hidden references: a family row can't point at a private row, so search over stored JSON and raw responses can't reveal one.
@@ -399,6 +400,519 @@ Under the contraction timer, "When it's time" gathers labor in one place: **Tell
 `budget.py` currently reserves a Chat Completions envelope under a Workouts capability, and `workouts/budget.py` only prices the two `gpt-5.6` models, so **changing `BABY_AI_MODEL` today fails closed**. Q0 adds a Baby provider and admission path: priced model list, Responses endpoint, $10-per-1,000-search charge, per-call reservations, up to 5 tool rounds per question, cancellation gates. Per-person limits stay per actor; global anonymous spend stays global.
 
 **Consent versioning:** `ai_consent: true` alone doesn't authorize a new provider or web search. Add `ai_consent_version` to the profile. `BABY_ASK_V2` runs only for people who acknowledged the current version, and everyone else stays on the existing path. Changing provider (for example, if Haiku wins) bumps the version.
+
+## Batch D: five things to add, each with one name and one home (plan, Dec 9)
+
+Leon approved this on Dec 9 ("I want all of it fixed - do it all properly now"). It's the bigger restructure from the Dec 9 flow audit (`output/hafa-recipes-2027/baby-flow-audit-2026-12-09/`, walkthrough section c and inventory sections 2, 3 and 6A). Building starts once batches A, B and C are merged, and every D slice is its own PR based on `main`. Built so far: D5 (Dec 9).
+
+**What A, B and C already do, so D doesn't redo it** (from the lead's Dec 9 briefs):
+- **A, doctor visits:**
+  - Doctor's notes follow `new_entries_shared` and stay on the visit page, private ones for their author only.
+  - Kami's own visits stop offering the baby's measurements and shots.
+  - A future visit says when measurements and shots open.
+  - Today keeps the day's visit all day.
+  - The first-week checkup gets Add to calendar.
+  - "Who is it for?" (Me or a baby) moves out of More details.
+  - New calendar entries attach the only baby.
+- **B, photos you can find:**
+  - One photo rule for Photos & papers and the Today chooser.
+  - An "Add photos of [name]" tile where the strip goes.
+  - Add photos on both photo screens, and Show on Today on each photo and after saving.
+  - No diaper or rash photos on the strip.
+  - The Welcome card takes several photos at once.
+- **C, plain words:** the renames, newborn Ask suggestions, Pumping under For you, links to the Growth chart, and the feed Done check.
+
+D builds on what they leave. Where it reuses something of theirs (B's Show on Today helper, A's private-note link and "Me" choice, C's labels), the slice brief names that file once it's merged. A D worker reads the merged code first and adapts this plan to it rather than to the names guessed here.
+
+### The shape
+
+| Plain name | What it saves | Where it starts |
+|---|---|---|
+| **Log** | feeds, diapers, sleep, pumping, meds, temperature, growth, kicks, contractions, her weight, BP, vitamins, How I'm feeling | Today's dock and tiles, Tracker, Add → Track (unchanged) |
+| **Photo** | a `journal` with `moment: true`, or a `milestone` when First is on | Add → Photo, Today's strip tile, Photos & papers, Welcome, Milestones |
+| **Note** | a `journal`, with `concern: true` when "Worried about this" is on | Add → Note, Journal → Write |
+| **Visit** | an `event` with `category: "appointment"`, holding linked questions, growth, shots, notes and papers | Add → Visit, Today, Tracker → Calendar, Well visits |
+| **Saved tip** | a `source` | Share sheet, Saved, Add → Save a tip (unchanged) |
+
+No new record kinds and no new journal shapes. Every combination D writes is a shape the API and builds 61 to 69 already read, so older phones show D's entries the way they show today's.
+
+**No database migration anywhere in D.** The only API change is D0 below: optional fields inside `data` JSON, so it needs no migration. If a worker finds they need a column or an index, they stop and ask the lead first.
+
+### D-Photo: one Photo editor
+
+**Flow:**
+- **Tap counts:**
+  - From Today's strip tile (B): 3 taps plus picking (the tile, Add in the picker, Save).
+  - From Add: 4 taps plus picking (+, Photo, Add, Save).
+  - From Photos & papers: 3 taps plus picking.
+  - Marking a first adds one tap.
+- **The library opens first,** in multi-select, up to 10 photos. Photo mode takes images only: no videos, and the dock offers no file choice.
+  - It waits for the page's `transitionEnd`, as #989 does, so iOS doesn't drop the picker.
+  - Cancel leaves an empty editor with its photo button. It never leaves a blank draft behind.
+- **The editor** is the journal composer in a Photo mode.
+  - The photos sit in a fixed-height horizontal strip at the top, drawn from the first frame. Empty, it shows an "Add photos" tile, so photos arriving never push anything.
+  - Under the strip, in this order, each a full-width row of fixed height:
+  1. One line of text, "What happened?" (optional).
+  2. **About: [baby] · Me.** It starts on the baby once born, and while expecting on the expecting baby, since a bump photo is the baby's too. It's "Me" only when there's no baby profile.
+  3. **First** (switch, off). Shown only when About is a born baby: a first comes after the birth, and a milestone needs its baby. While expecting, or with About on Me, the row reads "Firsts start once [baby] is here" at the same height.
+     - On, the entry saves as a milestone first, and its text becomes the first's name ("First smile").
+     - A milestone needs a title, so with First on and the text empty, Save asks "What was the first?" beside Save. It never invents a name.
+  4. **Who can see this: Shared with family · Just me.** It starts where `new_entries_shared` says (#989). With First on, the row stays the same height and reads "Shared with family, like all of [baby]'s firsts", since care follows the baby.
+  5. **Also show to caregivers** (off). Only for a family's parent, and only when the entry goes to the family (#988).
+  6. **Show on Today** (switch, on).
+  7. The date, which defaults to now. From the Welcome card it's the birth day (`born=1`, as #1016).
+- **After Save:**
+  - She goes back where she started, not to the entry's page.
+  - The toast reads "Saved · on Today · Undo", or "Saved · Undo" with Show on Today off.
+  - With Show on Today on, the photos join the front of her `today_photos` for that baby once they've uploaded, using B's mechanism. Past 12, the oldest drops off the strip but stays in Photos & papers.
+
+**Data:**
+- **What it writes:**
+  - First off: a `journal` with `moment: true`, `attachment_ids`, optional `caregivers`, `child_id` set to the baby, or `null` for Me.
+  - First on: a `milestone` with no `milestone_id`, the text as `title`, `attachment_ids` and optional `caregivers`.
+  - Both are shapes #988 already ships.
+- **Its kind is settled at Save.** The draft keeps `kind: "journal"` while she edits, and Save sends `milestone` when First is on.
+  - The draft slot (`new:photo`) doesn't move when First flips, so no upload is let go (the #977 rule).
+- **Placement changes in D1. Today it would go wrong.**
+  - Save (`app/edit.tsx:472`) and every draft write (`lib/context.tsx:1303`) pass the draft through `stampedDraft` with the held draft.
+  - For a new draft, `stampedDraft` keeps `held.space_id` whenever `child_id` matches the held one (`lib/spaces.ts:122,126`), and `choiceFor` returns null for a milestone.
+  - So a family parent on Just me, or a caregiver, who turns First on would send a milestone with photos to her personal space. The API refuses that as a cross-space link to the family baby (`lifecycle.py:171-176`), and the save sits in the outbox.
+- **The change:**
+  - D1 adds `settleKind(draft)` in `lib/entry-shape.ts`, which returns the kind and data Save sends.
+  - Save first fences against the held draft as today: `if (!stampedDraft(state, state.drafts[slot], fitted)) return null`. A draft for a family she has left or a generation the phone no longer holds stops there with the existing "no longer in this family" message.
+  - Only then, when the kind it returns differs from the draft's (journal to milestone), Save calls `stampedDraft(state, undefined, { ...converted, space_id: undefined, generation: undefined })`. With no held draft and no space on the draft, `lib/spaces.ts:126` can't keep the personal space, so the space comes from `spaceForNew` (a milestone goes to its baby's space).
+  - Clearing `space_id` alone would skip the fence (`lib/spaces.ts:122-123`) and keeping it would keep the personal space, which is why the fence runs first on the held draft.
+  - When the kind doesn't change, the call is unchanged.
+  - Photos picked while it was a Just me moment are uploaded only at sync, into the record's space, so nothing has to be re-uploaded.
+  - `stampedDraft`, `choiceFor` and `settledChoice` themselves don't change.
+- **The test:** `lib/entry-shape.test.ts` "a Just me moment turned into a first goes to the baby's family space". It also covers a caregiver's first and a personal-only baby's first, and that a draft for a family she has left returns null.
+- **Older entries stay as they are and keep their own editors.**
+  - Moments, Journal photos and custom firsts open in this editor with their kind fixed.
+  - First shows as a read-only line on a saved entry, because the API never changes a record's kind (`RecordPatch` has no `kind`).
+  - A CDC milestone's photo still opens the milestone form from Milestones.
+- **Older builds:** builds 61 to 69 read every shape above as they do now. No API change.
+- **Sharing:**
+  - A caregiver gets Photo too. With First off it's their own Just me entry, and the row says "Only you can see this". With First on it's a milestone in the family, where a caregiver may add their own photos (#994).
+  - Never offered: Also show to caregivers, or sharing a journal entry with the family.
+  - Just me uses `move_record()` through the existing toggle, and only the writer moves a journal entry.
+
+**UI-07:**
+- Every row exists from the first draw. A switch that hides another row swaps it for a fixed-height line of the same height.
+- The photo strip has a fixed height from the first draw and scrolls sideways, so the text and switches under it never move.
+- The picker is a system sheet, so nothing on the page moves.
+- Add `expectNothingAboveMoves` for First on and off (the sharing row), About Me and baby (the First row), and photos arriving.
+
+**Accessibility and iOS 18:**
+- Each switch has `accessibilityRole="switch"`, a label and its state ("First, off").
+- About and sharing are chip groups with a selected state, capped with `maxFontSizeMultiplier` (the #999 trap).
+- Save is read as "Save photo".
+- At the largest text, rows wrap and Save stays docked above the keyboard.
+- Use app-drawn chrome only, so it looks the same on iOS 18 and 26 (Leon's Nov 2 verdict).
+- Check the multi-select picker on iOS 18.5 and 26.5, and in dark mode.
+
+**Tests:**
+- `lib/entry-shape.test.ts` covers kind and data for each combination: About baby or Me, First, caregivers, Just me.
+- First is refused while expecting and for Me, and a first with no title is refused.
+- Photo mode's picker asks for images only.
+- An Edit screen test checks what Save queues for each combination, including space and generation for a family parent, a caregiver and no family.
+- A test flips First with photos already picked and checks no upload is dropped.
+- Saved entries keep their kind.
+- The Today photos are added only after upload, and nothing past 12 is kept.
+- Simulator, iOS 18.5: pick 3 photos from Add, see them on Today in 4 taps plus picking, then mark a first and see it in Milestones.
+
+### D-Note: one writing editor
+
+**Flow:**
+- **Tap counts:** Add → Note is 2 taps, typing, then Save, so 3 taps. Journal → Write is the same editor.
+- **The editor** is the journal composer as now: an optional title, then the words. The photo button stays in the dock, so a note can hold photos and files.
+- **Above the writing, fixed rows:**
+  - **About: [baby] · Me.** It defaults to the baby once born, and to Me while expecting.
+  - **Worried about this** (switch, off). On, the entry is a health concern: it gets the concern's words and goes in the doctor summary.
+  - **Who can see this.**
+- **"My clinician told me this"** stays in the ⋯ details sheet. It's the provenance label, and the visit's What they said sets it on its own.
+- **After Save:** back where she started, with "Saved · See in Journal".
+
+**Data:**
+- **What it writes:** a `journal`, with `concern: true` when Worried is on, and `child_id` set to the baby or `null`. A concern is never a moment (the API's `moment_apart`), so Worried isn't offered in the Photo editor.
+- **A worry about Me stays off the baby's doctor summary.**
+  - Today `entriesIn` counts a row with no baby as the baby's too (`forBaby`, `lib/doctor-summary.ts:43,50`). So a "Worried" note about Me would print on the baby's summary.
+  - D2 changes the concerns filter: a baby's summary takes only concerns with that `child_id`, or ones linked to that visit.
+  - Concerns with `child_id: null` go only on the summary for a Me visit, or one opened with no baby.
+  - Plain journal notes keep today's rule.
+- **Retired starts** (old entries stay readable and editable where they are):
+  - Add → Journal, Add → Health concern, Add → Moment and Add → Journal photo. Their routes (`/edit?kind=journal&concern=1`, `moment=1`, `photo=1`) keep working for links and drafts already on a phone.
+  - Today's bottom "Keep a moment" row (`app/(tabs)/(today)/index.tsx:240`). B's strip tile is Today's one Photo door, so there aren't two. The Milestones row under it keeps its place, and the row's slot closes up below the strip, never above anything tapped.
+  - The baby's **Note** tracker (`custom`, label "Note"). It leaves Add and What shows. For someone who switched it on, its tile on Today and Tracker opens Note about that baby. Old Note entries stay in Tracker and in search, and still edit in their own sheet.
+  - **Custom** leaves Add. It stays in What shows, and once switched on its tile works as now.
+- **Older builds:** builds 61 to 69 read every shape as they do now. No API change.
+- **Sharing:**
+  - A concern starts shared, like any new entry (#989). A Just me concern stays in her personal space.
+  - A caregiver's note is always theirs alone: Worried is offered, sharing isn't (#994).
+  - A Note about a baby who's only hers starts Just me (the #989 rule).
+
+**UI-07:** the About, Worried and sharing rows are drawn from the start, above the writing, so typing and photos never move them. Worried changes the placeholder text, never the layout.
+
+**Accessibility and iOS 18:** the same as Photo. Use the concern's own words as the title placeholder when Worried is on. Check dictation and paste follow the caret, keeping #634's behaviour.
+
+**Tests:**
+- Entry-shape cases for Note.
+- Add lists Photo and Note but no Journal, Moment, Journal photo, Health concern, Note or Custom tile.
+- A What shows test: Custom is still there, and the old Note tile opens the Note editor.
+- Old concern and moment drafts in `state.drafts` still open and save.
+- The doctor summary still lists concerns.
+- A Me concern isn't on the baby's summary, and is on a Me visit's.
+- Simulator: a worried note with a photo appears in the doctor summary.
+
+### D-Visit: one visit page, for Me or a baby
+
+**Flow:**
+- **Booking:**
+  - Add → **Visit** opens the event form with `category: "appointment"` already set.
+  - Its first row is A's "Who is it for?": Me, the other parent by name, or each baby.
+  - Add → Calendar stays for everything else.
+- **Before:** Today shows "Next visit · Thursday 9:00 · 2 questions" from the evening before. The visit page's question box is the one place to add a question.
+- **Add → Question for the doctor** asks which upcoming visit it's for, and defaults to the next one for the same person.
+  - A question for Me is never offered on a baby's visit, and the other way round.
+  - Matching goes by `child_id` for a baby. For a parent (`child_id: null`) it goes by the visit's `for_member` (D0): a question asked as Me records the asker as its parent and only matches visits whose `for_member` is that parent, so Leon's question never lands on Kami's visit. A visit with no `for_member` (made before D0) matches its creator. This also fixes the walkthrough's pregnancy question showing up on a newborn's checkup.
+  - The default is the asker's own next visit, else the baby's next visit. When both parents have one, it's the asker's.
+- **The page, top to bottom:**
+  1. The hero card.
+  2. **Questions** (before).
+  3. **Four big buttons,** in the order things happen at a visit:
+     - **Numbers.** For a baby: weight, length and head, as `growth` with `event_id`, the sheet A and #978 already have. For Me: her weight and blood pressure, as her own `custom` logs labelled "My weight" and "Blood pressure", linked to the visit, in the same sheet the Today tiles open.
+       - The BP sheet keeps its reviewed medical text word for word.
+       - Her sheet says "Only you can see this" under its title, because her numbers stay in her personal space (Leon's default, decision 3).
+       - Numbers for a parent is offered only to that parent (`for_member` is the reader). When Leon opens a visit he booked for Kami, he sees no Numbers button, since nothing may write into another person's personal space.
+     - **Shots.** Baby only. The repo has no vaccine schedule: `content/aap_well_visits.json` holds visit ages and two links, and `lib/well-visits.ts:10-12` says "No vaccine schedule is copied". So the sheet works the way Medicine's recent names do (`recentMedicines` in `lib/more-logs.ts`):
+       - one-tap chips for the shot names this family has already recorded for this baby, newest first;
+       - a free-text "Which shot?" box under them.
+       - Each save is a `custom` with label "Shot", its name as `title` and `event_id`, with Undo.
+       - The first time, there are no chips, the box is focused, and no shot name is suggested.
+     - **What they said.** Type or dictate, with an optional photo. It saves a `journal` with `provenance: "clinician_instruction"` and `event_id`, shared or private the way A made it.
+     - **Photo of a paper.** The camera opens first, with "Choose from photos" and "Choose a file" in the sheet. It adds to the event's `attachment_ids`, as visit papers do now.
+  4. Below the buttons, what's been saved: numbers, shots, notes and papers, each a row that opens it.
+  5. **Next steps** (after): **Book next**, and **Add a follow-up**. A follow-up is an all-day reminder event on a date she picks, with a reminder when push is on.
+- **Tap counts:**
+  - From Today's visit card: Numbers, Shots or What they said takes 3 taps (card, button, Save or a chip).
+  - A paper takes 4: card, Photo of a paper, shutter, Use photo.
+- **Gone from the page:**
+  - The "Add a photo of the vaccine card" button. The card is just a paper.
+  - The "Your own notes" section on appointments. It stays on other events as "Notes & handouts".
+- **Gone from the event form:** Results with its status, Follow up, and Note, for appointments.
+  - An event that already has text in one of them shows it read-only. Results goes under What they said, Follow up under Next steps, and Note under the hero.
+  - That text is still editable from the form, whose box shows only while the field has text. Nothing is ever cleared.
+
+**Data:**
+- **The records it writes** are all ones that exist now: `growth`, `custom` Shot, `journal` clinician note, `question`, and `event` attachments, follow-ups and next visits.
+- **Kami's numbers** are her own logs, in her personal space (`herLog`).
+  - Her OB visit is usually a family event. The API only lets a record link to an event in the same space (`space_relations`).
+  - A personal journal may already point at a family baby, and A is solving the same link for a private doctor's note.
+  - D reuses A's link and doesn't build a second one. If A's link lives only on the phone, D0 below makes it an API rule, so her numbers stay on her visit on every phone she uses.
+- **Whose visit "Me" is.** `child_id: null` means both "the whole family" and "the parent", so the page can't tell from that whose Numbers to offer, or that Leon booked a visit for Kami. If A stored nothing more than `null`, D0 adds `EventData.for_member`.
+- **Follow-ups listed on the visit** need a link back to it. D0 adds `EventData.from_visit`, hidden from caregivers like the other visit fields. Without D0, a follow-up still works as a calendar item; it just isn't listed under Next steps.
+- **Old visits:**
+  - Results, Follow up and Note stay stored and shown.
+  - A vaccine-card paper stays a paper.
+  - "Your own notes" entries show under What they said, marked as her notes, still opening in Journal.
+- **Older builds:** builds 61 to 69 still edit Results and Follow up, and the new page shows what they write. Their edits keep D0's fields through `PATCH_ADDITIONS`.
+- **Sharing:**
+  - Caregivers see the visit's calendar details, never notes, papers, results or follow-up (section 1). The four buttons aren't shown to them, and the API already strips those fields for them.
+  - A baby's weight, length and head from a visit is an ordinary family `growth` record, which caregivers can read today like any growth entry (`access.py:22-25,147-168`). That stays as it is: the visit link (`event_id`) is the only visit detail on it, and D0's caregiver view drops `event_id` from growth rows so a caregiver can't tie the number to the visit. Test: a caregiver reads the growth row without `event_id`. Kami's own numbers never reach a caregiver, since they're in her personal space.
+  - A Just me visit stays personal. Book next starts in the visit's own space, as #616 has it.
+  - Her numbers are private to her (see the decisions below).
+
+**UI-07:**
+- The four buttons are a fixed 2×2 grid that never reflows when something saves.
+- Each opens a form sheet, never an inline panel. Numbers, Shots and What they said are registered in `app/_layout.tsx` as `presentation: "formSheet"` with `sheetAllowedDetents: [1]`, as `log/[tracker]` is (#1007, #1015). Photo of a paper opens the system camera or picker.
+- In D3b's "Who is it for?" row, the family members' chips come from the bootstrap already held. Until it's in, the row keeps its height with the chips it has, so no chip pops in late above the date.
+- What's saved is listed below the grid, so a save adds rows below the finger.
+- The future-visit line from A takes the grid's place at the same height.
+- Next steps is the last section.
+
+**Accessibility and iOS 18:**
+- The four buttons are full-size `Button`s with icon and text. At fontScale 1.5 and up they stack to one column.
+- Shot chips wrap and are capped.
+- Numbers keeps the log sheet's single full detent (#1015).
+- The camera-first paper flow needs a real phone. The simulator covers the library path only.
+
+**Tests:**
+- Visit helpers:
+  - Me versus baby decides which buttons show.
+  - Questions match their person.
+  - Old Results and Follow up text shows as read-only rows.
+- Numbers for Me writes her two logs with the visit link, and for a baby writes `growth` with `event_id`.
+- Shots chips are this baby's recorded names, newest first, with none the first time.
+- Her numbers sheet shows "Only you can see this".
+- A follow-up has `from_visit` when D0 is live, and is a plain reminder when it isn't.
+- Caregiver view: no buttons and no private fields.
+- `expectNothingAboveMoves` after each save.
+- API tests in D0.
+- Simulator:
+  - A baby checkup: numbers, a shot, a note and a paper, 3 or 4 taps each.
+  - Kami's postpartum visit: her BP is on the visit and in Tracker.
+
+### D-Birth: the Birth record feeds Shots and Growth
+
+**Flow:**
+- On the Birth record, the Hep B tick becomes a row: "Hep B shot · in Shots". Tapping it opens the shot record.
+- The going-home weight box keeps its place, and its line says "Also on the Growth chart".
+- **Files:**
+  - `app/birth.tsx` and the birth Save path don't change.
+  - The Hep B choice and the going-home weight both live in `components/hospital-fields.tsx` (lines 36 and 43-46), which the birth screen also uses. So D4 adds only optional props there: `hepBRow?: ReactNode` takes the place of the Hep B `Choice`, and `weightNote?: string` goes under the weight boxes.
+  - The birth screen passes neither prop, so it draws exactly as now.
+
+**Data:**
+- **When it runs:** a parent's phone makes the real records when the Birth record is saved, and once when the baby's details first show `hospital.hep_b: true` or a `discharge_weight_g` with no matching record. That also covers what the birth screen and builds 61 to 69 save.
+- **What it writes:**
+  - **Hep B:** a `custom` with label "Shot", title "Hep B", `child_id` the baby, and no `event_id`.
+  - **Going-home weight:** a `growth` with `weight` in kg and `weight_unit: "kg"`. `GrowthData.weight_unit` allows only kg or lb (`schemas.py:1037`), and grams to kg is exact. The chart shows it in her chosen unit as it does every entry.
+- **One canonical payload,** so two phones make byte-identical creates:
+  - It's built only from the stored details, never from what's on the form: kg is `discharge_weight_g / 1000`, the title is fixed, and the body is empty.
+  - `occurred_at` is a fixed UTC instant, `YYYY-MM-DDT12:00:00Z` of the record's day, never local midnight or noon in a zone. Different units or time zones on two phones can't produce different payloads, which would be a 409 creation-hash conflict (`router.py:1301,1311-1313`).
+- **Its day:**
+  - The Hep B shot is on the birth date.
+  - The weight is on `discharge_date`. With no discharge date it isn't made at all, and the Birth record says "Add the day you went home to put this on the Growth chart".
+  - That keeps it off the birth date. A growth entry dated on the birth date counts as the birth measurement: it hides the chart's "At birth" point and is labelled as birth weight (`growth-chart.ts:96-97,133`, `child.tsx:44`, `doctor-summary.ts:57`).
+- **It's marked as going-home, not birth.**
+  - The marker is its fixed id, so no new data field is needed.
+  - `birthEntries`, the chart's birth dedupe, the profile's "At birth" row and the doctor summary's birth line all skip it, even if a discharge date is later moved onto the birth date.
+- **Fixed ids, without getting stuck:**
+  - The id is a SHA-256 of the child id plus `birth:hep_b` or `birth:discharge_weight`, formatted as a UUID with version-4 and variant bits. `uuid` isn't a dependency (it appears only in npm overrides), so D4 doesn't add it.
+  - It must be computed synchronously: `birthEntries`, `birthWords` and `measuredOn` (`growth-chart.ts:96,103,122`), `child.tsx:39`, `growth.tsx:36` and the doctor summary's `entriesIn`/`localEntries` (`doctor-summary.ts:57-63`) are all synchronous, and `expo-crypto`'s digests are async only. Resolving it in an effect would draw the wrong "At birth" row first and shift it (UI-07). So `lib/birth-sync.ts` carries a small pure-JS SHA-256 (no new dependency), and a test pins its output byte-for-byte against `expo-crypto`'s SHA-256.
+  - Two parents' phones, or a retry, send the same create, and the API returns the existing row.
+- **Answers that don't stay in the outbox:**
+  - **A 409 conflict** (an older payload, a hand edit) or **a 410** (that id was deleted: `router.py:1304-1315` answers 410 for good) settles the queued create. It drops from the outbox with no error shown, and the phone marks that id done on this device.
+  - **No re-creating a deleted record.** Once she has deleted the derived shot or weight, the reconcile never makes it again from the same details. Ticking Hep B again on the Birth record is her explicit action, so it creates a fresh shot with a random id. Changing the going-home weight edits the existing growth row (PATCH), or creates a fresh random-id one if it was deleted.
+  - These rules live in a small `reconcileBirth()` with a "settled" set on the device, so nothing retries in the background.
+  - Today a 409 save stays in the outbox with `error`/`conflict` (`lib/context.tsx:959-960`; 410 without files is already dropped at `:914-917`), so D4 also touches `lib/context.tsx` (the quiet settle for these ids) and `lib/models.ts` (the persisted settled set).
+- **No doubles:** Well visits & shots and the Growth chart count records only, never the details booleans. Before making a Hep B shot, the reconcile looks for any shot named Hep B on the birth date and makes none if one exists.
+  - That local scan can't see a hand-made Hep B shot another phone still has queued offline. So the Shots list and `recordedShots` count same-name, same-day shots for a baby once, newest kept, whichever phones made them. Nothing is deleted. Test: a fixed-id Hep B and a hand-made Hep B on the birth date from another phone show and count as one.
+- **Changes:**
+  - Changing the going-home weight on the Birth record edits that growth record too, and still writes `details.hospital`, so older builds and the doctor summary keep reading it.
+  - **Edits from older builds:** builds 61 to 69 change only `details.hospital`. When a newer phone reconciles and the fixed-id growth record exists with a different weight or date, it PATCHes that record to match the details (the details are the source of truth for the going-home weight). When the details are cleared, the record stays and the Birth record shows "Still on the Growth chart · Remove", since the reconcile never deletes on its own. A growth record she deleted is never re-created (above). Test: an older-build change from 3200 g to 3300 g moves the chart point.
+  - Unticking Hep B asks "Also take it off Shots?", with Undo, and never deletes on its own.
+  - An older build unticking it leaves the shot, which is a known limit.
+- **Older builds:** builds 61 to 69 see an ordinary shot and growth entry. No API change. This is a phone-side write of the user's own data, so it follows the guardrail's spirit: it only creates, uses fixed ids, runs only for a parent of that baby, never deletes on its own, and settles every 409 and 410.
+
+**UI-07:** the row replaces the tick at the same height. The note under the weight box is drawn from the start, and is empty on the birth screen.
+
+**Tests:**
+- The payload is identical across units (lb or kg form) and two time zones.
+- Fixed ids match across two simulated phones, and a second run makes no new row.
+- A 409 and a 410 each settle with no outbox error.
+- A deleted derived shot isn't made again, and a re-tick makes a fresh id.
+- No weight entry is made without a discharge date.
+- With a discharge date equal to the birth date, "At birth" still shows the birth weight and the going-home entry isn't labelled as birth.
+- A hand-made Hep B shot on the birth date isn't doubled.
+- The growth chart and recorded shots each count one entry.
+- Caregivers never trigger it.
+- `app/birth.tsx` isn't changed, and the birth screen snapshot of `HospitalFields` is unchanged.
+
+### D-Find: Journal is writing only, care logs live in Tracker, one search
+
+**Flow:**
+- **Journal's chips** become Timeline, All writing, Notes and Doctor questions. "Care logs" leaves Journal.
+- **Care logs** becomes its own pushed page, `/care-logs`. It holds today's history pager, with its All care, Feeds, Diapers, Sleep and Contractions chips and its own search.
+  - Today and Tracker open it from their Care logs rows.
+  - `/journal?filter=care` and `/care-history` redirect there, so older links still land.
+  - The Journal footnote "Baby notes … are in Tracker" goes.
+- **One search, on Tracker:**
+  - A search pill in Tracker's header opens `/search`. The field is focused, with results grouped by day, newest first.
+  - It covers notes, questions, visit text, What they said, logs, milestones and shots. Saved posts aren't included; Saved keeps its own search.
+  - Taps: Tracker, search, type, then the result, so 3 taps plus typing.
+  - Offline, it searches what's on the phone and says so in one quiet line.
+
+**Data:**
+- No API change. `GET /search` already takes repeated `kinds`, `child_id` with `include_general`, and pagination. Its caregiver filtering already hides visit-private fields and the parents' photo ids (`queries.py`).
+- Rows still waiting to sync are merged in from the outbox, with the gallery's `mergeRows` rule.
+- **Search matches the raw `data` JSON** (`cast(data, String).ilike`, `queries.py:112-114`), so "moment" or "true" can match a flag's name.
+  - `lib/search.ts` drops a row on the phone when the words appear only in a JSON key or a flag value, and not in its title, body or a text field.
+  - A page can therefore come back with fewer rows than asked for. The screen keeps loading the next page while it has fewer than a screenful and `has_more` is true, and never treats a short page as the end.
+  - A server-side fix is follow-up work, outside D.
+- Partners' private journals never show, because the API only returns readable rows.
+- **Older builds** keep `/journal?filter=care` working on their own. Nothing is stored for this.
+- **Built (D5, Dec 9):** Journal's chips are Timeline, All writing, Notes and Doctor questions, and the Tracker footnote is gone. `/care-logs` is its own page with Help in its header. `/journal?filter=` any care chip and `/care-history` redirect there with the chip kept, and `careLogs` (Today, Tracker, While you slept) points at it. Journal and Care logs share one history hook, `lib/use-history-page.ts`. The one search on Tracker is D6.
+
+**UI-07:** search is its own pushed screen, so no field appears over Tracker. The result list replaces the empty state in place. Journal's chips lose one chip and keep their row height.
+
+**Accessibility and iOS 18:**
+- The search pill has the label "Search everything".
+- Results are rows that use the record row's existing accessible text.
+- Keyboard dismissal is interactive.
+
+**Tests:**
+- `lib/search.test.ts`: kinds sent, local merge, grouping by day, and caregiver rows passed through as the API gives them.
+- A flag-only hit is dropped, and a short page with `has_more` loads the next one.
+- Journal shows no care chips.
+- Both redirects land on Care logs.
+- Simulator: finding "Thursday's paper" and a BP log from one box.
+
+### D-Overview: the baby's profile page
+
+**Flow:**
+- `/child?id=` opens an overview. "Edit details" at the top right pushes today's form (`/child?id=…&edit=1`). Adding a new baby (`/child` with no id) still opens the form.
+- **The overview, in fixed-height cards, each opening its list:**
+  - the latest photo (Photos & papers);
+  - the next visit (the visit, or Add a visit);
+  - the last growth with its date (the Growth chart);
+  - shots so far as a count and the latest shot (Well visits & shots);
+  - firsts as a count and the latest (Milestones);
+  - the Birth record, so it isn't buried after day 14.
+- **It opens from:** Settings → Your little ones (as now), Today's baby card (one tap), and the baby's name on Tracker.
+
+**Data:**
+- Read-only, built from what's already read: the gallery rule, `useUpcomingEvents`, growth records, `recordedShots` and milestones. No API change, nothing written.
+- A caregiver sees what they can read: photos only where shown (#988), no Edit details and no Birth record papers.
+- **Fixes the "At birth" label bug:** a checkup on the birth date that wasn't the birth entry reads as the checkup.
+
+**UI-07:**
+- Every card is drawn from the start at its height, with an empty line ("No visit booked") rather than a missing card.
+- The photo loads into a fixed frame.
+
+**Accessibility:** each card is one button with a full sentence ("Last growth: 8 lb 2 oz, Dec 20"). At large text the cards stack.
+
+**Tests:**
+- Overview cards for expecting, born and caregiver.
+- Edit details reaches the form, and creating a baby still opens the form.
+- Simulator on iOS 18.5 and 26.5.
+
+### D0: the API (additive, only where A hasn't done it)
+
+D0 is one API PR, merged and deployed before the mobile slices that need it (D3b's Me numbers and Next steps). It deploys to production on merge, so the lead checks API and Recipes health afterwards.
+
+**Files:**
+- `api/app/domains/baby/schemas.py`, `router.py` and `lifecycle.py`, plus `access.py`, `queries.py`, `changes.py`, `moves.py`, `chat.py` and `ask_tools.py`.
+- Every read, sync, search, Ask and move path has to apply the same rules, the way `readable_journal_children` is applied today (`router.py:259,981,1444,1683`, `changes.py:95`, `access.py:200-207`, `chat.py:471`, `ask_tools.py:289`).
+- Expect about 400 lines with tests.
+
+**1. `EventData.for_member`:** the application user id of the parent a visit is for.
+- Omitted when unset, and kept by `PATCH_ADDITIONS["event"]`.
+- It's checked only when a request sends it, or changes it from what's stored, the way `check_expecting` works (`router.py:205-224`). Then it must name an active parent of the event's space, or the caller's own id in a personal space.
+- A parent who later leaves doesn't make the visit unsavable.
+- It's in `VISIT_PRIVATE_FIELDS`, so caregivers never read it.
+
+**2. `EventData.from_visit`:** the visit a follow-up came from.
+- Same-space checked like `event_id`, and kept by `PATCH_ADDITIONS["event"]`.
+- `let_go_of_visit` drops it when that visit is deleted.
+- **Caregiver privacy:** follow-ups are `category: "reminder"` events (`app/event/[id].tsx:89`), not appointments. So `from_visit` joins both `VISIT_PRIVATE_FIELDS` and `VISIT_SIGNAL_FIELDS` in `access.py`. That means a caregiver's copy of a follow-up is treated as a medical visit everywhere: `/records`, `/changes`, `/export` and `/search` (through `queries.py`'s caregiver filter) strip it.
+- A caregiver's PATCH can't set or clear it, the same way visit fields are refused today.
+
+**3. A personal record pointing at a family visit,** only if A didn't already make this an API rule.
+- **What's allowed:** a personal `journal`, or her own `custom` log (`her_log` labels), may have an `event_id` for an appointment in a family where the writer is an active parent.
+- **Checked on write:** the writer's role must be `parent` and their membership active.
+- **On every read,** a new `readable_visit_events(db, rows, access)` in `lifecycle.py` keeps the link only while the reader is that record's owner and still an active parent there. It's called beside `readable_journal_children` on every path listed under Files.
+  - A link it doesn't keep is shown as absent, never as an error.
+  - A parent who is made a caregiver, leaves, or is removed loses the link on the next read, and it's cleared on the next edit.
+  - It's never written into the family space, and nobody else's read follows it.
+- **Ask:** `chat.py` and `ask_tools.py` only cite the visit through a link `readable_visit_events` keeps.
+
+**4. Moves:**
+- **The event moves, and the follow-up pointing at it stays** (for example, it's Just me): `clean_links` (`moves.py:136-150`) drops its `from_visit`, as it already drops `event_id`.
+- **The follow-up moves without its visit:** the destination check (`moves.py:214`) drops `from_visit` the same way.
+- **create_family:**
+  - Her logs stay personal (`moves.py:283` leaves `her_log` rows out of the move), while her OB visit moves to the family.
+  - Today `clean_links` would then drop her logs' `event_id`.
+  - D0 exempts exactly those: a personal `journal` or `her_log` row belonging to the actor who runs create_family, pointing at a visit moving into the family they become a parent of. Its `event_id` stays, and is readable under rule 3.
+  - Anything else keeps today's behavior.
+
+**Builds 61 to 69:** they never send these fields, and their edits keep them. Client 2 and 3 builds aren't legacy (`queries.py:10-16`: only a request with no client header, or client 3 with the family flag off, is). The legacy 422 for `event_id` (`no_event_link_from_legacy`) is unchanged and applies only to build 32.
+
+**Tests:**
+- Create, read and patch round trips for both fields.
+- A stale build's edit keeps them.
+- `for_member` is refused for a non-parent only when it's sent or changed.
+- `from_visit` is absent for a caregiver on `/records`, `/changes`, `/export` and `/search`, and a caregiver's PATCH can't change it.
+- A caregiver can't set `from_visit` either: a POST, or a PATCH of a non-medical event, that sends it is refused, since `caregiver_visit` (`router.py:1403`) only protects rows that are already medical.
+- The cross-space link is refused for a caregiver, a non-member and another person's space.
+- The link goes inert after demotion to caregiver, after leaving, and after the visit is deleted, on every read path including Ask.
+- create_family keeps her logs' `event_id`.
+- Moving a follow-up or its visit drops `from_visit`.
+
+**No migration.** These are JSON fields in `data`.
+
+### Slices and build order
+
+Each slice is about 500 lines of real code or less, its own PR, and based on `main` once its dependencies are merged. There's no stacked chain. Only one worker drives a simulator at a time, under the verify-baby lock.
+
+| Slice | What | Main files | Needs merged first | Size |
+|---|---|---|---|---|
+| **D0** | API fields, caregiver privacy, the cross-space visit link on every read path, moves | `api/app/domains/baby/schemas.py`, `router.py`, `lifecycle.py`, `access.py`, `queries.py`, `changes.py`, `moves.py`, `chat.py`, `ask_tools.py`, tests | A | ~400 |
+| **D1** | Entry rules and the shared editor: Photo mode with its strip, About, First, Worried, Show on Today, kind and space settled at Save | new `lib/entry-shape.ts`, `components/journal-composer.tsx`, `app/edit.tsx` (journal branch and save) | A, B, C | ~500, tight |
+| **D2** | Doors: Add shows Photo and Note; retire Journal, Moment, Journal photo, Health concern, Note and Custom from Add, and Today's "Keep a moment" row; Today, Milestones "Add a first", Welcome and Photos & papers open Photo; the old Note tile opens Note; Me concerns off the baby's summary | `app/add.tsx`, `lib/trackers.ts`, `app/milestones.tsx`, `components/this-week.tsx`, Today index, `app/photos.tsx`, `app/what-shows.tsx`, `lib/doctor-summary.ts` | D1 | ~350 |
+| **D3a** | Visit page: Questions, the four buttons and their sheets, saved rows, Next steps with Book next and follow-up; vaccine-card button and Your own notes retired on appointments; baby Numbers; Shots from recorded names | `components/visit-sections.tsx`, new `components/visit-actions.tsx`, `components/visit-shots.tsx`, `app/event/[id].tsx` (page body), new sheet routes, `app/_layout.tsx` | A | ~500, tight |
+| **D3b** | Me visits: her Numbers sheet, questions by person, Add → Visit, Results/Follow up/Note retired on the form (legacy read-only), follow-ups listed, the hero card's legacy lines | `components/event-fields.tsx`, `lib/visits.ts`, new `components/visit-numbers.tsx`, `app/add.tsx` (one tile), `app/edit.tsx` (the `category` param), `app/event/[id].tsx` (hero card) | D0, D1, D2, D3a | ~450 |
+| **D4** | Birth record to Shots and Growth | new `lib/birth-sync.ts` (with a sync SHA-256), `lib/context.tsx` (quiet 409/410 settle), `lib/models.ts` (settled set), `app/birth-record.tsx`, `components/hospital-fields.tsx` (optional props only), `lib/well-visits.ts`, `lib/growth-chart.ts`, `app/child.tsx` (the At birth row's filter), `lib/doctor-summary.ts` (birth line) | A, B, C | ~400 |
+| **D5** (built Dec 9) | Journal is writing only; the Care logs page and redirects | `app/journal.tsx`, new `app/care-logs.tsx`, `app/care-history.tsx`, `lib/use-open-journal.ts`, `app/_layout.tsx` | C | ~350 |
+| **D6** | One search on Tracker | new `app/search.tsx`, new `lib/search.ts`, `app/(tabs)/tracker/index.tsx` (header only), `app/_layout.tsx` | A, B, C | ~400 |
+| **D7** | The baby overview | new `components/baby-overview.tsx`, `app/child.tsx`, `app/settings.tsx` row, Today baby card link, `app/(tabs)/tracker/index.tsx` (the baby's name) | B, C, D4, D6 | ~450 |
+
+D1 and D3a are each close to 500 lines. If either runs over, it splits at a natural line and the split is noted in its PR:
+- D1: the Photo mode strip and switches in one PR, the save mapping and placement in another.
+- D3a: the page and buttons in one PR, the sheets in another.
+
+**Order once A, B and C are merged:**
+1. **Wave 1, in parallel:** D0, D1, D3a, D4, D5 and D6. D3a waits only for A, so it can start as soon as A lands. They share no file except `app/_layout.tsx` (D3a, D5, D6), where each adds its own `Stack.Screen` lines. Whichever merges second rebases those few lines.
+2. **Wave 2:** D2 after D1. D7 after D4 and D6.
+3. **Wave 3:** D3b after D0, D1, D2 and D3a.
+
+D1 and D2 are the risky core. They go to TestFlight together and get Kami's eyes before D3b. D5, D6 and D7 can ship in any build.
+
+**Shared files to watch:**
+- **`app/_layout.tsx`:** D3a, D5 and D6 each add route lines. That's a rebase only, as above.
+- **`app/edit.tsx`:** D1 (journal branch and save), then D3b (one `category=appointment` param for Add → Visit), in that order.
+- **`app/add.tsx`:** D2, then D3b's single Visit tile.
+- **`app/(tabs)/tracker/index.tsx`:** D6 (header search), then D7 (the baby's name opens the overview).
+- **`app/event/[id].tsx`:** D3a changes the page body under the hero card. D3b changes only the hero card's legacy Results, Follow up and Note lines.
+- **`app/child.tsx`:** D4 changes one filter in the At birth row, then D7 adds the overview.
+- **`lib/doctor-summary.ts`:** D2 (the concerns filter) and D4 (the birth line). Different functions; whichever lands second rebases.
+- **`app/(tabs)/(today)/index.tsx`:** D2 removes the Keep a moment row, and D7 links the baby card. Whichever lands second rebases.
+- **D2 also touches `app/photos.tsx` and `app/what-shows.tsx`,** which B changes. D2 starts after B is merged.
+
+### Later, outside D
+
+- **A vaccine schedule for Shots chips.** It would need medical review first (the Nov 7 agent review covered visit ages only). It would also need a dated source, the private-family gate in `health-release.cjs`, and Leon's go. Until then Shots offers only names the family has recorded.
+- **Server-side search over text fields only,** so a JSON key never matches.
+- **Pinning photos on Today's strip.**
+
+### Risks
+
+- **`app/edit.tsx` is 1,143 lines and carries most of the sharing rules.**
+  - D1 keeps the kind switch in a pure `lib/entry-shape.ts`, and changes only the journal branch, the save mapping, and the one `stampedDraft` call made without the held draft when the kind changes.
+  - Review checks that `settledChoice`, `stampedDraft`, `choiceFor` and the draft-slot rules are otherwise unchanged.
+- **First flips between two spaces.** A moment follows the sharing choice, and a first follows its baby. At Save the space is recomputed through `spaceForNew` when the kind changes (D-Photo). A family parent on Just me with First on, and a caregiver, are the named tests.
+- **Show on Today needs uploaded ids.** Offline, the photos join the strip after sync. The toast says "on Today once it's synced" while offline.
+- **Birth records from two phones:**
+  - The canonical payload and fixed ids keep them to one row.
+  - A 409 or 410 settles quietly, and a deleted one is never made again.
+  - An older build unticking Hep B leaves the shot, which is a known limit.
+- **Search** drops flag-only matches on the phone, so pages can come back short (D-Find).
+- **A's choices for "Me" and the private link** decide how much of D0 is needed. The D0 brief starts by reading A's merged code.
+- **D0 touches every read path.** A missed path would leak a visit link or a follow-up's link to a caregiver. The D0 tests cover each path by name.
+- **Retiring Add tiles** can surprise someone with muscle memory. The Add sheet's "Keep" section keeps its place, with Photo and Note first.
+- **Health wording:** the BP text and well-visit ages are reused exactly as reviewed. No slice adds medical words, and Shots suggests no vaccine names of its own.
+
+### Decisions for Leon or Kami (building goes ahead on the default)
+
+1. **"Photo" or "Memory"** for the button. Default: **Photo**.
+2. **Today strip when full:** newest first, the oldest drops off past 12, and no pinning in D. Default: **as stated**. Pinning needs a field on `today_photos` and is later work.
+3. **Kami's numbers on her visit:** private to her, like her Today tiles, or visible to Leon? **Leon's default: private to her,** with "Only you can see this" on her numbers sheet.
+4. **Who books whose visit:** in a family, the chips are Me, the other parent by name, and each baby. Default: **as stated**, with D0's `for_member`.
+5. **Can a saved Moment become a First later?** Default: **no**. The kind is fixed once saved, and she adds it again with First on.
+6. **"Worried about this" for Me** (a pregnancy worry). Default: **yes**. It goes in her own visit's doctor summary.
+7. **Caregivers get Photo** as their own entry, and First as a family milestone. Default: **yes**.
+8. **The overview's entry point:** Today's baby card plus Settings. Default: **both**.
+9. **Unticking Hep B on the Birth record** asks whether to take it off Shots. Default: **ask, with Undo**.
+10. **Old Results, Follow up and Note text** stays shown read-only on the visit, and is editable only while it has text. Default: **as stated**.
+
+### Acceptance for the whole batch
+
+- Every slice runs `npm test`, `npm run typecheck` and `node scripts/check-ui07.mjs` in `baby-mobile/`. D0 runs the Baby API tests on a throwaway Postgres database.
+- Each slice has simulator proof on iOS 18.5 under verify-baby. D1, D2, D3a and D7 also run on 26.5, at the largest text, and in dark mode.
+- Before D ships to TestFlight, the lead runs the audit's two journeys again, end to end:
+  - a new photo on Today in 3 or 4 taps plus picking;
+  - a baby checkup and Kami's own visit, each fully recorded from the visit page.
+- They are recorded against the walkthrough's counts: 11 taps and 9 doors for a photo before, and the visit page's 4 cameras and 6 text boxes.
+- `./scripts/check.sh` passes before the last D PR is called ready.
 
 ## Construction and ownership
 

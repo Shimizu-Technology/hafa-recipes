@@ -114,7 +114,8 @@ export default function Milestones() {
   return <Screen title="Milestones" subtitle={child?.name} back>
     <ChildFilter only={childId ?? undefined} />
     {notBorn ? <Empty icon="ribbon-outline" title="Milestones start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
-      <FilterChips label="View" value={view} onChange={setView} options={[{ label: "By age", value: "age" }, { label: "Keepsakes", value: "kept" }]} />
+      {/* Both views in sight and whole at every text size: "Photos and firsts" is wider than the screen at the largest. */}
+      <FilterChips label="View" wrap maxFontSizeMultiplier={2} value={view} onChange={setView} options={[{ label: "By age", value: "age" }, { label: "Photos and firsts", value: "kept" }]} />
       {/* In both views, in the same place, so changing view never moves it. */}
       <Button secondary icon="add" title="Add a first" onPress={() => router.push({ pathname: "/edit", params: { kind: "milestone", child: childId! } })} />
       {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}

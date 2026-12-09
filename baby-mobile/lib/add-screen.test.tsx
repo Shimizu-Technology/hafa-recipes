@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type Child, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
-import { keepItems, trackersFor } from "./trackers";
+import { keepItems, trackerById, trackersFor } from "./trackers";
 
 const scope = vi.hoisted(() => ({ params: {} as Record<string, string>, account: null as any, toast: vi.fn(), replace: vi.fn(), push: vi.fn(), back: vi.fn(), care: [] as any[], fontScale: 1 }));
 vi.mock("react-native", () => ({
@@ -96,9 +96,19 @@ describe("Add", () => {
     setup([newborn]);
     await mount();
     expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones",
-      "Keep", ...keepItems.map((item) => item.label), "Health concern", "Moment", "Journal photo",
-      "For Mia", "Pumping", "Medicine", "Temperature", "Note", "Custom", "Shots",
-      "For you", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "What shows"]);
+      "Keep", ...keepItems.map((item) => item.label), "Something I’m worried about", "Moment", "Journal photo",
+      "For Mia", "Medicine", "Temperature", "Note", "Custom", "Shots",
+      "For you", "Pumping", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "What shows"]);
+  });
+  it("lists Pumping under For you, as hers to do, and still logs it for the baby", async () => {
+    setup([newborn]);
+    await mount();
+    const seen = shown();
+    expect(seen.indexOf("Pumping")).toBeGreaterThan(seen.indexOf("For you"));
+    // Who it's about is unchanged, so Tracker, Today and the doctor summary read it as the baby's feeds, as before.
+    expect(trackerById("pumping")).toMatchObject({ about: "baby", listed: "her" });
+    await press("Pumping");
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/log/[tracker]", params: { tracker: "pumping", child: "baby" } });
   });
   it("makes Keep the same tiles, saying more to VoiceOver as a hint", async () => {
     setup([newborn]);
@@ -106,6 +116,12 @@ describe("Add", () => {
     for (const item of keepItems) expect(tile(item.label)!.props.accessibilityHint).toBe(item.detail);
     await press(keepItems[0].label);
     expect(scope.replace).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: keepItems[0].kind } });
+  });
+  it("puts a journal photo with the only baby, so it's in their Photos & papers", async () => {
+    setup([newborn]);
+    await mount();
+    await press("Journal photo");
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", photo: "1", child: "baby" } });
   });
   it("keeps Journal one tap from writing, with past entries right under it", async () => {
     setup([newborn]);
@@ -121,19 +137,19 @@ describe("Add", () => {
     setup([newborn]);
     await mount();
     const labels = shown(), keep = labels.indexOf("Keep");
-    expect(labels.slice(keep + 1, keep + keepItems.length + 2)).toEqual([...keepItems.map((item) => item.label), "Health concern"]);
-    await press("Health concern");
+    expect(labels.slice(keep + 1, keep + keepItems.length + 2)).toEqual([...keepItems.map((item) => item.label), "Something I’m worried about"]);
+    await press("Something I’m worried about");
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", concern: "1", child: "baby" } });
   });
   it("offers a health concern only for a baby who's here, and never to a caregiver", async () => {
     setup([expected]);
     await mount();
-    expect(tile("Health concern")).toBeUndefined();
+    expect(tile("Something I’m worried about")).toBeUndefined();
     act(() => renderer!.unmount());
     const b = setup([{ ...newborn, space_id: "fam" }]);
     b.state.bootstrap = { ...b.state.bootstrap!, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] } as DeviceState["bootstrap"];
     await mount();
-    expect(tile("Health concern")).toBeUndefined();
+    expect(tile("Something I’m worried about")).toBeUndefined();
   });
   it("#988: starts a moment for this baby in one tap, last in Keep so no tile she knows moves, and not for a caregiver", async () => {
     setup([newborn]);

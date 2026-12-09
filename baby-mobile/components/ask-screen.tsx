@@ -11,18 +11,14 @@ import { AnswerText, WebSources } from "./ask-answer";
 import { AskHistory } from "./ask-history";
 import { kindIcon } from "@/components/record-row";
 import { useAskSession } from "@/lib/use-ask-session";
+import { askStarters } from "../lib/ask-starters";
+import { profileToday, timingChild } from "../lib/timing";
 import { kindName, type Proposal } from "@/lib/models";
 import { babyLabel, isCaregiver } from "../lib/spaces";
 import { Button, Card, Copy, FilterChips, Grouped, Icon, Loading, Notice, PressTarget, Row, Screen, Section, fonts, radii, useColors, useToast } from "@/components/ui";
 import { HeaderIconButton, HeaderPill, HelpButton, TabActions, headerActions } from "./tab-stack";
 /** Where an older conversation from History searches; new chats always search everything. */
 const scopeLine = { all: "All your entries", library: "Saved posts only", journal: "Journal only", care: "Care logs only" } as const;
-/** Questions she might ask before the birth, matched to what Kami saves (hospital bag, labour prep, the weeks ahead). */
-const suggestions = [
-  "Which of my saved videos mention the hospital bag?",
-  "What did I save for the weeks ahead?",
-  "Help me prepare questions from my recent notes.",
-];
 
 /** Starting points on a screen opened for one entry, so the first question is a tap away. */
 export function focusSuggestions(kind: string | undefined, day: boolean) {
@@ -108,7 +104,10 @@ function AskChat({ back }: { back: boolean }) {
     homeLabel = focusLabel(homeKind, !!home?.focus_date),
     // One name for what's in focus, used the same way by the heading, the question box and VoiceOver.
     focusName = focusLabel(b.records.find((row) => row.id === chat.context.record_id)?.kind, !!focusedDay).toLowerCase(),
-    starters = focused ? focusSuggestions(b.records.find((row) => row.id === chat.context.record_id)?.kind, !!focusedDay) : suggestions;
+    today = profileToday(new Date(), b.state.bootstrap!.profile.timezone),
+    // A new chat's first questions follow the baby's stage: after the birth, the logs, not the hospital bag.
+    starters = focused ? focusSuggestions(b.records.find((row) => row.id === chat.context.record_id)?.kind, !!focusedDay)
+      : askStarters(askedAbout ?? timingChild(b.state, today), today);
   async function review(proposal: Proposal) {
     const result = await chat.review(proposal);
     if (result) router.push({ pathname: "/edit", params: { draft: result.key, kind: result.kind } });

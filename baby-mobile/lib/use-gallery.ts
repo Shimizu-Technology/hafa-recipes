@@ -3,7 +3,7 @@ import { useBaby } from "@/lib/context";
 import type { BabyRecord, DeviceState } from "./models";
 import { ownUploads } from "./family-access";
 import { readAccessKey, removedFrom } from "./changes";
-import { galleryItems, galleryKinds, mergeRows } from "./gallery";
+import { galleryItems, galleryKinds, mergeRows, takesUnassigned } from "./gallery";
 import { spaceOf } from "./spaces";
 import { allPages } from "./use-events";
 import { useDeleted } from "./use-care-summary";
@@ -46,10 +46,11 @@ export function settledRecords(state: State) {
 /**
  * One baby's photos and papers (#990), as Photos & papers and Today's strip show them. The list is read from the API, which
  * leaves out what this account can't open, and every id is checked again in `galleryItems` before a tile asks for it.
- * The rows stay in memory, so nothing new is kept on the phone. With `unassigned`, entries on no baby count too.
+ * The rows stay in memory, so nothing new is kept on the phone. Every screen reads it the same way, so Photos & papers, the
+ * Today chooser and the strip always list the same photos (`takesUnassigned`).
  */
-export function useGallery(childId?: string, unassigned = false) {
-  const b = useBaby(), deleted = useDeleted(), bootstrap = b.state.bootstrap, key = readKey(b.state, childId),
+export function useGallery(childId?: string) {
+  const b = useBaby(), deleted = useDeleted(), bootstrap = b.state.bootstrap, unassigned = takesUnassigned(bootstrap), key = readKey(b.state, childId),
     [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string> }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
     state = { ...b.state, records: b.records },
     rows = useMemo(() => found?.key === key ? stillThere(found.rows, found.seen, state) : undefined, [found, key, b.state.removed, bootstrap]);

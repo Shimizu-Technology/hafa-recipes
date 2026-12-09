@@ -101,7 +101,7 @@ describe("sessions", () => {
   });
 });
 
-describe("the L&D call sheet", () => {
+describe("the hospital call sheet", () => {
   const session = ownContractions(Array.from({ length: 7 }, (_, i) => row(`r${i}`, at(i * 5), at(i * 5, 50))), "baby");
   const sheet = callSheet(session, { week: 39, day: 3 }, new Date(at(40)), "UTC");
   it("has weeks and days, when timing began, the last 5 and the averages, in plain words", () => {

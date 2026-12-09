@@ -198,12 +198,12 @@ export default function Library() {
             </View>)}
         </Grouped>
       ) : <Empty title={q ? "No matching posts" : view === "now" ? "Nothing for right now yet" : view === "upcoming" ? "Nothing coming up yet"
-        : view === "inbox" ? "You’re caught up." : "Keep something worth remembering."}
+        : view === "inbox" ? "You’re caught up." : "Tips you save from TikTok and other apps land here"}
         body={q ? "Try another phrase. Search includes text inside saved posts." : timed
           ? "Saved tips that mention a pregnancy week or baby age show up here. You can add timing to any saved post."
           : view === "inbox"
           ? "New saves stay here until you choose a category. Your organized posts are in All saved."
-          : "Share a post from another app or paste a link. You can organize it later."}
+          : "In TikTok, Instagram or any app, tap Share and choose Håfa Baby. Or paste a link. You can sort it into a category later."}
         action={<Button secondary title={view === "inbox" ? "See all saved posts" : "Save a post"}
           onPress={() => view === "inbox" ? chooseView("all") : router.push({ pathname: "/edit", params: { kind: "source" } })} />} />}
       {history.more && !history.error && !(shelves && grouped.sections.length) && <Button secondary title="Load more posts" busy={history.loading} onPress={() => void history.loadMore()} />}

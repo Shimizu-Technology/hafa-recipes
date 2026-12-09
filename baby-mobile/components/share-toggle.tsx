@@ -53,7 +53,7 @@ export function ShareToggle({ record, plain = false }: { record: BabyRecord; pla
     <Copy tone="muted">{`Shared with your family by ${loggedByName(record, bootstrap, b.owner)}. Only they can change who sees it.`}</Copy>);
   return wrap(<>
     {!!error && <Notice error>{error}</Notice>}
-    <Choice label="Shared with family" detail={sharedDetail(record.kind)} selected={shared} disabled={busy} onPress={() => choose(true)} />
+    <Choice label="Family" detail={sharedDetail(record.kind)} selected={shared} disabled={busy} onPress={() => choose(true)} />
     <Choice label="Just me" selected={!shared} disabled={busy} onPress={() => choose(false)} />
   </>);
 }

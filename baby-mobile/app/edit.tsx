@@ -31,6 +31,8 @@ import { dataFrom, formFrom, logTitle, moreKinds, type LogForm } from "../lib/mo
 import { trackerFor, type Tracker } from "../lib/trackers";
 import { isConcern } from "../lib/concerns";
 import { caregiverChoice, isMoment, offersCaregivers } from "../lib/moments";
+import { roomOnToday } from "../lib/today-photos";
+import { useShowOnToday } from "../lib/use-today-photos";
 import { acceptableDay, milestoneInstant } from "../lib/milestones";
 import { paperTooBig, withoutTakenOff } from "../lib/visit-papers";
 import { LogFields } from "../components/log-fields";
@@ -72,11 +74,12 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
-    openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.moment ? (params.born ? "moment:born" : "moment") : params.photo ? "photo" : params.kind ?? "journal"));
+    showOnToday = useShowOnToday(),
+    openedSlot = params.draft ?? (params.from ? "book:" + params.from : params.scope ? `event:${params.id}:${params.scope}:${params.at}` : params.id ? "record:" + params.id : "new:" + (params.concern ? `concern:${params.child ?? ""}` : params.moment ? (params.born ? "moment:born" : params.photo ? "moment:photos" : "moment") : params.photo ? "photo" : params.kind ?? "journal"));
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
     // Said where she chose the baby, which can be the details sheet over the page.
@@ -188,7 +191,10 @@ export default function Edit() {
           setDraft(d);
           loaded.current = true;
           // Add's Photo goes straight to her photos (#989). A draft she left is opened as it was, without asking again.
-          if (params.photo && !restored.current && !d.existing) void (arrived.current ?? Promise.resolve()).then(() => { if (active && !retired.current) void choose("photo", true); });
+          // A moment takes several at once, as many as Today has room for when they're going there.
+          if (params.photo && !restored.current && !d.existing) void (arrived.current ?? Promise.resolve()).then(() => {
+            if (active && !retired.current) void choose("photo", { limit: !params.moment ? 1 : params.today ? Math.min(8, Math.max(1, roomOnToday(b.latest()))) : 8 });
+          });
         }
       } catch (e) {
         if (active) setError(messageFor(e));
@@ -267,8 +273,11 @@ export default function Edit() {
       setBusy(false);
     }
   }
-  /** `one` is a single photo, which the picker hands back on the first tap, so a journal photo is a tap from Save. */
-  async function choose(type: "photo" | "camera" | "document", one = false) {
+  /**
+   * `first` is the picker opening by itself, for photos only. A limit of one hands back the first tap, so a journal photo
+   * is a tap from Save.
+   */
+  async function choose(type: "photo" | "camera" | "document", first?: { limit: number }) {
     await run(async () => {
       const files: EditorDraft["files"] = [];
       if (type === "document") {
@@ -290,10 +299,10 @@ export default function Edit() {
             ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
             : await ImagePicker.launchImageLibraryAsync({
                 // A diaper or milestone takes photos only; anything else keeps videos too.
-                mediaTypes: one || latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
-                allowsMultipleSelection: !one,
+                mediaTypes: first || latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
+                allowsMultipleSelection: first?.limit !== 1,
                 quality: 0.8,
-                selectionLimit: one ? 1 : 4,
+                selectionLimit: first?.limit ?? 4,
               });
         if (result.canceled) return;
         for (const asset of result.assets)
@@ -488,6 +497,7 @@ export default function Edit() {
         return {
           id, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
           // A title changes only when she changes it. What's stored goes back byte for byte, whatever the body now says.
+          // "Saved source" is the API's placeholder for a post with no title (DEFAULT_SOURCE_TITLE), not words she sees: it shows as a Saved post.
           record: { ...record, title: from.title === (from.kind === "journal" ? records.find((row) => row.id === from.id)?.title : undefined) ? from.title
             : from.title.trim() || firstLine(from) || (from.kind === "source" ? "Saved source" : kindWord(from.kind)),
             data: from.kind === "source" ? { ...data, source_text: data.source_text || from.body || undefined } : diaperData,
@@ -619,17 +629,26 @@ export default function Edit() {
         router.dismissTo({ pathname: "/record/[id]", params: { id: d.id } });
         return;
       }
+      // New photos on a moment or a first can go on Today: straight away from Today's tile, or with one tap on the toast.
+      const child = mutation.type === "save" ? mutation.record.child_id : null,
+        photos = !d.existing && !!child && (isMoment(d) || d.kind === "milestone") && d.files.some((file) => file.mime_type.startsWith("image/")),
+        full = photos && params.today ? await showOnToday(d.id, child!) : undefined, onToday = photos && !!params.today && !full;
       toast(
         shouldProcess
           ? "Source saved. Processing can continue in the background."
-          : b.online
+          : onToday ? "Saved · on Today"
+          : full ?? (b.online
             ? "Saved. Your changes are syncing."
-            : "Saved privately on this device.",
+            : "Saved privately on this device."),
+        // Offered only while there's room, so a full Today never gets a button that can only say no.
+        onToday ? undefined : photos && roomOnToday(b.latest()) ? { label: "Show on Today", onPress: async () => { toast((await showOnToday(d.id, child!)) ?? "On Today."); } }
         // Something new, written from Add, has no list behind it to go back to.
-        !d.existing && (d.kind === "journal" || d.kind === "question") ? { label: "See journal", onPress: () => openJournal(d.kind) } : undefined
+        : !d.existing && (d.kind === "journal" || d.kind === "question") ? { label: "See journal", onPress: () => openJournal(d.kind) } : undefined
       );
       void b.sync();
-      router.dismissTo(shouldProcess ? "/(tabs)/library" : { pathname: "/record/[id]", params: { id: d.id } });
+      // Photos added from somewhere (Today, Photos & papers, the welcome card) go back there, where they now show.
+      if (params.photo && params.moment && router.canGoBack()) router.back();
+      else router.dismissTo(shouldProcess ? "/(tabs)/library" : { pathname: "/record/[id]", params: { id: d.id } });
   }
   function discard() {
     Alert.alert("Discard this draft?", "This removes the unfinished draft from this device.", [
@@ -733,7 +752,7 @@ export default function Edit() {
     </>;
   const sharing = (() => { const choice = choiceFor(b.state.bootstrap, draft);
     return choice && <>
-      <Choice label="Shared with family" detail={sharedDetail(draft.kind)} selected={choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: true }); }} />
+      <Choice label="Family" detail={sharedDetail(draft.kind)} selected={choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: true }); }} />
       <Choice label="Just me" selected={!choice.shared} onPress={() => { sharingChosen.current = true; change({ shared: false }); }} />
     </>; })();
   if (draft.kind === "journal") {
@@ -746,7 +765,7 @@ export default function Edit() {
     const choice = choiceFor(b.state.bootstrap, draft), row = b.records.find((r) => r.id === draft.id), babies = b.state.bootstrap!.children,
       forBaby = babies.length > 1 ? babies.find((baby) => baby.id === fittingChild(b.state.bootstrap!, draft, row)) : undefined;
     return <JournalComposer draft={draft} change={change} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo} caregivers={caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
-      sharing={choice && <FilterChips label="Who can see this" wrap maxFontSizeMultiplier={1.6} value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
+      sharing={choice && <FilterChips label="Who can see this" wrap maxFontSizeMultiplier={1.6} value={choice.shared ? "shared" : "just_me"} options={[{ label: "Family", value: "shared" }, { label: "Just me", value: "just_me" }]}
         onChange={(value) => { sharingChosen.current = true; change({ shared: value === "shared" }); }} />}
       status={[forBaby && babyLabel(forBaby, b.state.bootstrap), !choice && visibilityWord(row ?? draft, b.state.bootstrap)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}
