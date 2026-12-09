@@ -1,7 +1,7 @@
 import { nextEvent } from "./events";
 import { withoutFollowedVisit } from "./outbox";
 import type { FamilyMember } from "./family";
-import type { BabyRecord, Child, DeviceState, EditorDraft, EventOccurrence, Kind, RecordData, RecordWrite } from "./models";
+import type { BabyRecord, BabySpace, Child, DeviceState, EditorDraft, EventOccurrence, Kind, RecordData, RecordWrite } from "./models";
 import { herLog } from "./spaces";
 import { addDays, recordDay, zonedInstant, zoneParts } from "./tracker";
 
@@ -47,21 +47,32 @@ export function visitParts(children: readonly Child[], visit: Visit, visitDay: s
     hers = !!owner && !visit.child_id && visitMember(visit, owner) === owner;
   return { ahead: !!baby && visitDay > today, parts: theirs ? ["numbers", "shots", "said", "paper"] : hers ? ["numbers", "said", "paper"] : ["said", "paper"] };
 }
+/** A family's active parents, as the form names them, from its members list. */
+export const parentsFrom = (members: readonly Pick<FamilyMember, "app_user_id" | "role" | "status" | "display_name">[]) =>
+  members.filter((one) => one.role === "parent" && one.status === "active").map((one) => ({ id: one.app_user_id, name: one.display_name.trim() }));
+/** Where a family's parents are held: by its generation too, so a family begun again starts with none. */
+export const parentsKey = (family: Pick<BabySpace, "id" | "generation">) => `${family.id}:${family.generation}`;
 /**
- * The other parents a visit can be for, by name: the family's active parents as last read, and whoever it's for now
- * from the names the bootstrap holds, so a visit booked for her shows her chip from the first draw.
+ * Reads a family's parents into the phone's state, for the next "Who is it for?" row. Only for the account and family it
+ * was asked for, and only while she's still a parent there; anything else leaves what's held as it was.
  */
-export function visitPeople(members: readonly Pick<FamilyMember, "app_user_id" | "role" | "status" | "display_name">[], owner: string, whose: string | null | undefined, names: Record<string, string> = {}) {
-  const people = members.filter((one) => one.role === "parent" && one.status === "active" && one.app_user_id !== owner)
-    .map((one) => ({ id: one.app_user_id, name: one.display_name.trim() || names[one.app_user_id]?.trim() || "Your partner" }));
-  return whose && whose !== owner && !people.some((one) => one.id === whose) ? [{ id: whose, name: names[whose]?.trim() || "A parent" }, ...people] : people;
+export async function readParents(b: { api: { lease: () => unknown; assertLease: (lease: never) => void; familyMembers?: (space: string) => Promise<{ items: FamilyMember[] }> };
+  commit: (change: (state: DeviceState) => DeviceState) => Promise<void> }, family: Pick<BabySpace, "id" | "generation">) {
+  if (!b.api.familyMembers) return;
+  const lease = b.api.lease(), { items } = await b.api.familyMembers(family.id);
+  await b.commit((state) => {
+    b.api.assertLease(lease as never);
+    const now = state.bootstrap?.spaces?.find((space) => space.id === family.id);
+    return now?.role === "parent" && now.generation === family.generation ? { ...state, familyParents: { ...state.familyParents, [parentsKey(family)]: parentsFrom(items) } } : state;
+  });
 }
-/** Each family's members as last read, by account and family (`owner:family`), for the next form's first draw. In memory only. */
-const heldMembers = new Map<string, FamilyMember[]>();
-export const heldParents = (key: string) => heldMembers.get(key) ?? [];
-/** Reads a family's members for the next "Who is it for?" row. Add reads them as it opens, before Visit is tapped. */
-export async function readParents(api: { familyMembers?: (space: string) => Promise<{ items: FamilyMember[] }> }, key: string, family: string) {
-  if (api.familyMembers) heldMembers.set(key, (await api.familyMembers(family)).items);
+/**
+ * The other parents a visit can be for, by name: the family's parents as held, and whoever it's for now from the names
+ * the bootstrap holds, so a visit booked for her shows her chip from the first draw.
+ */
+export function visitPeople(parents: readonly { id: string; name: string }[], owner: string, whose: string | null | undefined, names: Record<string, string> = {}) {
+  const people = parents.filter((one) => one.id !== owner).map((one) => ({ id: one.id, name: one.name || names[one.id]?.trim() || "Your partner" }));
+  return whose && whose !== owner && !people.some((one) => one.id === whose) ? [{ id: whose, name: names[whose]?.trim() || "A parent" }, ...people] : people;
 }
 /** A question or note about one baby can't sit on another's visit. General ones fit any, and any fits a family one, as the API has it. */
 export const fitsVisit = (row: Pick<BabyRecord, "child_id" | "space_id">, visit: Pick<BabyRecord, "child_id" | "space_id">) =>
@@ -70,8 +81,13 @@ export const fitsVisit = (row: Pick<BabyRecord, "child_id" | "space_id">, visit:
  * A question belongs to a person. One about a baby fits only that baby's visit. One asked as Me is the asker's, and fits
  * only a visit for them, so Leon's never lands on Kami's visit and hers never on a newborn's checkup.
  */
-export const questionFits = (row: Pick<BabyRecord, "child_id" | "space_id" | "created_by">, visit: Pick<Visit, "child_id" | "space_id" | "data" | "created_by">, owner: string) =>
-  row.space_id === visit.space_id && (row.child_id || visit.child_id ? row.child_id === visit.child_id : madeBy(row, owner) === visitMember(visit, owner));
+export function questionFits(row: Pick<BabyRecord, "child_id" | "space_id" | "created_by">, visit: Pick<Visit, "child_id" | "space_id" | "data" | "created_by">, owner: string) {
+  if (row.space_id !== visit.space_id) return false;
+  if (row.child_id || visit.child_id) return row.child_id === visit.child_id;
+  // Someone who has left asked nothing of anyone's visit, even one nobody is named on.
+  const asker = madeBy(row, owner);
+  return !!asker && asker === visitMember(visit, owner);
+}
 export const looseQuestions = (rows: readonly BabyRecord[], owner: string, visit?: Pick<Visit, "child_id" | "space_id" | "data" | "created_by">) =>
   rows.filter((row) => row.kind === "question" && !row.data.event_id && (!visit || questionFits(row, visit, owner))).sort(newest);
 /** Her weight and blood pressure from this visit: on it in her own space, or kept to her by her own link to the family's. */
@@ -81,10 +97,17 @@ export const visitNumbers = (rows: readonly BabyRecord[], id: string) =>
 /** How her numbers point at the visit: directly in her own space, and by her own link to a family's, which the API reads only for her. */
 export const numbersLink = (visit: Pick<Visit, "id" | "space_id">, personal?: string): RecordData =>
   visit.space_id && visit.space_id !== personal ? { own_event_id: visit.id } : { event_id: visit.id };
-/** A record moved to a baby its visit isn't for comes off the visit, and stays in Journal. Null, because the API keeps a link that's only left out. */
-export function withFittingVisit<T extends Pick<BabyRecord, "child_id" | "data" | "space_id">>(draft: T, rows: readonly BabyRecord[]): T {
+/**
+ * A record moved to a baby its visit isn't for comes off the visit, and stays in Journal. Null, because the API keeps a link
+ * that's only left out. A question whose link or person changed in this draft must fit as a question does (its person's
+ * visit only); one left as it was keeps the link it has, such as one a parent added on the other parent's visit page.
+ */
+export function withFittingVisit<T extends Pick<BabyRecord, "id" | "kind" | "child_id" | "data" | "space_id"> & { created_by?: string | null }>(draft: T, rows: readonly BabyRecord[], owner: string): T {
   const visit = draft.data.event_id ? rows.find((row) => row.id === draft.data.event_id) : undefined;
-  return visit && !fitsVisit(draft, visit) ? { ...draft, data: { ...draft.data, event_id: null } } : draft;
+  if (!visit) return draft;
+  const saved = rows.find((row) => row.id === draft.id && row.kind === draft.kind),
+    asked = draft.kind === "question" && (!saved || saved.child_id !== draft.child_id || saved.data.event_id !== draft.data.event_id);
+  return (asked ? questionFits(draft, visit, owner) : fitsVisit(draft, visit)) ? draft : { ...draft, data: { ...draft.data, event_id: null } };
 }
 /**
  * A follow-up stays linked to its visit only in the visit's space, as the API asks. Moved to the other space, the link
@@ -124,6 +147,16 @@ export const newVisitNote = (id: string, text: string, visit: Visit) => written(
 /** The next appointment, which may not be the next event. */
 export function nextAppointment(items: readonly EventOccurrence[], now: Date, timeZone?: string | null) {
   return nextEvent(items.filter((item) => item.category === "appointment"), now, timeZone);
+}
+/**
+ * The next appointment `fits` doesn't rule out. One this phone holds has to fit; one it doesn't is read before anything is
+ * offered for it. So a later visit that fits isn't hidden behind someone else's sooner one.
+ */
+export function nextFitting(items: readonly EventOccurrence[], rows: readonly BabyRecord[], now: Date, timeZone: string | null | undefined, fits: (visit: BabyRecord) => boolean) {
+  return nextAppointment(items.filter((item) => {
+    const event = rows.find((row) => row.id === item.event_id && row.kind === "event");
+    return !event || fits({ ...event, child_id: item.child_id });
+  }), now, timeZone);
 }
 /**
  * The upcoming visits a new question can go on (`items` from today on), soonest first, each once: each baby's, and the

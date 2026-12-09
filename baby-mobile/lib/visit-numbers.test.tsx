@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type Mutation } from "./models";
-import { pendingRecords } from "./outbox";
+import { addMutation, pendingRecords } from "./outbox";
 import { postpartumBloodPressureLine } from "./medical-wording";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
@@ -50,7 +50,8 @@ function setup(owner: string, records: BabyRecord[] = [visit], family = true) {
     state: { ...emptyState(), records, bootstrap: { generation: 2, active: true, ai_available: false, children: [baby], profile: { display_name: "K", timezone: guam, ai_consent: false },
       ...(family ? { personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] } : {}) } } as DeviceState,
     commit: vi.fn(async (change: (state: DeviceState) => DeviceState) => { b.state = change(b.state); }),
-    queue: vi.fn(async (m: Mutation) => { b.state = { ...b.state, outbox: [...b.state.outbox, m] }; }),
+    // As the account queues it: placed in its space, as Save would send it.
+    queue: vi.fn(async (m: Mutation) => { b.state = addMutation(b.state, m); }),
     sync: vi.fn(async () => undefined),
   };
   scope.account = b;
@@ -60,6 +61,7 @@ const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === t
 const field = (label: string) => all("Field").find((n) => n.props.label === label)!;
 const words = () => all("Copy").map((n) => [n.props.children].flat().join(""));
 const saved = (b: any) => b.state.outbox.filter((m: Mutation) => m.type === "save").map((m: Extract<Mutation, { type: "save" }>) => m.record);
+const spaces = (b: any) => b.state.outbox.map((m: Mutation) => m.space_id);
 async function mount(node: React.ReactElement) { await act(async () => { renderer = create(node); }); }
 async function enter(values: Record<string, string>, save: string) {
   for (const [label, text] of Object.entries(values)) await act(async () => field(label).props.onChange(text));
@@ -77,6 +79,8 @@ it("saves her weight from her own visit as her own log, linked to the family's v
   await enter({ Weight: "142" }, "Save my weight");
   expect(saved(b)).toEqual([expect.objectContaining({ kind: "custom", child_id: null, data: expect.objectContaining({ label: "My weight", own_event_id: "visit" }) })]);
   expect(saved(b)[0].data).not.toHaveProperty("event_id");
+  // Into her own space, never the family's the visit is in.
+  expect(spaces(b)).toEqual(["me"]);
   expect(done).toHaveBeenCalledOnce();
   expect(scope.toast.mock.calls[0][0]).toMatch(/^Saved: /);
 });
@@ -89,6 +93,17 @@ it("keeps the blood pressure sheet's reviewed words, and links a visit in her ow
   expect(words()).toContain(`“${postpartumBloodPressureLine}”`);
   await enter({ "Top number": "118", "Bottom number": "76" }, "Save blood pressure");
   expect(saved(b)[0]).toMatchObject({ child_id: null, data: { label: "Blood pressure", event_id: "visit" } });
+});
+
+it("lets her keep her numbers from her visit before her baby has a profile", async () => {
+  const b = setup("kami");
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap, children: [] } };
+  await mount(<VisitNumbers visit={visit} at={visit.occurred_at} adding />);
+  expect(words()[0]).toBe("Only you can see this.");
+  expect(all("Notice")).toHaveLength(0);
+  await enter({ Weight: "142" }, "Save my weight");
+  expect(saved(b)).toEqual([expect.objectContaining({ child_id: null, data: expect.objectContaining({ label: "My weight", own_event_id: "visit" }) })]);
+  expect(spaces(b)).toEqual(["me"]);
 });
 
 it("gives Leon nothing to save on the visit he booked for Kami, and lists none of her numbers for him", async () => {

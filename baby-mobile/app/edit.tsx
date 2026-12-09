@@ -135,8 +135,9 @@ export default function Edit() {
     });
     return stop;
   }, []);
-  /** A journal entry opened and left as it was is no unfinished draft. */
-  const keeps = (d: EditorDraft) => keepDraft(d, changed.current) && (d.kind !== "journal" || !d.existing || changed.current || restored.current);
+  /** A journal entry opened and left as it was is no unfinished draft. Nor is Add → Visit's, whose name comes filled in. */
+  const keeps = (d: EditorDraft) => keepDraft(d, changed.current) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
+    (slotRef.current !== "new:visit" || changed.current || restored.current);
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -525,7 +526,7 @@ export default function Edit() {
           // Fenced by the held draft, then placed afresh only if Save changes its kind (a Photo marked as a first).
           // Fitted to its visit once it's placed, so a new question's visit is checked against the space it goes to.
           placed = placedAtSave(state, state.drafts[slotRef.current], fitted.kind === "event" ? eventWrite(fitted) : fitted, timezone),
-          stamped = placed && (placed.kind === "event" ? placed : withFittingVisit(placed, records)),
+          stamped = placed && (placed.kind === "event" ? placed : withFittingVisit(placed, records, b.owner)),
           // Kept to herself, a note from a family visit still shows there on her phone.
           // A follow-up placed in another space than its visit's leaves the visit's link behind, as the API asks.
           from = stamped && withVisitLink(withFollowedVisit(stamped, records), records, boot.personal_space_id, visitLink);
@@ -898,7 +899,7 @@ export default function Edit() {
         onChange={(url) => data({ url })} placeholder="https://…" />}
       {writing && notesField}
       {sharing}
-      {draft.kind === "question" && !draft.existing && <QuestionVisit draft={draft} change={change} />}
+      {draft.kind === "question" && !draft.existing && <QuestionVisit draft={draft} change={change} child={params.child} />}
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
       {detailsOnly && showDetails && whoShown}
       {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title)} onChange={(form) => logForm(form, draft.data)} />}

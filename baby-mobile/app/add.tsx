@@ -118,10 +118,10 @@ export default function Add() {
   const b = useBaby(), now = useMinuteClock(), { open } = useLocalSearchParams<{ open?: string }>(),
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
     child = timingChild(b.state, today);
-  // Visit's "Who is it for?" names the other parent from its first draw, so they're read now, before it's tapped.
+  // Visit's "Who is it for?" names the other parent from its first draw: what the bootstrap read, freshened before it's tapped.
   useEffect(() => {
     const family = familySpaces(b.state.bootstrap).find((space) => space.role === "parent");
-    if (family) void readParents(b.api, `${b.owner}:${family.id}`, family.id).catch(() => {});
+    if (family) void readParents(b, family).catch(() => {});
   }, []);
   return (
     <Screen title="Add" close>

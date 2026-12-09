@@ -42,7 +42,7 @@ export function VisitNumbers({ visit, at, adding = false, arrived = true, onSave
         try { await saved.undo?.(); toast("Undone."); } catch (e) { toast(messageFor(e)); }
       } });
     }),
-    // Her logs ask for a baby only to know which stage's forms to offer; hers are offered in every stage.
+    // Her logs need no baby, so they can be kept before her baby has a profile.
     child = timingChild(b.state, profileToday(now, timeZone));
   useEffect(() => {
     const taken = when ? measuredAt(when, visit.data, timeZone, new Date()) : undefined;
@@ -53,7 +53,7 @@ export function VisitNumbers({ visit, at, adding = false, arrived = true, onSave
     <Grouped>{rows.map((row) => <Row key={row.id} numericTitle title={reading(row)} detail={`${row.data.label} · ${onlyYou}`} icon={row.data.label === "My weight" ? "scale-outline" : "heart-outline"}
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />)}</Grouped>
   </View>;
-  if (!mine || !child) return <Notice>Numbers here are for the person this visit is for, on their own phone. Nothing has changed.</Notice>;
+  if (!mine) return <Notice>Numbers here are for the person this visit is for, on their own phone. Nothing has changed.</Notice>;
   // Her numbers come from the visit, as a baby's do, so they wait for its day.
   if (visitDay > today) return <Notice>Your numbers can be added from the day of the visit. Nothing has changed.</Notice>;
   return <View style={{ gap: 12 }}>

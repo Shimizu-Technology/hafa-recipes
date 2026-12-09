@@ -7,7 +7,7 @@ import { eventWhen } from "@/lib/events";
 import { messageFor, type BabyRecord, type EventOccurrence, type RecordWrite } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { useVisitEvent, useVisitRecords } from "@/lib/use-visit";
-import { heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, visitIsSeries, visitReturn } from "@/lib/visits";
+import { heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, nextFitting, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, visitIsSeries, visitReturn } from "@/lib/visits";
 import { dayKey } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { Button, Card, Choice, Copy, Field, FilterChips, Grouped, Row, tap, useToast } from "./ui";
@@ -191,7 +191,7 @@ export function VisitSections({ visit }: { visit: Visit }) {
   </>;
 }
 /** What's already on an event that's no longer an appointment. Changing its category doesn't take her words away. */
-export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<Pick<BabyRecord, "data" | "occurred_at" | "child_id" | "space_id">> }) {
+export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<Pick<BabyRecord, "data" | "occurred_at" | "child_id" | "space_id" | "created_by">> }) {
   const b = useBaby(), at = useVisitAt(visit), series = visitIsSeries(visit, b.records), questions = visitQuestions(b.records, visit.id), notes = visitNotes(b.records, visit.id);
   useVisitRecords(visit.id, true);
   return <>
@@ -206,6 +206,8 @@ export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<
       <Grouped>{notes.map((row) => <Row key={row.id} title={questionWords(row)} detail={justMe(row)} icon={kindIcon.journal} onPress={() => openRecord(row, visit, at)} />)}</Grouped>
     </View>}
     <VisitMeasurements visit={{ ...visit, child_id: visit.child_id ?? null }} at={at} />
+    {/* Her numbers from it stay in sight on her phone, whatever it's called now. */}
+    <VisitNumbers visit={{ ...visit, child_id: visit.child_id ?? null }} at={at} />
     {/* On the date shown, which a moved date of a repeating visit changes; `at` stays the one to come back to (#996). */}
     <VisitShots visit={{ ...visit, child_id: visit.child_id ?? null, occurred_at: visit.occurred_at ?? at }} at={at} />
     {/* A birth record's papers show once, from the event screen, in its own words. */}
@@ -233,7 +235,9 @@ export function NextVisitQuestions({ items, separate, drafts }: { items: readonl
 /** In Journal: every saved question onto the next appointment, in one tap. They stay in Journal too. */
 export function LinkQuestions({ rows }: { rows: readonly BabyRecord[] }) {
   const b = useBaby(), toast = useToast(), today = useToday(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(b.state.selectedChild, today),
-    visit = nextAppointment(items, new Date(), timeZone), event = useVisitEvent(visit?.event_id).event, target = visit && event ? { ...event, child_id: visit.child_id } : undefined, loose = looseQuestions(rows, b.owner, target);
+    // The next visit any of these fit, not just the soonest of anyone's.
+    visit = nextFitting(items, b.records, new Date(), timeZone, (one) => looseQuestions(rows, b.owner, one).length > 0),
+    event = useVisitEvent(visit?.event_id).event, target = visit && event ? { ...event, child_id: visit.child_id } : undefined, loose = looseQuestions(rows, b.owner, target);
   if (!visit || !event || !loose.length) return null;
   const count = loose.length === 1 ? "this question" : `these ${loose.length} questions`;
   return <Row numericDetail icon="link-outline" title={`Add ${count} to ${visit.title}${visit.repeats ? " series" : ""}`} detail={visit.repeats ? "Every date in this appointment series" : eventWhen(visit, today, timeZone)} onPress={() => void (async () => {
@@ -243,22 +247,28 @@ export function LinkQuestions({ rows }: { rows: readonly BabyRecord[] }) {
   })().catch((e) => toast(messageFor(e)))} />;
 }
 /**
- * Add → Question: which upcoming visit it's for. It starts on the asker's own next visit, else a baby's next, and choosing
- * one makes the question that person's. Only visits in the space the question goes to are offered. The row is there from
- * the first draw with Not yet, and visits join it at its end as they're read, so nothing moves.
+ * Add → Question: which upcoming visit it's for. It starts on the asker's own next visit, else a baby's next, once, and
+ * choosing one makes the question that person's. A baby from the link (`child`) keeps it: it starts on that baby's next
+ * visit. A person she's picked herself is never changed for her. Only visits in the space the question goes to are
+ * offered. The row is there from the first draw with Not yet.
  */
-export function QuestionVisit({ draft, change }: { draft: EditorDraft; change: (value: Partial<EditorDraft>) => void }) {
+export function QuestionVisit({ draft, change, child }: { draft: EditorDraft; change: (value: Partial<EditorDraft>) => void; child?: string }) {
   const b = useBaby(), today = useToday(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(null, today), boot = b.state.bootstrap!,
-    lands = (child: string | null) => choiceFor(boot, { ...draft, child_id: child })?.space_id ?? spaceForNew(b.state, { kind: "question", child_id: child, data: {} }),
+    lands = (one: string | null) => choiceFor(boot, { ...draft, child_id: one })?.space_id ?? spaceForNew(b.state, { kind: "question", child_id: one, data: {} }),
     visits = questionVisits(items, b.records, b.owner).filter((item) => b.records.find((row) => row.id === item.event_id)?.space_id === lands(item.child_id)),
     children = boot.children, chosen = draft.data.event_id, choose = (item: EventOccurrence) => change({ child_id: item.child_id, data: { ...draft.data, event_id: item.event_id } }),
-    first = questionDefault(visits);
-  // Until she chooses, the default is chosen for her, once it's known. Not yet is a choice too (null).
-  useEffect(() => { if (chosen === undefined && first) choose(first); }, [chosen === undefined && first?.event_id]);
+    opened = useRef(draft.child_id).current, defaulted = useRef(false),
+    first = draft.child_id !== opened ? undefined : child && child === draft.child_id ? visits.find((item) => item.child_id === child) : questionDefault(visits);
+  // Until she chooses, the default is chosen for her, once, when it's known. Not yet is a choice too (null).
+  useEffect(() => {
+    if (defaulted.current || chosen !== undefined || !first) return;
+    defaulted.current = true;
+    choose(first);
+  }, [first?.event_id]);
   return <View style={{ gap: 8 }}>
     <Copy kind="small">Which visit is it for?</Copy>
     <FilterChips label="Which visit is it for?" value={visits.find((item) => item.event_id === chosen)?.event_id ?? ""} options={[{ label: "Not yet", value: "" }, ...visits.map((item) => ({ value: item.event_id,
-      label: [item.title, eventWhen(item, today, timeZone), item.child_id ? children.find((child) => child.id === item.child_id)?.name : "For you"].filter(Boolean).join(" · ") }))]}
+      label: [item.title, eventWhen(item, today, timeZone), item.child_id ? children.find((one) => one.id === item.child_id)?.name : "For you"].filter(Boolean).join(" · ") }))]}
       onChange={(id) => { const item = visits.find((one) => one.event_id === id); if (item) choose(item); else change({ data: { ...draft.data, event_id: null } }); }} />
   </View>;
 }
@@ -267,7 +277,9 @@ export function RecordVisit({ record }: { record: BabyRecord }) {
   const params = useLocalSearchParams<{ fromVisit?: string; visitAt?: string }>();
   const b = useBaby(), toast = useToast(), today = useToday(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(record.child_id, today),
     // Her numbers from a family's visit keep it by her own link, which only she reads.
-    eventId = (record.data.event_id ?? (record.kind === "custom" ? record.data.own_event_id : undefined)) as string | null | undefined, visit = nextAppointment(items, new Date(), timeZone), resolution = useVisitEvent(eventId ?? (record.kind === "question" ? visit?.event_id : undefined)), resolved = resolution.event, unavailable = resolution.unavailable, event = eventId ? resolved : undefined,
+    eventId = (record.data.event_id ?? (record.kind === "custom" ? record.data.own_event_id : undefined)) as string | null | undefined,
+    // The next visit this question fits, not just the soonest of anyone's.
+    visit = nextFitting(items, b.records, new Date(), timeZone, (one) => questionFits(record, one, b.owner)), resolution = useVisitEvent(eventId ?? (record.kind === "question" ? visit?.event_id : undefined)), resolved = resolution.event, unavailable = resolution.unavailable, event = eventId ? resolved : undefined,
     change = (id: string | null, message: string) => void b.queue(linked(b, record, id)).then(() => toast(message)).catch((e) => toast(messageFor(e)));
   const series = !!event?.data.recurrence;
   if (eventId) return <Grouped>

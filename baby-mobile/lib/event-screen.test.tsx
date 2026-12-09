@@ -40,14 +40,13 @@ import EventDetail from "../app/event/[id]";
 import { EventFields } from "../components/event-fields";
 import Edit from "../app/edit";
 import { expectNothingAboveMoves } from "./expect-ui07";
-import { readParents } from "./visits";
 
 const guam = "Pacific/Guam";
 let renderer: ReactTestRenderer | undefined;
 function setup(records: BabyRecord[], online = true) {
   const account: any = {
     owner: "o", online, state: { ...emptyState(), records, bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "baby", name: "Noa", revision: 1 }], profile: { display_name: "", timezone: guam, ai_consent: false } } } as DeviceState,
-    get records() { return account.state.records; }, latest: () => account.state, current: () => true, sync: vi.fn(), api: { record: vi.fn() },
+    get records() { return account.state.records; }, latest: () => account.state, current: () => true, sync: vi.fn(), api: { record: vi.fn(), lease: () => 1, assertLease: () => undefined },
     commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
     queue: vi.fn(async (change: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, change] }; }),
     saveDraft: vi.fn(async (key: string, draft: EditorDraft | null) => { const drafts = { ...account.state.drafts }; if (draft) drafts[key] = draft; else delete drafts[key]; account.state = { ...account.state, drafts }; }),
@@ -1217,8 +1216,8 @@ describe("Me visits (D3b)", () => {
   it("Add → Visit opens the form as a doctor's visit, for Me, the other parent by name or each baby, with every chip there from the first draw (UI-07)", async () => {
     const b = setup([]);
     family(b);
-    // Add read the family as it opened.
-    await readParents({ familyMembers: async () => members("o", "leon") }, "o:fam", "fam");
+    // The bootstrap read the family's parents.
+    b.state.familyParents = { "fam:1": [{ id: "o", name: "" }, { id: "leon", name: "" }] };
     let read!: (value: ReturnType<typeof members>) => void;
     b.api.familyMembers = vi.fn(() => new Promise((resolve) => { read = resolve; }));
     mock.params = { kind: "event", category: "appointment" };
@@ -1229,6 +1228,8 @@ describe("Me visits (D3b)", () => {
     // A newer read is for the next form: nothing joins this row, or anything above the fields, late.
     await expectNothingAboveMoves(renderer!, (root) => root.findAll((n) => String(n.type) === "Field" && n.props.label === "Doctor (optional)")[0], () => read(members("o", "leon", "lani")));
     expect(forWho().props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa", "Leon"]);
+    // Kept for the next form.
+    expect(b.state.familyParents["fam:1"].map((one: { id: string }) => one.id)).toEqual(["o", "leon", "lani"]);
     await act(async () => forWho().props.onChange("member:leon"));
     expect(forWho().props.value).toBe("member:leon");
     await press("Button", "Save event");
@@ -1237,7 +1238,7 @@ describe("Me visits (D3b)", () => {
   it("names whose an existing visit is from the bootstrap, and Me takes it back to her", async () => {
     const b = setup([{ ...visit({ for_member: "leon" }), space_id: "fam", created_by: "o" }]);
     family(b);
-    await readParents({ familyMembers: async () => members("o", "leon") }, "o:fam", "fam");
+    b.state.familyParents = { "fam:1": [{ id: "o", name: "" }, { id: "leon", name: "" }] };
     mock.params = { kind: "event", id: "class" };
     await mount(Edit);
     expect(forWho().props.value).toBe("member:leon");
@@ -1245,6 +1246,81 @@ describe("Me visits (D3b)", () => {
     await act(async () => forWho().props.onChange(""));
     await press("Button", "Save changes");
     expect(b.state.outbox[0].record.data.for_member).toBe("o");
+  });
+  it("Me on a baby's visit the other parent made makes it hers, not theirs (D3b review)", async () => {
+    const b = setup([{ ...visit(), child_id: "baby", space_id: "fam", created_by: "kami" }]);
+    family(b);
+    b.state.bootstrap.people = { kami: "Kami" };
+    b.state.familyParents = { "fam:1": [{ id: "o", name: "Leon" }, { id: "kami", name: "Kami" }] };
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    expect(forWho().props.value).toBe("baby");
+    await act(async () => forWho().props.onChange(""));
+    expect(forWho().props.value).toBe("");
+    await press("Button", "Save changes");
+    expect(b.state.outbox[0].record).toMatchObject({ child_id: null, data: { for_member: "o" } });
+  });
+  it("names the other parent from what the phone holds, offline, on Edit and Book next as on Add → Visit", async () => {
+    for (const params of [{ kind: "event", id: "class" }, { kind: "event", from: "class", at: "2026-11-02T00:00:00.000Z" }] as Record<string, string>[]) {
+      const b = setup([{ ...visit(), child_id: "baby", space_id: "fam", created_by: "o" }], false);
+      family(b);
+      b.state.familyParents = { "fam:1": [{ id: "o", name: "" }, { id: "leon", name: "" }] };
+      b.api.familyMembers = vi.fn(async () => { throw Error("Offline"); });
+      mock.params = params;
+      await mount(Edit);
+      expect(forWho().props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa", "Leon"]);
+      await act(async () => renderer!.unmount());
+    }
+  });
+  it("keeps an older visit's Results, status, Follow up and Note when only its name and date change", async () => {
+    const b = setup([{ ...visit({ results: "Iron is a little low", result_status: "received", follow_up: "Recheck in 6 weeks" }), body: "Bring the card" }]);
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    await act(async () => found("Field", (p) => p.label === "Name").props.onChange("OB checkup, moved"));
+    await act(async () => found("DateField", (p) => p.label === "When").props.onChange("2026-11-03T01:00:00.000Z"));
+    await press("Button", "Save changes");
+    expect(b.state.outbox[0].record).toMatchObject({ title: "OB checkup, moved", body: "Bring the card",
+      data: { results: "Iron is a little low", result_status: "received", follow_up: "Recheck in 6 weeks" } });
+  });
+  it("keeps a pending result with no words in sight on the form, and changeable", async () => {
+    const b = setup([visit({ result_status: "pending" })]);
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    if (!more().props.accessibilityState.expanded) await act(async () => more().props.onPress());
+    expect(fields()).toContain("Results (optional)");
+    await act(async () => found("FilterChips", (p) => p.label === "Result status").props.onChange("received"));
+    await press("Button", "Save changes");
+    expect(b.state.outbox[0].record.data).toMatchObject({ result_status: "received" });
+  });
+  it("doesn't keep Add → Visit's filled-in form when she backs out of it untouched, and keeps one she's changed", async () => {
+    const b = setup([]);
+    mock.params = { kind: "event", category: "appointment" };
+    await mount(Edit);
+    await act(async () => renderer!.unmount());
+    expect(b.saveDraft).toHaveBeenLastCalledWith("new:visit", null);
+    expect(b.state.drafts).toEqual({});
+    await mount(Edit);
+    await act(async () => found("Field", (p) => p.label === "Name").props.onChange("OB checkup"));
+    await act(async () => renderer!.unmount());
+    expect(b.state.drafts["new:visit"]).toMatchObject({ title: "OB checkup", data: { category: "appointment" } });
+  });
+  it("lets go of the visit a new question was put on when its person changes after, either way (D3b review)", async () => {
+    const rows = [{ ...visit({ for_member: "o" }), id: "kv", space_id: "fam", generation: 1 }, { ...visit(), id: "nv", child_id: "baby", space_id: "fam", generation: 1 }];
+    for (const [picked, person, kept] of [["kv", "baby", null], ["nv", null, null], ["kv", null, "kv"]] as const) {
+      const b = setup(rows);
+      family(b);
+      mock.params = { kind: "question" };
+      await mount(Edit);
+      await act(async () => found("Field", (p) => p.label === "What would you like to ask?").props.onChange("Is this normal?"));
+      const asked = found("QuestionVisit", () => true);
+      await act(async () => asked.props.change({ child_id: rows.find((row) => row.id === picked)!.child_id, data: { ...asked.props.draft.data, event_id: picked } }));
+      await press("Button", "Add photo, title or details");
+      await act(async () => found("Chips", (p) => p.label === "Who is this for?").props.onChange(person ?? ""));
+      await press("Button", "Save doctor question");
+      const saved = b.state.outbox.find((m: Mutation) => m.type === "save" && m.record.kind === "question") as Extract<Mutation, { type: "save" }>;
+      expect(saved.record.data.event_id ?? null).toBe(kept);
+      await act(async () => renderer!.unmount());
+    }
   });
   it("never says whose a visit is for a caregiver, whom the API refuses it", async () => {
     const b = setup([{ ...visit(), space_id: "fam", created_by: "kami" }]);

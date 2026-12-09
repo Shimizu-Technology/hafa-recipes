@@ -20,6 +20,7 @@ const visitPrivateFields = new Set([
   "result_status",
   "follow_up",
   "from_visit",
+  "for_member",
   "paste_origin",
   "clinician_age",
   "due_date_snapshot",
@@ -160,6 +161,11 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(state.visitDefaults ? { visitDefaults: Object.fromEntries(Object.entries(state.visitDefaults).filter(([key]) => {
       const separator = key.lastIndexOf(":"), space = key.slice(0, separator);
       return space === "personal" || (separator > 0 && held(space, Number(key.slice(separator + 1))));
+    })) } : {}),
+    // A family's parents go with the family, or with the generation they were read in.
+    ...(state.familyParents ? { familyParents: Object.fromEntries(Object.entries(state.familyParents).filter(([key]) => {
+      const separator = key.lastIndexOf(":");
+      return separator > 0 && held(key.slice(0, separator), Number(key.slice(separator + 1))) && families.get(key.slice(0, separator))?.role === "parent";
     })) } : {}),
     ...(state.medicineChecks ? { medicineChecks: state.medicineChecks.filter((row) => keepsChild(row.child_id)) } : {}),
     ...(state.pendingNews ? { pendingNews: state.pendingNews.filter((row) => keepsChild(row.child_id)) } : {}),

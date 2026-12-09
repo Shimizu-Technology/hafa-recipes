@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type EventOccurrence, type RecordData } from "./models";
-import { visitReturn, visitCapture, fitsVisit, heldDrafts, holdDraft, looseQuestions, newQuestion, newVisitNote, nextAppointment, nextVisitDraft, numbersLink, questionDefault, questionFits, questionVisits, questionWords, visitAfter, visitFollowUps, visitMember, visitNumbers, visitPeople, visitBaby, visitNotes, visitQuestions, withFittingVisit, withVisitLink, withVisitRows } from "./visits";
+import { visitReturn, visitCapture, fitsVisit, heldDrafts, holdDraft, looseQuestions, newQuestion, newVisitNote, nextAppointment, nextFitting, nextVisitDraft, numbersLink, parentsFrom, questionDefault, readParents, questionFits, questionVisits, questionWords, visitAfter, visitFollowUps, visitMember, visitNumbers, visitPeople, visitBaby, visitNotes, visitQuestions, withFittingVisit, withVisitLink, withVisitRows } from "./visits";
 
 const guam = "Pacific/Guam", isQuestion = (item: BabyRecord) => item.kind === "question";
 const row = (id: string, kind: BabyRecord["kind"], data: RecordData = {}, occurred_at = "2026-11-01T00:00:00Z", body = "") => optimisticRecord({ id, kind, title: id, body, child_id: null, occurred_at, data });
@@ -39,11 +39,24 @@ describe("what belongs to a visit", () => {
   });
   it("lets go of a visit when the question moves to a baby it doesn't fit", () => {
     const visit = { ...row("visit", "event"), child_id: "noa" }, draft = { ...row("q", "question", { event_id: "visit" }), child_id: "kai", files: [], existing: true };
-    expect(withFittingVisit(draft, [visit]).data.event_id).toBeNull();
-    expect(withFittingVisit({ ...draft, child_id: "noa" }, [visit]).data.event_id).toBe("visit");
-    expect(withFittingVisit({ ...draft, child_id: null }, [visit]).data.event_id).toBe("visit");
-    expect(withFittingVisit(draft, [{ ...visit, child_id: null }]).data.event_id).toBe("visit");
-    expect(withFittingVisit(draft, []).data.event_id).toBe("visit");
+    expect(withFittingVisit(draft, [visit], "kami").data.event_id).toBeNull();
+    expect(withFittingVisit({ ...draft, child_id: "noa" }, [visit], "kami").data.event_id).toBe("visit");
+    expect(withFittingVisit(draft, [], "kami").data.event_id).toBe("visit");
+    // A note keeps the API's looser rule: one about no baby fits any visit.
+    expect(withFittingVisit({ ...draft, kind: "journal" as const, child_id: null }, [visit], "kami").data.event_id).toBe("visit");
+  });
+  it("lets go of another person's visit when a question's person changes, either way (D3b review)", () => {
+    const noas = { ...row("noas", "event"), child_id: "noa" }, kamis = { ...row("kamis", "event", { for_member: "kami" }), created_by: "leon" },
+      asked = (child: string | null, visit: string) => ({ ...row("q", "question", { event_id: visit }), child_id: child, created_by: "kami", files: [] });
+    // Picked the baby's visit, then made it a question for Me: not hers to bring to the baby's checkup.
+    expect(withFittingVisit(asked(null, "noas"), [noas, kamis], "kami").data.event_id).toBeNull();
+    // Picked her own visit, then made it about the baby.
+    expect(withFittingVisit(asked("noa", "kamis"), [noas, kamis], "kami").data.event_id).toBeNull();
+    expect(withFittingVisit(asked(null, "kamis"), [noas, kamis], "kami").data.event_id).toBe("kamis");
+    // Leon's question, asked on Kami's visit page, keeps its link while he edits only its words.
+    const leons = { ...row("q", "question", { event_id: "kamis" }), created_by: "leon" };
+    expect(withFittingVisit({ ...leons, body: "Reworded", files: [], existing: true }, [kamis, leons], "leon").data.event_id).toBe("kamis");
+    expect(withFittingVisit({ ...leons, child_id: "noa", files: [], existing: true }, [kamis, leons], "leon").data.event_id).toBeNull();
   });
   it("reads a question in her whole words", () => {
     expect(questionWords(row("short", "question", {}, undefined, "All of it, however long"))).toBe("All of it, however long");
@@ -239,8 +252,36 @@ describe("whose a visit and a question are (D3b)", () => {
   it("names the family's other active parents, and whoever the visit is for already, from the first draw", () => {
     const members = [{ app_user_id: "kami", role: "parent", status: "active", display_name: "Kami" }, { app_user_id: "leon", role: "parent", status: "active", display_name: " " },
       { app_user_id: "lola", role: "caregiver", status: "active", display_name: "Lola" }, { app_user_id: "ex", role: "parent", status: "left", display_name: "Ex" }] as const;
-    expect(visitPeople(members, "kami", "kami", { leon: "Leon S" })).toEqual([{ id: "leon", name: "Leon S" }]);
+    expect(parentsFrom(members)).toEqual([{ id: "kami", name: "Kami" }, { id: "leon", name: "" }]);
+    expect(visitPeople(parentsFrom(members), "kami", "kami", { leon: "Leon S" })).toEqual([{ id: "leon", name: "Leon S" }]);
     // Before the family is read, a visit for Leon still shows his chip by the name the bootstrap holds.
     expect(visitPeople([], "kami", "leon", { leon: "Leon" })).toEqual([{ id: "leon", name: "Leon" }]);
+  });
+  it("matches no asker who has left to a visit nobody is named on", () => {
+    const visit = { ...row("v", "event"), space_id: "fam", created_by: null }, question = { ...row("q", "question"), space_id: "fam", created_by: null };
+    expect(questionFits(question, visit, "kami")).toBe(false);
+  });
+  it("offers the next visit that fits, not the soonest of anyone's", () => {
+    const rows = [{ ...row("leons", "event"), created_by: "leon" }, { ...row("kamis", "event", { for_member: "kami" }), created_by: "leon" }],
+      items = [when("leons", "2026-12-12T00:00:00Z"), when("unheld", "2026-12-13T00:00:00Z"), when("kamis", "2026-12-14T00:00:00Z")],
+      mine = (visit: BabyRecord) => visitMember(visit, "kami") === "kami";
+    // One this phone doesn't hold yet is read before anything is offered for it.
+    expect(nextFitting(items, rows, new Date("2026-12-10T00:00:00Z"), guam, mine)?.event_id).toBe("unheld");
+    expect(nextFitting(items.filter((item) => item.event_id !== "unheld"), rows, new Date("2026-12-10T00:00:00Z"), guam, mine)?.event_id).toBe("kamis");
+  });
+  it("reads a family's parents for the account and family it was asked for, only while she's still a parent there", async () => {
+    let state = { ...emptyState(), bootstrap: { spaces: [{ id: "fam", kind: "family", role: "parent", generation: 2, access_version: 1 }] } } as unknown as DeviceState, lease = 1;
+    const b = { api: { lease: () => lease, assertLease: (held: never) => { if (held !== lease) throw Error("Your account changed."); },
+      familyMembers: async () => ({ items: [{ app_user_id: "leon", role: "parent" as const, status: "active" as const, access_version: 1, display_name: "Leon" }] }) },
+      commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); } };
+    await readParents(b, { id: "fam", generation: 2 });
+    expect(state.familyParents).toEqual({ "fam:2": [{ id: "leon", name: "Leon" }] });
+    // Demoted while it was read: nothing's kept.
+    state = { ...state, familyParents: undefined, bootstrap: { spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 2, access_version: 2 }] } } as unknown as DeviceState;
+    await readParents(b, { id: "fam", generation: 2 });
+    expect(state.familyParents).toBeUndefined();
+    // Another account by the time it answers.
+    const slow = { ...b, api: { ...b.api, familyMembers: async () => { lease = 2; return { items: [] }; } } };
+    await expect(readParents(slow, { id: "fam", generation: 2 })).rejects.toThrow("Your account changed.");
   });
 });

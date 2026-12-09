@@ -796,6 +796,8 @@ export interface MedicineCheck {
 }
 export interface DeviceState {
   visitDefaults?: Record<string, { doctor: string | null; location: string | null } | null>;
+  /** Each family's active parents as last read, by `space:generation`, so a visit's "Who is it for?" names them from its first draw, offline too. Only while she's a parent there. */
+  familyParents?: Record<string, { id: string; name: string }[]>;
   feedTimer?: FeedTimer;
   /** What the API said is waiting, for the offline copy. */
   upcomingReminders?: UpcomingReminder[];

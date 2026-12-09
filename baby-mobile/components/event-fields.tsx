@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Text, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { allDayChanged, attendeesFrom, categoryChoices, categoryValue, chooseCategory, dayName, detailsLine, detailsSet, herCategories, quickEvent, quickEvents, reminderChoices, reminderValue, repeatName, selectedSuggestion, startingAt, usedEventNames } from "@/lib/events";
-import type { BabyRecord, EditorDraft, EventRecurrence } from "@/lib/models";
+import type { BabyRecord, BabySpace, EditorDraft, EventRecurrence } from "@/lib/models";
 import { pendingRecords, withoutFollowedVisit } from "@/lib/outbox";
 import { recordDay, zonedInstant } from "@/lib/tracker";
 import { DateField } from "./date-field";
@@ -11,20 +11,20 @@ import { Disclosure } from "./disclosure";
 import { Button, Choice, Copy, Field, FilterChips, Icon, Notice, PressTarget, fonts, tap, typeScale, useColors } from "./ui";
 import { babiesFor, babyLabel, choiceFor, familySpaces, fittingChild, generationOf, spaceForNew } from "../lib/spaces";
 import { eventNoteWhere } from "../lib/writing-places";
-import { heldParents, readParents, visitMember, visitPeople } from "../lib/visits";
-import type { FamilyMember } from "../lib/family";
+import { parentsKey, readParents, visitMember, visitPeople } from "../lib/visits";
 
 const familyId = (bootstrap: NonNullable<ReturnType<typeof useBaby>["state"]["bootstrap"]>) => familySpaces(bootstrap)[0]?.id;
 const frequencies: EventRecurrence["frequency"][] = ["daily", "weekly", "monthly", "yearly"];
 /**
- * The other parents a visit can be for, as held when the form first asks for a family's, and fixed from then on, so no
- * chip comes in late above the fields (UI-07). Its read is for the next form; Add reads them as it opens, before Visit.
+ * The other parents a visit can be for, as the phone held them when the form first asked for this family's, and fixed from
+ * then on, so no chip comes in late above the fields (UI-07). The bootstrap reads them for every family she's a parent of;
+ * this read is only for the next form.
  */
-function useParents(api: Parameters<typeof readParents>[0], owner: string, family: string | undefined) {
-  const held = useRef(new Map<string, FamilyMember[]>()).current, key = family && `${owner}:${family}`;
-  useEffect(() => { if (key) void readParents(api, key, family!).catch(() => {}); }, [key]);
+function useParents(b: ReturnType<typeof useBaby>, family: BabySpace | undefined) {
+  const held = useRef(new Map<string, { id: string; name: string }[]>()).current, key = family && parentsKey(family);
+  useEffect(() => { if (family) void readParents(b, family).catch(() => {}); }, [key]);
   if (!key) return [];
-  if (!held.has(key)) held.set(key, heldParents(key));
+  if (!held.has(key)) held.set(key, b.state.familyParents?.[key] ?? []);
   return held.get(key)!;
 }
 
@@ -80,12 +80,14 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
   // `for_member`, which only a parent there may send). In her own space it's hers, with nothing to say.
   const appointment = data.category === "appointment", row = b.records.find((one) => one.id === draft.id),
     family = familySpaces(bootstrap).find((one) => one.id === space && one.role === "parent"),
-    whose = appointment && family && !draft.child_id ? visitMember({ child_id: null, data, created_by: draft.existing ? (row ?? draft as Pick<BabyRecord, "created_by">).created_by : undefined }, b.owner) : undefined,
-    members = useParents(b.api, b.owner, appointment ? family?.id : undefined),
-    others = family ? visitPeople(members, b.owner, whose, bootstrap.people) : [],
+    // Whose it would be with no baby on it, whatever baby it's on now: the parent it names, else whoever made it.
+    parentOf = appointment && family ? visitMember({ child_id: null, data, created_by: draft.existing ? (row ?? draft as Pick<BabyRecord, "created_by">).created_by : undefined }, b.owner) : undefined,
+    whose = draft.child_id ? undefined : parentOf,
+    parents = useParents(b, appointment ? family : undefined),
+    others = family ? visitPeople(parents, b.owner, whose, bootstrap.people) : [],
     forWho = (value: string) => value.startsWith("member:") ? change({ child_id: null, data: { ...data, for_member: value.slice(7) } })
-      // Me is said out loud only over someone else; a visit she makes for herself is hers as its maker.
-      : !value ? change({ child_id: null, ...(whose && whose !== b.owner ? { data: { ...data, for_member: b.owner } } : {}) })
+      // Me is said out loud only over someone else, such as the other parent who made a baby's visit she's now taking.
+      : !value ? change({ child_id: null, ...(parentOf && parentOf !== b.owner ? { data: { ...data, for_member: b.owner } } : {}) })
       : change({ child_id: value, ...(data.for_member ? { data: { ...data, for_member: null } } : {}) });
   // What an appointment held before the form stopped asking (D3b): shown, and editable, only while it has words or had
   // them as she opened it, so emptying a box never takes it away under her. Builds 61 to 71 keep theirs and nothing is

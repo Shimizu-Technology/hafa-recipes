@@ -5,7 +5,6 @@ import { emptyState, type BabyRecord, type Child, type DeviceState, type Mutatio
 import { pendingRecords } from "./outbox";
 import { keepItems, trackerById, trackersFor } from "./trackers";
 import { expectNothingAboveMoves } from "./expect-ui07";
-import { heldParents } from "./visits";
 
 const scope = vi.hoisted(() => ({ params: {} as Record<string, string>, account: null as any, toast: vi.fn(), replace: vi.fn(), push: vi.fn(), back: vi.fn(), care: [] as any[], fontScale: 1 }));
 vi.mock("react-native", () => ({
@@ -137,11 +136,11 @@ describe("Add", () => {
   it("D3b: Visit, last in Keep, opens the event form as a doctor's visit, with the family's parents read as Add opens", async () => {
     const b: any = setup([{ ...newborn, space_id: "fam" }]);
     b.owner = "kami";
-    b.api = { familyMembers: vi.fn(async () => ({ items: [{ app_user_id: "leon", role: "parent", status: "active", access_version: 1, display_name: "Leon" }] })) };
+    b.api = { lease: () => 1, assertLease: () => undefined, familyMembers: vi.fn(async () => ({ items: [{ app_user_id: "leon", role: "parent", status: "active", access_version: 1, display_name: "Leon" }] })) };
     b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
     await mount();
     expect(b.api.familyMembers).toHaveBeenCalledWith("fam");
-    expect(heldParents("kami:fam").map((one) => one.app_user_id)).toEqual(["leon"]);
+    expect(b.state.familyParents).toEqual({ "fam:1": [{ id: "leon", name: "Leon" }] });
     expect(tile("Visit")!.props.accessibilityHint).toBe("A doctor’s visit, for you or your baby");
     await press("Visit");
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "event", category: "appointment" } });
