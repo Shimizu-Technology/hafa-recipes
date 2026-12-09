@@ -431,6 +431,22 @@ describe("Today photos fix round: settling safely", () => {
       outbox: [saving("new", [file("f1")]), { ...saving("new", [file("f1")]), id: "save-new-2" }] } as any;
     expect(waitingFor(state, "mia")).toHaveLength(1);
   });
+  it("keeps a photo that lands while the chooser's Save is out, waiting for Today", async () => {
+    const account = setup("parent", pick("moment"));
+    const answers: (() => void)[] = [];
+    account.api.profile = vi.fn((change: any) => new Promise((resolve) => answers.push(() => resolve({ ...account.state.bootstrap.profile, ...change }))));
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] };
+    await mount(<ChooseTodayPhotos />);
+    let saved: Promise<void> | undefined;
+    await act(async () => { saved = all("Screen")[0].props.footer.props.onPress(); });
+    // It lands while the write is out: it was still uploading on the page, so this Save didn't decide it.
+    const done = landed("new");
+    account.state = { ...account.state, outbox: [], records: [done] };
+    account.records = [done];
+    await act(async () => { answers[0](); await saved; });
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("moment") }, 1);
+    expect(account.state.todayPending).toEqual([{ record: "new", child: "mia" }]);
+  });
   it("runs again for an entry that landed while it was writing", async () => {
     const account = setup("parent", [], [landed("a"), landed("b"), ...rows]);
     const answers: (() => void)[] = [];
