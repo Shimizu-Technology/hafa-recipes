@@ -11,7 +11,9 @@ vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++n.count}` }));
 const n = vi.hoisted(() => ({ count: 0 }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", HeaderAction: "HeaderAction",
+/** The sheet over the page, drawn only while it's open, as a Modal is. */
+vi.mock("@/components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", HeaderAction: "HeaderAction",
   Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget", Screen: "Screen", Section: "Section", tap: vi.fn(), useColors: () => ({}), useToast: () => m.toast }));
 import HospitalBag from "../app/hospital-bag";
 
@@ -130,14 +132,32 @@ describe("the screen", () => {
     const order = renderer!.root.findAll((node) => ["Choice", "SyncStatus"].includes(String(node.type))).map((node) => String(node.type));
     expect(order.at(-1)).toBe("SyncStatus");
   });
+  it("in Edit, keeps every line's height and adds from one button at the bottom, so nothing moves (UI-07, #1009)", async () => {
+    setup([bag()]);
+    await mount();
+    const lines = () => all("Section").flatMap((section) => section.children.map((node) => typeof node === "string" ? node : String(node.type)));
+    expect(new Set(lines())).toEqual(new Set(["Choice"]));
+    expect(all("Screen")[0].props.footer).toBeUndefined();
+    await act(async () => { all("Screen")[0].props.action.props.onPress(); });
+    // Each line drawn with Choice's own room (13pt above and below, at least 50pt), and no field opens in any section.
+    expect(lines()).toHaveLength(starterItems().length);
+    expect(new Set(lines())).toEqual(new Set(["PressTarget"]));
+    expect(all("PressTarget")[0].props.style).toMatchObject({ paddingVertical: 13, minHeight: 50, gap: 12 });
+    expect(all("Field")).toEqual([]);
+    expect(all("Screen")[0].props.footer.props.title).toBe("Add something");
+  });
   it("in Edit, adds to a section and removes with Undo", async () => {
     setup([bag()]);
     await mount();
     await act(async () => { all("Screen")[0].props.action.props.onPress(); });
+    await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+    await act(async () => { all("Chips")[0].props.onChange("baby"); });
     const field = all("Field").find((node) => node.props.label === "Add something for baby")!;
     await act(async () => { field.props.onChange("Pacifier"); });
-    await act(async () => { all("Button").filter((node) => node.props.title === "Add")[1].props.onPress(); });
+    await act(async () => { all("Sheet")[0].findAll((node) => String(node.type) === "Button" && node.props.title === "Add")[0].props.onPress(); });
     expect(m.baby.queue.mock.calls[0][0].record.data.items.some((item: { label: string }) => item.label === "Pacifier")).toBe(true);
+    expect(m.baby.queue.mock.calls[0][0].record.data.items.find((item: { label: string }) => item.label === "Pacifier").id).toMatch(/^bag:baby:/);
+    expect(all("Sheet")).toEqual([]);
     const removeRobe = all("PressTarget").find((node) => node.props.accessibilityLabel === "Remove Robe or loose, comfortable clothes")!;
     await act(async () => { removeRobe.props.onPress(); });
     expect(m.baby.queue.mock.calls[1][0].record.data.items.some((item: { id: string }) => item.id === "bag:mom:robe")).toBe(false);

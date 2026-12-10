@@ -149,7 +149,7 @@ export default function Today() {
         <SyncStatus only="alerts" />
       </View>}
       {/* The baby switch goes above the photos, so switching babies never moves it. */}
-      {children.length > 1 && <ChildFilter />}
+      {children.length > 1 && <ChildFilter scroll />}
       {photoStrip}
       <DeleteQuestions />
       <DueReminders />
@@ -201,7 +201,7 @@ export default function Today() {
         <SyncStatus only="alerts" />
       </View>
       {/* The baby switch goes above the photos, so switching babies never moves it. */}
-      {children.length > 1 && <ChildFilter />}
+      {children.length > 1 && <ChildFilter scroll />}
       {photoStrip}
       <DeleteQuestions />
       <DueReminders />

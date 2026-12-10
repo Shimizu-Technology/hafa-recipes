@@ -53,9 +53,9 @@ export default function EventDetail() {
     // Papers still on their way go along, so ending or skipping a date never drops or retires one (#987).
     await b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: inheritedFiles(b.state, record.id) });
   }
+  // A failed action is said in a toast, so nothing above the event moves (UI-07).
   async function remove(change: () => Promise<void>, message: string) {
-    setError("");
-    try { await change(); toast(message); router.back(); } catch (e) { setError(messageFor(e)); }
+    try { await change(); toast(message); router.back(); } catch (e) { toast(messageFor(e)); }
   }
   async function addToPhone() {
     const result = await addToPhoneCalendar(phoneEvent(row!, shown));
@@ -102,7 +102,7 @@ export default function EventDetail() {
     ...(parentsOnly ? [] : [{ title: "Edit event", icon: "pencil-outline" as const, onPress: () => repeating && !birthRecord ? setAsking("edit") : edit() }]),
     ...(phoneCalendarAvailable() ? [{ title: "Add to my phone’s calendar", icon: "phone-portrait-outline" as const, detail: phoneEventLine(row, shown, today), onPress: () => void addToPhone() }] : []),
     // A visit has Add a follow-up under Next steps; an event that kept follow-up words from before keeps it here.
-    ...(medical && !appointment && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => setError(messageFor(e))) }] : []),
+    ...(medical && !appointment && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => toast(messageFor(e))) }] : []),
     ...(parentsOnly ? [] : [{ title: "Delete event", icon: "trash-outline" as const, destructive: true, onPress: removeEvent }]),
   ];
   const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
@@ -113,7 +113,6 @@ export default function EventDetail() {
     <ActionSheet visible={menu} title={shown.title} actions={actions} onClose={() => setMenu(false)} />
     <ActionSheet visible={!!asking} title={asking === "edit" ? "This event repeats. What should change?" : "This event repeats. What should go?"}
       actions={scopes} cancelTitle="Keep as it is" onClose={() => setAsking(null)} />
-    {!!error && <Notice error>{error}</Notice>}
     {pending && <Notice>Saved on this phone. It will sync when a connection is available.</Notice>}
     <Card tone="hero" style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>

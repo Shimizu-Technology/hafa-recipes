@@ -10,6 +10,8 @@ vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}` }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
+/** The sheet over the page, drawn only while it's open, as a Modal is. */
+vi.mock("../components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null }));
 vi.mock("@/components/call-contact", () => ({ CallContact: "CallContact" }));
 vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("../components/expecting-ask", () => ({ ExpectingAsk: "ExpectingAsk" }));
@@ -66,12 +68,17 @@ it("doesn't offer it to a caregiver in this family who's a parent somewhere else
   await mount();
   expect(all("Button")).toHaveLength(0);
 });
-it("adds Grandma when she chooses to", async () => {
+it("adds Grandma when she chooses to, from a sheet over the page, so nothing under the timer moves (UI-07, #1009)", async () => {
   await mount();
+  const page = () => JSON.stringify(renderer!.toJSON(), (_, value) => Array.isArray(value) ? value.filter((one) => one?.type !== "Sheet") : value);
+  const before = page();
   await act(async () => { button("Tell someone else too")!.props.onPress(); });
+  expect(all("Sheet")[0].findAll((node) => String(node.type) === "Choice").map((node) => node.props.label)).toEqual(["Grandma"]);
+  expect(page()).toEqual(before);
   await act(async () => { all("Choice")[0].props.onPress(); });
   await act(async () => { await button("Tell Grandma")!.props.onPress(); });
   expect(m.baby.state.pendingNews[0].to).toEqual(["nana"]);
+  expect(all("Sheet")).toEqual([]);
   // The partner button still says what it does: it tells Leon, and Leon hasn't been told.
   expect(button("Tell Leon")).toBeTruthy();
   expect(button("Told Grandma. Tell again")).toBeUndefined();

@@ -31,6 +31,8 @@ vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date("2027-03-10T02:00:00Z") }));
+/** The sheet over the page, drawn only while it's open, as a Modal is. */
+vi.mock("@/components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null }));
 import WellVisits from "../app/well-visits";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
@@ -85,16 +87,23 @@ it("adds a visit to the calendar in one tap, and then says it's there", async ()
 
 it("records a shot as a custom entry labelled Shot, with its name, date and note", async () => {
   await mount();
+  // The form opens in a sheet over the page: the Shots list and everything else stay where they were (UI-07, #1009).
+  const page = () => JSON.stringify(renderer!.toJSON(), (_, value) => Array.isArray(value) ? value.filter((one) => one?.type !== "Sheet") : value);
+  const before = page();
   await act(async () => button("Record a shot").props.onPress());
+  expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(1);
+  expect(page()).toBe(before);
   // Opening the form doesn't raise the keyboard on the same tap.
   expect(field("Which shot").props.autoFocus).toBeUndefined();
   await act(async () => button("Save shot").props.onPress());
   expect(m.logged).toHaveLength(0);
-  expect(m.toast).toHaveBeenCalledWith("Add the shot’s name.");
+  // Said in the sheet, under its buttons, where she can fix it.
+  expect(renderer!.root.findAll((n) => String(n.type) === "Notice" && n.props.error).map((n) => n.props.children)).toEqual(["Add the shot’s name."]);
   await act(async () => field("Which shot").props.onChange("  Hep B  "));
   await act(async () => field("Note (optional)").props.onChange("Left leg"));
   await act(async () => button("Save shot").props.onPress());
   expect(m.logged[0]).toMatchObject({ kind: "custom", title: "Hep B", body: "Left leg", data: { label: "Shot" } });
+  expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(0);
 });
 
 it("won't take a shot dated before birth or in the future", async () => {

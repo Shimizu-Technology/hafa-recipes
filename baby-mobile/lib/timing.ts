@@ -88,6 +88,16 @@ export function timingChild(state: Pick<DeviceState, "bootstrap" | "selectedChil
   return dated.length === 1 ? dated[0] : glanceChild(state);
 }
 
+/**
+ * Who a care log is for when nobody's chosen: the selected child, else the one baby who's born (only a born baby takes a
+ * diaper, a feed or a sleep), else whose timing it is. Today itself keeps to `timingChild`, as the API does (#970).
+ */
+export function careChild(state: Pick<DeviceState, "bootstrap" | "selectedChild">, now = new Date()) {
+  const children = state.bootstrap?.children ?? [], selected = children.find((child) => child.id === state.selectedChild),
+    born = children.filter((child) => { const birth = localDay(child.birth_date); return !!birth && birth <= now; });
+  return selected ?? (born.length === 1 ? born[0] : timingChild(state, now));
+}
+
 /** "Due Dec 10 · 39 days to go". */
 export function dueLine(dueDate: string, now = new Date()) {
   const due = localDay(dueDate), progress = pregnancyProgress(dueDate, now);

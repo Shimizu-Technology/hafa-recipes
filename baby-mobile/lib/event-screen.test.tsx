@@ -109,6 +109,17 @@ it("takes one date off, keeping everything else the event holds, through the out
   expect(change).toMatchObject({ type: "save", record: { id: "class", revision: 4, data: { reminder_minutes: [60], exceptions: [{ original_start: "2026-11-09T00:00:00.000Z", cancelled: true, overrides: null }] } } });
   expect(mock.back).toHaveBeenCalled();
 });
+it("says a failed delete in a toast and stays, with nothing new above the event (UI-07, #1009)", async () => {
+  const b = setup([event()]);
+  b.queue = vi.fn(async () => { throw Error("This phone is full. Free up some space and try again."); });
+  mock.params = { id: "class", at: "2026-11-09T00:00:00.000Z" };
+  await mount(EventDetail);
+  await menu("Delete event");
+  await pick("Just this one");
+  expect(mock.toast).toHaveBeenCalledWith("This phone is full. Free up some space and try again.");
+  expect(mock.back).not.toHaveBeenCalled();
+  expect(renderer!.root.findAll((n) => String(n.type) === "Notice" && n.props.error)).toEqual([]);
+});
 it("takes one date off a visit without dropping a paper still on its way (#987)", async () => {
   const b = setup([event()]);
   const paper = { id: "paper", uri: "file:///paper.jpg", name: "paper.jpg", mime_type: "image/jpeg" };

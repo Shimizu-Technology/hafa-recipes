@@ -97,7 +97,7 @@ import CareHistory from "../app/care-history";
 import CareLogs from "../app/care-logs";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import RecordDetail from "../app/record/[id]";
-import { Grouped, Screen } from "../components/ui";
+import { Grouped, Notice, Screen } from "../components/ui";
 import AskEntry from "../app/ask-entry";
 import AskTab from "../app/(tabs)/ask/index";
 import { ApiError } from "./api";
@@ -186,6 +186,25 @@ it("sends Doctor questions to the one-page summary, for the selected baby", asyn
   await press("Doctor summary");
   expect(mock.stack.at(-1)!.pathname).toBe("/doctor-summary");
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map(n => n.props.record.kind)).toEqual(["question"]);
+});
+describe("an entry's own words and failures", () => {
+  it("says a failed change in a toast, with nothing new above what she tapped (UI-07, #1009)", async () => {
+    const list = { ...row("bag", "journal"), kind: "routine" as const, data: { routine_type: "checklist" as const, items: [{ id: "a", label: "Diapers", done: false }] } };
+    mock.baby = { ...mock.baby, records: [list], state: { ...mock.baby.state, records: [list] }, queue: async () => { throw Error("This phone is full. Free up some space and try again."); } };
+    mock.params = { id: "bag" };
+    await mount(<RecordDetail />);
+    const before = renderer!.root.findAllByType(Notice).length;
+    await act(async () => renderer!.root.findAll((n) => n.props.label === "Diapers" && typeof n.props.onPress === "function")[0]!.props.onPress());
+    expect(mock.toasts.at(-1)![0]).toBe("This phone is full. Free up some space and try again.");
+    expect(renderer!.root.findAllByType(Notice)).toHaveLength(before);
+  });
+  it("calls a category's post that isn't on this phone yet a saved post (#1029)", async () => {
+    const category = { ...row("Tips", "journal"), kind: "collection" as const, data: { record_ids: ["not-here"] } };
+    mock.baby = { ...mock.baby, records: [category], state: { ...mock.baby.state, records: [category] } };
+    mock.params = { id: "Tips" };
+    await mount(<RecordDetail />);
+    expect(renderer!.root.findAll((n) => n.props.icon === "bookmark-outline" && typeof n.props.onPress === "function").map((n) => n.props.title)).toEqual(["Saved post"]);
+  });
 });
 describe("an entry that goes away while it's open", () => {
   const titled = () => renderer!.root.findAll((n) => typeof n.props.title === "string").map((n) => n.props.title);
@@ -491,15 +510,19 @@ it("leads Saved's header with one Help, beside Select and the account, and fits 
   expect(labels().filter(l => l === "Help")).toHaveLength(1);
   mock.fontScale = 1;
 });
-it("keeps untitled sources distinguishable when selecting posts for categories", async () => {
+it("keeps the same rows when selecting posts for categories, and leaves an untitled source's title alone", async () => {
   const record = mock.baby.records.find((entry: any) => entry.kind === "source");
   record.title = "Saved source";
   record.body = "Pack spare diapers before leaving home. A second sentence stays in the original.";
   await mount(<Library />);
+  // Select keeps the same rows, each a saved row at its own size that takes a tick (saved-post-row.test.tsx), so the list keeps its shape (UI-07, #1009).
+  const rows = () => renderer!.root.findAllByType("RecordRow" as React.ElementType).map(node => node.props.record.id);
+  const before = rows();
+  expect(before).toEqual([record.id]);
   await press("Select");
-  const choices = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType)
-    .filter(node => node.props.accessibilityRole === "checkbox");
-  expect(choices.map(node => node.props.accessibilityLabel)).toEqual(["Pack spare diapers before leaving home."]);
+  expect(rows()).toEqual(before);
+  // Not swapped for compact Choice rows.
+  expect(renderer!.root.findAll(node => node.props.accessibilityRole === "checkbox")).toEqual([]);
   expect(record.title).toBe("Saved source");
 });
 

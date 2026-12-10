@@ -203,6 +203,14 @@ describe("Add", () => {
     expect(saves()[0].files).toEqual([]);
     expect(scope.back).toHaveBeenCalledOnce();
   });
+  it("on Everything, with a baby here and one on the way, logs a diaper for the baby in the same two taps (#970)", async () => {
+    setup([expected, newborn]);
+    await mount();
+    expect(texts()).toContain("Track for Mia");
+    await press("Diaper");
+    await press("Poo");
+    expect(saves()[0].record.child_id).toBe("baby");
+  });
   it("after the birth, leaves the pregnancy timers out", async () => {
     setup([newborn]);
     await mount();

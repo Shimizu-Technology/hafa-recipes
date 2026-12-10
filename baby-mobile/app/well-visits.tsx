@@ -15,11 +15,12 @@ import { pendingRecords } from "@/lib/outbox";
 import { useVisitTitles } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
 import { calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
-import { Button, Card, Copy, Empty, Field, Grouped, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
+import { Button, Copy, Empty, Field, Grouped, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
 import { Disclosure } from "@/components/disclosure";
 import { MedicalSource } from "@/components/medical-source";
+import { Sheet } from "@/components/sheet";
 import { useMinuteClock } from "@/components/care-glance";
 
 const dayName = (key: string) => keyDate(key).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
@@ -38,16 +39,18 @@ export default function WellVisits() {
     care = useTodayCare({ kinds: ["custom"], pages: 50, limit: 5000, poll: false, child: childId }),
     shots = recordedShots(care.all, childId, timeZone),
     [preview, setPreview] = useState(false), visible = visitsVisible(preview),
-    [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState(""),
+    [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState(""), [problem, setProblem] = useState(""),
     // The first-week checkup's date is the one her doctor gives, so she picks it. Until she does, the last day it's due.
     [picked, setPicked] = useState<{ child: string; day: string } | null>(null),
     firstWeek = picked && picked.child === childId ? picked.day : null;
   const previewing = visible && !wellVisits.approved;
   async function saveShot() {
     if (!childId) return;
-    if (!name.trim()) return toast("Add the shot’s name.");
-    if (overBy(note, bodyLimit)) return toast(tooLongWords("note", overBy(note, bodyLimit)));
-    if (!acceptableDay(day, child?.birth_date, todayKey)) return toast(`Choose a date from ${dayName(child?.birth_date ?? todayKey)} to today.`);
+    // Said in the sheet, under its buttons, which stays open to fix it.
+    if (!name.trim()) return setProblem("Add the shot’s name.");
+    if (overBy(note, bodyLimit)) return setProblem(tooLongWords("note", overBy(note, bodyLimit)));
+    if (!acceptableDay(day, child?.birth_date, todayKey)) return setProblem(`Choose a date from ${dayName(child?.birth_date ?? todayKey)} to today.`);
+    setProblem("");
     const record = { ...careWrite("custom", childId, { label: shotLabel }, milestoneInstant(day, timeZone)), title: name.trim(), body: note.trim() };
     try {
       const undo = await logCare(b, record);
@@ -56,7 +59,7 @@ export default function WellVisits() {
       toast("Shot saved.", { label: "Undo", onPress: async () => {
         try { await undo(); } catch (e) { toast(messageFor(e)); }
       } });
-    } catch (e) { toast(messageFor(e)); }
+    } catch (e) { setProblem(messageFor(e)); }
   }
   async function addVisit(visit: WellVisit, visitDay: string) {
     if (!childId) return;
@@ -107,18 +110,21 @@ export default function WellVisits() {
       </Section>
       <Section title="Shots">
         {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
-        {adding ? <Card style={{ gap: 12 }}>
+        {/* The form opens over the page, so the shots under the button never move for it (UI-07). */}
+        <Button secondary title="Record a shot" onPress={() => { setProblem(""); setAdding(true); }} />
+        <Sheet visible={adding} title="Record a shot" onClose={() => setAdding(false)}>
           <Field label="Which shot" value={name} onChange={setName} maxLength={120} />
           <DateField dateOnly label="Date" value={day} onChange={setDay} />
           <Field label="Note (optional)" value={note} onChange={setNote} multiline />
           <Button title="Save shot" onPress={() => void saveShot()} />
           <Button secondary title="Cancel" onPress={() => setAdding(false)} />
-        </Card> : <Button secondary title="Record a shot" onPress={() => setAdding(true)} />}
+          {!!problem && <Notice error>{problem}</Notice>}
+        </Sheet>
         {shots.length ? <Grouped>
           {shots.map((row) => <Row key={row.id} numericDetail title={row.title} icon="medkit-outline"
             detail={[dayName(dayOfRecord(row, timeZone)), row.data.event_id ? visitTitle(row.data.event_id as string) : undefined].filter(Boolean).join(" · ")}
             onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
-        </Grouped> : !adding && <Copy kind="small" tone="muted">Shots you record show up here, and on that day in Tracker.</Copy>}
+        </Grouped> : <Copy kind="small" tone="muted">Shots you record show up here, and on that day in Tracker.</Copy>}
       </Section>
       <Section title="Vaccine schedules">
         {wellVisits.approved && <Copy kind="small">AAP and CDC publish vaccine schedules. Recommendations can change or differ. Ask your baby’s doctor what’s due.</Copy>}

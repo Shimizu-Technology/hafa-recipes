@@ -153,6 +153,15 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it("keeps Today's baby switcher to one row that scrolls sideways, so it never wraps on an SE (#970)", async () => {
+  // Under Everything, Today follows the pregnancy, as the API does; picking the baby shows the baby's Today.
+  const b = setup([expecting, newborn]);
+  await show(false);
+  expect(all("ChildFilter").map((n) => n.props.scroll)).toEqual([true]);
+  b.state = { ...b.state, selectedChild: "baby" };
+  await show(false);
+  expect(all("ChildFilter").map((n) => n.props.scroll)).toEqual([true]);
+});
 describe("Today while expecting, with each form in a sheet (UI-07)", () => {
   it("never moves the page: open, switch, save and close leave everything up to the tiles as it was, and nothing scrolls", async () => {
     setup([expecting]);
@@ -397,6 +406,10 @@ describe("the log sheet", () => {
     expect(scope.push).not.toHaveBeenCalled();
     await act(async () => scope.alerts.at(-1)!.buttons.find((button) => button.text === "Discard")!.onPress!());
     expect(scope.push).toHaveBeenCalledWith({ pathname: "/growth", params: { child: "baby" } });
+    // A tap while it's on its way out asks nothing more (#1029).
+    const asked = scope.alerts.length;
+    await act(async () => link()!.props.onPress());
+    expect(scope.alerts).toHaveLength(asked);
     await act(async () => renderer!.unmount());
     await sheet("temperature", newborn);
     expect(link()).toBeUndefined();

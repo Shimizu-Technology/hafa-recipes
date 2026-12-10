@@ -16,6 +16,7 @@ import { undoShown } from "../lib/running-feed";
 import { CallContact } from "@/components/call-contact";
 import { MedicalSource } from "./medical-source";
 import { Button, Choice, Copy, QuietRow, Row, Section, tap, useToast } from "./ui";
+import { Sheet } from "./sheet";
 
 /** This baby's family as it is now, read once for the screen: `members` is null until it's read, `unread` when it can't be. */
 export function useLaborFamily(child: Child | null) {
@@ -67,7 +68,11 @@ export function LaborCard({ child, today, running, week, family: known }: { chil
       setChoosing(false); setPicked([]);
       toast(to === "parents" ? `${who} will be told once you’re back online.` : `Telling ${who}.`,
         { label: "Undo", until, onPress: () => void b.commit((s) => withoutNews(s, id)).then(() => { if (partner) setTold(""); }) });
-    } catch { toast("That couldn’t be kept on this phone. Try again."); }
+    } catch {
+      // The sheet steps aside so the toast is seen, and keeps who she ticked for her next try.
+      setChoosing(false);
+      toast("That couldn’t be kept on this phone. Try again.");
+    }
     finally { sending.current = false; }
   }
   // Where she plans to deliver is on the call sheet above, with what they'll ask. Since #905 everyone she chose to call is.
@@ -79,12 +84,17 @@ export function LaborCard({ child, today, running, week, family: known }: { chil
       onPress={() => void tell("parents")} />}
     {canTell && !members && unread && <Copy kind="small" tone="muted">{maybeHers ? "No signal right now. Try again once you’re back online." : "No signal right now. They’ll be told once you’re back online."}</Copy>}
     {canTell && members && (partners.length ? <Button title={told ? `Told ${told}. Tell again` : `Tell ${recipientWords(members, partners)}`} icon="notifications-outline"
-      onPress={() => void tell(partners)} /> : !others.length ? null : !choosing && <Button secondary title="Tell your family" icon="notifications-outline" onPress={() => setChoosing(true)} />)}
-    {canTell && members && others.length > 0 && (choosing ? <View style={{ gap: 4 }}>
-      {others.map((member) => <Choice key={member.app_user_id} label={memberName(member)} selected={picked.includes(member.app_user_id)}
-        onPress={() => setPicked((all) => all.includes(member.app_user_id) ? all.filter((one) => one !== member.app_user_id) : [...all, member.app_user_id])} />)}
-      <Button secondary title={picked.length ? `Tell ${recipientWords(others, picked)}` : "Choose who to tell"} disabled={!picked.length} onPress={() => void tell(picked)} />
-    </View> : partners.length > 0 && <Button variant="ghost" title="Tell someone else too" onPress={() => setChoosing(true)} />)}
+      onPress={() => void tell(partners)} /> : !others.length ? null : <Button secondary title="Tell your family" icon="notifications-outline" onPress={() => setChoosing(true)} />)}
+    {canTell && members && others.length > 0 && partners.length > 0 && <Button variant="ghost" title="Tell someone else too" onPress={() => setChoosing(true)} />}
+    {/* Who else, over the page: the timer and the lines under it never move for the list (UI-07). */}
+    <Sheet visible={!!canTell && !!members && others.length > 0 && choosing} title="Who should know?" onClose={() => { setChoosing(false); setPicked([]); }}>
+      <View style={{ gap: 4 }}>
+        {others.map((member) => <Choice key={member.app_user_id} label={memberName(member)} selected={picked.includes(member.app_user_id)}
+          onPress={() => setPicked((all) => all.includes(member.app_user_id) ? all.filter((one) => one !== member.app_user_id) : [...all, member.app_user_id])} />)}
+      </View>
+      <Button title={picked.length ? `Tell ${recipientWords(others, picked)}` : "Choose who to tell"} disabled={!picked.length} onPress={() => void tell(picked)} />
+      <Button variant="ghost" title="Cancel" onPress={() => { setChoosing(false); setPicked([]); }} />
+    </Sheet>
     {canTell && (!maybeHers || !!members?.length) && <Copy kind="small" tone="muted">They see it in Håfa Baby, and get a notification if they’ve turned them on. Nothing is sent outside your family.</Copy>}
     {/* Mid-contraction these rest rather than go, so Start and Stop never move what's under them. */}
     {!canTell && !!child && !child.birth_date && !family && !isCaregiver(bootstrap) && <QuietRow title="Invite your partner to tell them from here"

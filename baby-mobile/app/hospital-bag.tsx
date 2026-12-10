@@ -6,7 +6,8 @@ import { messageFor, type BabyRecord, type RecordData } from "../lib/models";
 import { familySpaces } from "../lib/spaces";
 import { router } from "expo-router";
 import { added, bagTitle, findBags, grouped, packedLine, removed, starterItems, toggled, type BagSection } from "../lib/hospital-bag";
-import { Button, Card, Choice, Copy, Field, HeaderAction, Icon, Notice, PressTarget, Screen, Section, tap, useColors, useToast } from "@/components/ui";
+import { Button, Card, Chips, Choice, Copy, Field, HeaderAction, Icon, PressTarget, Screen, Section, tap, useColors, useToast } from "@/components/ui";
+import { Sheet } from "@/components/sheet";
 import { SyncStatus } from "@/components/sync-status";
 import { useExpectingVoice } from "../components/expecting-voice";
 import { bagAddLabel, bagIntro, bagSectionTitle } from "../lib/voice-words";
@@ -18,37 +19,38 @@ import { profileToday, timingChild } from "../lib/timing";
  */
 export default function HospitalBag() {
   const b = useBaby(), c = useColors(), toast = useToast(), [bag, ...also] = findBags(b.records),
-    [editing, setEditing] = useState(false), [error, setError] = useState(""), [starting, setStarting] = useState(false),
-    [drafts, setDrafts] = useState<Partial<Record<BagSection, string>>>({});
+    [editing, setEditing] = useState(false), [starting, setStarting] = useState(false),
+    // Where Add something puts a line, and what she's typed for it.
+    [adding, setAdding] = useState<BagSection | null>(null), [draft, setDraft] = useState("");
   const shared = familySpaces(b.state.bootstrap).length > 0, latest = useRef(b);
   // The bag is hers: on her partner's phone "For you" is his and she's by name, until the baby is born.
   const child = timingChild(b.state, profileToday(new Date(), b.state.bootstrap?.profile?.timezone)), heard = useExpectingVoice(child),
     voice = child && !child.birth_date ? heard : "mine";
   latest.current = b;
+  // What went wrong is said in a toast, so nothing in the list moves for it (UI-07).
   async function save(record: BabyRecord, data: RecordData) {
-    setError("");
     try {
       const now = latest.current;
       await now.queue({ id: Crypto.randomUUID(), generation: now.state.bootstrap!.generation, type: "save",
         record: { ...record, data }, files: [] });
-    } catch (failure) { setError(messageFor(failure)); }
+    } catch (failure) { toast(messageFor(failure)); }
   }
   async function start() {
     if (starting) return;
-    setStarting(true); setError("");
+    setStarting(true);
     try {
       await b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", files: [],
         record: { id: Crypto.randomUUID(), kind: "routine", title: bagTitle, body: "", child_id: null, occurred_at: new Date().toISOString(),
           data: { routine_type: "checklist", items: starterItems(), enabled: false, repeat: "none" } } });
       tap("success");
-    } catch (failure) { setError(messageFor(failure)); }
+    } catch (failure) { toast(messageFor(failure)); }
     finally { setStarting(false); }
   }
   function add(record: BabyRecord, section: BagSection) {
-    const label = drafts[section]?.trim();
+    const label = draft.trim();
     if (!label) return;
+    setAdding(null); setDraft("");
     void save(record, added(record, section, label, Crypto.randomUUID()));
-    setDrafts((all) => ({ ...all, [section]: "" }));
   }
   function remove(record: BabyRecord, id: string, label: string) {
     const before = record.data;
@@ -64,38 +66,41 @@ export default function HospitalBag() {
       void save(now, { ...now.data, items });
     } });
   }
+  const sections = bag ? grouped(bag) : [], addable = sections.filter((section) => "add" in section),
+    into = addable.find((section) => section.id === adding);
   return <Screen title={bagTitle} back subtitle={bag ? `${packedLine(bag)}${shared ? " · shared with your family" : ""}` : undefined} numericSubtitle
-    action={bag && <HeaderAction title={editing ? "Done" : "Edit"} onPress={() => setEditing(!editing)} />}>
-    {/* Under the list, so the line coming and going never moves a row from under her thumb. */}
-    {!!error && <Notice error>{error}</Notice>}
+    action={bag && <HeaderAction title={editing ? "Done" : "Edit"} onPress={() => setEditing(!editing)} />}
+    // In Edit, one way to add, docked at the bottom: no field opens in every section and pushes the rest down.
+    footer={bag && editing && addable.length ? <Button size="lg" icon="add" title="Add something" onPress={() => { setDraft(""); setAdding(addable[0].id as BagSection); }} /> : undefined}>
     {!bag ? <Card tone="hero" style={{ gap: 12 }}>
       <Copy kind="heading">A list to pack from</Copy>
       <Copy tone="muted">{bagIntro(voice)}</Copy>
       <Copy kind="small" tone="muted">Many hospitals give pads, diapers and gowns. Their own list, if they gave you one, wins.</Copy>
       <Button title="Start my hospital bag" icon="bag-handle-outline" busy={starting} onPress={() => void start()} />
-    </Card> : grouped(bag).map((section) => <Section key={section.id} title={bagSectionTitle(section.id, section.title, voice)}>
-      {section.items.map((item) => editing ? <View key={item.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 50 }}>
-        <View style={{ flex: 1 }}><Copy>{item.label}</Copy></View>
-        <PressTarget accessibilityRole="button" accessibilityLabel={`Remove ${item.label}`} onPress={() => remove(bag, item.id, item.label)}
-          style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
-          <Icon name="remove-circle-outline" size={22} color={c.muted} />
-        </PressTarget>
-      </View> : <Choice key={item.id} label={item.label} selected={item.done} onPress={() => void save(bag, toggled(bag, item.id))} />)}
-      {!section.items.length && !editing && <Copy kind="small" tone="muted">Nothing here. Tap Edit to add something.</Copy>}
-      {editing && "add" in section && <>
-        <Field label={bagAddLabel(section.id, section.add, voice)} maxLength={500} value={drafts[section.id as BagSection] ?? ""}
-          onChange={(text) => setDrafts((all) => ({ ...all, [section.id]: text }))} returnKeyType="done"
-          onSubmit={() => add(bag, section.id as BagSection)} />
-        <Button secondary title="Add" disabled={!drafts[section.id as BagSection]?.trim()} onPress={() => add(bag, section.id as BagSection)} />
-      </>}
+    </Card> : sections.map((section) => <Section key={section.id} title={bagSectionTitle(section.id, section.title, voice)}>
+      {/* In Edit, the whole line removes it, drawn as a tick line is, so no row changes height between the two. */}
+      {section.items.map((item) => editing ? <PressTarget key={item.id} accessibilityRole="button" accessibilityLabel={`Remove ${item.label}`} onPress={() => remove(bag, item.id, item.label)}
+        style={{ paddingVertical: 13, minHeight: 50, flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
+        <Icon name="remove-circle-outline" color={c.muted} />
+        <View style={{ flex: 1, gap: 3 }}><Copy>{item.label}</Copy></View>
+      </PressTarget> : <Choice key={item.id} label={item.label} selected={item.done} onPress={() => void save(bag, toggled(bag, item.id))} />)}
+      {!section.items.length && <Copy kind="small" tone="muted">{editing ? "Nothing here yet. Use Add something below." : "Nothing here. Tap Edit to add something."}</Copy>}
     </Section>)}
+    {!!bag && <Sheet visible={editing && !!into} title="Add something" onClose={() => setAdding(null)}>
+      {addable.length > 1 && <Chips label="Where" value={adding ?? ""} onChange={(id) => setAdding(id as BagSection)}
+        options={addable.map((section) => ({ label: bagSectionTitle(section.id, section.title, voice), value: section.id }))} />}
+      {!!into && "add" in into && <Field label={bagAddLabel(into.id, into.add, voice)} maxLength={500} value={draft} onChange={setDraft} returnKeyType="done"
+        onSubmit={() => add(bag, into.id as BagSection)} />}
+      <Button title="Add" disabled={!draft.trim()} onPress={() => into && add(bag, into.id as BagSection)} />
+      <Button variant="ghost" title="Cancel" onPress={() => setAdding(null)} />
+    </Sheet>}
     {/* A list she made herself, or a second phone's bag: shown as it is, never hidden behind the newest. */}
     {also.map((other) => <Section key={other.id} title={other.title || "Another list"}>
       <Copy kind="small" tone="muted">{`Another list for the bag · ${packedLine(other)}`}</Copy>
       {(other.data.items ?? []).map((item) => <Choice key={item.id} label={item.label} selected={item.done} onPress={() => void save(other, toggled(other, item.id))} />)}
       <Button variant="ghost" title="Open this list" onPress={() => router.push({ pathname: "/record/[id]", params: { id: other.id } })} />
     </Section>)}
-    {bag && !editing && <Copy kind="small" tone="muted">{shared
+    {bag && <Copy kind="small" tone="muted">{shared
       ? "Everyone in your family sees this list and can tick things off."
       : "Only you see this list. If you invite family, it’s shared with them."}</Copy>}
     <SyncStatus />

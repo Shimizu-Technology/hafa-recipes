@@ -33,14 +33,15 @@ function focusing(text) {
     const [whole, member, set, value] = found;
     if (member) return false;
     if (set) return !/^[\w.]*autoFocus$/.test(value.trim());
-    // A bare attribute is followed by the next attribute or the tag's end, never by ":", "?", ",", "}" or "=".
-    return /^\s*[A-Za-z/>]/.test(text.slice(found.index + whole.length));
+    // A bare attribute is followed by the next attribute, a spread or the tag's end, never by ":", "?", ",", "}" or "=".
+    return /^\s*[A-Za-z/>{]/.test(text.slice(found.index + whole.length));
   }).length;
 }
 const checks = [
   { kind: "scroll", count: matches(/\.\s*scrollTo(?:End)?\s*(?:\?\.\s*)?\(/g), where: () => true,
     fix: "Don't move the page for her: open it in a sheet, below what she tapped, or show a toast." },
-  { kind: "autoFocus", count: focusing, where: (path) => path.startsWith("components/"),
+  // A tab is a page she was already on, so it's held to the same rule as a component.
+  { kind: "autoFocus", count: focusing, where: (path) => path.startsWith("components/") || path.startsWith("app/(tabs)/"),
     fix: "A field inside a component mustn't raise the keyboard by itself; focus it in a sheet or its own route." },
   { kind: "layoutAnimation", count: matches(/\bLayoutAnimation\b/g), where: () => true,
     fix: "LayoutAnimation moves everything around a change; reserve the room or use a sheet." },
@@ -64,6 +65,13 @@ export function problems(files, allow = allowed) {
   return found;
 }
 
+/** Allowances for files that have gone: one could otherwise come back under the old name with its room still there. */
+export function stale(files, allow = allowed) {
+  const paths = new Set(files.map(({ path }) => path));
+  return Object.entries(allow).flatMap(([kind, list]) => Object.keys(list).filter((path) => !paths.has(path))
+    .map((path) => `${path}: allowed ${kind} for a file that isn't there. Take it off the allowed list.`));
+}
+
 function walk(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
     entry.isDirectory() ? walk(join(dir, entry.name)) : /\.(ts|tsx)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [join(dir, entry.name)] : []);
@@ -75,7 +83,7 @@ export function scan(root = fileURLToPath(new URL("..", import.meta.url))) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const files = scan(), found = problems(files);
+  const files = scan(), found = [...problems(files), ...stale(files)];
   if (found.length) {
     console.error(`UI-07 check failed (frontend-design SKILL, UI-07):\n${found.map((line) => `  ${line}`).join("\n")}\nA deliberate exception goes in scripts/check-ui07.mjs's allowed list, with why.`);
     process.exit(1);
