@@ -32,6 +32,10 @@ export const flushWait = 5000;
 export const issueWait = 5000;
 /** One per phone, kept through sign-outs, as push's is: it's the phone the API binds the token to. */
 const installationKey = "hb.care.installation";
+/** How long a care token's own revocation may take before sign-out goes on without it. */
+export const revokeWait = 15_000;
+/** The API's answer to a care token it no longer takes (care_credentials.py `unauthorized`): already of no use. */
+const careRefusal = "Reconnect the widget in Håfa Baby";
 
 export interface CareBinding { space_id: string; child_id: string; generation: number }
 export interface CareSnapshot {
@@ -196,6 +200,32 @@ export function careTapLabel(tap: Pick<PendingCareTap, "kind" | "body">) {
   return "Timer tap";
 }
 
+/**
+ * Revokes one care token with the token itself (#936, `DELETE /care/credentials/self`), so it can't touch a token issued
+ * since, and works for an account no longer signed in here. "done" when the API revoked it or already refused it;
+ * "unsupported" from an API before #936 (no such route, or its Clerk check refusing the care token), where the caller
+ * revokes by installation as before; "failed" when it couldn't be asked (offline, or the API erred).
+ */
+export async function revokeCareToken(apiBase: string, token: string,
+                                      transport: (input: string, init?: RequestInit) => Promise<Response> = fetch): Promise<"done" | "unsupported" | "failed"> {
+  if (!apiBase) return "failed";
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), revokeWait);
+  try {
+    const response = await transport(`${apiBase.replace(/\/$/, "")}/api/v1/baby/care/credentials/self`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${token}` }, signal: abort.signal });
+    if (response.ok) return "done";
+    if (response.status === 401) {
+      const detail = await response.json().then((body) => body?.detail, () => undefined);
+      return detail === careRefusal ? "done" : "unsupported";
+    }
+    return [404, 405, 422].includes(response.status) ? "unsupported" : "failed";
+  } catch {
+    return "failed";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface CareWidgetEnvironment {
   native?: CareNative;
   secret: SecretStorage;
@@ -203,7 +233,10 @@ export interface CareWidgetEnvironment {
   account: string;
   apiBase: string;
   issue: (installation: string, binding: CareBinding) => Promise<IssuedCareToken>;
+  /** By installation, as the signed-in account: for an API before #936, and when the phone has no token to present. */
   revoke: (installation: string) => Promise<unknown>;
+  /** For `revokeCareToken`; the app's own fetch otherwise. */
+  transport?: (input: string, init?: RequestInit) => Promise<Response>;
   uuid: () => string;
   now?: () => Date;
 }
@@ -217,12 +250,21 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     // The Live Activities' own queue, one reconcile at a time: never behind the publish chain, whose token request can
     // take up to 45 s, so a feed started during a renewal gets its card before she locks the phone.
     activityChain: Promise<unknown> = Promise.resolve(),
+    // The latest rows `activities` was given, so a card that waited for the session is drawn from them, not from the
+    // older rows a slow publish captured (#954).
+    latest: { state: Pick<DeviceState, "bootstrap" | "selectedChild">; rows: BabyRecord[]; owner: string } | null = null,
     // Moved by erase(): a publish that began before it writes nothing after it.
     epoch = 0,
     // A token request still out. Sign-out waits for it, so the revocation is the last thing the API hears.
-    issuing: Promise<unknown> | null = null,
+    issuing: Promise<IssuedCareToken> | null = null,
     // Tokens written so far: a late revocation for an old request is skipped once a newer one has been written.
     configured = 0;
+  /** The token's own revocation (#936); by installation only where the API doesn't have it yet. */
+  const revokeToken = async (token: string) => {
+    if (await revokeCareToken(env.apiBase, token, env.transport) !== "unsupported") return true;
+    await env.revoke(await installation()).catch(() => undefined);
+    return false;
+  };
   const readSaved = async (): Promise<Saved> => {
     try { return JSON.parse((await env.secret.getItemAsync(key)) ?? "{}"); } catch { return {}; }
   };
@@ -276,16 +318,22 @@ export function createCareWidget(env: CareWidgetEnvironment) {
 
   /**
    * Another account's widget state on this phone (a sign-in as someone else without a sign-out): its session, snapshot,
-   * token and taps go before anything else, and this installation's credential is revoked as this account. `owner`'s own
-   * state is left as it is, so signing back in as the same person keeps everything.
+   * token and taps go before anything else, and its token is revoked with itself (#936), since the API lets the account
+   * signed in now revoke only its own. `owner`'s own state is left as it is, so signing back in as the same person keeps
+   * everything. False while any of the other account's state couldn't be cleared: then no token is set up for this one
+   * (the Keychain holds one token, and writing this account's over theirs would lose it before it's revoked), and the
+   * next sync tries again.
    */
   async function adopt(owner: string) {
-    if (!native.nativeCareAvailable || retired || !owner) return;
-    let evicted = false;
-    try { evicted = native.evictForeignCare(owner); } catch { return; }
-    // The API revokes by installation for the signed-in person only; the other account's token is gone from this phone
-    // and expires on its own (its own sign-out or account deletion revokes it on the server).
-    if (evicted) await env.revoke(await installation()).catch(() => undefined);
+    if (!native.nativeCareAvailable || retired || !owner) return true;
+    let evicted: ReturnType<CareNative["evictForeignCare"]>;
+    // A step that failed still hands back a token already off the phone (`failed`); the next adopt tries the rest again.
+    try { evicted = native.evictForeignCare(owner); } catch { return false; }
+    // An API before #936 can't revoke the other account's token from here: this installation's is revoked as this
+    // account, as before, and theirs expires on its own (or with their sign-out or account deletion).
+    if (evicted.token) await revokeToken(evicted.token);
+    else if (evicted.evicted) await env.revoke(await installation()).catch(() => undefined);
+    return !evicted.failed;
   }
 
   /**
@@ -308,8 +356,10 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       const card = desired.feeds[0], session = native.careSessionState();
       const revoked = !!session?.requires_reconnect && !session.has_snapshot;
       if (card && !revoked && !(session?.has_token && sameBinding(session, card))) return;
-      if (sent === activitiesSent) return;
-      activitiesSent = sent;
+      // A revoked session ended its cards natively, so its list is never taken as sent: once a renewed token is set up,
+      // the same running feed gets its card back (#954).
+      if (sent === activitiesSent && !revoked) return;
+      activitiesSent = revoked ? "" : sent;
       const started = await native.reconcileFeedActivities(desired).catch(() => false);
       if (!started && activitiesSent === sent) activitiesSent = "";
     });
@@ -319,10 +369,10 @@ export function createCareWidget(env: CareWidgetEnvironment) {
 
   async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null, started: number) {
     const live = () => !retired && epoch === started && alive();
-    // Before any early return: nothing of another account's survives a sync by this one, however that sync ends.
+    // Before any early return: nothing of another account's survives a sync by this one, however that sync ends. Until it
+    // has all gone, nothing of this account's is set up over it.
     if (!live()) return;
-    await adopt(owner);
-    if (!confirmedAt || !live()) return;
+    if (!await adopt(owner) || !confirmedAt || !live()) return;
     const bootstrap = state.bootstrap;
     // Unknown is never loss: with no confirmed spaces (#923's rule), nothing is purged, issued or published.
     if (!native.nativeCareAvailable || retired || !bootstrap || !owner || !accessConfirmed(bootstrap)) return;
@@ -385,8 +435,14 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         return;
       }
       configured++;
-      // The session is this baby's now: a card that waited for it goes (a twin switch, a sign-in, a renewal after a 401).
-      if (live()) void queueActivities(state, rows, owner);
+      // The session is this baby's now: a card that waited for it goes (a twin switch, a sign-in, a renewal after a 401),
+      // drawn from the latest rows (a Start or Done may have come while the token was out), and sent afresh: a card a
+      // 401 ended natively comes back even though its list hasn't changed (#954).
+      activitiesSent = "";
+      if (live()) {
+        const now = latest?.owner === owner ? latest : { state, rows, owner };
+        void queueActivities(now.state, now.rows, owner);
+      }
       // Just written: the same content isn't published again inside republishAfter.
       published = { content: contentKey, at: now.getTime() };
       await writeSaved({ token: { ...binding, credential_id: issued.credential_id, expires_at: issued.expires_at } });
@@ -415,39 +471,52 @@ export function createCareWidget(env: CareWidgetEnvironment) {
   }
 
   /**
-   * Sign-out and erase share this: the snapshot, taps and token go at once, then the revocation. A token request still
-   * out is waited for (up to `issueWait`) so the API never issues one after it heard the revocation; one that takes
-   * longer is revoked again once it answers.
+   * Sign-out and erase share this: the snapshot, taps and token go at once, then the revocation of each token, with
+   * itself (#936). A token request still out is waited for (up to `issueWait`) and its token revoked too; one that takes
+   * longer is revoked once it answers.
    */
   async function wipe() {
     // Sign-out and erase end the activities natively; the next list is sent afresh.
     activitiesSent = "";
+    latest = null;
     const pending = issuing, written = configured;
-    let saved: Saved = {}, failure: unknown;
+    let saved: Saved = {}, failure: unknown, held: string | null = null;
     try { saved = await readSaved(); } catch { /* Revoke anyway below: a token may exist. */ }
-    const had = !!saved.token || !!native.careSessionState()?.has_token || !!pending;
+    const had = !!saved.token || !!native.careSessionState()?.has_token;
     // The server revocation runs even if local cleanup fails part-way; the local failure is still reported after it.
-    try { native.clearCareSession(); } catch (error) { failure = error; }
+    try { held = native.clearCareSession(); } catch (error) { failure = error; }
     published = { content: "", at: 0 };
     try { await env.secret.deleteItemAsync(key); } catch (error) { failure ??= error; }
-    if (had) {
-      let late = false;
-      if (pending) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        late = await Promise.race([pending.then(() => false, () => false), new Promise<boolean>((done) => { timer = setTimeout(() => done(true), issueWait); })])
-          .finally(() => clearTimeout(timer));
-      }
-      const phone = await installation(), revoke = () => env.revoke(phone).catch(() => undefined);
-      await revoke();
-      // The API revokes by installation only, so a late DELETE landing after a newer token's POST would revoke that one.
-      // It goes into the publish chain, so the next token request waits for it; and it's skipped if a newer token was
-      // written or asked for meanwhile (that renewal rotated the old secret already).
-      if (late) chain = chain.catch(() => undefined).then(async () => {
-        await pending!.then(() => undefined, () => undefined);
-        // Checked when its turn comes, after every publish queued before it.
-        if (configured === written && !issuing) await revoke();
-      });
+    // A token request still out is waited for (up to `issueWait`): nothing was written for it, so its token is revoked
+    // too, and on an API before #936 the installation-wide revocation comes after the API issued it. One that fails
+    // issued nothing.
+    const tokens = held ? [held] : [];
+    let answered: Promise<string | null> | null = null;
+    if (pending) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      answered = pending.then((issued) => issued.token, () => null);
+      const token = await Promise.race([answered, new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), issueWait); })])
+        .finally(() => clearTimeout(timer));
+      if (token && token !== held) tokens.push(token);
+      if (token !== undefined) answered = null;
     }
+    // #936: each token is revoked with itself, so a revocation that lands late can't touch the one the next sign-in gets.
+    // On an API before #936 it's by installation instead, once.
+    let byInstallation = false;
+    for (const token of tokens) if (!byInstallation && !await revokeToken(token)) byInstallation = true;
+    // Slower: revoked when it answers, in the publish chain, so on an API before #936 the next token request waits for
+    // the installation-wide DELETE, which is skipped if a newer token was written or asked for meanwhile (that renewal
+    // rotated the old secret already). A token's own revocation can't touch another token, so it's never skipped.
+    const late = answered;
+    if (late) chain = chain.catch(() => undefined).then(async () => {
+      const token = await late;
+      if (!token || await revokeCareToken(env.apiBase, token, env.transport) !== "unsupported") return;
+      // Checked when its turn comes, after every publish queued before it.
+      if (configured === written && !issuing) await env.revoke(await installation()).catch(() => undefined);
+    });
+    // A token this phone had but couldn't hand over (the clear failed, or the extension had lost it): by installation, as
+    // before #936.
+    if (had && !held && !byInstallation) await env.revoke(await installation()).catch(() => undefined);
     if (failure) throw failure;
   }
 
@@ -476,7 +545,10 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         .finally(() => clearTimeout(timer));
     },
     /** After every change to her rows: see `queueActivities`. */
-    activities: (state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) => queueActivities(state, rows, owner),
+    activities: (state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) => {
+      if (native.nativeCareAvailable && !retired && owner) latest = { state, rows, owner };
+      return queueActivities(state, rows, owner);
+    },
     /**
      * A Stop from the widget or Lock Screen for this feed, queued or just sent: the app's Done and Switch check it. Null
      * when the queue couldn't be read; false without the module or once signed out.

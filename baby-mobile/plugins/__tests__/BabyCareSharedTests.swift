@@ -392,7 +392,7 @@ struct BabyCareSharedTests {
       let client = BabyCareSyncClient(store: store, transport: fakeServer(root))
       await client.setHooks(afterClaim: { _ in
         let other = BabyCareStore(directory: root, tokens: FileTokens(root))
-        try? other.clearSession()
+        _ = try? other.clearSession()
         try? other.configure(token: "hfbc_v1.bee.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: "bee", installation: installation)
       }, afterSend: nil)
       _ = await client.flushPending()
@@ -640,7 +640,11 @@ struct BabyCareSharedTests {
       if case .idle = try store.claimNext(claim: "bee", now: .now(), owner: "bee") { count += 1 } else { try check(false, "Bee claims nothing") }
       try check(try store.evictForeign(owner: owner) == false && store.pending().count == 2 && store.state().session != nil && store.tokens.read() != nil,
                 "Leon signing back in keeps everything")
-      try check(try store.evictForeign(owner: "bee") == true, "Leon's state is foreign to Bee")
+      let kept = try store.evict(owner: owner)
+      try check(!kept.evicted && kept.token == nil && kept.failure == nil, "nor does the app get Leon's token back to revoke")
+      // #936: the token taken comes back, so the app revokes it with itself (Bee can't revoke Leon's by installation).
+      let evicted = try store.evict(owner: "bee")
+      try check(evicted.evicted && evicted.token == "hfbc_v1.one.secret", "Leon's state is foreign to Bee, and his token comes back")
       try check(try store.pending().isEmpty && store.state() == BabyCareState() && store.tokens.read() == nil, "session, snapshot, token and taps gone")
       try check(try store.evictForeign(owner: "bee") == false, "nothing left to evict")
       // The extension (no owner) still sends for whichever session is configured.
@@ -652,7 +656,52 @@ struct BabyCareSharedTests {
       let (_, store3) = try fixture("foreign-taps")
       try store3.enqueue(kind: .log, recordId: nil, body: diaperBody("orphan"))
       try store3.purge(spaceId: "space-a", keepGeneration: 2, owner: owner)
-      try check(try store3.state().queueIdentity?.owner == owner && store3.evictForeign(owner: "bee") && store3.pending().isEmpty, "a foreign queue identity goes too")
+      try check(try store3.state().queueIdentity?.owner == owner, "Leon's queue identity kept")
+      let orphaned = try store3.evict(owner: "bee")
+      try check(orphaned.evicted && orphaned.token == nil && orphaned.failure == nil && (try store3.pending()).isEmpty,
+                "a foreign queue identity goes too, with no token left to revoke")
+    }
+
+    do {
+      // #954 review: evicting another account runs every step, as sign-out does, and hands back a token it deleted.
+      final class StuckTokens: BabyCareTokenStore {
+        var token: String? = "hfbc_v1.one.secret"
+        func read() -> String? { token }
+        func write(_ token: String) throws { self.token = token }
+        func delete() throws { throw BabyCareError.keychainGroupUnavailable }
+      }
+      // The Keychain delete fails: Leon's snapshot and taps still go, the token isn't handed back (it's still here, and
+      // the next adopt tries again), and the failure is reported.
+      let (stuckRoot, _) = try fixture("evict-keychain-fails", configured: false)
+      let stuckTokens = StuckTokens(), stuck = BabyCareStore(directory: stuckRoot, tokens: stuckTokens)
+      try stuck.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      try stuck.enqueue(kind: .log, recordId: nil, body: diaperBody("leon-stuck"))
+      let failed = try stuck.evict(owner: "bee")
+      try check(failed.evicted && failed.token == nil && failed.failure != nil, "evicted, no token back, failure reported")
+      try check(try stuck.state() == BabyCareState() && stuck.pending().isEmpty, "Leon's snapshot and taps gone anyway")
+      do { _ = try stuck.evictForeign(owner: "bee"); try check(false, "evictForeign throws the failure") } catch { count += 1 }
+      // The queue write fails after the token went: the token still comes back, so the app revokes it.
+      final class FailingQueue: BabyCareFileProtector {
+        var fail = false
+        func protect(_ url: URL) throws {
+          if fail && url.lastPathComponent.contains(BabyCareShared.pendingFile) { throw POSIXError(.ENOSPC) }
+          try BabyCareStandardProtector().protect(url)
+        }
+      }
+      let (queueRoot, _) = try fixture("evict-queue-fails", configured: false)
+      let disk = FailingQueue(), queueStore = BabyCareStore(directory: queueRoot, tokens: FileTokens(queueRoot), protector: disk)
+      try queueStore.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: owner, installation: installation)
+      try queueStore.enqueue(kind: .log, recordId: nil, body: diaperBody("leon-queued"))
+      try queueStore.enqueue(kind: .log, recordId: nil, body: diaperBody("bee-queued"))
+      // One of them is Bee's (a sign-in as Bee that queued a tap), so the queue is written without Leon's, not removed.
+      let queueURL = queueRoot.appendingPathComponent(BabyCareShared.pendingFile)
+      let queueText = try String(contentsOf: queueURL, encoding: .utf8)
+      guard let mine = queueText.range(of: #""owner":"leon""#, options: .backwards) else { return try check(false, "queue owner") }
+      try queueText.replacingCharacters(in: mine, with: #""owner":"bee""#).write(to: queueURL, atomically: true, encoding: .utf8)
+      disk.fail = true
+      let partial = try queueStore.evict(owner: "bee")
+      try check(partial.evicted && partial.token == "hfbc_v1.one.secret" && partial.failure != nil, "the deleted token comes back with the failure")
+      try check(queueStore.tokens.read() == nil && (try queueStore.state()) == BabyCareState(), "Leon's token and snapshot gone")
     }
 
     do {
@@ -684,7 +733,8 @@ struct BabyCareSharedTests {
       // Sign-out clears the token, the snapshot and the queue, and a tap after it is refused rather than kept.
       let (root, store) = try fixture("sign-out")
       try store.enqueue(kind: .log, recordId: nil, body: diaperBody())
-      try store.clearSession()
+      // #936: the token it took comes back, so the app revokes that exact one; a second clear has none.
+      try check(try store.clearSession() == "hfbc_v1.one.secret" && store.clearSession() == nil, "the cleared token comes back once")
       try check(store.tokens.read() == nil && (try store.pending()).isEmpty && (try store.state()) == BabyCareState(), "all three gone")
       for file in [BabyCareShared.stateFile, BabyCareShared.pendingFile] {
         try check(!FileManager.default.fileExists(atPath: root.appendingPathComponent(file).path), "\(file) removed")

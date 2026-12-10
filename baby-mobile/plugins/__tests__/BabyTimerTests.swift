@@ -50,6 +50,11 @@ final class FakeAPI: @unchecked Sendable {
 }
 
 /// A clock a test moves by hand, for the hold and the sender's claim lease.
+extension BabyCareInstant {
+  /// A moment known only by the wall clock (another boot): holds go by their wall-clock rule.
+  static func wall(_ date: Date) -> BabyCareInstant { BabyCareInstant(date: date, boot: "wall-clock-only", uptime: 0) }
+}
+
 final class TestClock: @unchecked Sendable {
   var date: Date
   init(_ date: Date) { self.date = date }
@@ -70,7 +75,9 @@ struct BabyTimerTests {
     func store(_ name: String, _ data: Data = snapshot()) throws -> BabyCareStore {
       let root = folder.appendingPathComponent(name)
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-      let store = BabyCareStore(directory: root, tokens: Tokens())
+      // These cases set the date by hand, so their holds go by the wall clock: made in a boot no sender is in. The
+      // phone's own clock has its own case (#954).
+      let store = BabyCareStore(directory: root, tokens: Tokens(), clock: { BabyCareInstant(date: Date(), boot: "another-boot", uptime: 0) })
       try store.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: data, owner: "leon", installation: "install-1")
       return store
     }
@@ -348,23 +355,234 @@ struct BabyTimerTests {
     }
 
     do {
+      // #954: the hold is on the phone's own clock, so setting the time while it runs neither ends it early nor stretches it.
+      let wallClock = TestClock(at("2026-12-07T03:00:00Z")), phone = TestClock(at("2026-12-07T03:00:00Z"))
+      let root = folder.appendingPathComponent("hold-uptime")
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      let care = BabyCareStore(directory: root, tokens: Tokens(), clock: { phone.instant })
+      try care.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshot(), owner: "leon", installation: "install-1")
+      guard let stop = try care.enqueueFeedAction(recordId: "r1", action: "finish", now: wallClock.date) else { return try check(false, "stop") }
+      try check(stop.holdBoot == "test-boot" && stop.holdUptime == phone.instant.uptime + 10, "the hold's end on the phone's clock")
+      // 3 seconds on, the time is set an hour forward: by the wall clock the hold is over, but it has 7 seconds left.
+      let forward = BabyCareInstant(date: at("2026-12-07T04:00:03Z"), boot: "test-boot", uptime: phone.instant.uptime + 3)
+      try check(stop.heldForUndo(at: forward) && !stop.heldForUndo(at: forward.date), "held by uptime, though the wall clock says it's over")
+      let api = FakeAPI(), sender = BabyCareSyncClient(store: care, transport: api.transport, now: { forward })
+      api.log = ["start r1"]
+      let whileHeld = await sender.flushPending(owner: "leon")
+      try check(whileHeld.sent == 0 && api.log == ["start r1"], "not sent while held")
+      try check(try care.undoFeedTap(id: stop.id, now: forward)?.map(\.id) == [stop.id], "and its Undo still works")
+      // Set back 5 seconds instead: by the wall clock it has 15 seconds left; by uptime it's over at 10.
+      guard let again = try care.enqueueFeedAction(recordId: "r1", action: "finish", now: wallClock.date) else { return try check(false, "again") }
+      let after = BabyCareInstant(date: at("2026-12-07T03:00:05Z").addingTimeInterval(0.5), boot: "test-boot", uptime: phone.instant.uptime + 10.5)
+      try check(!again.heldForUndo(at: after) && (try care.undoFeedTap(id: again.id, now: after)) == nil, "over by uptime")
+      let released = BabyCareSyncClient(store: care, transport: api.transport, now: { after })
+      let sent = await released.flushPending(owner: "leon")
+      try check(sent.sent == 1, "and sent")
+      // After a restart (another boot) the wall clock decides, still never more than 10 seconds off.
+      try check(again.heldForUndo(at: BabyCareInstant(date: wallClock.date.addingTimeInterval(5), boot: "next-boot", uptime: 1)), "another boot: the wall clock")
+    }
+
+    do {
+      // #954 review: the Live Activity's settle and the widget's timeline wait on a hold by the phone's own clock too.
+      let wallClock = at("2026-12-06T03:13:00Z"), phone = TestClock(at("2026-12-07T03:00:00Z"))
+      let root = folder.appendingPathComponent("hold-uptime-readers")
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      let care = BabyCareStore(directory: root, tokens: Tokens(), clock: { phone.instant })
+      try care.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshot(), owner: "leon", installation: "install-1")
+      guard let stop = try care.enqueueFeedAction(recordId: "r1", action: "finish", now: wallClock) else { return try check(false, "stop") }
+      let running = BabyTimerRequests.startContent(side: "left", at: wallClock.addingTimeInterval(-600))
+      let card = running.ended(at: wallClock).undoable(stop.id, action: "finish", until: wallClock.addingTimeInterval(10), before: running)
+      let at = { (seconds: Double, date: Date) in BabyCareInstant(date: date, boot: "test-boot", uptime: phone.instant.uptime + seconds) }
+      // The clock set back 30 seconds, 10.5 seconds after the Stop: the hold is over (its card's own time says it isn't).
+      let back = at(10.5, wallClock.addingTimeInterval(-30))
+      try check(card.undoOpen(at: back.date) && card.undoHeld(in: try care.pending(), at: back) == false, "settle: the Undo is over by the phone's clock")
+      try check(BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: back), "and the widget fetches, sending the Stop")
+      // Sent: its tap is gone from the queue, so the Undo is over whatever the card's time says.
+      try check(card.undoHeld(in: [], at: at(3, wallClock.addingTimeInterval(3))) == false, "settle: a sent tap holds no Undo")
+      try check(card.undoHeld(in: nil, at: back) == nil, "an unreadable queue decides nothing")
+      // The clock set forward an hour, 1 second after the Stop: still held for 9 seconds.
+      let forward = at(1, wallClock.addingTimeInterval(3600))
+      try check(card.undoHeld(in: try care.pending(), at: forward) == true, "settle: still held by the phone's clock")
+      // (20 seconds forward, so the snapshot itself isn't old enough to fetch.)
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: at(1, wallClock.addingTimeInterval(20))),
+                "no wasted fetch while held")
+      try check(BabyCareTimeline.reloadDate(from: forward, state: try care.state(), pending: try care.pending()) == forward.date.addingTimeInterval(10),
+                "the next timeline 10 seconds on, not 15 minutes")
+    }
+
+    do {
+      // #954: the API took the Stop and the write that remembers it fails (a full disk): the Stop stays queued, to be
+      // sent again (the API takes it as the same one), rather than gone with the app's older rows redrawing the card.
+      final class FullDisk: BabyCareFileProtector {
+        var full = false
+        func protect(_ url: URL) throws {
+          if full && url.lastPathComponent.contains(BabyCareShared.stateFile) { throw POSIXError(.ENOSPC) }
+          try BabyCareStandardProtector().protect(url)
+        }
+      }
+      let root = folder.appendingPathComponent("acknowledge")
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      let disk = FullDisk(), care = BabyCareStore(directory: root, tokens: Tokens(), protector: disk)
+      try care.configure(token: "hfbc_v1.one.secret", apiBaseURL: "https://api.example.test", snapshot: snapshot(), owner: "leon", installation: "install-1")
+      // Inside the snapshot's day, so the diaper counts.
+      let now = at("2026-12-06T03:13:00Z")
+      guard let stop = try care.enqueueFeedAction(recordId: "r1", action: "finish", now: now) else { return try check(false, "stop") }
+      try care.enqueueDiaper(type: "wet", now: now)
+      disk.full = true
+      for tap in try care.pending() {
+        do { try care.complete(tap.id, now: now.addingTimeInterval(20)); try check(false, "the write fails") } catch { count += 1 }
+      }
+      try check(try care.pending().count == 2 && care.pending().first?.id == stop.id, "both stay queued")
+      disk.full = false
+      // Sent again, and completed twice (a lapsed claim): remembered once, counted once.
+      for tap in try care.pending() { try care.complete(tap.id, now: now.addingTimeInterval(21.25)); try care.complete(tap.id, now: now.addingTimeInterval(21.25)) }
+      try check(try care.pending().isEmpty && care.state().sentFeedTaps?.map(\.recordId) == ["r1"], "the Stop remembered once")
+      try check(try care.state().sentFeedTaps?.first?.sentAt == "2026-12-06T03:13:21.250Z", "when, to the millisecond, as a snapshot's as of")
+      try check(try care.state().snapshot?.today.wet == 1, "the diaper counted once")
+    }
+
+    do {
+      // #954: Switch, then Stop, then the Switch undone from the widget while the card offers the Stop's Undo, then the
+      // Stop undone: the card is the feed as the taps left make it, on the side from before the Switch.
+      let care = try store("undo-rebuild", snapshot(running: #"{"record_id":"r1","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#))
+      let start = BabyTimerRequests.startContent(side: "left", at: at("2026-12-06T03:00:00Z"))
+      let switchAt = at("2026-12-06T03:06:00Z"), stopAt = at("2026-12-06T03:10:00Z"), until = { (date: Date) in date.addingTimeInterval(10) }
+      guard let switchTap = try care.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", now: switchAt) else { return try check(false, "switch") }
+      let switched = start.switched(at: switchAt).undoable(switchTap.id, action: "switch", until: until(switchAt), before: start)
+      guard let stopTap = try care.enqueueFeedAction(recordId: "r1", action: "finish", now: stopAt) else { return try check(false, "stop") }
+      let stopped = switched.ended(at: stopAt).undoable(stopTap.id, action: "finish", until: until(stopAt), before: switched)
+      try check(stopped.side == "right" && stopped.seconds(at: stopAt) == (360, 240), "stopped on the right: 6 min left, 4 right")
+      // The Switch undone (the Stop's Undo is what the card offers).
+      let queued = try care.pending()
+      // Inside each tap's own 10-second hold (the store refuses an Undo after it).
+      try check(try care.undoFeedTap(id: switchTap.id, now: .wall(switchAt.addingTimeInterval(5)))?.first?.id == switchTap.id, "the Switch taken back")
+      let unswitched = stopped.undoing(switchTap.id, applied: queued)
+      try check(unswitched.side == "left" && unswitched.endedAt == stopAt && unswitched.seconds(at: stopAt) == (600, 0),
+                "still stopped, all 10 minutes on the left")
+      try check(unswitched.undo?.tapId == stopTap.id && unswitched.undo?.side == "left", "still offering the Stop's Undo, which now puts back the left side")
+      // Then the Stop undone: running again on the left, 10 minutes in.
+      let left = try care.pending()
+      try check(try care.undoFeedTap(id: stopTap.id, now: .wall(stopAt.addingTimeInterval(2)))?.first?.id == stopTap.id, "the Stop taken back")
+      let running = unswitched.undoing(stopTap.id, applied: left)
+      try check(running.side == "left" && running.endedAt == nil && running.undo == nil, "running on the left, not the right")
+      try check(running.seconds(at: at("2026-12-06T03:12:00Z")) == (720, 0), "12 minutes on the left two minutes later")
+      // The newest tap undone on its own comes out as its Undo would put it back.
+      try check(stopped.undoing(stopTap.id, applied: queued).seconds(at: at("2026-12-06T03:12:00Z")) == stopped.restored().seconds(at: at("2026-12-06T03:12:00Z"))
+                && stopped.undoing(stopTap.id, applied: queued).side == "right", "the Stop alone: as its Undo")
+      try check(stopped.undoing("gone", applied: queued) == stopped, "a tap the card never showed changes nothing")
+    }
+
+    do {
+      // #954 review: the card is put back from the sides the taps were made on, never from the snapshot, which can be
+      // older than a Switch (sent without a fetch after it, or made in the app). The snapshot here still says "left".
+      let running = #"{"record_id":"r1","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#
+      let startAt = at("2026-12-06T03:00:00Z"), oneAt = at("2026-12-06T03:06:00Z"), twoAt = at("2026-12-06T03:08:00Z")
+      let later = at("2026-12-06T03:09:00Z"), start = BabyTimerRequests.startContent(side: "left", at: startAt)
+      func hold(_ date: Date) -> BabyCareInstant { .wall(date.addingTimeInterval(5)) }
+
+      // Switch #1 to the right, Switch #2 back to the left 2 minutes later (#1 still queued), then #1 undone, then #2.
+      let care = try store("undo-sides", snapshot(running: running))
+      guard let one = try care.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", sideBefore: "left", now: oneAt),
+        let two = try care.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", sideBefore: "right", now: twoAt) else { return try check(false, "switches") }
+      let afterOne = start.switched(at: oneAt).undoable(one.id, action: "switch", until: oneAt.addingTimeInterval(10), before: start)
+      let card = afterOne.switched(at: twoAt).undoable(two.id, action: "switch", until: twoAt.addingTimeInterval(10), before: afterOne)
+      try check(card.side == "left" && card.seconds(at: later) == (420, 120), "the card before: left, 7 min left, 2 right")
+      let queued = try care.pending()
+      try check(try care.undoFeedTap(id: one.id, now: hold(oneAt))?.first?.id == one.id, "#1 taken back")
+      try check(try care.pending().first?.sideBefore == "left", "#2 now follows what came before #1: tapped from the left")
+      let unswitched = card.undoing(one.id, applied: queued)
+      try check(unswitched.side == "left" && unswitched.seconds(at: later) == (540, 0), "#1 undone: left, all 9 minutes, as the API has it")
+      try check(unswitched.undo?.tapId == two.id && unswitched.undo?.side == "left", "still offering #2's Undo, from the left")
+      let left = try care.pending()
+      try check(try care.undoFeedTap(id: two.id, now: hold(twoAt))?.first?.id == two.id, "#2 taken back")
+      let neither = unswitched.undoing(two.id, applied: left)
+      try check(neither.side == "left" && neither.undo == nil && neither.seconds(at: later) == (540, 0), "#2 undone too: still left, 9 minutes")
+      // Then a Stop on top (its Undo is what the card offers) and #2 undone under it: #2 now changes nothing (she was on
+      // the left once #1 went), so she stopped on the left, all 9 minutes there. Only #2's recorded side says so: the
+      // card's Undo is the Stop's, and #2 itself points to the left.
+      let withStop = try store("undo-sides-stop", snapshot(running: running))
+      guard let sOne = try withStop.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", sideBefore: "left", now: oneAt),
+        let sTwo = try withStop.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", sideBefore: "right", now: twoAt),
+        let sStop = try withStop.enqueueFeedAction(recordId: "r1", action: "finish", sideBefore: "left", now: later) else { return try check(false, "with stop") }
+      let sStopped = card.ended(at: later).undoable(sStop.id, action: "finish", until: later.addingTimeInterval(10), before: card)
+      let sQueued = try withStop.pending()
+      _ = try withStop.undoFeedTap(id: sOne.id, now: hold(oneAt))
+      let sFirst = sStopped.undoing(sOne.id, applied: sQueued)
+      let sLeft = try withStop.pending()
+      _ = try withStop.undoFeedTap(id: sTwo.id, now: hold(twoAt))
+      let sBoth = sFirst.undoing(sTwo.id, applied: sLeft)
+      try check(sBoth.side == "left" && sBoth.endedAt == later && sBoth.seconds(at: later) == (540, 0) && sBoth.undo?.tapId == sStop.id,
+                "#2 undone under the Stop: stopped on the left, 9 minutes, the Stop's Undo still offered")
+      // #2 undone first instead: back on the right, where #1 put her.
+      let afterTwo = card.undoing(two.id, applied: queued)
+      try check(afterTwo.side == "right" && afterTwo.seconds(at: later) == (360, 180), "#2 alone undone: right since #1")
+
+      // The same Switches from an older build, with no sides recorded: #1 undone goes by the first Switch, and #2 then by
+      // the Undo the card holds for it, not the first Switch again.
+      let older = try store("undo-sides-older", snapshot(running: running))
+      guard let oldOne = try older.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", now: oneAt),
+        let oldTwo = try older.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", now: twoAt) else { return try check(false, "old switches") }
+      let oldAfterOne = start.switched(at: oneAt).undoable(oldOne.id, action: "switch", until: oneAt.addingTimeInterval(10), before: start)
+      let oldCard = oldAfterOne.switched(at: twoAt).undoable(oldTwo.id, action: "switch", until: twoAt.addingTimeInterval(10), before: oldAfterOne)
+      let oldQueued = try older.pending()
+      _ = try older.undoFeedTap(id: oldOne.id, now: hold(oneAt))
+      let oldUnswitched = oldCard.undoing(oldOne.id, applied: oldQueued)
+      let oldLeft = try older.pending()
+      let oldNeither = oldUnswitched.undoing(oldTwo.id, applied: oldLeft)
+      try check(oldUnswitched.side == "left" && oldNeither.side == "left" && oldNeither.seconds(at: later) == (540, 0),
+                "no sides recorded: left after each Undo, not flipped to the right")
+
+      // She switched to the right in the app at 3:04; the snapshot still says left. The card, from her rows, is right.
+      let inApp = BabyTimerAttributes.ContentState(side: "right", startedAt: startAt, sideStartedAt: at("2026-12-06T03:04:00Z"), leftSeconds: 240,
+                                                   rightSeconds: 0, staleAt: startAt.addingTimeInterval(3600), childLabel: "", endedAt: nil, note: nil)
+      // Stop, then Undo: running on the right again.
+      let stale = try store("undo-sides-stale-stop", snapshot(running: running))
+      guard let stop = try stale.enqueueFeedAction(recordId: "r1", action: "finish", sideBefore: inApp.side, now: oneAt) else { return try check(false, "stop") }
+      let stopped = inApp.ended(at: oneAt).undoable(stop.id, action: "finish", until: oneAt.addingTimeInterval(10), before: inApp)
+      let stopQueued = try stale.pending()
+      _ = try stale.undoFeedTap(id: stop.id, now: hold(oneAt))
+      let resumed = stopped.undoing(stop.id, applied: stopQueued)
+      try check(resumed.side == "right" && resumed.endedAt == nil && resumed.seconds(at: later) == (240, 300), "Stop undone: right, as the card was")
+      try check(resumed.sideStartedAt == inApp.sideStartedAt && resumed.leftSeconds == 240, "exactly as before the Stop, from the card's own Undo")
+      // Switch to the left, then Undo: back on the right.
+      let staleSwitch = try store("undo-sides-stale-switch", snapshot(running: running))
+      guard let toLeft = try staleSwitch.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", sideBefore: inApp.side, now: oneAt) else {
+        return try check(false, "switch")
+      }
+      let switchedLeft = inApp.switched(at: oneAt).undoable(toLeft.id, action: "switch", until: oneAt.addingTimeInterval(10), before: inApp)
+      let switchQueued = try staleSwitch.pending()
+      _ = try staleSwitch.undoFeedTap(id: toLeft.id, now: hold(oneAt))
+      let back = switchedLeft.undoing(toLeft.id, applied: switchQueued)
+      try check(back.side == "right" && back.seconds(at: later) == (240, 300), "Switch undone: right again, not left")
+      // And with a newer tap queued after it (so the card's Undo isn't for it): still from the side it was tapped on.
+      guard let thenStop = try staleSwitch.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", sideBefore: inApp.side, now: oneAt),
+        let stopAfter = try staleSwitch.enqueueFeedAction(recordId: "r1", action: "finish", sideBefore: "left", now: twoAt) else { return try check(false, "pair") }
+      let leftCard = inApp.switched(at: oneAt).undoable(thenStop.id, action: "switch", until: oneAt.addingTimeInterval(10), before: inApp)
+      let endedCard = leftCard.ended(at: twoAt).undoable(stopAfter.id, action: "finish", until: twoAt.addingTimeInterval(10), before: leftCard)
+      let pairQueued = try staleSwitch.pending()
+      let unswitchedStop = endedCard.undoing(thenStop.id, applied: pairQueued)
+      try check(unswitchedStop.side == "right" && unswitchedStop.endedAt == twoAt && unswitchedStop.seconds(at: twoAt) == (240, 240),
+                "the Switch under a Stop undone: stopped on the right")
+    }
+
+    do {
       // Undo: a held tap is taken out, so the API never hears of it.
       let clock = TestClock(at("2026-12-07T05:00:00Z"))
       let care = try store("undo", snapshot(running: #"{"record_id":"r1","kind":"feeding","started_at":"2026-12-07T04:50:00Z","current_side":"left","mine":true}"#))
       guard let stop = try care.enqueueFeedAction(recordId: "r1", action: "finish", now: clock.date) else { return try check(false, "stop") }
-      try check(try care.undoFeedTap(id: stop.id, now: clock.date.addingTimeInterval(9.9))?.map(\.id) == [stop.id], "Undo takes the Stop back")
+      try check(try care.undoFeedTap(id: stop.id, now: .wall(clock.date.addingTimeInterval(9.9)))?.map(\.id) == [stop.id], "Undo takes the Stop back")
       try check(try care.pending().isEmpty, "nothing left to send")
-      try check(try care.undoFeedTap(id: stop.id, now: clock.date) == nil, "a second Undo is nothing")
+      try check(try care.undoFeedTap(id: stop.id, now: .wall(clock.date)) == nil, "a second Undo is nothing")
       // Stopped again after the Undo: a new Stop, not a double tap of the old one.
       guard let again = try care.enqueueFeedAction(recordId: "r1", action: "finish", now: clock.date.addingTimeInterval(11)) else { return try check(false, "again") }
-      try check(try care.undoFeedTap(id: again.id, now: clock.date.addingTimeInterval(21)) == nil, "too late once the hold is over")
+      try check(try care.undoFeedTap(id: again.id, now: .wall(clock.date.addingTimeInterval(21))) == nil, "too late once the hold is over")
       try check(try care.pending().count == 1, "and the Stop stays")
       // Undo of a Start takes the Switch and Stop tapped after it too, and the API hears nothing.
       let fresh = try store("undo-start")
       guard let started = try fresh.enqueueFeedStart(now: clock.date) else { return try check(false, "started") }
       try fresh.enqueueFeedAction(recordId: started.recordId, action: "switch", side: "left", now: clock.date.addingTimeInterval(2))
       try fresh.enqueueDiaper(type: "wet", now: clock.date.addingTimeInterval(3))
-      try check(try fresh.undoFeedTap(id: started.tap.id, now: clock.date.addingTimeInterval(4))?.count == 2, "the start and its switch")
+      try check(try fresh.undoFeedTap(id: started.tap.id, now: .wall(clock.date.addingTimeInterval(4)))?.count == 2, "the start and its switch")
       try check(try fresh.pending().compactMap(\.diaper).count == 1 && fresh.pending().count == 1, "the diaper stays")
       // One a sender has touched can't be called back: accepted by the API, or in flight with a sender right now.
       let touched = try store("undo-touched")
@@ -373,24 +591,24 @@ struct BabyTimerTests {
       api.log = ["start r1"]
       let accepted = await BabyCareSyncClient(store: touched, transport: api.transport, now: { late.instant }).flushPending(owner: "leon")
       try check(accepted.sent == 1 && accepted.dropped == 0, "the API accepted it")
-      try check((try touched.undoFeedTap(id: held.id, now: clock.date.addingTimeInterval(5))) == nil, "accepted: no Undo")
+      try check((try touched.undoFeedTap(id: held.id, now: .wall(clock.date.addingTimeInterval(5)))) == nil, "accepted: no Undo")
       let flying = try store("undo-in-flight")
       guard let inFlight = try flying.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", now: clock.date) else { return try check(false, "in flight") }
       guard case .tap = try flying.claimNext(claim: "sender", now: late.instant, owner: "leon") else { return try check(false, "claimed") }
-      try check((try flying.undoFeedTap(id: inFlight.id, now: clock.date.addingTimeInterval(5))) == nil && flying.pending().count == 1,
+      try check((try flying.undoFeedTap(id: inFlight.id, now: .wall(clock.date.addingTimeInterval(5)))) == nil && flying.pending().count == 1,
                 "claimed by a sender (clock moved back inside the hold): no Undo, the tap stays")
       // Tried once and not sent (offline): with the phone's clock moved back inside the hold, it still can't be undone,
       // because the API may have it.
       let tried = try store("undo-tried")
       guard let offline = try tried.enqueueFeedAction(recordId: "r1", action: "finish", now: clock.date) else { return try check(false, "offline") }
       _ = await BabyCareSyncClient(store: tried, transport: { _ in throw URLError(.timedOut) }, now: { late.instant }).flushPending(owner: "leon")
-      try check(try tried.pending().first?.attempts == 1 && (try tried.undoFeedTap(id: offline.id, now: clock.date.addingTimeInterval(5))) == nil,
+      try check(try tried.pending().first?.attempts == 1 && (try tried.undoFeedTap(id: offline.id, now: .wall(clock.date.addingTimeInterval(5)))) == nil,
                 "a tap a sender tried has no Undo")
       // Undo is this session's: another account's tap isn't touched.
       let other = try store("undo-other")
       guard let mine = try other.enqueueFeedAction(recordId: "r1", action: "finish", now: clock.date) else { return try check(false, "mine") }
       try other.configure(token: "hfbc_v1.two.secret", apiBaseURL: "https://api.example.test", snapshot: snapshot(), owner: "bee", installation: "install-1")
-      try check(try other.undoFeedTap(id: mine.id, now: clock.date) == nil, "not another account's")
+      try check(try other.undoFeedTap(id: mine.id, now: .wall(clock.date)) == nil, "not another account's")
     }
 
     do {
@@ -416,7 +634,7 @@ struct BabyTimerTests {
       }
       try check(both.undo != nil && both.feedUndo == nil, "one Undo, the newer tap's")
       // Undone: the feed is running again on the widget.
-      _ = try care.undoFeedTap(id: stop.id, now: clock.addingTimeInterval(4))
+      _ = try care.undoFeedTap(id: stop.id, now: .wall(clock.addingTimeInterval(4)))
       guard case .glance(let undone) = BabyCareTimeline.content(at: clock.addingTimeInterval(5), state: try care.state(), pending: try care.pending()) else {
         return try check(false, "glance")
       }
@@ -480,10 +698,28 @@ struct BabyTimerTests {
       try fresh.configure(token: "hfbc_v1.one.secret2", apiBaseURL: "https://api.example.test", snapshot: snapshot(), owner: "leon", installation: "install-1")
       try check(try fresh.state().sentFeedTaps?.map(\.recordId) == [started.recordId], "kept across a renewal")
       try check(try fresh.enqueueFeedStart(now: clock.date.addingTimeInterval(31)) == nil, "and still guards the Start")
-      // A snapshot newer than the Start that doesn't show it running (stopped in the app): a new Start goes.
+      // #954: the app's publish with a fresh "as of" that leaves it out (its record fetch failed after its bootstrap
+      // worked) isn't a sign it stopped: no second feed, and the widget still shows it.
       let newer = String(data: snapshot(), encoding: .utf8)!.replacingOccurrences(of: "2026-12-06T03:12:00Z", with: "2026-12-06T03:25:00Z")
       try fresh.publish(Data(newer.utf8), owner: "leon", installation: "install-1")
-      try check(try fresh.enqueueFeedStart(now: clock.date.addingTimeInterval(60)) != nil, "a Start after a newer snapshot shows it stopped")
+      try check(try fresh.enqueueFeedStart(now: clock.date.addingTimeInterval(60)) == nil, "the app's newer rows without it: still no second Start")
+      guard case .glance(let still) = BabyCareTimeline.content(at: clock.date.addingTimeInterval(61), state: try fresh.state(), pending: []) else { return try check(false, "glance") }
+      try check(still.feedingRecordId == started.recordId, "and the widget still shows it running")
+      // The API's own snapshot, newer than the send, not listing it: stopped elsewhere, so a new Start goes.
+      let fetched = BabyCareSyncClient(store: fresh, transport: { request in
+        (Data(newer.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+      }, now: { clock.instant })
+      let wrote = await fetched.refreshSnapshot()
+      try check(wrote && fresh.state().snapshotFetched == true, "the API's own snapshot")
+      try check(try fresh.enqueueFeedStart(now: clock.date.addingTimeInterval(62)) != nil, "a Start after the API's newer snapshot shows it stopped")
+      // So does the app's snapshot naming it as the last feed (stopped in the app).
+      let named = try store("sent-start-named", snapshot())
+      guard let feed = try named.enqueueFeedStart(now: clock.date.addingTimeInterval(-20)) else { return try check(false, "named started") }
+      _ = await BabyCareSyncClient(store: named, transport: FakeAPI().transport, now: { clock.instant }).flushPending(owner: "leon")
+      try named.publish(Data(newer.replacingOccurrences(of: #""last_feed":null"#,
+        with: #""last_feed":{"record_id":"\#(feed.recordId)","at":"2026-12-06T03:19:40Z","method":"breast","side":"right","duration_minutes":1}"#).utf8),
+        owner: "leon", installation: "install-1")
+      try check(try named.enqueueFeedStart(now: clock.date.addingTimeInterval(60)) != nil, "the app's rows naming it as the last feed: a new Start goes")
       let otherBaby = String(data: snapshot(), encoding: .utf8)!.replacingOccurrences(of: "child-a", with: "child-b")
       try fresh.configure(token: "hfbc_v1.one.secret3", apiBaseURL: "https://api.example.test", snapshot: Data(otherBaby.utf8), owner: "leon", installation: "install-1")
       try check((try fresh.state().sentFeedTaps ?? []).isEmpty, "not carried to another baby")
@@ -493,13 +729,24 @@ struct BabyTimerTests {
       // During the hold the widget has no reason to fetch: the held head sends nothing, so a fetch would only reload.
       let care = try store("needs-fetch")
       let now = at("2026-12-06T03:13:00Z")
-      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: now), "a fresh snapshot and nothing waiting: no fetch")
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: .wall(now)), "a fresh snapshot and nothing waiting: no fetch")
       try care.enqueueFeedAction(recordId: "r1", action: "finish", now: now)
-      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: now.addingTimeInterval(5)), "the head held for Undo: no fetch")
-      try check(BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: now.addingTimeInterval(10)), "once the hold is over, it fetches")
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: .wall(now.addingTimeInterval(5))), "the head held for Undo: no fetch")
+      try check(BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: .wall(now.addingTimeInterval(10))), "once the hold is over, it fetches")
       let diaper = try store("needs-fetch-diaper")
       try diaper.enqueueDiaper(type: "wet", now: now)
-      try check(BabyCareTimeline.needsFetch(try diaper.state(), pending: try diaper.pending(), now: now), "an unheld tap fetches at once")
+      try check(BabyCareTimeline.needsFetch(try diaper.state(), pending: try diaper.pending(), now: .wall(now)), "an unheld tap fetches at once")
+      // #954: the next timeline is asked for a second after the hold ends, so the tap goes then without the app.
+      let reload = BabyCareTimeline.reloadAfter
+      try check(BabyCareTimeline.reloadDate(from: .wall(now.addingTimeInterval(2)), state: try care.state(), pending: try care.pending())
+                == now.addingTimeInterval(11), "a second after the hold")
+      try check(BabyCareTimeline.reloadDate(from: .wall(now.addingTimeInterval(10)), state: try care.state(), pending: try care.pending())
+                == now.addingTimeInterval(10 + reload), "once it's over, the usual wait")
+      try check(BabyCareTimeline.reloadDate(from: .wall(now), state: try diaper.state(), pending: try diaper.pending()) == now.addingTimeInterval(reload),
+                "nothing held: the usual wait")
+      try care.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
+      try check(BabyCareTimeline.reloadDate(from: .wall(now.addingTimeInterval(2)), state: try care.state(), pending: try care.pending())
+                == now.addingTimeInterval(2 + reload), "a refused token can't send it: the usual wait")
     }
 
     do {

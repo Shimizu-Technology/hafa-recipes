@@ -40,6 +40,11 @@ func diaper(_ type: String, at time: String, id: String = UUID().uuidString.lowe
   .object(["id": .string(id), "kind": .string("diaper"), "occurred_at": .string(time), "data": .object(["type": .string(type)])])
 }
 
+extension BabyCareInstant {
+  /// A moment known only by the wall clock (another boot): holds go by their wall-clock rule.
+  static func wall(_ date: Date) -> BabyCareInstant { BabyCareInstant(date: date, boot: "wall-clock-only", uptime: 0) }
+}
+
 @main
 struct BabyCareGlanceTests {
   static func main() async throws {
@@ -438,7 +443,7 @@ struct BabyCareGlanceTests {
       try check(rightAway.dirty == 2, "the count drops at once")
       let queued = try care.pending()
       try check(queued.count == 1 && queued[0].kind == .undo && queued[0].path == "api/v1/baby/care/records/\(sent)/undo", "to the undo route")
-      try check(BabyCareTimeline.needsFetch(try care.state(), pending: queued, now: tapped.addingTimeInterval(25)), "the timeline sends it")
+      try check(BabyCareTimeline.needsFetch(try care.state(), pending: queued, now: .wall(tapped.addingTimeInterval(25))), "the timeline sends it")
       // A snapshot fetched before the API heard the undo still lists the diaper: it isn't counted.
       let stale = String(data: glanceSnapshot(asOf: "2026-12-06T03:20:30Z"), encoding: .utf8)!
         .replacingOccurrences(of: #"{"at":"2026-12-06T02:30:00Z","type":"dirty"}"#,
@@ -695,11 +700,11 @@ struct BabyCareGlanceTests {
     do {
       // The extension fetches only when taps wait or the snapshot is old, so the app's own publish doesn't cost a fetch.
       let care = try store("fetch")
-      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: [], now: at("2026-12-06T03:20:00Z")), "fresh: no fetch")
-      try check(BabyCareTimeline.needsFetch(try care.state(), pending: [], now: at("2026-12-06T03:23:00Z")), "over 10 minutes: fetch")
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: [], now: .wall(at("2026-12-06T03:20:00Z"))), "fresh: no fetch")
+      try check(BabyCareTimeline.needsFetch(try care.state(), pending: [], now: .wall(at("2026-12-06T03:23:00Z"))), "over 10 minutes: fetch")
       try care.enqueue(kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:20:00Z"))
-      try check(BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: at("2026-12-06T03:13:00Z")), "taps waiting: fetch")
-      try check(!BabyCareTimeline.needsFetch(BabyCareState(), pending: [], now: Date()), "no session: no fetch")
+      try check(BabyCareTimeline.needsFetch(try care.state(), pending: try care.pending(), now: .wall(at("2026-12-06T03:13:00Z"))), "taps waiting: fetch")
+      try check(!BabyCareTimeline.needsFetch(BabyCareState(), pending: [], now: .wall(Date())), "no session: no fetch")
       // Only this session's taps for this baby, and only while the token isn't refused.
       let session = try care.state().session!
       var stranger = session.identity
@@ -708,14 +713,14 @@ struct BabyCareGlanceTests {
                                        spaceId: "space-a", childId: "child-a", generation: 1, identity: stranger)
       let otherBaby = BabyCarePendingTap(id: "o", kind: .log, recordId: nil, body: diaper("wet", at: "2026-12-06T03:20:00Z"), createdAt: "", attempts: 0,
                                          spaceId: "space-a", childId: "child-b", generation: 1, identity: session.identity)
-      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: [foreign, otherBaby], now: at("2026-12-06T03:13:00Z")), "foreign or other-baby taps don't fetch")
+      try check(!BabyCareTimeline.needsFetch(try care.state(), pending: [foreign, otherBaby], now: .wall(at("2026-12-06T03:13:00Z"))), "foreign or other-baby taps don't fetch")
       let refused = try store("fetch-refused")
       try refused.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z"))
       try refused.requireReconnect(revoked: false, token: "hfbc_v1.one.secret")
-      try check(!BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: at("2026-12-06T03:21:00Z")), "a refused token's taps don't fetch")
-      try check(BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: at("2026-12-06T03:40:00Z")), "but an old snapshot still refreshes (reads work)")
+      try check(!BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: .wall(at("2026-12-06T03:21:00Z"))), "a refused token's taps don't fetch")
+      try check(BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: .wall(at("2026-12-06T03:40:00Z"))), "but an old snapshot still refreshes (reads work)")
       try refused.requireReconnect(revoked: true, token: "hfbc_v1.one.secret")
-      try check(!BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: at("2026-12-06T05:00:00Z")), "revoked: nothing to fetch with")
+      try check(!BabyCareTimeline.needsFetch(try refused.state(), pending: try refused.pending(), now: .wall(at("2026-12-06T05:00:00Z"))), "revoked: nothing to fetch with")
     }
 
     do {

@@ -39,11 +39,11 @@ const bridge = requireOptionalNativeModule<{
   flushPending(owner: string): Promise<CareFlushResult>;
   reconcileFeedActivities(desired: string): Promise<boolean>;
   feedTaps(): { record_id: string; action: string; queued: boolean }[];
-  evictForeign(owner: string): boolean;
+  evictForeign(owner: string): { evicted: boolean; token?: string; failed?: boolean };
   purgeSpace(spaceId: string, keepGeneration: number | null, owner: string): number;
   dropSession(owner: string): void;
   discardTaps(ids: string[], owner: string): number;
-  clearSession(): void;
+  clearSession(): string | null;
 }>("HafaBabyCare");
 export const nativeCareAvailable = !!bridge;
 /** Whether this phone lets the app show Live Activities. False wherever the module is missing. */
@@ -121,10 +121,13 @@ export async function flushCareTaps(owner: string): Promise<CareFlushResult | nu
 }
 /**
  * Another account's widget session, snapshot, token or taps (a sign-in as someone else without a sign-out) are cleared,
- * so this account never sends or sees them. True if anything was. Throws if the store couldn't be changed.
+ * so this account never sends or sees them. `evicted` if any was here, and the token taken off the phone, if one was,
+ * so the app can revoke it with itself (#936). Every step runs even if one fails: `failed` says one did, and the token
+ * still comes back if it's off the phone. Throws only if the store couldn't be opened at all.
  */
-export function evictForeignCare(owner: string): boolean {
-  return bridge?.evictForeign(owner) ?? false;
+export function evictForeignCare(owner: string): { evicted: boolean; token: string | null; failed: boolean } {
+  const result = bridge?.evictForeign(owner);
+  return { evicted: result?.evicted ?? false, token: result?.token ?? null, failed: result?.failed ?? false };
 }
 /** A space this account lost, or its old generations: their taps, and the token and snapshot if they were for it. */
 export function purgeCareSpace(spaceId: string, keepGeneration: number | undefined, owner: string): number {
@@ -138,7 +141,10 @@ export function dropCareSession(owner: string): void {
 export function discardCareTaps(ids: string[], owner: string): number {
   return bridge?.discardTaps(ids, owner) ?? 0;
 }
-/** Sign-out: the token, the snapshot and every queued tap. */
-export function clearCareSession(): void {
-  bridge?.clearSession();
+/**
+ * Sign-out: the token, the snapshot and every queued tap. Returns the token it took off the phone, so the app can revoke
+ * that exact one (#936), or null when there was none. Throws if the store couldn't be cleared.
+ */
+export function clearCareSession(): string | null {
+  return bridge?.clearSession() ?? null;
 }
