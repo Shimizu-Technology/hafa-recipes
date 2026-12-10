@@ -109,6 +109,85 @@ describe("Search everything (D6)", () => {
     expect(shown()).toEqual(["note"]);
   });
 
+  it("shows what's on the phone after a few seconds when the server hangs, and the server's answer when it comes (QA build 73 P4)", async () => {
+    m.baby.records = [row("note", "journal", "Fever note")];
+    let answer: (p: RecordPage) => void = () => undefined;
+    m.baby.api.search = vi.fn(() => new Promise<RecordPage>((done) => { answer = done; }));
+    await act(async () => { renderer = create(<Search />); });
+    await type("fever");
+    expect(all("Loading")).toHaveLength(1);
+    // Well short of the request's own 45 seconds.
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+    expect(all("Loading")).toHaveLength(0);
+    expect(line()).toBe("Håfa is slow. Showing what’s on this phone for now.");
+    expect(shown()).toEqual(["note"]);
+    // Still listening: the server's rows replace the phone's once they arrive.
+    await act(async () => { answer(page([row("visit", "event", "Fever visit")])); });
+    expect(line()).toBe("Notes, questions, visits, logs, firsts and shots.");
+    expect(shown()).toEqual(["visit"]);
+    expect(m.baby.api.search).toHaveBeenCalledTimes(1);
+  });
+
+  it("with nothing on the phone during the slow fallback, says it's still waiting on Håfa, not to come back online (#1060 review)", async () => {
+    let answer: (p: RecordPage) => void = () => undefined;
+    m.baby.api.search = vi.fn(() => new Promise<RecordPage>((done) => { answer = done; }));
+    await act(async () => { renderer = create(<Search />); });
+    await type("fever");
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+    expect(line()).toBe("Håfa is slow. Showing what’s on this phone for now.");
+    expect(all("Empty")[0].props).toMatchObject({ title: "No matches", body: "Nothing on this phone matches yet. Still waiting on Håfa." });
+    await act(async () => { answer(page([])); });
+    expect(all("Empty")[0].props.body).toBe("Try a different word.");
+    // Offline keeps its own words.
+    m.baby.online = false;
+    await rerender();
+    expect(all("Empty")[0].props.body).toBe("Nothing on this phone matches. Try again once you’re online.");
+  });
+
+  it("clears the slow timer once the read settles, so none is left running (#1060 review)", async () => {
+    m.baby.api.search = vi.fn(async () => page([row("visit", "event", "Fever visit")]));
+    await act(async () => { renderer = create(<Search />); });
+    await type("fever");
+    expect(shown()).toEqual(["visit"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts the wait over for new words typed during the slow fallback, and shows the newest read's answer only (#1060 review)", async () => {
+    m.baby.records = [row("note", "journal", "Fever note"), row("bath", "journal", "Bath time")];
+    const answers: Record<string, (p: RecordPage) => void> = {};
+    m.baby.api.search = vi.fn((q: string) => new Promise<RecordPage>((done) => { answers[q] = done; }));
+    await act(async () => { renderer = create(<Search />); });
+    await type("fever");
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+    expect(shown()).toEqual(["note"]);
+    // New words: back to waiting on Håfa for them, with the usual line, until their own 7 seconds pass.
+    await type("bath");
+    expect(line()).toBe("Notes, questions, visits, logs, firsts and shots.");
+    expect(all("Loading")).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+    expect(line()).toBe("Håfa is slow. Showing what’s on this phone for now.");
+    expect(shown()).toEqual(["bath"]);
+    // The first read's late answer doesn't land over the newer words.
+    await act(async () => { answers.fever(page([row("visit", "event", "Fever visit")])); });
+    expect(shown()).toEqual(["bath"]);
+    await act(async () => { answers.bath(page([row("bath-api", "journal", "Bath at grandma's")])); });
+    expect(shown()).toEqual(["bath-api"]);
+  });
+
+  it("keeps out a row /changes removed while the slow read was still on its way (#1060 review)", async () => {
+    m.baby.latest = () => m.baby.state;
+    let answer: (p: RecordPage) => void = () => undefined;
+    m.baby.api.search = vi.fn(() => new Promise<RecordPage>((done) => { answer = done; }));
+    await act(async () => { renderer = create(<Search />); });
+    await type("checkup");
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+    // A partner moves the visit to Just me during the fallback, then the server's answer, read before that, arrives.
+    m.baby.state = { ...m.baby.state, removed: ["fam:v"] };
+    await rerender();
+    await act(async () => { answer(page([row("v", "event", "Checkup"), row("n", "journal", "Checkup note")])); });
+    expect(shown()).toEqual(["n"]);
+  });
+
   it("drops a result a partner moved to Just me without waiting for new words (#1039)", async () => {
     m.baby.api.search = vi.fn(async () => page([row("v", "event", "Checkup"), row("n", "journal", "Checkup note")]));
     await act(async () => { renderer = create(<Search />); });

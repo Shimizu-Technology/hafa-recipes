@@ -136,9 +136,11 @@ it("#977: marks a diaper or concern with its photos, and leaves other rows as th
   await act(async () => renderer!.unmount());
   const concern = await shown(row("journal", { concern: true, attachment_ids: [photo, photo + "0"] }, "Looks yellow", "Eyes and chest"));
   expect(concern.title).toBe("Looks yellow");
-  expect(concern.detail).toMatch(/^Something I’m worried about · .*2 attachments/);
+  // Counted as the album sorts them: photos until this phone reads one isn't an image (QA build 73 P1).
+  expect(concern.detail).toMatch(/^Something I’m worried about · .*2 photos/);
   await act(async () => renderer!.unmount());
-  expect((await shown(row("journal", { attachment_ids: [photo] }, "A walk", "In the park"))).detail).not.toContain("photo");
+  // Any journal entry holds photos (#989), and one this phone hasn't read the type of counts as a photo, as in the album.
+  expect((await shown(row("journal", { attachment_ids: [photo] }, "A walk", "In the park"))).detail).toContain("1 photo");
 });
 it("#977: counts a photo still waiting to upload, and names a photo-only concern by what it is", async () => {
   const diaper = row("diaper", { type: "dirty" }, "Diaper");
@@ -150,7 +152,7 @@ it("#977: counts a photo still waiting to upload, and names a photo-only concern
   expect(photoOnly.title).toBe("Something I’m worried about");
   // Said once: the title already says what it is.
   expect(photoOnly.detail).not.toContain("Something I’m worried about");
-  expect(photoOnly.detail).toContain("1 attachment");
+  expect(photoOnly.detail).toContain("1 photo");
 });
 
 describe("#989: a journal entry's photo in the list", () => {
@@ -165,7 +167,7 @@ describe("#989: a journal entry's photo in the list", () => {
   it("shows the first saved photo at the end of the row, and says it has one", async () => {
     const { held, shown } = await thumb(row("journal", { attachment_ids: ["a", "b"] }, "Park day"));
     expect(shown!.findByType("SavedThumb" as never).props.id).toBe("a");
-    expect(held.detail).toContain("2 attachments");
+    expect(held.detail).toContain("2 photos");
   });
   it("shows one still waiting on this phone", async () => {
     const entry = row("journal", {}, "Park day");
@@ -174,13 +176,14 @@ describe("#989: a journal entry's photo in the list", () => {
     expect(shown!.findByType("Image" as never).props.source).toEqual({ uri: "file:///f.jpg" });
     expect(held.detail).toContain("1 photo");
   });
-  it("passes by an item known to be a file for the first photo, and says photo once a thumbnail learns it", async () => {
+  it("passes by an item known to be a file for the first photo, counting it as a paper, and still says photo once a thumbnail learns it", async () => {
     rememberAttachmentType("paper", "application/pdf");
-    const { shown } = await thumb(row("journal", { attachment_ids: ["paper", "pic"] }, "Visit"));
+    const { held: visit, shown } = await thumb(row("journal", { attachment_ids: ["paper", "pic"] }, "Visit"));
     expect(shown!.findByType("SavedThumb" as never).props.id).toBe("pic");
+    expect(visit.detail).toContain("1 photo · 1 paper");
     await act(async () => renderer!.unmount());
     const { held, shown: fresh } = await thumb(row("journal", { attachment_ids: ["new"] }, "Park day"));
-    expect(held.detail).toContain("1 attachment");
+    expect(held.detail).toContain("1 photo");
     rememberAttachmentType("new", "image/webp");
     await act(async () => fresh!.findByType("SavedThumb" as never).props.onKnown());
     expect((renderer!.root.findByType("Row" as never).props as { detail: string }).detail).toContain("1 photo");

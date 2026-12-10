@@ -93,7 +93,7 @@ const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0; scope.snapshots = false; scope.blurs.clear(); scope.arrivals = undefined;
+  scope.reader = false; scope.readerAnswer = undefined; scope.toast.mockClear(); scope.taps = []; scope.fontScale = 1; scope.announced = []; scope.details = true; scope.thumbReach = false; scope.settle = 0; scope.width = 390; scope.snapshots = false; scope.blurs.clear(); scope.arrivals = undefined;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -850,6 +850,36 @@ it("gives each tile its own row at the largest text sizes, so no word breaks in 
   scope.fontScale = 1;
   await refresh();
   expect(target("Breastfeed")!.props.style.flexBasis).toBe(0);
+});
+
+it("keeps the large-text Today dock to two short rows on an iPhone SE at the largest text, so the page keeps its room (QA build 73 F6)", async () => {
+  setup();
+  scope.fontScale = 3.12; scope.width = 375;
+  scope.thumbReach = true;
+  await mount();
+  const dock = renderer!.root.findByProps({ testID: "today-dock" }),
+    tiles = ["Breastfeed", "Bottle", "Diaper", "Sleep"].map((label) => dock.findByProps({ accessibilityLabel: label }));
+  for (const tile of tiles) {
+    // Icon beside the word, a quick target tall, and the word at no more than twice its size.
+    expect(tile.props.style).toMatchObject({ flexDirection: "row", minHeight: quickTarget, flexBasis: "45%" });
+    expect(tile.findByType("Text" as React.ElementType).props.maxFontSizeMultiplier).toBe(2);
+  }
+  // Two rows of two: each as tall as the larger of its target and its word's line plus padding, with the gap and the dock's
+  // own padding. It was about 280 of the SE's 667 points; now it leaves over three quarters of the screen to the page.
+  const row = (tile: typeof tiles[number]) => Math.max(tile.props.style.minHeight, 2 * tile.props.style.paddingVertical + 16 * 2 + 4),
+    height = row(tiles[0]) + 8 + row(tiles[2]) + 2 * 10;
+  expect(height).toBeLessThanOrEqual(667 * 0.25);
+  // "Breastfeed" stays whole beside its icon in a half-width tile on the SE's 375pt: the row less gutters and gap, halved,
+  // less the tile's padding, border, icon and gap, holds ten letters (about 0.58em each) at the smallest it may shrink to.
+  const breastfeed = tiles[0].findByType("Text" as React.ElementType), style = tiles[0].props.style,
+    textRoom = (375 - 2 * 16 - 8) / 2 - 2 * style.paddingHorizontal - 2 * style.borderWidth - 24 - style.gap,
+    smallest = 13 * breastfeed.props.maxFontSizeMultiplier * breastfeed.props.minimumFontScale;
+  expect(breastfeed.props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
+  expect("Breastfeed".length * 0.58 * smallest).toBeLessThanOrEqual(textRoom);
+  // Normal text keeps the column tile.
+  scope.fontScale = 1; scope.thumbReach = false;
+  await refresh();
+  expect(target("Breastfeed")!.props.style).toMatchObject({ flexDirection: "column", minHeight: 76 });
 });
 
 it.each([

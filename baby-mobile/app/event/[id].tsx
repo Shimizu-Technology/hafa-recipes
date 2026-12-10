@@ -85,7 +85,9 @@ export default function EventDetail() {
     ...(medical && !appointment && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => toast(messageFor(e))) }] : []),
   ];
   const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
-  return <Screen title={eventKindName(shown) || "Event"} back
+  // A visit holds the questions field. On iOS 26 the keyboard scrolls it into view without the drag that settles a large
+  // title, which then stops halfway under Back and Edit with no bar behind it, so a visit keeps the bar's own title.
+  return <Screen title={eventKindName(shown) || "Event"} back compactTitle={medical && appointment}
     floating={askable && <AskButton hint="Opens Ask about this event, with a switch to everything"
       onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}>
     {/* Edit, in words, for whoever can change it. A caregiver on a birth record can't, so theirs is only "More actions", and nothing to do shows no button. */}

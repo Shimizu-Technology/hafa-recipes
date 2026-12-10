@@ -44,9 +44,10 @@ import { HeaderAction } from "../components/ui";
 import { CareGlance } from "../components/care-glance";
 import { optimisticRecord } from "./models";
 import { HeaderSearch } from "../components/header-search";
+import { MedicalSource } from "../components/medical-source";
 import * as uiForIcon from "../components/ui";
 import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
-import { Copy, PressTarget, Row, Chips, ToastProvider, Button, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space } from "../components/ui";
+import { Choice, Copy, PressTarget, Row, Chips, ToastProvider, Button, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 import { heldReleased } from "./held-release";
 let renderer: ReactTestRenderer | undefined;
@@ -635,6 +636,29 @@ it("draws its own Soft search field instead of UIKit's grey one, and clears it f
   expect(renderer!.root.findAll(n => n.props.accessibilityLabel === "Cancel search")).toHaveLength(0);
 });
 
+it("keeps a source's longest word whole in a card on an iPhone SE at the largest text (QA build 73 P5)", async () => {
+  mock.fontScale = 3.12;
+  await mount(<MedicalSource source="MedlinePlus, Am I in labor?" url="https://medlineplus.gov/ency/patientinstructions/000508.htm" />);
+  const name = renderer!.root.findByType("Text" as React.ElementType);
+  expect(name.props.children).toBe("MedlinePlus, Am I in labor?");
+  expect(name.props.maxFontSizeMultiplier).toBe(2);
+  // In When to call's card: the SE's width less the gutters, the card's padding and the link icon. "MedlinePlus," at about
+  // 0.62em a letter broke at 3.12 × 14pt; at twice the size it fits with room to spare.
+  const room = 375 - 2 * 16 - 2 * 22 - 15 - 6, size = name.props.style.fontSize * Math.min(3.12, name.props.maxFontSizeMultiplier);
+  expect("MedlinePlus,".length * 0.62 * size).toBeLessThanOrEqual(room);
+});
+
+it("centres a checkbox on its label's first line at the largest text (QA build 73 P6)", async () => {
+  mock.fontScale = 3.12;
+  await mount(<Choice label="Auntie QA" selected onPress={() => {}} />);
+  const box = () => renderer!.root.findAll(n => String(n.type) === "View" && n.findAll(x => String(x.type) === "Icon").length > 0).at(-1)!;
+  // As tall as the name's first line at this size, with the box centred in it.
+  expect(box().props.style).toMatchObject({ height: 24 * 3.12, justifyContent: "center" });
+  mock.fontScale = 1;
+  await act(async () => renderer!.update(<Choice label="Auntie QA" selected onPress={() => {}} />));
+  expect(box().props.style.height).toBe(24);
+});
+
 it("starts every screen's content the same gap below its header, tab root or pushed (UI-08)", async () => {
   const contentTop = () => renderer!.root.findAll(n => String(n.type) === "View" && n.props.style?.maxWidth === 720 && n.props.style?.gap === space.section)[0].props.style.paddingTop;
   const pages = [
@@ -747,13 +771,30 @@ it.each(["light", "dark"])("keeps fields and nested cards visible inside a card 
   expect(cards).toEqual([surface, ground]);
 });
 
-it("centres the scaled Saved search line with its magnifier at AX3", async () => {
-  mock.fontScale = 3.1;
+it("centres the scaled Saved search line with its magnifier, growing with text size up to twice", async () => {
+  mock.fontScale = 1.6;
   await mount(<HeaderSearch value="" onChange={() => {}} placeholder="Search saved posts" />);
+  const input = () => renderer!.root.findByType("TextInput" as React.ElementType);
+  expect(input().props.style).toMatchObject({ fontSize: 17 * 1.6, lineHeight: 22 * 1.6, textAlignVertical: "center" });
+  expect(input().props.allowFontScaling).toBe(false);
+  expect(input().parent!.props.style.alignItems).toBe("center");
+  mock.fontScale = 3.1;
+  await act(async () => renderer!.update(<HeaderSearch value="" onChange={() => {}} placeholder="Search saved posts" />));
+  expect(input().props.style).toMatchObject({ fontSize: 17 * 2, lineHeight: 22 * 2 });
+});
+
+it("keeps what she typed readable beside Cancel on an iPhone SE at the largest text (QA build 73 F2)", async () => {
+  mock.fontScale = 3.12;
+  await mount(<HeaderSearch value="120/80" onChange={() => {}} placeholder="Search everything" />);
   const input = renderer!.root.findByType("TextInput" as React.ElementType);
-  expect(input.props.style).toMatchObject({ fontSize: 17 * 3.1, lineHeight: 22 * 3.1, textAlignVertical: "center" });
-  expect(input.props.allowFontScaling).toBe(false);
-  expect(input.parent!.props.style.alignItems).toBe("center");
+  await act(async () => input.props.onFocus());
+  const cancel = renderer!.root.findAll(n => n.props.accessibilityLabel === "Cancel search")[0].findByType("Text" as React.ElementType);
+  expect(cancel.props.maxFontSizeMultiplier).toBe(1.4);
+  // An SE's 343pt row, less Cancel ("Cancel" at 17pt × 1.4, about 0.6em a letter, and its padding), the gap, and the field's
+  // glyph, clear button and padding, leaves room for at least seven letters at the field's size (about 0.55em each).
+  const fontSize = input.props.style.fontSize, cancelWidth = 6 * 0.6 * 17 * cancel.props.maxFontSizeMultiplier + 16,
+    room = 343 - cancelWidth - 4 - (14 + 19 + 8 + 8 + 44 + 4);
+  expect(Math.floor(room / (0.55 * fontSize))).toBeGreaterThanOrEqual(7);
 });
 it.each([15, 2457, 4320])("keeps the ago suffix inside the elapsed-time line (%d minutes)", async minutes => {
   const now = new Date("2026-10-31T06:00:00Z");

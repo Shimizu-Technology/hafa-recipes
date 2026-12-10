@@ -47,6 +47,22 @@ export function matchHeadline(rule: LaborRule, voice: Voice = "mine") {
     : voice === "neutral" ? `The contractions match the ${name} plan for the last ${last}.`
     : `${voice.name}’s contractions match her ${name} plan for the last ${last}.`;
 }
+/** The banner's headline once contractions have stopped (`matchPast`): the same match, said as past, with no "last hour" that reads as now. */
+export function matchedHeadline(rule: LaborRule, voice: Voice = "mine") {
+  const name = ruleName(rule);
+  return voice === "mine" ? `Your contractions matched your ${name} plan.`
+    : voice === "neutral" ? `The contractions matched the ${name} plan.`
+    : `${voice.name}’s contractions matched her ${name} plan.`;
+}
+/**
+ * Whether the banner speaks of the match as past: nothing is timing, and no contraction has started for as long as would
+ * break the rule's run (`longestGap`, the same gap `windowMet` allows). Words only; whether the alert shows is `decideAlert`'s.
+ */
+export function matchPast(rule: LaborRule, newestStart: string | undefined, timing: boolean, now = new Date()) {
+  if (timing) return false;
+  const since = newestStart ? now.getTime() - new Date(newestStart).getTime() : NaN;
+  return !Number.isFinite(since) || since > longestGap(rule);
+}
 export const matchAction = (voice: Voice = "mine") => voice === "mine" ? "Call your provider or head in, as planned."
   : voice === "neutral" ? "Call the provider or head in, as planned." : "Call her provider or head in, as planned.";
 export const matchWords = (rule: LaborRule, voice: Voice = "mine") => `${matchHeadline(rule, voice)} ${matchAction(voice)}`;
@@ -66,6 +82,11 @@ export const cachedContractionHours = 48;
  * A rejection only: it forgives nothing.
  */
 export const gapFactor = 2.5;
+/** The longest gap a run of the rule allows, by those three limits: `gapFactor` times its spacing (with its tolerance), 2 hours, and half its window. */
+export function longestGap(rule: LaborRule) {
+  const apart = (rule.apart_min * 60_000 * (100 + spacingTolerancePercent)) / 100;
+  return Math.min(gapFactor * apart, sessionGap, (rule.hours * 60 * 60_000) / 2);
+}
 
 const time = (row: BabyRecord) => new Date(row.occurred_at).getTime();
 /** Which of two saves of one contraction to keep: the one with an end, then the longer one. */
@@ -205,7 +226,7 @@ function windowMet(list: readonly Cluster[], from: number, rule: LaborRule, now?
   // Span: the oldest sure one began no more than 1.1 * A after the widest window opened, where its LAST save is the one measured.
   if (narrow[narrow.length - 1].latest - widest > apart) return null;
   // No hole, anywhere in the widest window: from the older cluster's earliest start to the newer one's latest.
-  const longest = Math.min(gapFactor * apart, sessionGap, (rule.hours * hour) / 2);
+  const longest = longestGap(rule);
   if (wide.slice(1).some((cluster, index) => wide[index].latest - cluster.earliest > longest)) return null;
   // Plain average: no gap is ever counted as more than one interval. From the anchor's latest start back to the oldest's earliest, for the sure ones
   // and for each cluster that may be in as well, so none of them can pull the average over.
