@@ -30,7 +30,7 @@ export interface Tracker {
 
 const born: readonly Stage[] = ["born"], expecting: readonly Stage[] = ["expecting"], both: readonly Stage[] = ["expecting", "born"], none: readonly Stage[] = [];
 
-/** Every tracker in the app, the one list that Add and "what shows" read. Its words are labels, with no reading of anything logged. */
+/** Every tracker in the app, the one list that Add and "Buttons & cards" read. Its words are labels, with no reading of anything logged. */
 export const trackers: readonly Tracker[] = [
   { id: "breast", label: "Breastfeed", icon: "care:mother-nurse", kind: "feeding", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Choose left, right or both. A tap saves it." },
   { id: "bottle", label: "Bottle", icon: "care:baby-bottle-outline", kind: "feeding", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Choose an amount and breast milk or formula. A tap saves it." },

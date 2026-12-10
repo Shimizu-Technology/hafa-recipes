@@ -41,8 +41,8 @@ export default function TodayPhotos() {
   if (had.join() !== onToday.join()) {
     const fresh = onToday.filter((id) => !had.includes(id));
     setHad(onToday);
-    // Only as many as there's room for, so none she'd ticked is pushed off.
-    if (fresh.length) setPicked((now) => [...fresh.filter((id) => !now.includes(id)).slice(0, Math.max(0, room - keep(now).length - waiting.length)), ...now]);
+    // Only as many as there's room for, so none she'd ticked is pushed off; one that's gone takes no room.
+    if (fresh.length) setPicked((now) => [...keep(fresh.filter((id) => !now.includes(id))).slice(0, Math.max(0, room - keep(now).length - waiting.length)), ...now]);
   }
   // Counted from the list as it is at the tap, so two quick taps can't pass the limit. One whose file won't open isn't offered.
   const toggle = (id: string) => setPicked((now) => now.includes(id) ? now.filter((one) => one !== id)

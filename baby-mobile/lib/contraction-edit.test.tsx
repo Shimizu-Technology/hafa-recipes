@@ -139,7 +139,7 @@ it("with a note too, the end goes first and held, and the save waits behind it, 
   expect(end.hold_until).toBeDefined();
   expect(note.base!.after).toContain(end.id);
   expect(note.record).toMatchObject({ revision: 2, body: "Strong one", data: { end_at: at(90), end_set: { id: end.id } } });
-  // Buttons & cards has the note and the new end: the save doesn't put the old end back.
+  // What shows has the note and the new end: the save doesn't put the old end back.
   expect(b.records.find((r: BabyRecord) => r.id === "c1")).toMatchObject({ body: "Strong one", data: { end_at: at(90) } });
   await act(async () => { await lastToast()[1]!.onPress(); });
   expect(b.state.outbox).toEqual([]);

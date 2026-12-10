@@ -205,7 +205,7 @@ it("tries a photo that failed again once the phone is back online, or Today is b
   await expectNothingAboveMoves(renderer!, (root) => root.findAll((n) => String(n.type) === "Below")[0], async () => {
     account.online = true;
     renderer!.update(<Today />);
-  }, { ignore: ["Image", "PressTarget", "AnimatedView", "View", "Text"] });
+  }, { fixed: (n) => n.props.testID === "today-photos" });
   expect(shown()).toEqual(["moment-file", "milestone-file"]);
   // Failed while she was elsewhere in the app: back on Today, it's tried again.
   await act(async () => { all("Image").at(-1)!.props.onError(); });
@@ -213,6 +213,19 @@ it("tries a photo that failed again once the phone is back online, or Today is b
   expect(shown()).toEqual(["milestone-file"]);
   await act(async () => { mock.focus!(true); });
   expect(shown()).toEqual(["moment-file", "milestone-file"]);
+});
+it("tries a photo that failed again when a new token comes (#1021)", async () => {
+  vi.useFakeTimers();
+  const account = setup("parent", pick("moment", "milestone", "journal"));
+  await mount(<Today />);
+  // Its token ran out while it loaded: it leaves the stack, and the other two keep taking turns.
+  await act(async () => { all("Image").find((n) => n.props.source.uri.includes("journal-file"))!.props.onError(); });
+  expect(shown()).not.toContain("journal-file");
+  // The next turn asks for a fresh token, and with it the photo is tried again.
+  account.getToken.mockResolvedValue("token-2");
+  await act(async () => { await vi.advanceTimersByTimeAsync(turnMs); });
+  expect(shown()).toContain("journal-file");
+  expect(all("Image").find((n) => n.props.source.uri.includes("journal-file"))!.props.source.headers.Authorization).toBe("Bearer token-2");
 });
 it("offers a journal photo from before the baby had a profile, on no baby", async () => {
   const unassigned = { ...row("early", "journal", {}), child_id: null, space_id: "mine" } as BabyRecord;
@@ -260,6 +273,15 @@ it("stops at the most Today shows, across every baby", async () => {
   expect(all("Copy")[0].props.children).toBe(words);
   expect(all("Copy")[1].props).toMatchObject({ children: "1 of 1 chosen", fit: true });
   expect(withChosen(mock.baby.state.bootstrap, "mia", ["a", "b", "c"])).toHaveLength(maxTodayPhotos);
+});
+it("lets a choice that landed but is gone take no room from one she can see (#1030)", async () => {
+  const account = setup("parent", [...Array.from({ length: 10 }, (_, n) => ({ id: `p${n}`, child: "leo" })), ...pick("moment")]);
+  await mount(<ChooseTodayPhotos />);
+  // Her other phone chose two more for Mia: one since deleted, and one there's still room for.
+  account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile,
+    today_photos: [...pick("gone", "milestone"), ...account.state.bootstrap.profile.today_photos] } } };
+  await act(async () => { renderer!.update(<ChooseTodayPhotos />); });
+  expect(all("PressTarget").filter((n) => n.props.accessibilityState.checked).map((n) => n.findByType("SavedThumb" as any).props.id).sort()).toEqual(["milestone-file", "moment-file"]);
 });
 it("tells her when saving fails, and stays", async () => {
   const account = setup("parent", []);
